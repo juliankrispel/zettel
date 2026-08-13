@@ -58,13 +58,17 @@ const mention = (agent: string, seats: string[]): string =>
 
 const write = (rel: string, body: string): void => writeFileSync(join(dir, "txns", rel), body);
 
-const until = async (cond: () => boolean | Promise<boolean>, ms = 3000): Promise<void> => {
+const until = async (
+  cond: () => boolean | Promise<boolean>,
+  ms = 3000,
+  why = "condition not met in time",
+): Promise<void> => {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (await cond()) return;
     await new Promise((r) => setTimeout(r, 10));
   }
-  assert.fail("condition not met in time");
+  assert.fail(why);
 };
 
 const installFetch = (frames: readonly string[], roster: readonly { agent: string; since: number }[]): void => {
@@ -845,8 +849,21 @@ test("resident --json emits one JSON object per event, carrying each wake's seq"
         { kind: "inline-object", objectType: "mention", props: { seat: "agent/reader" } },
       ] } }] }),
     );
-    await new Promise((r) => setTimeout(r, 400));
-    w.stop();
+    // Row 51: WAIT FOR THE EVENT, then settle -- never a fixed sleep standing in for the event.
+    // A `setTimeout(400)` here is a claim about this machine's spare capacity, not about the
+    // code, and it reds under load while the code is perfectly correct. The `settle` that follows
+    // is a different animal from the sleep it replaced: it runs AFTER the awaited condition, so
+    // it can only cost sensitivity to a late duplicate, never manufacture a red. It is what keeps
+    // the cardinality assertion below (one object, not two) worth something.
+    try {
+      await until(() => lines.length >= 1, 3000, `no wake object was emitted, got ${lines.join(" | ")}`);
+      await settle();
+    } finally {
+      // A wait that can THROW must still stop the watcher. `until` failing before `w.stop()`
+      // leaves an open fs.watch handle, and the runner then hangs on a test that had already
+      // decided it failed -- a hang says nothing, where a red names the defect.
+      w.stop();
+    }
   }
 
   const objs = lines.filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
@@ -878,8 +895,21 @@ test("resident without --json still prints prose, unchanged", async () => {
       { kind: "inline-object", objectType: "mention", props: { seat: "agent/reader" } },
     ] } }] }),
   );
-  await new Promise((r) => setTimeout(r, 400));
-  w.stop();
+  // Row 51, and this is the test the row was FILED on: the 400 ms sleep it used to open with
+  // failed 5 runs in 12 when run alone under load, with no other test in the file executing --
+  // its own timing, not interference. The assertion is that the dispatch HAPPENS, never that it
+  // happens inside 400 ms; `settle` afterwards keeps the "no JSON on the prose path" negative
+  // honest, since a stray JSON line would be written in the same beat as the prose one.
+  try {
+    await until(
+      () => logged.some((l) => /awaiting agent\/reader/.test(l)),
+      3000,
+      `the resident watcher never routed the mention, logged: ${logged.join(" | ")}`,
+    );
+    await settle();
+  } finally {
+    w.stop(); // see the JSON test above: a throw before this hangs the runner instead of failing
+  }
   assert.ok(logged.some((l) => /awaiting agent\/reader/.test(l)), logged.join(" | "));
   assert.ok(!logged.some((l) => l.trimStart().startsWith("{")), "no JSON on the prose path");
 });
@@ -905,8 +935,13 @@ test("a wake with no usable seq omits the cursor rather than inventing 0", async
         { kind: "inline-object", objectType: "mention", props: { seat: "agent/reader" } },
       ] } }] }),
     );
-    await new Promise((r) => setTimeout(r, 400));
-    w.stop();
+    // Row 51, same shape as the two above: poll for the object, settle, then count it.
+    try {
+      await until(() => lines.length >= 1, 3000, `no wake object was emitted, got ${lines.join(" | ")}`);
+      await settle();
+    } finally {
+      w.stop(); // as above: the gate must fail, not hang
+    }
   }
   assert.equal(lines.length, 1, lines.join(" | "));
   const o = JSON.parse(lines[0]!) as Record<string, unknown>;
