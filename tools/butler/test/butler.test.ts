@@ -2,7 +2,7 @@ import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
@@ -14,10 +14,17 @@ import { createHash } from "node:crypto";
 
 let docDir: string;
 let server: Server;
+// EVERY ROUTE LIVES UNDER THE DOCUMENT'S NAME, so `base` is the origin PLUS that name -- the
+// prefix every route in this file hangs off. See name-prefix.test.ts for the naming rule itself.
 let base: string;
 
 const listen = (srv: Server): Promise<number> =>
   new Promise((res) => srv.listen(0, () => res((srv.address() as AddressInfo).port)));
+
+// The name the butler serves a record under: the directory's last segment with `.zettel`
+// stripped, which is `candidatesFor()[0]` from shelf.ts -- derived here rather than spelled out,
+// so a per-test temp directory names itself.
+const nameOf = (dir: string): string => basename(dir, ".zettel");
 
 // A minimal-but-valid ADR-015 v1 body used purely as opaque payload here.
 const BASE_JSON = '{"markOps":[],"runs":[],"v":1}';
@@ -66,7 +73,7 @@ const startWith = async (
   for (const [name, content] of Object.entries(files)) writeFileSync(join(txns, name), content);
   server = createButler(docDir, opts);
   const port = await listen(server);
-  base = `http://127.0.0.1:${port}`;
+  base = `http://127.0.0.1:${port}/${nameOf(docDir)}`;
 };
 
 // Read SSE frames from a live connection. Returns a handle that accumulates `presence`
@@ -245,7 +252,7 @@ test("GET /doc with no txns directory returns an empty txn list", async (t) => {
   t.after(cleanup);
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
   server = createButler(docDir);
-  base = `http://127.0.0.1:${await listen(server)}`;
+  base = `http://127.0.0.1:${await listen(server)}/${nameOf(docDir)}`;
   const res = await fetch(`${base}/doc`);
   assert.equal(res.status, 200);
   const body = (await res.json()) as { txns: unknown[] };

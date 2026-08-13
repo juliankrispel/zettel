@@ -12,6 +12,7 @@ import * as net from "node:net";
 // `request` (aliased httpRequest) is G-3's positive-control probe -- a raw held SSE connection.
 import { createServer, request as httpRequest } from "node:http";
 import { butlerSpawnArgs, BUTLER_IDLE_EXIT_SECS } from "../src/edit.ts";
+import { docName } from "./stub-routes.ts";
 
 // node:test, not vitest -- vitest imports won't collect here (Tasks 9-17's pattern).
 //
@@ -294,9 +295,15 @@ test("the URL zettel edit opens is the one its own child is serving", { timeout:
     );
     // The butler it baked into the query string must be live too — a surface pointed at a dead
     // record server is the same defect one layer down.
-    const butler = new URL(url.searchParams.get("butler")!);
+    const butlerBase = url.searchParams.get("butler")!;
+    const butler = new URL(butlerBase);
     assert.notStrictEqual(butler.port, "0");
-    assert.strictEqual((await fetch(new URL("/doc", butler))).status, 200);
+    // `${base}/doc`, NOT `new URL("/doc", base)`. The base now carries the document's name
+    // (`http://host:port/<name>`) and an absolute-path join throws that segment away -- the
+    // request lands on `/doc`, which the named router does not serve. Appending is what makes
+    // the base opaque, which is the property that let every other caller stay unchanged; this
+    // is the same one-character-class fix newsprint's own `ATTENTION_RECORD` needed.
+    assert.strictEqual((await fetch(`${butlerBase}/doc`)).status, 200);
   } finally {
     child.kill("SIGINT");
     await delay(500);
@@ -518,14 +525,14 @@ test("a resident `zettel watch --butler` keeps a butler alive past its idle wind
   );
   const watcher = spawn(
     "node",
-    ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/resident", "watch", rec, "--butler", `http://127.0.0.1:${port}`, "--next", "--json"],
+    ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/resident", "watch", rec, "--butler", `http://127.0.0.1:${port}/${docName(rec)}`, "--next", "--json"],
     { stdio: "ignore", env: seat("cc/resident") },
   );
   try {
     await delay(1500);            // let the watcher connect
     await delay(6000);            // 3x the idle window
     assert.equal(butler.exitCode, null, "the butler must not have exited under a live watcher");
-    const roster = await (await fetch(`http://127.0.0.1:${port}/roster`)).json();
+    const roster = await (await fetch(`http://127.0.0.1:${port}/${docName(rec)}/roster`)).json();
     assert.ok(
       (roster as { agent: string }[]).some((s) => s.agent === "cc/resident"),
       "and the watcher must still be holding its seat",
@@ -930,7 +937,7 @@ test(
       { stdio: "ignore" },
     );
     const roster = async (): Promise<{ agent: string }[]> =>
-      (await (await fetch(`http://127.0.0.1:${bport}/roster`)).json()) as { agent: string }[];
+      (await (await fetch(`http://127.0.0.1:${bport}/${docName(rec)}/roster`)).json()) as { agent: string }[];
 
     let edit: ReturnType<typeof spawn> | undefined;
     let probe: ReturnType<typeof httpGet> | undefined;
@@ -954,7 +961,7 @@ test(
       // The control. `sameDoc` requires the SAME path string edit passed, or the seat is ignored
       // and this control would silently prove nothing.
       probe = httpGet(
-        `http://127.0.0.1:${bport}/events?as=${encodeURIComponent("probe/g3")}&doc=${encodeURIComponent(rec)}`,
+        `http://127.0.0.1:${bport}/${docName(rec)}/events?as=${encodeURIComponent("probe/g3")}&doc=${encodeURIComponent(rec)}`,
       );
       assert.equal(
         await waitUntil(async () => (await roster()).length > 0, G3_CONTROL_APPEAR_MS), true,

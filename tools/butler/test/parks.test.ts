@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
@@ -19,9 +19,13 @@ import { RELEASE_MARK_TTL_MS } from "../src/clients.ts";
 
 let docDir: string;
 let server: Server;
+// Origin PLUS the document's name: every route lives under it (see name-prefix.test.ts).
 let base: string;
 
 const BASE_JSON = '{"markOps":[],"runs":[],"v":1}';
+
+// shelf.ts's rule, derived rather than spelled out: the last segment, `.zettel` stripped.
+const nameOf = (dir: string): string => basename(dir, ".zettel");
 
 // A minimal mention envelope, shaped exactly the way `mentionedSeats` (packages/marginalia/src/
 // mentions.ts) reads it: a run with `kind: "inline-object"`, `objectType: "mention"`, and a
@@ -42,7 +46,7 @@ const startWith = async (opts?: Parameters<typeof createButler>[1]): Promise<voi
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
   mkdirSync(join(docDir, "txns"), { recursive: true });
   server = createButler(docDir, opts);
-  base = `http://127.0.0.1:${await listen(server)}`;
+  base = `http://127.0.0.1:${await listen(server)}/${nameOf(docDir)}`;
 };
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
@@ -258,7 +262,7 @@ test("gate 7: a park is a reason to exist; expiry lets the butler go", async (t)
   mkdirSync(join(docDir, "txns"), { recursive: true });
   let exited = 0;
   server = createButler(docDir, { idleExit: { afterMs: 60, onExit: () => { exited++; } } });
-  base = `http://127.0.0.1:${await listen(server)}`;
+  base = `http://127.0.0.1:${await listen(server)}/${nameOf(docDir)}`;
 
   const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "400" });
   await settle();

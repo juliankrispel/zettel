@@ -109,7 +109,13 @@ if (AGENT === null) {
 // The absolute record directory is stable across ordinary `zettel edit` sessions. A surface
 // without `?doc=` is scoped to the butler's /doc endpoint instead; either way the reader-local
 // ledger cannot leak acknowledgements between two records served from the same browser origin.
-const ATTENTION_RECORD = DOC_DIR ?? new URL("/doc", BUTLER).href;
+// `${BUTLER}/doc`, NOT `new URL("/doc", BUTLER)`. A leading slash makes the second form an
+// ABSOLUTE path, which discards everything after the origin: with BUTLER = ".../4321/margin" it
+// resolves to ".../4321/doc" and every document on one server collapses onto one ledger key --
+// precisely the leak the comment above says this key exists to prevent, arriving through the
+// helper that looks like the careful choice. Verified: new URL("/doc", "http://h/margin") is
+// "http://h/doc".
+const ATTENTION_RECORD = DOC_DIR ?? `${BUTLER}/doc`;
 
 const $ = (id: string) => document.getElementById(id)!;
 

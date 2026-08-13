@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import { createButler } from "../../butler/src/server.ts";
 import { runWatch, parseResume, type Watcher } from "../src/watch/index.ts";
 import type { Wake } from "../src/watch/decide.ts";
-import { routeOf } from "./stub-routes.ts";
+import { routeOf, docName } from "./stub-routes.ts";
 
 // Task 7's own gate: a mention that lands while a seat is PARKED (Tasks 1-6) must still wake the
 // watcher that returns to claim it. `runWatch` seeds `seen` from `listTxnFiles` at startup and
@@ -62,7 +62,10 @@ const listen = (dir: string): Promise<{ server: Server; url: string }> =>
     const server = createButler(dir, { eventSweepMs: 50 });
     server.listen(0, "127.0.0.1", () => {
       const port = (server.address() as AddressInfo).port;
-      resolvePromise({ server, url: `http://127.0.0.1:${port}` });
+      // The document's name is part of the base URL now (butler serves every route under it), so
+      // the restart below hands back a base that still addresses the SAME document -- which is
+      // what makes "same dir, new process" the only thing that changed.
+      resolvePromise({ server, url: `http://127.0.0.1:${port}/${docName(dir)}` });
     });
   });
 
@@ -252,13 +255,15 @@ test("gate 4b: an anchored connection's flag does not leak, and a cold hello is 
   writeFileSync(join(dir, "txns", "archived-a.json"), '{"tv":0,"agent":"julian","seq":1,"ops":[]}');
   writeFileSync(join(dir, "txns", "archived-b.json"), '{"tv":0,"agent":"julian","seq":1,"ops":[]}');
 
+  // The stub answers only under this document's name, the same shape a real butler routes on.
+  const name = docName(dir);
   const real = globalThis.fetch;
   let call = 0;
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/roster") return new Response("[]", { status: 200 });
-    if (route !== "/events") return new Response("not found", { status: 404 });
+    if (route === `/${name}/roster`) return new Response("[]", { status: 200 });
+    if (route !== `/${name}/events`) return new Response("not found", { status: 404 });
     call += 1;
     if (call === 1) {
       // Connection 1: ANCHORED (the butler says so explicitly) and delivers a mention for a
@@ -309,7 +314,7 @@ test("gate 4b: an anchored connection's flag does not leak, and a cold hello is 
   let w: Watcher | null = null;
   try {
     w = runWatch(dir, "cc/a", {
-      butler: "http://stub.test",
+      butler: `http://stub.test/${name}`,
       debounceMs: 10,
       log: (l) => lines.push(l),
       rosterOf: async () => ({ reachable: true, seats: new Set<string>(), failure: null }),

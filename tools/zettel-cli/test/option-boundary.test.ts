@@ -17,7 +17,7 @@ import { CLI_OPTIONS } from "../src/args.ts";
 //
 //   zettel append <rec> "-h"
 //     → printed a help page, exited 0, wrote nothing
-//   zettel append <rec> the value was --butler http://x.invalid:1 in the middle
+//   zettel append <rec> the value was --server http://x.invalid:1 in the middle
 //     → wrote "the value was in the middle"
 //
 // This CLI's content is very often prose ABOUT command lines, so a flag-looking word inside it
@@ -294,7 +294,7 @@ test("no write verb ever exits 0 without writing, or writes after a non-zero exi
       { name: "append -h", args: ["append", rec, "-h"] },
       { name: "append --help", args: ["append", rec, "--help"] },
       { name: "append -- <prose>", args: ["append", rec, "--", "-h and --help"] },
-      { name: "append prose with --butler", args: ["append", rec, "a", "--butler", "b", "c"] },
+      { name: "append prose with --server", args: ["append", rec, "a", "--server", "b", "c"] },
       { name: "append ordinary", args: ["append", rec, "an ordinary line"] },
       { name: "append with no text at all", args: ["append", rec] },
       { name: "append with only whitespace", args: ["append", rec, "   "] },

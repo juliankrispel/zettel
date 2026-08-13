@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../../butler/src/server.ts";
 import { runWatch, type Watcher } from "../src/watch/index.ts";
+import { docName } from "./stub-routes.ts";
 
 const SELF = "cc/restart-probe";
 
@@ -75,7 +76,10 @@ test("watch survives butler reconnect and restart: archive stays quiet, fresh me
   writeFileSync(join(dir, "base.json"), '{"markOps":[],"runs":[],"v":1}');
 
   const first = await listen(dir, 0);
-  const butlerUrl = `http://127.0.0.1:${first.port}`;
+  // THE NAME RIDES IN THE BASE, exactly as `zettel edit` builds it: butler serves every route
+  // under the document's name now, so a base without one reaches nothing. `postTxn`, `rosterHas`
+  // and `runWatch` all append to this string and need no knowledge of the change.
+  const butlerUrl = `http://127.0.0.1:${first.port}/${docName(dir)}`;
   const wakes: string[] = [];
   const lines: string[] = [];
   let watcher: Watcher | null = null;
