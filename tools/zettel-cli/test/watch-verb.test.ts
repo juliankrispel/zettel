@@ -600,6 +600,131 @@ test("a txn this seat wrote itself never wakes it, even mentioning itself", asyn
   assert.deepEqual(lines.filter((l) => l.includes("no holder")), []);
 });
 
+// THE SSE MIRROR of the test above, and the rule the anchored drain removed the last backstop
+// for. The butler's `offerTxn` adds every thread subscriber to a mention's recipients without
+// excluding the seat that minted the txn, so a seat answering in a thread it was mentioned in is
+// handed `mention{to: self, mintingSeat: self}` for its own reply — one spurious wake per turn,
+// each one writing the reply that produces the next. `hello` is ANCHORED here deliberately: an
+// anchored drain outranks the disk seed, so the seed cannot quietly stand in for the skip, which
+// is exactly the state this branch created.
+test("with --butler, a mention this seat minted itself never wakes it", async () => {
+  // NO "/" in the seat — `claude-cowork` is a real one, named in CLAUDE.md — so `isAgentSeat` is
+  // false and the agent-seat suppression is not silently doing this gate's job for it.
+  const self = "claude-cowork";
+  installFetch([
+    eventFrame("hello", { event: "hello", seq: 0, epoch: "e1", anchor: "client" }),
+    eventFrame("mention", { event: "mention", seq: 1, file: "own-reply.json", to: self, mintingSeat: self }),
+    eventFrame("mention", { event: "mention", seq: 2, file: "julian.7.json", to: self, mintingSeat: "julian" }),
+  ], [{ agent: self, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, self, { butler: "http://127.0.0.1:4321", debounceMs: 10, log: (l) => lines.push(l) });
+
+  // The julian frame is the CONTROL: it proves the stream reached past the self-minted one, so
+  // the absence below is a skip rather than a connection that never delivered anything.
+  await until(() => lines.some((l) => l.includes("julian.7.json")));
+  assert.equal(
+    lines.some((l) => l.includes("own-reply.json")), false,
+    "waking on your own reply is the runaway decide.ts:47 exists to prevent",
+  );
+});
+
+test("with --butler --wake-on-agents, a seat still does not wake on its OWN mention", async () => {
+  // The other arm: --wake-on-agents disables `isAgentSeat` outright, so for a slash-shaped seat
+  // it is the only thing left between an anchored drain and the runaway.
+  installFetch([
+    eventFrame("hello", { event: "hello", seq: 0, epoch: "e1", anchor: "butler" }),
+    eventFrame("mention", { event: "mention", seq: 1, file: "cc/own.9-9.json", to: SELF, mintingSeat: SELF }),
+    eventFrame("mention", { event: "mention", seq: 2, file: "julian.7.json", to: SELF, mintingSeat: "julian" }),
+  ], [{ agent: SELF, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler: "http://127.0.0.1:4321", wakeOnAgents: true, debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("julian.7.json")));
+  assert.equal(lines.some((l) => l.includes("cc/own.9-9.json")), false, "--wake-on-agents must not buy a runaway");
+});
+
+// A stale or foreign `--resume` token is nulled by the butler (`clientEpoch !== epoch`) and the
+// hello it sends back is byte-identical to a cold start's. Without this line the only trace is
+// "stale mention replay ... already on disk at start; ignoring" — which names the WRONG cause and
+// is indistinguishable from the founding defect of this whole row.
+test("with --butler, a resume anchor that comes back unanchored says so", async () => {
+  // On disk BEFORE the watcher starts, so the CONSEQUENCE the line claims — suppression is still
+  // in force — is asserted here too, not just the diagnosis.
+  write("julian.4.json", mention("julian", [SELF]));
+  const urls: string[] = [];
+  const butler = stubButler((u) => urls.push(u));   // its hello carries no `anchor`
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, {
+    butler: butler.url, debounceMs: 10, log: (l) => lines.push(l), resume: parseResume("e-yesterday.9")!,
+  });
+
+  await until(() => lines.some((l) => l.includes("hello came back unanchored")));
+  assert.match(urls[0]!, /since=9\b/, "the anchor really was sent — otherwise this gate proves nothing");
+  assert.match(urls[0]!, /epoch=e-yesterday\b/);
+  const line = lines.find((l) => l.includes("hello came back unanchored"))!;
+  assert.match(line, /COLD START/, "the consequence, not just the fact");
+
+  butler.sendMention("julian.4.json", SELF);
+  await until(() => lines.some((l) => l.includes("stale mention replay for julian.4.json")));
+  assert.equal(lines.some((l) => l.includes("awaiting")), false, "suppression stays in force on a cold start");
+});
+
+// ORDER, not tidiness: `onNext` is the CLI's `printWake`, which loads the record and reads
+// threads synchronously before its first `await`. Every event the butler publishes while that
+// blocks is written into a socket that is still open, so the watermark it samples at close counts
+// them as HEARD — and a token-less return (the common path, spec Amendment 4) never hears about
+// them again. Stopping first makes that watermark a snapshot taken before the blocking work.
+// The observable is the fetch signal, which `ac.abort()` flips SYNCHRONOUSLY.
+test("with --butler and onNext, the watcher is stopped BEFORE the wake is handed over", async () => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let signal: AbortSignal | null = null;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    signal = init?.signal ?? null;
+    return new Response(new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(eventFrame("hello", { event: "hello", seq: 0, epoch: "e1" })));
+        c.enqueue(new TextEncoder().encode(
+          eventFrame("mention", { event: "mention", seq: 1, file: "julian.5-5.json", to: SELF, mintingSeat: "julian" }),
+        ));
+      },
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  const abortedWhenHandedOver: (boolean | null)[] = [];
+  w = runWatch(dir, SELF, {
+    butler: "http://stub.test",
+    debounceMs: 10,
+    log: () => {},
+    onNext: () => { abortedWhenHandedOver.push(signal === null ? null : signal.aborted); },
+  });
+
+  await until(() => abortedWhenHandedOver.length === 1);
+  assert.deepEqual(
+    abortedWhenHandedOver, [true],
+    "the SSE connection must already be closing when the wake is handed to the printer",
+  );
+});
+
+test("through the directory feed too, the watcher is stopped before the wake is handed over", async () => {
+  let presenceStopped = false;
+  const stoppedWhenHandedOver: boolean[] = [];
+  w = runWatch(dir, SELF, {
+    presenceOf: () => ({ stop: () => { presenceStopped = true; } }),
+    debounceMs: 10,
+    sweepMs: 20,
+    log: () => {},
+    onNext: () => { stoppedWhenHandedOver.push(presenceStopped); },
+  });
+
+  write("julian.5.json", mention("julian", [SELF]));
+  await until(() => stoppedWhenHandedOver.length === 1);
+  assert.deepEqual(stoppedWhenHandedOver, [true], "same rule on both delivery paths, so neither drifts");
+});
+
 // Gate 13's wording, kept verbatim through the descope: `watch` knows the seat is HELD but cannot
 // observe whether the holder ever looks, so it must not say "delivered".
 test("when the seat is HELD, the log defers to the holder and does not claim delivery", async () => {

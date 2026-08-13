@@ -258,15 +258,21 @@ const connectButlerEvents = (
       // hello frame below, and forced back to `false` on a 409 (an anchor the butler just refused
       // must never silently read as one it granted).
       let anchored = false;
+      // Per connection attempt, same as `anchored`: whether THIS request asked to resume from an
+      // epoch+seq. Compared against the hello below, because the two disagreeing is a diagnosis
+      // nothing else can make -- see the log line there.
+      let sentAnchor = false;
       const params = new URLSearchParams({ as: self, doc: docDir });
       if (graceMs > 0) params.set("grace", String(graceMs));
       if (epoch !== null) {
         params.set("since", String(cursor));
         params.set("epoch", epoch);
+        sentAnchor = true;
       } else if (pendingResume !== null) {
         params.set("since", String(pendingResume.seq));
         params.set("epoch", pendingResume.epoch);
         pendingResume = null;
+        sentAnchor = true;
       }
       try {
         const res = await fetch(`${butler.replace(/\/$/, "")}/events?${params}`, { signal: ac.signal });
@@ -290,12 +296,39 @@ const connectButlerEvents = (
                 cursor = event.seq;
               }
               anchored = event.anchor !== undefined;
+              // AN ANCHOR WE SENT AND DID NOT GET BACK IS A SILENT COLD START. The butler nulls a
+              // `since` whose `epoch` it does not recognise (server.ts's `/events`) and the
+              // resulting hello is byte-identical to one for a caller that sent no token at all,
+              // so a pasted stale token -- yesterday's, or another butler's -- leaves exactly one
+              // trace: "stale mention replay ... already on disk at start; ignoring", which names
+              // the WRONG cause and reads like the defect this whole row exists to fix. Only this
+              // process knows both halves (what it asked for, what came back), so only it can say
+              // this. Same reasoning as the `unrecognized anchor kind` line above.
+              if (sentAnchor && !anchored) {
+                log(
+                  "sent a resume anchor but hello came back unanchored - this butler does not know " +
+                    "that epoch (it restarted, or the token is another butler's), so this connection " +
+                    "is a COLD START: mentions already on disk stay suppressed",
+                );
+              }
               onAnchor(resumeTokenOf({ cursor, epoch }));
               continue;
             }
             cursor = Math.max(cursor, event.seq);
             onAnchor(resumeTokenOf({ cursor, epoch }));
             if (event.event !== "mention" || event.to !== self) continue;
+            // A REPLY THIS SEAT WROTE IS ITSELF A NEW FILE, and the butler addresses it back to
+            // this seat: `offerTxn` (butler/src/server.ts) adds every THREAD SUBSCRIBER to a
+            // txn's recipients without excluding the minting seat, so answering in a thread you
+            // were mentioned in publishes `mention{to: self, mintingSeat: self}` for your own
+            // file. Waking on that wakes you again, which writes another reply -- the runaway
+            // decide.ts:47 calls "the only rule standing between the doorbell and a runaway",
+            // which this path lacked. Two accidents used to hide it: `isAgentSeat` (false for a
+            // seat with no "/", e.g. `claude-cowork`, and bypassed outright by
+            // --wake-on-agents), and the disk seed -- which an ANCHORED drain now deliberately
+            // outranks (below). Silent, like decide.ts's: your own writes are not traffic worth
+            // narrating.
+            if (event.mintingSeat === self) continue;
             if (!wakeOnAgents && isAgentSeat(event.mintingSeat)) {
               log(
                 `mention from agent seat ${event.mintingSeat} - not auto-waking; ` +
@@ -451,8 +484,19 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   let eventDispatch = Promise.resolve();
   const routeEvent = (wake: Wake): void => {
     if (opts?.onNext !== undefined) {
-      opts.onNext(wake);
+      // STOP FIRST, THEN PRINT — the order is load-bearing, not tidiness. `onNext` is the CLI's
+      // `printWake`, which loads the record and reads threads synchronously before its first
+      // `await`: seconds of blocked event loop on a large record. With the socket still open, the
+      // butler goes on writing every event published in that window into it, a write into a peer
+      // that has not closed does not throw, and the watermark the butler samples when the socket
+      // finally closes therefore counts them all as HEARD. They fall outside `(watermark, head]`
+      // for ever, so a token-less return — the common path, per the spec's Amendment 4 — never
+      // hears about them. Closing first makes the watermark a snapshot taken BEFORE the blocking
+      // work, so anything published during the print is genuinely `> watermark` and is drained on
+      // return. Nothing in `printWake` needs this connection: it reads the record from disk and
+      // POSTs `/working` over a separate request.
       stop(false); // delivery, not a goodbye — the butler parks this seat, it does not release it
+      opts.onNext(wake);
       return;
     }
     eventDispatch = eventDispatch
@@ -481,8 +525,8 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
               const json = readFileSync(join(txnsDir, file), "utf8");
               const wake = decideWake(file, json, self);
               if (wake && opts?.onNext !== undefined) {
-                opts.onNext(wake);
                 stop(false); // delivery, not a goodbye — same rule as the butler SSE path above
+                opts.onNext(wake); // and stopped first for the same reason: see routeEvent
                 return;
               }
               if (wake) queue.add(wake);
