@@ -5,8 +5,10 @@ Kept because a build stamp and a version answer different questions. The sha in
 derived. This file answers *what changed between two builds, and does it break me* — which no
 amount of derivation can supply. Neither substitutes for the other.
 
-Versions are semver over a `0.x` line: **minor** for anything a user could notice, **patch**
-for fixes with no visible surface.
+Versions are semver over a `0.x` line, and the test is **novelty, not visibility**: **minor** when
+a reader of the help text has something new to learn or unlearn (a new flag, an invocation that
+now means something different, output a script would have to change for), **patch** when the tool
+now does what its help already said — visible bug fixes included. When in doubt, patch.
 
 ## 0.5.0 — 2026-08-13
 
