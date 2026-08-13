@@ -10,14 +10,14 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { doc, marker, text, pid, serialize, serializePositionId } from "@zettel/model";
 import { mentionedSeats } from "@zettel/marginalia";
-import { routeOf } from "./stub-routes.ts";
+import { routeOf, docName } from "./stub-routes.ts";
 
 // Board row 19: a brand-new agent seat could not be mentioned from the CLI.
 //
 // `zettel reply` mints mention objects only for seats in `seatsInDoc` — who has WRITTEN here — so
 // the first mention for a fresh watcher was the one thing that could not work. The browser never
 // hits this because its mentionable set is roster ∪
-// seatsInDoc (row 18); the CLI had no roster access. `--butler <url>` gives it one.
+// seatsInDoc (row 18); the CLI had no roster access. `--server <origin>` gives it one.
 //
 // The assertion is always on the RECORD, never on the console: a mention is a mention because a
 // mention object landed in a txn, and reading that back through `mentionedSeats` is the same
@@ -41,10 +41,16 @@ const run = async (args: string[]): Promise<{ stdout: string; stderr: string }> 
 const runAs = async (args: string[], agent = "advisor/cli"): Promise<string> =>
   (await run(["--agent", agent, ...args])).stdout;
 
+// Every document this file seeds, by the name a butler would serve it under. The stub roster
+// answers for these and nothing else, which is what lets it notice a request addressed to the
+// WRONG document rather than answering everything that ends in the right word.
+const served = new Set<string>();
+
 const seed = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "zettel-mentions-"));
   mkdirSync(join(dir, "txns"), { recursive: true });
   writeFileSync(join(dir, "base.json"), serialize(doc(marker(PARA, "paragraph"), text(pid("import/md", 1), "Hello world"))));
+  served.add(docName(dir));
   return dir;
 };
 
@@ -99,15 +105,25 @@ const closedPort = (): Promise<number> =>
 // A stub butler: exactly the `/roster` shape `fetchRoster` already parses (an array of objects
 // with an `agent` field), and nothing else.
 let server: Server;
-let ROSTER_URL = "";
+let ROSTER_ORIGIN = "";
 
+// `--server` names the ORIGIN and nothing else: the document half of the base is DERIVED by the
+// CLI from the `<dir>` it was already given (src/server-address.ts). So every invocation below
+// passes `ROSTER_ORIGIN` bare, while the stub still answers only under `/<name>/roster` — which is
+// the whole point of the pairing. If the CLI ever stopped deriving the name, the stub would 404
+// and these tests would go red rather than quietly asking the wrong document.
 before(async () => {
   // The former `|| req.url === "/roster?slow"` branch here was unreachable dead code: fetchRoster
   // builds its request as `${butler}/roster`, so a `?slow` suffix on `butler` lands BEFORE that
   // append and never produces that path (see the dedicated-server comment on "a slow roster does
   // not hold up a reply", which now tests the real thing on its own server).
   server = createServer((req, res) => {
-    if (req.url === "/roster") {
+    // PARSED AND ANCHORED, never a substring search: the path is split into exactly a name and a
+    // route, and the name must be one this suite actually seeded. `/roster` on its own no longer
+    // answers, an unknown document's `/roster` no longer answers, and the query-before-path
+    // mangling (`?slow` + `/roster`, pathname "/") reaches neither.
+    const named = /^\/(.+)\/roster$/.exec(routeOf(req.url ?? ""));
+    if (named !== null && served.has(named[1]!)) {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify([{ agent: NEWCOMER }, { agent: "julian" }]));
       return;
@@ -116,7 +132,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address();
-  ROSTER_URL = `http://127.0.0.1:${(addr as { port: number }).port}`;
+  ROSTER_ORIGIN = `http://127.0.0.1:${(addr as { port: number }).port}`;
 });
 
 after(() => { server.close(); });
@@ -131,17 +147,17 @@ test("without a roster, a seat that has never written here stays literal text", 
 
 // ---- the gate --------------------------------------------------------------
 
-test("--butler unions the live roster into the minting set, so a newcomer CAN be summoned", async () => {
+test("--server unions the live roster into the minting set, so a newcomer CAN be summoned", async () => {
   const dir = seed();
-  await runAs(["reply", "--butler", ROSTER_URL, dir, await openThread(dir), `@${NEWCOMER} please look`]);
+  await runAs(["reply", "--server", ROSTER_ORIGIN, dir, await openThread(dir), `@${NEWCOMER} please look`]);
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
 });
 
-test("--butler does not displace the record half: a seat that HAS written still mints", async () => {
+test("--server does not displace the record half: a seat that HAS written still mints", async () => {
   const dir = seed();
   const thread = await openThread(dir);
   // advisor/cli has now written (the comment above), and is absent from the stub roster.
-  await runAs(["reply", "--butler", ROSTER_URL, dir, thread, `@advisor/cli and @${NEWCOMER}`]);
+  await runAs(["reply", "--server", ROSTER_ORIGIN, dir, thread, `@advisor/cli and @${NEWCOMER}`]);
   assert.deepEqual(seatsSummoned(dir), ["advisor/cli", NEWCOMER].sort());
 });
 
@@ -149,12 +165,12 @@ test("comment's inline first reply mints from the roster too — the actual firs
   const dir = seed();
   // Opening a thread AND mentioning an agent in one command is what someone does first with a fresh
   // watcher; it goes through the same reply path and must not be a second, weaker door.
-  await runAs(["comment", "--butler", ROSTER_URL, dir, serializePositionId(PARA), `@${NEWCOMER} take a look`]);
+  await runAs(["comment", "--server", ROSTER_ORIGIN, dir, serializePositionId(PARA), `@${NEWCOMER} take a look`]);
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
 });
 
 test("a slow roster does not hold up a reply", async () => {
-  // A DEDICATED server, not `?slow` appended to ROSTER_URL: `fetchRoster` builds its request as
+  // A DEDICATED server, not `?slow` appended to the shared roster base: `fetchRoster` builds its request as
   // `${butler}/roster`, so a query string tacked onto `butler` lands BEFORE that suffix --
   // `http://host:port?slow` + `/roster` parses to path "/" with search "?slow/roster", which
   // never matches this suite's stub `/roster` handler at all. That earlier construction was
@@ -201,13 +217,13 @@ test("a slow roster does not hold up a reply", async () => {
   const { port } = slow.address() as { port: number };
   try {
     const dir = seed();
-    const r = await run(["--agent", "advisor/cli", "--butler", `http://127.0.0.1:${port}`, "reply", dir, await openThread(dir), `@${NEWCOMER} please look`]);
+    const r = await run(["--agent", "advisor/cli", "--server", `http://127.0.0.1:${port}`, "reply", dir, await openThread(dir), `@${NEWCOMER} please look`]);
 
     assert.equal(answered, false, "the reply must publish while the roster answer is still outstanding");
     assert.match(r.stdout, /replied to/);
     assert.match(r.stderr, /did not answer within 100ms/, "a genuine timeout, not a refused or unusable roster");
     assert.deepEqual(seatsSummoned(dir), [], "a roster that missed the send budget cannot mint a fresh-seat mention");
-    assert.deepEqual(slowAsked, ["/roster"], "the roster was asked for at the wrong path");
+    assert.deepEqual(slowAsked, [`/${docName(dir)}/roster`], "the roster was asked for at the wrong path");
   } finally {
     for (const t of pending) clearTimeout(t);
     slow.close();
@@ -216,29 +232,29 @@ test("a slow roster does not hold up a reply", async () => {
 
 // ---- the trap: an option VALUE is not a positional --------------------------
 
-test("the --butler url never leaks into the reply text", async () => {
+test("the --server origin never leaks into the reply text", async () => {
   const dir = seed();
-  await runAs(["reply", "--butler", ROSTER_URL, dir, await openThread(dir), "just a note"]);
+  await runAs(["reply", "--server", ROSTER_ORIGIN, dir, await openThread(dir), "just a note"]);
   const reading = (await run(["read", dir, "--comments"])).stdout;
   assert.match(reading, /just a note/);
   assert.doesNotMatch(reading, /127\.0\.0\.1/, "the option's value must be consumed, not appended to the markdown");
 });
 
-test("--butler=<url> is consumed the same way as the two-token form", async () => {
+test("--server=<origin> is consumed the same way as the two-token form", async () => {
   const dir = seed();
-  await runAs(["reply", `--butler=${ROSTER_URL}`, dir, await openThread(dir), `@${NEWCOMER} please look`]);
+  await runAs(["reply", `--server=${ROSTER_ORIGIN}`, dir, await openThread(dir), `@${NEWCOMER} please look`]);
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
 });
 
 // ---- failure is stated, never silent ---------------------------------------
 
-test("an unreachable butler warns on stderr and still writes the reply", async () => {
+test("an unreachable server warns on stderr and still writes the reply", async () => {
   const dir = seed();
   const thread = await openThread(dir);
   // A bound-then-freed port: nothing is listening, so the connection is genuinely refused --
   // fetchRoster's own catch turns that into failure: "refused".
   const port = await closedPort();
-  const r = await run(["--agent", "advisor/cli", "--butler", `http://127.0.0.1:${port}`, "reply", dir, thread, `@${NEWCOMER} hi`]);
+  const r = await run(["--agent", "advisor/cli", "--server", `http://127.0.0.1:${port}`, "reply", dir, thread, `@${NEWCOMER} hi`]);
   assert.match(r.stdout, /replied to/, "a dead butler costs a mention, not the reply");
   // The wording changed (task 7, pin 3): "unavailable within 100ms" framed a connection refused
   // in under a millisecond as slowness. Idle-exit makes a dead butler the common case, so the
@@ -252,11 +268,11 @@ test("an unreachable butler warns on stderr and still writes the reply", async (
 
 test("stdout names the seats a reply actually summoned", async () => {
   const dir = seed();
-  const out = await runAs(["reply", "--butler", ROSTER_URL, dir, await openThread(dir), `@${NEWCOMER} please look`]);
+  const out = await runAs(["reply", "--server", ROSTER_ORIGIN, dir, await openThread(dir), `@${NEWCOMER} please look`]);
   assert.match(out, new RegExp(`summoned ${NEWCOMER}`), "a mention that did not mint is otherwise indistinguishable from one that did");
 });
 
-test("answering a wake file with --butler prints the command that resumes watch", async () => {
+test("answering a wake file with --server prints the command that resumes watch", async () => {
   const dir = seed();
   const thread = await openThread(dir);
   const before = new Set(txnNames(dir));
@@ -264,7 +280,7 @@ test("answering a wake file with --butler prints the command that resumes watch"
   const wake = txnNames(dir).find((name) => !before.has(name) && name.startsWith("julian."));
   assert.ok(wake, "fixture: julian's reply txn should be the wake file");
 
-  const r = await run(["--agent", "cc/cursor", "--butler", ROSTER_URL, "answer", dir, wake!, "yes"]);
+  const r = await run(["--agent", "cc/cursor", "--server", ROSTER_ORIGIN, "answer", dir, wake!, "yes"]);
 
   assert.match(r.stdout, /answered/);
   assert.match(r.stdout, /resume watch:/);

@@ -126,9 +126,9 @@ remembers what was said; it does not remember who hovered. This is both a privac
 and a tombstone-budget stance, and it is not negotiable on either ground.
 
 **2026-08-13 amendment — a resident CLI socket is not perpetual evidence of attention.** An
-idle resident `watch --butler` remains a useful doorbell indefinitely, because no work is waiting.
+idle resident `watch --server` remains a useful doorbell indefinitely, because no work is waiting.
 Once the Butler actually delivers a wake that the watcher's policy would surface, it starts a
-bounded acknowledgement lease (120 seconds from the CLI). `zettel answer --butler ... <wake-file>`
+bounded acknowledgement lease (120 seconds from the CLI). `zettel answer --server ... <wake-file>`
 acknowledges that a session picked the turn up; merely parsing SSE or sending heartbeats does not.
 Only the newest outstanding wake clears the lease, so an older answer cannot hide the tail of a
 burst. On expiry the Butler removes the seat from the roster and ends that resident stream instead

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { docName } from "./stub-routes.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -17,7 +18,7 @@ const txnNames = (dir: string): string[] =>
     .filter((name) => String(name).endsWith(".json"))
     .map(String);
 
-test("answer --butler acknowledges the wake file before filing the durable reply", async () => {
+test("answer --server acknowledges the wake file before filing the durable reply", async () => {
   const root = mkdtempSync(join(tmpdir(), "zettel-presence-lease-answer-"));
   const dir = join(root, "record.zettel");
   const env = { ...process.env, XDG_CONFIG_HOME: join(root, "config") };
@@ -37,8 +38,10 @@ test("answer --butler acknowledges the wake file before filing the durable reply
   assert.ok(wakeFile, "the reply must leave one wake-shaped transaction file");
 
   const requests: { route: string; body: Record<string, unknown> }[] = [];
+  const documentPrefix = `/${docName(dir)}`;
   const server = createServer((req, res) => {
-    const route = new URL(req.url ?? "/", "http://localhost").pathname;
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    const route = pathname.startsWith(documentPrefix) ? pathname.slice(documentPrefix.length) : pathname;
     if (req.method === "GET" && route === "/roster") {
       requests.push({ route, body: {} });
       res.writeHead(200, { "content-type": "application/json" });
@@ -59,12 +62,12 @@ test("answer --butler acknowledges the wake file before filing the durable reply
     res.end("not found");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const butler = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const serverOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   try {
     const child = spawn("node", [
       "--import", TSX_LOADER, CLI_ENTRY,
-      "--agent", "agent/attendee", "answer", "--butler", butler, dir, wakeFile, "Acknowledged.",
+      "--agent", "agent/attendee", "answer", "--server", serverOrigin, dir, wakeFile, "Acknowledged.",
     ], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";

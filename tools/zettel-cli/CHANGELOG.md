@@ -10,11 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.8.0 — 2026-08-13
+## 0.9.0 — 2026-08-13
 
-- A resident `watch --butler` seat is now an acknowledgement lease, not an indefinite claim
+- A resident `watch --server` seat is now an acknowledgement lease, not an indefinite claim
   backed only by an open socket. The watcher stays ready without a timer while idle; once a wake
-  it would surface is delivered, `answer --butler ... <wake-file>` acknowledges that wake. If no
+  it would surface is delivered, `answer --server ... <wake-file>` acknowledges that wake. If no
   answer begins within 120 seconds, the Butler removes the seat from the roster and stops the
   resident watcher, allowing a session that is actually reading to take the seat.
 - Only the newest outstanding wake can clear the lease, so answering the first item in a burst
@@ -22,6 +22,33 @@ now does what its help already said — visible bug fixes included. When in doub
   do not arm the lease unless the resident opted in.
 - One-shot `watch --next` keeps its existing grace-period behavior, and browser/unleased presence
   is unchanged.
+
+## 0.8.0 — 2026-08-13
+
+- **`--butler <url>` is now `--server <origin>`, and it names a server rather than a document.**
+  `comment`, `reply`, `answer` and `watch` all take a `<dir>` already, so the document's name is
+  derived from that rather than typed a second time. There is no alias: the old spelling is gone.
+  Passing an origin that also carries a path, query or fragment is refused, and the refusal names
+  the origin to use instead — one place should have one address, because two addresses can
+  disagree.
+- **The address is resolved through one chain, stated once:** `--server <origin>`, then
+  `ZETTEL_SERVER`. Each step falls through only when ABSENT; a step that is present but unusable
+  refuses rather than quietly using the next, so a mistyped `--server` cannot leave you talking to
+  a server you did not name. `zettel <verb> --help` prints the chain for every verb that takes the
+  flag. Two further steps — a discovery file, then starting a server for you — are named there and
+  not built yet.
+- **Every butler route now lives under the document's name**: `/doc` is `/<name>/doc`, and likewise
+  `/txns`, `/txn`, `/events`, `/roster`, `/asset`, `/working`, `/selection` and `/seat/release`.
+  A request under a different name is refused with a 404 naming the document that server does
+  serve. The name is the record directory's basename with `.zettel` stripped.
+- `zettel edit`'s banner now prints two lines instead of one — `server:` with how it was found
+  (`spawned`, or `reused` with the pid and start time) and `document:` with the document's URL —
+  because the server and the document are no longer the same address.
+- Fixed: `zettel edit` refused to reuse a butler that was already serving the record, reporting it
+  as "not accepting connections".
+- Fixed: `zettel bootstrap` wrote a `watch`/`answer` command into `AGENTS.md` that no longer parses.
+- Fixed: the refusal from `watch` with no server named the flag it had just rejected.
+- Fixed: a refusal about a malformed server URL was printed with a doubled `zettel: zettel:` prefix.
 
 ## 0.7.0 — 2026-08-13
 

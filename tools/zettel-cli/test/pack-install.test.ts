@@ -4,6 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { docName } from "./stub-routes.ts";
 
 // THE gate that proves the bundle is real. It must run from a directory containing no repo
 // checkout, no tsx, and no workspace node_modules -- anything reachable from the repo would let
@@ -107,7 +108,15 @@ test("the packed tarball installs into a bare directory and works end to end", a
   };
 
   try {
-    const butlerM = await waitFor(/butler serving .* on (http:\/\/127\.0\.0\.1:(\d+))/);
+    // THE NAME IS PART OF THE URL NOW, so it is part of what the banner has to print. Every
+    // butler route lives under `/<name>` (`one-window-many-documents`), and the URL a reader
+    // copies off this line is only usable if it carries that segment -- `${origin}/doc` is a 404.
+    // Captured from the banner rather than appended here: appending would assert this test's own
+    // construction, while capturing asserts the tool's. Derived through `docName`, the same call
+    // butler names itself through, because the record directory is randomly named per run.
+    const butlerM = await waitFor(
+      new RegExp(`butler serving .* on (http://127\\.0\\.0\\.1:(\\d+)/${docName(rec)})`),
+    );
     const surfaceM = await waitFor(/newsprint surface on (http:\/\/127\.0\.0\.1:(\d+))/);
     const butlerUrl = butlerM[1]!;
     const surfaceUrl = surfaceM[1]!;

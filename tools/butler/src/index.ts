@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createButler } from "./server.ts";
 import { claimButlerLock } from "./lock.ts";
+import { candidatesFor } from "../../zettel-cli/src/shelf.ts";
 
 // CLI: `butler <docDir> [port] [--idle-exit <secs>]`. docDir must contain (or will grow)
 // `base.json` and a `txns/` directory. Fails loud on a missing directory — no silent default.
@@ -140,6 +141,7 @@ server.listen(port, "127.0.0.1", () => {
   // `port` requested 0 ("any free port") is a lie once bound; the lock must name the port a
   // reuser (`zettel edit`) can actually connect to, not the request that produced it.
   claim.updatePort(bound);
-  console.log(`butler serving ${docDir} on http://127.0.0.1:${bound}`);
-  console.log("  GET /doc · GET /txns?since=<name> · POST /txn?name=<agent>.<range>.json · GET /events");
+  const name = candidatesFor(resolve(docDir))[0]!;
+  console.log(`butler serving ${docDir} on http://127.0.0.1:${bound}/${name}`);
+  console.log(`  GET /${name}/doc · GET /${name}/txns?since=<name> · POST /${name}/txn?name=<agent>.<range>.json · GET /${name}/events`);
 });

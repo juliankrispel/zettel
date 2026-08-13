@@ -35,8 +35,8 @@ When asked to work on a \`.zettel\` document, use the \`zettel\` CLI as the coll
 
 Default flow:
 1. Choose a seat that identifies this exact agent session, not the human collaborator and not just the agent product. Prefer an assigned session seat; otherwise mint a fresh one under the agent's namespace, such as \`agent/session-7f3a\`. Reuse an existing seat only when explicitly resuming that same session. Do not reuse a live seat: the butler refuses a second connection that claims the same seat.
-2. For live collaboration, start in foreground watch mode and pass the seat explicitly before the verb, for example \`zettel --agent agent/session-7f3a watch <dir> --butler <url> --next --json\`. Do not rely on a stored local seat.
-   \`--next\` is intentionally one-shot: after it wakes, read the document and comments, then \`zettel --agent <seat> answer --butler <url> <dir> <wake-file> <reply>\`. Use the \`file\` field from the wake JSON as \`<wake-file>\`; do not guess a thread handle.
+2. For live collaboration, start in foreground watch mode and pass the seat explicitly before the verb, for example \`zettel --agent agent/session-7f3a watch <dir> --server <origin> --next --json\`. Do not rely on a stored local seat.
+   \`--next\` is intentionally one-shot: after it wakes, read the document and comments, then \`zettel --agent <seat> answer --server <origin> <dir> <wake-file> <reply>\`. Use the \`file\` field from the wake JSON as \`<wake-file>\`; do not guess a thread handle.
 3. Read the document with \`zettel read <dir>\` and comments with \`zettel read <dir> --comments\`.
 4. Read block handles with \`zettel read <dir> --handles\` when anchoring a comment.
    Handles are copy-paste, everywhere, always — the handle's grain decides what a verb

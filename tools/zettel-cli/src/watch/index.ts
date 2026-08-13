@@ -50,7 +50,7 @@ export const parseResume = (token: string): ResumeAnchor | null => {
 // really did leave stops occupying the roster within a couple of minutes.
 export const DEFAULT_GRACE_MS = 120_000;
 // A resident watcher stays connected indefinitely, but its SEAT is only evidence while delivered
-// work is acknowledged. The timer is armed by a wake, not by idle time; `answer --butler` clears
+// work is acknowledged. The timer is armed by a wake, not by idle time; `answer --server` clears
 // it through /seat/ack. Kept below the butler's 300s ceiling so a forgotten watcher self-heals.
 export const DEFAULT_ATTENTION_LEASE_MS = 120_000;
 
