@@ -388,16 +388,19 @@ const handleEvents = (
   if (claimsSeat) adoptPark(book, as);
   registerClient(book, res, claimsSeat ? as : null, idle);
   if (claimsSeat && !book.since.has(as)) book.since.set(as, Date.now());
-  if (anchorSeq !== null && anchorSeq !== undefined) {
-    for (const e of eventLog) if (e.seq > anchorSeq) res.write(eventFrame(e));
-  }
-  const heartbeat = setInterval(() => {
-    try {
-      res.write(": heartbeat\n\n");
-    } catch {
-      /* socket already gone; req.on("close") will clean up shortly */
-    }
-  }, heartbeatMs);
+  // `heartbeat` is declared here and assigned below, AFTER `req.on("close", ...)` is attached --
+  // the closure below reads the binding, not a value, so it sees the real timer once it exists.
+  // Splitting declaration from assignment is what lets the close handler go up FIRST.
+  let heartbeat: ReturnType<typeof setInterval>;
+  // Attached immediately after `registerClient`, BEFORE the drain loop and the heartbeat timer:
+  // this connection is now live in `book.clients`, so nothing that can throw on this socket (the
+  // drain writes below, the heartbeat's writes) may run before there is a handler that will call
+  // `endConnection` when the socket actually goes away. The old order ran the drain first with no
+  // handler attached yet -- a write throwing there left the client permanently in `book.clients`
+  // with no close handler ever going to fire: a phantom that blocks idle-exit and 423s the seat
+  // forever, since nothing was ever going to call `endConnection` for it. Proven with an injected
+  // throw (see task-3-report.md, finding 4 fix round): under the old ordering the same throw left
+  // the seat un-reclaimable (a returning claim got 423 forever); under this ordering it does not.
   req.on("close", () => {
     clearInterval(heartbeat);
     const seat = book.seats.get(res);
@@ -416,6 +419,26 @@ const handleEvents = (
     if (seat !== undefined) clearSelectionForSeat(seat);
     broadcastPresence();
   });
+  // Guarded like every other client write in this file (`publish`, the presence broadcasts, the
+  // heartbeat below): a socket that died between accept and drain is ordinary traffic, not an
+  // error condition, and this used to be the ONE unguarded client-write loop in the file.
+  if (anchorSeq !== null && anchorSeq !== undefined) {
+    for (const e of eventLog) {
+      if (e.seq <= anchorSeq) continue;
+      try {
+        res.write(eventFrame(e));
+      } catch {
+        /* socket already gone; req.on("close") will clean up shortly */
+      }
+    }
+  }
+  heartbeat = setInterval(() => {
+    try {
+      res.write(": heartbeat\n\n");
+    } catch {
+      /* socket already gone; req.on("close") will clean up shortly */
+    }
+  }, heartbeatMs);
   // Every new connection gets a snapshot, named or not — a second tab under an agent already
   // in the roster is refused above, but anonymous and wrong-doc observers still need a view.
   broadcastPresence(res);
