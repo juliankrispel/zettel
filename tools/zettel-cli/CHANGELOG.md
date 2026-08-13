@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.6.0 — 2026-08-13
+
+- A one-shot `watch --next` now leaves its seat parked for a bounded grace period (120 seconds by
+  default), so the roster does not blink and mentions are not silently missed while the holder
+  answers and reconnects. An explicit stop releases the seat immediately; assigned work that
+  takes longer than the turnaround window should still use resident `watch`.
+- `watch --next --json` now prints a `resume` token, and the new `watch --resume <token>` flag
+  resumes from that precise event-stream position. A normal reconnect within the grace period also
+  resumes from the Butler's watermark, while the explicit token closes the smaller teardown race
+  where the Butler may have written an event the client never received.
+
 ## 0.5.1 — 2026-08-13
 
 - `bodyReadings` is memoized on the `(store, markOps)` pair, so reading one block no longer costs
