@@ -1,0 +1,143 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { serveRoots } from "../src/serve.ts";
+import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+
+// THE PAGE IS SERVED FROM THE SAME PLACE AS THE RECORD.
+//
+// That is the whole point of the merge: "its page is served from the same place, so the page talks
+// to where it came from. Nothing has to tell it where its record lives." What makes it delicate is
+// that the page's own references are RELATIVE, so where the page appears to live decides whether
+// they resolve at all.
+
+const STATIC = realpathSync(join(import.meta.dirname, "..", "..", "newsprint", "web"));
+
+// BUILD THE BUNDLE IF IT IS NOT THERE, rather than skipping or tolerating its absence. The whole
+// point of the relative-reference gate is that the page's OWN files load, and "the file happened
+// not to exist" is indistinguishable from "the URL resolved to the wrong place" if the gate is
+// allowed to shrug. A skip here would rot into a gate that never runs.
+if (!existsSync(join(STATIC, "dist", "bundle.js"))) {
+  execFileSync("node", ["web/build.mjs"], { cwd: join(STATIC, ".."), stdio: "inherit" });
+}
+
+const bootRoot = (...names: readonly string[]): string => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "page-")));
+  for (const name of names) {
+    const dir = join(root, `${name}.zettel`);
+    mkdirSync(join(dir, "txns"), { recursive: true });
+    writeFileSync(join(dir, "base.json"), JSON.stringify({ blocks: [] }));
+  }
+  return root;
+};
+
+const serving = async (root: string): Promise<{ base: string; stop: () => Promise<void> }> => {
+  const server = serveRoots([root], { staticDir: STATIC });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const { port } = server.address() as AddressInfo;
+  return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
+};
+
+test("GET /<name>/ serves the editor page", async () => {
+  const { base, stop } = await serving(bootRoot("margin"));
+  try {
+    const res = await fetch(`${base}/margin/`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+    assert.match(await res.text(), /id="editor"/);
+  } finally { await stop(); }
+});
+
+test("EVERY relative reference the page makes resolves against its own document", async () => {
+  // THE GATE THIS PHASE EXISTS FOR. `index.html` asks for `./newsprint.css` and `./dist/bundle.js`.
+  // Served at `/margin` those resolve to `/newsprint.css` — no document, 404, a blank editor. The
+  // test does not hardcode the two files: it parses whatever the page actually asks for, so a new
+  // reference added later is covered without anyone remembering to add it here.
+  const { base, stop } = await serving(bootRoot("margin"));
+  try {
+    const pageUrl = `${base}/margin/`;
+    const html = await (await fetch(pageUrl)).text();
+    const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)]
+      .map((m) => m[1]!)
+      .filter((r) => !/^(https?:)?\/\//.test(r) && !r.startsWith("data:") && !r.startsWith("#"));
+    assert.ok(refs.length >= 2, `the page must reference its own assets; found ${refs.length}`);
+    for (const ref of refs) {
+      const resolved = new URL(ref, pageUrl);
+      const res = await fetch(resolved);
+      assert.equal(res.status, 200, `${ref} resolved to ${resolved.pathname} and did not load`);
+      assert.ok((await res.arrayBuffer()).byteLength > 0, `${ref} loaded empty`);
+    }
+  } finally { await stop(); }
+});
+
+test("GET /<name> without the slash redirects to the form the page's own links need", async () => {
+  // A page at `/margin` and a page at `/margin/` are DIFFERENT BASES for relative resolution, and
+  // only the second one works. The typed form must keep working, so it redirects rather than 404s
+  // — and the query has to survive, or `?as=<seat>` is lost and the editor opens seatless.
+  const { base, stop } = await serving(bootRoot("margin"));
+  try {
+    const res = await fetch(`${base}/margin?as=cc/probe`, { redirect: "manual" });
+    assert.ok(res.status === 301 || res.status === 302, `expected a redirect, got ${res.status}`);
+    const to = new URL(res.headers.get("location")!, base);
+    assert.equal(to.pathname, "/margin/");
+    assert.equal(to.searchParams.get("as"), "cc/probe", "the seat must survive the redirect");
+  } finally { await stop(); }
+});
+
+test("two documents get the same page, and each resolves its own copy of it", async () => {
+  const { base, stop } = await serving(bootRoot("margin", "roadmap"));
+  try {
+    const a = await (await fetch(`${base}/margin/`)).text();
+    const b = await (await fetch(`${base}/roadmap/`)).text();
+    assert.equal(a, b, "one page, doc-agnostic, served for every document");
+    assert.equal((await fetch(`${base}/margin/newsprint.css`)).status, 200);
+    assert.equal((await fetch(`${base}/roadmap/newsprint.css`)).status, 200);
+  } finally { await stop(); }
+});
+
+test("a record's assets are served under its own name, and only its own", async () => {
+  const root = bootRoot("margin", "roadmap");
+  for (const name of ["margin", "roadmap"]) {
+    mkdirSync(join(root, `${name}.zettel`, "assets"), { recursive: true });
+    writeFileSync(join(root, `${name}.zettel`, "assets", "same.txt"), `i belong to ${name}`);
+  }
+  const { base, stop } = await serving(root);
+  try {
+    assert.equal(await (await fetch(`${base}/margin/assets/same.txt`)).text(), "i belong to margin");
+    assert.equal(await (await fetch(`${base}/roadmap/assets/same.txt`)).text(), "i belong to roadmap");
+  } finally { await stop(); }
+});
+
+test("a static path cannot escape the chrome directory, and an asset path cannot escape its record", async () => {
+  const root = bootRoot("margin");
+  mkdirSync(join(root, "margin.zettel", "assets"), { recursive: true });
+  writeFileSync(join(root, "margin.zettel", "assets", "real.txt"), "reachable");
+  const { base, stop } = await serving(root);
+  try {
+    // Prove the fixture first: the gate can fetch a real asset, so a refusal below means the guard
+    // fired rather than the request being malformed.
+    assert.equal((await fetch(`${base}/margin/assets/real.txt`)).status, 200);
+    // ASSERT WHICH GUARD FIRED, not merely that something did. Mutating away `sendFile`'s
+    // containment check reddened NOTHING here, because these requests never reach it: `fetch`
+    // normalises `../..` away client-side before sending, and the encoded forms are refused at the
+    // name layer first. A "not 200" assertion is satisfied by all three of those and cannot tell
+    // them apart -- so it proved nothing about the guard it was named for.
+    for (const escape of [
+      "/margin/assets/%2e%2e%2f%2e%2e%2fbase.json",
+      "/margin/%2e%2e%2f%2e%2e%2fetc/passwd",
+    ]) {
+      const res = await fetch(`${base}${escape}`);
+      assert.equal(res.status, 400, `${escape} was not refused at the name layer`);
+      const body = (await res.json()) as { error?: string };
+      assert.match(body.error ?? "", /cannot contain '\.\.'/, `${escape} was refused for the wrong reason`);
+    }
+    // And the client-normalised form is simply a different URL by the time it arrives -- it asks
+    // for a document that does not exist, which is a 404 about NAMING, not about escaping.
+    const normalised = await fetch(`${base}/margin/assets/../../../etc/passwd`);
+    assert.equal(normalised.status, 404);
+  } finally { await stop(); }
+});

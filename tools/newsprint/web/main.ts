@@ -93,7 +93,25 @@ import { createChangesControl } from "./changes-control.tsx";
 // param already does, not silently connect to the butler as anonymous.
 const nonBlank = (s: string | null): string | null => (s !== null && s.trim() !== "" ? s : null);
 const params = new URLSearchParams(location.search);
-const BUTLER = params.get("butler") ?? "http://127.0.0.1:4321";
+
+// THE PAGE TALKS TO WHERE IT CAME FROM. It is served at `/<name>/` by the same server that holds
+// the record, so its own address already says which document it is: the base is this page's
+// directory with the trailing slash removed, and every endpoint hangs off that.
+//
+// This replaces `?butler=<url>`, which existed only because the page used to be served by a
+// DIFFERENT process on a different port and had no way to know. A page that reads its own location
+// cannot be pointed at the wrong record by a stale bookmark or a mistyped parameter, and there is
+// nothing left to forget to pass. `?butler=` is still honoured so an operator can aim a page at
+// another server deliberately -- but it is now an override, not the mechanism.
+const selfBase = (): string => {
+  const path = location.pathname.replace(/\/+$/, "");
+  return `${location.origin}${path}`;
+};
+const BUTLER = nonBlank(params.get("butler")) ?? selfBase();
+
+// The record's absolute directory is not sent any more -- `?doc=` went with the seat claim it used
+// to prove. The attention ledger keys off the document's URL instead, which is unique per document
+// on one server, which is exactly what that key needs to be.
 const DOC_DIR = nonBlank(params.get("doc"));
 const AGENT = nonBlank(params.get("agent"));
 if (AGENT === null) {
