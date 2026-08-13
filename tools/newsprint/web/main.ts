@@ -3,7 +3,6 @@ import {
   serializePositionId,
   type Allocator,
   type Doc,
-  type Transaction,
 } from "@zettel/model";
 import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
 import {
@@ -79,6 +78,9 @@ import { createRemovedPassagePresenter } from "./removed-passage.ts";
 import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 import { installThemeControl } from "./theme.ts";
 import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
+import { actInk, changesView, createChangesLedger, type ChangeAct } from "./changes.ts";
+import { changesPaneHost, clearChangesPane, renderChangesPane } from "./changes-pane.tsx";
+import { createChangesControl } from "./changes-control.tsx";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -184,6 +186,16 @@ let attentionOpen = false;
 // and queues the durable write without putting storage latency on a repaint.
 let attentionReadFiles = new Set<string>();
 let attentionReadLedger: AttentionReadLedger | null = null;
+// The Changes pane's own reader-local state.
+//
+// SCOPE IS A STATE, NOT A MODE. `changesScope` starts null on every open and is written nowhere
+// durable, so there is no place for a mode to be remembered and no question to answer about
+// whether it sticks per record or per browser. The pane opens showing the whole record, always.
+let changesOpen = false;
+let changesScope: string | null = null;
+let changesScopeLabel: string | undefined;
+let selectedAct: string | null = null;
+const changesControl = createChangesControl($("changes-control-host"));
 // Updated only when the Attention model changes, then cheaply re-applied when editor paints
 // rebuild the rail. This keeps the keypress repaint seam O(rendered thread cards), not O(history).
 let cachedUnreadThreadMessages: ReadonlyMap<string, number> = new Map();
@@ -379,10 +391,20 @@ const revealThreadAnchor = (
   anchors[0]!.scrollIntoView({ block: "center", behavior: "smooth" });
 };
 
+// THE ONE PLACE AN ARRIVAL IS ACKNOWLEDGED. Not a render, not an open, not a scroll past: the
+// real block stayed readable in the viewport for the dwell. Everything else in this surface
+// only ever READS the ledger.
 const visibleReadTracker = createVisibleReadTracker({
   observe: observeReadableVisibility,
   onRead: (files) => {
-    if (markAttentionRead(files)) paintAttention();
+    if (!markAttentionRead(files)) return;
+    paintAttention();
+    // ONE LEDGER, so one acknowledgement moves BOTH consumers of it: the pane's unread rows and
+    // the lane's amber. Repainting only the bell would leave a block lit against a ledger that
+    // says it was read -- the exact drift a second watermark would have caused, arrived at by
+    // forgetting a repaint instead.
+    paintChanges();
+    scheduleAttribution();
   },
 });
 
@@ -496,10 +518,28 @@ const paintAttention = (): void => {
         attentionOpen = false;
         paintAttention();
       },
+      // "MARK MENTIONS READ", AND ONLY MENTIONS.
+      //
+      // The bell counts OBLIGATIONS -- things addressed to this reader. What merely happened to
+      // the document moved to the Changes pane, and the two share ONE read set. So a sweep from
+      // the bell that acknowledged every arrival would silently acknowledge the whole document
+      // history too: the pane would open with nothing unread and the lane would go dark, because
+      // the reader answered a mention. That is the slice's Gate 1 negative arm, and this handler
+      // was where it leaked.
+      //
+      // The narrowing is taken from the attention model's OWN per-item flag rather than derived
+      // here a second time. `mentionsYou` is one rule with one implementation (attention.ts);
+      // re-deriving "does this address me" at the call site is how the panel and its button
+      // start disagreeing about what the reader is looking at.
       onMarkAllRead: () => {
-        markAttentionRead(arrivals.events().map((event) => event.file));
+        markAttentionRead(
+          attentionModel().unreadItems.filter((item) => item.mentionsYou).flatMap((item) => item.files),
+        );
         pendingAttentionThreads.clear();
         paintAttention();
+        // ONE LEDGER: the set the pane and the lane read just changed under them.
+        paintChanges();
+        scheduleAttribution();
       },
       onSelect: (item) => {
         // Going somewhere closes the panel: it is a popover covering the text the reader just
@@ -840,9 +880,25 @@ const paintPane = (): void => {
     },
     onClose: closeActiveThread,
   });
+  // ONE DOCK, TWO OCCUPANTS -- the other direction. Opening a thread displaces Changes, and it
+  // displaces it BEFORE the shell is told who the occupant is, so the seat changes hands once.
+  // Note what is NOT done here: the read ledger is untouched. Closing the pane is not reading.
+  if (view !== null && changesOpen) {
+    changesOpen = false;
+    changesScope = null;
+    changesScopeLabel = undefined;
+    selectedAct = null;
+    clearChangesPane($("pane"));
+    paintChanges(); // the masthead glyph un-presses and keeps its unseen dot
+  }
   // Focus can only enter the pane after renderPane has created its controls. Keeping the shell
   // transition after the render also lets it restore the opener on close without a timer.
-  paneShell?.setOccupant(view === null ? null : "margin");
+  //
+  // `view === null` does NOT mean "close the dock" any more: with Changes in the seat there is
+  // no thread and never will be one, and handing `null` in would evict the occupant on every
+  // ordinary repaint (a peer's arrival, a keypress). The Margin only ever speaks for itself.
+  if (view !== null) paneShell?.setOccupant("margin");
+  else if (!changesOpen) paneShell?.setOccupant(null);
 
   // The in-turn editor is mounted AFTER `renderPane`, into the empty host it just drew, and
   // only when one is owed and none is live. Both halves matter:
@@ -889,6 +945,111 @@ const paintAttribution = (): void => {
 const scheduleAttribution = (): void => {
   attributionPainter?.schedule();
 };
+
+// The Changes ledger. The memo lives in `changes.ts` (`createChangesLedger`) rather than here,
+// because the property it protects -- a paint seam that is NOT O(history) -- is exactly the kind
+// of claim that has to be gated by call count, and nothing can import `main.ts` to count.
+const changesLedger = createChangesLedger();
+
+const changesActs = (): readonly ChangeAct[] => {
+  const c = client;
+  // No client, no record to read. An empty ledger, never a stand-in row.
+  return c === null ? [] : changesLedger(arrivals.events(), c.files(), c);
+};
+
+/**
+ * THE PANE'S EXCERPT IS NOT THE BLOCK.
+ *
+ * Nothing in this function acknowledges an arrival, and that is a GATE, not a note.
+ * `renderChangesPane` takes no acknowledgement callback and `changesView` takes no ledger
+ * writer, so acknowledging from a pane render is unconstructible rather than merely
+ * discouraged. Acknowledgement happens in exactly one place: `visibleReadTracker`, after the
+ * real block has stayed readable in the viewport (attention-read.ts).
+ *
+ * ONE LEDGER. `attentionReadFiles` is the same set the bell reads. Two watermarks would drift,
+ * and each would then lie about the other.
+ */
+const paintChanges = (): void => {
+  const view = changesView(changesActs(), attentionReadFiles, changesScope);
+  changesControl.setState({ open: changesOpen, unseen: view.unseen });
+  if (!changesOpen) return;
+  // The expensive read, charged to exactly one act: the one the reader selected. `actInk`
+  // replays the document twice, so it is called here and nowhere else.
+  const chosen = selectedAct === null ? undefined : view.acts.find((a) => a.file === selectedAct);
+  renderChangesPane(
+    changesPaneHost($("pane")),
+    {
+      acts: view.acts,
+      readFiles: attentionReadFiles,
+      scope: changesScope,
+      ...(changesScopeLabel === undefined ? {} : { scopeLabel: changesScopeLabel }),
+      selected: selectedAct,
+      ink: chosen === undefined || client === null ? [] : actInk(chosen, client),
+    },
+    {
+      onSelect: (file) => {
+        selectedAct = selectedAct === file ? null : file;
+        paintChanges();
+        // Selecting an act lights its block in the EXISTING passage wash and scrolls to it. The
+        // page acquires no other treatment: no redline ink on the document.
+        const act = view.acts.find((a) => a.file === file);
+        const handle = act?.blocks[0]?.handle;
+        if (handle !== undefined) requestPassageArrival(handle, "in-page-link");
+      },
+      onClearScope: () => { changesScope = null; changesScopeLabel = undefined; paintChanges(); },
+      onClose: () => { closeChanges(); },
+    },
+  );
+};
+
+const openChanges = (scope: string | null = null, label?: string): void => {
+  // ONE DOCK, TWO OCCUPANTS. Opening Changes closes the Margin, through the same shell, so the
+  // layout reservation is applied once and by one owner.
+  //
+  // The flag is raised BEFORE the thread is closed, and that ordering is load-bearing: closing a
+  // thread repaints the pane, and `paintPane` surrenders the dock when nobody is sitting in it.
+  // Raising the flag afterwards would let the seat go empty for one paint -- the shell would run
+  // a full close (focus restore, layout change, the 280ms slide) and then a full open, for a
+  // handover that is meant to be one transition.
+  changesOpen = true;
+  closeActiveThread();
+  changesScope = scope;
+  changesScopeLabel = label;
+  // Paint BEFORE the shell opens: `setOccupant` transitions the dock in, and a frame that shows
+  // the frame before its contents is the flash this ordering exists to avoid.
+  paintChanges();
+  paneShell?.setOccupant("changes");
+  scheduleAttribution(); // repaint the lane in its new, pane-scoped lit set
+};
+
+const closeChanges = (): void => {
+  changesOpen = false;
+  changesScope = null;
+  changesScopeLabel = undefined;
+  selectedAct = null;
+  clearChangesPane($("pane"));
+  // Only give up the dock if Changes is still the occupant. A close that fires after the Margin
+  // has already taken the seat would otherwise shut a pane it does not own.
+  if (paneShell !== null && paneShell.occupant() === "changes") paneShell.setOccupant(null);
+  paintChanges();
+  scheduleAttribution();
+};
+
+changesControl.onToggle(() => { if (changesOpen) closeChanges(); else openChanges(); });
+
+// Clicking a lane mark scopes the pane to that block. Exactly how the Margin already behaves:
+// you do not choose "thread mode", you click a comment. Clicking the same block again unscopes.
+$("editor").addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const block = target?.closest<HTMLElement>("[data-lane-mark][data-z][id]") ?? null;
+  if (block === null) return;
+  // Only the lane strip itself, never the prose: a click in the text is a caret placement, and
+  // the strip is drawn OUTSIDE the block's own box, to its left.
+  if (event.clientX > block.getBoundingClientRect().left) return;
+  event.preventDefault();
+  if (changesOpen && changesScope === block.id) { closeChanges(); return; }
+  openChanges(block.id, block.textContent?.trim().slice(0, 48));
+});
 
 // INVARIANT: nothing in this repaint seam may be O(history). The editor's live doc
 // (`editor.doc`, txn-loop's in-place mutation) is the only doc a keypress reads; `client.doc`
@@ -1067,6 +1228,11 @@ const connect = (): void => {
         }),
       });
       paintAttention();
+      // The ledger grew. The masthead dot, the open pane and the lane all answer from it, and
+      // all three are repainted from this one call -- there is no second place an arrival is
+      // folded into the Changes surface.
+      paintChanges();
+      scheduleAttribution();
       const startsUnread = !attentionReadFiles.has(frame.file);
       if (attentionChanged && startsUnread && activity?.thread !== undefined) {
         const thread = activity.thread;
@@ -1200,7 +1366,14 @@ const load = async (): Promise<void> => {
   // nothing after this line ever re-appends or replaces it.
   paneShell = createPaneShell({
     paneEl: $("pane"),
-    onClose: closeActiveThread,
+    // The shell owns Escape, and the dock now has two occupants -- so the shell must ask WHO is
+    // sitting in it rather than assume the Margin. Routing this to `closeActiveThread` alone
+    // would leave `changesOpen` true with the dock shut: the glyph would read pressed, the
+    // ledger would still be mounted, and the next repaint would disagree with the screen.
+    onClose: () => {
+      if (paneShell !== null && paneShell.occupant() === "changes") closeChanges();
+      else closeActiveThread();
+    },
     onLayoutChange: scheduleConversationLayoutRefresh,
     restoreFocus: () => {
       if (lastPaneHandle !== null && commentsSidebarVisible) {
@@ -1383,6 +1556,11 @@ const load = async (): Promise<void> => {
     // cancel-on-teardown hook going in here.
     doc: () => (editor === null ? null : editor.doc),
     index: () => attributionIndexFor(client!.files()),
+    // ONE LEDGER, second consumer. The lane's amber and the pane's unread rows are the same
+    // fact: both come out of `changesView` over `attentionReadFiles`, and neither is derived
+    // anywhere else. `changesActs()` is memoized on two O(1) counts precisely because this
+    // accessor runs on every scheduled attribution paint -- see its own comment.
+    lit: () => changesView(changesActs(), attentionReadFiles, changesScope).lit,
   });
   paintAttribution();
   paintCommentControls();

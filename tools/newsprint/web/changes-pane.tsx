@@ -236,3 +236,38 @@ export const renderChangesPane = (
 ): void => {
   render(<Pane state={state} handlers={handlers} />, host);
 };
+
+/**
+ * The pane's OWN host element inside the dock, created once and reused.
+ *
+ * WHY THIS EXISTS, and why rendering into `#pane` directly is not the same thing. Preact's
+ * `render(vnode, parent)` treats a container it has not rendered into before as fair game: it
+ * claims the parent's existing children as "excess DOM" and reuses one of them for the new
+ * tree. Measured against this exact dock (preact 10.29): rendering `<div class="changes">`
+ * into `#pane` REBRANDED `#pane-body` -- id stripped, class overwritten -- because it is a
+ * `div` in the right position. The Margin's host would have been eaten by the Changes pane.
+ *
+ * `pane.ts` already answered this for the Margin with `bodyHost`, and its comment says why in
+ * the same words: two callers must never append into one parent and hope. This is that answer
+ * for the second occupant. Gated in changes-wiring.test.ts.
+ */
+export const CHANGES_HOST_ID = "pane-changes";
+
+export const changesPaneHost = (paneEl: HTMLElement): HTMLElement => {
+  const existing = paneEl.querySelector<HTMLElement>(`#${CHANGES_HOST_ID}`);
+  if (existing !== null) return existing;
+  const host = paneEl.ownerDocument.createElement("div");
+  host.id = CHANGES_HOST_ID;
+  paneEl.append(host);
+  return host;
+};
+
+/**
+ * Unmount the ledger. Closing the dock must leave no stale acts behind it -- the next occupant
+ * shares this frame, and a hidden pane holding last week's list is a screen-reader tree that
+ * disagrees with the screen.
+ */
+export const clearChangesPane = (paneEl: HTMLElement): void => {
+  const host = paneEl.querySelector<HTMLElement>(`#${CHANGES_HOST_ID}`);
+  if (host !== null) render(null, host);
+};

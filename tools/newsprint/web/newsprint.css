@@ -2145,6 +2145,14 @@ body.is-resizing-pane {
   line-height: 1.5;
 }
 
+/* ONE DOCK, TWO OCCUPANTS -- and only the CONTENTS fork. `#pane-body` and `#pane-composer` are
+   MARGIN organs and they are not merely idle under this occupant: `#pane-body` is `flex: 1 0
+   auto`, so it would spend the dock's whole height before the ledger got a pixel, and the
+   composer offers a place to write into a thread that is not open. The frame, the width
+   reservation and the resize edge stay `#pane`'s, untouched and unduplicated. */
+#pane[data-occupant="changes"] > #pane-body,
+#pane[data-occupant="changes"] > #pane-composer { display: none; }
+
 /* ---- the Changes pane ------------------------------------------------------------
    The record talking about the document. Second occupant of the SAME dock as the Margin --
    the frame, the reservation and the resize edge are `#pane`'s and are not duplicated here.

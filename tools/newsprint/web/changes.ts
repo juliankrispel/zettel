@@ -33,9 +33,9 @@ export interface TxnFileRef {
 /**
  * The three Store reads this module needs, and only those.
  *
- * Deliberately a structural interface rather than a `Client`: the pane needs the scrub reads,
- * not the whole client, so `applyExternal` and the write path stay unreachable from here by
- * construction. `Client` satisfies this shape as-is.
+ * Deliberately a structural interface rather than a `Client`: the pane needs these three Store
+ * history reads, not the whole client, so `applyExternal` and the write path stay unreachable
+ * from here by construction. `Client` satisfies this shape as-is.
  */
 export interface ChangesSource {
   readonly logKeys: () => readonly OrderedKey[];
@@ -250,3 +250,110 @@ export const actInk = (act: ChangeAct, source: ChangesSource): readonly ActInk[]
  */
 export const actsForBlock = (acts: readonly ChangeAct[], handle: string): readonly ChangeAct[] =>
   acts.filter((act) => act.blocks.some((block) => block.handle === handle));
+
+/**
+ * What the two surfaces that read this ledger each need, derived ONCE from ONE read set.
+ *
+ * The lane's amber and the pane's unread rows are the same fact wearing two clothes. Deriving
+ * them separately is how two watermarks are born, and a second watermark does not merely
+ * duplicate the first -- it drifts from it, and then each lies about the other. So this is the
+ * only place either is computed, and `readFiles` (attention-persistence.ts's reader-local set,
+ * the one the bell already keeps) is the only input it is computed from.
+ */
+export interface ChangesView {
+  /** The acts to paint, scoped if the reader scoped them. Newest first. */
+  readonly acts: readonly ChangeAct[];
+  /**
+   * Block keys changed since this reader last read -- the lane's lit set.
+   *
+   * PANE-SCOPED BY DEFAULT. A heavily worked record would otherwise open as a column of amber,
+   * which is noise rather than information.
+   */
+  readonly lit: ReadonlySet<string>;
+  /**
+   * Whether anything in the WHOLE record is unseen -- the masthead dot.
+   *
+   * Deliberately blind to the scope: a dot that goes dark because the reader happened to scope
+   * to a quiet block is a dot that lies about the document.
+   */
+  readonly unseen: boolean;
+}
+
+/**
+ * READ-ONLY, and structurally so: it takes a read SET and returns a view. There is no ledger
+ * writer in this signature, which is why rendering an act can never acknowledge it.
+ */
+export const changesView = (
+  acts: readonly ChangeAct[],
+  readFiles: ReadonlySet<string>,
+  scope: string | null,
+): ChangesView => {
+  const scoped = scope === null ? acts : actsForBlock(acts, scope);
+  const lit = new Set<string>();
+  for (const act of scoped) {
+    if (readFiles.has(act.file)) continue;
+    for (const block of act.blocks) lit.add(block.key);
+  }
+  return { acts: scoped, lit, unseen: acts.some((act) => !readFiles.has(act.file)) };
+};
+
+/** One arrival, as the ledger needs to see it: a filename, in the order this tab saw it. */
+export interface ArrivalRef {
+  readonly file: string;
+}
+
+/**
+ * The ledger, memoized -- because reading it sits in a seam that MUST NOT BE O(history).
+ *
+ * `changesActs()` is read by the lane's `lit` accessor, which runs on every scheduled attribution
+ * paint, and a build projects the head document (`docAt` + `readingOf` + a `footprintOf` per act).
+ * So the whole point of this function is the fast path: two integer comparisons, no allocation,
+ * no projection. It is the same shape `createAttributionIndexCache` uses next door.
+ *
+ * WHY THE KEY IS NOT SIMPLY "how many files does the client hold".
+ *
+ * The client's file array grows on every LOCAL COMMIT -- that is, while the reader is typing.
+ * Keying on it would rebuild the entire ledger on a seam whose whole invariant is that it does
+ * not walk the record. But keying on arrivals ALONE has the opposite hole: an arrival whose file
+ * the client does not yet hold is skipped (it cannot be read), and nothing would ever bring it
+ * back, because its landing changes the file count and not the arrival count.
+ *
+ * So the file count is consulted only when the last build actually skipped something. A build
+ * that read every arrival is complete, and a local commit cannot make it less so.
+ */
+export const createChangesLedger = (): ((
+  arrivals: readonly ArrivalRef[],
+  files: readonly TxnFileRef[],
+  source: ChangesSource,
+) => readonly ChangeAct[]) => {
+  let cache: {
+    readonly arrivals: number;
+    readonly files: number;
+    readonly skipped: boolean;
+    readonly acts: readonly ChangeAct[];
+  } | null = null;
+
+  return (arrivals, files, source) => {
+    if (
+      cache !== null
+      && cache.arrivals === arrivals.length
+      && (!cache.skipped || cache.files === files.length)
+    ) return cache.acts;
+
+    // Index the record's files ONCE. `Client.files()` is an array, so a `.find` per arrival would
+    // be O(record²) on a surface whose whole point is a long history.
+    const byName = new Map(files.map((f) => [f.name, f.json]));
+    let skipped = false;
+    const refs = arrivals.flatMap((arrival): TxnFileRef[] => {
+      const json = byName.get(arrival.file);
+      // An arrival whose file the client does not hold is not an act anyone can read. Skipping
+      // it is the refusal; there is no substitute envelope. It is also transient, which is
+      // exactly what `skipped` records -- see this function's own header.
+      if (json === undefined) { skipped = true; return []; }
+      return [{ name: arrival.file, json }];
+    });
+    const acts = buildChangeActs(refs, source);
+    cache = { arrivals: arrivals.length, files: files.length, skipped, acts };
+    return acts;
+  };
+};
