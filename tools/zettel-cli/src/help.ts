@@ -57,7 +57,7 @@ export interface VerbHelp {
 // CLAUDE.md tells guests every Example can be -- it parses, connects, is nulled by the butler
 // and cold-starts in silence, which is the failure a guest is least equipped to diagnose. A
 // placeholder refuses to be pasted instead.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "SERVER-ORIGIN"] as const;
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "SERVER-ORIGIN", "ROOT-DIR"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -357,6 +357,21 @@ export const VERBS: Record<string, VerbHelp> = {
       "inside that thread. Nothing is deleted — a retraction is itself a new write,\n" +
       "and --show-deleted still reveals it.",
   },
+  roots: {
+    usage: "zettel roots [add <dir> | remove <dir>]",
+    example: "zettel roots add ROOT-DIR",
+    prose:
+      "Shows or changes the folders your documents live in.\n" +
+      "The server serves every *.zettel under them, and a document's NAME is the\n" +
+      "shortest suffix of its path that no other document answers to — so these\n" +
+      "folders decide both what exists and what it is called. Adding one can\n" +
+      "therefore lengthen a name that used to be short; that is the one way a name\n" +
+      "moves, and it is why the long form always keeps working.\n" +
+      "Stored in ~/.config/zettel/roots.json, which is yours to open and edit.\n" +
+      "Overlapping folders are refused in either direction, naming the overlap:\n" +
+      "a root inside another would be walked twice and would silently rename its\n" +
+      "documents the day the outer one is removed.",
+  },
   seat: {
     usage: "zettel seat [--global] <dir-or-name> [name]",
     example: "zettel seat --global julian-krispel",
@@ -460,6 +475,9 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           is dead the moment that butler restarts — it is accepted, then silently
           resolves to a cold start. The live one is printed by 'watch --next --json'
           under 'resume'; paste that, never a token from a transcript.
+          ROOT-DIR is a folder your documents live in — 'zettel roots add ~/notes'
+          takes a real path, and adding one can lengthen a name that used to be
+          short, because a name is only as long as it must be to be unambiguous.
           SERVER-ORIGIN is the scheme, host and port of your server and NOTHING
           else — 'zettel edit' prints it as 'server:'. The document is never part
           of it: that comes from the <dir> you pass, so one place keeps one

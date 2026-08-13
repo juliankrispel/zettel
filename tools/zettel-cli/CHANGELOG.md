@@ -10,6 +10,24 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.11.0 — 2026-08-13
+
+- **New verb: `zettel roots`.** Shows the folders your documents live in; `zettel roots add <dir>`
+  and `zettel roots remove <dir>` change them. Stored in `~/.config/zettel/roots.json`, which is
+  yours to open and edit.
+- These folders decide two things at once, which is why the verb explains itself: the server serves
+  every `*.zettel` under them, and a document's NAME is the shortest suffix of its path that no
+  other document answers to. **Adding a root can therefore lengthen a name that used to be short** —
+  that is the one way a name moves, and it is why the long form always keeps working.
+- **Overlapping folders are refused in either direction, naming the overlap.** A root inside another
+  would have its tree walked twice, and removing the outer one later would silently rename the
+  documents under the inner one. The refusal says which folder covers which, so you can pick the one
+  you meant.
+- A root whose folder has since been deleted is **listed and marked `(missing)`** rather than hidden,
+  and can still be removed — fixing a stale entry must not require the entry to still resolve.
+- A corrupt or hand-mangled `roots.json` degrades to "no roots" rather than making every verb refuse,
+  the same way `seats.json` already does. Adding a root repairs the file.
+
 ## 0.10.0 — 2026-08-13
 
 - The collaboration verbs now say when a repository's agent instructions are **out of date**, not
