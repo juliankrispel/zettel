@@ -9,8 +9,10 @@
 import { test, expect, describe } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { changesView, createChangesLedger, createChangesView, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
-import type { Doc } from "@zettel/model";
+import { buildChangeActs, changesView, createChangesLedger, createChangesView, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import { doc, marker, text, tx, spliceAt, type Doc } from "@zettel/model";
+
+const pid = (agent: string, counter: number) => ({ agent, counter });
 import {
   changesPaneHost,
   clearChangesPane,
@@ -314,6 +316,119 @@ describe("the ledger memo", () => {
     expect(ledger(arrivals, [], source)).toHaveLength(0);
     expect(ledger(arrivals, [file("late.json")], source)).toHaveLength(1);
     expect(source.builds()).toBe(2);
+  });
+});
+
+// WHERE THE COST ACTUALLY LIVES, and the gate that keeps it there.
+//
+// The two memos above bound how OFTEN the ledger is built. This bounds what a build DOES. Measured
+// at 800 blocks / 2000 acts, an act costs 27us to build and `footprintOf` is 24.5us of it -- so an
+// eager build spent 90% of its time answering "which blocks did this touch" for acts nobody asked
+// about. Every arrival pays it, including the butler echoing back the reader's own commit.
+//
+// Counted through `logTxnAt`, which is `blocksOf`'s first call and therefore an exact count of
+// footprint resolutions. Counting `footprintOf` itself would mean stubbing a module the build is
+// supposed to really use.
+describe("blocks resolve for the acts something asks about, and no others", () => {
+  const countingSource = (): ChangesSource & { readonly resolved: () => number } => {
+    const head = doc(
+      marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"),
+      marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),
+    );
+    const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(head, 12, 0, [text(pid("julian", 0), "X")]));
+    let resolved = 0;
+    return {
+      doc: head,
+      logKeys: () => [0, 1, 2, 3].map((i) => ({ seq: i + 1, agent: "julian", counter: i })),
+      docAt: () => { throw new Error("history is for the ink alone"); },
+      logTxnAt: () => { resolved++; return txn; },
+      resolved: () => resolved,
+    };
+  };
+
+  const four = [0, 1, 2, 3].map((i) => ({
+    name: `julian.${i}.json`,
+    json: JSON.stringify({ tv: 0, agent: "julian", range: String(i), seq: i + 1, meta: { origin: "insert" }, ops: [] }),
+  }));
+
+  test("a build resolves nothing until an act is asked about", () => {
+    const source = countingSource();
+    const acts = buildChangeActs(four, source);
+
+    expect(acts, "a positive control: the build really did produce the acts").toHaveLength(4);
+    expect(source.resolved(), "and resolved no footprints doing it").toBe(0);
+  });
+
+  test("asking twice costs once", () => {
+    const source = countingSource();
+    const acts = buildChangeActs(four, source);
+
+    expect(acts[0]!.blocks).toHaveLength(1);
+    expect(source.resolved()).toBe(1);
+    expect(acts[0]!.blocks).toHaveLength(1);
+    expect(source.resolved(), "memoized per act, so the pane paying does not make the lane pay").toBe(1);
+  });
+
+  // THE CASE THIS EXISTS FOR. The lane is lit from the UNREAD acts alone, and a reader coming back
+  // to a long record has read nearly all of it. The eager form resolved the whole history to answer
+  // a question about three arrivals.
+  test("the lit set resolves the unread acts only", () => {
+    const source = countingSource();
+    const acts = buildChangeActs(four, source);
+    const read = new Set(acts.slice(1).map((a) => a.file)); // everything but the newest
+
+    const view = changesView(acts, read, null);
+
+    expect(view.lit.size, "a positive control: the newest act really did light a block").toBe(1);
+    expect(source.resolved(), "one unread act, one footprint").toBe(1);
+  });
+
+  // THE PIN ON THE LAZINESS, without which it would be a correctness bug rather than a saving.
+  //
+  // `source.doc` moves on every LOCAL COMMIT, and the ledger memo deliberately does not rebuild for
+  // those (a reader typing must not re-project the record). So between two builds the live document
+  // changes underneath a standing acts array. If the head were read at FIRST TOUCH, one act's
+  // blocks would resolve against a different document than its neighbour's, decided by whichever
+  // surface happened to look first -- the lane before the pane, or the pane before the lane. The
+  // build pins the version; only the resolution is deferred.
+  test("an act's blocks resolve against the document the build saw, not the one it is read in", () => {
+    const before = doc(
+      marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"),
+      marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),
+    );
+    const after = doc(
+      marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Rewritten"),
+      marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),
+    );
+    const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 12, 0, [text(pid("julian", 0), "X")]));
+    let live = before;
+    const source: ChangesSource = {
+      get doc() { return live; },
+      logKeys: () => [{ seq: 1, agent: "julian", counter: 0 }],
+      docAt: () => { throw new Error("history is for the ink alone"); },
+      logTxnAt: () => txn,
+    };
+
+    const acts = buildChangeActs([{
+      name: "julian.0.json",
+      json: JSON.stringify({ tv: 0, agent: "julian", range: "0", seq: 1, meta: { origin: "insert" }, ops: [] }),
+    }], source);
+
+    live = after; // the reader retitles the section; no arrival, so no rebuild
+
+    expect(acts[0]!.blocks[0]!.heading, "the heading as it stood when this ledger was built").toBe("Openings");
+  });
+
+  // The honest other half, stated so nobody reads the gate above as a promise it does not make:
+  // SCOPING is O(acts), because narrowing to one block has to ask every act whether it touched it.
+  // That is a click, not a frame, and it is the cost the pane opens with.
+  test("scoping to a block asks every act, by design", () => {
+    const source = countingSource();
+    const acts = buildChangeActs(four, source);
+
+    changesView(acts, new Set(), acts[0]!.blocks[0]!.handle);
+
+    expect(source.resolved()).toBe(4);
   });
 });
 

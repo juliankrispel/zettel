@@ -90,6 +90,9 @@ export interface ActBlock {
   readonly heading?: string;
 }
 
+/** The answer for an act with no canonical log position. Shared, so it allocates nothing. */
+const NO_BLOCKS: readonly ActBlock[] = Object.freeze([]);
+
 /** One block's text on either side of one act. Built on demand -- see `actInk`. */
 export interface ActInk {
   readonly key: string;
@@ -206,6 +209,12 @@ export const buildChangeActs = (
     readonly headingFor: (markerId: PositionId) => string | undefined;
   } | undefined;
   const head = () => (headCache ??= (() => {
+    // Read EAGERLY, at the moment the build meets its first act with a log position -- not later,
+    // when someone first touches that act's `blocks`. `source.doc` moves on every local commit and
+    // the ledger memo deliberately does NOT rebuild for those, so a doc read at first-touch would
+    // resolve one act's blocks against a newer document than its neighbour's, with the difference
+    // decided by which surface happened to look first. Pinning it here costs one property read and
+    // one memo hit; the expensive part below stays lazy.
     const d = source.doc;
     const reading = readingOf(d);
     // ONE resolver for the whole build, because its memo is what bounds the backward walks.
@@ -244,6 +253,10 @@ export const buildChangeActs = (
     }
     const activity = classifyTxnActivity(env.ops);
     const at = indexByKey.get(logIndexKey(env.seq, env.agent, rangeStart(env.range)));
+    // The head is pinned NOW if this act has a position, so every act in one build shares one
+    // document -- see `head`. What is deferred is the resolution, not the version.
+    if (at !== undefined) head();
+    let resolved: readonly ActBlock[] | undefined;
     acts.push({
       file: ref.name,
       seat: env.agent,
@@ -253,7 +266,22 @@ export const buildChangeActs = (
       ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
       ...(activity.thread === undefined ? {} : { thread: activity.thread }),
       logIndex: at ?? null,
-      blocks: at === undefined ? [] : blocksOf(at),
+      // LAZY, AND THAT IS THE WHOLE COST STORY OF THIS MODULE.
+      //
+      // `footprintOf` is 24.5us of the 27us an act costs to build (measured, 800 blocks / 2000
+      // acts). Building it for every act meant every arrival -- including the butler's echo of the
+      // reader's own commit -- paid 2000 footprints to answer a question almost none of them were
+      // asked. The lane's lit set walks the blocks of UNREAD acts only; a reader with three unread
+      // arrivals now pays three footprints where the eager form paid two thousand.
+      //
+      // A getter rather than a thunk, so `ChangeAct.blocks` keeps its type and not one caller
+      // changes. Memoized per act, so the pane paying for a row does not make the lane pay again.
+      // A getter is also EVALUATED BY SPREAD -- `{...act}` resolves it -- which is fine here and
+      // worth knowing before anyone adds one to a paint path.
+      get blocks(): readonly ActBlock[] {
+        if (at === undefined) return NO_BLOCKS;
+        return (resolved ??= blocksOf(at));
+      },
     });
   }
   return acts.reverse(); // pin (1): the pane reads newest first
