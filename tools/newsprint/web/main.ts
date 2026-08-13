@@ -78,7 +78,7 @@ import { createRemovedPassagePresenter } from "./removed-passage.ts";
 import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 import { installThemeControl } from "./theme.ts";
 import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
-import { actInk, createChangesLedger, createChangesView, type ChangeAct } from "./changes.ts";
+import { actInk, createChangesLedger, createChangesView, createInkCache, type ActInk, type ChangeAct } from "./changes.ts";
 import { changesPaneHost, clearChangesPane, renderChangesPane } from "./changes-pane.tsx";
 import { createChangesControl } from "./changes-control.tsx";
 
@@ -235,7 +235,16 @@ let attentionReadLedger: AttentionReadLedger | null = null;
 let changesOpen = false;
 let changesScope: string | null = null;
 let changesScopeLabel: string | undefined;
+/** The selected ROW's group key -- the newest transaction in that run. */
 let selectedAct: string | null = null;
+/**
+ * Rows the reader has opened to see the individual transactions inside them.
+ *
+ * Reader-local and deliberately not durable, for the same reason as `changesScope`: an expansion
+ * that survived a close would be a remembered mode, and the run it belonged to may not even exist
+ * on the next open once new arrivals extend it.
+ */
+let expandedRows = new Set<string>();
 const changesControl = createChangesControl($("changes-control-host"));
 // Updated only when the Attention model changes, then cheaply re-applied when editor paints
 // rebuild the rail. This keeps the keypress repaint seam O(rendered thread cards), not O(history).
@@ -939,6 +948,7 @@ const paintPane = (): void => {
     changesScope = null;
     changesScopeLabel = undefined;
     selectedAct = null;
+    expandedRows = new Set();
     clearChangesPane($("pane"));
     paintChanges(); // the masthead glyph un-presses and keeps its unseen dot
   }
@@ -1022,6 +1032,13 @@ const changesViewOf = createChangesView();
 const changesViewNow = () => changesViewOf(changesActs(), attentionReadFiles, changesScope);
 
 /**
+ * The rows' ink, memoized across paints. See `createInkCache` for why its key is the log SPAN and
+ * not the row's identity: a late-merged transaction shifts the indices the excerpt was read from
+ * without changing the filename it was filed under.
+ */
+const changesInk = createInkCache();
+
+/**
  * THE PANE'S EXCERPT IS NOT THE BLOCK.
  *
  * Nothing in this function acknowledges an arrival, and that is a GATE, not a note.
@@ -1037,28 +1054,51 @@ const paintChanges = (): void => {
   const view = changesViewNow();
   changesControl.setState({ open: changesOpen, unseen: view.unseen });
   if (!changesOpen) return;
-  // The expensive read, charged to exactly one act: the one the reader selected. `actInk`
-  // replays the document twice, so it is called here and nowhere else.
-  const chosen = selectedAct === null ? undefined : view.acts.find((a) => a.file === selectedAct);
+  const source = client;
+  // THE INK IS THE ROW, so every row is handed its own -- which is what makes this the one place
+  // the replays are counted. `groupInk` costs two `docAt` reads per ROW regardless of how many
+  // transactions the run holds, and `changesInk` memoizes on the span the ink was read from, so a
+  // repaint that changed nothing replays nothing.
+  const ink = new Map<string, readonly ActInk[]>();
+  const memberInk = new Map<string, readonly ActInk[]>();
+  if (source !== null) {
+    for (const group of view.groups) {
+      ink.set(group.key, changesInk(group, source));
+      // Only an OPENED run pays per-transaction. A closed one is a single row and reads as one.
+      if (!expandedRows.has(group.key)) continue;
+      for (const act of group.acts) memberInk.set(act.file, actInk(act, source));
+    }
+  }
   renderChangesPane(
     changesPaneHost($("pane")),
     {
-      acts: view.acts,
+      groups: view.groups,
       readFiles: attentionReadFiles,
       scope: changesScope,
       ...(changesScopeLabel === undefined ? {} : { scopeLabel: changesScopeLabel }),
       selected: selectedAct,
-      ink: chosen === undefined || client === null ? [] : actInk(chosen, client),
+      expanded: expandedRows,
+      ink,
+      memberInk,
+      since: view.since,
     },
     {
-      onSelect: (file) => {
-        selectedAct = selectedAct === file ? null : file;
+      onSelect: (key) => {
+        selectedAct = selectedAct === key ? null : key;
         paintChanges();
-        // Selecting an act lights its block in the EXISTING passage wash and scrolls to it. The
+        // Selecting a row lights its block in the EXISTING passage wash and scrolls to it. The
         // page acquires no other treatment: no redline ink on the document.
-        const act = view.acts.find((a) => a.file === file);
-        const handle = act?.blocks[0]?.handle;
+        const group = view.groups.find((g) => g.key === key);
+        const handle = group?.blocks[0]?.handle;
         if (handle !== undefined) requestPassageArrival(handle, "in-page-link");
+      },
+      onToggleExpand: (key) => {
+        // A fresh Set per toggle: `expandedRows` is read by a paint, and mutating the set the
+        // last paint was handed makes the two disagree about what it contained.
+        const next = new Set(expandedRows);
+        if (!next.delete(key)) next.add(key);
+        expandedRows = next;
+        paintChanges();
       },
       onClearScope: () => { changesScope = null; changesScopeLabel = undefined; paintChanges(); },
       onClose: () => { closeChanges(); },
@@ -1088,6 +1128,9 @@ const openChanges = (scope: string | null = null, label?: string): void => {
   // against the wider list. Clearing it here, alongside the scope it is scoped by, keeps the
   // two in lockstep the same way `closeChanges` already does below.
   selectedAct = null;
+  // Same lockstep, same reason: an opened run left standing across a re-scope would show its
+  // members under a list that no longer contains them.
+  expandedRows = new Set();
   // Paint BEFORE the shell opens: `setOccupant` transitions the dock in, and a frame that shows
   // the frame before its contents is the flash this ordering exists to avoid.
   paintChanges();
@@ -1100,6 +1143,7 @@ const closeChanges = (): void => {
   changesScope = null;
   changesScopeLabel = undefined;
   selectedAct = null;
+  expandedRows = new Set();
   clearChangesPane($("pane"));
   // Only give up the dock if Changes is still the occupant. A close that fires after the Margin
   // has already taken the seat would otherwise shut a pane it does not own.

@@ -9,7 +9,7 @@
 import { test, expect, describe } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { buildChangeActs, changesView, createChangesLedger, createChangesView, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import { buildChangeActs, changesView, createChangesLedger, createChangesView, groupActs, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
 import { doc, marker, text, tx, spliceAt, type Doc } from "@zettel/model";
 
 const pid = (agent: string, counter: number) => ({ agent, counter });
@@ -18,6 +18,7 @@ import {
   clearChangesPane,
   renderChangesPane,
   CHANGES_HOST_ID,
+  type ChangesPaneState,
 } from "./changes-pane.tsx";
 import { createChangesControl } from "./changes-control.tsx";
 
@@ -27,7 +28,7 @@ const act = (file: string, handles: readonly string[], key = handles[0] ?? "k"):
   agentShaped: false,
   kind: "revision",
   logIndex: 0,
-  blocks: handles.map((handle, i) => ({ key: `${key}:${i}`, handle })),
+  blocks: handles.map((handle, i) => ({ key: `${key}:${i}`, handle, text: `text of ${handle}` })),
 });
 
 describe("one ledger, two consumers", () => {
@@ -204,14 +205,22 @@ describe("the dock is shared, so the ledger needs a host of its own", () => {
     return pane;
   };
 
-  const state = {
-    acts: [act("a.json", ["H1"])],
+  const state: ChangesPaneState = {
+    groups: groupActs([act("a.json", ["H1"])]),
     readFiles: new Set<string>(),
     scope: null,
     selected: null,
-    ink: [],
+    expanded: new Set<string>(),
+    ink: new Map(),
+    memberInk: new Map(),
+    since: { rows: 0, hands: 0 },
   };
-  const handlers = { onSelect: () => {}, onClearScope: () => {}, onClose: () => {} };
+  const handlers = {
+    onSelect: () => {},
+    onToggleExpand: () => {},
+    onClearScope: () => {},
+    onClose: () => {},
+  };
 
   // THE MEASUREMENT THIS DEVIATION RESTS ON. Preact treats a container it has not rendered into
   // before as fair game: the parent's existing children are "excess DOM" and one of them is

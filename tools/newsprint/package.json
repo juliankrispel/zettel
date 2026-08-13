@@ -16,6 +16,7 @@
     "@zettel/markdown": "workspace:*",
     "@zettel/marginalia": "workspace:*",
     "@zettel/model": "workspace:*",
+    "@zettel/text-diff": "workspace:*",
     "@zettel/projection": "workspace:*",
     "@zettel/view-dom": "workspace:*",
     "lucide-preact": "^1.28.0",
