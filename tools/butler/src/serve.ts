@@ -1,4 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, resolve as resolvePath, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { idleWatch, type IdleExit } from "./idle.ts";
 import { createRecord, type RecordOptions, type ServedRecord } from "./server.ts";
@@ -25,7 +27,51 @@ import { refusalFor, resolve as resolveName, shelfFor, type Shelf } from "../../
 
 export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   readonly idleExit?: IdleExit;
+  /**
+   * The editor's static chrome — `index.html`, its stylesheet and its bundle.
+   *
+   * Absent means this server relays records and serves no page, which is what every test that
+   * predates the merge wants. Present means `GET /<name>/` is the editor.
+   */
+  readonly staticDir?: string;
 }
+
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
+  ".map": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".woff2": "font/woff2",
+  ".txt": "text/plain",
+};
+
+/**
+ * Send a file, refusing anything that resolves outside `root`.
+ *
+ * The containment check is on the RESOLVED path, not the requested one: `..` survives being
+ * decoded, joined and normalised, and only comparing the final absolute path can see where the
+ * request actually landed.
+ *
+ * IT IS UNREACHABLE OVER HTTP TODAY, and that is worth saying rather than leaving for someone to
+ * discover: the router refuses any path with a `..` segment before this runs, so no request can
+ * arrive here carrying one. Deleting it changes no test — measured, by deleting it. It stays as
+ * defence in depth with a real reason rather than a hopeful one: `sendFile` takes a root and a
+ * caller-supplied relative path, and the next caller may not have the router's refusal in front of
+ * it. The gate that has teeth is on the router's check, where the refusal actually happens.
+ */
+const sendFile = async (res: ServerResponse, root: string, relative: string): Promise<void> => {
+  const file = resolvePath(join(root, relative));
+  if (file !== root && !file.startsWith(root + sep)) {
+    res.writeHead(403, { "content-type": "application/json" });
+    return void res.end(JSON.stringify({ error: "that path is outside the directory it was asked of" }));
+  }
+  try {
+    const bytes = await readFile(file);
+    res.writeHead(200, { "content-type": CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream" });
+    res.end(bytes);
+  } catch {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: `no such file: ${relative}` }));
+  }
+};
 
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry { readonly name: string; readonly path: string }
@@ -37,6 +83,7 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
   const { idleExit: _idleExit, ...recordOpts } = opts;
 
   const records = new Map<string, ServedRecord>();
+  const staticRoot = opts.staticDir === undefined ? null : resolvePath(opts.staticDir);
 
   // The shelf is CACHED and re-read on a miss, rather than re-scanned per request or read once at
   // boot. Re-scanning every request costs a directory walk on the hot path; reading once means a
@@ -120,9 +167,31 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
       return sendJson(res, 409, JSON.stringify({ error: refusalFor(hit.found) }));
     }
     const doc = hit.found.doc;
-    if (!recordFor(doc.name, doc.path).handle(req, res, hit.rest, url)) {
-      sendJson(res, 404, JSON.stringify({ error: `no route for ${req.method} ${hit.rest}` }));
+
+    // THE PAGE, AND WHY THE TRAILING SLASH IS LOAD-BEARING. `index.html` references its stylesheet
+    // and bundle RELATIVELY (`./newsprint.css`). A browser resolves those against the directory of
+    // the current URL: at `/margin/` that is `/margin/newsprint.css`, and at `/margin` it is
+    // `/newsprint.css` — no document, 404, a blank editor. So the slashless form redirects rather
+    // than serving a page whose own links cannot load. The query rides along, or `?as=<seat>` is
+    // lost on the way and the editor opens with no seat.
+    if (staticRoot !== null) {
+      if (hit.rest === "/" && !pathname.endsWith("/")) {
+        res.writeHead(302, { location: `${pathname}/${url.search}` });
+        return void res.end();
+      }
+      if (hit.rest === "/") return void sendFile(res, staticRoot, "index.html");
+      // A record's own assets live under the record, not the chrome, and each record's are reached
+      // only through its own name.
+      if (hit.rest.startsWith("/assets/")) {
+        return void sendFile(res, resolvePath(join(doc.path, "assets")), hit.rest.slice("/assets/".length));
+      }
     }
+
+    if (recordFor(doc.name, doc.path).handle(req, res, hit.rest, url)) return;
+    // Not a record route. It may still be a file the page asked for -- the chrome is tried AFTER
+    // the record, so a static file can never shadow an endpoint.
+    if (staticRoot !== null && req.method === "GET") return void sendFile(res, staticRoot, hit.rest.slice(1));
+    sendJson(res, 404, JSON.stringify({ error: `no route for ${req.method} ${hit.rest}` }));
   });
 
   server.on("listening", () => idle.ready());
