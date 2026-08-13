@@ -10,6 +10,22 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.5.1 — 2026-08-13
+
+- `bodyReadings` is memoized on the `(store, markOps)` pair, so reading one block no longer costs
+  a whole-document reading and a verb that touches several no longer pays for each. Measured on
+  `docs/newsprint-lifetime.zettel` (36 blocks), in one process:
+
+  ```
+                          before      after
+    bodyReadings, 1st      58 ms      55 ms
+    bodyReadings, 2nd      48 ms       0 ms
+    every block once     1278 ms     0.1 ms
+  ```
+
+  A patch, not a minor: nothing about the tool's surface changed, and a single CLI invocation that
+  reads once is no faster. Board row 44.
+
 ## 0.5.0 — 2026-08-13
 
 - New: `zettel read <dir> --unanswered`. Lists threads you are in where somebody else spoke last —
