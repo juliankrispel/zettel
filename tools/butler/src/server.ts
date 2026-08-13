@@ -275,15 +275,57 @@ interface ButlerOptions {
   readonly name?: string;
 }
 
+/**
+ * What ONE RECORD is built from: `ButlerOptions` minus the two things that are facts about the
+ * process rather than about the record, plus the two things the process hands it.
+ *
+ * `name` does not appear because a name is a routing fact — it says where in this process's URL
+ * space the record answers, not anything about the record itself; the wrapper owns the prefix
+ * split and therefore owns the name.
+ *
+ * `idleExit` does not appear because the idle watch is per-process: continued existence is a
+ * property of the server, not of any one record it serves. The record is handed the live
+ * `IdleWatch` so its connection bookkeeping still reports, and never builds one of its own.
+ */
+export interface RecordOptions {
+  readonly eventSweepMs?: number;
+  readonly eventWatch?: boolean;
+  readonly eventRetentionLimit?: number;
+  readonly eventHeartbeatMs?: number;
+  /**
+   * Names THIS PROCESS'S MEMORY, which is why it is passed in rather than minted here. The event
+   * log and the parks are in memory and die with the process, so a resumed cursor has to be
+   * checked against the process that issued it, not against the document it was reading.
+   */
+  readonly epoch: string;
+  /** Per-process; see the note on `idleExit`'s absence above. */
+  readonly idle: IdleWatch;
+}
+
+/**
+ * One served record: the per-record state (event log, roster, working/selection claims, txn
+ * watcher) plus the handlers over it. It knows nothing about ports, names or prefixes.
+ */
+export interface ServedRecord {
+  /**
+   * Dispatch one request whose `/<name>` prefix has already been stripped — `path` is what is
+   * left, always starting with "/". Returns false when no route matched, so the caller can 404
+   * with whatever wording its own URL space calls for.
+   */
+  readonly handle: (req: IncomingMessage, res: ServerResponse, path: string, url: URL) => boolean;
+  /** Tear down the fs watcher and the sweep interval this record owns. */
+  readonly close: () => void;
+}
+
 const DEFAULT_EVENT_RETENTION_LIMIT = 1024;
 const DEFAULT_EVENT_HEARTBEAT_MS = 15_000;
 
-const eventRetentionLimitOf = (opts: ButlerOptions): number =>
+const eventRetentionLimitOf = (opts: RecordOptions): number =>
   Number.isInteger(opts.eventRetentionLimit) && (opts.eventRetentionLimit ?? 0) > 0
     ? opts.eventRetentionLimit as number
     : DEFAULT_EVENT_RETENTION_LIMIT;
 
-const eventHeartbeatMsOf = (opts: ButlerOptions): number =>
+const eventHeartbeatMsOf = (opts: RecordOptions): number =>
   Number.isInteger(opts.eventHeartbeatMs) && (opts.eventHeartbeatMs ?? 0) > 0
     ? opts.eventHeartbeatMs as number
     : DEFAULT_EVENT_HEARTBEAT_MS;
@@ -324,11 +366,6 @@ const threadKeysOf = (txn: unknown): readonly string[] => {
 
 const eventFrame = (e: ButlerEvent): string => `event: ${e.event}\ndata: ${JSON.stringify(e)}\n\n`;
 
-const sameDoc = (servedDocDir: string, claimedDocDir: string | null): boolean => {
-  if (claimedDocDir === null || claimedDocDir === "") return false;
-  return resolve(claimedDocDir) === servedDocDir;
-};
-
 // SSE: emit the name of every new txn file the watcher observes, plus a `presence` roster of
 // connections that named themselves with `?as=`. The roster is CONNECTION METADATA about
 // sockets this process already owns — no document byte is parsed to build it, so the relay
@@ -338,7 +375,6 @@ const handleEvents = (
   req: IncomingMessage,
   res: ServerResponse,
   as: string | null,
-  doc: string | null,
   sinceSeq: number | null,
   graceParam: string | null,
   leaseParam: string | null,
@@ -364,7 +400,14 @@ const handleEvents = (
   broadcastSelection: (only?: ServerResponse) => void,
   clearSelectionForSeat: (seat: string) => void,
 ): void => {
-  const claimsSeat = as !== null && as !== "" && sameDoc(servedDocDir, doc);
+  // THE PATH SAYS WHICH DOCUMENT; the query no longer has to. This used to also require
+  // `sameDoc(servedDocDir, doc)`, because one process served one record and a `?doc=` that
+  // disagreed with it was the only way to catch a client aimed at the wrong place. Now the
+  // record is chosen BY the `/<name>/` prefix before this code runs, so a seat claim cannot
+  // reach the wrong document to begin with -- the check had nothing left to protect, and
+  // keeping it would mean every client sending a record's absolute path to a server that
+  // already knows which record it is.
+  const claimsSeat = as !== null && as !== "";
 
   // GATED ON `claimsSeat`. Grace is a promise about a SEAT, and `endConnection` can only keep it
   // for a connection that holds one: `?as=X&grace=N` with no matching `doc=` claims no seat, so
@@ -525,16 +568,11 @@ const handleEvents = (
   if (as !== null && as !== "") broadcastPresence();
 };
 
-export const createButler = (docDir: string, opts: ButlerOptions = {}): Server => {
+export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord => {
   const servedDocDir = resolve(docDir);
-  // `candidatesFor` returns every string this path answers to, shortest first; the first is the
-  // bare name a document carries when nothing collides with it. One document per process today,
-  // so nothing can.
-  const name = opts.name ?? candidatesFor(servedDocDir)[0]!;
-  const prefix = `/${name}`;
   const txnsDir = join(servedDocDir, "txns");
   const book = createSeatBook();
-  const idle = idleWatch(opts.idleExit);
+  const idle = opts.idle;
   const eventLog: ButlerReplayEvent[] = [];
   const eventRetentionLimit = eventRetentionLimitOf(opts);
   const eventHeartbeatMs = eventHeartbeatMsOf(opts);
@@ -545,7 +583,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   // state: the record remains the source of truth and a restart rebuilds it below.
   const threadSubscribers = new Map<string, Set<string>>();
   const seenEvents = new Set<string>();
-  const epoch = randomUUID();
+  const epoch = opts.epoch;
   let nextEventSeq = 1;
   let retainedEventFloor = 0;
   let lastRoster = "";
@@ -821,6 +859,127 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     sendJson(res, 200, JSON.stringify({ ok: true }));
   };
 
+  const handle = (req: IncomingMessage, res: ServerResponse, path: string, url: URL): boolean => {
+    if (req.method === "GET" && path === "/doc") { handleGetDoc(res, servedDocDir, txnsDir); return true; }
+    if (req.method === "GET" && path === "/txns") { handleGetTxns(res, txnsDir, url.searchParams.get("since")); return true; }
+    // A ONE-SHOT read of the same in-memory roster the `presence` frames carry. `zettel watch`
+    // routes its dispatch on this (spec Part B: roster-present → the holder answers,
+    // roster-absent → spawn) and must stay connectionless: holding /events open purely to learn
+    // who is connected would reintroduce the reconnect concern the directory-watch transport
+    // exists to delete. Reads butler state only — never a record byte (§ 5, presence is
+    // ephemeral), which roster.test.ts asserts rather than assumes.
+    if (req.method === "GET" && path === "/roster") {
+      res.writeHead(200, { ...CORS, "content-type": "application/json" });
+      res.end(rosterJson());
+      return true;
+    }
+    if (req.method === "GET" && path === "/events") {
+      const rawSince = url.searchParams.get("since");
+      const clientEpoch = url.searchParams.get("epoch");
+      const parsedSince = rawSince === null ? null : Number(rawSince);
+      const requestedSince =
+        parsedSince !== null && Number.isInteger(parsedSince) && parsedSince >= 0 ? parsedSince : null;
+      const sinceSeq = clientEpoch !== null && clientEpoch !== epoch ? null : requestedSince;
+      if (sinceSeq !== null && sinceSeq < retainedEventFloor) {
+        sendJson(
+          res,
+          409,
+          JSON.stringify({
+            error:
+              `events cursor ${sinceSeq} is older than retained event floor ${retainedEventFloor}; ` +
+              "reconnect without since to avoid a silent gap",
+            since: sinceSeq,
+            retainedFloor: retainedEventFloor,
+          }),
+        );
+        return true;
+      }
+      handleEvents(
+        req,
+        res,
+        url.searchParams.get("as"),
+        sinceSeq,
+        url.searchParams.get("grace"),
+        url.searchParams.get("lease"),
+        url.searchParams.get("wakeAgents") === "1",
+        servedDocDir,
+        epoch,
+        nextEventSeq - 1,
+        () => nextEventSeq - 1,
+        retainedEventFloor,
+        book,
+        idle,
+        eventLog,
+        eventHeartbeatMs,
+        broadcastPresence,
+        broadcastWorking,
+        broadcastSelection,
+        clearSelectionForSeat,
+      );
+      return true;
+    }
+    if (req.method === "POST" && path === "/working") {
+      void handlePostWorking(req, res).catch(() => sendError(res, 500, "working claim failed"));
+      return true;
+    }
+    if (req.method === "POST" && path === "/working/clear") {
+      void handleClearWorking(req, res).catch(() => sendError(res, 500, "working clear failed"));
+      return true;
+    }
+    if (req.method === "POST" && path === "/selection") {
+      void handlePostSelection(req, res).catch(() => sendError(res, 500, "selection claim failed"));
+      return true;
+    }
+    if (req.method === "POST" && path === "/selection/clear") {
+      void handleClearSelection(req, res).catch(() => sendError(res, 500, "selection clear failed"));
+      return true;
+    }
+    if (req.method === "POST" && path === "/seat/ack") {
+      void handleAckSeat(req, res).catch(() => sendError(res, 500, "seat acknowledgement failed"));
+      return true;
+    }
+    if (req.method === "POST" && path === "/seat/release") {
+      void handleReleaseSeat(req, res).catch(() => sendError(res, 500, "seat release failed"));
+      return true;
+    }
+    if (req.method === "POST" && path === "/txn") {
+      void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
+      return true;
+    }
+    if (req.method === "POST" && path === "/asset") {
+      void handlePostAsset(req, res, servedDocDir).catch(() => sendError(res, 500, "asset write failed"));
+      return true;
+    }
+    return false;
+  };
+
+  return {
+    handle,
+    close: () => {
+      eventWatcher?.close();
+      if (eventTimer) clearInterval(eventTimer);
+    },
+  };
+};
+
+export const createButler = (docDir: string, opts: ButlerOptions = {}): Server => {
+  const servedDocDir = resolve(docDir);
+  // `candidatesFor` returns every string this path answers to, shortest first; the first is the
+  // bare name a document carries when nothing collides with it. One document per process today,
+  // so nothing can.
+  const name = opts.name ?? candidatesFor(servedDocDir)[0]!;
+  const prefix = `/${name}`;
+  const idle = idleWatch(opts.idleExit);
+  // ONE EPOCH PER PROCESS, not per record. It names this process's memory -- the event log and
+  // the parks live in it and die with it -- so a client's resumed cursor is checked against the
+  // process that issued the numbers, and every record this process serves speaks of the same one.
+  const epoch = randomUUID();
+  // `name` and `idleExit` stop here: the first is a fact about this server's URL space, the
+  // second about this process's lifetime. The record is handed the live `IdleWatch`, never the
+  // settings to build its own -- see RecordOptions.
+  const { name: _name, idleExit: _idleExit, ...recordOpts } = opts;
+  const record = createRecord(docDir, { ...recordOpts, epoch, idle });
+
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "OPTIONS") { res.writeHead(204, CORS); return void res.end(); } // CORS preflight
@@ -841,78 +1000,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         error: `this server serves ${JSON.stringify(name)}; ${JSON.stringify(named)} is not one of its routes`,
       }));
     }
-    if (req.method === "GET" && path === "/doc") return handleGetDoc(res, servedDocDir, txnsDir);
-    if (req.method === "GET" && path === "/txns") return handleGetTxns(res, txnsDir, url.searchParams.get("since"));
-    // A ONE-SHOT read of the same in-memory roster the `presence` frames carry. `zettel watch`
-    // routes its dispatch on this (spec Part B: roster-present → the holder answers,
-    // roster-absent → spawn) and must stay connectionless: holding /events open purely to learn
-    // who is connected would reintroduce the reconnect concern the directory-watch transport
-    // exists to delete. Reads butler state only — never a record byte (§ 5, presence is
-    // ephemeral), which roster.test.ts asserts rather than assumes.
-    if (req.method === "GET" && path === "/roster") {
-      res.writeHead(200, { ...CORS, "content-type": "application/json" });
-      return void res.end(rosterJson());
-    }
-    if (req.method === "GET" && path === "/events") {
-      const rawSince = url.searchParams.get("since");
-      const clientEpoch = url.searchParams.get("epoch");
-      const parsedSince = rawSince === null ? null : Number(rawSince);
-      const requestedSince =
-        parsedSince !== null && Number.isInteger(parsedSince) && parsedSince >= 0 ? parsedSince : null;
-      const sinceSeq = clientEpoch !== null && clientEpoch !== epoch ? null : requestedSince;
-      if (sinceSeq !== null && sinceSeq < retainedEventFloor) {
-        return sendJson(
-          res,
-          409,
-          JSON.stringify({
-            error:
-              `events cursor ${sinceSeq} is older than retained event floor ${retainedEventFloor}; ` +
-              "reconnect without since to avoid a silent gap",
-            since: sinceSeq,
-            retainedFloor: retainedEventFloor,
-          }),
-        );
-      }
-      return handleEvents(
-        req,
-        res,
-        url.searchParams.get("as"),
-        url.searchParams.get("doc"),
-        sinceSeq,
-        url.searchParams.get("grace"),
-        url.searchParams.get("lease"),
-        url.searchParams.get("wakeAgents") === "1",
-        servedDocDir,
-        epoch,
-        nextEventSeq - 1,
-        () => nextEventSeq - 1,
-        retainedEventFloor,
-        book,
-        idle,
-        eventLog,
-        eventHeartbeatMs,
-        broadcastPresence,
-        broadcastWorking,
-        broadcastSelection,
-        clearSelectionForSeat,
-      );
-    }
-    if (req.method === "POST" && path === "/working")
-      return void handlePostWorking(req, res).catch(() => sendError(res, 500, "working claim failed"));
-    if (req.method === "POST" && path === "/working/clear")
-      return void handleClearWorking(req, res).catch(() => sendError(res, 500, "working clear failed"));
-    if (req.method === "POST" && path === "/selection")
-      return void handlePostSelection(req, res).catch(() => sendError(res, 500, "selection claim failed"));
-    if (req.method === "POST" && path === "/selection/clear")
-      return void handleClearSelection(req, res).catch(() => sendError(res, 500, "selection clear failed"));
-    if (req.method === "POST" && path === "/seat/release")
-      return void handleReleaseSeat(req, res).catch(() => sendError(res, 500, "seat release failed"));
-    if (req.method === "POST" && path === "/seat/ack")
-      return void handleAckSeat(req, res).catch(() => sendError(res, 500, "seat acknowledgement failed"));
-    if (req.method === "POST" && path === "/txn")
-      return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
-    if (req.method === "POST" && path === "/asset")
-      return void handlePostAsset(req, res, servedDocDir).catch(() => sendError(res, 500, "asset write failed"));
+    if (record.handle(req, res, path, url)) return;
     sendError(res, 404, `no route for ${req.method} ${path}`);
   });
   // PIN 2: the countdown starts when the socket is SERVING, not when the process started. Cold
@@ -920,8 +1008,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   // spawn and steady state -- there is no separate initial grace period to get wrong.
   server.on("listening", () => idle.ready());
   server.on("close", () => {
-    eventWatcher?.close();
-    if (eventTimer) clearInterval(eventTimer);
+    record.close();
     idle.stop();
   });
   return server;

@@ -491,10 +491,42 @@ test("with --butler, hello baselines the reconnect cursor before any replay", as
   const first = new URL(eventUrls[0]!);
   assert.equal(first.origin + first.pathname, `http://butler.test/${docName(dir)}/events`);
   assert.equal(first.searchParams.get("as"), SELF);
-  assert.equal(first.searchParams.get("doc"), resolve(dir));
+  // THE PATH IS THE DOCUMENT'S IDENTITY NOW. This asserted `doc=<absolute record path>`, which was
+  // how a client proved which record it meant when one process served exactly one; the server
+  // chooses the record from `/<name>/` before a seat claim is read, so sending it is sending a
+  // second address that can only ever disagree with the first.
+  assert.equal(first.searchParams.get("doc"), null, "the record's path is not sent as a query parameter");
   assert.ok(eventUrls[1]!.includes("since=42"), "first hello defines the reconnect cursor");
   assert.ok(eventUrls[1]!.includes("epoch=epoch-a"), "cursor is scoped to the hello epoch");
   assert.equal(lines.some((l) => l.includes("events unavailable")), false);
+});
+
+test("a base with a trailing slash still produces exactly one separator", async () => {
+  // TWO JOINS WHERE THERE USED TO BE ONE: `${server}` + `/${name}` + `/events`. This drives the
+  // REAL join in watch/index.ts, not a string built here -- the first version of this test
+  // concatenated the URL itself and asserted its own arithmetic, which is a gate that cannot fail
+  // for the reason it names. The sibling failure, a query on the base landing before the path, is
+  // refused at the `--server` boundary and gated in server-address.test.ts.
+  const eventUrls: string[] = [];
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    const route = routeOf(href);
+    if (route === `/${docName(dir)}/roster`) return new Response("[]", { status: 200 });
+    if (route !== `/${docName(dir)}/events`) return new Response("not found", { status: 404 });
+    eventUrls.push(href);
+    return new Response(new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(eventFrame("hello", { event: "hello", seq: 0, epoch: "e" })));
+        c.close();
+      },
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  w = runWatch(dir, SELF, { butler: `http://butler.test/${docName(dir)}/`, debounceMs: 10, log: () => {} });
+  await until(() => eventUrls.length >= 1, 8000);
+  assert.equal(new URL(eventUrls[0]!).pathname, `/${docName(dir)}/events`, "no doubled separator");
 });
 
 test("with --butler, a changed hello epoch rebases the cursor to that process head", async () => {

@@ -290,7 +290,11 @@ const connectButlerEvents = (
       // epoch+seq. Compared against the hello below, because the two disagreeing is a diagnosis
       // nothing else can make -- see the log line there.
       let sentAnchor = false;
-      const params = new URLSearchParams({ as: self, doc: docDir });
+      // No `doc=`: the document is the `/<name>/` segment of the URL now, and the server chooses
+      // the record from it before a seat claim is even considered. Sending a record's absolute
+      // path to a server that already knows which record it is was the old way to prove we meant
+      // this one, and there is nothing left for it to prove.
+      const params = new URLSearchParams({ as: self });
       if (graceMs > 0) params.set("grace", String(graceMs));
       if (leaseMs > 0) params.set("lease", String(leaseMs));
       if (wakeOnAgents) params.set("wakeAgents", "1");
