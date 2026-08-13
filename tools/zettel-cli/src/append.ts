@@ -12,6 +12,10 @@ export interface AppendOptions {
   readonly before?: string | null;
   readonly after?: string | null;
   readonly message?: string | null;
+  /** The user-facing verb whose placement flag is being resolved. */
+  readonly placementDoor?: "append" | "image";
+  /** Runs after parsing/placement validation but before the transaction becomes durable. */
+  readonly prepareWrite?: () => void;
 }
 
 const createdBlockHandles = (doc: Doc, fileJson: string): readonly string[] => {
@@ -58,7 +62,13 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
   if (!markdown || !markdown.trim()) throw new Error("zettel append: empty markdown");
   const { baseJson, txns } = readDir(dir);
   const client = new Client(seat, baseJson, txns);
-  const placement = appendPlacement(client.doc, dir, opts.before ?? null, opts.after ?? null);
+  const placement = appendPlacement(
+    client.doc,
+    dir,
+    opts.before ?? null,
+    opts.after ?? null,
+    opts.placementDoor ?? "append",
+  );
   const minted = placement.at === undefined
     ? client.append(markdown, Date.now())
     : client.appendAt(markdown, placement.at, placement.parent, Date.now());
@@ -70,6 +80,9 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
   // fallback. Once writeTxn succeeds, the only remaining operation is printing this inert string:
   // a reading/projection failure can never turn a completed append into silent output.
   const confirmation = appendConfirmation(client.doc, file.json, file.name, seat, placed);
+  // Image import uses this boundary: an invalid placement must not copy orphaned bytes, while a
+  // failed copy must never leave the record pointing at an asset that does not exist.
+  opts.prepareWrite?.();
   writeTxn(dir, file);
   console.log(confirmation);
 };

@@ -321,23 +321,29 @@ const descendantOf = (row: BlockReading, ancestor: string, byHandle: ReadonlyMap
   return false;
 };
 
-export const appendPlacement = (doc: Doc, dir: string, before: string | null, after: string | null): AppendPlacement => {
+export const appendPlacement = (
+  doc: Doc,
+  dir: string,
+  before: string | null,
+  after: string | null,
+  verb: "append" | "image" = "append",
+): AppendPlacement => {
   if (before !== null && after !== null) {
-    throw new Error("zettel append: --before and --after are mutually exclusive. Nothing was written.");
+    throw new Error(`zettel ${verb}: --before and --after are mutually exclusive. Nothing was written.`);
   }
   const handle = before ?? after;
   if (handle === null) return { at: undefined, parent: undefined, target: null };
   // Routed through the shared resolver (R6, review round 2, BINDING ruling) rather than calling
   // blockReading directly: a thread/reply handle in this slot now gets the same grain diagnosis
   // every other block-taking door gives, instead of the retired "block handle not found"
-  // wording echoing the raw labelled string verbatim. The door names the FLAG actually used
-  // (`append --before` / `append --after`), not just the verb, since that is what the reader
-  // typed. requireHandle's own message doesn't carry "Nothing was written." — every other
+  // wording echoing the raw labelled string verbatim. The door names the VERB and flag actually
+  // used (`append --before`, `image --after`), since that is what the reader typed.
+  // requireHandle's own message doesn't carry "Nothing was written." — every other
   // refusal in this module does, and that guarantee is load-bearing in an append-only record —
   // so it is appended here rather than lost in translation.
   const found = (() => {
     try {
-      return requireHandle(doc, dir, handle, { accept: ["block"], door: `append --${before !== null ? "before" : "after"}` });
+      return requireHandle(doc, dir, handle, { accept: ["block"], door: `${verb} --${before !== null ? "before" : "after"}` });
     } catch (e) {
       // `requireHandle`'s refusals end in a full stop (src/handles.ts terminates the base
       // sentence at the source), so this only has to add the clause this module owns.
@@ -346,11 +352,11 @@ export const appendPlacement = (doc: Doc, dir: string, before: string | null, af
   })();
   // `accept: ["block"]` means every other grain has already thrown; this narrows the union the
   // same way `requireBodyBlock` (src/index.ts) does for its own callers.
-  if (found.kind !== "block") throw new Error(`append: unreachable — requireHandle's accept guarantees the grain`);
+  if (found.kind !== "block") throw new Error(`${verb}: unreachable — requireHandle's accept guarantees the grain`);
   const target = found.reading;
   if (target.parent !== undefined && (offsetOf(doc, target.parent) === null || isDeleted(doc, target.parent))) {
     throw new Error(
-      `zettel append: block ${target.handle} is contained by a reading-only shadow because its recorded parent is not live. ` +
+      `zettel ${verb}: block ${target.handle} is contained by a reading-only shadow because its recorded parent is not live. ` +
       "Repair the structure before placing a sibling. Nothing was written.",
     );
   }

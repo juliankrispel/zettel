@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.7.0 — 2026-08-13
+
+- `zettel image` now accepts `--before <block-handle>` and `--after <block-handle>`, using the
+  same permanent-handle placement rules as `append`, and its receipt prints the reusable
+  content-addressed asset path.
+- A placement flag immediately after the source file now refuses before importing bytes or
+  writing a transaction. Previously that natural but unsupported spelling exited successfully
+  and silently stored the flag and handle as the image's alt text.
+
 ## 0.6.0 — 2026-08-13
 
 - A one-shot `watch --next` now leaves its seat parked for a bounded grace period (120 seconds by

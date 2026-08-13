@@ -150,12 +150,14 @@ export const VERBS: Record<string, VerbHelp> = {
       "own name starts with a dash.)",
   },
   image: {
-    usage: "zettel image [-m <message>] <dir> <file> [alt text]",
+    usage: "zettel image [--before <block-handle>] [--after <block-handle>] [-m <message>] <dir> <file> [alt text]",
     example: `zettel image thesis.zettel diagram.png "Concurrent edits"`,
     prose:
       "Imports a PNG, JPEG, GIF, or WebP into the record's content-addressed assets/\n" +
-      "directory and appends a durable block image reference. The record stores only the\n" +
-      "hash path and alt text; identical bytes are stored once.",
+      "directory and writes a durable block image reference. --before/--after place it beside\n" +
+      "a permanent block handle; put placement options before <dir>, never in the alt-text tail.\n" +
+      "The receipt prints the reusable asset path. The record stores only that hash path and\n" +
+      "alt text; identical bytes are stored once.",
   },
   read: {
     usage: "zettel read <dir> [--markdown] [--handles] [--json] [--authors] [--comments] [--show-deleted] [--block <handle>] [--context N] [--thread <handle>] [--since <seq>]",

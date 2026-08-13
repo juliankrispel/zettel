@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +59,8 @@ const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const ROOT = mkdtempSync(join(tmpdir(), "zettel-handle-grammar-"));
+const IMAGE = join(ROOT, "pixel.png");
+writeFileSync(IMAGE, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 const ENV = { ...process.env, ZETTEL_AGENT: "julian", XDG_CONFIG_HOME: join(ROOT, "config"), ZETTEL_NO_BROWSER: "1" };
 
 const run = (args: readonly string[]): SpawnSyncReturns<string> =>
@@ -178,6 +180,8 @@ zettel(["init", HDIR]);
 const APPEND_OUT = zettel(["append", HDIR, "The argument begins here."]);
 const HANDLES_OUT = zettel(["read", HDIR, "--handles"]);
 const HBLOCK = BLOCK_ROW.exec(HANDLES_OUT)![1]!;
+const IMAGE_OUT = zettel(["image", HDIR, IMAGE, "Harvest diagram"]);
+const HIMAGE = /\bblock=(\S+)/.exec(IMAGE_OUT)![1]!;
 const COMMENT_OUT = zettel(["comment", HDIR, HBLOCK, "Is this the strongest form?"]);
 const HTHREAD = / thread (\S+)/.exec(COMMENT_OUT)![1]!;
 const REPLY_OUT = zettel(["reply", HDIR, HTHREAD, "Beat one: zebras.\n---\nBeat two: narwhals."]);
@@ -215,6 +219,7 @@ const ANSWER_OUT = zettel(["answer", WDIR, WAKE_FILE, "answered via the wake fil
 const DOORS: readonly Door[] = [
   { label: "read --handles", pieces: HANDLES_OUT.split(/\s+/u), prints: { block: HBLOCK } },
   { label: "append", pieces: APPEND_OUT.split(/\s+/u), prints: { block: HBLOCK } },
+  { label: "image", pieces: IMAGE_OUT.split(/\s+/u), prints: { block: HIMAGE } },
   { label: "comment", pieces: COMMENT_OUT.split(/\s+/u), prints: { block: HBLOCK, thread: HTHREAD } },
   { label: "reply", pieces: REPLY_OUT.split(/\s+/u), prints: { thread: HTHREAD } },
   { label: "read --comments", pieces: COMMENTS_OUT.split(/\s+/u), prints: { thread: HTHREAD, reply: HREPLY } },
@@ -359,6 +364,28 @@ const SLOTS: readonly Slot[] = [
     },
   },
   {
+    verb: "image", label: "image --before", door: "image --before",
+    argv: (f, h) => ["image", "--before", h, f.dir, IMAGE, "Grammar image before."],
+    accepts: { block: "act", thread: "refuse", reply: "refuse" },
+    acted: (f) => {
+      const markdown = zettel(["read", f.dir, "--markdown"]);
+      const inserted = markdown.indexOf("Grammar image before.");
+      const at = markdown.indexOf("The argument begins here.");
+      return inserted >= 0 && at >= 0 && inserted < at;
+    },
+  },
+  {
+    verb: "image", label: "image --after", door: "image --after",
+    argv: (f, h) => ["image", "--after", h, f.dir, IMAGE, "Grammar image after."],
+    accepts: { block: "act", thread: "refuse", reply: "refuse" },
+    acted: (f) => {
+      const markdown = zettel(["read", f.dir, "--markdown"]);
+      const inserted = markdown.indexOf("Grammar image after.");
+      const at = markdown.indexOf("The argument begins here.");
+      return inserted >= 0 && at >= 0 && inserted > at;
+    },
+  },
+  {
     verb: "comment", label: "comment", door: "comment",
     argv: (f, h) => ["comment", f.dir, h, "a new thread"],
     accepts: { block: "act", thread: "refuse", reply: "refuse" },
@@ -459,8 +486,8 @@ test("every slot in the table names a verb the dispatcher knows", () => {
 // which would sweep in verbs that PRINT handles rather than TAKE them — `find` and `watch` above
 // all, whose job in this gate is to be a SOURCE of forms, not a slot.
 //
-// Today this selects exactly: append, read, comment, revise, remove, reply, answer, react,
-// resolve, retract. Everything else in VERBS (init, bootstrap, edit, image, find, seat, watch,
+// Today this selects exactly: append, image, read, comment, revise, remove, reply, answer,
+// react, resolve, retract. Everything else in VERBS (init, bootstrap, edit, find, seat, watch,
 // stat) declares no handle argument.
 const TAKES_A_HANDLE = /<[^>]*handle[^>]*>|\[[^\]]*handle[^\]]*\]|<thread>|<target>|\[reply\]|--block <|--thread </i;
 

@@ -920,6 +920,10 @@ const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expec
 const isMisplacedSurgicalReviseOption = (value: string): boolean =>
   SURGICAL_REVISE_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
 
+const IMAGE_PLACEMENT_OPTIONS = ["--before", "--after"] as const;
+const isMisplacedImagePlacementOption = (value: string): boolean =>
+  IMAGE_PLACEMENT_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
+
 // The seat the current command actually acted as, recorded by requireAgent so the verbs can
 // echo it without each re-deriving it.
 let ACTING: SeatRead | null = null;
@@ -1197,8 +1201,8 @@ const main = async (): Promise<void> => {
   if (message !== null && !messageVerbs.has(verb ?? "")) {
     throw new Error(`zettel: -m/--message belongs to a record write verb, not ${verb ?? "this command"}`);
   }
-  if ((APPEND_BEFORE !== null || APPEND_AFTER !== null) && verb !== "append") {
-    throw new Error(`zettel: --before/--after belong to append, not ${verb ?? "this command"}`);
+  if ((APPEND_BEFORE !== null || APPEND_AFTER !== null) && verb !== "append" && verb !== "image") {
+    throw new Error(`zettel: --before/--after belong to append or image, not ${verb ?? "this command"}`);
   }
   const hasSurgicalOption = REVISE_READING !== null || REVISE_OLD !== null || REVISE_NEW !== null ||
     REVISE_AT !== null || REVISE_EXPECT !== null || flags.has("require-fresh");
@@ -1352,7 +1356,18 @@ const main = async (): Promise<void> => {
   else if (verb === "image") {
     warnIfUnbootstrapped(verb, dir);
     if (!rest[0]) usage();
-    else cmdImage(dir, rest[0], text(1), requireAgent(dir), message);
+    else if (rest[1] !== undefined && isMisplacedImagePlacementOption(rest[1])) {
+      throw new Error(
+        `image: ${rest[1]} must precede <dir>; move it and its block handle before the record ` +
+        "path. Nothing was written.",
+      );
+    } else {
+      cmdImage(dir, rest[0], text(1), requireAgent(dir), {
+        before: APPEND_BEFORE,
+        after: APPEND_AFTER,
+        message,
+      });
+    }
   }
   else if (verb === "edit") {
     warnIfUnbootstrapped(verb, dir);

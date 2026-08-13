@@ -73,6 +73,14 @@ test("append help states the complete Markdown grammar and its explicit refusals
   assert.match(prose, /Tables and list nesting deeper than one level are not supported\./);
 });
 
+test("image help exposes placement, its option boundary, and the reusable asset receipt", () => {
+  const image = VERBS["image"]!;
+  assert.match(image.usage, /--before <block-handle>/);
+  assert.match(image.usage, /--after <block-handle>/);
+  assert.match(image.prose, /put placement options before <dir>/);
+  assert.match(image.prose, /receipt prints the reusable asset path/);
+});
+
 test("revise help states the comment-anchor consequence without making prose immutable", () => {
   const prose = VERBS["revise"]!.prose;
   assert.match(prose, /Comment anchors never make prose\s+immutable/);
