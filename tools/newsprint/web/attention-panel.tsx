@@ -1,8 +1,12 @@
 /** @jsxImportSource preact */
 // tools/newsprint/web/attention-panel.tsx
 //
-// The attention panel: actionable triage first, roster context second, unread badge on the bell.
-// The model lives in `attention.ts`; this file only paints it.
+// The attention panel: what you are OWED (direct mentions) and who is here right now. It used
+// to also carry a "Still unread" ledger of everything that merely happened -- that history moved
+// to the Changes pane (which carries its own unseen-activity dot), so this panel narrowed to two
+// things: obligations and presence. The bell counts mentions and nothing else; opening the panel
+// or seeing plain activity elsewhere is not a debt against your name. The model lives in
+// `attention.ts`; this file only paints it.
 //
 // The distinction the roster draws is the load-bearing one. A seat in the butler's presence
 // roster is connected right now. A seat that merely appears in the record wrote here once and
@@ -107,7 +111,7 @@ export interface AttentionPanelHandlers {
   readonly onToggle: () => void;
   /** Dismiss without toggling -- outside click, Escape. Separate so it stays idempotent. */
   readonly onDismiss: () => void;
-  /** Explicit acknowledgement for everything currently unread. Opening alone is not a read. */
+  /** Explicit acknowledgement for the mentions currently owed. Opening alone is not a read. */
   readonly onMarkAllRead: () => void;
   /** Take the reader to every concrete unread target represented by this grouped item. */
   readonly onSelect: (item: AttentionItem) => void;
@@ -122,16 +126,19 @@ export const dormantSeats = (present: readonly string[], known: readonly string[
 };
 
 /**
- * What the bell says out loud. Mentions lead when there are any: an unread mention is
- * addressed to you personally and a plain activity count would bury it in the same breath the
- * feed refuses to bury it in.
+ * What the bell says out loud.
+ *
+ * The bell counts OBLIGATIONS -- mentions of this reader's seat -- and nothing else. It used to
+ * sum two unlike things behind a parenthetical ("2 unread, including 1 mention of you"), which
+ * made both numbers unreadable: neither could be acted on without first decomposing the other.
+ * What merely HAPPENED lives in the Changes pane, which carries its own dot. Two badges, two
+ * meanings.
  */
 export const bellLabel = (model: AttentionModel): string => {
-  if (model.unreadCount === 0) return "attention: nothing new";
-  const activity = `${model.unreadCount} unread`;
-  if (model.unreadMentions === 0) return `attention: ${activity}`;
-  const m = model.unreadMentions === 1 ? "1 mention of you" : `${model.unreadMentions} mentions of you`;
-  return `attention: ${activity}, including ${m}`;
+  if (model.unreadMentions === 0) return "attention: nothing for you";
+  return model.unreadMentions === 1
+    ? "attention: 1 mention of you"
+    : `attention: ${model.unreadMentions} mentions of you`;
 };
 
 // A bare initial in a circle. Inside the popover it is paired with the seat's full name in
@@ -337,9 +344,9 @@ const Panel = ({ state, handlers, now }: {
         onClick={handlers.onToggle}
       >
         <AttentionIcon />
-        {model.unreadCount > 0 && (
-          <span className={`attention-badge${model.unreadMentions > 0 ? " attention-badge-mention" : ""}`}>
-            {model.unreadCount}
+        {model.unreadMentions > 0 && (
+          <span className="attention-badge attention-badge-mention">
+            {model.unreadMentions}
           </span>
         )}
       </Button>
@@ -353,17 +360,10 @@ const Panel = ({ state, handlers, now }: {
             onSelect={handlers.onSelect}
           />
           <WorkingNow working={state.working} onSelect={handlers.onSelectThread} />
-          <TriageSection
-            heading="Still unread"
-            empty="nothing unread"
-            items={triage.since}
-            now={now}
-            onSelect={handlers.onSelect}
-          />
           <Roster present={state.present} known={state.known} />
-          {model.unreadCount > 0 && (
+          {triage.needsYou.length > 0 && (
             <Button className="attention-mark-read" onClick={handlers.onMarkAllRead}>
-              Mark all read
+              Mark mentions read
             </Button>
           )}
           <p className="attention-footnote">Grouped by thread and ordered by arrival. Times are the writer's own claim.</p>
