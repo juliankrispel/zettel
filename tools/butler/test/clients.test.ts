@@ -182,6 +182,36 @@ test("a leaving mark is scoped to the connection AND expires — both halves", (
   assert.deepEqual(rosterSeats(later), ["cc/b"]);
 });
 
+test("a leaving mark belongs to one connection, not to the seat", () => {
+  // Every gate above marks, ends, and (re)registers at most one connection per seat per book --
+  // so a `leaving` map keyed by seat name, instead of by the connection that actually said
+  // goodbye, would satisfy every one of them. This is the test that would not: it marks A,
+  // severs A (an ordinary release -- already covered above), then reconnects the SAME SEAT on
+  // a fresh connection B that never said anything, and requires B's own severance to park.
+  const book = createSeatBook();
+  const connA = res(101);
+  registerClient(book, connA, "cc/a", OFF);
+  markLeaving(book, "cc/a", 1_000);
+  // A's own severance consumes its mark -- an ordinary release, already covered elsewhere.
+  endConnection(book, connA, OFF, { graceMs: 50_000, watermark: 1, onExpire: () => {} }, 1_000);
+  assert.deepEqual(rosterSeats(book), [], "A's marked severance is an ordinary release");
+
+  // The SAME SEAT reconnects on a FRESH connection -- B never said it was leaving.
+  const connB = res(102);
+  registerClient(book, connB, "cc/a", OFF);
+
+  // B is severed normally, well inside A's mark's TTL window. If `leaving` were keyed by the
+  // seat string rather than by the connection that said it, A's mark would still be sitting
+  // there (nothing about B's registration or severance touches a seat-keyed entry) and would
+  // wrongly suppress B's park.
+  endConnection(book, connB, OFF, { graceMs: 50_000, watermark: 2, onExpire: () => {} }, 1_200);
+  assert.deepEqual(
+    rosterSeats(book),
+    ["cc/a"],
+    "B's severance must park -- A's goodbye was not B's to inherit",
+  );
+});
+
 test("idle counts reasons to exist: clients plus parks, on every change", () => {
   const book = createSeatBook();
   const { idle, calls } = recordingIdleWatch();   // records reasonsChanged
