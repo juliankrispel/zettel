@@ -161,24 +161,48 @@ test("a slow roster does not hold up a reply", async () => {
   // "roster unavailable within 100ms" message could not tell a genuine timeout from a fast
   // "unusable" answer -- exactly the conflation this task's classification exists to end. A
   // private server that always delays, on its own port, tests what the title claims.
+  // THE ASSERTION IS AN ORDER, NOT A DURATION (board row 51). This test used to bound the whole
+  // command at `< 750 ms` of wall clock against a roster that answered in 1 s. That is a claim
+  // about the machine's spare capacity rather than about the code: it passed 12/12 run alone and
+  // failed under full-suite contention (measured on unmodified main: 625/626, this the only red,
+  // the command taking 986 ms of a nominal ~500 ms). A red suite that has to be re-litigated is
+  // not evidence, and every slice was paying that toll.
+  //
+  // What the row actually protects is that the reply is PUBLISHED WHILE THE ROSTER ANSWER IS
+  // STILL OUTSTANDING. So the stub holds its answer far longer than any plausible stall, and the
+  // test asserts the answer had not been sent when the command returned. Contention can make the
+  // command slower without ever making that false; a reply that waits for the roster fails, and
+  // fails by ROSTER_DELAY_MS rather than hanging.
+  //
+  // The MAGNITUDE -- that the wait is bounded at 100 ms, not merely bounded -- is pinned by the
+  // stderr assertion below rather than by a stopwatch: `MINT_ROSTER_TIMEOUT_MS` (src/index.ts) is
+  // both the `AbortSignal.timeout` budget handed to `fetchRoster` and the number quoted in that
+  // message, so enforcement and wording cannot drift apart while this matches.
+  const ROSTER_DELAY_MS = 10_000;
+  let answered = false;
+  const pending: NodeJS.Timeout[] = [];
   const slow = createServer((_req, res) => {
-    setTimeout(() => {
+    const t = setTimeout(() => {
+      answered = true;
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify([{ agent: NEWCOMER }, { agent: "julian" }]));
-    }, 1_000);
+    }, ROSTER_DELAY_MS);
+    // An answer nobody is waiting for must not hold the test runner open for ten seconds.
+    t.unref();
+    pending.push(t);
   });
   await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
   const { port } = slow.address() as { port: number };
   try {
     const dir = seed();
-    const started = Date.now();
     const r = await run(["--agent", "advisor/cli", "--butler", `http://127.0.0.1:${port}`, "reply", dir, await openThread(dir), `@${NEWCOMER} please look`]);
 
-    assert.ok(Date.now() - started < 750, "the 1 s roster response must not delay publishing");
+    assert.equal(answered, false, "the reply must publish while the roster answer is still outstanding");
     assert.match(r.stdout, /replied to/);
     assert.match(r.stderr, /did not answer within 100ms/, "a genuine timeout, not a refused or unusable roster");
     assert.deepEqual(seatsSummoned(dir), [], "a roster that missed the send budget cannot mint a fresh-seat mention");
   } finally {
+    for (const t of pending) clearTimeout(t);
     slow.close();
   }
 });
