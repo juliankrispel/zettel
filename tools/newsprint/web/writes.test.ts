@@ -274,15 +274,17 @@ test("the refusal is a MintRefusedError, not a bare Error -- callers can catch i
   editor.destroy();
 });
 
-// TIME MACHINE FIX ROUND 1, CRITICAL: the newsprint scrub mode tears the `Editor` down entirely
-// while scrubbing (`scrub-mode.ts`'s "teardown, not hiding" -- there is no editor object to
-// hand ids to at all, not merely a busy one). Reachable in three clicks in the real surface:
-// open a thread in the pane, enter scrub, click Resolve. Before this gate, that write reached
-// `postAndApply`: `client.<verb>()` minted AND `post()` wrote the txn to the wire, and only
-// THEN did `editor.observeIds` throw on the destroyed `MountHandle` -- a HALF-COMPLETED write,
-// the record having learned something the local allocator never would. `editorReady` must
-// refuse BEFORE any of that runs, atomically: nothing minted (client.files() unchanged), and
-// nothing posted (the wire never sees a file).
+// TIME MACHINE FIX ROUND 1, CRITICAL: the editor can be legitimately absent -- there is no
+// editor object to hand ids to at all, not merely a busy one, in the window between
+// `editor.destroy()` and the next mount (boot's first mount, or any future remount). The
+// original discovery route was the newsprint time machine's scrub mode, which tore the `Editor`
+// down entirely for the whole of a scrub session; Task 8 retired scrub, but the absence it
+// exposed is structural, not scrub-specific, so this gate stays. Before this gate, a write
+// during that absence reached `postAndApply`: `client.<verb>()` minted AND `post()` wrote the
+// txn to the wire, and only THEN did `editor.observeIds` throw on the missing `MountHandle` --
+// a HALF-COMPLETED write, the record having learned something the local allocator never would.
+// `editorReady` must refuse BEFORE any of that runs, atomically: nothing minted
+// (client.files() unchanged), and nothing posted (the wire never sees a file).
 test("editorReady() === false refuses BEFORE minting: nothing is minted, nothing is posted", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);

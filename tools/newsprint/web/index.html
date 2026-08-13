@@ -30,23 +30,11 @@
         <div id="comment-controls"></div>
       </div>
       <!-- Reader-local controls stay OUTSIDE `.masthead-inner`: that grid is fixed at three tracks
-           for its three registered tools. Theme is a browser preference, and scrub is a reading
-           mode; neither belongs to the record toolbar or collaborative document. -->
-      <!-- ICON, NOT A WORD. This surface labels its chrome with a glyph and carries the words in
-           `aria-label` + `title` -- `record-tools.tsx`'s keyboard-shortcuts trigger is the pattern
-           (a `<span aria-hidden="true">` holding the glyph inside a button whose accessible name
-           is the sentence). This button shipped as the literal text "Time machine", which is the
-           only worded button in the masthead and read as a foreign object beside the others.
-           The glyph is U+21BA, an anticlockwise arrow: going back, not a clock face (the emoji
-           clocks render in colour on most platforms and would be the only colour in the ink
-           register). The accessible name stays a full phrase, because a lone arrow is not
-           self-describing to a screen reader. -->
-      <!-- A TOGGLE, NOT A DOOR THAT ONLY OPENS. Preact mounts both local controls into durable
-           hosts; the scrub view owns `aria-pressed`, `aria-label`, and `title` together so its
-           announced action cannot drift from its state. -->
+           for its three registered tools. Theme is a browser preference, and changes is a reading
+           aid; neither belongs to the record toolbar or collaborative document. -->
       <div class="masthead-local-controls">
         <span id="theme-control-host"></span>
-        <span id="scrub-control-host"></span>
+        <span id="changes-control-host"></span>
       </div>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
@@ -75,15 +63,7 @@
            script that failed to load, so that failure was not merely unreported but
            unreportable. An editable surface is now a PROMISE THE JAVASCRIPT MAKES, and it can
            only make it once it can keep it. -->
-      <!-- `scrub-surface` (task 9): the SAME element renders both the live editor and the past.
-           `newsprint.css` keys dozens of typography rules off the `#editor` id itself (headings,
-           paragraphs, lists) -- a separate `#scrub-surface` sibling, as an earlier draft of this
-           wiring sketched, would render the past untypeset relative to the present, which is
-           exactly what `renderScrub`'s shared block renderers exist to prevent. The class is
-           what the footprint-fade CSS hooks (`[data-changed]`/`[data-changed-all]`,
-           newsprint.css) key off instead -- harmless while live, since main.ts only ever sets
-           those attributes from inside a scrub session. -->
-      <div id="editor" class="scrub-surface"></div>
+      <div id="editor"></div>
       <!-- Upload state is view-local and must never enter the collaborative editor DOM. Images
            are appended to the record, so their temporary placeholders sit immediately after
            the editor at the same visual destination until the durable figure appears. -->
@@ -102,14 +82,6 @@
     <!-- Keep the resize edge outside the pane's scroll container so it always spans the
          viewport below the masthead, even when the conversation itself is scrolled. -->
     <div id="pane-resize-host"></div>
-    <!-- The scrub strip (task 9): empty, and therefore invisible, until main.ts renders into it
-         from inside a scrub session (`renderStrip`, scrub-strip.ts). Body-level like #rail/#pane
-         rather than nested in `.measure`, so it spans the full width the way `.scrub-strip`'s own
-         CSS (newsprint.css) assumes. THIS HOST is what carries the pinning -- `position: fixed`
-         while it has content -- not the strip inside it: a sticky child of a host that hugs it has
-         zero slack to slide along, which is how the exit control came to render four screens below
-         the fold. See the `#scrub-strip-host:not(:empty)` rule's comment in newsprint.css. -->
-    <div id="scrub-strip-host"></div>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

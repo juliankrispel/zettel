@@ -77,13 +77,15 @@ export interface WriteDeps {
   //
   // `ensureFlushed` consults it as the very FIRST thing every verb does -- before
   // `client.<verb>()` mints anything, before `post()` writes a single byte to the wire. Without
-  // this, the newsprint
-  // time machine's scrub mode (which tears the `Editor` down entirely, per its own "teardown,
-  // not hiding" doctrine) let a write reach `postAndApply`: `client.<verb>()` mints, `post()`
-  // WRITES THE TXN TO THE RECORD, and only THEN does `editor.observeIds(...)` throw on the
-  // destroyed `MountHandle` -- a half-completed write where the record has learned something
-  // the local allocator never will, reachable in three clicks (open a thread in the pane, enter
-  // scrub, click Resolve). Refusing here, atomically, before the mint, is what the existing
+  // this, an editor absent when a verb runs let a write reach `postAndApply`: `client.<verb>()`
+  // mints, `post()` WRITES THE TXN TO THE RECORD, and only THEN does `editor.observeIds(...)`
+  // throw on the missing `MountHandle` -- a half-completed write where the record has learned
+  // something the local allocator never will. The editor is a REAL absence, not a hypothetical
+  // one: there is no editor between `editor.destroy()` and the next `mountEditor()` call (boot's
+  // first mount, or any future remount) -- the original discovery route was the time machine's
+  // scrub mode tearing the `Editor` down entirely for the whole of a scrub session (Task 8
+  // retired scrub; the absence it exposed did not retire with it). Refusing here, atomically,
+  // before the mint, is what the existing
   // `catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }` blocks
   // at every one of this writer's seven call sites (main.ts) already handle correctly --
   // "unreachable or refused atomically", never "reachable and half-completes".

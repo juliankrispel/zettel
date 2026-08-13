@@ -10,13 +10,7 @@ import {
   mentionedSeats,
   seatsFromEnvelopes,
   footprintOf,
-  ticksFrom,
-  stepPosition,
 } from "@zettel/marginalia";
-import { createScrubMode } from "./scrub-mode.ts";
-import { renderScrub } from "./scrub-render.ts";
-import { clearStrip, renderStrip, scrubKeyIntent, type SlipDetail } from "./scrub-strip.ts";
-import { applyFootprintFade } from "./scrub-fade.ts";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
@@ -72,7 +66,6 @@ import { createTableOfContents, type TableOfContents } from "./table-of-contents
 import { createPassageMarker, type PassageMarker } from "./passage-marker.ts";
 import {
   createPassageArrivalController,
-  runAfterScrubAtHead,
   type PassageArrivalController,
   type PassageArrivalSource,
   type PassageResolution,
@@ -86,7 +79,6 @@ import { createRemovedPassagePresenter } from "./removed-passage.ts";
 import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 import { installThemeControl } from "./theme.ts";
 import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
-import { createScrubControl } from "./scrub-control.tsx";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -116,7 +108,6 @@ const $ = (id: string) => document.getElementById(id)!;
 // Reader-local presentation only. The head preflight has already applied the saved preference
 // before CSS paint; this takes over for the control and live operating-system changes.
 installThemeControl($("theme-control-host"));
-const scrubControl = createScrubControl($("scrub-control-host"));
 
 const asFiles = (txns: readonly { name: string; content: unknown }[]) =>
   txns.map((t) => ({ name: t.name, json: JSON.stringify(t.content) }));
@@ -1271,14 +1262,12 @@ const load = async (): Promise<void> => {
   // page mounts with -- main.ts itself cannot be imported by a test (fetch/EventSource/
   // location.search all run at its module top level).
   //
-  // Task 9: pulled out of the boot sequence into a NAMED function -- this is the boot-time
-  // mount path the plan's scrub wiring calls `remountEditor`. `scrub-mode.ts`'s own header
-  // ("teardown, not hiding") means entering scrub calls `editor.destroy()` for real, so
-  // leaving scrub needs a real second mount, not a visibility toggle -- and it needs the
-  // SAME assembly the boot path used, not a second, drifting copy. Re-registering
-  // `editor.onCommit` on every call matters: `onCommit` is a listener on the ONE `Editor`
-  // instance `mountConversation` just built, and a fresh instance starts with no listeners
-  // of its own.
+  // Task 9: pulled out of the boot sequence into a NAMED function -- the ONE mount path, so any
+  // future remount (there is none today; the time machine's scrub-triggered remount was the
+  // original reason and is retired -- see Task 8) reaches the SAME assembly the boot path uses,
+  // not a second, drifting copy. Re-registering `editor.onCommit` on every call matters:
+  // `onCommit` is a listener on the ONE `Editor` instance `mountConversation` just built, and a
+  // fresh instance starts with no listeners of its own.
   const mountEditor = (): void => {
     editor = mountConversation({
       agent: AGENT, doc: client!.doc, alloc,
@@ -1321,15 +1310,8 @@ const load = async (): Promise<void> => {
       passageArrival?.clearIfAffected(footprintOf(editor!.doc, [txn]));
       scheduler.onCommit(txn, meta);
     });
-    // A scrub session may have left the fade's whole-surface marker on `#editor` itself
-    // (scrub-fade.ts's own doc comment: `data-changed-all` sits on the surface, not a child,
-    // so `renderScrub`'s per-position `replaceChildren` never clears it). Harmless on the very
-    // first (boot-time) call -- there is nothing to clear yet -- and load-bearing on every
-    // later one (scrub exit): a stale marker here would leave the live editor fading forever.
-    $("editor").removeAttribute("data-changed-all");
-
     // Fix round 1 (Critical / Minor-5): `liveSync`/`writer`/`peerBoundary` are rebuilt HERE,
-    // fresh, on EVERY mount (boot, and every scrub exit) -- not constructed once and handed a
+    // fresh, on EVERY mount (boot, and any future remount) -- not constructed once and handed a
     // `Proxy` that forwards to whatever `editor` currently is. The Proxy this replaced only had
     // a `get` trap: `in`, `set`, `Object.keys`, and `instanceof` all fell through to the empty
     // target object and LIED, and it re-bound a fresh function on every single property access
@@ -1337,9 +1319,11 @@ const load = async (): Promise<void> => {
     // a captured value goes stale, and a forwarding proxy just relabels the crash it produces
     // once accessed. Rebuilding these three objects against THIS mount's real, freshly-live
     // `editor` closes the hazard structurally: nothing downstream ever holds a reference to an
-    // editor this function did not just construct. The DURING-scrub window (no mount exists at
-    // all) is closed separately, atomically, by `editorReady` below -- see `writes.ts`'s
-    // `ensureFlushed` for why a live reference alone is not sufficient to close that half.
+    // editor this function did not just construct. The window where no mount exists at all
+    // (formerly the whole duration of a scrub session; today, briefly, between `editor.destroy()`
+    // and the next `mountEditor()` call, e.g. across a re-mount) is closed separately, atomically,
+    // by `editorReady` below -- see `writes.ts`'s `ensureFlushed` for why a live reference alone
+    // is not sufficient to close that half.
     //
     // ADR 023 amendment: `liveSync.boundary` is the ONE peer-render boundary instance for this
     // mount's lifetime: `refresh()` (module scope, below) hands it every peer arrival, and
@@ -1389,12 +1373,14 @@ const load = async (): Promise<void> => {
   attributionPainter = createAttributionPainter({
     editorEl: $("editor"),
     mastheadEl: $("masthead-attribution"),
-    // `editor === null` is a REAL state, not an impossible one: a scrub session tears the editor
-    // down for its whole duration, and `paintAttribution`'s deferred sibling `schedule()` fires
-    // after that teardown. This read used to be `editor!.doc` and threw an uncaught TypeError on
-    // every scrub entry. The painter's own accessor type is `() => Doc | null` now and it skips
-    // the paint on null -- see `createAttributionPainter`'s comment for why the type moved rather
-    // than a cancel-on-teardown hook going in here.
+    // `editor === null` is a REAL state, not an impossible one: there is legitimately no editor
+    // before boot's first mount completes and, briefly, during any later remount, and
+    // `paintAttribution`'s deferred sibling `schedule()` can fire in that window. This read used
+    // to be `editor!.doc` and threw an uncaught TypeError whenever a deferred paint landed there
+    // (the time machine's scrub teardown was the original way to hit it -- see Task 8). The
+    // painter's own accessor type is `() => Doc | null` now and it skips the paint on null --
+    // see `createAttributionPainter`'s comment for why the type moved rather than a
+    // cancel-on-teardown hook going in here.
     doc: () => (editor === null ? null : editor.doc),
     index: () => attributionIndexFor(client!.files()),
   });
@@ -1494,11 +1480,6 @@ const load = async (): Promise<void> => {
     // this listener -- registered ONCE, here, and never re-registered -- must reach whichever
     // boundary is current through the same module variable `refresh()` and `writer` already do.
     peerBoundary?.compositionEnded(); // then any peer/write render owed while composing
-    // Fix round 1, Important-3: scrub-mode.ts's own contract -- "Refusal is the honest answer
-    // -- the caller re-offers at compositionend" -- named a caller obligation this file was not
-    // meeting. See the flag's own declaration (below, in the scrub wiring block) for the other
-    // half.
-    retryScrubEntryIfPending();
   });
 
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
@@ -1578,294 +1559,8 @@ const load = async (): Promise<void> => {
     });
   });
 
-  // ---- the time machine (Task 9) -------------------------------------------------------
-  //
-  // Scrub mode is a DIFFERENT rendering path, not the live editor with writes disabled (spec
-  // §4): `renderScrub` never constructs an editable node, so entering scrub TEARS DOWN the
-  // live mount (`destroyEditor`, below) rather than merely hiding it -- `scrub-mode.ts`'s own
-  // header states why hiding is not enough (a hidden editable root is still an editable root
-  // to everything but the eye).
-  //
-  // `#editor` is REUSED as the scrub render target, not a second `#scrub-surface` element as
-  // the plan's illustrative snippet showed: dozens of `#editor …` typography rules in
-  // newsprint.css key off that one id (headings, paragraphs, lists — `grep -c '#editor\b'`
-  // finds 61 of them), and duplicating them onto a sibling element is exactly what would make
-  // the past render untypeset relative to the present -- the opposite of what `renderScrub`'s
-  // own doc comment says the shared block renderers are for. `index.html`'s `.scrub-surface`
-  // class lives on `#editor` itself so the fade CSS hooks apply to whichever content -- live or
-  // past -- is currently inside it.
-  //
-  // `renderScrub` (scrub-render.ts) strips a pre-existing `contenteditable` off its own render
-  // target itself now (fix round 1, Important-1) -- `Editor.destroy()`
-  // (packages/editor/src/editor.ts) only removes DOM event listeners, it does not clear the
-  // attribute `mount()` set, so the property has to be restored by the function that OWNS the
-  // "the past is unconstructible" doctrine, not remembered by a caller here.
-  let scrubPrevPosition: number | null = null;
-  // Fix round 1, Important-3: `scrub.enter()`'s boolean used to be discarded outright --
-  // scrub-mode.ts's own contract ("Refusal is the honest answer -- the caller re-offers at
-  // compositionend") named an obligation this file was not meeting, so a click on "Time
-  // machine" with an IME composition open did nothing, silently. Set the moment entry is
-  // refused; cleared either by a successful retry or by a later click succeeding on its own.
-  let scrubEntryPending = false;
-
-  const txnsBetween = (from: number, to: number): Transaction[] => {
-    const lo = Math.min(from, to), hi = Math.max(from, to);
-    const out: Transaction[] = [];
-    for (let i = lo; i < hi; i++) {
-      const t = client!.logTxnAt(i);
-      if (t !== null) out.push(t);
-    }
-    return out;
-  };
-
-  // The hover/focus slip's detail for every tick, built ONCE per strip paint rather than once
-  // PER HOVER (fix round 1, Important-5: main.ts's own O(record)-off-the-keypress-seam doctrine
-  // applies here too -- a hover/hover/hover burst while scrubbing must not each pay a fresh
-  // `client.files()` scan + `txnFromJson` decode of the whole ledger). `logTxnAt(index).meta` is
-  // typed as the MODEL's `TxMeta` (`packages/model/src/transaction.ts`) -- `{origin, agent,
-  // undoGroup?}`, no `time` field -- so a claimed time cannot be read off it directly (the
-  // brief's snippet implied it could; `tsc -b` rejects `.meta.time` there). The claimed time
-  // lives on the WIRE ENVELOPE (`TxnEnvelope`, collab-proto/txn-io.ts) instead, so this
-  // resolves every tick's `OrderKey` back to its envelope by the same `{seq, agent,
-  // counterStart}` triple `compareOrder`/`entryOf` already use as the causal key, in one pass.
-  const buildClaimedTimeIndex = (): ReadonlyMap<string, number | undefined> => {
-    const index = new Map<string, number | undefined>();
-    for (const f of client!.files()) {
-      let env;
-      try { env = txnFromJson(f.json); } catch { continue; } // an undecodable file costs a slip, not the strip
-      index.set(`${env.seq}:${env.agent}:${rangeStart(env.range)}`, env.meta.time);
-    }
-    return index;
-  };
-
-  const paintScrubStrip = (position: number): void => {
-    const keys = client!.logKeys();
-    const claimedTimeByKey = buildClaimedTimeIndex();
-    const slipFor = (index: number): SlipDetail => {
-      const key = keys[index];
-      const txn = client!.logTxnAt(index);
-      const activity = txn === null ? null : classifyTxnActivity(txn.ops);
-      return {
-        agent: key?.agent ?? "",
-        kind: activity?.kind ?? "revision",
-        claimedTime: key === undefined ? undefined : claimedTimeByKey.get(`${key.seq}:${key.agent}:${key.counter}`),
-      };
-    };
-    renderStrip($("scrub-strip-host"), ticksFrom(keys), position, {
-      onScrubTo: (count) => scrub.positionTo(count),
-      onExit: exitScrub,
-      slipFor,
-    });
-  };
-
-  // THE MASTHEAD CONTROL IS A TOGGLE, AND SAYS WHICH WAY IT IS FACING (reachability fix, defect
-  // D). `enter()` returns `true` when a session is ALREADY open (scrub-mode.ts:56), so the click
-  // handler's `if (scrub.enter()) return;` made a second press a no-op -- the one gesture every
-  // reader tries when they want out of a mode they got into by pressing that same thing. With the
-  // strip below the fold (defect A) and "Return to now" off the right edge (defect B), that left
-  // an undocumented Escape and a page reload as the only ways back to an editable document.
-  //
-  // The GLYPH does not change: ↺ reads as "go back" in both directions and a control that swaps
-  // its icon under the pointer is a different control, not the same one in another state. What
-  // changes is the accessible name (screen readers announce the ACTION, so a pressed time machine
-  // must say it will return you), the title (the same sentence for the pointer), and
-  // `aria-pressed`, which is the part that makes "this is a toggle currently on" machine-readable
-  // rather than inferable from prose. One function, called from the two places state flips, so
-  // the button cannot drift out of step with the mode on some third path.
-  const syncScrubButton = (on: boolean): void => {
-    scrubControl.setActive(on);
-  };
-
-  // Shared by the strip's own "Return to now" button AND the Escape key below, so the rail's
-  // dimming and the strip's teardown happen exactly once, from one place, on every exit path.
-  const exitScrub = (): void => {
-    scrub.exit(); // remounts synchronously (mountEditor -- rebuilds liveSync/writer too)
-    syncScrubButton(false);
-    $("rail").removeAttribute("data-scrubbing");
-    clearStrip($("scrub-strip-host"));
-    scrubPrevPosition = null;
-    $("pane").inert = false; // paired with destroyEditor's inert = true, below
-    // Fix round 1, Important-4: `refresh()`'s own `!editor` guard (unavoidably, since there is
-    // no editor to hand ids to while scrub is active) skips peer integration for the WHOLE
-    // scrub session -- so a peer's paragraph landing mid-scrub is missing from `client.doc`
-    // until the next SSE frame, which on a quiet record may be never. Catching up explicitly
-    // the moment the editor is real again closes that window instead of leaving it open-ended.
-    void refresh();
-  };
-
-  const scrub = createScrubMode({
-    // The SAME predicate `boundary-render.ts` consumes via `liveSync` inside `mountEditor`
-    // (`() => deps.editor.isComposing()`, live-sync.ts:50) -- reached through the module's own
-    // `editor` variable directly, not a second source of composition truth. Never reachable
-    // with `editor === null`: the click/keydown listeners below are registered only once
-    // `load()` (and therefore the first `mountEditor()` call) has already run.
-    composing: () => editor!.isComposing(),
-    pendingLocalEdits: () => scheduler.pendingCount(),
-    flush: () => { scheduler.flush(); },
-    destroyEditor: () => {
-      passageMarker?.clear();
-      editor?.destroy();
-      editor = null;
-      // Fix round 1, Critical: "prefer ALSO disabling the pane/composer/ingest controls on
-      // scrub entry, so the refusal is a last line rather than the only one." `inert` (a plain
-      // DOM property, not a class the rest of this file has to remember to style around) makes
-      // every control inside the pane -- Resolve, React, Reply, the in-turn editor -- genuinely
-      // unfocusable and unclickable for the duration of the scrub session, and force-blurs
-      // whatever draft happened to hold focus the moment scrub was entered (closing the same
-      // door Important-6 names: a reply draft can no longer keep the caret once this runs, so
-      // the scrub keyboard listener's own target check, below, never has to referee it). The
-      // atomic `editorReady` refusal inside `writes.ts` (see `mountEditor`) is what makes this
-      // "prefer also", not "only": a control reachable by some path this survey missed still
-      // refuses cleanly rather than half-completing a write.
-      $("pane").inert = true;
-    },
-    remountEditor: () => { mountEditor(); },
-    // THE SEAT IS THE WHOLE MESSAGE. This shipped as a bare `fetch(BUTLER + "/selection/clear",
-    // { method: "POST" })` with NO BODY, and the butler answers that with
-    // `400 {"error":"selection clear requires seat"}` (butler/src/server.ts's
-    // `handleClearSelection`) -- it cannot delete an entry from a map keyed by seat without being
-    // told which seat. So boundary (3) of `scrub-mode.ts`'s header, "PRESENCE PAUSES, AND SAYS
-    // SO", did not happen at all: peers went on painting this seat's caret at a position in a
-    // document this screen is no longer showing, which is the exact failure that boundary exists
-    // to prevent. `postEphemeral` is the seam one screen up (`publishSelectionNow`) that has
-    // always sent it correctly; routing through it also buys the ADR-021 whisper on refusal
-    // (ephemeral-post.ts), so the NEXT wire disagreement says so instead of going quiet again.
-    clearPresence: () => {
-      postEphemeral("/selection/clear", { seat: AGENT });
-      // And forget what we believe the butler is holding. `publishSelectionNow`'s dedupe skips a
-      // post whose payload equals the last one sent, so a clear the butler ACTUALLY honours (it
-      // did not, before this line's sibling above) would otherwise leave this tab convinced a
-      // frame is still published that no longer exists -- and a reader who exits scrub and
-      // reselects the very same range would silently never get their caret back to peers.
-      lastSelectionPayload = "";
-    },
-    renderAt: (count: number) => {
-      const doc = client!.docAt(count);
-      renderScrub(doc, $("editor"));
-      $("rail").setAttribute("data-scrubbing", "");
-      // The footprint fade (Task 9, item 2): the blocks touched by the transactions CROSSED
-      // between the previous position and this one, resolved against the doc being SHOWN (the
-      // position moved TO). `scrubPrevPosition === null` covers the first frame of a session
-      // (entry lands at head with no "previous" to diff against) -- nothing crossed, nothing
-      // fades, matching "the first frame is 'now'" (scrub-mode.ts).
-      const from = scrubPrevPosition;
-      scrubPrevPosition = count;
-      applyFootprintFade($("editor"), doc, from === null || from === count ? [] : txnsBetween(from, count));
-      paintScrubStrip(count);
-      // Fix round 2, Minor-1 (still elevated after round 1's partial fix): `from === null` is
-      // the SAME "first frame of this session" signal the footprint fade above uses. Round 1
-      // made `renderStrip` restore focus onto the new current tick ACROSS a rebuild, but that
-      // only fires when a tick ALREADY held focus before the rebuild -- on ENTRY nothing has,
-      // because focus is still on the "Time machine" button the reader just clicked. Without
-      // this, a keyboard user who enters scrub and arrows straight from that button sees no
-      // slip at any position: `hadTickFocus` reads false forever, the refocus never triggers,
-      // and the owner's ruling ("the scrubber is keyboard-driven by design... a hover-only slip
-      // makes the keyboard user scrub blind") is only half met -- entering IS the start of that
-      // keyboard journey, not a moment before it. Focusing the current tick here is what gives
-      // the FIRST arrow press something focused to move from.
-      //
-      // `preventScroll: true` (reachability fix, defect C). The strip host is pinned to the
-      // viewport now, so the browser NEVER needs to scroll to reveal the tick this focuses -- but
-      // until this argument was passed it scrolled anyway, because the host still sits last in
-      // BODY FLOW and the default focus behaviour scrolls the element's flow position into view.
-      // Measured: entering scrub threw the reader from `scrollY: 0` to `scrollY: 3299`, i.e. to
-      // the end of a document they had not read yet, on a keystroke they did not press. With the
-      // strip fixed, that scroll buys nothing and costs the reader their place. It does NOT cost
-      // the slip: the slip is driven by the tick's own `focus` listener (scrub-strip.ts), and
-      // `preventScroll` suppresses the scrolling, not the focus event -- both properties (no
-      // teleport AND a visible slip) are asserted together in scrubber.e2e.ts.
-      //
-      // Kept as belt AND braces, and honestly labelled as such: with the host pinned, removing
-      // this argument no longer reddens anything, because a fixed strip is already on screen and
-      // the browser has nothing to scroll to. The teleport was a CONSEQUENCE of the strip being in
-      // normal flow. `expectExitReachable`'s `scrollY === 0` clause is what keeps that measurable
-      // -- it is the assertion that goes red the moment the pinning stops holding, instead of the
-      // focus scroll quietly rescuing the box test by dragging the reader to the strip.
-      if (from === null) {
-        $("scrub-strip-host").querySelector<HTMLElement>("[data-current]")?.focus({ preventScroll: true });
-      }
-    },
-    logLength: () => client!.logKeys().length,
-  });
-
-  // The one place a session is opened, so the chrome's state can never be updated on some entry
-  // paths and not others. Returns `enter()`'s own refusal boolean unchanged -- the caller still
-  // owns what to do about a refusal.
-  const enterScrub = (): boolean => {
-    const entered = scrub.enter();
-    if (entered) syncScrubButton(true);
-    return entered;
-  };
-
-  // Fix round 1, Important-3, other half: retried from the `compositionend` listener above.
-  const retryScrubEntryIfPending = (): void => {
-    if (!scrubEntryPending) return;
-    scrubEntryPending = false;
-    enterScrub(); // the composition that refused entry just ended, so this succeeds
-  };
-
-  scrubControl.onToggle(() => {
-    // The toggle's other half (defect D). Checked BEFORE `enterScrub`, because `enter()` answers
-    // `true` for "already scrubbing" and so cannot distinguish the two presses by itself.
-    if (scrub.active()) { exitScrub(); return; }
-    if (enterScrub()) return;
-    // Refused (an IME composition is open). Loud, not silent -- the SAME `#alarm` element
-    // every other refusal in this file uses -- and remembered, so the session does not require
-    // the reader to notice nothing happened and click again by hand.
-    scrubEntryPending = true;
-    reportRefusal("an edit looks still in progress -- finish it, then click Time machine again");
-  });
-
-  // A typing surface (the composer, an in-turn editor, or any future text input this page
-  // grows) getting ArrowLeft/ArrowRight/Escape reinterpreted as a scrub command is wrong
-  // regardless of WHY it still has focus -- `$("pane").inert = true` above should already make
-  // this unreachable through the pane, but the check is what makes that true by construction
-  // rather than by audit (fix round 1, Important-6).
-  const isTypingSurface = (target: EventTarget | null): boolean => {
-    if (!(target instanceof HTMLElement)) return false;
-    return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA";
-  };
-
-  // Routed through the pure table, and ONLY while scrubbing -- a document editor keydown (the
-  // heading-binding listener above) never sees these keys reinterpreted, because scrub mode has
-  // already torn the editable surface down by the time this fires. `e.defaultPrevented` (fix
-  // round 1, Minor-2) matters because `pane-shell.ts`'s own Escape handler checks it the same
-  // way -- this listener is registered once, during `load()`, strictly before any pane-shell
-  // listener (which attaches only when a pane actually opens, always later), so on an ordinary
-  // Escape this one runs first and its own `preventDefault()` already stands pane-shell down;
-  // this guard is the other direction, so THIS listener never acts twice on an event some other
-  // handler already claimed.
-  document.addEventListener("keydown", (e) => {
-    if (!scrub.active() || e.defaultPrevented || isTypingSurface(e.target)) return;
-    const intent = scrubKeyIntent(e.key);
-    if (intent === null) return;
-    e.preventDefault();
-    if (intent.kind === "exit") { exitScrub(); return; }
-    // ABSENCE REFUSES; IT NEVER SUBSTITUTES (house law; final whole-branch review, Minor-B). This
-    // read used to be `scrub.position() ?? 0` -- and `null` means "not scrubbing", while `0` means
-    // "the base document", so the substitution turned "I don't know where you are" into a jump to
-    // the very start of the record: the loudest possible wrong answer to an arrow key. The
-    // `scrub.active()` guard above already makes `null` unreachable here; doing nothing is the
-    // honest response if that ever stops being true.
-    const at = scrub.position();
-    if (at === null) return;
-    scrub.positionTo(stepPosition(at, intent.delta, client!.logKeys().length));
-  });
-
-  requestPassageArrival = (handle, source) => {
-    runAfterScrubAtHead({
-      active: scrub.active,
-      exit: exitScrub,
-      requestFrame: requestAnimationFrame,
-    }, () => { passageArrival?.arrive(handle, source); });
-  };
-  requestPassageRestore = (handle) => {
-    runAfterScrubAtHead({
-      active: scrub.active,
-      exit: exitScrub,
-      requestFrame: requestAnimationFrame,
-    }, () => { passageArrival?.restore(handle); });
-  };
+  requestPassageArrival = (handle, source) => { passageArrival?.arrive(handle, source); };
+  requestPassageRestore = (handle) => { passageArrival?.restore(handle); };
   passageHash = createPassageHashCoordinator({
     browser: window,
     arrive: requestPassageArrival,

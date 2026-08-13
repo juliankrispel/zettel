@@ -263,19 +263,22 @@ export const createAttributionPainter = (opts: {
   readonly editorEl: HTMLElement;
   readonly mastheadEl: HTMLElement;
   // `Doc | null`, AND NULL IS A REAL ANSWER. This used to be `() => Doc`, and main.ts satisfied it
-  // with `() => editor!.doc` -- a non-null assertion over a variable that is LEGITIMATELY null for
-  // the whole of a scrub session (`scrub-mode.ts` destroys the editor rather than hiding it, and
-  // `main.ts`'s `destroyEditor` sets `editor = null`). `schedule()` defers, so any paint already
-  // scheduled when the reader pressed the time machine ran AFTER the teardown and threw
-  // `TypeError: Cannot read properties of null (reading 'doc')` -- uncaught, on every single
-  // scrub entry.
+  // with `() => editor!.doc` -- a non-null assertion over a variable that is LEGITIMATELY null
+  // before boot's first mount completes and, in general, for any window between an
+  // `editor.destroy()` and the next `mountEditor()` call (a future remount; `main.ts`'s `editor`
+  // module variable starts and stays `null` until `mountEditor` first assigns it). `schedule()`
+  // defers, so any paint already scheduled before that assignment completes runs AFTER it and
+  // threw `TypeError: Cannot read properties of null (reading 'doc')` -- uncaught, on every
+  // affected paint. (The original way this was discovered was the time machine's scrub mode,
+  // which tore the editor down for the whole of a scrub session; Task 8 retired scrub, but the
+  // null window it exposed is a property of the mount lifecycle, not of scrub.)
   //
   // Widening the type is the fix at the responsible seam, rather than cancelling the pending paint
   // on teardown. Cancellation would silence THIS caller's throw while leaving the signature still
   // claiming a doc always exists, so the next deferred path (or the next caller that forgets to
   // cancel) reintroduces the same crash -- the guard would live at the call site while the lie
   // lived in the type. Absence refuses; it never substitutes (house law): there is no document to
-  // attribute during a scrub session, so the honest paint is NO paint, and the caller is now
+  // attribute while no editor is mounted, so the honest paint is NO paint, and the caller is now
   // forced to say so in the type rather than assert it away.
   readonly doc: () => Doc | null;
   readonly index: () => AttributionIndex;
@@ -291,8 +294,9 @@ export const createAttributionPainter = (opts: {
   let pending = false;
   let hoverInstalled = false;
   const paintNow = (): void => {
-    // Cleared BEFORE the absence check, so a scrub session does not leave `pending` stuck true and
-    // swallow the first real repaint after the editor comes back.
+    // Cleared BEFORE the absence check, so an editor-absent window (e.g. across a remount) does
+    // not leave `pending` stuck true and swallow the first real repaint after the editor comes
+    // back.
     pending = false;
     const d = opts.doc();
     if (d === null) return;

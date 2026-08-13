@@ -206,7 +206,7 @@ header#masthead {
   margin-right: max(1rem, 2vw);
 }
 #theme-toggle,
-#scrub-open {
+#changes-open {
   display: inline-grid;
   place-items: center;
   /* Square, and sized like `.keyboard-help-trigger` -- the masthead's other glyph button -- so the
@@ -225,9 +225,24 @@ header#masthead {
   cursor: pointer;
 }
 #theme-toggle:hover,
-#scrub-open:hover { background: rgb(var(--accent-rgb) / 0.06); }
+#changes-open:hover { background: rgb(var(--accent-rgb) / 0.06); }
 #theme-toggle:focus-visible,
-#scrub-open:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
+#changes-open:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
+
+/* A dot on the glyph for unseen changes. The bell counts obligations; this counts what
+   happened. Two badges, two meanings -- so this one is a DOT, not a number: a count here would
+   invite the reader to compare it with the bell's, which measures a different thing. */
+#changes-open { position: relative; }
+#changes-open[data-unseen]::after {
+  content: "";
+  position: absolute;
+  top: 0.18rem;
+  right: 0.18rem;
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 999px;
+  background: var(--accent);
+}
 
 #masthead-attribution {
   padding: 0.75rem 0 1rem;
@@ -2881,105 +2896,4 @@ body.is-resizing-composer {
     right: 0.5rem;
     max-height: calc(100dvh - var(--masthead-height, 66px) - 0.5rem);
   }
-}
-
-/* THE SCRUBBER. The house fade (160ms) is the only entrance; nothing bounces, nothing pulses.
-   Colours are lifted from the surrounding chrome (masthead, attention) rather than a `--rule` /
-   `--paper` token pair -- this file defines no such custom properties, so the plan's snippet was
-   corrected to the palette actually in force: `var(--paper)` is `body`'s own background, and
-   `rgb(var(--accent-rgb) / 0.14)` is the same hairline the masthead's own border-bottom uses. */
-/* WHERE THE STRIP IS PINNED, AND WHY THE HOST OWNS THAT (reachability fix, defect A).
-   `position: sticky; bottom: 0` shipped on `.scrub-strip` itself and was a NO-OP. Sticky moves an
-   element only WITHIN its containing block, and the strip's containing block is
-   `#scrub-strip-host` -- a plain static div that hugs its single child. Measured on the shipped
-   page: host height 91.4px, strip height 91.4px. Zero slack, so there was nothing to slide along
-   and the strip simply sat where normal flow put it: LAST IN BODY, below the entire document. On a
-   40-paragraph record at 1280x720 that is y=3962, with "Return to now" at y=3978 -- four screens
-   down. The reader who pressed the time machine got a read-only document and no visible way back;
-   Escape works but is written nowhere on screen. That is the whole of "things break -- I can no
-   longer edit".
-
-   FIXED, NOT STICKY-ON-THE-HOST. Sticky would start working the moment the host were given a box
-   taller than the strip, but that means inventing height the layout does not have in order to buy
-   a side effect, and even then it holds only while the host's own box intersects the viewport.
-   This is the EXIT CONTROL for a mode the whole surface is in, so the requirement is not "visible
-   when you scroll to it" but "reachable at every scroll offset" -- which is precisely what `fixed`
-   states and `sticky` does not. `header#masthead` is already `position: fixed` for the same
-   reason; the strip is its opposite number at the foot of the page and now says so in the same
-   words.
-
-   `:not(:empty)` is load-bearing. Outside a session main.ts empties this host (`exitScrub`'s
-   `replaceChildren()`), and a transparent zero-height box pinned across the foot of every page is
-   chrome that exists only to surprise somebody later. `renderStrip` appends exactly one element
-   child and no text, so "empty" here is exact rather than whitespace-dependent. */
-#scrub-strip-host:not(:empty) { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; }
-/* The pinned strip overlays the foot of the reading, so the last paragraph would otherwise sit
-   underneath it for the whole session. Reserve its height -- keyed off the SAME "the host has
-   content" fact as the rule above, so there is one condition rather than a second flag main.ts
-   would have to remember to clear on every exit path. Where `:has()` is unsupported the strip
-   merely overlaps the closing lines: a degradation, not a trap, because the property being fixed
-   here (the exit is reachable) does not depend on it. */
-body:has(#scrub-strip-host:not(:empty)) { padding-bottom: 7rem; }
-
-.scrub-strip { display: flex; align-items: center; gap: 0.75rem;
-  padding: 0.5rem 1rem; border-top: 1px solid rgb(var(--accent-rgb) / 0.14); background: var(--paper); }
-/* NOTHING IN THIS ROW MAY PUSH THE EXIT OFF THE SCREEN (reachability fix, defect B).
-   A flex item's default `min-width: auto` means a `white-space: nowrap` child refuses to shrink
-   below its own text. Once the slip was populated the row measured 1498px inside a 1280px
-   viewport and "Return to now" sat at x=1431..1498 -- past the right edge, and past it on the
-   FIRST FRAME, because main.ts focuses the current tick on entry and that focus is one of the
-   slip's two entry paths. `min-width: 0` is what makes a nowrap child squeezable at all;
-   `text-overflow: ellipsis` is what makes the squeeze read as truncation rather than as a hard
-   cut mid-word. The exit is `flex: none` so it is never the item that gives way -- it is the one
-   thing in the row whose absence is a trap rather than an inconvenience. The ticks take
-   `flex: 1 1 auto` (basis auto, not the old `flex: 1`'s basis 0) so that when the row is
-   genuinely over-full they shrink ALONGSIDE the prose instead of collapsing to nothing the moment
-   slip+notice+exit alone fill the width -- a record with a hundred transactions is ordinary.
-   `padding-block` gives the clipped tick rail room for a focus outline (`outline-offset: 2px`)
-   that `overflow: hidden` would otherwise shave. Gated at 1280/1024/768 by the reachability tests
-   in e2e/scrubber.e2e.ts. */
-.scrub-strip__ticks { display: flex; gap: 1px; flex: 1 1 auto; min-width: 0; overflow: hidden;
-  padding-block: 4px; }
-.scrub-strip__tick { width: 3px; height: 18px; border: 0; padding: 0; cursor: pointer;
-  background: color-mix(in srgb, var(--tick-color) var(--agent-color-strength), var(--ink)); opacity: 0.55; flex: none; }
-.scrub-strip__tick[data-current] { opacity: 1; height: 24px; }
-.scrub-strip__tick:hover { opacity: 0.85; }
-.scrub-strip__tick:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 2px; }
-.scrub-strip__notice { font-variant-caps: small-caps; letter-spacing: 0.06em; opacity: 0.75; margin: 0;
-  color: var(--ink-muted); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden;
-  text-overflow: ellipsis; }
-.scrub-strip__slip { font-variant-caps: small-caps; letter-spacing: 0.06em; opacity: 0.85; margin: 0;
-  color: var(--ink-soft); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden;
-  text-overflow: ellipsis; }
-.scrub-strip__exit { flex: none; border: 0; padding: 0.1rem 0.2rem; background: none; font: inherit; color: var(--accent);
-  font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
-  white-space: nowrap; }
-.scrub-strip__exit:hover { text-decoration: underline; }
-.scrub-strip__exit:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
-
-/* THE CHANGED BLOCKS fade -- not the surface. A whole-page pulse on every tick says "something
-   changed somewhere", which the tick you just moved already said; forty ticks of that hides the
-   very information scrubbing exists to show. The block that changed points at itself.
-   `.scrub-surface` and `[data-changed]`/`[data-changed-all]` are WIRED (Task 9): `scrub-fade.ts`'s
-   `applyFootprintFade` sets them on every scrub move, from `footprintOf`'s result resolved against
-   `renderScrub`'s output, and main.ts's `renderAt` is the one caller. `[data-changed]` marks the
-   individual blocks the crossed transactions touched; `[data-changed-all]` is set on the surface
-   itself when the MATCHED share of the RENDERED blocks reaches FADE_THRESHOLD -- both terms over
-   the blocks a reader can actually see, which is what keeps this rule from firing on a change
-   hidden in the comment region. */
-.scrub-surface [data-changed] { animation: scrub-fade 160ms ease-out; }
-/* The deliberate degradation: past FADE_THRESHOLD (marginalia/footprint.ts), "everything changed"
-   IS the accurate message. */
-.scrub-surface[data-changed-all] { animation: scrub-fade 160ms ease-out; }
-@keyframes scrub-fade { from { opacity: 0; } to { opacity: 1; } }
-
-/* The rail keeps its geometry and states what it is showing, rather than lying or vanishing.
-   `#rail`, not `.rail` -- index.html's conversation rail is `<aside id="rail">`; it carries no
-   `rail` class, so a class selector here would silently never match. */
-#rail[data-scrubbing] { opacity: 0.4; pointer-events: none; }
-
-/* Reduced motion is the ACCESSIBILITY PATH, never the design: no fade at all, either scope. */
-@media (prefers-reduced-motion: reduce) {
-  .scrub-surface [data-changed],
-  .scrub-surface[data-changed-all] { animation: none; }
 }
