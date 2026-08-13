@@ -145,3 +145,68 @@ test("bootstrap does not rewrite the canonical instructions this repository carr
     "the shipped template has drifted from AGENTS.md — bootstrap would overwrite the canonical block",
   );
 });
+
+/** A repo bootstrapped at some older version: the markers are there, the text between them is not ours. */
+const repoWithStaleBlock = (): string => {
+  const repo = gitRepo();
+  assert.equal(run(["bootstrap", "--repo"], repo).status, 0);
+  const agents = readFileSync(join(repo, "AGENTS.md"), "utf8");
+  const stale = agents.replace(
+    "2. For live collaboration,",
+    "2. For live collaboration, start in foreground watch mode and pass --butler <url>, and",
+  );
+  assert.notEqual(stale, agents, "the fixture must actually change the block");
+  writeFileSync(join(repo, "AGENTS.md"), stale);
+  return repo;
+};
+
+test("instructions that have drifted from this build are named as out of date", () => {
+  // Row 56. The nag already existed for MISSING instructions; a block that is present but stale
+  // passed silently, which is how a consumer repo went on teaching `--butler` after 0.8.0 removed
+  // it, and how Terradon went on teaching one-shot `watch` for a whole sitting.
+  const repo = repoWithStaleBlock();
+  const rec = join(repo, "r.zettel");
+  assert.equal(run(["init", rec, "--agent", "julian"], repo).status, 0);
+
+  const r = run(["read", rec], repo);
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /out of date/);
+  assert.match(r.stderr, /zettel bootstrap --repo/);
+  // Without this the suggestion reads as "this will eat my file", and the safe-looking move is to
+  // ignore it — which is the failure the warning exists to prevent. Both halves are asserted: the
+  // SCOPE of the rewrite, and the promise about everything outside it. Asserting only the first
+  // left the second unguarded, and a mutation deleting it stayed green.
+  assert.match(r.stderr, /between the zettel:agent-instructions markers/);
+  assert.match(r.stderr, /the rest of the file is left alone/);
+  assert.doesNotMatch(r.stderr, /no zettel agent instructions/, "present-but-stale is not missing");
+});
+
+test("instructions that match this build say nothing at all", () => {
+  const repo = gitRepo();
+  const rec = join(repo, "r.zettel");
+  assert.equal(run(["init", rec, "--agent", "julian"], repo).status, 0);
+  assert.equal(run(["bootstrap", "--repo"], repo).status, 0);
+
+  const r = run(["read", rec], repo);
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.doesNotMatch(r.stderr, /out of date/);
+  assert.doesNotMatch(r.stderr, /no zettel agent instructions/);
+});
+
+test("bootstrap --check distinguishes stale instructions from current ones", () => {
+  const stale = run(["bootstrap", "--check"], repoWithStaleBlock());
+  assert.equal(stale.status, 0, stale.stderr);
+  assert.match(stale.stdout, /repo instructions: stale/);
+
+  const fresh = gitRepo();
+  assert.equal(run(["bootstrap", "--repo"], fresh).status, 0);
+  const current = run(["bootstrap", "--check"], fresh);
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /repo instructions: current/);
+});
+
+test("re-running bootstrap on drifted instructions makes them current again", () => {
+  const repo = repoWithStaleBlock();
+  assert.equal(run(["bootstrap", "--repo"], repo).status, 0);
+  assert.match(run(["bootstrap", "--check"], repo).stdout, /repo instructions: current/);
+});

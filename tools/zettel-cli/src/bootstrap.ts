@@ -103,12 +103,37 @@ const read = (path: string): string | null => {
   try { return readFileSync(path, "utf8"); } catch { return null; }
 };
 
-export const hasZettelAgentInstructions = (root: string): boolean => {
-  const agents = read(join(root, "AGENTS.md"));
-  if (agents?.includes(BOOTSTRAP_START) && agents.includes(BOOTSTRAP_END)) return true;
-  const claude = read(join(root, "CLAUDE.md"));
-  return claude?.includes(BOOTSTRAP_START) === true && claude.includes(BOOTSTRAP_END);
+/**
+ * Missing, stale, or current — the three states a repository's agent instructions can be in.
+ *
+ * Row 56. The predicate this replaced asked only whether the MARKERS were there, so a block that
+ * had drifted from the template this binary ships passed as fine. That is how a bootstrapped repo
+ * went on teaching `--butler` after 0.8.0 removed it, and how a sitting ran for an hour on
+ * pre-row-45 watch advice.
+ *
+ * Detection is by CONTENT, not by a version stamp in the marker. Same argument `version.ts` makes
+ * for the build sha: a derived answer cannot be forgotten, and a stamp would be a second bump
+ * rule to forget beside the changelog's. It does mean a cosmetic edit reads as stale — which
+ * costs nothing, since `upsertBlock` rewrites the whole region regardless.
+ */
+export type AgentInstructionsState = "missing" | "stale" | "current";
+
+export const agentInstructionsState = (root: string): AgentInstructionsState => {
+  const current = block();
+  for (const file of ["AGENTS.md", "CLAUDE.md"]) {
+    const text = read(join(root, file));
+    if (text === null) continue;
+    const start = text.indexOf(BOOTSTRAP_START);
+    const end = text.indexOf(BOOTSTRAP_END);
+    if (start < 0 || end < start) continue;
+    // First file that carries the block decides, so the answer does not depend on read order.
+    return text.slice(start, end + BOOTSTRAP_END.length) === current ? "current" : "stale";
+  }
+  return "missing";
 };
+
+export const hasZettelAgentInstructions = (root: string): boolean =>
+  agentInstructionsState(root) !== "missing";
 
 const upsertBlock = (path: string): BootstrapResult => {
   const nextBlock = block();
@@ -156,7 +181,7 @@ export const bootstrapCheck = (cwd: string = process.cwd(), env: NodeJS.ProcessE
   const root = findRepoRoot(cwd);
   const lines: string[] = [];
   if (root === null) lines.push("repo instructions: no git repository found");
-  else lines.push(`repo instructions: ${hasZettelAgentInstructions(root) ? "present" : "missing"} (${join(root, "AGENTS.md")})`);
+  else lines.push(`repo instructions: ${agentInstructionsState(root)} (${join(root, "AGENTS.md")})`);
 
   const userAgents = join(codexHome(env), "AGENTS.md");
   const userText = read(userAgents);
@@ -213,9 +238,23 @@ export const bootstrapWarning = (verb: string, dir: string | undefined): string 
   const warnedVerbs = new Set(["init", "read", "append", "comment", "reply", "resolve", "react", "retract", "watch", "edit", "seat"]);
   if (!warnedVerbs.has(verb)) return null;
   const root = findRepoRoot(dir ?? process.cwd()) ?? findRepoRoot(process.cwd());
-  if (root === null || hasZettelAgentInstructions(root)) return null;
+  if (root === null) return null;
+  const state = agentInstructionsState(root);
+  if (state === "current") return null;
+  if (state === "missing") {
+    return [
+      `zettel: this repo has no zettel agent instructions (${join(root, "AGENTS.md")}).`,
+      "zettel: run 'zettel bootstrap --repo' so agents know to use read/comment/reply/append instead of the browser editor.",
+    ].join("\n");
+  }
+  // Deliberately fires in repositories that merely USE Zettel — the boundary row 54 drew around
+  // the staleness warning does not apply here, and the difference is worth keeping in sight so
+  // that closing one is not mistaken for a reason to close the other. That warning graded someone
+  // else's git history against our build and could not be acted on; this compares their copy of
+  // OUR text against the copy this binary ships, and one command ends it for good.
   return [
-    `zettel: this repo has no zettel agent instructions (${join(root, "AGENTS.md")}).`,
-    "zettel: run 'zettel bootstrap --repo' so agents know to use read/comment/reply/append instead of the browser editor.",
+    `zettel: this repo's zettel agent instructions are out of date (${join(root, "AGENTS.md")}).`,
+    "zettel: run 'zettel bootstrap --repo' to update them. It rewrites only the block between the " +
+      "zettel:agent-instructions markers; the rest of the file is left alone.",
   ].join("\n");
 };

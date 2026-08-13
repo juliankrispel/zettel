@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.10.0 — 2026-08-13
+
+- The collaboration verbs now say when a repository's agent instructions are **out of date**, not
+  only when they are missing. The check compares the block between the `zettel:agent-instructions`
+  markers against the one this build ships, so instructions written by an older `bootstrap` — the
+  ones still teaching `--butler`, or one-shot `watch` as the default sitting — are named instead of
+  passing silently. The message says that re-running rewrites only that block and leaves the rest
+  of the file alone.
+- `zettel bootstrap --check` reports `missing`, `stale` or `current` for repo instructions, where
+  it previously reported only `present` or `missing`.
+- Nothing is rewritten for you: the suggestion is `zettel bootstrap --repo`, and running it is
+  still your decision.
+
 ## 0.9.0 — 2026-08-13
 
 - A resident `watch --server` seat is now an acknowledgement lease, not an indefinite claim
