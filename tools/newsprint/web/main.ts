@@ -78,7 +78,7 @@ import { createRemovedPassagePresenter } from "./removed-passage.ts";
 import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 import { installThemeControl } from "./theme.ts";
 import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
-import { actInk, changesView, createChangesLedger, type ChangeAct } from "./changes.ts";
+import { actInk, createChangesLedger, createChangesView, type ChangeAct } from "./changes.ts";
 import { changesPaneHost, clearChangesPane, renderChangesPane } from "./changes-pane.tsx";
 import { createChangesControl } from "./changes-control.tsx";
 
@@ -1009,6 +1009,19 @@ const changesActs = (): readonly ChangeAct[] => {
 };
 
 /**
+ * ONE VIEW, and one memo over it -- shared by the pane's paint and the lane's `lit` accessor.
+ *
+ * Two `createChangesView()` instances would each be correct and the pair would still be wrong:
+ * the "one ledger, two consumers" property is that the amber in the lane and the bold rows in
+ * the pane are THE SAME derivation, and a shared memo makes them the same OBJECT rather than two
+ * answers that happen to agree. It is also where the saving is -- the lane reads this once a
+ * frame while the reader types.
+ */
+const changesViewOf = createChangesView();
+
+const changesViewNow = () => changesViewOf(changesActs(), attentionReadFiles, changesScope);
+
+/**
  * THE PANE'S EXCERPT IS NOT THE BLOCK.
  *
  * Nothing in this function acknowledges an arrival, and that is a GATE, not a note.
@@ -1021,7 +1034,7 @@ const changesActs = (): readonly ChangeAct[] => {
  * and each would then lie about the other.
  */
 const paintChanges = (): void => {
-  const view = changesView(changesActs(), attentionReadFiles, changesScope);
+  const view = changesViewNow();
   changesControl.setState({ open: changesOpen, unseen: view.unseen });
   if (!changesOpen) return;
   // The expensive read, charged to exactly one act: the one the reader selected. `actInk`
@@ -1655,10 +1668,14 @@ const load = async (): Promise<void> => {
     doc: () => (editor === null ? null : editor.doc),
     index: () => attributionIndexFor(client!.files()),
     // ONE LEDGER, second consumer. The lane's amber and the pane's unread rows are the same
-    // fact: both come out of `changesView` over `attentionReadFiles`, and neither is derived
-    // anywhere else. `changesActs()` is memoized on two O(1) counts precisely because this
-    // accessor runs on every scheduled attribution paint -- see its own comment.
-    lit: () => changesView(changesActs(), attentionReadFiles, changesScope).lit,
+    // fact: both come out of `changesViewNow()` over `attentionReadFiles`, and neither is
+    // derived anywhere else -- the shared memo means they are literally the same object.
+    //
+    // THIS ACCESSOR RUNS ON EVERY SCHEDULED ATTRIBUTION PAINT, which is once a frame while the
+    // reader is typing, so BOTH memos beneath it are load-bearing rather than tidy: the ledger's
+    // keeps the projection off this seam, and the view's keeps the O(acts x blocks) lit walk off
+    // it. See `createChangesLedger` and `createChangesView` for what each is keyed on.
+    lit: () => changesViewNow().lit,
   });
   paintAttribution();
   paintCommentControls();

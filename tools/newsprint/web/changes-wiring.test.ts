@@ -9,7 +9,10 @@
 import { test, expect, describe } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { changesView, createChangesLedger, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import { buildChangeActs, changesView, createChangesLedger, createChangesView, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import { doc, marker, text, tx, spliceAt, type Doc } from "@zettel/model";
+
+const pid = (agent: string, counter: number) => ({ agent, counter });
 import {
   changesPaneHost,
   clearChangesPane,
@@ -260,9 +263,12 @@ describe("the ledger memo", () => {
   const spySource = (): ChangesSource & { readonly builds: () => number } => {
     let builds = 0;
     return {
+      // A GETTER, so it throws only if READ. No act here has a log index, so the build owes no
+      // projection at all -- and the laziness that makes that true is worth pinning, not assuming.
+      get doc(): Doc { throw new Error("no act has a log index, so no projection is owed"); },
       // `logKeys` is the first thing every build reads, and it is read exactly once per build.
       logKeys: () => { builds++; return []; },
-      docAt: () => { throw new Error("no act has a log index, so no projection is owed"); },
+      docAt: () => { throw new Error("history is for the ink alone, never for a build"); },
       logTxnAt: () => null,
       builds: () => builds,
     };
@@ -310,6 +316,218 @@ describe("the ledger memo", () => {
     expect(ledger(arrivals, [], source)).toHaveLength(0);
     expect(ledger(arrivals, [file("late.json")], source)).toHaveLength(1);
     expect(source.builds()).toBe(2);
+  });
+});
+
+// WHERE THE COST ACTUALLY LIVES, and the gate that keeps it there.
+//
+// The two memos above bound how OFTEN the ledger is built. This bounds what a build DOES. Measured
+// at 800 blocks / 2000 acts, an act costs 27us to build and `footprintOf` is 24.5us of it -- so an
+// eager build spent 90% of its time answering "which blocks did this touch" for acts nobody asked
+// about. Every arrival pays it, including the butler echoing back the reader's own commit.
+//
+// Counted through `logTxnAt`, which is `blocksOf`'s first call and therefore an exact count of
+// footprint resolutions. Counting `footprintOf` itself would mean stubbing a module the build is
+// supposed to really use.
+describe("blocks resolve for the acts something asks about, and no others", () => {
+  const countingSource = (): ChangesSource & { readonly resolved: () => number } => {
+    const head = doc(
+      marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"),
+      marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),
+    );
+    const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(head, 12, 0, [text(pid("julian", 0), "X")]));
+    let resolved = 0;
+    return {
+      doc: head,
+      logKeys: () => [0, 1, 2, 3].map((i) => ({ seq: i + 1, agent: "julian", counter: i })),
+      docAt: () => { throw new Error("history is for the ink alone"); },
+      logTxnAt: () => { resolved++; return txn; },
+      resolved: () => resolved,
+    };
+  };
+
+  const four = [0, 1, 2, 3].map((i) => ({
+    name: `julian.${i}.json`,
+    json: JSON.stringify({ tv: 0, agent: "julian", range: String(i), seq: i + 1, meta: { origin: "insert" }, ops: [] }),
+  }));
+
+  test("a build resolves nothing until an act is asked about", () => {
+    const source = countingSource();
+    const acts = buildChangeActs(four, source);
+
+    expect(acts, "a positive control: the build really did produce the acts").toHaveLength(4);
+    expect(source.resolved(), "and resolved no footprints doing it").toBe(0);
+  });
+
+  test("asking twice costs once", () => {
+    const source = countingSource();
+    const acts = buildChangeActs(four, source);
+
+    expect(acts[0]!.blocks).toHaveLength(1);
+    expect(source.resolved()).toBe(1);
+    expect(acts[0]!.blocks).toHaveLength(1);
+    expect(source.resolved(), "memoized per act, so the pane paying does not make the lane pay").toBe(1);
+  });
+
+  // THE CASE THIS EXISTS FOR. The lane is lit from the UNREAD acts alone, and a reader coming back
+  // to a long record has read nearly all of it. The eager form resolved the whole history to answer
+  // a question about three arrivals.
+  test("the lit set resolves the unread acts only", () => {
+    const source = countingSource();
+    const acts = buildChangeActs(four, source);
+    const read = new Set(acts.slice(1).map((a) => a.file)); // everything but the newest
+
+    const view = changesView(acts, read, null);
+
+    expect(view.lit.size, "a positive control: the newest act really did light a block").toBe(1);
+    expect(source.resolved(), "one unread act, one footprint").toBe(1);
+  });
+
+  // THE PIN ON THE LAZINESS, without which it would be a correctness bug rather than a saving.
+  //
+  // `source.doc` moves on every LOCAL COMMIT, and the ledger memo deliberately does not rebuild for
+  // those (a reader typing must not re-project the record). So between two builds the live document
+  // changes underneath a standing acts array. If the head were read at FIRST TOUCH, one act's
+  // blocks would resolve against a different document than its neighbour's, decided by whichever
+  // surface happened to look first -- the lane before the pane, or the pane before the lane. The
+  // build pins the version; only the resolution is deferred.
+  test("an act's blocks resolve against the document the build saw, not the one it is read in", () => {
+    const before = doc(
+      marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"),
+      marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),
+    );
+    const after = doc(
+      marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Rewritten"),
+      marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),
+    );
+    const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 12, 0, [text(pid("julian", 0), "X")]));
+    let live = before;
+    const source: ChangesSource = {
+      get doc() { return live; },
+      logKeys: () => [{ seq: 1, agent: "julian", counter: 0 }],
+      docAt: () => { throw new Error("history is for the ink alone"); },
+      logTxnAt: () => txn,
+    };
+
+    const acts = buildChangeActs([{
+      name: "julian.0.json",
+      json: JSON.stringify({ tv: 0, agent: "julian", range: "0", seq: 1, meta: { origin: "insert" }, ops: [] }),
+    }], source);
+
+    live = after; // the reader retitles the section; no arrival, so no rebuild
+
+    expect(acts[0]!.blocks[0]!.heading, "the heading as it stood when this ledger was built").toBe("Openings");
+  });
+
+  // The honest other half, stated so nobody reads the gate above as a promise it does not make:
+  // SCOPING is O(acts), because narrowing to one block has to ask every act whether it touched it.
+  // That is a click, not a frame, and it is the cost the pane opens with.
+  test("scoping to a block asks every act, by design", () => {
+    const source = countingSource();
+    const acts = buildChangeActs(four, source);
+
+    changesView(acts, new Set(), acts[0]!.blocks[0]!.handle);
+
+    expect(source.resolved()).toBe(4);
+  });
+});
+
+// THE SECOND HALF OF THE SAME SEAM. The ledger memo above keeps the PROJECTION off the repaint
+// path; this keeps the DERIVATION off it. `changesView` filters the ledger and walks every
+// surviving act's blocks, and the lane's `lit` accessor runs it once a frame while the reader is
+// typing -- so a memo on the acts alone left an O(acts x blocks) walk on the seam whose whole
+// invariant is that nothing there is O(history).
+//
+// Counted through the READ SET, because that is the one input `changesView` touches per act. A
+// gate that counted calls to `createChangesView`'s own return value would count the seam, not the
+// work behind it -- and the seam is meant to be called constantly.
+describe("the view memo", () => {
+  /**
+   * A `ReadonlySet` that counts its `has` reads and can still grow behind the reader's back --
+   * which is exactly what `main.ts`'s live set does when a dwell acknowledges an arrival.
+   *
+   * DELEGATION, not `Object.create(new Set())`: `size` is an accessor that needs a real Set's
+   * internal slots as its receiver, so a prototype trick throws the moment the memo reads its own
+   * key. The whole point of the wrapper is that `size` and `has` behave as production's do.
+   */
+  const counting = (files: readonly string[]) => {
+    const inner = new Set(files);
+    let reads = 0;
+    const set: ReadonlySet<string> = {
+      has: (k) => { reads++; return inner.has(k); },
+      get size() { return inner.size; },
+      keys: () => inner.keys(),
+      values: () => inner.values(),
+      entries: () => inner.entries(),
+      forEach: (cb, thisArg) => { inner.forEach(cb as never, thisArg); },
+      [Symbol.iterator]: () => inner[Symbol.iterator](),
+    };
+    return { set, reads: () => reads, acknowledge: (file: string) => { inner.add(file); } };
+  };
+
+  const ledger = [act("c.json", ["H2"]), act("b.json", ["H1"]), act("a.json", ["H1"])];
+
+  test("repainting with nothing changed walks the ledger once, not once a frame", () => {
+    const view = createChangesView();
+    const { set, reads } = counting([]);
+
+    const first = view(ledger, set, null);
+    const afterFirst = reads();
+    expect(afterFirst, "a positive control: the first derivation really did read the set").toBeGreaterThan(0);
+
+    // Thirty frames of typing. The lane's accessor and the pane's paint both land here.
+    for (let i = 0; i < 30; i++) view(ledger, set, null);
+
+    expect(reads() - afterFirst, "no further walk").toBe(0);
+    expect(view(ledger, set, null), "and the same view object, so both readers agree by construction").toBe(first);
+  });
+
+  test("acknowledging an arrival re-derives, because the lane must go out", () => {
+    const view = createChangesView();
+    const { set, reads, acknowledge } = counting([]);
+
+    expect([...view(ledger, set, null).lit].sort()).toEqual(["H1:0", "H2:0"]);
+    const afterFirst = reads();
+
+    // The same live object, grown -- no swap, no new array. This is the case a reference-only key
+    // would serve a stale lit set for, leaving the lane amber over a block already read.
+    acknowledge("b.json");
+    acknowledge("a.json");
+    const after = view(ledger, set, null);
+
+    expect(reads(), "the read set grew, so the memo let go").toBeGreaterThan(afterFirst);
+    expect([...after.lit]).toEqual(["H2:0"]);
+  });
+
+  // The swap `main.ts` performs on boot: the pre-ledger set is replaced by IndexedDB's the moment
+  // it opens, and the two can hold the same NUMBER of files while naming different ones. Size
+  // alone would serve the old answer forever; identity is what sees the handover.
+  test("swapping to the durable read set re-derives, even at identical size", () => {
+    const view = createChangesView();
+    const preLedger = new Set(["c.json"]);
+    const durable = new Set(["a.json"]);
+
+    expect([...view(ledger, preLedger, null).lit].sort()).toEqual(["H1:0"]);
+    expect([...view(ledger, durable, null).lit].sort()).toEqual(["H1:0", "H2:0"]);
+  });
+
+  test("scoping the pane re-derives, because the lit set is scoped with it", () => {
+    const view = createChangesView();
+    const set = new Set<string>();
+
+    expect(view(ledger, set, null).acts).toHaveLength(3);
+    expect(view(ledger, set, "H1").acts.map((a) => a.file)).toEqual(["b.json", "a.json"]);
+    expect(view(ledger, set, null).acts, "and widening back is not a cache hit on the scoped answer").toHaveLength(3);
+  });
+
+  test("a rebuilt ledger re-derives, whatever its length", () => {
+    const view = createChangesView();
+    const set = new Set<string>();
+
+    expect(view(ledger, set, null).acts).toHaveLength(3);
+    // Same COUNT, different acts -- exactly what a head-relative rebuild can produce.
+    const rebuilt = [act("c.json", ["H9"]), act("b.json", ["H9"]), act("a.json", ["H9"])];
+    expect([...view(rebuilt, set, null).lit]).toEqual(["H9:0"]);
   });
 });
 

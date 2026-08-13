@@ -31,14 +31,29 @@ export interface TxnFileRef {
 }
 
 /**
- * The three Store reads this module needs, and only those.
+ * The Store reads this module needs, and only those.
  *
- * Deliberately a structural interface rather than a `Client`: the pane needs these three Store
- * history reads, not the whole client, so `applyExternal` and the write path stay unreachable
- * from here by construction. `Client` satisfies this shape as-is.
+ * Deliberately a structural interface rather than a `Client`: the pane needs these history reads,
+ * not the whole client, so `applyExternal` and the write path stay unreachable from here by
+ * construction. `Client` satisfies this shape as-is -- `doc` included, because `Client.doc` is a
+ * getter over `store.getDoc()` and a getter satisfies a readonly property.
  */
 export interface ChangesSource {
+  /**
+   * THE LIVE DOCUMENT -- the very object the editor is rendering, and the one every act's blocks
+   * are resolved against.
+   *
+   * IT MUST BE THIS ONE AND NOT AN EQUAL ONE, and the reason is `readingOf`'s memo, which is keyed
+   * on `doc.store`. `docAt(logKeys().length)` returns a document byte-identical to this one and
+   * structurally distinct from it: it rebuilds from the newest checkpoint, so its store is a fresh
+   * object, so it is a memo MISS, so projecting it costs a full `Reading` recompute over the whole
+   * record -- on a seam that runs on every scheduled attribution paint. Handing the live doc in
+   * makes that recompute unnecessary rather than merely cheaper: the reading it needs is the one
+   * the editor already paid for. Gated by "building the whole ledger replays no document at all".
+   */
+  readonly doc: Doc;
   readonly logKeys: () => readonly OrderedKey[];
+  /** History, for the ink alone -- one act, on one click. Never on the build path. */
   readonly docAt: (count: number) => Doc;
   readonly logTxnAt: (index: number) => Transaction | null;
 }
@@ -74,6 +89,9 @@ export interface ActBlock {
   /** The heading standing above this block, in words. Absent when none does. */
   readonly heading?: string;
 }
+
+/** The answer for an act with no canonical log position. Shared, so it allocates nothing. */
+const NO_BLOCKS: readonly ActBlock[] = Object.freeze([]);
 
 /** One block's text on either side of one act. Built on demand -- see `actInk`. */
 export interface ActInk {
@@ -174,24 +192,30 @@ export const buildChangeActs = (
     indexByKey.set(logIndexKey(key.seq, key.agent, key.counter), index);
   });
 
-  // ONE document for the whole build, and one projection of it.
+  // ONE document for the whole build, and one projection of it -- THE LIVE ONE.
   //
   // A historical act's ids still resolve here: `offsetOf` gives a tombstoned id a live COLLAPSE
   // POINT -- which is exactly where a deletion's footprint belongs -- and `null` for an id this
   // version never saw, which `footprintOf` already skips. Resolving each act against its own
-  // `docAt` instead would cost a full replay per act, and the lane's lit set is recomputed on
-  // every scheduled attribution paint. See this task's header for the whole argument.
+  // `docAt` instead would cost a full replay per act.
   //
-  // Built lazily so a record with no readable transactions never replays anything at all. The
-  // `Reading` here is the SAME memo entry `footprintOf` uses for this doc -- `readingOf` keys its
-  // WeakMap on `doc.store`, so asking for it costs nothing beyond what the footprint already paid.
+  // The `Reading` here is the SAME memo entry the editor's own render uses, because the doc is the
+  // same OBJECT -- see `ChangesSource.doc` for why an equal doc is not good enough.
+  //
+  // Reached from the build loop below, once, and never from a record with nothing to resolve.
   let headCache: {
     readonly doc: Doc;
     readonly reading: Reading;
     readonly headingFor: (markerId: PositionId) => string | undefined;
   } | undefined;
   const head = () => (headCache ??= (() => {
-    const d = source.docAt(keys.length);
+    // Read EAGERLY, at the moment the build meets its first act with a log position -- not later,
+    // when someone first touches that act's `blocks`. `source.doc` moves on every local commit and
+    // the ledger memo deliberately does NOT rebuild for those, so a doc read at first-touch would
+    // resolve one act's blocks against a newer document than its neighbour's, with the difference
+    // decided by which surface happened to look first. Pinning it here costs one property read and
+    // one memo hit; the expensive part below stays lazy.
+    const d = source.doc;
     const reading = readingOf(d);
     // ONE resolver for the whole build, because its memo is what bounds the backward walks.
     // Minting one per act would throw the shared answers away between acts and put the quadratic
@@ -201,7 +225,7 @@ export const buildChangeActs = (
 
   const blocksOf = (logIndex: number): readonly ActBlock[] => {
     const txn = source.logTxnAt(logIndex);
-    if (txn === null) return [];
+    if (txn === null) return NO_BLOCKS;
     const { doc: headDoc, reading, headingFor } = head();
     return footprintOf(headDoc, [txn]).flatMap((key): ActBlock[] => {
       const id = parseKey(key);
@@ -229,6 +253,10 @@ export const buildChangeActs = (
     }
     const activity = classifyTxnActivity(env.ops);
     const at = indexByKey.get(logIndexKey(env.seq, env.agent, rangeStart(env.range)));
+    // The head is pinned NOW if this act has a position, so every act in one build shares one
+    // document -- see `head`. What is deferred is the resolution, not the version.
+    if (at !== undefined) head();
+    let resolved: readonly ActBlock[] | undefined;
     acts.push({
       file: ref.name,
       seat: env.agent,
@@ -238,7 +266,22 @@ export const buildChangeActs = (
       ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
       ...(activity.thread === undefined ? {} : { thread: activity.thread }),
       logIndex: at ?? null,
-      blocks: at === undefined ? [] : blocksOf(at),
+      // LAZY, AND THAT IS THE WHOLE COST STORY OF THIS MODULE.
+      //
+      // `footprintOf` is 24.5us of the 27us an act costs to build (measured, 800 blocks / 2000
+      // acts). Building it for every act meant every arrival -- including the butler's echo of the
+      // reader's own commit -- paid 2000 footprints to answer a question almost none of them were
+      // asked. The lane's lit set walks the blocks of UNREAD acts only; a reader with three unread
+      // arrivals now pays three footprints where the eager form paid two thousand.
+      //
+      // A getter rather than a thunk, so `ChangeAct.blocks` keeps its type and not one caller
+      // changes. Memoized per act, so the pane paying for a row does not make the lane pay again.
+      // A getter is also EVALUATED BY SPREAD -- `{...act}` resolves it -- which is fine here and
+      // worth knowing before anyone adds one to a paint path.
+      get blocks(): readonly ActBlock[] {
+        if (at === undefined) return NO_BLOCKS;
+        return (resolved ??= blocksOf(at));
+      },
     });
   }
   return acts.reverse(); // pin (1): the pane reads newest first
@@ -330,6 +373,58 @@ export const changesView = (
     for (const block of act.blocks) lit.add(block.key);
   }
   return { acts: scoped, lit, unseen: acts.some((act) => !readFiles.has(act.file)) };
+};
+
+/**
+ * The view, memoized -- because BOTH of its readers sit on a paint seam, not just one.
+ *
+ * `createChangesLedger` already keeps the ACTS off the repaint path, and that memo made the
+ * derivation above it look free. It is not: `changesView` filters the ledger and walks every
+ * surviving act's blocks to build the lit set, and the lane's `lit` accessor runs it on every
+ * scheduled attribution paint -- which is once a frame while the reader is typing. The ledger memo
+ * bounded the projection and left an O(acts x blocks) walk sitting on the same seam it was written
+ * to protect.
+ *
+ * WHY THE KEY IS FOUR THINGS AND NOT ONE.
+ *
+ * `acts` is reference-compared because the ledger memo hands back the SAME array until something
+ * genuinely rebuilt it -- so array identity is already an exact "did the ledger move" answer, and
+ * a length would not be (a rebuild can produce the same count).
+ *
+ * `readFiles` is compared BOTH by identity and by size, and each catches what the other cannot.
+ * The set is GROW-ONLY -- `ReadonlySet` at every boundary that reads it makes `delete` and `clear`
+ * unconstructible (read-set-is-unwritable.papertest.ts), so size is a sound version counter for
+ * the one live object. But the reader holds TWO of them in a session: `main.ts` starts on a
+ * pre-ledger set and swaps to IndexedDB's the moment it opens, and the swap can land on a set of
+ * exactly equal size. Identity is what sees that; size is what sees an acknowledgement.
+ *
+ * `scope` is a value, and compares as one.
+ */
+export const createChangesView = (): ((
+  acts: readonly ChangeAct[],
+  readFiles: ReadonlySet<string>,
+  scope: string | null,
+) => ChangesView) => {
+  let cache: {
+    readonly acts: readonly ChangeAct[];
+    readonly readFiles: ReadonlySet<string>;
+    readonly read: number;
+    readonly scope: string | null;
+    readonly view: ChangesView;
+  } | null = null;
+
+  return (acts, readFiles, scope) => {
+    if (
+      cache !== null
+      && cache.acts === acts
+      && cache.readFiles === readFiles
+      && cache.read === readFiles.size
+      && cache.scope === scope
+    ) return cache.view;
+    const view = changesView(acts, readFiles, scope);
+    cache = { acts, readFiles, read: readFiles.size, scope, view };
+    return view;
+  };
 };
 
 /** One arrival, as the ledger needs to see it: a filename, in the order this tab saw it. */
