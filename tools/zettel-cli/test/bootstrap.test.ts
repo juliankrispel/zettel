@@ -124,3 +124,24 @@ test("refreshing the block keeps the blank line between the end marker and what 
     `the end marker must stay separated from the next section by a blank line, got:\n${after.slice(after.indexOf(BOOTSTRAP_END))}`,
   );
 });
+
+test("bootstrap does not rewrite the canonical instructions this repository carries", () => {
+  // Row 53. `upsertBlock` SPLICES between the markers, and this repository's own AGENTS.md
+  // carries them (the file the CLI's contributors read). So a template that has drifted from
+  // the canonical block does not merely ship stale advice to consumers — the next `bootstrap
+  // --repo` run inside Zettel itself OVERWRITES the canonical text with the stale text.
+  // Pinning it here makes the template and AGENTS.md one source in the only way that matters:
+  // they cannot disagree without something going red.
+  const canonical = readFileSync(join(CLI_DIR, "..", "..", "AGENTS.md"), "utf8");
+  const repo = gitRepo();
+  writeFileSync(join(repo, "AGENTS.md"), canonical);
+
+  const result = run(["bootstrap", "--repo"], repo);
+  assert.equal(result.status, 0, result.stderr);
+
+  assert.equal(
+    readFileSync(join(repo, "AGENTS.md"), "utf8"),
+    canonical,
+    "the shipped template has drifted from AGENTS.md — bootstrap would overwrite the canonical block",
+  );
+});
