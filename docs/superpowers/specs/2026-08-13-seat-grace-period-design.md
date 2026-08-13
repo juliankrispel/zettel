@@ -102,11 +102,44 @@ kernel buffer and evaporates, so the events most likely to be lost are exactly t
 the disconnect. Only the reader knows what it read.
 
 The returning process is a *new* process, so the reader's word has to survive a process boundary.
-It travels the one channel that provably does: the footer the agent already copies by hand.
-`watch --next` prints — and `answer`/`reply` embed in their `resume watch:` line — a **resume
-token**, `<epoch>.<seq>`: the client's own last-processed seq, stamped with the butler epoch it
+It travels the one channel that provably does: the output the agent already copies by hand.
+`watch --next` prints a **resume token**, `<epoch>.<seq>`: the client's own last-processed seq, stamped with the butler epoch it
 belongs to. `zettel watch --resume <token>` sends both. `--next --json` carries the same token in
 its JSON for scripted harnesses.
+
+**Amendment 1 (2026-08-13, forced by `1b227da` landing on main mid-plan): the token is carried as
+`resume`, never as `seq`.** That commit gave the wake JSON a `seq` field holding the transaction's
+**Lamport** seq, for `read --since`. The resume token's number is the **butler event-stream** seq —
+a different counter, as `connectButlerEvents` now says in as many words ("mixing them would hand a
+reader a cursor that means nothing to `read --since`"). Two counters in one JSON object under one
+word is the drift that comment exists to prevent, so the token is an **opaque string** under its
+own key, and no consumer is invited to do arithmetic on it.
+
+**Amendment 2 (same date, and it deletes machinery rather than adding it): `--resume` is CLI sugar
+over the query parameters that already exist.** `/events` already takes `since=` **and** `epoch=`,
+and already resolves `clientEpoch !== epoch` to `sinceSeq = null`. So `--resume <epoch>.<seq>`
+expands to `since=<seq>&epoch=<epoch>` and **three of the four rows of the anchor table fall out of
+shipped code**: row 1 is an honoured `since`, rows 3 and 4 are the existing null-out. Only row 2 —
+the butler's watermark when the client has no word — is new. A second grammar for "where do I
+resume" would be exactly the drift `seat-grammar.ts`'s header warns about, bought for nothing.
+
+**Amendment 4 (same date, correcting this spec's own earlier sentence): the `resume watch:` footer
+does not carry the token, and must not pretend to.** `answer` and `reply` are *different
+processes* that never held the stream, so they have no client word to embed — a footer claiming
+otherwise would be printing the butler's guess in the client's voice. The footer therefore stays
+as it is, and a return through it lands on **row 2**: no token, park standing, drain anchored on
+the watermark and `hello` saying so. That is precisely the row's purpose, and it means the common
+agent path is covered without the agent threading anything. `watch --next --json` still carries
+the exact token under `resume` for a harness that can thread it, which is the only path where the
+reader's own word is available to be threaded.
+
+**Amendment 3, consequent: an anchor below the retained floor REFUSES rather than substitutes.**
+This reverses the earlier ruling that the drain starts at the floor, and it is the better answer:
+`/events` already 409s a `since` below `retainedEventFloor` with both numbers in the body
+("reconnect without since to avoid a silent gap"), the CLI already handles that status, and
+refusal is the house law (*absence refuses; it never substitutes*). A drain silently starting
+somewhere the caller did not ask for is a substitution wearing a report. On 409 the CLI falls back
+to a cold start and **says so**; suppression does not lift, because there is no anchor.
 
 Anchor precedence, exhaustively:
 
@@ -168,6 +201,13 @@ genuine severance of that same connection, the exact case parks exist for, is si
 into a release. The mark is consumed only by *that* connection's unregister, and a new claim on the
 seat clears it.
 
+**Scoping alone does not close that case, so the mark also expires.** The hour-later severance is
+the *same* connection, so binding the mark to the holding connection still lets it fire. The mark
+therefore carries `RELEASE_MARK_TTL_MS = 5_000` — the order of a release round-trip, per the
+ruling's own phrasing — and a disconnect past that TTL parks normally. Both halves are needed:
+scoping stops the mark reaching a *different* connection, the TTL stops it reaching a *later*
+severance of the same one.
+
 `runWatch` releases on its stop paths; only the `onNext` delivery path stops without one. The
 release is best-effort with a short timeout: if it fails, the connection falls through to a park,
 which is the correct fallback, because "I could not say goodbye" is a severance.
@@ -204,9 +244,10 @@ reinvented. The distinction stays server-internal.
 
 **An anchor older than the retained event floor is not silently substituted — either kind.** A
 client's token can fall below the floor exactly as a watermark can, so the rule is written for the
-anchor, not for the watermark: the drain starts at the floor and `hello` reports both numbers, so
-the CLI can say what it could not replay. Retention is 1024 events against a park of at most 300s,
-so this is vanishingly rare — which is precisely why it must not be silent.
+anchor, not for the watermark. Per Amendment 3 above it **refuses**: the existing 409 carries both
+numbers, the CLI reports a cold start, and suppression stays in force. Retention is 1024 events
+against a park of at most 300s, so this is vanishingly rare — which is precisely why it must not be
+silent.
 
 Selection state is still cleared at disconnect (a parked watcher has no selection); `working`
 claims are seat-keyed and untouched.
@@ -267,5 +308,5 @@ gate 4(c) red.
 - `tools/butler/src/idle.ts` — reasons-to-exist rename
 - `tools/zettel-cli/src/watch/index.ts` — declare grace on the one-shot form, release on stop
   paths, the resume token, suppression lift on an anchored drain
-- `tools/zettel-cli/src/index.ts` — `--resume` flag; the token in the `resume watch:` footer and in
-  `--next --json`
+- `tools/zettel-cli/src/index.ts` — `--resume` flag, and the token under `resume` in
+  `--next --json` (the `resume watch:` footer is unchanged — Amendment 4)
