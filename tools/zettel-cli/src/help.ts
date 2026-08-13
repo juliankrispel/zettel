@@ -177,6 +177,13 @@ export const VERBS: Record<string, VerbHelp> = {
       "text, and every thread anchored to it with the text it covers and whether\n" +
       "that text is live, partially removed, or removed. Every mark is printed\n" +
       "with its own handle, because retiring a mark names the op it retires.\n" +
+      "--unanswered lists threads you are in where somebody else spoke last:\n" +
+      "the completeness question, which no event stream can answer. A watcher\n" +
+      "says WHEN something arrived and --since says WHAT CHANGED between two\n" +
+      "points; neither says whether anything is outstanding, and a burst of\n" +
+      "comments rings the doorbell once. Derived from the record, so it holds\n" +
+      "whether or not any process was running. It needs a seat and refuses\n" +
+      "without one, and it says so out loud when the answer is none.\n" +
       "--since compares the current reading with a transaction Lamport sequence.\n" +
       "It is a causal snapshot diff, not the butler's process-local event cursor;\n" +
       "if older offline writes may arrive later, take a full reading instead.\n" +

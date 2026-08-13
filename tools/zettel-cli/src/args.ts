@@ -224,7 +224,7 @@ export const CLI_OPTIONS: OptionSpec = {
     "message", "before", "after", "reading", "old", "new", "at", "expect", "set", "unset",
   ],
   boolean: [
-    "help", "authors", "handles", "comments", "show-deleted", "markdown", "marks", "off", "no-browser",
+    "help", "authors", "handles", "comments", "unanswered", "show-deleted", "markdown", "marks", "off", "no-browser",
     "repo", "claude", "user", "check", "wake-on-agents", "next", "json", "global", "require-fresh",
   ],
 };

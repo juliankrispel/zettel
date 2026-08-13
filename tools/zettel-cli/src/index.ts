@@ -46,6 +46,7 @@ import { GRAIN_NAME, requireHandle, resolveHandle } from "./handles.ts";
 import {
   blockMarks, markHolderLines, renderBlockMarks, renderRevisionAnchorImpacts, revisionAnchorImpacts,
 } from "./block-marks.ts";
+import { renderUnanswered, unansweredFor } from "./unanswered.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -171,6 +172,31 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
       if (output.length > 0) console.log(output);
       return;
     }
+  }
+
+  // WHAT DO I STILL OWE? Placed before every other reading because it is the one a session runs
+  // when it thinks it is finished, and it must not be reachable only by remembering a
+  // combination of other flags.
+  if (flags.has("unanswered")) {
+    for (const other of ["markdown", "comments", "show-deleted", "handles", "authors", "marks"]) {
+      if (flags.has(other)) throw new Error(`read --unanswered: it is its own reading; remove --${other}`);
+    }
+    if (scope.since !== null || scope.block !== null || scope.thread !== null) {
+      throw new Error("read --unanswered: it reads the whole record; remove --since/--block/--thread");
+    }
+    const seat = resolveSeat(dir, ARGV_AGENT)?.seat;
+    // NO ANONYMOUS ANSWER. "Unanswered" is meaningless without a seat to be unanswered TO, and a
+    // reading that quietly picked one would report someone else's backlog as yours.
+    if (seat === undefined) {
+      throw new Error(
+        "read --unanswered: which seat? It lists threads where someone else spoke last, so it " +
+        "needs to know who you are. Pass --agent <name> or set ZETTEL_AGENT.",
+      );
+    }
+    const { baseJson, txns } = readDir(dir);
+    const doc = new Client(seat, baseJson, txns).doc;
+    console.log(renderUnanswered(unansweredFor(doc, seat), seat));
+    return;
   }
 
   if (scope.since !== null) {
