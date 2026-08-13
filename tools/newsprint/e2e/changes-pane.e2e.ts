@@ -94,37 +94,50 @@ const laneMarkPoint = (page: Page, blockId: string): Promise<{ x: number; y: num
 // breakpoint band -- the band whose buried-index bug is commented at length in newsprint.css.
 test("the dock holds one occupant at a time and reserves its width once", async ({ page }) => {
   const s = await startSession();
-  await page.setViewportSize({ width: 1280, height: 900 }); // inside the 72rem dock band
-  await page.goto(s.url);
-  await waitUntilReady(page);
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 }); // inside the 72rem dock band
+    await page.goto(s.url);
+    await waitUntilReady(page);
 
-  await typeInto(page, "the second paragraph carries the docked margin anchor", 5);
+    await typeInto(page, "the second paragraph carries the docked margin anchor", 5);
 
-  // A thread, so the Margin has something to occupy the dock with.
-  const block = await waitForBlockHandle(s, "second paragraph carries");
-  const filed = zettel([
-    "--agent", s.seat, "comment", s.rec, block, "Does this still read?",
-  ], s.home);
-  expect(filed.status, filed.stderr || filed.stdout).toBe(0);
-  await expect(page.locator("#rail > .rail-card").first()).toBeVisible({ timeout: 10_000 });
+    // A thread, so the Margin has something to occupy the dock with.
+    const block = await waitForBlockHandle(s, "second paragraph carries");
+    const filed = zettel([
+      "--agent", s.seat, "comment", s.rec, block, "Does this still read?",
+    ], s.home);
+    expect(filed.status, filed.stderr || filed.stdout).toBe(0);
+    await expect(page.locator("#rail > .rail-card").first()).toBeVisible({ timeout: 10_000 });
 
-  // Changes takes the dock.
-  await page.locator("#changes-open").click();
-  await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "changes");
-  await expect(page.locator("body")).toHaveClass(/is-dock-open/);
-  const reserved = await page.evaluate(() => getComputedStyle(document.body).paddingRight);
-  expect(Number.parseFloat(reserved)).toBeGreaterThan(0);
+    // Changes takes the dock.
+    await page.locator("#changes-open").click();
+    await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "changes");
+    await expect(page.locator("body")).toHaveClass(/is-dock-open/);
+    const reserved = await page.evaluate(() => getComputedStyle(document.body).paddingRight);
+    expect(Number.parseFloat(reserved)).toBeGreaterThan(0);
 
-  // Opening a thread DISPLACES Changes rather than stacking beside it -- and the reservation is
-  // the same one number, because it is the same one class.
-  await page.locator("#rail > .rail-card").first().click();
-  await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "margin");
-  expect(await page.evaluate(() => getComputedStyle(document.body).paddingRight)).toBe(reserved);
+    // Opening a thread DISPLACES Changes rather than stacking beside it -- and the reservation is
+    // the same one number, because it is the same one class.
+    await page.locator("#rail > .rail-card").first().click();
+    await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "margin");
+    expect(await page.evaluate(() => getComputedStyle(document.body).paddingRight)).toBe(reserved);
 
-  // The rail stays reachable: it must not sit under the dock.
-  const rail = await page.locator("#rail").boundingBox();
-  const pane = await page.locator("#pane").boundingBox();
-  expect(rail!.x + rail!.width).toBeLessThanOrEqual(pane!.x);
+    // The rail stays reachable: it must not sit under the dock.
+    const rail = await page.locator("#rail").boundingBox();
+    const pane = await page.locator("#pane").boundingBox();
+    expect(rail!.x + rail!.width).toBeLessThanOrEqual(pane!.x);
+  } finally {
+    // Fix round 1, Important finding: the brief's own example (task-10-brief.md) omits this
+    // wrapper, and this test carried that omission forward even though the other two tests in
+    // this exact file (below) already use it. When a brief's example contradicts the established
+    // convention in the file being edited, the file wins. Without this, `s.stop()` never runs and
+    // the butler + surface child processes (and the temp record directory) outlive the test --
+    // confirmed by hand: a run of the un-wrapped test left an orphaned
+    // `tools/butler/src/index.ts` process and an orphaned `serve.mjs` process, both still
+    // pointing at an abandoned `/tmp/newsprint-e2e-*/r.zettel`, findable in `ps aux` after the
+    // test process had already reported passing and exited.
+    s.stop();
+  }
 });
 
 // GATE 9. Reading never writes. This is the slice's most important unverified claim -- deferred
