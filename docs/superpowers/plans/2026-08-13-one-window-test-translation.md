@@ -17,6 +17,12 @@ production tree.
 | "roughly two hundred and twenty lines go outright" | **~700** (band 680–820) | `idle.ts` 93 + `newsprint-server.ts` 24 + `serve.mjs` 24 + butler's lifetime flags 63 + `clients.ts` idle wiring 16 = **220 exactly**. A real count of the wrong set: it omits `edit.ts` (deletes ~216 on its own) and `butler-hold.ts` (~197), which are where the lifetime actually lives. |
 | "a further two hundred are a candidate" | **~390 rewrite** | roughly `lock.ts` + odds and ends; does not cover the two files above either |
 
+> **The lesson is in the 220, not in the 700.** `93 + 24 + 24 + 63 + 16 = 220` is arithmetically
+> perfect and counts the wrong subject. **An exact count is not evidence of the right subject — its
+> exactness is what makes the wrong subject look verified.** A round "~200" would have invited a
+> recount; the precision is what closed the question. Whenever a figure is suspiciously well-fitted,
+> the thing to re-derive is its *scope*, not its arithmetic.
+
 Test families, and how much of each actually moves:
 
 | family | lines | survives | translate | dies |
@@ -35,41 +41,95 @@ path. The split is 24 lines of server (`web/serve.mjs`, deleted) plus 45 absorbe
 routes, not 6: the record omits `/roster`, `/asset`, `/working`, `/working/clear`, `/selection`,
 `/selection/clear`, `/seat/release`. Each needs a `/<name>` decision.
 
-## Four decisions block the work
+## Three decisions, ruled
 
-Not open questions to resolve as we go — each one changes the *shape* of the tests, so porting
-before they are answered means porting twice.
+Ruled 2026-08-13. Each changes the *shape* of the tests, so porting before they were answered would
+have meant porting twice.
 
-**1. Fixed port or ephemeral?** The record's URLs all say `127.0.0.1:4321`, which reads as fixed.
-But `lock.ts:106`'s `updatePort`, butler's "names the port already serving it" refusals, and
-`edit.test.ts:378`'s `--port 0` all assume ephemeral-and-recorded. Fixed makes `EADDRINUSE` on
-127.0.0.1 *be* the single-instance guard and deletes all 141 lines of `lock.ts`; ephemeral keeps
-119 of them and needs a per-person claim file. This decides ~140 production lines and the fixture
-shape of every test in `edit.test.ts`.
+### 1 & 2 collapse — tests bind port 0, always; `freePort` is deleted, not fixed
 
-**2. What is the test-isolation seam?** Today every fixture uses a deliberately non-default port
-(`14321`, `14322`, … `14326`) and `freePort()` does `lsof -tiTCP:<port>` → `SIGKILL`. That is safe
-only because no real server ever sits there. In the new world the person's real, long-lived,
-never-exiting server sits on the default port — **a fixture that sweeps it kills the user's live
-editing session.** This needs answering with (1): a surviving `--port`, a scoped state dir, or both.
+A fixed port is a shared global resource, and the only reason `freePort()` exists — `lsof
+-tiTCP:<port>` piped to `SIGKILL` — is to reclaim one. In the new world the person's real,
+long-lived server sits on the default port, which makes that helper **the most dangerous line in the
+harness**: a fixture that sweeps it kills the user's live editing session.
 
-**3. Is the event epoch/seq per server-process or per document stream?** `watch-verb.test.ts:1035`
-passes under either answer, which is the hazard. If one process mints one monotonic seq across all
-documents, then resume tokens, the 409 retained floor and `--since` all silently become
-cross-document while `watch-verb.test.ts:392,438,474,992` and `watch-resume.test.ts:180,341` stay
-green. Decide before the tests move, not after.
+So the seam is a rule, not a fix: **a test owns only the servers it spawned, and the harness never
+signals a pid it did not spawn.** Fixtures bind `127.0.0.1:0`. `freePort` is deleted from
+`edit.test.ts` and `help-examples.test.ts`, and the fixed test ports (`14321`–`14326`) go with it.
 
-**4. What is the "is that server mine?" discriminator?** The record names a version handshake — *"the
-CLI and the server agree on a build sha, or it says so and restarts it"* — and specifies nothing.
-It is the single mechanism behind three separate gates: `edit.test.ts:204` (a stranger on the port
-must never get the owner's browser — a lived incident), the reuse decision at `edit.test.ts:422`,
-and `butler-hold.test.ts:112`/`:224`. Without it, "reuse the running server" and "refuse, something
-else is there" are indistinguishable. **No test exists for a behaviour that can restart the user's
-live server** — that gate has to be written, not translated.
+Gate this as an **absence**: the helper is gone, and nothing reintroduces a kill-by-port path.
+Absence refuses; it never substitutes.
 
-Second-order, decidable during the work: does `--butler` become `--server` or keep an alias; does
-the local `txns/` directory feed survive for "before the server is up"; does `roster-absence`'s
+**Production half — ephemeral plus a discovery file.** The server binds `127.0.0.1:0` and writes its
+whereabouts to the user's state directory.
+
+- **Never in the record**, and never anywhere a watched root could see it — a discovery file inside a
+  root would be scanned by the shelf that the server exists to serve.
+- Contents: port, pid, epoch, protocol version, **and the watched roots this server owns**. The roots
+  are what let a server for a different root set coexist rather than be mistaken for yours.
+- **Created atomically (`O_EXCL`).** Losing the race means re-read and connect, never spawn — that is
+  the single-server-reuse property the whole design depends on, and probing cannot provide it (two
+  invocations both scan, both find nothing, both spawn).
+- **The file is a hint, never a truth.** Read it, connect, handshake; treat absence, connection
+  failure and version mismatch **identically** as "no server". This is what makes staleness a branch
+  you already have to write rather than a class of bug. Never read the present through a reference
+  captured in the past: the file is the captured reference, the handshake re-derives the present.
+- **A failed handshake rewrites the file. It never kills the pid** — the same rule the harness obeys.
+- Mode 0600, loopback only. Load-bearing rather than decorative: `?as=<seat>` and `POST
+  /<name>/seat/release` are unauthenticated self-claims, so **the loopback bind is the entire access
+  control.** Do not widen it, and do not publish the port anywhere broader than that file.
+
+A fixed port stays available as an explicit `--port`, and is then the caller's collision to own.
+
+*Rejected: probing a port range.* It is a well-known port in costume — the range must be known, so it
+inherits every collision property while giving up determinism, spreading the problem over N ports
+instead of escaping it. It also handshakes whatever is listening in that band on every CLI
+invocation, including other people's dev servers, and agents invoke this CLI constantly. A discovery
+mechanism that pokes unrelated local services is worse to own than a file that can go stale.
+
+### 3. Epoch is per-process; seq is per-document
+
+Epoch means *this process's memory* — which is exactly what it is for, since parks and the event log
+die with the process, and the seat-grace spec's cold-start ruling depends on that meaning.
+
+Seq must mean *position in this record's stream*, because one server will own many records. Under a
+global seq a quiet document's watcher shares its retention window with the busiest record in the
+workspace, and its tail is evicted by traffic it has no relationship to. **Retention becomes
+per-document with it.** `<epoch>.<seq>` still composes, because a connection watches one document.
+
+That every affected test passes under either answer is the finding, not a footnote — **no test
+currently tests this.** Do not take the ruling without its gate:
+
+> **The distinguishing gate.** Two documents, one busy and one quiet. The quiet watcher parks; the
+> busy document generates more than the retention window; the quiet watcher resumes and drains its
+> own tail intact. Red under a global seq, green under per-document.
+
+### 4. The version handshake is specified before the gates that depend on it
+
+Otherwise those gates are decorative by construction. Minimum shape:
+
+- `hello` carries a protocol version.
+- On mismatch the client **refuses and names both versions**. It never negotiates down and never
+  proceeds. A server speaking an older protocol to a newer client is precisely how you get a park
+  that never resumes — silent degradation in the one mechanism whose entire purpose is not losing a
+  wake.
+- **The refusal names the remedy in the same breath.** A refusal with no door is a wall.
+
+This is the mechanism behind `"an occupied surface port refuses and opens nothing — never a
+stranger's server"`, the reuse decision in `"zettel edit reuses a running butler already serving the
+same record"`, and `butler-hold.test.ts`'s `"…something other than an event stream is unusable"` and
+`"a lock whose pid is alive means something is there and mute: refuse, and start nothing"`.
+
+Second-order, decidable during the work: does `--butler` become `--server` or keep an alias; does the
+local `txns/` directory feed survive for "before the server is up"; does `roster-absence`'s
 `vanished` classification still earn its place once nothing exits on a deadline.
+
+## Cite gates by name, never by line
+
+The plan's first draft addressed its own load-bearing gates by position in a file, **in a project
+whose thesis is that positions are not names.** Line numbers here are already provisional against a
+merge that has not resolved. Names survive merges; positions are a convenience for whoever is reading
+today. Every gate below is named by its `test("…")` string.
 
 ## Phase 0 — make the suite able to see the change
 
@@ -86,9 +146,24 @@ Only `watch-verb.test.ts:142` and the SIGINT stub at `:1132` route on a real pat
 in nine files.
 
 Task 0: every stub does `new URL(href)` and routes on exact `pathname`, 404-ing anything else.
-Acceptance is not "the suite passes" — it is **the suite goes red when a deliberate wrong prefix is
-introduced, and names the URL**. Same class as the pane tests that could not observe node count: a
-gate that cannot see the failure it guards is decoration.
+
+Acceptance is not "the suite passes" — it is **the suite goes red on a deliberate defect, and names
+the URL**. Run the canary in **both** directions, because they are different failures:
+
+1. **a wrong prefix** — `/events` where `/margin/events` is meant;
+2. **query-before-path** — `` `${server}?x` `` + `/margin/roster`, which parses to pathname `/` with
+   search `?x/margin/roster`.
+
+The second is the one with a shipped incident behind it, and the new code has two string joins where
+the old had one. A canary that only tests direction 1 declares the harness sound against the failure
+that has never happened here while staying blind to the one that has.
+
+**Nine files, two existing canaries — so seven files' tightening is asserted, not demonstrated.**
+Every file gets its own red-then-green, individually. "I tightened them all and the suite still
+passes" is the claim being made, and it is not evidence.
+
+Same class as the pane tests that could not observe node count: a gate that cannot see the failure it
+guards is decoration.
 
 ## Phases
 
@@ -97,62 +172,85 @@ already translated and passing.
 
 | # | phase | test work |
 | --- | --- | --- |
-| 0 | stubs route on exact pathname | test-only; prove red on a wrong prefix |
+| 0 | stubs route on exact pathname; `freePort` deleted; fixtures bind port 0 | test-only; prove red **per file**, in both directions |
 | 1 | routes gain the `/<name>` prefix; one document per process still | the bulk of the URL translation, independently verifiable |
 | 2 | one process serves many documents: doc registry, `SeatBook` keyed by name, assets per name | **new** cross-document gates (below) |
 | 3 | the page is served in-process; `newsprint-server.ts` + `serve.mjs` die | re-point `pack-install.test.ts:133-151`; `newsprint-server.test.ts` re-homes onto butler's routes |
 | 4 | `edit` becomes ensure-server + open URL; `butler-hold` thins to the salvaged core | G-1 dies, G-2 inverts, G-6 needs a new seam, G-7 translates |
-| 5 | idle-exit and the per-record lock die; the single-instance claim moves to user scope; the handshake lands | `idle-exit.test.ts` mostly deleted — **except `:367`**; `single-instance.test.ts` retargeted |
+| 5 | idle-exit and the per-record lock die; the single-instance claim becomes the atomic discovery file; the handshake lands | `idle-exit.test.ts` mostly deleted — **except `:367`**; `single-instance.test.ts` retargeted |
 | 6 | tarball, help examples, docs, the record's own numbers corrected | `pack-install`, `help-examples` |
 
 ## Gates that must not be lost
 
-The record requires two incidents to keep gates. Both are currently held by tests sitting inside
-files that are otherwise mostly dead, which is exactly how a gate gets deleted by accident.
+Both incidents' gates currently live inside files that are otherwise mostly dead — which is exactly
+how a gate gets deleted as collateral in an unrelated cleanup.
 
 **Incident 1 — a server survives a client disconnecting and coming back.**
 
-- `butler/test/idle-exit.test.ts:367` is the primary gate, and it is the only live thing in a file
-  that is otherwise 60% idle machinery. **Translate it out before deleting the file.** Drop the
-  window framing and the `afterMs: 1000` budget; assert disconnect → reconnect → `GET /<name>/doc`
-  answers and the seat is back in `/<name>/roster`.
-- `watch-butler-restart.test.ts:94-101` survives verbatim and is the strongest half — a socket still
-  drops for reasons unrelated to process lifetime (sleep/wake, proxy, `closeAllConnections`).
-- `parks.test.ts:126,192` and `roster.test.ts:102` survive.
+`butler/test/idle-exit.test.ts` :: **`"a client that disconnects and returns inside the window finds
+the butler serving"`** is the primary gate, and the only live thing in a file that is otherwise 60%
+idle machinery.
+
+> **Relocate it before deleting anything around it** — into a file named for the *claim*, not the
+> mechanism (`reconnect.test.ts`, not `idle-exit.test.ts`) — and **prove it still fails after the
+> move**. A gate that survives only because nobody happened to delete its neighbours was never owned
+> by anyone.
+
+Drop the window framing and the `afterMs: 1000` budget; assert disconnect → reconnect →
+`GET /<name>/doc` answers, and the seat is back in `/<name>/roster`.
+
+Also surviving: `watch-butler-restart.test.ts`'s socket-drop half (the strongest — a socket still
+drops for sleep/wake, a proxy, `closeAllConnections`, none of which are lifetime events),
+`parks.test.ts` gates 2 and 3, and `roster.test.ts` :: `"a seat leaves the roster when its connection
+closes"`.
 
 **Incident 2 — an invocation killed outright leaves no EXTRA process behind.**
 
-- `edit.test.ts:1010` (G-7) is its only end-to-end home. Row 39 measured the window it closed:
-  12/12 orphaned at 0ms delay, 8/8 at 5ms, 0/8 at 15ms. **The gap has the same shape in the new
-  code** — spawn on first use, then awaits, then handler registration — unless the server is
-  spawned detached from the first line. Keep the event-not-poll technique at `:1036-1050`. New
-  assertion: process count ∈ {0,1}, and **if 1, `GET /<name>/doc` answers within a short bound** —
-  a healthy survivor, not a wedged orphan holding the port.
-- `edit.test.ts:837` (G-2) **inverts, and must not be ported by reflex.** Its upper bound ("the
-  butler idle-exits after SIGKILL") dies. Its lower bound becomes the primary form of both
-  incidents: SIGKILL `edit`, wait past the old margin, assert the server is *still alive*, serving,
-  and that `pgrep` still counts exactly one.
-- `single-instance.test.ts:48,85,111` retarget from per-record to per-person. `:85` (a claim naming
-  a dead pid is reclaimed) is the killed-outright case verbatim.
-- **A real loss to accept knowingly:** `idle-exit.test.ts:442` proved a spawned butler self-reaps,
-  which made an accidentally-doubled server *temporary*. With idle-exit gone it is permanent, so
-  all of incident 2's weight lands on the single-instance claim. That argues the claim should be
-  stronger than today's lock file, not merely relocated.
+`edit.test.ts` :: **`"G-7: a SIGINT landing during startup kills both spawned children, not just the
+parent"`** is its only end-to-end home. Row 39 measured the window it closed: 12/12 orphaned at 0ms
+delay, 8/8 at 5ms, 0/8 at 15ms. **The gap has the same shape in the new code** — spawn on first use,
+then awaits, then handler registration — unless the server is spawned detached from the first line.
+Keep the fire-on-event technique, not a poll. New assertion: process count ∈ {0,1}, and **if 1,
+`GET /<name>/doc` answers within a short bound** — a healthy survivor, not a wedged orphan holding a
+port.
 
-**G-3** (`edit.test.ts:913`) survives with URL changes only, and its positive control at `:956-965`
-must come with it — row 39 measured the gate going vacuous when the control was deleted.
+`edit.test.ts` :: **`"G-2: killing zettel edit hands the butler back its countdown — a resumed
+window, not a propagated death"`** — **do not port this test.**
 
-**G-6** (`edit.test.ts:676`) keeps its law and loses its seam. The technique is SIGSTOP-ing
-newsprint's pid via `pgrep -P <editPid>` to freeze `Promise.all`; there is no second child to
-freeze. Replacement: drive it against `butler-hold.test.ts`'s in-process stub, stalling the version
-handshake as the new blocking point. Untranslated, the loss is the "obituary printed, then the
-success banner, then a browser opened at the address just declared dead" class — found twice.
+> Its upper bound dies and its lower bound becomes the primary form of both incidents, so porting by
+> reflex asserts the opposite of the design. Two separate steps: **(a)** write the new assertion from
+> the new design's claim, in words, in the task — SIGKILL the invocation, wait past the old margin,
+> assert the server is still alive, still serving, and still exactly one process; then **(b)**
+> separately confirm the old incident still reproduces against it. "The old test, updated" and "the
+> claim the new design makes" are different objects that happen to share an address.
 
-**The salvaged ~30 lines of `butler-hold.ts` keep their tests** (`:72`–`:207`), but one rationale
-rots: `:165`'s replay is justified by *"onLost is registered only after awaiting `Promise.all` on an
-esbuild bundle and a browser launch — a window of SECONDS."* No esbuild, no `Promise.all`, no second
-child. Keep the behaviour, rewrite the comment, or it becomes a test whose stated reason is a lie
-about the code.
+`single-instance.test.ts` :: `"a second butler on the same record refuses loudly, naming the pid and
+port already serving it"`, `"a lock naming a dead pid (crash, kill -9) is reclaimed rather than
+blocking forever"` (the killed-outright case verbatim), and `"a clean SIGINT shutdown releases the
+lock, so the next butler starts without waiting"` all retarget from per-record to per-person, against
+the discovery file.
+
+**A real loss to accept knowingly:** `idle-exit.test.ts` :: `"a spawned butler exits 0 after its idle
+window"` proved a butler self-reaps, which made an accidentally-doubled server *temporary*. With
+idle-exit gone it is permanent, so all of incident 2's weight lands on the single-instance claim.
+That is the argument for the atomic `O_EXCL` create rather than a best-effort lock.
+
+**`"G-3: edit's hold takes no seat — and the roster can still see one"`** survives with URL changes
+only, and its positive control comes with it — row 39 measured the gate going vacuous when the
+control was deleted.
+
+**`"G-6: a reused butler that dies before the banner refuses, opens nothing, and says why"`** keeps
+its law and loses its seam. The technique is SIGSTOP-ing newsprint's pid via `pgrep -P <editPid>` to
+freeze `Promise.all`; there is no second child to freeze. Replacement: drive it against
+`butler-hold.test.ts`'s in-process stub, stalling **the version handshake** as the new blocking
+point. Untranslated, the loss is the "obituary printed, then the success banner, then a browser
+opened at the address just declared dead" class — found twice.
+
+**The salvaged core of `butler-hold.ts` keeps its tests**, but one rationale rots: `"a loss that
+lands before onLost is registered is still delivered, exactly once"` is justified by *"onLost is
+registered only after awaiting `Promise.all` on an esbuild bundle and a browser launch — a window of
+SECONDS."* No esbuild, no `Promise.all`, no second child. Keep the behaviour, rewrite the comment, or
+it becomes a test whose stated reason is a lie about the code.
 
 ## Coverage the migration creates, that nothing covers today
 
@@ -172,7 +270,12 @@ Every one of these is a new gate, not a translation.
 - Name resolution as a fatal condition: `watch-verb.test.ts:781` moves from "is this a record dir"
   to `shelf.ts`'s refusals — unknown name, ambiguous name naming its candidates, and a half-built
   record named as malformed rather than silently missing from the shelf.
-- The version handshake itself, including the case where it restarts the user's live server.
+- **The epoch/seq distinguishing gate** (decision 3): a quiet document's parked watcher drains its own
+  tail intact after a busy sibling exceeds the retention window. Red under a global seq.
+- The version handshake itself: a mismatch refuses, names both versions, and names the remedy —
+  including the case where it restarts the user's live server.
+- The discovery file as a hint: absent, stale-pid, and version-mismatched files must all be handled
+  identically as "no server", and none of the three may kill a pid the CLI did not spawn.
 
 ## Flake debt to pay while passing through
 
