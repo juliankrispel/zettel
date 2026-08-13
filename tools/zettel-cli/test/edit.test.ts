@@ -546,9 +546,9 @@ test(
       );
       first.stdout?.on("data", (d: Buffer) => { firstBuf += d.toString(); });
       first.stderr?.on("data", (d: Buffer) => { firstBuf += d.toString(); });
-      const firstUp = await waitUntil(async () => /butler {2}: http/.test(firstBuf), 30_000);
+      const firstUp = await waitUntil(async () => /server {2}: http/.test(firstBuf), 30_000);
       assert.strictEqual(firstUp, true, `first zettel edit never reported its butler:\n${firstBuf}`);
-      const firstButlerPort = Number(/butler {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(firstBuf)?.[1]);
+      const firstButlerPort = Number(/server {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(firstBuf)?.[1]);
       assert.ok(
         Number.isInteger(firstButlerPort) && firstButlerPort > 0,
         `could not read a butler port from:\n${firstBuf}`,
@@ -561,14 +561,14 @@ test(
       );
       second.stdout?.on("data", (d: Buffer) => { secondBuf += d.toString(); });
       second.stderr?.on("data", (d: Buffer) => { secondBuf += d.toString(); });
-      const secondUp = await waitUntil(async () => /butler {2}: http/.test(secondBuf), 30_000);
+      const secondUp = await waitUntil(async () => /server {2}: http/.test(secondBuf), 30_000);
       assert.strictEqual(secondUp, true, `second zettel edit never reported its butler:\n${secondBuf}`);
 
       assert.match(
         secondBuf, /reusing running butler/,
         `the second invocation must say it reused the running butler, not silently share a port:\n${secondBuf}`,
       );
-      const secondButlerPort = Number(/butler {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(secondBuf)?.[1]);
+      const secondButlerPort = Number(/server {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(secondBuf)?.[1]);
       assert.strictEqual(
         secondButlerPort, firstButlerPort,
         "the reused butler URL must name the SAME butler the first invocation started, not a second server",

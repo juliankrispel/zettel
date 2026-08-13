@@ -168,7 +168,7 @@ export const cmdEdit = async (
     if (hold.ok) {
       held = hold.held;
       butler = { proc: null, serving: Promise.resolve(reused.port) };
-      butlerNote = `reused, pid ${reused.pid}, started ${new Date(reused.startedAt).toISOString()}`;
+      butlerNote = `reusing running butler, pid ${reused.pid}, started ${new Date(reused.startedAt).toISOString()}`;
       // Moved here from before the hold attempt: on the fall-through-to-spawn arm below, this
       // notice would have told a human "ignoring --butler-port 9999" and then the banner would
       // go on to report `butler : http://127.0.0.1:9999` -- the very port it just said it was
