@@ -5,7 +5,20 @@ import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
-import { createSeatBook, registerClient, rosterSeats, endConnection, adoptPark, markLeaving, reasonsToExist, MAX_GRACE_MS, type SeatBook } from "./clients.ts";
+import {
+  acknowledgeLease,
+  adoptPark,
+  createSeatBook,
+  endConnection,
+  markLeaving,
+  MAX_ATTENTION_LEASE_MS,
+  MAX_GRACE_MS,
+  noteWakeDelivered,
+  reasonsToExist,
+  registerClient,
+  rosterSeats,
+  type SeatBook,
+} from "./clients.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -222,12 +235,21 @@ type ButlerHelloEvent = {
   /** The grace actually GRANTED, which is not always the grace requested. Echoed so a caller
    *  learns the clamp happened rather than discovering it as a surprise expiry. */
   readonly grace?: number;
+  /** A resident watcher must acknowledge a delivered wake inside this window. Absent preserves
+   *  ordinary browser presence and one-shot grace semantics byte-for-byte. */
+  readonly lease?: number;
   /** Whose word bounded the drain. Absent means the drain was not anchored -- a cold start with
    *  neither a client cursor nor a park to guess from. */
   readonly anchor?: "client" | "butler";
   readonly resumedFrom?: number;
 };
-type ButlerEvent = ButlerHelloEvent | ButlerReplayEvent;
+type ButlerLeaseExpiredEvent = {
+  readonly event: "lease-expired";
+  readonly seq: number;
+  readonly file: string;
+  readonly seat: string;
+};
+type ButlerEvent = ButlerHelloEvent | ButlerReplayEvent | ButlerLeaseExpiredEvent;
 type MentionPointer = Extract<ButlerReplayEvent, { event: "mention" }>["pointer"];
 type NewButlerEvent =
   | Omit<Extract<ButlerReplayEvent, { event: "txn" }>, "seq">
@@ -309,6 +331,8 @@ const handleEvents = (
   doc: string | null,
   sinceSeq: number | null,
   graceParam: string | null,
+  leaseParam: string | null,
+  wakeOnAgents: boolean,
   servedDocDir: string,
   epoch: string,
   headSeq: number,
@@ -340,6 +364,10 @@ const handleEvents = (
   const requestedGrace = Number(graceParam);
   const grantedGrace = claimsSeat && Number.isInteger(requestedGrace) && requestedGrace > 0
     ? Math.min(requestedGrace, MAX_GRACE_MS)
+    : 0;
+  const requestedLease = Number(leaseParam);
+  const grantedLease = claimsSeat && Number.isInteger(requestedLease) && requestedLease > 0
+    ? Math.min(requestedLease, MAX_ATTENTION_LEASE_MS)
     : 0;
 
   // A park has NO live connection, so today's rule -- "already claimed by a live connection" --
@@ -397,12 +425,35 @@ const handleEvents = (
     seq: headSeq,
     epoch,
     ...(grantedGrace > 0 ? { grace: grantedGrace } : {}),
+    ...(grantedLease > 0 ? { lease: grantedLease } : {}),
     ...(anchor === undefined ? {} : { anchor, resumedFrom: anchorSeq! }),
   }));
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
   // Consume the park (if any) now -- immediately before `registerClient`, see the comment above.
   if (claimsSeat) adoptPark(book, as);
-  registerClient(book, res, claimsSeat ? as : null, idle);
+  registerClient(
+    book,
+    res,
+    claimsSeat ? as : null,
+    idle,
+    grantedLease > 0
+      ? {
+          windowMs: grantedLease,
+          wakeOnAgents,
+          onExpire: (expiredSeat, file, seq) => {
+            console.error(
+              `butler: presence lease for ${expiredSeat} expired with wake ${file} unacknowledged at seq ${seq}`,
+            );
+            try {
+              res.write(eventFrame({ event: "lease-expired", seq, file, seat: expiredSeat }));
+            } catch { /* the membership change below still has to be visible to everyone else */ }
+            clearSelectionForSeat(expiredSeat);
+            broadcastPresence();
+            res.end();
+          },
+        }
+      : null,
+  );
   if (claimsSeat && !book.since.has(as)) book.since.set(as, Date.now());
   // `heartbeat` is declared here and assigned below, AFTER `req.on("close", ...)` is attached --
   // the closure below reads the binding, not a value, so it sees the real timer once it exists.
@@ -443,6 +494,7 @@ const handleEvents = (
       if (e.seq <= anchorSeq) continue;
       try {
         res.write(eventFrame(e));
+        if (e.event === "mention") noteWakeDelivered(book, res, e);
       } catch {
         /* socket already gone; req.on("close") will clean up shortly */
       }
@@ -493,6 +545,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     for (const c of book.clients) {
       try {
         c.write(eventFrame(e));
+        if (e.event === "mention") noteWakeDelivered(book, c, e);
       } catch {
         /* socket already gone; req.on("close") will clean up shortly */
       }
@@ -691,6 +744,21 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     sendJson(res, 200, JSON.stringify({ ok: true }));
   };
 
+  const handleAckSeat = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = await readJsonBody(req);
+    const seat = typeof body.seat === "string" ? body.seat : "";
+    const file = typeof body.file === "string" ? body.file : "";
+    if (seat === "" || file === "") return sendError(res, 400, "seat acknowledgement requires seat and wake file");
+    const result = acknowledgeLease(book, seat, file);
+    if (result === "behind") {
+      return sendError(res, 409, `wake ${JSON.stringify(file)} does not match this seat's newest unacknowledged wake`);
+    }
+    // Idempotent for one-shot and browser callers: `answer --butler` is the normal door after a
+    // one-shot wake too, and that seat is PARKED rather than backed by a resident lease. There is
+    // nothing to clear in the `idle`/`absent` cases and, crucially, no failure to warn about.
+    sendJson(res, 200, JSON.stringify({ ok: true, result }));
+  };
+
   const handlePostSelection = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = await readJsonBody(req);
     const seat = typeof body.seat === "string" ? body.seat : "";
@@ -781,6 +849,8 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         url.searchParams.get("doc"),
         sinceSeq,
         url.searchParams.get("grace"),
+        url.searchParams.get("lease"),
+        url.searchParams.get("wakeAgents") === "1",
         servedDocDir,
         epoch,
         nextEventSeq - 1,
@@ -806,6 +876,8 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
       return void handleClearSelection(req, res).catch(() => sendError(res, 500, "selection clear failed"));
     if (req.method === "POST" && path === "/seat/release")
       return void handleReleaseSeat(req, res).catch(() => sendError(res, 500, "seat release failed"));
+    if (req.method === "POST" && path === "/seat/ack")
+      return void handleAckSeat(req, res).catch(() => sendError(res, 500, "seat acknowledgement failed"));
     if (req.method === "POST" && path === "/txn")
       return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
     if (req.method === "POST" && path === "/asset")

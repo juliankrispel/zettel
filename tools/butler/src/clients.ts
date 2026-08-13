@@ -1,4 +1,5 @@
 import type { ServerResponse } from "node:http";
+import { isMintableSeat } from "../../collab-proto/src/seat-grammar.ts";
 import type { IdleWatch } from "./idle.ts";
 
 // SeatBook is THE ONE PLACE the client set and the seat roster change together -- for callers
@@ -38,6 +39,9 @@ export interface SeatBook {
   /** Per-connection "I am leaving on purpose" marks -- see markLeaving for why this is scoped
    *  to the connection AND time-boxed, not a plain seat-keyed flag. */
   readonly leaving: Map<ServerResponse, number>;
+  /** Resident CLI seats whose next delivered wake must be acknowledged. The timer is armed by
+   *  a wake, never by idle time: an idle doorbell has made no claim about anybody reading it. */
+  readonly leases: Map<ServerResponse, AttentionLease>;
 }
 
 export const createSeatBook = (): SeatBook => ({
@@ -46,13 +50,35 @@ export const createSeatBook = (): SeatBook => ({
   since: new Map(),
   parks: new Map(),
   leaving: new Map(),
+  leases: new Map(),
 });
 
 /** Every seat currently in the roster. One place, so no caller invents a second answer. */
 export const rosterSeats = (book: SeatBook): readonly string[] =>
   [...new Set([...book.seats.values(), ...book.parks.keys()])];
 
-export const registerClient = (book: SeatBook, res: ServerResponse, seat: string | null, idle: IdleWatch): void => {
+export interface AttentionLeaseTerms {
+  readonly windowMs: number;
+  readonly wakeOnAgents: boolean;
+  readonly onExpire: (seat: string, file: string, seq: number) => void;
+}
+
+interface AttentionLease extends AttentionLeaseTerms {
+  readonly seat: string;
+  pendingFile: string | null;
+  pendingSeq: number | null;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+export const MAX_ATTENTION_LEASE_MS = 300_000;
+
+export const registerClient = (
+  book: SeatBook,
+  res: ServerResponse,
+  seat: string | null,
+  idle: IdleWatch,
+  lease: AttentionLeaseTerms | null = null,
+): void => {
   // Membership FIRST: this ordering is what makes the subset invariant structural.
   book.clients.add(res);
   if (seat !== null) book.seats.set(res, seat);
@@ -61,7 +87,63 @@ export const registerClient = (book: SeatBook, res: ServerResponse, seat: string
   // the same object identity, which node never does. Deleting anyway costs nothing and removes
   // the need to reason about whether that can happen.
   book.leaving.delete(res);
+  if (seat !== null && lease !== null) {
+    book.leases.set(res, { ...lease, seat, pendingFile: null, pendingSeq: null, timer: null });
+  }
   idle.reasonsChanged(reasonsToExist(book));
+};
+
+/** Arm (or advance) the acknowledgement window after a wake was actually written to this
+ *  resident connection. Agent-minted wakes suppressed by the client never arm it. */
+export const noteWakeDelivered = (
+  book: SeatBook,
+  res: ServerResponse,
+  wake: { readonly seq: number; readonly file: string; readonly to: string; readonly mintingSeat: string | null },
+): void => {
+  const lease = book.leases.get(res);
+  if (lease === undefined || wake.to !== lease.seat || wake.mintingSeat === lease.seat) return;
+  if (
+    !lease.wakeOnAgents &&
+    wake.mintingSeat !== null &&
+    wake.mintingSeat.includes("/") &&
+    isMintableSeat(wake.mintingSeat)
+  ) return;
+  if (lease.pendingSeq !== null && wake.seq <= lease.pendingSeq) return;
+  if (lease.timer !== null) clearTimeout(lease.timer);
+  lease.pendingFile = wake.file;
+  lease.pendingSeq = wake.seq;
+  lease.timer = setTimeout(() => {
+    const current = book.leases.get(res);
+    if (current !== lease || current.pendingFile === null || current.pendingSeq === null) return;
+    // Expiry removes the CLAIM before ending the stream. Its close handler therefore cannot
+    // turn this into a park: a watcher that nobody acknowledged must not remain green by grace.
+    book.seats.delete(res);
+    if (!rosterSeats(book).includes(current.seat)) book.since.delete(current.seat);
+    book.leases.delete(res);
+    current.onExpire(current.seat, current.pendingFile, current.pendingSeq);
+  }, lease.windowMs);
+  lease.timer.unref?.();
+};
+
+export type LeaseAck = "acknowledged" | "idle" | "behind" | "absent";
+
+/** A session acted on a wake. Match the lease's own outstanding file rather than looking it up
+ *  in the bounded replay log: a busy import must not evict a wake whose lease is still live.
+ *  Acknowledging an older item never hides a newer outstanding wake. */
+export const acknowledgeLease = (book: SeatBook, seat: string, file: string): LeaseAck => {
+  for (const [res, held] of book.seats) {
+    if (held !== seat) continue;
+    const lease = book.leases.get(res);
+    if (lease === undefined) return "absent";
+    if (lease.pendingSeq === null) return "idle";
+    if (file !== lease.pendingFile) return "behind";
+    if (lease.timer !== null) clearTimeout(lease.timer);
+    lease.timer = null;
+    lease.pendingFile = null;
+    lease.pendingSeq = null;
+    return "acknowledged";
+  }
+  return "absent";
 };
 
 export interface Park {
@@ -119,6 +201,9 @@ export const endConnection = (
   now: number = Date.now(),
 ): string | undefined => {
   const seat = book.seats.get(res);
+  const lease = book.leases.get(res);
+  if (lease?.timer !== null && lease?.timer !== undefined) clearTimeout(lease.timer);
+  book.leases.delete(res);
   const leavingUntil = book.leaving.get(res);
   const leaving = leavingUntil !== undefined && now <= leavingUntil;
   book.leaving.delete(res);

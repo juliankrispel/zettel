@@ -15,7 +15,7 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
-import { runWatch, parseResume } from "./watch/index.ts";
+import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
 import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
@@ -698,6 +698,17 @@ const cmdAnswer = async (
       `cannot find a comment thread for ${targetArg}. ` +
       `Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.`,
     );
+  }
+  // This is the reader's acknowledgement, not the watcher process acknowledging itself. A
+  // resident watch can parse SSE while nobody consumes its output; reaching `answer` with the
+  // wake file proves a session actually picked the work up. Best-effort so presence can never
+  // prevent the durable reply it is only meant to route.
+  if (butler !== null && wakeContext.thread !== null) {
+    try {
+      await acknowledgeSeat(butler, self, targetArg);
+    } catch (err) {
+      console.error(`zettel: could not acknowledge presence lease for ${targetArg}: ${(err as Error).message}`);
+    }
   }
   const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message);
   for (const file of files) writeTxn(dir, file);

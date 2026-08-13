@@ -125,6 +125,17 @@ record**. The same fence that keeps selection out of the model (docket 007). The
 remembers what was said; it does not remember who hovered. This is both a privacy stance
 and a tombstone-budget stance, and it is not negotiable on either ground.
 
+**2026-08-13 amendment — a resident CLI socket is not perpetual evidence of attention.** An
+idle resident `watch --butler` remains a useful doorbell indefinitely, because no work is waiting.
+Once the Butler actually delivers a wake that the watcher's policy would surface, it starts a
+bounded acknowledgement lease (120 seconds from the CLI). `zettel answer --butler ... <wake-file>`
+acknowledges that a session picked the turn up; merely parsing SSE or sending heartbeats does not.
+Only the newest outstanding wake clears the lease, so an older answer cannot hide the tail of a
+burst. On expiry the Butler removes the seat from the roster and ends that resident stream instead
+of reconnecting it into the same false-green claim. One-shot grace (§ 8, row 45) and browser
+presence do not use this lease. The acknowledgement remains ephemeral Butler state and writes no
+record byte.
+
 ## 6 · Multi-agent manners
 
 - **Convergence needs no coordination.** Two agents writing `seq 39` concurrently resolve

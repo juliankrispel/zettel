@@ -383,9 +383,12 @@ export const VERBS: Record<string, VerbHelp> = {
       "malformed token refuses before connecting rather than silently resuming from\n" +
       "the wrong place. --json makes the output machine-readable in EITHER mode: one\n" +
       "JSON object per event, carrying each wake's file, author and Lamport seq.\n" +
-      "Resident + --json is the long-sitting shape: the seat is never dropped, and\n" +
-      "the highest seq is a cursor you can hand to 'read <dir> --since <seq>' to\n" +
-      "catch up after any gap.",
+      "Resident mode is the long-sitting shape. It stays ready indefinitely while\n" +
+      "idle, but a delivered wake starts a 120-second attention lease: begin the\n" +
+      "turn with 'answer --butler ... <wake-file>' to acknowledge it. If nobody\n" +
+      "does, the seat leaves the roster and the watcher stops instead of letting an\n" +
+      "unread open socket claim attention. With --json, the highest seq is a cursor\n" +
+      "you can hand to 'read <dir> --since <seq>' to catch up after any gap.",
   },
   stat: {
     usage: "zettel stat <dir>",

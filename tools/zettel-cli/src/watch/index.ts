@@ -49,6 +49,10 @@ export const parseResume = (token: string): ResumeAnchor | null => {
 // between `--next` exiting and the next `watch` reconnecting, short enough that a session that
 // really did leave stops occupying the roster within a couple of minutes.
 export const DEFAULT_GRACE_MS = 120_000;
+// A resident watcher stays connected indefinitely, but its SEAT is only evidence while delivered
+// work is acknowledged. The timer is armed by a wake, not by idle time; `answer --butler` clears
+// it through /seat/ack. Kept below the butler's 300s ceiling so a forgotten watcher self-heals.
+export const DEFAULT_ATTENTION_LEASE_MS = 120_000;
 
 export interface WatchOpts {
   readonly butler?: string | null;
@@ -73,6 +77,8 @@ export interface WatchOpts {
    * grace it will never use would be a number with no meaning attached to it.
    */
   readonly graceMs?: number;
+  /** Acknowledgement window for resident mode. Ignored by the one-shot form. */
+  readonly residentLeaseMs?: number;
   /**
    * Where this stream picks up: the epoch and butler event-stream seq carried in a resume token
    * a PRIOR run printed (`resumeTokenOf`). Deliberately typed `ResumeAnchor`, not a bare number
@@ -142,10 +148,17 @@ interface ButlerMentionEvent {
   readonly mintingSeat: string | null;
 }
 
-type ButlerEvent = ButlerHelloEvent | ButlerTxnEvent | ButlerMentionEvent;
+interface ButlerLeaseExpiredEvent {
+  readonly event: "lease-expired";
+  readonly seq: number;
+  readonly file: string;
+  readonly seat: string;
+}
+
+type ButlerEvent = ButlerHelloEvent | ButlerTxnEvent | ButlerMentionEvent | ButlerLeaseExpiredEvent;
 
 const eventPayload = (event: string, data: string, log: (line: string) => void): ButlerEvent | null => {
-  if (event !== "hello" && event !== "txn" && event !== "mention") return null;
+  if (event !== "hello" && event !== "txn" && event !== "mention" && event !== "lease-expired") return null;
   try {
     const payload = JSON.parse(data) as Record<string, unknown>;
     if (payload.event !== event) return null;
@@ -168,6 +181,10 @@ const eventPayload = (event: string, data: string, log: (line: string) => void):
       return { event, seq: payload.seq, epoch: payload.epoch, ...(anchor === undefined ? {} : { anchor }) };
     }
     if (typeof payload.file !== "string") return null;
+    if (event === "lease-expired") {
+      if (typeof payload.seat !== "string") return null;
+      return { event, seq: payload.seq, file: payload.file, seat: payload.seat };
+    }
     if (payload.mintingSeat !== null && typeof payload.mintingSeat !== "string") return null;
     if (event === "mention") {
       if (typeof payload.to !== "string") return null;
@@ -202,6 +219,16 @@ const responseError = async (res: Response): Promise<Error & { status?: number }
   return err;
 };
 
+export const acknowledgeSeat = async (butler: string, seat: string, file: string): Promise<void> => {
+  const res = await fetch(`${butler.replace(/\/$/, "")}/seat/ack`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat, file }),
+    signal: AbortSignal.timeout(1500),
+  });
+  if (!res.ok) throw await responseError(res);
+};
+
 const connectPresence = (butler: string | null, self: string, log: (line: string) => void): Watcher => {
   if (butler === null) return { stop: () => {} };
   const ac = new AbortController();
@@ -232,6 +259,7 @@ const connectButlerEvents = (
   onMention: (wake: Wake) => void,
   log: (line: string) => void,
   graceMs: number,
+  leaseMs: number,
   resume: ResumeAnchor | null,
   onAnchor: (token: string | null) => void,
 ): Watcher => {
@@ -264,6 +292,8 @@ const connectButlerEvents = (
       let sentAnchor = false;
       const params = new URLSearchParams({ as: self, doc: docDir });
       if (graceMs > 0) params.set("grace", String(graceMs));
+      if (leaseMs > 0) params.set("lease", String(leaseMs));
+      if (wakeOnAgents) params.set("wakeAgents", "1");
       if (epoch !== null) {
         params.set("since", String(cursor));
         params.set("epoch", epoch);
@@ -313,6 +343,14 @@ const connectButlerEvents = (
               }
               onAnchor(resumeTokenOf({ cursor, epoch }));
               continue;
+            }
+            if (event.event === "lease-expired") {
+              log(
+                `presence lease expired: wake ${event.file} was not acknowledged; ` +
+                  "this resident watcher is stopping so its open socket cannot claim attention",
+              );
+              ac.abort();
+              return;
             }
             cursor = Math.max(cursor, event.seq);
             onAnchor(resumeTokenOf({ cursor, epoch }));
@@ -459,6 +497,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   // dead session's seat sitting in the roster for up to two minutes after it actually left, which
   // is a worse failure than the roster just showing it gone.
   const graceMs = opts?.onNext !== undefined ? (opts?.graceMs ?? DEFAULT_GRACE_MS) : 0;
+  const leaseMs = opts?.onNext === undefined ? (opts?.residentLeaseMs ?? DEFAULT_ATTENTION_LEASE_MS) : 0;
   const resume = opts?.resume ?? null;
   const onAnchor = opts?.onAnchor ?? (() => {});
   let stopped = false;
@@ -533,7 +572,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
       ? opts.presenceOf(butler, self, log)
       : butler === null
         ? connectPresence(butler, self, log)
-        : connectButlerEvents(butler, docDir, self, wakeOnAgents, seen, routeEvent, log, graceMs, resume, onAnchor);
+        : connectButlerEvents(butler, docDir, self, wakeOnAgents, seen, routeEvent, log, graceMs, leaseMs, resume, onAnchor);
 
   feed =
     butler !== null && opts?.presenceOf === undefined

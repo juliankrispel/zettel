@@ -103,7 +103,7 @@ const settle = (ms = 50): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const stubButler = (
   onEventsUrl?: (url: string) => void,
   onRelease?: (seat: string) => void,
-): { url: string; sendMention: (file: string, to: string) => void } => {
+): { url: string; sendMention: (file: string, to: string) => void; sendLeaseExpired: (file: string, seat: string) => void } => {
   const real = globalThis.fetch;
   restoreFetch = () => { globalThis.fetch = real; };
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -132,6 +132,11 @@ const stubButler = (
     sendMention: (file, to) => {
       controller?.enqueue(new TextEncoder().encode(
         eventFrame("mention", { event: "mention", seq: 1, file, to, mintingSeat: "julian" }),
+      ));
+    },
+    sendLeaseExpired: (file, seat) => {
+      controller?.enqueue(new TextEncoder().encode(
+        eventFrame("lease-expired", { event: "lease-expired", seq: 1, file, seat }),
       ));
     },
   };
@@ -988,19 +993,35 @@ test("parseResume refuses anything whose tail is not plain digits", () => {
   });
 });
 
-test("the one-shot form asks for grace; the resident form does not", async () => {
+test("one-shot asks for grace while resident asks for an acknowledgement lease", async () => {
   const asked: string[] = [];
   const stub = stubButler((url) => { asked.push(url); });
   const w1 = runWatch(dir, "cc/a", { butler: stub.url, onNext: () => {} });
   await settle();
   assert.match(asked[0]!, /grace=120000/);
+  assert.equal(asked[0]!.includes("lease="), false, "one-shot delivery exits into grace; no resident lease exists");
   w1.stop();
 
   asked.length = 0;
   const w2 = runWatch(dir, "cc/a", { butler: stub.url });
   await settle();
   assert.equal(asked[0]!.includes("grace="), false, "a resident watcher intends to stay; grace is for a return");
+  assert.match(asked[0]!, /lease=120000/, "a resident socket alone may not claim attention after unread work");
   w2.stop();
+});
+
+test("a lease-expired control frame stops the resident reconnect loop and names the unread wake", async () => {
+  const asked: string[] = [];
+  const logged: string[] = [];
+  const stub = stubButler((url) => asked.push(url));
+  const watcher = runWatch(dir, "cc/a", { butler: stub.url, log: (line) => logged.push(line) });
+  await settle();
+  stub.sendLeaseExpired("julian.7.json", "cc/a");
+  await until(() => logged.some((line) => line.includes("presence lease expired")));
+  await settle(100);
+  assert.match(logged.find((line) => line.includes("presence lease expired"))!, /julian\.7\.json/);
+  assert.equal(asked.length, 1, "expiry is terminal; reconnecting would immediately reclaim the lying seat");
+  watcher.stop();
 });
 
 test("stopping a watcher releases its seat; delivering a wake does not", async () => {

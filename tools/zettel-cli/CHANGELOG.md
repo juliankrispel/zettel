@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.8.0 — 2026-08-13
+
+- A resident `watch --butler` seat is now an acknowledgement lease, not an indefinite claim
+  backed only by an open socket. The watcher stays ready without a timer while idle; once a wake
+  it would surface is delivered, `answer --butler ... <wake-file>` acknowledges that wake. If no
+  answer begins within 120 seconds, the Butler removes the seat from the roster and stops the
+  resident watcher, allowing a session that is actually reading to take the seat.
+- Only the newest outstanding wake can clear the lease, so answering the first item in a burst
+  cannot hide a later unread item. Agent-minted wakes follow `--wake-on-agents`: suppressed wakes
+  do not arm the lease unless the resident opted in.
+- One-shot `watch --next` keeps its existing grace-period behavior, and browser/unleased presence
+  is unchanged.
+
 ## 0.7.0 — 2026-08-13
 
 - `zettel image` now accepts `--before <block-handle>` and `--after <block-handle>`, using the

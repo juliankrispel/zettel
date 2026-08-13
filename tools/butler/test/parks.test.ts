@@ -168,6 +168,18 @@ test("gate 8: grace above the ceiling is granted the ceiling, and hello says so"
   }
 });
 
+test("resident attention lease above the ceiling is granted the ceiling, and hello says so", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const c = await openEventsCapturing({ as: "cc/a", doc: docDir, lease: "86400000" });
+  try {
+    await settle();
+    assert.equal(c.hello()?.lease, 300_000);
+  } finally {
+    c.close();
+  }
+});
+
 test("gate 4a: the client's word outranks the butler's guess", async (t) => {
   t.after(cleanup);
   await startWith();
@@ -325,4 +337,16 @@ test("gate 9b: grace is not promised to a connection that holds no seat", async 
   }
   await settle();
   assert.deepEqual(await rosterAgents(), [], "nothing parked once it closes, exactly as the absent grace said");
+});
+
+test("an attention lease is not promised to a connection that holds no seat", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const c = await openEventsCapturing({ as: "cc/a", lease: "50000" });
+  try {
+    await settle();
+    assert.equal(c.hello()?.lease, undefined, "no matching document means no seat and no lease grant");
+  } finally {
+    c.close();
+  }
 });
