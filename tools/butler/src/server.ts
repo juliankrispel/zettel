@@ -5,7 +5,7 @@ import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
-import { registerClient, unregisterClient } from "./clients.ts";
+import { createSeatBook, registerClient, rosterSeats, unregisterClient, type SeatBook } from "./clients.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -300,10 +300,8 @@ const handleEvents = (
   servedDocDir: string,
   epoch: string,
   headSeq: number,
-  clients: Set<ServerResponse>,
-  seats: Map<ServerResponse, string>,
+  book: SeatBook,
   idle: IdleWatch,
-  since: Map<string, number>,
   eventLog: readonly ButlerReplayEvent[],
   heartbeatMs: number,
   broadcastPresence: (only?: ServerResponse) => void,
@@ -312,7 +310,7 @@ const handleEvents = (
   clearSelectionForSeat: (seat: string) => void,
 ): void => {
   const claimsSeat = as !== null && as !== "" && sameDoc(servedDocDir, doc);
-  if (claimsSeat && [...seats.values()].includes(as)) {
+  if (claimsSeat && [...book.seats.values()].includes(as)) {
     return sendError(res, 423, `seat ${JSON.stringify(as)} is already claimed by a live connection`);
   }
   req.socket.setTimeout(0);
@@ -325,8 +323,8 @@ const handleEvents = (
   });
   res.write(eventFrame({ event: "hello", seq: headSeq, epoch }));
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
-  registerClient(clients, seats, res, claimsSeat ? as : null, idle);
-  if (claimsSeat && !since.has(as)) since.set(as, Date.now());
+  registerClient(book, res, claimsSeat ? as : null, idle);
+  if (claimsSeat && !book.since.has(as)) book.since.set(as, Date.now());
   if (sinceSeq !== null) {
     for (const e of eventLog) if (e.seq > sinceSeq) res.write(eventFrame(e));
   }
@@ -339,8 +337,8 @@ const handleEvents = (
   }, heartbeatMs);
   req.on("close", () => {
     clearInterval(heartbeat);
-    const agent = unregisterClient(clients, seats, res, idle);
-    if (agent !== undefined) since.delete(agent);
+    const agent = unregisterClient(book, res, idle);
+    if (agent !== undefined) book.since.delete(agent);
     if (agent !== undefined) clearSelectionForSeat(agent);
     broadcastPresence();
   });
@@ -355,10 +353,8 @@ const handleEvents = (
 export const createButler = (docDir: string, opts: ButlerOptions = {}): Server => {
   const servedDocDir = resolve(docDir);
   const txnsDir = join(servedDocDir, "txns");
-  const clients = new Set<ServerResponse>();
-  const seats = new Map<ServerResponse, string>();
+  const book = createSeatBook();
   const idle = idleWatch(opts.idleExit);
-  const since = new Map<string, number>();
   const eventLog: ButlerReplayEvent[] = [];
   const eventRetentionLimit = eventRetentionLimitOf(opts);
   const eventHeartbeatMs = eventHeartbeatMsOf(opts);
@@ -381,7 +377,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     eventLog.push(e);
     while (eventLog.length > eventRetentionLimit) eventLog.shift();
     retainedEventFloor = eventLog.length === 0 ? nextEventSeq - 1 : eventLog[0]!.seq - 1;
-    for (const c of clients) {
+    for (const c of book.clients) {
       try {
         c.write(eventFrame(e));
       } catch {
@@ -459,7 +455,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
 
   const rosterJson = (): string => {
     const out: Seat[] = [];
-    for (const agent of new Set(seats.values())) out.push({ agent, since: since.get(agent) ?? 0 });
+    for (const agent of rosterSeats(book)) out.push({ agent, since: book.since.get(agent) ?? 0 });
     out.sort((a, b) => a.since - b.since || a.agent.localeCompare(b.agent));
     return JSON.stringify(out);
   };
@@ -492,7 +488,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
     if (json === lastRoster) return;
     lastRoster = json;
-    for (const c of clients) {
+    for (const c of book.clients) {
       try {
         c.write(`event: presence\ndata: ${json}\n\n`);
       } catch {
@@ -513,7 +509,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
     if (json === lastWorking) return;
     lastWorking = json;
-    for (const c of clients) {
+    for (const c of book.clients) {
       try {
         c.write(`event: working\ndata: ${json}\n\n`);
       } catch {
@@ -534,7 +530,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
     if (json === lastSelection) return;
     lastSelection = json;
-    for (const c of clients) {
+    for (const c of book.clients) {
       try {
         c.write(`event: selection\ndata: ${json}\n\n`);
       } catch {
@@ -656,10 +652,8 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         servedDocDir,
         epoch,
         nextEventSeq - 1,
-        clients,
-        seats,
+        book,
         idle,
-        since,
         eventLog,
         eventHeartbeatMs,
         broadcastPresence,
