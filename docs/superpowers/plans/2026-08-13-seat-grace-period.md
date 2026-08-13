@@ -20,8 +20,9 @@
 - **No grace requested ⇒ no park.** Every existing behaviour must be byte-identical for connections that omit `grace=`. This is gate 6 and it applies to every task.
 - **The resume token is an opaque string under the key `resume`.** Never `seq`: `Wake.seq` already means the transaction's *Lamport* seq (`tools/zettel-cli/src/watch/decide.ts`), and the resume token's number is the *butler event-stream* seq. Two counters, two names.
 - **Records are never touched.** Parks, marks and watermarks live in butler memory and die with the process. No task in this plan writes a record byte.
+- **`cd X && cmd` silently runs nothing in this repo's shell** (the nvm-wrapped `cd` exits 1 without a `.nvmrc`). Use `(cd X; cmd)` — every command below already does.
 - **Run tests with the package's own runner.** `tools/butler` and `tools/zettel-cli` use `node --test`, NOT vitest — `pnpm --filter` will not find them by those directory names either. Use the exact commands printed in each task; a command that collects zero files and exits 0 is a green light for nothing.
-- **Verify the worktree's own packages.** Before trusting any run, `realpath node_modules/@zettel/marginalia` from the worktree must resolve inside `.worktrees/seat-grace-period`, not the primary checkout.
+- **Verify the worktree's own packages.** Before trusting any run, `realpath tools/zettel-cli/node_modules/@zettel/marginalia` from the worktree must resolve inside `.worktrees/seat-grace-period`, not the primary checkout.
 
 ---
 
@@ -79,7 +80,7 @@ Apply the same substitution to the other three tests in the file — pass `book`
 
 - [ ] **Step 2: Run it and watch it fail**
 
-Run: `node --test tools/butler/test/clients.test.ts`
+Run: `(cd tools/butler; node --test test/clients.test.ts)`
 Expected: FAIL — `createSeatBook` is not exported.
 
 - [ ] **Step 3: Introduce the book**
@@ -127,12 +128,12 @@ In `createButler`: replace `const clients = new Set…` / `const seats = new Map
 
 - [ ] **Step 5: Run the whole butler suite — this is a refactor, so everything must still be green**
 
-Run: `node --test tools/butler/test/`
+Run: `(cd tools/butler; node --test test/*.test.ts)`
 Expected: PASS, same test count as before the change. Record the count.
 
 - [ ] **Step 6: Typecheck**
 
-Run: `node --experimental-strip-types --test tools/butler/test/clients.test.ts` then `npx tsc -p tools/butler --noEmit`
+Run: `node --experimental-strip-types --test tools/butler/test/clients.test.ts` then `(cd tools/butler; npx tsc --noEmit -p tsconfig.json)`
 Expected: no errors. (`tsc -b` from the root will NOT compile `tools/butler` — the root tsconfig does not reference it. Use the explicit `-p`.)
 
 - [ ] **Step 7: Commit**
@@ -153,7 +154,7 @@ git commit -m "refactor(butler): one SeatBook for the roster's state"
 
 **Interfaces:**
 - Consumes: `SeatBook`, `registerClient`, `unregisterClient` from Task 1.
-- Produces: `Park`, `ParkTerms`, `parkOrDrop(book, res, idle, terms)`, `adoptPark(book, seat)`, `markLeaving(book, seat, now)`, `reasonsToExist(book)`; `IdleWatch.reasonsChanged` replacing `clientsChanged`.
+- Produces: `Park`, `ParkTerms`, `endConnection(book, res, idle, terms?)` (RENAMES `unregisterClient` — one exit, not two), `adoptPark(book, seat)`, `markLeaving(book, seat, now)`, `reasonsToExist(book)`; `IdleWatch.reasonsChanged` replacing `clientsChanged`.
 
 - [ ] **Step 1: Write the failing unit gates**
 
@@ -164,7 +165,7 @@ test("gate 9: the roster is seats ∪ parks, and a seat in neither never appears
   const book = createSeatBook();
   registerClient(book, res(1), "cc/live", OFF);
   registerClient(book, res(2), "cc/parked", OFF);
-  parkOrDrop(book, res(2), OFF, { graceMs: 50_000, watermark: 7, onExpire: () => {} });
+  endConnection(book, res(2), OFF, { graceMs: 50_000, watermark: 7, onExpire: () => {} });
 
   assert.deepEqual([...rosterSeats(book)].sort(), ["cc/live", "cc/parked"]);
   // The negative arm: absence from BOTH sets is the only way out of the roster.
@@ -176,7 +177,7 @@ test("a park is adopted by the returning claim: timer cancelled, watermark hande
   const book = createSeatBook();
   registerClient(book, res(1), "cc/a", OFF);
   book.since.set("cc/a", 111);
-  parkOrDrop(book, res(1), OFF, { graceMs: 50_000, watermark: 9, onExpire: () => {} });
+  endConnection(book, res(1), OFF, { graceMs: 50_000, watermark: 9, onExpire: () => {} });
 
   assert.equal(adoptPark(book, "cc/a"), 9, "the returning claim gets the watermark");
   assert.equal(book.parks.size, 0, "the park is consumed, not left to expire later");
@@ -187,7 +188,7 @@ test("a park is adopted by the returning claim: timer cancelled, watermark hande
 test("graceMs of 0 drops the seat outright — no grace, no park", () => {
   const book = createSeatBook();
   registerClient(book, res(1), "cc/a", OFF);
-  parkOrDrop(book, res(1), OFF, { graceMs: 0, watermark: 9, onExpire: () => {} });
+  endConnection(book, res(1), OFF, { graceMs: 0, watermark: 9, onExpire: () => {} });
   assert.deepEqual(rosterSeats(book), []);
 });
 
@@ -195,7 +196,7 @@ test("a park expires: the seat leaves the roster and onExpire is told what went 
   const book = createSeatBook();
   const expired: { seat: string; watermark: number }[] = [];
   registerClient(book, res(1), "cc/a", OFF);
-  parkOrDrop(book, res(1), OFF, { graceMs: 20, watermark: 4, onExpire: (seat, watermark) => expired.push({ seat, watermark }) });
+  endConnection(book, res(1), OFF, { graceMs: 20, watermark: 4, onExpire: (seat, watermark) => expired.push({ seat, watermark }) });
   await delay(60);
   assert.deepEqual(rosterSeats(book), []);
   assert.deepEqual(expired, [{ seat: "cc/a", watermark: 4 }]);
@@ -206,7 +207,7 @@ test("a leaving mark is scoped to the connection AND expires — both halves", (
   registerClient(book, res(1), "cc/a", OFF);
   markLeaving(book, "cc/a", 1_000);                      // now = 1_000
   // Same connection, within the TTL: the mark applies, so no park.
-  parkOrDrop(book, res(1), OFF, { graceMs: 50_000, watermark: 1, onExpire: () => {} }, 1_100);
+  endConnection(book, res(1), OFF, { graceMs: 50_000, watermark: 1, onExpire: () => {} }, 1_100);
   assert.deepEqual(rosterSeats(book), []);
 
   // A LATER severance of the same connection must park normally: scoping alone would not
@@ -214,7 +215,7 @@ test("a leaving mark is scoped to the connection AND expires — both halves", (
   const later = createSeatBook();
   registerClient(later, res(2), "cc/b", OFF);
   markLeaving(later, "cc/b", 1_000);
-  parkOrDrop(later, res(2), OFF, { graceMs: 50_000, watermark: 1, onExpire: () => {} }, 1_000 + 5_001);
+  endConnection(later, res(2), OFF, { graceMs: 50_000, watermark: 1, onExpire: () => {} }, 1_000 + 5_001);
   assert.deepEqual(rosterSeats(later), ["cc/b"]);
 });
 
@@ -222,7 +223,7 @@ test("idle counts reasons to exist: clients plus parks, on every change", () => 
   const book = createSeatBook();
   const { idle, calls } = recordingIdleWatch();   // records reasonsChanged
   registerClient(book, res(1), "cc/a", idle);     // 1 client, 0 parks
-  parkOrDrop(book, res(1), idle, { graceMs: 50_000, watermark: 1, onExpire: () => {} }); // 0 clients, 1 park
+  endConnection(book, res(1), idle, { graceMs: 50_000, watermark: 1, onExpire: () => {} }); // 0 clients, 1 park
   assert.deepEqual(calls, [1, 1], "a parked seat is still a reason to exist");
 });
 ```
@@ -231,8 +232,8 @@ Update `recordingIdleWatch` in the same file to record `reasonsChanged` instead 
 
 - [ ] **Step 2: Run and watch every new test fail**
 
-Run: `node --test tools/butler/test/clients.test.ts`
-Expected: FAIL — `parkOrDrop` / `adoptPark` / `markLeaving` are not exported, `reasonsChanged` is not a property.
+Run: `(cd tools/butler; node --test test/clients.test.ts)`
+Expected: FAIL — `endConnection` / `adoptPark` / `markLeaving` are not exported (or `endConnection` takes no terms), `reasonsChanged` is not a property.
 
 - [ ] **Step 3: Rename in `idle.ts`**
 
@@ -296,8 +297,10 @@ export const markLeaving = (book: SeatBook, seat: string, now: number = Date.now
   }
 };
 
-/** The one exit for a seated connection: park it, or drop it. Replaces unregisterClient's tail. */
-export const parkOrDrop = (
+/** THE ONE EXIT for any connection, seated or not: park the seat, or drop it.
+ *  This is `unregisterClient` renamed — parking is a parameter, not a second function, so no
+ *  caller can end a connection by a route that forgets to consider the park. */
+export const endConnection = (
   book: SeatBook,
   res: ServerResponse,
   idle: IdleWatch,
@@ -336,18 +339,20 @@ export const adoptPark = (book: SeatBook, seat: string): number | null => {
 };
 ```
 
-`unregisterClient` keeps its old shape for anonymous clients (`registerClient`'s counterpart) and now delegates: `unregisterClient(book, res, idle)` = `parkOrDrop(book, res, idle, { graceMs: 0, watermark: 0, onExpire: () => {} })`, returning the seat as before. `registerClient` gains one line: `book.leaving.delete(res)` — a fresh claim is never born leaving.
+`endConnection` **replaces** `unregisterClient` — rename it, update its three call sites in the tests, and export `const NO_GRACE: ParkTerms = { graceMs: 0, watermark: 0, onExpire: () => {} }` as the default. It still returns the seat it removed, so nothing downstream changes shape. Two exported ways to end a connection would mean a caller could pick the one that never parks; one function with a parameter cannot be got wrong that way.
+
+`registerClient` gains two lines: `book.leaving.delete(res)` — a fresh claim is never born leaving — and its idle notification becomes `idle.reasonsChanged(reasonsToExist(book))`, not `book.clients.size`. A park standing while a new client connects is two reasons, and reporting one is a lie that happens to be harmless today only because idle asks a yes/no question.
 
 - [ ] **Step 5: Run the unit gates**
 
-Run: `node --test tools/butler/test/clients.test.ts tools/butler/test/idle-exit.test.ts`
+Run: `(cd tools/butler; node --test test/clients.test.ts test/idle-exit.test.ts)`
 Expected: PASS, all of them.
 
 - [ ] **Step 6: Mutation check — prove the TTL arm is not decorative**
 
-Delete `&& now <= leavingUntil` from `parkOrDrop` (making a mark eternal), run **only** the leaving-mark test, and confirm it goes red. Restore. Record the observed failure in the commit body.
+Delete `&& now <= leavingUntil` from `endConnection` (making a mark eternal), run **only** the leaving-mark test, and confirm it goes red. Restore. Record the observed failure in the commit body.
 
-Run: `node --test tools/butler/test/clients.test.ts`
+Run: `(cd tools/butler; node --test test/clients.test.ts)`
 
 - [ ] **Step 7: Commit**
 
@@ -447,7 +452,7 @@ test("gate 4a: the client's word outranks the butler's guess", async () => {
 
 - [ ] **Step 2: Run and watch them fail**
 
-Run: `node --test tools/butler/test/parks.test.ts`
+Run: `(cd tools/butler; node --test test/parks.test.ts)`
 Expected: FAIL — gate 1 sees an empty roster (no parks yet), gate 8 sees `hello` without `grace`.
 
 - [ ] **Step 3: Implement in `server.ts`**
@@ -497,7 +502,7 @@ if (anchorSeq !== null && anchorSeq !== undefined) {
 req.on("close", () => {
   clearInterval(heartbeat);
   const seat = book.seats.get(res);
-  parkOrDrop(book, res, idle, {
+  endConnection(book, res, idle, {
     graceMs: grantedGrace,
     // The head IS this connection's watermark: publish() writes every event to every client,
     // so "the last event we tried to send you" is the last event that existed.
@@ -517,12 +522,12 @@ req.on("close", () => {
 
 - [ ] **Step 4: Run the gates**
 
-Run: `node --test tools/butler/test/parks.test.ts`
+Run: `(cd tools/butler; node --test test/parks.test.ts)`
 Expected: PASS.
 
 - [ ] **Step 5: Run every butler test — nothing that passed before may fail now**
 
-Run: `node --test tools/butler/test/`
+Run: `(cd tools/butler; node --test test/*.test.ts)`
 Expected: PASS, count ≥ the number recorded in Task 1 Step 5.
 
 - [ ] **Step 6: Commit**
@@ -585,7 +590,7 @@ Gate 5c takes just over 5s. That is deliberate — the TTL is the thing under te
 
 - [ ] **Step 2: Run and watch them fail**
 
-Run: `node --test tools/butler/test/parks.test.ts`
+Run: `(cd tools/butler; node --test test/parks.test.ts)`
 Expected: FAIL — `404 no route for POST /seat/release`.
 
 - [ ] **Step 3: Implement the route**
@@ -610,7 +615,7 @@ if (req.method === "POST" && path === "/seat/release")
 
 - [ ] **Step 4: Run the gates, then the suite**
 
-Run: `node --test tools/butler/test/parks.test.ts` then `node --test tools/butler/test/`
+Run: `(cd tools/butler; node --test test/parks.test.ts)` then `(cd tools/butler; node --test test/*.test.ts)`
 Expected: PASS.
 
 - [ ] **Step 5: Mutation check at gate granularity**
@@ -656,7 +661,7 @@ test("gate 7: a park is a reason to exist; expiry lets the butler go", async () 
 
 - [ ] **Step 2: Run it**
 
-Run: `node --test tools/butler/test/parks.test.ts`
+Run: `(cd tools/butler; node --test test/parks.test.ts)`
 Expected: FAIL at the first assertion if idle counts only clients (`exited === 1` too early).
 
 - [ ] **Step 3: Fix whatever it catches**
@@ -749,7 +754,7 @@ Build `stubButler` on the pattern already in `tools/zettel-cli/test/watch-verb.t
 
 - [ ] **Step 2: Run and watch them fail**
 
-Run: `node --test tools/zettel-cli/test/watch-verb.test.ts`
+Run: `(cd tools/zettel-cli; node --import tsx --test test/watch-verb.test.ts)`
 Expected: FAIL — no `grace=` in the URL, no release, no `resume` key.
 
 - [ ] **Step 3: Implement**
@@ -802,7 +807,7 @@ In `index.ts`: parse `--resume <epoch>.<seq>` into `{ epoch, seq }` (refuse a ma
 
 - [ ] **Step 4: Run**
 
-Run: `node --test tools/zettel-cli/test/watch-verb.test.ts`
+Run: `(cd tools/zettel-cli; node --import tsx --test test/watch-verb.test.ts)`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -907,7 +912,7 @@ test("gate 4b: after a butler RESTART the stale token is a cold start, not a rep
 
 - [ ] **Step 2: Run and watch gate 3 fail with the exact wrong reason**
 
-Run: `node --test tools/zettel-cli/test/watch-resume.test.ts`
+Run: `(cd tools/zettel-cli; node --import tsx --test test/watch-resume.test.ts)`
 Expected: gate 3 FAILS by timing out with `second.length === 0`, and the watcher's stderr carries `stale mention replay for cc-b.2.json - already on disk at start; ignoring`. **Confirm that line appears.** A timeout without it means the test is failing for some other reason and the gate is not yet pointed at the defect.
 
 - [ ] **Step 3: Implement the rule**
@@ -936,7 +941,7 @@ Also handle the 409 (anchor below the retained floor) explicitly: the existing b
 
 - [ ] **Step 4: Run**
 
-Run: `node --test tools/zettel-cli/test/watch-resume.test.ts`
+Run: `(cd tools/zettel-cli; node --import tsx --test test/watch-resume.test.ts)`
 Expected: PASS, all three.
 
 - [ ] **Step 5: Mutation check — the headline one**
@@ -945,7 +950,7 @@ Revert the rule to the unconditional `if (seen.has(event.file))`. Confirm **gate
 
 - [ ] **Step 6: Run both suites**
 
-Run: `node --test tools/zettel-cli/test/` then `node --test tools/butler/test/`
+Run: `(cd tools/zettel-cli; node --import tsx --test test/*.test.ts)` then `(cd tools/butler; node --test test/*.test.ts)`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -976,7 +981,7 @@ One line under `watch`, and an **Example** line — `help-examples.test.ts` exec
 
 - [ ] **Step 3: Run the help gates**
 
-Run: `node --test tools/zettel-cli/test/help.test.ts tools/zettel-cli/test/help-examples.test.ts`
+Run: `(cd tools/zettel-cli; node --import tsx --test test/help.test.ts test/help-examples.test.ts)`
 Expected: PASS.
 
 - [ ] **Step 4: Update row 45's Landed cell**
@@ -994,9 +999,9 @@ git commit -m "docs: grace covers the turnaround, not the work"
 
 ## Verification before calling it done
 
-- [ ] `node --test tools/butler/test/` — record the count
-- [ ] `node --test tools/zettel-cli/test/` — record the count; this suite needs sockets, so run it where localhost binding works
-- [ ] `npx tsc -p tools/butler --noEmit` and `npx tsc -p tools/zettel-cli --noEmit` — **not** `tsc -b` from the root, which skips both packages because the root tsconfig does not reference them, and has shipped a genuinely red package as green before
-- [ ] `realpath node_modules/@zettel/marginalia` resolves inside the worktree
+- [ ] `(cd tools/butler; node --test test/*.test.ts)` — record the count
+- [ ] `(cd tools/zettel-cli; node --import tsx --test test/*.test.ts)` — record the count; this suite needs sockets, so run it where localhost binding works
+- [ ] `(cd tools/butler; npx tsc --noEmit -p tsconfig.json)` and `npx tsc -p tools/zettel-cli --noEmit` — **not** `tsc -b` from the root, which skips both packages because the root tsconfig does not reference them, and has shipped a genuinely red package as green before
+- [ ] `realpath tools/zettel-cli/node_modules/@zettel/marginalia` resolves inside the worktree
 - [ ] Reinstall the CLI (`npm pack` → install the tarball) before any hand-verification: the installed binary stamps its build sha and warns when it is behind, and a hand-check against a stale binary proves nothing
 - [ ] Hand-walk the real path once: butler on a scratch record, `watch --next --json`, write a mention while nothing is watching, run the printed resume command, confirm the wake arrives and `/roster` never emptied
