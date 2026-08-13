@@ -1,117 +1,69 @@
-// tools/newsprint/web/marginalia.ts
+// Preact owns the marginalia view. This Adapter retains only the editor-DOM integration:
+// deriving threads, measuring anchors after commit, and decorating editor-owned anchor spans.
 import type { Doc } from "@zettel/model";
-import { classify, groupLine, type ThreadView } from "./threads.ts";
+import { h, render } from "preact";
+import { MarginaliaView, type MarginaliaViewProps } from "./marginalia-view.tsx";
 import { measureAnchors, placeCards } from "./rail.ts";
 import { selectorFor, THREAD_ACTIVE_CLASS } from "./thread-class.ts";
+import { classify, groupLine, type ThreadView } from "./threads.ts";
 
-// The rail's anchored OPEN indicators are rebuilt per render because their geometry is tied to
-// the current prose layout. The resolved/orphaned group is different: typing in the body usually
-// changes none of its content, so rebuilding that list would make a reader's expanded resolved
-// comments visibly churn under ordinary editing. Cache that one subtree by content signature and
-// move the same `<details>` node through rail rebuilds until the group itself changes.
-interface RailCache {
-  readonly groupSignature: string;
-  readonly groupEl: HTMLDetailsElement;
+interface RailState {
+  model?: Omit<MarginaliaViewProps, "unreadByThread" | "groupOpen">;
+  unreadByThread: ReadonlyMap<string, number>;
 }
 
-const cache = new WeakMap<HTMLElement, RailCache>();
+const states = new WeakMap<HTMLElement, RailState>();
 
-const groupSignature = (group: readonly ThreadView[], counts: { resolved: number; orphaned: number }): string =>
-  JSON.stringify({
-    line: groupLine(counts),
-    entries: group.map((v) => ({
-      handle: v.thread.handle,
-      resolved: v.resolved,
-      orphaned: v.orphaned,
-      anchorText: v.orphaned ? "" : v.thread.anchorText,
-      replies: v.thread.replies.map((r) => ({
-        handle: r.handle,
-        author: r.author,
-        deleted: r.deleted,
-        blocks: r.blocks,
-      })),
+const groupSignature = (
+  group: readonly ThreadView[],
+  counts: { resolved: number; orphaned: number },
+): string => JSON.stringify({
+  line: groupLine(counts),
+  entries: group.map((view) => ({
+    handle: view.thread.handle,
+    resolved: view.resolved,
+    orphaned: view.orphaned,
+    anchorText: view.orphaned ? "" : view.thread.anchorText,
+    replies: view.thread.replies.map((reply) => ({
+      handle: reply.handle,
+      author: reply.author,
+      deleted: reply.deleted,
+      blocks: reply.blocks,
     })),
-  });
+  })),
+});
 
-const indicator = (v: ThreadView, onOpen: (handle: string) => void): HTMLElement => {
-  const el = document.createElement("button");
-  el.type = "button";
-  el.className = "rail-card";
-  el.dataset["thread"] = v.thread.handle;
-  const kind = document.createElement("span");
-  kind.className = "rail-kind";
-  kind.textContent = "Thread";
-  const meta = document.createElement("span");
-  meta.className = "rail-meta";
-  const n = v.thread.replies.length;
-  const author = v.thread.replies[0]?.author ?? "unknown seat";
-  meta.textContent = `${author} · ${n} ${n === 1 ? "reply" : "replies"}`;
-  el.dataset["replyCount"] = String(n);
-  const baseLabel = `Thread by ${author}, ${n} ${n === 1 ? "reply" : "replies"}`;
-  el.dataset["baseLabel"] = baseLabel;
-  el.setAttribute("aria-label", baseLabel);
-  const unread = document.createElement("span");
-  unread.className = "rail-unread";
-  unread.hidden = true;
-  unread.setAttribute("aria-hidden", "true");
-  el.append(kind, meta, unread);
-  el.onclick = () => {
-    el.focus();
-    onOpen(v.thread.handle);
-  };
-  return el;
+const paintView = (railEl: HTMLElement, state: RailState): void => {
+  if (state.model === undefined) return;
+  const groupOpen = railEl.querySelector<HTMLDetailsElement>("details.rail-group")?.open ?? false;
+  render(h(MarginaliaView, {
+    ...state.model,
+    unreadByThread: state.unreadByThread,
+    groupOpen,
+  }), railEl);
 };
 
-/**
- * Reconcile reader-local unread state onto freshly rendered (and cached resolved) rail cards.
- * Keeping this out of `renderMarginalia` means editor paints remain independent of arrival
- * history; main.ts hands over a tiny cached map produced on Attention's event/read seams.
- */
+/** Repaint reader-local unread state through the same Preact tree as the rail itself. */
 export const renderThreadUnread = (
   railEl: HTMLElement,
   unreadByThread: ReadonlyMap<string, number>,
 ): void => {
-  for (const card of railEl.querySelectorAll<HTMLButtonElement>(".rail-card[data-thread]")) {
-    const handle = card.dataset["thread"];
-    if (handle === undefined) continue;
-    const count = unreadByThread.get(handle) ?? 0;
-    const marker = card.querySelector<HTMLElement>(".rail-unread");
-    const baseLabel = card.dataset["baseLabel"] ?? card.getAttribute("aria-label") ?? "Thread";
-    card.classList.toggle("is-unread", count > 0);
-    if (count > 0) {
-      card.dataset["unreadCount"] = String(count);
-      if (marker !== null) {
-        marker.hidden = false;
-        marker.textContent = `${count} new`;
-      }
-      card.setAttribute("aria-label", `${baseLabel}, ${count} unread`);
-      continue;
-    }
-    delete card.dataset["unreadCount"];
-    if (marker !== null) {
-      marker.hidden = true;
-      marker.textContent = "";
-    }
-    card.setAttribute("aria-label", baseLabel);
-  }
+  const state = states.get(railEl) ?? { unreadByThread: new Map<string, number>() };
+  state.unreadByThread = new Map(unreadByThread);
+  states.set(railEl, state);
+  paintView(railEl, state);
 };
 
-const refreshGroupHandlers = (details: HTMLDetailsElement, group: readonly ThreadView[], onOpen: (handle: string) => void): void => {
-  for (const v of group) {
-    const el = details.querySelector<HTMLButtonElement>(`.rail-card[data-thread="${v.thread.handle}"]`);
-    if (el) el.onclick = () => {
-      el.focus();
-      onOpen(v.thread.handle);
-    };
+const decorateActiveAnchor = (
+  editorEl: HTMLElement,
+  activeHandle: string | null,
+): void => {
+  for (const element of editorEl.querySelectorAll(`.${THREAD_ACTIVE_CLASS}`)) {
+    element.classList.remove(THREAD_ACTIVE_CLASS);
   }
-};
-
-const renderActiveThread = (railEl: HTMLElement, activeHandle: string | null): void => {
-  for (const card of railEl.querySelectorAll<HTMLElement>(".rail-card[data-thread]")) {
-    const active = card.dataset["thread"] === activeHandle;
-    card.classList.toggle("is-active", active);
-    if (active) card.setAttribute("aria-current", "true");
-    else card.removeAttribute("aria-current");
+  if (activeHandle === null) return;
+  for (const element of editorEl.querySelectorAll(selectorFor(activeHandle))) {
+    element.classList.add(THREAD_ACTIVE_CLASS);
   }
 };
 
@@ -123,71 +75,39 @@ export const renderMarginalia = (opts: {
   onOpen: (handle: string) => void;
 }): void => {
   const { open, group, counts } = classify(opts.doc);
-  const wasOpen = opts.railEl.querySelector("details.rail-group")?.hasAttribute("open") ?? false;
-  const children: HTMLElement[] = open.map((v) => indicator(v, opts.onOpen));
+  const state = states.get(opts.railEl) ?? { unreadByThread: new Map<string, number>() };
+  state.model = {
+    open,
+    group,
+    counts,
+    activeHandle: opts.activeHandle,
+    onOpen: opts.onOpen,
+    groupKey: groupSignature(group, counts),
+  };
+  states.set(opts.railEl, state);
+  paintView(opts.railEl, state);
 
-  // Placement happens AFTER the cards are in the DOM (their heights are needed) and in the
-  // SAME turn as the render -- mount re-renders synchronously, so a rect measured now is the
-  // rect the reader sees (F3).
-  opts.railEl.replaceChildren(...children);
-  const handles = open.map((v) => v.thread.handle);
+  // Measurement is deliberately outside Preact: these rects belong to the editor and viewport,
+  // not to UI state. Preact's render is synchronous, so the card heights are ready here.
+  const handles = open.map((view) => view.thread.handle);
   const boxes = measureAnchors(opts.editorEl, handles, window.scrollY);
-  const heights = new Map(handles.map((h) => [h, (opts.railEl.querySelector(`[data-thread="${h}"]`) as HTMLElement | null)?.offsetHeight ?? 0]));
-  for (const p of placeCards(boxes, handles, heights, opts.activeHandle, 8)) {
-    const el = opts.railEl.querySelector<HTMLElement>(`[data-thread="${p.id}"]`)!;
-    el.style.position = "absolute";
-    el.style.top = `${p.y}px`;
+  const heights = new Map(handles.map((handle) => [
+    handle,
+    opts.railEl.querySelector<HTMLElement>(`.rail-card[data-thread="${handle}"]`)?.offsetHeight ?? 0,
+  ]));
+  for (const placement of placeCards(boxes, handles, heights, opts.activeHandle, 8)) {
+    const card = [...opts.railEl.querySelectorAll<HTMLElement>(".rail-card[data-thread]")]
+      .find((candidate) => candidate.dataset["thread"] === placement.id);
+    if (card === undefined) continue;
+    card.style.position = "absolute";
+    card.style.top = `${placement.y}px`;
   }
-  // An open thread with no measurable anchor is not placed at 0 (row 16's defect was a 0 that
-  // looked like a position). It falls back to the group's own honesty: it is hidden from the
-  // rail's absolute layer, and its conversation stays reachable through the group list.
-  for (const h of handles) if (!boxes.has(h)) opts.railEl.querySelector<HTMLElement>(`[data-thread="${h}"]`)!.hidden = true;
-
-  // D1 (spec §5): the OPEN thread's own anchor stays distinguished in the reading column, so
-  // the connection to it survives the rail's own disappearance. Applied here as DIRECT class
-  // toggling on the DOM spans view-dom's own decoration pass already painted (thread-class.ts's
-  // identity channel) rather than threaded through `decorationsFor` into `createEditor`'s
-  // `decorations` option: that provider only re-runs on an actual edit/dispatch/applyExternal
-  // (view-dom's project() pass), so a decorations-based highlight would sit stale until the
-  // reader's next keystroke -- opening a thread from the rail dispatches nothing. Toggling the
-  // class here instead rides the SAME paint() cadence this rail already repaints on (mount,
-  // every rail-card open, every editor.subscribe firing), and needs no change to packages/editor
-  // or packages/view-dom. Cleared unconditionally first (never accumulates onto a thread that
-  // was active a moment ago), then applied only if a thread is active.
-  for (const el of opts.editorEl.querySelectorAll(`.${THREAD_ACTIVE_CLASS}`)) el.classList.remove(THREAD_ACTIVE_CLASS);
-  if (opts.activeHandle !== null) {
-    for (const el of opts.editorEl.querySelectorAll(selectorFor(opts.activeHandle))) el.classList.add(THREAD_ACTIVE_CLASS);
+  for (const handle of handles) {
+    if (boxes.has(handle)) continue;
+    const card = [...opts.railEl.querySelectorAll<HTMLElement>(".rail-card[data-thread]")]
+      .find((candidate) => candidate.dataset["thread"] === handle);
+    if (card !== undefined) card.hidden = true;
   }
 
-  if (group.length === 0) {
-    cache.delete(opts.railEl);
-    renderActiveThread(opts.railEl, opts.activeHandle);
-    return;
-  }
-
-  // The group EXPANDS. A line reading "1 orphaned" that cannot open is the marginalia-invisible
-  // sin at one remove: the surface admits the record holds something and still will not show
-  // it. Flat list, dimming as the only per-state treatment -- no pagination, no reordering.
-  const signature = groupSignature(group, counts);
-  const cached = cache.get(opts.railEl);
-  const details = cached?.groupSignature === signature ? cached.groupEl : document.createElement("details");
-  if (cached?.groupSignature !== signature) {
-    details.className = "rail-group";
-    details.id = "rail-resolved-group";
-    const summary = document.createElement("summary");
-    summary.textContent = groupLine(counts);
-    summary.setAttribute("aria-label", groupLine(counts));
-    details.replaceChildren(summary);
-    for (const v of group) {
-      const el = indicator(v, opts.onOpen);
-      el.classList.add(v.resolved ? "is-resolved" : "is-orphaned");
-      details.append(el);
-    }
-    cache.set(opts.railEl, { groupSignature: signature, groupEl: details });
-  } else {
-    refreshGroupHandlers(details, group, opts.onOpen);
-  }
-  details.open = wasOpen;
-  opts.railEl.append(details);
-  renderActiveThread(opts.railEl, opts.activeHandle);
+  decorateActiveAnchor(opts.editorEl, opts.activeHandle);
 };

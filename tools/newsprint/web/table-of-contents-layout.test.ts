@@ -39,3 +39,12 @@ test("wide contents is only the serif title list, with compact chrome removed", 
   expect(wideRules).toMatch(/body:not\(\.is-margin-open\) \.contents-link::before\s*\{ display: none; \}/);
   expect(css).not.toMatch(/\.contents-(?:summary|count|sidebar-heading)/);
 });
+
+test("wide contents makes vertical overflow explicit", () => {
+  const wideRules = css.slice(css.indexOf("@media (min-width: 72rem)"));
+  expect(wideRules).toMatch(
+    /body:not\(\.is-margin-open\) \.contents-scroll-cues\s*\{[^}]*display:\s*flex;/s,
+  );
+  expect(wideRules).toMatch(/\.contents-scroll-cue-later\s*\{[^}]*margin-left:\s*auto;/s);
+  expect(wideRules).toMatch(/\.contents-scroll-cues\[hidden\][^}]*\{\s*display:\s*none;/s);
+});

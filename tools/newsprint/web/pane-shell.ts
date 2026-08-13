@@ -1,3 +1,6 @@
+import { h, render } from "preact";
+import { PaneResizeView } from "./pane-resize-view.tsx";
+
 const STORAGE_KEY = "newsprint:pane-width";
 const MIN_WIDTH_REM = 20;
 const MAX_WIDTH_REM = 28;
@@ -77,7 +80,14 @@ export const createPaneShell = (opts: {
 
   // The handle is viewport chrome rather than pane content: keeping it outside the pane's
   // scrolling box lets the drag and keyboard target reach the full viewport at every offset.
-  const handle = paneEl.ownerDocument.getElementById("pane-resize");
+  let handle = paneEl.ownerDocument.getElementById("pane-resize");
+  if (handle === null) {
+    const host = paneEl.ownerDocument.getElementById("pane-resize-host");
+    if (host !== null) {
+      render(h(PaneResizeView, {}), host);
+      handle = host.querySelector("#pane-resize");
+    }
+  }
   const currentWidth = (): number => {
     const set = Number.parseFloat(document.body.style.getPropertyValue("--pane-width"));
     if (Number.isFinite(set)) return clampWidth(set);

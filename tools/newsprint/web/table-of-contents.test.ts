@@ -55,7 +55,7 @@ test("the apparatus stays absent without headings and renders a navigable outlin
   frames.shift()!(1);
 
   expect(host.hidden).toBe(false);
-  expect(host.children).toHaveLength(1);
+  expect(host.children).toHaveLength(2);
   expect(host.firstElementChild?.tagName).toBe("OL");
   expect(host.querySelector("summary, details, .contents-count")).toBeNull();
   expect([...host.querySelectorAll(".contents-link")].map((el) => el.textContent))
@@ -65,6 +65,49 @@ test("the apparatus stays absent without headings and renders a navigable outlin
 
   (host.querySelectorAll<HTMLAnchorElement>(".contents-link")[1]!).click();
   expect(onNavigate).toHaveBeenCalledWith(section);
+});
+
+test("an overflowing outline exposes paging controls instead of looking clipped", async () => {
+  const editor = document.createElement("div");
+  const host = document.createElement("nav");
+  const frames: FrameRequestCallback[] = [];
+  editor.append(...Array.from({ length: 12 }, (_, index) =>
+    heading("h2", `writer:${index}`, `Section ${index + 1}`),
+  ));
+  document.body.append(host, editor);
+
+  const contents = createTableOfContents({
+    editorHost: editor,
+    host,
+    requestFrame: (callback) => frames.push(callback) - 1,
+  });
+  const list = host.querySelector<HTMLOListElement>(".contents-list")!;
+  Object.defineProperties(list, {
+    clientHeight: { configurable: true, value: 100 },
+    scrollHeight: { configurable: true, value: 300 },
+    scrollTop: { configurable: true, value: 0, writable: true },
+  });
+  Object.defineProperty(list, "scrollBy", {
+    configurable: true,
+    value: (options?: ScrollToOptions): void => {
+      list.scrollTop = Math.min(200, Math.max(0, list.scrollTop + Number(options?.top ?? 0)));
+      list.dispatchEvent(new Event("scroll"));
+    },
+  });
+
+  contents.refresh();
+  frames.shift()!(0);
+
+  const earlier = host.querySelector<HTMLButtonElement>(".contents-scroll-cue-earlier")!;
+  const later = host.querySelector<HTMLButtonElement>(".contents-scroll-cue-later")!;
+  expect(earlier.hidden).toBe(true);
+  await vi.waitFor(() => expect(later.hidden).toBe(false));
+
+  later.click();
+  await vi.waitFor(() => expect(earlier.hidden).toBe(false));
+  later.click();
+  later.click();
+  await vi.waitFor(() => expect(later.hidden).toBe(true));
 });
 
 test("every entry carries one visible title for expanded and compact presentations", () => {

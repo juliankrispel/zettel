@@ -274,8 +274,9 @@ const KeyboardHelp = () => {
   );
 };
 
-const RecordTools = ({ opts, win }: RecordToolsProps) => (
-  <div className="record-toolbar">
+const RecordTools = ({ opts, win }: RecordToolsProps) => {
+  const [copyStatus, setCopyStatus] = useState("");
+  return <div className="record-toolbar">
     <div className="record-summary">
       <Tooltip label={opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`}>
         {(tooltipProps) => (
@@ -293,13 +294,10 @@ const RecordTools = ({ opts, win }: RecordToolsProps) => (
             aria-label={item.label}
             disabled={item.disabled}
             tooltip={item.command === "" ? item.tooltip : `${item.tooltip}\n\n${item.command}`}
-            onClick={(event) => {
-              const status = (event.currentTarget as HTMLElement)
-                .closest(".record-toolbar")
-                ?.querySelector<HTMLElement>(".record-copy-status");
+            onClick={() => {
               void copyText(item.copyText, win).then(
-                () => { if (status) status.textContent = `copied ${item.label.toLowerCase()}`; },
-                () => { if (status) status.textContent = "clipboard unavailable"; },
+                () => setCopyStatus(`copied ${item.label.toLowerCase()}`),
+                () => setCopyStatus("clipboard unavailable"),
               );
             }}
           >
@@ -308,10 +306,11 @@ const RecordTools = ({ opts, win }: RecordToolsProps) => (
         </div>
       ))}
       <KeyboardHelp />
-      <span className="record-copy-status" role="status" />
+      <span className="record-copy-status" role="status">{copyStatus}</span>
     </div>
   </div>
-);
+  ;
+};
 
 export const renderRecordPresence = (
   host: HTMLElement,

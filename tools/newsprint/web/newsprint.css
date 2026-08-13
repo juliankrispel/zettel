@@ -273,6 +273,7 @@ header#masthead {
   padding: 0.35rem 0;
   list-style: none;
 }
+.contents-scroll-cues { display: none; }
 .contents-item {
   box-sizing: border-box;
   width: 100%;
@@ -362,6 +363,40 @@ header#masthead {
     /* Reset the body leading on the list itself: the link's inline strut otherwise keeps
        wrapped titles at the document's 1.72 rhythm even when the label has tighter leading. */
     line-height: 1em;
+  }
+  /* A long outline has its own scroll region. Persistent paging controls make that fact visible
+     even on overlay-scrollbar platforms, where a half-title otherwise reads as accidental
+     clipping. The max-height above already reserves the small strip these controls occupy. */
+  body:not(.is-margin-open) .contents-scroll-cues {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 1.35rem;
+    padding: 0.2rem 0.3rem 0;
+  }
+  body:not(.is-margin-open) .contents-scroll-cues[hidden],
+  body:not(.is-margin-open) .contents-scroll-cue[hidden] { display: none; }
+  body:not(.is-margin-open) .contents-scroll-cue {
+    border: 0;
+    border-bottom: 1px solid rgb(var(--accent-rgb) / 0.28);
+    background: transparent;
+    color: var(--ink-muted);
+    padding: 0.1rem 0;
+    font: inherit;
+    font-size: 0.5rem;
+    line-height: 1;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  body:not(.is-margin-open) .contents-scroll-cue-later { margin-left: auto; }
+  body:not(.is-margin-open) .contents-scroll-cue:hover,
+  body:not(.is-margin-open) .contents-scroll-cue:focus-visible {
+    border-bottom-color: var(--accent);
+    color: var(--accent);
+    outline: none;
   }
   body:not(.is-margin-open) .contents-item[data-level="2"] { padding-left: 0.55rem; }
   body:not(.is-margin-open) .contents-item[data-level="3"] { padding-left: 1.1rem; }

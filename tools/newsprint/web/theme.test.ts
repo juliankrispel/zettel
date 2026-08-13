@@ -15,11 +15,10 @@ class MemoryStorage implements ThemeStorage {
   setItem(key: string, value: string): void { this.values.set(key, value); }
 }
 
-const themeButton = (): HTMLButtonElement => {
-  const button = document.createElement("button");
-  button.innerHTML = '<span data-theme-glyph aria-hidden="true">◐</span>';
-  document.body.append(button);
-  return button;
+const themeHost = (): HTMLElement => {
+  const host = document.createElement("span");
+  document.body.append(host);
+  return host;
 };
 
 describe("newsprint theme", () => {
@@ -42,32 +41,33 @@ describe("newsprint theme", () => {
 
   test("applies and persists all three states from one accessible control", () => {
     const storage = new MemoryStorage();
-    const button = themeButton();
+    const host = themeHost();
     const media = { matches: true };
-    const controller = installThemeControl(button, { storage, media });
+    const controller = installThemeControl(host, { storage, media });
+    const button = () => host.querySelector<HTMLButtonElement>("#theme-toggle")!;
 
     expect(controller.preference()).toBe("system");
     expect(controller.resolved()).toBe("dark");
     expect(document.documentElement.dataset["theme"]).toBe("system");
     expect(document.documentElement.dataset["colorScheme"]).toBe("dark");
-    expect(button.getAttribute("aria-label")).toBe("Theme: system (dark). Activate for light theme");
-    expect(button.textContent).toBe("◐");
+    expect(button().getAttribute("aria-label")).toBe("Theme: system (dark). Activate for light theme");
+    expect(button().textContent).toBe("◐");
 
-    button.click();
+    button().click();
     expect(controller.preference()).toBe("light");
     expect(controller.resolved()).toBe("light");
     expect(storage.values.get(THEME_STORAGE_KEY)).toBe("light");
-    expect(button.textContent).toBe("☼");
+    expect(button().textContent).toBe("☼");
 
-    button.click();
+    button().click();
     expect(controller.preference()).toBe("dark");
     expect(controller.resolved()).toBe("dark");
-    expect(button.textContent).toBe("☾");
+    expect(button().textContent).toBe("☾");
 
-    button.click();
+    button().click();
     expect(controller.preference()).toBe("system");
     expect(controller.resolved()).toBe("dark");
-    expect(button.textContent).toBe("◐");
+    expect(button().textContent).toBe("◐");
     controller.destroy();
   });
 
@@ -78,8 +78,8 @@ describe("newsprint theme", () => {
       addEventListener: (_type: "change", next: () => void) => { listener = next; },
       removeEventListener: () => { listener = undefined; },
     };
-    const button = themeButton();
-    const controller = installThemeControl(button, { storage: new MemoryStorage(), media });
+    const host = themeHost();
+    const controller = installThemeControl(host, { storage: new MemoryStorage(), media });
 
     expect(controller.resolved()).toBe("light");
     media.matches = true;

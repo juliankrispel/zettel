@@ -1,3 +1,5 @@
+import { renderContentsView } from "./table-of-contents-view.tsx";
+
 export interface ContentsEntry {
   readonly key: string;
   readonly level: 1 | 2 | 3;
@@ -46,9 +48,19 @@ export const createTableOfContents = (opts: {
   readonly onNavigate?: (heading: HTMLElement) => void;
 }): TableOfContents => {
   const requestFrame = opts.requestFrame ?? requestAnimationFrame;
-  const list = document.createElement("ol");
-  list.className = "contents-list";
-  opts.host.replaceChildren(list);
+  const renderView = (entries: readonly ContentsEntry[]): void => renderContentsView(opts.host, {
+    entries,
+    hrefFor: (key) => `#${headingFor(opts.editorHost, key)?.id ?? ""}`,
+    onNavigate: (event, key) => {
+      const heading = headingFor(opts.editorHost, key);
+      if (heading === null || opts.onNavigate === undefined) return;
+      // Keep the native href as a no-script fallback, but do not let its immediate fragment
+      // jump race Newsprint's centred smooth arrival when the controller is present.
+      event.preventDefault();
+      opts.onNavigate(heading);
+    },
+  });
+  renderView([]);
 
   let pending = false;
   let signature = "";
@@ -61,34 +73,7 @@ export const createTableOfContents = (opts: {
 
     opts.host.hidden = entries.length === 0;
 
-    const items = entries.map((entry) => {
-      const item = document.createElement("li");
-      item.className = "contents-item";
-      item.dataset["level"] = String(entry.level);
-
-      const heading = headingFor(opts.editorHost, entry.key);
-      const link = document.createElement("a");
-      link.className = "contents-link";
-      link.dataset["target"] = entry.key;
-      link.setAttribute("href", `#${heading?.id ?? ""}`);
-      const title = document.createElement("span");
-      title.className = "contents-link-label";
-      title.textContent = entry.title;
-      link.append(title);
-      link.addEventListener("click", (event) => {
-        const heading = headingFor(opts.editorHost, entry.key);
-        if (heading === null) return;
-        if (opts.onNavigate !== undefined) {
-          // Keep the native href as a no-script fallback, but do not let its immediate fragment
-          // jump race Newsprint's centred smooth arrival when the controller is present.
-          event.preventDefault();
-          opts.onNavigate(heading);
-        }
-      });
-      item.append(link);
-      return item;
-    });
-    list.replaceChildren(...items);
+    renderView(entries);
   };
 
   return {

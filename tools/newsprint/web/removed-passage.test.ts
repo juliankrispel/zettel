@@ -27,7 +27,7 @@ test("a removed passage lands on its surviving neighbour and says plainly what h
   expect(status?.hidden).toBe(false);
 });
 
-test("showing another removed passage replaces the previous notice", () => {
+test("showing another removed passage keeps one stable notice", () => {
   const host = document.createElement("div");
   const neighbour = document.createElement("p");
   neighbour.scrollIntoView = vi.fn();
@@ -39,7 +39,7 @@ test("showing another removed passage replaces the previous notice", () => {
   removed.show(8);
 
   expect(host.querySelectorAll("[role=status]")).toHaveLength(1);
-  expect(first?.isConnected).toBe(false);
+  expect(host.querySelector("[role=status]")).toBe(first);
 });
 
 test("clearing the removed-passage presentation removes and hides the notice", () => {

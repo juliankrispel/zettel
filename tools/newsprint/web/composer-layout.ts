@@ -163,15 +163,8 @@ const attachCaretVisibility = (host: HTMLElement): (() => void) => {
 export const attachComposerLayout = (el: HTMLElement, editorHost: HTMLElement): ComposerLayout => {
   const doc = el.ownerDocument;
   const win = doc.defaultView;
-  const separator = doc.createElement("div");
-  separator.className = "composer-resize";
-  separator.tabIndex = 0;
-  separator.setAttribute("role", "separator");
-  separator.setAttribute("aria-orientation", "horizontal");
-  separator.setAttribute("aria-label", "Resize reply editor");
-  separator.setAttribute("aria-controls", editorHost.id || "pane-reply-input");
-  if (!editorHost.id) editorHost.id = "pane-reply-input";
-  el.prepend(separator);
+  const separator = el.querySelector<HTMLElement>(".composer-resize");
+  if (separator === null) throw new Error("composer resize control did not mount");
 
   let expandedHeight = 0;
   let layoutFrame: number | null = null;

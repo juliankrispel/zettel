@@ -66,8 +66,10 @@ test("persisted images open in a keyboard-accessible viewer with real magnificat
     const figure = page.locator("#editor figure");
     const image = figure.locator(".fig-media img");
     await expect(image).toBeVisible();
-    await expect(image).toHaveAttribute("title", "Open image viewer");
-    await image.click();
+    const openViewer = figure.getByRole("button", { name: "Open image viewer" });
+    await figure.hover();
+    await expect(openViewer).toBeVisible();
+    await openViewer.click();
 
     const dialog = page.locator(".image-zoom-dialog");
     const canvas = dialog.locator(".image-zoom-canvas");

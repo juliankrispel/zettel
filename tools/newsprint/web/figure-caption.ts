@@ -1,3 +1,6 @@
+import { h, render } from "preact";
+import { FigureCaptionDoor } from "./figure-caption-view.tsx";
+
 export interface FigureCaptionDoors {
   /** Queue one scan after the editor has reconciled its figure islands. */
   refresh(): void;
@@ -22,23 +25,23 @@ const addDoor = (figure: HTMLElement, caption: HTMLElement): void => {
   // also makes the door reliable in DOM implementations that do not infer that behaviour.
   if (!caption.hasAttribute("tabindex")) caption.tabIndex = -1;
 
-  const door = document.createElement("button");
-  door.type = "button";
-  door.className = "figure-caption-door";
-  door.contentEditable = "false";
-  door.setAttribute("aria-label", "Add figure caption");
-  door.textContent = "+ Caption";
-
-  door.addEventListener("blur", () => keepCaptionOpen(figure, caption, door));
-  door.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    figure.classList.add("is-caption-intent");
-    caption.focus();
-  });
+  const mount = figure.ownerDocument.createElement("span");
+  let door: HTMLButtonElement | null = null;
+  render(h(FigureCaptionDoor, {
+    onBlur: () => {
+      if (door !== null) keepCaptionOpen(figure, caption, door);
+    },
+    onOpen: () => {
+      figure.classList.add("is-caption-intent");
+      caption.focus();
+    },
+  }), mount);
+  const rendered = mount.firstElementChild;
+  if (!(rendered instanceof HTMLButtonElement)) return;
+  door = rendered;
   caption.addEventListener("blur", () => keepCaptionOpen(figure, caption, door));
 
-  figure.append(door);
+  figure.append(rendered);
 };
 
 /**

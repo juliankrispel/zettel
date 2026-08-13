@@ -1,3 +1,9 @@
+import { h, render } from "preact";
+import {
+  PassageMarkerView,
+  type PassageMarkerLineView,
+} from "./passage-marker-view.tsx";
+
 export interface PassageMarker {
   /** Replace the current arrival cue with a marker over this passage. */
   mark(target: HTMLElement): void;
@@ -24,8 +30,6 @@ interface PressureGesture {
   readonly points: readonly PressurePoint[];
   readonly duration: number;
 }
-
-const svgNamespace = "http://www.w3.org/2000/svg";
 
 const visualTextTarget = (target: HTMLElement): HTMLElement => {
   if (target.matches(".turn")) {
@@ -186,7 +190,7 @@ export const createPassageMarker = (): PassageMarker => {
     generation += 1;
     for (const animation of animations) animation.cancel();
     animations = [];
-    layer.replaceChildren();
+    render(null, layer);
   };
 
   const mark = (target: HTMLElement): void => {
@@ -195,8 +199,7 @@ export const createPassageMarker = (): PassageMarker => {
     if (!layer.isConnected) document.body.append(layer);
     const replaySeed = Math.floor(performance.now() * 10) ^ Math.floor(Math.random() * 0x7fff_ffff);
     let entranceEnd = 0;
-
-    textLines(target).forEach((line, lineIndex) => {
+    const lines: PassageMarkerLineView[] = textLines(target).map((line, lineIndex) => {
       const lineHeight = line.bottom - line.top;
       const height = Math.max(15, lineHeight * 1.08);
       const textWidth = line.right - line.left;
@@ -205,42 +208,38 @@ export const createPassageMarker = (): PassageMarker => {
       const rightOvershoot = height * (0.3 + random() * 0.16);
       const width = textWidth + leftOvershoot + rightOvershoot;
       const endInset = Math.min(height * 0.32, width * 0.2);
-
-      const host = document.createElement("span");
-      host.className = "passage-marker-line";
-      host.dataset["passageMarkerLine"] = "";
-      host.style.left = `${line.left + scrollX - leftOvershoot}px`;
-      host.style.top = `${line.top + scrollY - lineHeight * 0.04}px`;
-      host.style.width = `${width}px`;
-      host.style.height = `${height}px`;
-
-      const svg = document.createElementNS(svgNamespace, "svg");
-      svg.classList.add("passage-marker-svg");
-      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-      svg.setAttribute("preserveAspectRatio", "none");
       const gesture = pressureSweep(width, height, random, endInset);
-      const ribbon = document.createElementNS(svgNamespace, "path");
-      ribbon.classList.add("passage-marker-ribbon");
-      ribbon.setAttribute("d", smoothRibbonPath(gesture, height));
-      svg.append(ribbon);
-      host.append(svg);
-      layer.append(host);
+      return {
+        key: `${markGeneration}:${lineIndex}`,
+        left: line.left + scrollX - leftOvershoot,
+        top: line.top + scrollY - lineHeight * 0.04,
+        width,
+        height,
+        path: smoothRibbonPath(gesture, height),
+        duration: Math.max(240, Math.min(420, gesture.duration * 0.38)),
+        delay: Math.min(lineIndex * 72, 216),
+      };
+    });
+    render(h(PassageMarkerView, { lines }), layer);
 
-      if (!prefersReducedMotion() && typeof svg.animate === "function") {
-        const duration = Math.max(240, Math.min(420, gesture.duration * 0.38));
-        const delay = Math.min(lineIndex * 72, 216);
+    if (!prefersReducedMotion()) {
+      for (const line of lines) {
+        const host = [...layer.querySelectorAll<HTMLElement>("[data-marker-key]")]
+          .find((candidate) => candidate.dataset["markerKey"] === line.key);
+        const svg = host?.querySelector<SVGElement>(".passage-marker-svg");
+        if (svg === null || svg === undefined || typeof svg.animate !== "function") continue;
         animations.push(svg.animate([
           { clipPath: "inset(0 100% 0 0)" },
           { clipPath: "inset(0 0 0 0)" },
         ], {
-          duration,
-          delay,
+          duration: line.duration,
+          delay: line.delay,
           easing: "cubic-bezier(0.22, 1, 0.36, 1)",
           fill: "both",
         }));
-        entranceEnd = Math.max(entranceEnd, delay + duration);
+        entranceEnd = Math.max(entranceEnd, line.delay + line.duration);
       }
-    });
+    }
 
     if (
       layer.childElementCount > 0
@@ -262,7 +261,7 @@ export const createPassageMarker = (): PassageMarker => {
       fade.onfinish = () => {
         if (generation !== markGeneration) return;
         animations = [];
-        layer.replaceChildren();
+        render(null, layer);
       };
       animations.push(fade);
     }
