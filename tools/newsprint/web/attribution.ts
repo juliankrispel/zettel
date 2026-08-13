@@ -1,6 +1,8 @@
 import { runLength, type AgentId, type Doc, type PositionId, type Run, type Transaction } from "@zettel/model";
 import { agentColor } from "@zettel/marginalia";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { h, render } from "preact";
+import { MastheadAttributionView } from "./attribution-view.tsx";
 import { initialOf } from "./mention-menu.ts";
 
 export interface TxnClaim {
@@ -170,18 +172,8 @@ export const captionAvatarText = (caption: BlockCaption): string =>
   `${initialOf(caption.seat)}${caption.others === 0 ? "" : `+${caption.others}`}`;
 
 export const renderMastheadAttribution = (host: HTMLElement, masthead: MastheadAttribution, now?: number): void => {
-  host.textContent = "";
-  const seats = masthead.seats.length === 0 ? ["no live hands"] : masthead.seats.map((s) => s.seat);
-  for (let i = 0; i < seats.length; i++) {
-    if (i > 0) host.append(document.createTextNode(", "));
-    const seat = seats[i]!;
-    const el = agentShaped(seat) ? document.createElement("em") : document.createElement("span");
-    el.className = "zattrib-seat";
-    el.textContent = seat;
-    host.append(el);
-  }
   const revised = formatClaimedTime(masthead.revisedTime, now);
-  host.append(document.createTextNode(` · revised ${revised.text}`));
+  render(h(MastheadAttributionView, { masthead, revised: revised.text }), host);
   host.setAttribute("aria-label", `revised ${revised.exact}`);
 };
 

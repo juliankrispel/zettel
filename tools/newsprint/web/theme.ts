@@ -1,3 +1,6 @@
+import { h, render } from "preact";
+import { ThemeControlView } from "./theme-view.tsx";
+
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
@@ -25,12 +28,6 @@ export interface ThemeController {
 }
 
 const PREFERENCES: readonly ThemePreference[] = ["system", "light", "dark"];
-const GLYPHS: Readonly<Record<ThemePreference, string>> = {
-  system: "◐",
-  light: "☼",
-  dark: "☾",
-};
-
 const isThemePreference = (value: string | null): value is ThemePreference =>
   value !== null && PREFERENCES.includes(value as ThemePreference);
 
@@ -71,15 +68,15 @@ const rememberTheme = (storage: ThemeStorage | null, preference: ThemePreference
  * CSS loads; this controller takes over for user and operating-system changes after boot.
  */
 export const installThemeControl = (
-  button: HTMLButtonElement,
+  host: HTMLElement,
   opts: {
     readonly win?: Window;
     readonly storage?: ThemeStorage | null;
     readonly media?: ThemeMedia;
   } = {},
 ): ThemeController => {
-  const win = opts.win ?? button.ownerDocument.defaultView ?? window;
-  const doc = button.ownerDocument;
+  const win = opts.win ?? host.ownerDocument.defaultView ?? window;
+  const doc = host.ownerDocument;
   const storage = opts.storage === undefined ? safeStorage(win) : opts.storage;
   const media = opts.media ?? win.matchMedia(THEME_MEDIA_QUERY);
   let preference = readThemePreference(storage);
@@ -91,11 +88,11 @@ export const installThemeControl = (
     const label = `Theme: ${preference}${preference === "system" ? ` (${current})` : ""}. Activate for ${next} theme`;
     doc.documentElement.dataset["theme"] = preference;
     doc.documentElement.dataset["colorScheme"] = current;
-    button.dataset["themePreference"] = preference;
-    button.setAttribute("aria-label", label);
-    button.setAttribute("title", label);
-    const glyph = button.querySelector<HTMLElement>("[data-theme-glyph]");
-    if (glyph !== null) glyph.textContent = GLYPHS[preference];
+    render(h(ThemeControlView, {
+      preference,
+      label,
+      onCycle: () => set(nextThemePreference(preference)),
+    }), host);
   };
 
   const set = (next: ThemePreference): void => {
@@ -103,10 +100,8 @@ export const installThemeControl = (
     rememberTheme(storage, preference);
     paint();
   };
-  const onClick = (): void => set(nextThemePreference(preference));
   const onSystemChange = (): void => paint();
 
-  button.addEventListener("click", onClick);
   if (media.addEventListener !== undefined) media.addEventListener("change", onSystemChange);
   else media.addListener?.(onSystemChange);
   paint();
@@ -116,9 +111,9 @@ export const installThemeControl = (
     resolved: () => current,
     set,
     destroy: () => {
-      button.removeEventListener("click", onClick);
       if (media.removeEventListener !== undefined) media.removeEventListener("change", onSystemChange);
       else media.removeListener?.(onSystemChange);
+      render(null, host);
     },
   };
 };

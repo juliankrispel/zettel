@@ -15,7 +15,7 @@ import {
 } from "@zettel/marginalia";
 import { createScrubMode } from "./scrub-mode.ts";
 import { renderScrub } from "./scrub-render.ts";
-import { renderStrip, scrubKeyIntent, type SlipDetail } from "./scrub-strip.ts";
+import { clearStrip, renderStrip, scrubKeyIntent, type SlipDetail } from "./scrub-strip.ts";
 import { applyFootprintFade } from "./scrub-fade.ts";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
@@ -85,6 +85,8 @@ import { scrollPassageIntoView } from "./passage-scroll.ts";
 import { createRemovedPassagePresenter } from "./removed-passage.ts";
 import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 import { installThemeControl } from "./theme.ts";
+import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
+import { createScrubControl } from "./scrub-control.tsx";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -101,7 +103,7 @@ const BUTLER = params.get("butler") ?? "http://127.0.0.1:4321";
 const DOC_DIR = nonBlank(params.get("doc"));
 const AGENT = nonBlank(params.get("agent"));
 if (AGENT === null) {
-  document.body.textContent = "newsprint: missing ?agent= parameter";
+  renderStatusText(document.body, "newsprint: missing ?agent= parameter");
   throw new Error("newsprint: missing ?agent= parameter");
 }
 // The absolute record directory is stable across ordinary `zettel edit` sessions. A surface
@@ -113,7 +115,8 @@ const $ = (id: string) => document.getElementById(id)!;
 
 // Reader-local presentation only. The head preflight has already applied the saved preference
 // before CSS paint; this takes over for the control and live operating-system changes.
-installThemeControl($("theme-toggle") as HTMLButtonElement);
+installThemeControl($("theme-control-host"));
+const scrubControl = createScrubControl($("scrub-control-host"));
 
 const asFiles = (txns: readonly { name: string; content: unknown }[]) =>
   txns.map((t) => ({ name: t.name, json: JSON.stringify(t.content) }));
@@ -927,20 +930,17 @@ const paintSurface = (): void => {
 
 const setFailing = (reason: string, pendingCount: number): void => {
   const el = $("alarm");
-  el.innerHTML = "";
-  const label = document.createElement("strong");
-  label.textContent = "not saving";
-  el.append(label, document.createTextNode(
-    ` — ${reason}. ${pendingCount} edit${pendingCount === 1 ? "" : "s"} ${pendingCount === 1 ? "is" : "are"} not in the record. ` +
+  renderStatusNotice(el, {
+    label: "not saving",
+    detail: `${reason}. ${pendingCount} edit${pendingCount === 1 ? "" : "s"} ${pendingCount === 1 ? "is" : "are"} not in the record. ` +
     "Keep this tab open: delivery is retried every few seconds, and everything you typed is " +
     "still here.",
-  ));
-  el.hidden = false;
+  });
   document.body.dataset["writes"] = "failing";
 };
 
 const setHealthy = (): void => {
-  $("alarm").hidden = true;
+  renderStatusNotice($("alarm"), null);
   delete document.body.dataset["writes"];
 };
 
@@ -959,24 +959,16 @@ const setHealthy = (): void => {
 // exactly the retry a reader takes once their composition ends.
 const reportRefusal = (why?: string): void => {
   const el = $("alarm");
-  el.innerHTML = "";
-  const label = document.createElement("strong");
-  label.textContent = "not sent";
-  el.append(label, document.createTextNode(
-    why === undefined
-      ? " — an edit looks still in progress (an IME composition may be open). Finish it, then try again: nothing you typed was lost."
-      : ` — ${why}`,
-  ));
-  el.hidden = false;
+  renderStatusNotice(el, {
+    label: "not sent",
+    detail: why === undefined
+      ? "an edit looks still in progress (an IME composition may be open). Finish it, then try again: nothing you typed was lost."
+      : why,
+  });
 };
 
 const reportImageFailure = (error: Error): void => {
-  const el = $("alarm");
-  el.innerHTML = "";
-  const label = document.createElement("strong");
-  label.textContent = "image not added";
-  el.append(label, document.createTextNode(` — ${error.message}.`));
-  el.hidden = false;
+  renderStatusNotice($("alarm"), { label: "image not added", detail: `${error.message}.` });
 };
 
 const post = (file: WireFile): void => {
@@ -1666,13 +1658,7 @@ const load = async (): Promise<void> => {
   // rather than inferable from prose. One function, called from the two places state flips, so
   // the button cannot drift out of step with the mode on some third path.
   const syncScrubButton = (on: boolean): void => {
-    const label = on
-      ? "Return to now — leave the time machine"
-      : "Time machine — read the record as it was";
-    const button = $("scrub-open");
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.setAttribute("aria-label", label);
-    button.setAttribute("title", label);
+    scrubControl.setActive(on);
   };
 
   // Shared by the strip's own "Return to now" button AND the Escape key below, so the rail's
@@ -1681,7 +1667,7 @@ const load = async (): Promise<void> => {
     scrub.exit(); // remounts synchronously (mountEditor -- rebuilds liveSync/writer too)
     syncScrubButton(false);
     $("rail").removeAttribute("data-scrubbing");
-    $("scrub-strip-host").replaceChildren();
+    clearStrip($("scrub-strip-host"));
     scrubPrevPosition = null;
     $("pane").inert = false; // paired with destroyEditor's inert = true, below
     // Fix round 1, Important-4: `refresh()`'s own `!editor` guard (unavoidably, since there is
@@ -1803,7 +1789,7 @@ const load = async (): Promise<void> => {
     enterScrub(); // the composition that refused entry just ended, so this succeeds
   };
 
-  $("scrub-open").addEventListener("click", () => {
+  scrubControl.onToggle(() => {
     // The toggle's other half (defect D). Checked BEFORE `enterScrub`, because `enter()` answers
     // `true` for "already scrubbing" and so cannot distinguish the two presses by itself.
     if (scrub.active()) { exitScrub(); return; }
@@ -1878,19 +1864,16 @@ const load = async (): Promise<void> => {
 // human must not conclude is that the page is merely slow.
 void load().then(connect).catch((err: unknown) => {
   const el = $("alarm");
-  el.innerHTML = "";
-  const label = document.createElement("strong");
-  label.textContent = "not connected";
-  el.append(label, document.createTextNode(
-    ` — could not load the record from ${BUTLER} (${err instanceof Error ? err.message : String(err)}). ` +
+  renderStatusNotice(el, {
+    label: "not connected",
+    detail: `could not load the record from ${BUTLER} (${err instanceof Error ? err.message : String(err)}). ` +
     "This page is not editable: nothing typed here could be saved.",
-  ));
-  el.hidden = false;
+  });
   document.body.dataset["writes"] = "failing";
   // `mount()` was never reached, so the editor is still not editable -- which is now the whole
   // point rather than an accident. The boot notice stays on screen, correcting itself, because
   // "loading the editor…" forever is its own quiet lie.
-  $("booting").textContent = "the editor did not start.";
+  renderStatusText($("booting"), "the editor did not start.");
 });
 
 const flushForPageExit = (): void => {

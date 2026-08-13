@@ -41,14 +41,12 @@
            clocks render in colour on most platforms and would be the only colour in the ink
            register). The accessible name stays a full phrase, because a lone arrow is not
            self-describing to a screen reader. -->
-      <!-- A TOGGLE, NOT A DOOR THAT ONLY OPENS. `aria-pressed` is here rather than assumed,
-           because a button that changes what a second press does must announce which press it is
-           about to be; main.ts rewrites it, `aria-label` and `title` together on every state
-           change (see `syncScrubButton`). The starting values are the OFF state, matching the
-           `false` below -- markup and behaviour agreeing at rest, not merely at runtime. -->
+      <!-- A TOGGLE, NOT A DOOR THAT ONLY OPENS. Preact mounts both local controls into durable
+           hosts; the scrub view owns `aria-pressed`, `aria-label`, and `title` together so its
+           announced action cannot drift from its state. -->
       <div class="masthead-local-controls">
-        <button type="button" id="theme-toggle" data-theme-toggle aria-label="Theme: system. Activate for light theme" title="Theme: system. Activate for light theme"><span data-theme-glyph aria-hidden="true">◐</span></button>
-        <button type="button" id="scrub-open" data-scrub-open aria-pressed="false" aria-label="Time machine — read the record as it was" title="Time machine — read the record as it was"><span aria-hidden="true">↺</span></button>
+        <span id="theme-control-host"></span>
+        <span id="scrub-control-host"></span>
       </div>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
@@ -103,13 +101,7 @@
     <aside id="pane" aria-label="thread" hidden></aside>
     <!-- Keep the resize edge outside the pane's scroll container so it always spans the
          viewport below the masthead, even when the conversation itself is scrolled. -->
-    <div
-      id="pane-resize"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize thread pane"
-      tabindex="0"
-    ></div>
+    <div id="pane-resize-host"></div>
     <!-- The scrub strip (task 9): empty, and therefore invisible, until main.ts renders into it
          from inside a scrub session (`renderStrip`, scrub-strip.ts). Body-level like #rail/#pane
          rather than nested in `.measure`, so it spans the full width the way `.scrub-strip`'s own

@@ -55,7 +55,7 @@ test("the strip states that presence is paused and the rail is showing now", () 
 // tested-but-unreachable helper exist -- a suite certifying a function the product never runs. Both
 // gates below hover/focus a real tick and read the slip out of the DOM.
 
-test("hovering a tick shows a slip carrying agent, kind, and the time labelled as claimed", () => {
+test("hovering a tick shows a slip carrying agent, kind, and the time labelled as claimed", async () => {
   const into = document.createElement("div");
   renderStrip(into, ticks, 2, {
     onScrubTo: () => {}, onExit: () => {},
@@ -64,12 +64,12 @@ test("hovering a tick shows a slip carrying agent, kind, and the time labelled a
   const tick = into.querySelector('[data-tick="0"]') as HTMLElement;
   tick.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
   const slip = into.querySelector("[data-scrub-slip]") as HTMLElement;
-  expect(slip.textContent).toContain("julian");
+  await vi.waitFor(() => expect(slip.textContent).toContain("julian"));
   expect(slip.textContent).toContain("comment");
   expect(slip.textContent).toMatch(/claimed/i);
 });
 
-test("focusing a tick shows the same slip, so keyboard scrubbing is not blind", () => {
+test("focusing a tick shows the same slip, so keyboard scrubbing is not blind", async () => {
   const into = document.createElement("div");
   renderStrip(into, ticks, 2, {
     onScrubTo: () => {}, onExit: () => {},
@@ -78,7 +78,7 @@ test("focusing a tick shows the same slip, so keyboard scrubbing is not blind", 
   const tick = into.querySelector('[data-tick="1"]') as HTMLElement;
   tick.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
   const slip = into.querySelector("[data-scrub-slip]") as HTMLElement;
-  expect(slip.textContent).toContain("cc/one");
+  await vi.waitFor(() => expect(slip.textContent).toContain("cc/one"));
   expect(slip.textContent).toContain("reply");
 });
 
@@ -105,9 +105,8 @@ test("re-rendering the strip while a tick is focused moves focus to the NEW curr
 
   const newCurrentTick = into.querySelector('[data-tick="1"]') as HTMLElement;
   expect(document.activeElement).toBe(newCurrentTick);
-  // The OLD element is gone -- proof this is a real rebuild, not a no-op that left the original
-  // node (and therefore its focus) untouched by coincidence.
-  expect(into.contains(firstTick)).toBe(false);
+  // Keyed Preact reconciliation keeps the tick nodes stable while moving focus deliberately.
+  expect(into.contains(firstTick)).toBe(true);
   into.remove();
 });
 

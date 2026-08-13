@@ -34,12 +34,12 @@ test("clicking a reaction I have not given adds it", () => {
   expect(onReact).toHaveBeenCalledWith("t1", "👍", true);
 });
 
-test("the tray is hidden until the plus is pressed", () => {
+test("the tray is hidden until the plus is pressed", async () => {
   const row = reactionRow("julian", "t1", [], () => {});
   const tray = row.querySelector<HTMLElement>(".rx-tray")!;
   expect(tray.hidden).toBe(true);
   row.querySelector<HTMLButtonElement>(".rx-add .chip.ghost")!.click();
-  expect(tray.hidden).toBe(false);
+  await vi.waitFor(() => expect(tray.hidden).toBe(false));
 });
 
 test("the tray offers the whole picker, and picking one adds that reaction", () => {

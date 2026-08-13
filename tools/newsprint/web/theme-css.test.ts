@@ -18,5 +18,5 @@ test("the saved preference is resolved before the stylesheet and controlled from
   const stylesheet = html.indexOf('<link rel="stylesheet"');
   expect(preflight).toBeGreaterThan(-1);
   expect(preflight).toBeLessThan(stylesheet);
-  expect(html).toMatch(/id="theme-toggle"[^>]*data-theme-toggle[^>]*>[^<]*<span[^>]*data-theme-glyph/s);
+  expect(html).toMatch(/id="theme-control-host"/);
 });

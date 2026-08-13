@@ -17,6 +17,7 @@
 
 import { agentColor } from "@zettel/marginalia";
 import { render } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
 import { formatClaimedTime } from "./attribution.ts";
 import {
   attentionItemSummary,
@@ -275,9 +276,29 @@ const Panel = ({ state, handlers, now }: {
 }) => {
   const { model } = state;
   const triage = triageAttention(model);
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!state.open || root.current === null) return;
+    const doc = root.current.ownerDocument;
+    const onPointerDown = (event: Event): void => {
+      const target = event.target;
+      if (target instanceof Node && root.current?.contains(target)) return;
+      handlers.onDismiss();
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") handlers.onDismiss();
+    };
+    doc.addEventListener("pointerdown", onPointerDown, true);
+    doc.addEventListener("keydown", onKeyDown);
+    return () => {
+      doc.removeEventListener("pointerdown", onPointerDown, true);
+      doc.removeEventListener("keydown", onKeyDown);
+    };
+  }, [state.open, handlers.onDismiss]);
   return (
     <div
       className="attention"
+      ref={root}
       onFocusOut={(event) => {
         const next = event.relatedTarget;
         if (state.open && (!(next instanceof Node) || !event.currentTarget.contains(next))) handlers.onDismiss();
@@ -327,40 +348,6 @@ const Panel = ({ state, handlers, now }: {
   );
 };
 
-// Document-level dismissal is installed only while the popover is actually open, and torn down
-// the moment it closes -- a panel that is shut has no business listening to the whole document.
-// Keyed by host so repeated renders replace the listener rather than stacking one per repaint;
-// same discipline as attribution.ts's `hoverCleanup`.
-const dismissCleanup = new WeakMap<HTMLElement, () => void>();
-
-const syncDismissListeners = (host: HTMLElement, open: boolean, onDismiss: () => void): void => {
-  dismissCleanup.get(host)?.();
-  dismissCleanup.delete(host);
-  if (!open) return;
-
-  const doc = host.ownerDocument;
-  // `pointerdown`, not `click`: dismissing on the press matches every other menu on the
-  // platform, and it fires before a click on the underlying page is delivered, so the first
-  // click outside dismisses AND does its normal job instead of being swallowed.
-  const onPointerDown = (event: Event): void => {
-    const target = event.target;
-    // Clicks anywhere in the attention host -- including the bell -- are handled by their own
-    // controls. Dismissing here too would fight the bell's toggle and it would never open.
-    if (target instanceof Node && host.contains(target)) return;
-    onDismiss();
-  };
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") onDismiss();
-  };
-
-  doc.addEventListener("pointerdown", onPointerDown, true);
-  doc.addEventListener("keydown", onKeyDown);
-  dismissCleanup.set(host, () => {
-    doc.removeEventListener("pointerdown", onPointerDown, true);
-    doc.removeEventListener("keydown", onKeyDown);
-  });
-};
-
 export const renderAttentionPanel = (
   host: HTMLElement,
   state: AttentionPanelState,
@@ -368,5 +355,4 @@ export const renderAttentionPanel = (
   now?: number,
 ): void => {
   render(<Panel state={state} handlers={handlers} now={now} />, host);
-  syncDismissListeners(host, state.open, handlers.onDismiss);
 };
