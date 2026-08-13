@@ -8,6 +8,17 @@ amount of derivation can supply. Neither substitutes for the other.
 Versions are semver over a `0.x` line: **minor** for anything a user could notice, **patch**
 for fixes with no visible surface.
 
+## 0.2.1 — 2026-08-13
+
+### Fixed
+
+- **`watch --json` reports the transaction's `seq` on the butler path too.** 0.2.0 shipped it as
+  a flat `null` there — and that is the path every wake takes whenever a butler is connected,
+  which is the ordinary case, so the cursor was absent exactly where it was needed. Caught within
+  the hour by using it. The frame's own sequence is a different counter and is deliberately not
+  substituted; the seq is read from the transaction file, and stays `null` when that file cannot
+  be read rather than being invented.
+
 ## 0.2.0 — 2026-08-13
 
 ### Added

@@ -630,3 +630,67 @@ test("a wake with no usable seq omits the cursor rather than inventing 0", async
   assert.ok(!("seq" in o), `no cursor when none is known, got ${JSON.stringify(o)}`);
   assert.deepEqual(o["wakes"], [{ file: "julian.7-9.json", from: "julian", seq: null }]);
 });
+
+// THE BUTLER PATH CARRIES THE FILE'S OWN SEQ. Shipped wrong on 2026-08-13 as a flat `seq: null`:
+// whenever a butler is connected — the ordinary case — every wake arrives through the mention
+// frame, so the cursor was null exactly where it was needed. The tests of the day all injected
+// `presenceOf` and drove the directory feed, so none of them went near this branch.
+//
+// The frame's `seq` and the transaction's `seq` are DIFFERENT COUNTERS and are given different
+// values here on purpose: the frame says 1, the file says 500. Asserting 500 fails both ways it
+// can be got wrong — giving up (null) and handing over the stream's counter (1).
+test("a wake from a butler mention frame carries the TRANSACTION's seq, not the frame's", async () => {
+  const emitted: string[] = [];
+  const txn = JSON.stringify({
+    tv: 0,
+    agent: "julian",
+    range: "900-905",
+    seq: 500,
+    meta: { agent: "julian", origin: "reply", time: 0 },
+    ops: [{ op: "splice", insert: { content: [
+      { kind: "inline-object", objectType: "mention", props: { seat: SELF } },
+    ] } }],
+  });
+  installFetch([
+    eventFrame("mention", { event: "mention", seq: 1, file: "julian.900-905.json", to: SELF, mintingSeat: "julian" }),
+  ], [{ agent: SELF, since: 1 }]);
+
+  w = runWatch(dir, SELF, {
+    butler: "http://butler.test",
+    debounceMs: 10,
+    json: true,
+    emit: (l) => emitted.push(l),
+    log: () => {},
+  });
+  // AFTER the watcher has seeded what was already on disk: a frame for a file that was present
+  // at startup is archive replay and is deliberately ignored.
+  write("julian.900-905.json", txn);
+
+  await until(() => emitted.length > 0);
+  const o = JSON.parse(emitted[0]!) as { seq?: number; wakes: { file: string; seq: number | null }[] };
+  assert.equal(o.wakes[0]!.file, "julian.900-905.json");
+  assert.equal(o.wakes[0]!.seq, 500, "the transaction's Lamport seq, not the frame's event seq");
+  assert.equal(o.seq, 500);
+});
+
+test("an unreadable transaction yields no cursor rather than a fabricated one", async () => {
+  // fs.watch fires on files still being written, so this is ordinary traffic, not an error.
+  const emitted: string[] = [];
+  installFetch([
+    eventFrame("mention", { event: "mention", seq: 7, file: "julian.910.json", to: SELF, mintingSeat: "julian" }),
+  ], [{ agent: SELF, since: 1 }]);
+
+  w = runWatch(dir, SELF, {
+    butler: "http://butler.test",
+    debounceMs: 10,
+    json: true,
+    emit: (l) => emitted.push(l),
+    log: () => {},
+  });
+  write("julian.910.json", "{ this is not json");
+
+  await until(() => emitted.length > 0);
+  const o = JSON.parse(emitted[0]!) as { seq?: number; wakes: { seq: number | null }[] };
+  assert.equal(o.wakes[0]!.seq, null);
+  assert.ok(!("seq" in o), "no cursor at all when none can be read");
+});
