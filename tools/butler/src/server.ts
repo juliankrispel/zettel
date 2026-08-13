@@ -5,7 +5,7 @@ import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
-import { createSeatBook, registerClient, rosterSeats, endConnection, NO_GRACE, type SeatBook } from "./clients.ts";
+import { createSeatBook, registerClient, rosterSeats, endConnection, adoptPark, MAX_GRACE_MS, type SeatBook } from "./clients.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -215,7 +215,18 @@ type ButlerReplayEvent =
         readonly stopCondition: string;
       };
     };
-type ButlerHelloEvent = { readonly event: "hello"; readonly seq: number; readonly epoch: string };
+type ButlerHelloEvent = {
+  readonly event: "hello";
+  readonly seq: number;
+  readonly epoch: string;
+  /** The grace actually GRANTED, which is not always the grace requested. Echoed so a caller
+   *  learns the clamp happened rather than discovering it as a surprise expiry. */
+  readonly grace?: number;
+  /** Whose word bounded the drain. Absent means the drain was not anchored -- a cold start with
+   *  neither a client cursor nor a park to guess from. */
+  readonly anchor?: "client" | "butler";
+  readonly resumedFrom?: number;
+};
 type ButlerEvent = ButlerHelloEvent | ButlerReplayEvent;
 type MentionPointer = Extract<ButlerReplayEvent, { event: "mention" }>["pointer"];
 type NewButlerEvent =
@@ -297,9 +308,15 @@ const handleEvents = (
   as: string | null,
   doc: string | null,
   sinceSeq: number | null,
+  graceParam: string | null,
   servedDocDir: string,
   epoch: string,
   headSeq: number,
+  // A THUNK, not the `headSeq` snapshot above: `headSeq` is captured when the request arrives
+  // and is stale by the time this connection closes, which can be arbitrarily later. A park's
+  // watermark built from the stale value would be too low, and the returning claim would
+  // silently redeliver events the seat already heard.
+  currentHeadSeq: () => number,
   book: SeatBook,
   idle: IdleWatch,
   eventLog: readonly ButlerReplayEvent[],
@@ -310,6 +327,14 @@ const handleEvents = (
   clearSelectionForSeat: (seat: string) => void,
 ): void => {
   const claimsSeat = as !== null && as !== "" && sameDoc(servedDocDir, doc);
+
+  const requestedGrace = Number(graceParam);
+  const grantedGrace = Number.isInteger(requestedGrace) && requestedGrace > 0
+    ? Math.min(requestedGrace, MAX_GRACE_MS)
+    : 0;
+
+  // A park has NO live connection, so today's rule -- "already claimed by a live connection" --
+  // admits this claim unchanged. Only a live duplicate is refused.
   if (claimsSeat && [...book.seats.values()].includes(as)) {
     return sendError(res, 423, `seat ${JSON.stringify(as)} is already claimed by a live connection`);
   }
@@ -321,12 +346,27 @@ const handleEvents = (
     connection: "keep-alive",
     ...CORS,
   });
-  res.write(eventFrame({ event: "hello", seq: headSeq, epoch }));
+
+  const parked = claimsSeat ? adoptPark(book, as) : null;
+  // Whose word bounds the drain. A client cursor (`since`) OUTRANKS a park's watermark because
+  // the watermark is only ever a GUESS -- see clients.ts's Park.watermark doc comment -- while a
+  // client's own `since` is its record of what it actually heard. Absent means neither is
+  // available: a cold start with no cursor and no park.
+  const anchor = sinceSeq !== null ? "client" as const : parked !== null ? "butler" as const : undefined;
+  const anchorSeq = sinceSeq ?? parked;
+
+  res.write(eventFrame({
+    event: "hello",
+    seq: headSeq,
+    epoch,
+    ...(grantedGrace > 0 ? { grace: grantedGrace } : {}),
+    ...(anchor === undefined ? {} : { anchor, resumedFrom: anchorSeq! }),
+  }));
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
   registerClient(book, res, claimsSeat ? as : null, idle);
   if (claimsSeat && !book.since.has(as)) book.since.set(as, Date.now());
-  if (sinceSeq !== null) {
-    for (const e of eventLog) if (e.seq > sinceSeq) res.write(eventFrame(e));
+  if (anchorSeq !== null && anchorSeq !== undefined) {
+    for (const e of eventLog) if (e.seq > anchorSeq) res.write(eventFrame(e));
   }
   const heartbeat = setInterval(() => {
     try {
@@ -337,11 +377,20 @@ const handleEvents = (
   }, heartbeatMs);
   req.on("close", () => {
     clearInterval(heartbeat);
-    // NO_GRACE: no terms for a park yet -- Task 3 wires the real ones. Behaviour here is
-    // unchanged from unregisterClient (graceMs 0 drops the seat outright, no park).
-    const agent = endConnection(book, res, idle, NO_GRACE);
-    if (agent !== undefined) book.since.delete(agent);
-    if (agent !== undefined) clearSelectionForSeat(agent);
+    const seat = book.seats.get(res);
+    endConnection(book, res, idle, {
+      graceMs: grantedGrace,
+      // The head IS this connection's watermark: publish() writes every event to every client,
+      // so "the last event we tried to send you" is the last event that existed. Read via the
+      // thunk, HERE, not the `headSeq` parameter above -- see that parameter's own comment.
+      watermark: currentHeadSeq(),
+      onExpire: (expiredSeat, watermark) => {
+        const unread = eventLog.filter((e) => e.seq > watermark && e.event === "mention" && e.to === expiredSeat).length;
+        console.error(`butler: park for ${expiredSeat} expired with ${unread} mention(s) unread since seq ${watermark}`);
+        broadcastPresence();
+      },
+    });
+    if (seat !== undefined) clearSelectionForSeat(seat);
     broadcastPresence();
   });
   // Every new connection gets a snapshot, named or not — a second tab under an agent already
@@ -651,9 +700,11 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         url.searchParams.get("as"),
         url.searchParams.get("doc"),
         sinceSeq,
+        url.searchParams.get("grace"),
         servedDocDir,
         epoch,
         nextEventSeq - 1,
+        () => nextEventSeq - 1,
         book,
         idle,
         eventLog,
