@@ -120,6 +120,11 @@ test("a deliberate canonical-hash arrival draws one snug swish per wrapped glyph
     await expect(replayLink).toHaveAttribute("href", `#${wrappedHandle}`);
     await replayLink.click();
 
+    // Task 8 dropped this assertion when it removed a scrub-coupled test from this file. It is
+    // not about scrub: a deliberate replay click must leave the URL fragment intact, naming the
+    // same passage the reader was already on, rather than clearing or mangling it.
+    await expect(page).toHaveURL((url) => decodeURIComponent(url.hash.slice(1)) === wrappedHandle);
+
     await expect(page.locator("[data-first-generated-set]")).toHaveCount(0);
     await expect(page.locator("[data-passage-marker-line]")).toHaveCount(first.glyphLines.length);
     await expect(page.locator(".passage-marker-layer")).toHaveCount(1);
