@@ -18,14 +18,28 @@ const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const cli = (args: string[], cwd: string = CLI_DIR) =>
   spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], { cwd, encoding: "utf8" });
 
-/** A throwaway git repo with a `tools/` path, so commits can be made to land in scope. */
-const repo = (label: string): { dir: string; git: (args: string[]) => string; commit: (file: string, body: string) => string } => {
+/**
+ * A throwaway git repo with a `tools/` path, so commits can be made to land in scope.
+ *
+ * It carries Zettel's own identity marker by default, because every staleness claim below is
+ * about a ZETTEL SOURCE CHECKOUT being behind — that is the only place the warning is addressed
+ * to anyone (row 54). Pass `zettelSource: false` for a checkout that merely holds a record.
+ */
+const repo = (label: string, { zettelSource = true }: { zettelSource?: boolean } = {}): { dir: string; git: (args: string[]) => string; commit: (file: string, body: string) => string } => {
   const dir = mkdtempSync(join(tmpdir(), `zettel-version-${label}-`));
   const git = (args: string[]): string =>
     execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   git(["init", "-q", "-b", "main"]);
   git(["config", "user.email", "test@example.com"]);
   git(["config", "user.name", "test"]);
+  if (zettelSource) {
+    // COMMITTED, not just written: an untracked file would make every tree dirty and quietly
+    // rewrite what the dirty-build gates below are measuring.
+    mkdirSync(join(dir, "tools", "zettel-cli"), { recursive: true });
+    writeFileSync(join(dir, "tools", "zettel-cli", "package.json"), JSON.stringify({ name: "zettel" }));
+    git(["add", "tools/zettel-cli/package.json"]);
+    git(["commit", "-q", "-m", "identity"]);
+  }
   const commit = (file: string, body: string): string => {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), body);
@@ -72,6 +86,19 @@ test("a real verb prints no staleness line on stdout, ever", () => {
 test("outside any checkout there is nothing to be behind", () => {
   const nowhere = mkdtempSync(join(tmpdir(), "zettel-version-nowhere-"));
   assert.equal(stalenessWarning(nowhere, "abc1234"), null);
+});
+
+test("a checkout that is not Zettel's own source says nothing, however unfamiliar the build", () => {
+  // Row 54, from the Terradon field report. A consumer repository that merely HOLDS a record —
+  // the intended use — printed "this binary was built from commit fd3eff9, which this checkout
+  // does not contain … Reinstall before trusting --help or verifying a fix" on every single
+  // command. Row 42 built that warning for a real hazard: an agent reading help older than the
+  // fix it is verifying. That hazard exists only where the checkout is the one that BUILDS the
+  // binary. Everywhere else the warning teaches people to distrust a correct install, which is
+  // how a loud signal becomes noise and then gets ignored in the one place it was addressed to.
+  const r = repo("consumer", { zettelSource: false });
+  r.commit("docs/thesis.zettel/base.json", "{}");
+  assert.equal(stalenessWarning(r.dir, "0000000"), null);
 });
 
 test("a build from a commit this checkout has never seen is named as unrelated, not as behind", () => {

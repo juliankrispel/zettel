@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.7.1 — 2026-08-13
+
+- The stale-build warning no longer fires in repositories that merely use Zettel. It previously
+  treated any enclosing Git checkout as a candidate Zettel source, so a project holding a record
+  was told on every single command that its correct install could not be trusted. Inside Zettel's
+  own source checkout the warning is unchanged, including for a build from a commit that checkout
+  has never seen.
+
 ## 0.7.0 — 2026-08-13
 
 - `zettel image` now accepts `--before <block-handle>` and `--after <block-handle>`, using the
