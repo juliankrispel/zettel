@@ -48,6 +48,7 @@ import {
 } from "./block-marks.ts";
 import { renderUnanswered, unansweredFor } from "./unanswered.ts";
 import { serverBaseFor } from "./server-address.ts";
+import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -839,6 +840,68 @@ const cmdRetract = (dir: string, first: string, second: string | undefined, mess
 
 // Growth instrumentation — stable, parseable JSON (one object per run → a longitudinal
 // dataset). Fragmentation = runs per 1000 atoms (full space, tombstones incl.).
+// `zettel roots` — the folders the shelf is drawn from. Reads and writes only the user's config;
+// never a record, because which folders this person keeps documents in is a fact about the
+// machine, not about any document.
+const cmdRoots = (action: string | undefined, target: string | undefined): void => {
+  if (action === undefined) {
+    const roots = readRoots();
+    if (roots.length === 0) {
+      console.log("no roots yet — 'zettel roots add <dir>' names a folder your documents live in");
+      return;
+    }
+    for (const root of roots) {
+      // A root whose folder is gone is SHOWN and marked, never hidden: the shelf will be short by
+      // everything under it, and an unexplained absence is the hardest thing to diagnose.
+      console.log(`${displayRoot(root)}${rootIsLive(root) ? "" : "   (missing)"}`);
+    }
+    return;
+  }
+  if (action !== "add" && action !== "remove") {
+    throw new Error(`zettel roots: unknown action ${JSON.stringify(action)}. Use 'add <dir>' or 'remove <dir>'.`);
+  }
+  if (target === undefined) throw new Error(`zettel roots ${action}: name a folder.`);
+
+  if (action === "add") {
+    let out: ReturnType<typeof addRoot>;
+    try {
+      out = addRoot(target);
+    } catch {
+      throw new Error(
+        `zettel roots add: ${JSON.stringify(target)} is not a folder this machine can read. Nothing was stored.`,
+      );
+    }
+    if (out.kind === "already") { console.log(`already a root: ${displayRoot(out.root)}`); return; }
+    if (out.kind === "covered") {
+      throw new Error(
+        `zettel roots add: ${displayRoot(out.root)} is already inside ${displayRoot(out.by)}, which is a root. ` +
+        "Adding it would walk the same folder twice, and removing the outer one later would rename the " +
+        "documents under this one. Nothing was stored.",
+      );
+    }
+    if (out.kind === "covers") {
+      throw new Error(
+        `zettel roots add: ${displayRoot(out.root)} contains ${out.existing.map(displayRoot).join(", ")}, ` +
+        `which ${out.existing.length === 1 ? "is already a root" : "are already roots"}. ` +
+        "Remove the inner one first if the outer folder is what you meant. Nothing was stored.",
+      );
+    }
+    console.log(`added ${displayRoot(out.root)}`);
+    console.log(`roots: ${out.roots.map(displayRoot).join(", ")}`);
+    return;
+  }
+
+  const out = removeRoot(target);
+  if (out.kind === "absent") {
+    throw new Error(
+      `zettel roots remove: ${displayRoot(out.root)} is not a root. ` +
+      (out.roots.length === 0 ? "There are none." : `Roots: ${out.roots.map(displayRoot).join(", ")}.`),
+    );
+  }
+  console.log(`removed ${displayRoot(out.root)}`);
+  console.log(out.roots.length === 0 ? "no roots left" : `roots: ${out.roots.map(displayRoot).join(", ")}`);
+};
+
 const cmdStat = (dir: string): void => {
   const { baseJson, txns } = readDir(dir);
   const t0 = performance.now();
@@ -1246,6 +1309,7 @@ const main = async (): Promise<void> => {
       console.log(`${r.action} ${r.path}${r.note ? ` — ${r.note}` : ""}`);
     }
   }
+  else if (verb === "roots") { cmdRoots(dir, rest[0]); }
   else if (verb === "seat") {
     if (flags.has("global")) {
       if (rest.length > 0) {

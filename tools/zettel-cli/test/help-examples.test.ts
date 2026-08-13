@@ -151,6 +151,7 @@ const substitute = (
   ctx: { dir: string; thread: () => string; reply: () => string; block?: string },
 ): string[] => {
   let thread: string | null = null;
+  let rootDir: string | undefined;
   let reply: string | null = null;
   return argv.map((tok) => {
     if (tok === "thesis.zettel") return ctx.dir;
@@ -167,6 +168,10 @@ const substitute = (
     // Port 1 on loopback contacts nothing, which is what this gate wants -- what is under test is
     // that the example RUNS, not that a server answers.
     if (tok === "SERVER-ORIGIN") return "http://127.0.0.1:1";
+    // A REAL, EXISTING folder: `roots add` refuses a path it cannot read, so a placeholder that
+    // resolved to something imaginary would make the example refuse and the gate would be
+    // asserting that a refusal runs, not that the verb does.
+    if (tok === "ROOT-DIR") return (rootDir ??= mkdtempSync(join(tmpdir(), "example-root-")));
     return tok;
   });
 };

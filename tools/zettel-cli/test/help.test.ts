@@ -296,9 +296,15 @@ test("every placeholder used in an example is in the vocabulary the gate substit
         );
       }
       // The record directory is the one other substituted token, and it is a fixed spelling for the
-      // same reason: the gate replaces it with a real record. Global identity examples are
-      // recordless by design.
-      if (verb !== "bootstrap" && example !== "zettel seat --global julian-krispel") {
+      // same reason: the gate replaces it with a real record.
+      //
+      // RECORDLESS VERBS ARE A CATEGORY, not a growing list of exceptions. `bootstrap` writes
+      // instructions into a repository and `roots` names the folders documents live in; neither
+      // takes a record, so requiring the spelling would force a fake one the gate would then have
+      // to special-case anyway. Naming the set here makes the next addition a decision rather than
+      // an `!==` someone slips in.
+      const RECORDLESS = new Set(["bootstrap", "roots"]);
+      if (!RECORDLESS.has(verb) && example !== "zettel seat --global julian-krispel") {
         assert.ok(
           example.includes("thesis.zettel"),
           `${verb}: an example must name the record 'thesis.zettel' — that spelling is the gate's substitution point: ${example}`,
