@@ -18,6 +18,30 @@ import { isMintableSeat } from "../../../collab-proto/src/seat-grammar.ts";
 // needing the keychain to let a session authenticate at all). Deleting the surface is the only
 // version of this with nothing left to verify. Scope ruling:
 // `docs/agent-presence.md` § 8.
+
+// The RESUME token's shape, named its own type on purpose: `Wake.seq` (decide.ts) is the
+// transaction's Lamport seq, used with `read --since`, and it is a DIFFERENT counter from the
+// butler's event-stream seq this anchor carries. `ResumeAnchor` cannot be constructed from a
+// bare number, so a caller cannot typo one counter into the other's slot the way a shared `seq`
+// field would invite.
+export interface ResumeAnchor { readonly epoch: string; readonly seq: number; }
+
+// Parses the `<epoch>.<streamSeq>` token `resumeTokenOf` prints, and only that shape: `epoch`
+// may itself contain dots (it is an opaque butler-minted string, not guaranteed UUID-shaped
+// forever), so this splits on the LAST dot rather than the first, and refuses anything whose
+// tail is not a non-negative integer rather than silently taking `NaN` as a cursor.
+export const parseResume = (token: string): ResumeAnchor | null => {
+  const dot = token.lastIndexOf(".");
+  const seq = Number(token.slice(dot + 1));
+  return dot <= 0 || !Number.isInteger(seq) || seq < 0 ? null : { epoch: token.slice(0, dot), seq };
+};
+
+// The grant a ONE-SHOT connection asks for, capped by the butler at 300000 regardless of what is
+// requested here (Task 3). Chosen, not measured: long enough to cover an agent's own turnaround
+// between `--next` exiting and the next `watch` reconnecting, short enough that a session that
+// really did leave stops occupying the roster within a couple of minutes.
+export const DEFAULT_GRACE_MS = 120_000;
+
 export interface WatchOpts {
   readonly butler?: string | null;
   readonly dryRun?: boolean;
@@ -34,6 +58,22 @@ export interface WatchOpts {
   /** One-shot mode for agents: called with the first wake, then the watcher stops. */
   readonly onNext?: (wake: Wake) => void;
   readonly log?: (line: string) => void;
+  /**
+   * How long the butler should PARK this seat, in milliseconds, after this connection is
+   * severed — rather than releasing it outright. Only ever CONSUMED when `onNext` is also set
+   * (see `runWatch`'s own `graceMs` below): a resident watcher intends to stay, and asking for
+   * grace it will never use would be a number with no meaning attached to it.
+   */
+  readonly graceMs?: number;
+  /**
+   * Where this stream picks up: the epoch and butler event-stream seq carried in a resume token
+   * a PRIOR run printed (`resumeTokenOf`). Deliberately typed `ResumeAnchor`, not a bare number
+   * or the transaction `seq` — see the comment on that type.
+   */
+  readonly resume?: ResumeAnchor;
+  /** Called with this stream's resume token each time it advances, so a caller — the CLI printing
+   *  a wake, or a test — can read the client's own word without reaching into the connection. */
+  readonly onAnchor?: (token: string | null) => void;
   /** Injected so no test ever needs a butler. */
   readonly rosterOf?: (butler: string | null) => Promise<RosterRead>;
   /** Injected so tests can assert presence without opening a real SSE stream. */
@@ -43,6 +83,30 @@ export interface WatchOpts {
 export interface Watcher {
   stop(): void;
 }
+
+/** The client's own word about where it got to: `<epoch>.<streamSeq>`, or null before any hello
+ *  has been seen. `streamSeq` is the BUTLER's event-stream seq — the same counter `since=`
+ *  consumes on reconnect — never the transaction's Lamport `seq` (Wake.seq in decide.ts): mixing
+ *  the two would hand a reader a cursor that means nothing to either `--resume` or `read
+ *  --since`. */
+export const resumeTokenOf = (stream: { cursor: number; epoch: string | null }): string | null =>
+  stream.epoch === null ? null : `${stream.epoch}.${stream.cursor}`;
+
+// BEST EFFORT BY DESIGN: if this POST fails, the connection just falls through to a park on the
+// butler side, and that is the correct fallback rather than a degraded case to work around — "I
+// could not even say goodbye" IS a severance, and a park is exactly what a severance gets. Never
+// awaited on the exit path (`stop()` fires this with `void`), and never allowed to throw past its
+// own try: a goodbye that blocks or crashes the exit it is trying to make polite would be worse
+// than the silent one.
+const releaseSeat = async (butler: string, seat: string): Promise<void> => {
+  try {
+    await fetch(`${butler.replace(/\/$/, "")}/seat/release`, {
+      method: "POST",
+      body: JSON.stringify({ seat }),
+      signal: AbortSignal.timeout(1500),
+    });
+  } catch { /* a severance is the fallback, and it is the safe one */ }
+};
 
 interface ButlerTxnEvent {
   readonly event: "txn";
@@ -141,6 +205,9 @@ const connectButlerEvents = (
   seen: Set<string>,
   onMention: (wake: Wake) => void,
   log: (line: string) => void,
+  graceMs: number,
+  resume: ResumeAnchor | null,
+  onAnchor: (token: string | null) => void,
 ): Watcher => {
   const ac = new AbortController();
   let cursor = 0;
@@ -149,9 +216,17 @@ const connectButlerEvents = (
   void (async () => {
     while (!ac.signal.aborted) {
       const params = new URLSearchParams({ as: self, doc: docDir });
+      if (graceMs > 0) params.set("grace", String(graceMs));
       if (epoch !== null) {
         params.set("since", String(cursor));
         params.set("epoch", epoch);
+      } else if (resume !== null) {
+        // FIRST CONNECTION ONLY: once any hello has arrived, `epoch` is non-null and every later
+        // reconnect uses THIS run's own cursor (above) — the caller's resume token was already
+        // consumed the moment it got this stream past its first hello, and repeating it on a
+        // later reconnect would rewind past whatever this run has since read.
+        params.set("since", String(resume.seq));
+        params.set("epoch", resume.epoch);
       }
       try {
         const res = await fetch(`${butler.replace(/\/$/, "")}/events?${params}`, { signal: ac.signal });
@@ -174,9 +249,11 @@ const connectButlerEvents = (
                 epoch = event.epoch;
                 cursor = event.seq;
               }
+              onAnchor(resumeTokenOf({ cursor, epoch }));
               continue;
             }
             cursor = Math.max(cursor, event.seq);
+            onAnchor(resumeTokenOf({ cursor, epoch }));
             if (event.event !== "mention" || event.to !== self) continue;
             if (!wakeOnAgents && isAgentSeat(event.mintingSeat)) {
               log(
@@ -256,12 +333,25 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   // dropped a mention. See docs/agent-presence.md and the watch design's gates 14 and 16.
   const emitJson = opts?.json ?? false;
   const emit = opts?.emit ?? ((line: string) => process.stdout.write(`${line}\n`));
+  // Grace is a REQUEST FOR A RETURN, so only the one-shot form ever asks for it. A resident
+  // watcher (no `onNext`) intends to stay for the sitting; granting it grace anyway would leave a
+  // dead session's seat sitting in the roster for up to two minutes after it actually left, which
+  // is a worse failure than the roster just showing it gone.
+  const graceMs = opts?.onNext !== undefined ? (opts?.graceMs ?? DEFAULT_GRACE_MS) : 0;
+  const resume = opts?.resume ?? null;
+  const onAnchor = opts?.onAnchor ?? (() => {});
   let stopped = false;
   let presence: Watcher = { stop: () => {} };
   let feed: Feed = { stop: () => {} };
-  const stop = (): void => {
+  // `release` distinguishes an EXPLICIT GOODBYE (the default, and what a bare `.stop()` call —
+  // an operator killing the process, `edit`'s shutdown path — means) from the DELIVERY exit,
+  // which must NOT release: routing a wake is precisely the case the butler's park exists to
+  // cover, and releasing there would hand the seat away the instant a wake arrives, before the
+  // session that owns it has even read it.
+  const stop = (release = true): void => {
     if (stopped) return;
     stopped = true;
+    if (release && butler !== null) void releaseSeat(butler, self);
     feed.stop();
     presence.stop();
   };
@@ -299,7 +389,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const routeEvent = (wake: Wake): void => {
     if (opts?.onNext !== undefined) {
       opts.onNext(wake);
-      stop();
+      stop(false); // delivery, not a goodbye — the butler parks this seat, it does not release it
       return;
     }
     eventDispatch = eventDispatch
@@ -311,7 +401,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
       ? opts.presenceOf(butler, self, log)
       : butler === null
         ? connectPresence(butler, self, log)
-        : connectButlerEvents(butler, docDir, self, wakeOnAgents, seen, routeEvent, log);
+        : connectButlerEvents(butler, docDir, self, wakeOnAgents, seen, routeEvent, log, graceMs, resume, onAnchor);
 
   feed =
     butler !== null && opts?.presenceOf === undefined
@@ -329,7 +419,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
               const wake = decideWake(file, json, self);
               if (wake && opts?.onNext !== undefined) {
                 opts.onNext(wake);
-                stop();
+                stop(false); // delivery, not a goodbye — same rule as the butler SSE path above
                 return;
               }
               if (wake) queue.add(wake);

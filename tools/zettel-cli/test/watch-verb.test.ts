@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { runWatch, type Watcher } from "../src/watch/index.ts";
 
 // The whole loop, wired: notice -> decide -> debounce -> route. There is no spawn step any more
@@ -83,6 +87,108 @@ const installFetch = (frames: readonly string[], roster: readonly { agent: strin
 
 const eventFrame = (event: string, payload: unknown): string =>
   `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+
+const settle = (ms = 50): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+// A fetch MOCK, not a real server — this backs the two in-process tests below (grace/URL and
+// release), which call `runWatch` directly in this process and only ever need `globalThis.fetch`
+// to answer. `runNextJson` (task 6's third test) is the one that needs a REAL socket, because it
+// spawns the CLI as a separate process that cannot see this process's mocked fetch.
+const stubButler = (
+  onEventsUrl?: (url: string) => void,
+  onRelease?: (seat: string) => void,
+): { url: string; sendMention: (file: string, to: string) => void } => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/seat/release")) {
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { seat?: string }) : {};
+      if (typeof body.seat === "string") onRelease?.(body.seat);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (href.includes("/events")) {
+      onEventsUrl?.(href);
+      return new Response(new ReadableStream({
+        start(c) {
+          controller = c;
+          c.enqueue(new TextEncoder().encode(eventFrame("hello", { event: "hello", seq: 0, epoch: "stub-epoch" })));
+        },
+      }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  return {
+    url: "http://stub.test",
+    sendMention: (file, to) => {
+      controller?.enqueue(new TextEncoder().encode(
+        eventFrame("mention", { event: "mention", seq: 1, file, to, mintingSeat: "julian" }),
+      ));
+    },
+  };
+};
+
+// Spawns the REAL CLI binary against a REAL http server: the only way to observe `--next --json`
+// end to end, because it is `index.ts`'s `printWake` — not anything `runWatch` exposes on its
+// own — that puts `resume` on the wire, and a spawned child cannot see this process's mocked
+// fetch. `cursor` starts at 5 (the hello) and the mention frame carries seq 6, so the resume
+// token this proves is "<hello-epoch>.6" — the butler's own event-stream counter, never the
+// transaction Lamport seq (see the Wake.seq comment in decide.ts).
+const runNextJson = async (): Promise<Record<string, unknown>> => {
+  const server = createServer((req, res) => {
+    const url = req.url ?? "";
+    if (req.method === "GET" && url.startsWith("/events")) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(eventFrame("hello", { event: "hello", seq: 5, epoch: "11111111-2222-3333-4444-555555555555" }));
+      res.write(eventFrame("mention", { event: "mention", seq: 6, file: "julian.1.json", to: "cc/next", mintingSeat: "julian" }));
+      return;
+    }
+    if (req.method === "GET" && url.startsWith("/roster")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("[]");
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const butler = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const tmp = mkdtempSync(join(tmpdir(), "watch-next-json-"));
+  mkdirSync(join(tmp, "txns"), { recursive: true });
+  writeFileSync(join(tmp, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+
+  const tsxLoader = fileURLToPath(import.meta.resolve("tsx"));
+  const cliEntry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+  try {
+    // ASYNC spawn, not spawnSync: the stub butler above runs IN THIS PROCESS, so a synchronous
+    // spawn would park the very event loop the stub's http server needs to answer the child's
+    // request — a clean-looking timeout with the child never actually connecting. Measured
+    // elsewhere in this repo under exactly this shape (execFileSync starving an in-process stub).
+    const child = spawn("node", [
+      "--import", tsxLoader, cliEntry, "--agent", "cc/next", "watch", tmp,
+      "--butler", butler, "--next", "--json",
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    child.stderr.on("data", (d: Buffer) => { err += d.toString(); });
+    await new Promise<void>((resolvePromise, reject) => {
+      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`timed out; stdout=${JSON.stringify(out)} stderr=${JSON.stringify(err)}`)); }, 10_000);
+      child.on("exit", () => { clearTimeout(timer); resolvePromise(); });
+    });
+    const line = out.trim().split("\n").find((l) => l.startsWith("{"));
+    if (line === undefined) {
+      throw new Error(`no JSON line on stdout; stdout=${JSON.stringify(out)} stderr=${JSON.stringify(err)}`);
+    }
+    return JSON.parse(line) as Record<string, unknown>;
+  } finally {
+    server.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+};
 
 test("a mention arriving after start is reported, naming the file and the seat", async () => {
   const lines: string[] = [];
@@ -629,4 +735,44 @@ test("a wake with no usable seq omits the cursor rather than inventing 0", async
   const o = JSON.parse(lines[0]!) as Record<string, unknown>;
   assert.ok(!("seq" in o), `no cursor when none is known, got ${JSON.stringify(o)}`);
   assert.deepEqual(o["wakes"], [{ file: "julian.7-9.json", from: "julian", seq: null }]);
+});
+
+// ---- task 6: grace, goodbye, and the resume token --------------------------
+
+test("the one-shot form asks for grace; the resident form does not", async () => {
+  const asked: string[] = [];
+  const stub = stubButler((url) => { asked.push(url); });
+  const w1 = runWatch(dir, "cc/a", { butler: stub.url, onNext: () => {} });
+  await settle();
+  assert.match(asked[0]!, /grace=120000/);
+  w1.stop();
+
+  asked.length = 0;
+  const w2 = runWatch(dir, "cc/a", { butler: stub.url });
+  await settle();
+  assert.equal(asked[0]!.includes("grace="), false, "a resident watcher intends to stay; grace is for a return");
+  w2.stop();
+});
+
+test("stopping a watcher releases its seat; delivering a wake does not", async () => {
+  const released: string[] = [];
+  const stub = stubButler(undefined, (seat) => released.push(seat));
+  const w1 = runWatch(dir, "cc/a", { butler: stub.url });
+  await settle();
+  w1.stop();
+  await settle();
+  assert.deepEqual(released, ["cc/a"], "an explicit stop is a goodbye");
+
+  released.length = 0;
+  runWatch(dir, "cc/a", { butler: stub.url, onNext: () => {} });
+  await settle();
+  stub.sendMention("cc-b.1.json", "cc/a");
+  await settle();
+  assert.deepEqual(released, [], "delivery is the one exit that must NOT release — it parks");
+});
+
+test("--next --json carries a resume token under `resume`, never under `seq`", async () => {
+  const out = await runNextJson();
+  assert.match(String(out["resume"]), /^[0-9a-f-]{36}\.\d+$/, "epoch.streamSeq");
+  assert.notEqual(typeof out["seq"], "string", "`seq` stays the Lamport seq — two counters, two names");
 });
