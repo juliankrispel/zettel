@@ -6,7 +6,7 @@
 
 **Architecture:** A new DOM-free module (`changes.ts`) turns transaction files into `ChangeAct`s by composing machinery that already exists (`classifyTxnActivity`, `footprintOf`, `Store.docAt`/`logTxnAt`/`logKeys`, `claimsFromFiles`). A new Preact view (`changes-pane.tsx`) paints them. The existing Margin dock (`#pane`) gains an *occupant* concept in `pane-shell.ts` so one piece of geometry serves two contents. The reader-local anchor is the **existing** `AttentionReadLedger` — unchanged, one set, two consumers.
 
-**Tech Stack:** TypeScript, Preact (`/** @jsxImportSource preact */`), vitest (`// @vitest-environment jsdom` where DOM is needed), `@zettel/model`, `@zettel/projection`, `@zettel/marginalia`, Playwright for e2e.
+**Tech Stack:** TypeScript, Preact (`/** @jsxImportSource preact */`), vitest (`// @vitest-environment jsdom` where DOM is needed), `@zettel/model` (including its **Reading API** — `readingOf`/`blockSpan`), `@zettel/marginalia`, Playwright for e2e.
 
 ## Global Constraints
 
@@ -35,7 +35,7 @@ Copied from the spec; every task's requirements implicitly include these.
 
 | File | Responsibility |
 |---|---|
-| `web/changes.ts` *(new)* | DOM-free. Transaction files → `ChangeAct[]`: who, what, where, why, when, and the before/after ink. |
+| `web/changes.ts` *(new)* | DOM-free. Transaction files → `ChangeAct[]`: who, what, where, why, when, and the before/after ink. Reads the record through the **existing Reading API** (`readingOf`), never a second projection. |
 | `web/changes.test.ts` *(new)* | Unit gates for the above, against hand-built docs. |
 | `web/changes-pane.tsx` *(new)* | Preact. The ledger of acts, the unread rule, the last-read rule, the scoped line, selection. |
 | `web/changes-pane.test.ts` *(new)* | jsdom gates for the view. |
@@ -392,7 +392,7 @@ id this version never saw, which `footprintOf` already skips. `footprint.ts`'s o
 - Modify: `tools/newsprint/web/changes.test.ts`
 
 **Interfaces:**
-- Consumes: Task 1's `ChangeAct`, `ChangesSource`, `buildChangeActs`; `footprintOf` (`@zettel/marginalia`); `project`/`BlockNode`/`ChildNode` (`@zettel/projection`); `serializePositionId` (`@zettel/model`).
+- Consumes: Task 1's `ChangeAct`, `ChangesSource`, `buildChangeActs`; `footprintOf` (`@zettel/marginalia`); the **existing Reading API** — `readingOf`, `Reading`, `BlockSpan` (`@zettel/model`). No new reading API, and no second projection: see the note under Step 3.
 - Produces:
   ```ts
   export interface ActBlock {
@@ -453,21 +453,44 @@ test("an act names the blocks its transaction touched, by handle and by nearest 
 });
 
 // THE COUPLING THE FOOTPRINT MODULE CANNOT CLOSE ITSELF (footprint.ts's own header says so):
-// `footprintOf` mints `agent:counter` with marginalia's local one-liner; the rendered DOM is
-// addressed by view-dom's separate `zid`. This asserts the key an act reports actually INDEXES a
-// real projected block, so a drift cannot leave the pane and the lane silently naming nothing.
-test("every footprint key an act reports indexes a real block of the head doc", () => {
+// `footprintOf` mints `agent:counter` with marginalia's local one-liner, and the rendered DOM is
+// addressed by view-dom's SEPARATE `zid` one-liner. Nothing structural ties them together, so a
+// drift in either would leave the pane and the lane silently naming nothing while every test in
+// both packages stayed green. This asserts the key an act reports resolves to a REAL live block
+// through Reading, and that the handle it carries is that block's own serialization.
+test("every footprint key an act reports resolves to a live block, with its handle", () => {
   const before = article();
   const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 12, 0, [text(pid("julian", 0), "X")]));
   const head = article();
-  const projected = new Set(
-    rootBlocks(project(head)).map((b) => `${b.id.agent}:${b.id.counter}`),
-  );
+  const reading = readingOf(head);
 
   const act = oneAct(twoStateSource(before, head, txn));
 
   expect(act.blocks.length).toBeGreaterThan(0);
-  for (const block of act.blocks) expect(projected.has(block.key)).toBe(true);
+  for (const block of act.blocks) {
+    const at = block.key.lastIndexOf(":");
+    const span = reading.blockSpan({ agent: block.key.slice(0, at), counter: Number(block.key.slice(at + 1)) });
+    expect(span, `${block.key} names a live block`).not.toBeNull();
+    expect(block.handle).toBe(span!.key);
+  }
+});
+
+// `effectiveType`, not the structural type: a paragraph that a `blockType` mark turned into a
+// heading IS a heading, and reading the run's own `markerType` would miss it. `turnInto` + `apply`
+// is the model's own idiom for this -- see `reading.test.ts`'s "a blockType mark beats the marker
+// run's own type", which this mirrors one layer up.
+test("a heading created by a mark still names the section below it", () => {
+  const plain = doc(
+    marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "Openings"),  // marker@0, text@1-8
+    marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),   // marker@9, text@10-14
+  );
+  const head = apply(plain, tx(
+    { origin: "test", agent: "julian" },
+    turnInto(plain, pid("seed", 0), "heading", pid("julian", 90)),
+  ));
+  const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(plain, 12, 0, [text(pid("julian", 0), "X")]));
+
+  expect(oneAct(twoStateSource(plain, head, txn)).blocks[0]?.heading).toBe("Openings");
 });
 
 test("a block above every heading has no heading rather than a borrowed one", () => {
@@ -557,10 +580,10 @@ describe("the ink is computed on demand, one act at a time", () => {
 });
 ```
 
-Add `describe` and `rootBlocks`/`project` to the test file's imports:
+Extend the test file's imports — no `@zettel/projection` anywhere:
 ```ts
 import { describe, test, expect } from "vitest";
-import { project, rootBlocks } from "@zettel/projection";
+import { apply, readingOf, turnInto } from "@zettel/model";
 ```
 
 - [ ] **Step 2: Run the test to verify it fails**
@@ -576,9 +599,22 @@ Add to the imports of `tools/newsprint/web/changes.ts`:
 
 ```ts
 import { footprintOf } from "@zettel/marginalia";
-import { serializePositionId } from "@zettel/model";
-import { project, type BlockNode, type ChildNode } from "@zettel/projection";
+import { readingOf, type PositionId, type Reading } from "@zettel/model";
 ```
+
+**Use `Reading`, not `project()`.** `Reading` is this repo's answer to "what is in this block", and it
+is the right door here for four reasons, each of which the alternative gets wrong:
+
+- `footprintOf` **already** calls `readingOf(doc)` internally, and `readingOf` memoizes on the
+  `doc.store` OBJECT. Asking for the same doc's `Reading` therefore costs nothing — it is the entry
+  footprintOf just paid for. `project()` would be a second O(record) pass through an unrelated
+  subsystem to learn something Reading already holds.
+- `blockSpan(markerId).effectiveType` is **mark-resolved**, so a paragraph that a `blockType` mark
+  turned into a heading reads as a heading. Structural type alone would miss it.
+- `blockSpan(markerId).key` **is** `serializePositionId(markerId)` — the handle, for free.
+- Every key `footprintOf` returns names a **live** block marker (`blockInfo` refuses a deleted one,
+  then `blockAt` falls back to the nearest live marker at-or-before), so `blockSpan` is non-null for
+  all of them by construction. No dropped rows, and no shadow-container guard.
 
 Add above `buildChangeActs`:
 
@@ -604,42 +640,45 @@ export interface ActInk {
   readonly after: string;
 }
 
+// Mark-resolved block types that name a section. Compared against `BlockSpan.effectiveType`, so a
+// paragraph a `blockType` mark turned into a heading counts as one.
 const HEADING_TYPES: ReadonlySet<string> = new Set(["heading", "heading-2", "heading-3"]);
 
-const blockText = (block: BlockNode): string =>
-  block.inline.map((node) => (node.kind === "text" ? node.text : "")).join("");
-
-interface IndexedBlock {
-  readonly text: string;
-  readonly heading?: string;
-}
-
 /**
- * Every block of a doc by `agent:counter`, carrying the heading that stands above it.
- *
- * A shadow container is walked THROUGH rather than indexed: it corresponds to no run in the
- * record and deliberately has no id (ADR 025), so there is nothing to address it by. Its
- * children are real blocks and are indexed normally.
+ * `footprintOf` mints `agent:counter`; `Reading` takes a `PositionId`. `parsePositionId` is NOT the
+ * converter -- it parses the dense wire format (`${counter}.${base64url(agent)}`), a different
+ * encoding. `lastIndexOf` rather than `split`, because a seat name may contain a slash but the
+ * counter is always the final segment.
  */
-const indexBlocks = (doc: Doc): ReadonlyMap<string, IndexedBlock> => {
-  const out = new Map<string, IndexedBlock>();
-  let heading: string | undefined;
-  const walk = (nodes: readonly ChildNode[]): void => {
-    for (const node of nodes) {
-      if (node.kind === "shadow") { walk(node.children); continue; }
-      const text = blockText(node);
-      if (HEADING_TYPES.has(node.blockType)) heading = text;
-      out.set(`${node.id.agent}:${node.id.counter}`, heading === undefined ? { text } : { text, heading });
-      walk(node.children);
-    }
-  };
-  walk(project(doc).children);
-  return out;
-};
-
-const parseKey = (key: string): { readonly agent: string; readonly counter: number } => {
+const parseKey = (key: string): PositionId => {
   const at = key.lastIndexOf(":");
   return { agent: key.slice(0, at), counter: Number(key.slice(at + 1)) };
+};
+
+/**
+ * `agent:counter` -> the heading standing at or above that block, for every block in the doc.
+ *
+ * ONE `runs()` PASS, which is `attribution.ts`'s `blockCaptions` idiom next door -- not a second
+ * projection. `Reading` deliberately exposes no document-order enumeration, and the tempting
+ * substitute is a trap worth naming so nobody reaches for it later: walking backwards with
+ * `blockAt` (which IS strictly-preceding, and so is the right primitive for one step) costs
+ * O(blocks above) per block per act, i.e. quadratic across a long ledger. One forward pass is
+ * linear and is paid once per build.
+ *
+ * A block with no heading above it is ABSENT from the map rather than mapped to a stand-in
+ * string. The caller renders that absence; it does not borrow the next heading down.
+ */
+const headingsOf = (doc: Doc, reading: Reading): ReadonlyMap<string, string> => {
+  const out = new Map<string, string>();
+  let heading: string | undefined;
+  for (const run of doc.store.runs()) {
+    if (run.deleted === true || run.kind !== "marker") continue;
+    const span = reading.blockSpan(run.id);
+    if (span === null) continue; // a marker with no block of its own
+    if (HEADING_TYPES.has(span.effectiveType)) heading = span.text;
+    if (heading !== undefined) out.set(`${run.id.agent}:${run.id.counter}`, heading);
+  }
+  return out;
 };
 ```
 
@@ -664,28 +703,35 @@ export const buildChangeActs = (
   // `docAt` instead would cost a full replay per act, and the lane's lit set is recomputed on
   // every scheduled attribution paint. See this task's header for the whole argument.
   //
-  // Built lazily so a record with no readable transactions never replays anything at all.
-  let headCache: { readonly doc: Doc; readonly index: ReadonlyMap<string, IndexedBlock> } | undefined;
+  // Built lazily so a record with no readable transactions never replays anything at all. The
+  // `Reading` here is the SAME memo entry `footprintOf` uses for this doc -- `readingOf` keys its
+  // WeakMap on `doc.store`, so asking for it costs nothing beyond what the footprint already paid.
+  let headCache: {
+    readonly doc: Doc;
+    readonly reading: Reading;
+    readonly headings: ReadonlyMap<string, string>;
+  } | undefined;
   const head = () => (headCache ??= (() => {
     const d = source.docAt(keys.length);
-    return { doc: d, index: indexBlocks(d) };
+    const reading = readingOf(d);
+    return { doc: d, reading, headings: headingsOf(d, reading) };
   })());
 
   const blocksOf = (logIndex: number): readonly ActBlock[] => {
     const txn = source.logTxnAt(logIndex);
     if (txn === null) return [];
-    const { doc: headDoc, index } = head();
+    const { doc: headDoc, reading, headings } = head();
     return footprintOf(headDoc, [txn]).flatMap((key): ActBlock[] => {
-      const found = index.get(key);
-      // A footprint key the projection does not surface (an island's inner position, say) names
-      // no block a reader can be shown. Dropping it is the honest answer; a row naming nothing
-      // is worse than one row fewer.
-      if (found === undefined) return [];
-      const { agent, counter } = parseKey(key);
+      // Non-null by construction: every key `footprintOf` returns names a LIVE block marker.
+      // Refusing rather than substituting if that ever stops holding -- a row naming nothing is
+      // worse than one row fewer.
+      const span = reading.blockSpan(parseKey(key));
+      if (span === null) return [];
+      const heading = headings.get(key);
       return [{
         key,
-        handle: serializePositionId({ agent, counter }),
-        ...(found.heading === undefined ? {} : { heading: found.heading }),
+        handle: span.key, // BlockSpan.key IS serializePositionId(markerId)
+        ...(heading === undefined ? {} : { heading }),
       }];
     });
   };
@@ -741,13 +787,21 @@ export const actInk = (act: ChangeAct, source: ChangesSource): readonly ActInk[]
   if (act.logIndex === null) return [];
   const txn = source.logTxnAt(act.logIndex);
   if (txn === null) return [];
-  const after = indexBlocks(source.docAt(act.logIndex + 1));
-  const before = indexBlocks(source.docAt(act.logIndex));
-  return act.blocks.map((block) => ({
-    key: block.key,
-    before: before.get(block.key)?.text ?? "",
-    after: after.get(block.key)?.text ?? "",
-  }));
+  // Two FRESH docs, so these are two memo misses by construction -- each pays one `Reading`
+  // recompute. That is the same per-position cost the retired scrubber paid on every tick, and
+  // it is charged here to one act, on one click.
+  const after = readingOf(source.docAt(act.logIndex + 1));
+  const before = readingOf(source.docAt(act.logIndex));
+  return act.blocks.map((block) => {
+    const id = parseKey(block.key);
+    // `blockSpan` returns null for a marker this version never saw AND for a deleted one. Both
+    // mean "no block on this side", which is exactly what "" says.
+    return {
+      key: block.key,
+      before: before.blockSpan(id)?.text ?? "",
+      after: after.blockSpan(id)?.text ?? "",
+    };
+  });
 };
 ```
 
@@ -756,7 +810,7 @@ export const actInk = (act: ChangeAct, source: ChangesSource): readonly ActInk[]
 ```
 cd /Users/juliankrispel/projects/zettel/.worktrees/changes-pane; ./node_modules/.bin/vitest run tools/newsprint/web/changes.test.ts
 ```
-Expected: PASS, 18 tests.
+Expected: PASS, 19 tests.
 
 - [ ] **Step 5: Mutation check at gate granularity**
 
@@ -768,7 +822,7 @@ Two, run one at a time:
    ```
    Expected: that named test FAILS (`after` would equal `before`). Restore.
 
-2. In `buildChangeActs`, replace `blocksOf(at)`'s `head()` with a per-act `indexBlocks(source.docAt(at + 1))`. Run **only**:
+2. In `buildChangeActs`, make `blocksOf` build its own per-act reading — `const reading = readingOf(source.docAt(logIndex + 1));` — instead of calling `head()`. Run **only**:
    ```
    cd /Users/juliankrispel/projects/zettel/.worktrees/changes-pane; ./node_modules/.bin/vitest run tools/newsprint/web/changes.test.ts -t "exactly one document"
    ```
