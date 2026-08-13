@@ -240,3 +240,13 @@ export const actInk = (act: ChangeAct, source: ChangesSource): readonly ActInk[]
     };
   });
 };
+
+/**
+ * The acts that touched one block, in the order given.
+ *
+ * A FILTER, not a mode: nothing here is remembered, and the caller holds the scope in ordinary
+ * state it can drop. That is the whole difference between "click a block to see its acts" and
+ * a mode selector, which would owe the reader an answer about whether it sticks.
+ */
+export const actsForBlock = (acts: readonly ChangeAct[], handle: string): readonly ChangeAct[] =>
+  acts.filter((act) => act.blocks.some((block) => block.handle === handle));

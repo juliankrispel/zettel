@@ -13,7 +13,7 @@ import {
   type Doc,
   type Transaction,
 } from "@zettel/model";
-import { actInk, buildChangeActs, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import { actInk, buildChangeActs, actsForBlock, type ChangesSource, type TxnFileRef, type ChangeAct } from "./changes.ts";
 
 // A transaction envelope as it sits on disk. `txnFromJson` validates tv/agent/range/seq/meta/ops
 // and nothing else, so a fixture only has to be shaped like the real thing.
@@ -305,4 +305,23 @@ describe("the ink is computed on demand, one act at a time", () => {
 
     expect(asked).toEqual([3]); // head only, once -- not two replays per act
   });
+});
+
+const withBlocks = (fileName: string, handles: readonly string[]): ChangeAct => ({
+  file: fileName,
+  seat: "julian",
+  agentShaped: false,
+  kind: "revision",
+  logIndex: 0,
+  blocks: handles.map((handle) => ({ key: handle, handle })),
+});
+
+test("scoping to a block keeps every act that touched it, in the order given", () => {
+  const acts = [withBlocks("c.json", ["H2"]), withBlocks("b.json", ["H1", "H2"]), withBlocks("a.json", ["H1"])];
+  expect(actsForBlock(acts, "H1").map((a) => a.file)).toEqual(["b.json", "a.json"]);
+});
+
+test("scoping to a block nothing touched yields nothing rather than everything", () => {
+  const acts = [withBlocks("a.json", ["H1"])];
+  expect(actsForBlock(acts, "H9")).toEqual([]);
 });

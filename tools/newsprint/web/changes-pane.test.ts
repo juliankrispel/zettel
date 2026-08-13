@@ -218,3 +218,41 @@ describe("revert has its place reserved and nothing else", () => {
     expect(host.querySelector(".changes-revert")).toBeNull();
   });
 });
+
+describe("scope is a state, not a mode", () => {
+  // GATE 5, first half: clicking a block filters the ledger AND SAYS SO. A filter with no
+  // visible cause is indistinguishable from an empty record.
+  test("a scoped pane announces what it is showing and how many acts", () => {
+    const host = paint({
+      acts: [act({ file: "a.0.json" }), act({ file: "b.0.json" })],
+      scope: "20.c2VlZA",
+      scopeLabel: "the epoch-mismatch row",
+    });
+    const line = host.querySelector<HTMLElement>(".changes-scope");
+
+    expect(line?.textContent).toContain("the epoch-mismatch row");
+    expect(line?.textContent).toContain("2 acts");
+    expect(line?.dataset["handle"]).toBe("20.c2VlZA");
+  });
+
+  test("the scoped line carries a control that clears the scope", () => {
+    let cleared = 0;
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderChangesPane(
+      host,
+      { acts: [act({ file: "a.0.json" })], readFiles: new Set(), scope: "H1", selected: null, ink: [] },
+      { onSelect: () => {}, onClearScope: () => { cleared += 1; }, onClose: () => {} },
+    );
+    host.querySelector<HTMLButtonElement>(".changes-scope-clear")?.click();
+
+    expect(cleared).toBe(1);
+  });
+
+  // GATE 5, second half: no persisted mode across opens. The pane's own state has one field
+  // for this and it starts null; there is nowhere for a mode to be remembered.
+  test("an unscoped pane shows no scope line at all", () => {
+    const host = paint({ acts: [act({ file: "a.0.json" })] });
+    expect(host.querySelector(".changes-scope")).toBeNull();
+  });
+});
