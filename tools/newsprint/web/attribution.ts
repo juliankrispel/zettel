@@ -150,14 +150,42 @@ export const blockCaptions = (doc: Doc, index: AttributionIndex): readonly Block
   return out;
 };
 
-export const formatClaimedTime = (time: number | undefined, now: number = Date.now()): { text: string; exact: string } => {
+/**
+ * How much resolution a surface wants inside the first day.
+ *
+ * `coarse` is the caption's and the masthead's answer -- one number beside a name, where "5h ago"
+ * is as much as the glance can use. `fine` is the CHANGES PANE's, and it exists because a column
+ * of rows all reading "5h ago" is one mush: the ledger's whole job is to separate acts from each
+ * other, and a label that collapses a working afternoon into a single string undoes that for
+ * exactly the rows a reader is trying to tell apart.
+ */
+export type TimePrecision = "coarse" | "fine";
+
+/**
+ * A claimed time, in words. NEVER FAKED: an absent claim says so.
+ *
+ * `time unclaimed` is the whole point of the `undefined` arm. A writer's envelope carries the
+ * clock it felt like carrying, and nothing verifies it; a surface that filled the gap with the
+ * arrival time, or with "just now", would be manufacturing a fact the record does not hold. The
+ * pane repeats the same honesty on its face -- order is arrival, time is a claim -- so the two
+ * statements agree.
+ */
+export const formatClaimedTime = (
+  time: number | undefined,
+  now: number = Date.now(),
+  precision: TimePrecision = "coarse",
+): { text: string; exact: string } => {
   if (time === undefined) return { text: "time unclaimed", exact: "time unclaimed" };
   const delta = Math.max(0, now - time);
   const minute = 60_000, hour = 60 * minute, day = 24 * hour;
   let text: string;
   if (delta < minute) text = "just now";
   else if (delta < hour) text = `${Math.floor(delta / minute)}m ago`;
-  else if (delta < day) text = `${Math.floor(delta / hour)}h ago`;
+  else if (delta < day) {
+    const hours = Math.floor(delta / hour);
+    const minutes = Math.floor((delta % hour) / minute);
+    text = precision === "fine" && minutes > 0 ? `${hours}h ${minutes}m ago` : `${hours}h ago`;
+  }
   else if (delta < 7 * day) text = `${Math.floor(delta / day)}d ago`;
   else text = new Date(time).toISOString().slice(0, 10);
   return { text, exact: new Date(time).toISOString() };

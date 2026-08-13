@@ -2156,25 +2156,32 @@ body.is-resizing-pane {
 /* ---- the Changes pane ------------------------------------------------------------
    The record talking about the document. Second occupant of the SAME dock as the Margin --
    the frame, the reservation and the resize edge are `#pane`'s and are not duplicated here.
-   Only the contents fork. */
+   Only the contents fork.
+
+   WHERE THE WEIGHT GOES, because the first cut spent it in the one place every row agreed.
+   The seat name was bold, coloured and full width in all six rows; the verb -- the only thing
+   that differed -- trailed in the same weight behind it. So: the hand is said ONCE per run in a
+   quiet header, and the row spends its emphasis on the INK, then the verb, then the address. */
 .changes-header { display: flex; align-items: baseline; justify-content: space-between; padding: 1rem 0 0.5rem; }
 .changes-title { margin: 0; font-size: 0.78rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-muted); }
 .changes-close { border: 0; background: none; font: inherit; font-size: 1.1rem; line-height: 1; color: var(--accent); cursor: pointer; padding: 0 0.2rem; }
 .changes-close:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 2px; }
+
+/* What arrived since the reader was last here. The pane's own answer to "how much, and when
+   from" -- the anchor is the read ledger, never a clock and never a sequence. */
+.changes-since { margin: 0 0 0.7rem; font-size: 0.72rem; color: var(--ink-soft); }
+.changes-since strong { font-weight: 600; color: var(--ink); }
 
 .changes-scope { margin: 0 0 0.6rem; padding: 0.35rem 0.5rem; border-left: 2px solid rgb(var(--accent-rgb) / 0.4);
   background: rgb(var(--paper-passage-rgb) / 0.5); font-size: 0.72rem; color: var(--ink-soft); }
 .changes-scope-clear { border: 0; background: none; font: inherit; font-size: inherit; color: var(--accent); cursor: pointer; padding: 0; text-decoration: underline; }
 
 .changes-list { list-style: none; margin: 0; padding: 0; }
-.changes-act { border-top: 1px solid rgb(var(--accent-rgb) / 0.14); }
-.changes-act-go { display: flex; gap: 0.5rem; width: 100%; border: 0; background: none; font: inherit; text-align: left;
-  padding: 0.55rem 0.2rem; cursor: pointer; color: inherit; }
-.changes-act-go:hover { background: rgb(var(--accent-rgb) / 0.04); }
-.changes-act-go:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -2px; }
-.changes-act-body { display: flex; flex-direction: column; gap: 0.12rem; min-width: 0; }
-.changes-act-summary { font-size: 0.78rem; }
-.changes-seat { font-style: normal; font-variant-caps: small-caps; letter-spacing: 0.04em; }
+
+/* The run header: one hand, said once, above the acts it made. */
+.changes-run { display: flex; align-items: center; gap: 0.35rem; margin: 0.9rem 0 0.1rem; }
+.changes-seat { font-style: normal; font-variant-caps: small-caps; letter-spacing: 0.04em;
+  font-size: 0.72rem; color: var(--ink-muted); }
 em.changes-seat { font-style: italic; font-variant-caps: normal; }
 /* `agentColor` hands JS a HEX string, not an rgb triple, so `rgb(var(--agent-color) / a)` would
    be invalid here. `color-mix` is this stylesheet's idiom for it -- see `.attention-seat`. */
@@ -2183,25 +2190,65 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
   background: color-mix(in srgb, var(--agent-color) 18%, transparent);
   color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
   font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; }
-.changes-act-places { font-size: 0.68rem; color: var(--ink-subtle); }
-.changes-act-message { font-size: 0.72rem; color: var(--ink-soft); font-style: italic; }
-.changes-act-when { font-size: 0.66rem; color: var(--ink-caption); }
 
-/* The ink, inside the pane. There is deliberately no counterpart on the document. */
-.changes-ink { margin: 0 0 0.6rem 1.65rem; font-size: 0.72rem; line-height: 1.5; }
-.changes-ink-line { display: flex; gap: 0.4rem; margin: 0.1rem 0; }
-.changes-ink-label { flex: none; opacity: 0.5; font-family: ui-monospace, monospace; }
-.changes-ink-before { color: var(--ink-subtle); text-decoration: line-through; text-decoration-thickness: 1px; }
-.changes-ink-after { color: var(--ink); background: rgb(var(--paper-passage-rgb) / 0.7); }
-.changes-ink-absent { color: var(--ink-caption); font-style: italic; }
+.changes-act { border-top: 1px solid rgb(var(--accent-rgb) / 0.14); padding-bottom: 0.2rem; }
+.changes-act-go { display: flex; gap: 0.5rem; align-items: baseline; justify-content: space-between;
+  width: 100%; border: 0; background: none; font: inherit; text-align: left;
+  padding: 0.45rem 0.2rem 0.2rem; cursor: pointer; color: inherit; }
+.changes-act-go:hover { background: rgb(var(--accent-rgb) / 0.04); }
+.changes-act-go:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -2px; }
+.changes-act-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem; min-width: 0; }
+/* The verb is what differs between rows, so it is what carries the weight. */
+.changes-act-verb { font-size: 0.76rem; font-weight: 600; color: var(--ink); }
+.changes-act-places { font-size: 0.68rem; color: var(--ink-subtle); min-width: 0; }
+/* The address, visually distinct from the verb: the section quiet, the block itself in the
+   document's own voice, so two rows under one heading cannot look alike. */
+.changes-act-where { display: inline; }
+.changes-where-section { color: var(--ink-caption); }
+.changes-where-sep { color: var(--ink-caption); opacity: 0.7; }
+.changes-where-block { font-style: italic; color: var(--ink-soft); }
+.changes-where-block.is-empty { font-style: italic; color: var(--ink-caption); }
+.changes-act-when { flex: none; font-size: 0.66rem; color: var(--ink-caption); white-space: nowrap; }
+.changes-act-when.is-unclaimed { font-style: italic; opacity: 0.85; }
 
-.changes-revert { margin: 0 0 0.6rem 1.65rem; border: 1px solid rgb(var(--accent-rgb) / 0.2); border-radius: 2px;
+/* THE INK, inside the pane, and the row's primary content. There is deliberately no counterpart
+   on the document: the page stays the page. */
+.changes-ink { margin: 0 0 0.35rem 0.2rem; font-size: 0.74rem; line-height: 1.55;
+  color: var(--ink-subtle); overflow-wrap: anywhere; }
+.changes-ink-same { color: var(--ink-subtle); }
+.changes-ink-del { color: var(--ink-subtle); text-decoration: line-through; text-decoration-thickness: 1px;
+  background: rgb(var(--accent-rgb) / 0.05); }
+.changes-ink-ins { color: var(--ink); background: rgb(var(--paper-passage-rgb) / 0.85);
+  box-shadow: 0 0 0 1px rgb(var(--paper-passage-rgb) / 0.85); }
+.changes-ink-clip { color: var(--ink-caption); opacity: 0.7; }
+.changes-ink.is-unchanged, .changes-ink.is-empty { color: var(--ink-caption); font-style: italic; }
+.changes-ink-note { color: var(--ink-caption); }
+
+/* The writer's own words: a quote BESIDE the ink, never in place of it. */
+.changes-act-message { margin: 0 0 0.4rem 0.2rem; padding-left: 0.5rem;
+  border-left: 2px solid rgb(var(--accent-rgb) / 0.25);
+  font-size: 0.7rem; color: var(--ink-soft); font-style: italic; }
+
+.changes-act-expand { border: 0; background: none; font: inherit; font-size: 0.66rem;
+  color: var(--accent); cursor: pointer; padding: 0 0.2rem 0.3rem; text-decoration: underline; }
+.changes-act-expand:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 2px; }
+
+/* An opened run: the transactions the row collapsed, at the grain the record keeps them. */
+.changes-members { list-style: none; margin: 0 0 0.4rem 0.2rem; padding: 0 0 0 0.6rem;
+  border-left: 1px solid rgb(var(--accent-rgb) / 0.18); }
+.changes-member { padding: 0.25rem 0; }
+.changes-member-head { display: flex; gap: 0.4rem; align-items: baseline;
+  font-size: 0.66rem; color: var(--ink-caption); }
+.changes-member.is-unread .changes-member-head { font-weight: 600; color: var(--ink-muted); }
+
+.changes-revert { margin: 0 0 0.6rem 0.2rem; border: 1px solid rgb(var(--accent-rgb) / 0.2); border-radius: 2px;
   background: none; font: inherit; font-size: 0.68rem; padding: 0.15rem 0.4rem; color: var(--ink-caption); }
 .changes-revert[disabled] { cursor: not-allowed; opacity: 0.55; }
 
 /* Where you were last: a rule across the list, not a timestamp. */
-.changes-last-read { height: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.55); margin: 0.3rem 0; list-style: none; }
-.changes-act.is-unread .changes-act-summary { font-weight: 600; }
+.changes-last-read { height: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.55); margin: 0.5rem 0; list-style: none; }
+.changes-act.is-unread .changes-act-verb { font-weight: 700; }
+.changes-act.is-unread { border-left: 2px solid rgb(var(--accent-rgb) / 0.5); padding-left: 0.3rem; }
 .changes-act.is-selected { background: rgb(var(--paper-passage-rgb) / 0.35); }
 .changes-empty, .changes-footnote { font-size: 0.7rem; color: var(--ink-caption); }
 .changes-footnote { margin: 1rem 0; }

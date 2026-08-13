@@ -14,7 +14,8 @@ import {
   type Reading,
   type Transaction,
 } from "@zettel/model";
-import { actInk, buildChangeActs, actsForBlock, headingResolver, type ChangesSource, type TxnFileRef, type ChangeAct } from "./changes.ts";
+import { actInk, buildChangeActs, actsForBlock, changesView, createInkCache, groupActs, groupInk, headingResolver, inkSegments, type ChangesSource, type TxnFileRef, type ChangeAct } from "./changes.ts";
+import { buildAttention, type ArrivalEvent } from "./attention.ts";
 
 // A transaction envelope as it sits on disk. `txnFromJson` validates tv/agent/range/seq/meta/ops
 // and nothing else, so a fixture only has to be shaped like the real thing.
@@ -427,7 +428,7 @@ const withBlocks = (fileName: string, handles: readonly string[]): ChangeAct => 
   agentShaped: false,
   kind: "revision",
   logIndex: 0,
-  blocks: handles.map((handle) => ({ key: handle, handle })),
+  blocks: handles.map((handle) => ({ key: handle, handle, text: `text of ${handle}` })),
 });
 
 test("scoping to a block keeps every act that touched it, in the order given", () => {
@@ -438,4 +439,360 @@ test("scoping to a block keeps every act that touched it, in the order given", (
 test("scoping to a block nothing touched yields nothing rather than everything", () => {
   const acts = [withBlocks("a.json", ["H1"])];
   expect(actsForBlock(acts, "H9")).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// FINDING 2: an act is not a transaction.
+// ---------------------------------------------------------------------------------------------
+const runAct = (fileName: string, over: Partial<ChangeAct> = {}): ChangeAct => ({
+  file: fileName,
+  seat: "agent/terradon",
+  agentShaped: true,
+  kind: "reply",
+  thread: "T1",
+  logIndex: 0,
+  blocks: [],
+  ...over,
+});
+
+describe("a row is an act, not a transaction", () => {
+  test("consecutive replies by one hand in one thread become one row", () => {
+    const groups = groupActs([runAct("d.json"), runAct("c.json"), runAct("b.json"), runAct("a.json")]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.acts.map((a) => a.file)).toEqual(["d.json", "c.json", "b.json", "a.json"]);
+    expect(groups[0]?.key).toBe("d.json"); // the newest member names the row
+  });
+
+  // THE GATE THAT SEPARATES A RUN FROM A BUCKET, and the reason it needs TWO bursts.
+  //
+  // "Collect every act with this seat and thread" and "collect consecutive acts with this seat
+  // and thread" return the SAME answer for a single burst -- which is why a one-burst fixture
+  // proves nothing about which one was implemented. It takes a second burst by the same hand,
+  // with somebody else's act between them, before the two disagree: the bucket folds them into
+  // one row and silently reorders the ledger; the run keeps them apart because somebody else
+  // spoke in between. (Same shape as the two-mention-burst lesson in attention-panel.test.ts.)
+  test("two bursts by one hand, separated by another hand, stay two rows", () => {
+    const groups = groupActs([
+      runAct("d.json"),
+      runAct("c.json", { seat: "julian", agentShaped: false }),
+      runAct("b.json"),
+      runAct("a.json"),
+    ]);
+
+    expect(groups.map((g) => g.acts.map((a) => a.file)))
+      .toEqual([["d.json"], ["c.json"], ["b.json", "a.json"]]);
+  });
+
+  test("two hands never collapse", () => {
+    const groups = groupActs([runAct("b.json"), runAct("a.json", { seat: "julian" })]);
+    expect(groups).toHaveLength(2);
+  });
+
+  test("two threads never collapse", () => {
+    const groups = groupActs([runAct("b.json"), runAct("a.json", { thread: "T2" })]);
+    expect(groups).toHaveLength(2);
+  });
+
+  test("two kinds never collapse", () => {
+    const groups = groupActs([runAct("b.json"), runAct("a.json", { kind: "resolve" })]);
+    expect(groups).toHaveLength(2);
+  });
+
+  // CLAIMED TIME IS NOT IN THE PREDICATE. A wrong clock on a peer's envelope must not be able to
+  // change the SHAPE of this reader's ledger.
+  test("a wild claimed time does not split a run", () => {
+    const groups = groupActs([
+      runAct("b.json", { claimedTime: 1_700_000_000_000 }),
+      runAct("a.json", { claimedTime: 8_000_000_000_000 }),
+    ]);
+    expect(groups).toHaveLength(1);
+  });
+
+  test("a row's blocks are the union of its members', each named once", () => {
+    const block = (key: string) => ({ key, handle: key, text: `text of ${key}` });
+    const groups = groupActs([
+      runAct("b.json", { blocks: [block("s:1"), block("s:2")] }),
+      runAct("a.json", { blocks: [block("s:2")] }),
+    ]);
+
+    expect(groups[0]?.blocks.map((b) => b.key)).toEqual(["s:1", "s:2"]);
+  });
+
+  // The laziness `ChangeAct.blocks` exists for must survive grouping: the lane's lit set walks
+  // only UNREAD acts, and grouping the whole ledger must not resolve a single footprint.
+  test("grouping the whole ledger resolves no blocks at all", () => {
+    let touched = 0;
+    const acts: ChangeAct[] = Array.from({ length: 50 }, (_, i) => ({
+      ...runAct(`f${i}.json`),
+      get blocks() { touched++; return []; },
+    }));
+
+    groupActs(acts);
+    expect(touched).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// FINDING 1: the excerpt is derived from the record, on both sides.
+// ---------------------------------------------------------------------------------------------
+describe("the derived excerpt", () => {
+  const join = (segments: readonly { kind: string; text: string }[], kinds: readonly string[]) =>
+    segments.filter((s) => kinds.includes(s.kind)).map((s) => s.text).join("");
+
+  test("an insertion reads as an insertion and nothing else", () => {
+    const segments = inkSegments("alpha", "alpha beta");
+    expect(join(segments, ["ins"])).toBe(" beta");
+    expect(join(segments, ["del"])).toBe("");
+  });
+
+  test("a kill reads as a kill and nothing else", () => {
+    const segments = inkSegments("alpha beta", "alpha");
+    expect(join(segments, ["del"])).toBe(" beta");
+    expect(join(segments, ["ins"])).toBe("");
+  });
+
+  // THE PROPERTY. Whatever the diff calls a hunk, the segments must reconstruct both versions
+  // exactly -- which is what makes this an excerpt of the RECORD rather than a description of it.
+  test("the segments reconstruct both sides exactly", () => {
+    const before = "Evidence status: pending review by the desk";
+    const after = "Evidence status: confirmed by the desk";
+    const segments = inkSegments(before, after);
+
+    expect(join(segments, ["same", "del"])).toBe(before);
+    expect(join(segments, ["same", "ins"])).toBe(after);
+  });
+
+  // WHY THIS SLICE REUSES `@zettel/text-diff` INSTEAD OF TRIMMING COMMON EDGES ITSELF. A single
+  // common-affix span -- the first implementation here -- reports an act that edited two ends of
+  // a sentence as ONE change swallowing the untouched clause between them. Multi-hunk output is
+  // what that package calls load-bearing, and this is the case that can tell the difference.
+  test("an edit at both ends leaves the untouched middle reading as untouched", () => {
+    const segments = inkSegments("one two three four five", "ONE two three four FIVE");
+    const kept = join(segments, ["same"]);
+
+    expect(kept).toContain("three");
+    expect(join(segments, ["same", "del"])).toBe("one two three four five");
+    expect(join(segments, ["same", "ins"])).toBe("ONE two three four FIVE");
+  });
+
+  test("a block that did not change reads as one unchanged segment", () => {
+    const segments = inkSegments("alpha beta", "alpha beta");
+    expect(segments.map((s) => s.kind)).toEqual(["same"]);
+  });
+
+  // No segment may carry half a character: an affix boundary landing inside a surrogate pair
+  // backs off rather than splitting it.
+  test("a surrogate pair is never cut in half", () => {
+    const segments = inkSegments("a😀b", "a😀c");
+    for (const segment of segments) {
+      expect(segment.text).toBe([...segment.text].join(""));
+    }
+    expect(join(segments, ["same", "del"])).toBe("a😀b");
+    expect(join(segments, ["same", "ins"])).toBe("a😀c");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// SPEC GATE 1: one ledger, two consumers.
+// ---------------------------------------------------------------------------------------------
+describe("one ledger, two consumers", () => {
+  const reader = "me/seat";
+
+  // A mention, an ordinary revision, and a LATE-MERGED transaction: it arrives last and carries
+  // the OLDEST log position, which is exactly the case a sequence watermark gets wrong.
+  const events: readonly ArrivalEvent[] = [
+    { kind: "txn", file: "old.json", seat: "cc/one", activity: "revision" },
+    { kind: "mention", file: "mention.json", seat: "cc/one", to: reader },
+    { kind: "txn", file: "late.json", seat: "julian", activity: "revision" },
+  ];
+  const acts: readonly ChangeAct[] = [
+    { file: "late.json", seat: "julian", agentShaped: false, kind: "revision", logIndex: 0, blocks: [] },
+    { file: "mention.json", seat: "cc/one", agentShaped: true, kind: "comment", logIndex: 2, blocks: [] },
+    { file: "old.json", seat: "cc/one", agentShaped: true, kind: "revision", logIndex: 1, blocks: [] },
+  ];
+
+  const bellUnread = (readFiles: ReadonlySet<string>) =>
+    buildAttention(events, { reader, watermark: -1, readFiles }).unreadCount;
+  const paneUnread = (readFiles: ReadonlySet<string>) =>
+    changesView(acts, readFiles, null).since.rows;
+
+  test("with nothing acknowledged, both consumers see everything as unread", () => {
+    const readFiles = new Set<string>();
+    expect(paneUnread(readFiles)).toBe(3);
+    expect(bellUnread(readFiles)).toBe(3);
+  });
+
+  // The late-merged transaction is unread in BOTH, on file identity alone. A private watermark
+  // in either consumer shows up here as a disagreement.
+  test("acknowledging one file clears it from both, and only it", () => {
+    const readFiles = new Set(["late.json"]);
+
+    expect(paneUnread(readFiles)).toBe(2);
+    expect(bellUnread(readFiles)).toBe(2);
+    expect(changesView(acts, readFiles, null).acts.filter((a) => !readFiles.has(a.file)).map((a) => a.file))
+      .toEqual(["mention.json", "old.json"]);
+  });
+
+  // THE NEGATIVE ARM the spec names: answering a mention is not a claim about the document's
+  // other acts, and neither consumer may treat it as one.
+  test("acknowledging a mention leaves the document's other acts unread in both", () => {
+    const readFiles = new Set(["mention.json"]);
+
+    expect(paneUnread(readFiles)).toBe(2);
+    expect(bellUnread(readFiles)).toBe(2);
+  });
+
+  // THE FIXTURE THAT SEPARATES READING THE LEDGER FROM COUNTING IT, and the reason the tests
+  // above cannot do it alone. With one transaction per row and one acknowledgement,
+  // `rows - readFiles.size` returns the RIGHT answer by accident -- which is precisely how the
+  // attention panel's count-arithmetic bug survived its first two gates. It takes a row holding
+  // SEVERAL transactions, only partly acknowledged, before the two answers diverge: the ledger
+  // still owes the reader that row because a member is unread, while the arithmetic has already
+  // subtracted both acknowledged files and reports nothing new at all.
+  test("a partly acknowledged burst is still one unread row, where arithmetic says none", () => {
+    const burst = (f: string): ChangeAct => ({
+      file: f, seat: "agent/terradon", agentShaped: true, kind: "reply", thread: "T1",
+      logIndex: 0, blocks: [],
+    });
+    const solo: ChangeAct = {
+      file: "b1.json", seat: "julian", agentShaped: false, kind: "revision", logIndex: 0, blocks: [],
+    };
+    const readFiles = new Set(["a1.json", "a2.json"]);
+    const view = changesView([burst("a3.json"), burst("a2.json"), burst("a1.json"), solo], readFiles, null);
+
+    expect(view.groups).toHaveLength(2);
+    expect(view.since.rows).toBe(2);   // `groups.length - readFiles.size` would say 0
+    expect(view.since.hands).toBe(2);
+  });
+
+  // `hands` counts the hands behind what is NEW, not every hand in the ledger. A seat whose acts
+  // you have all read is not somebody you have yet to catch up with.
+  test("a hand whose acts are all read is not counted among the new ones", () => {
+    const one: ChangeAct = { file: "x.json", seat: "cc/one", agentShaped: true, kind: "revision", logIndex: 0, blocks: [] };
+    const two: ChangeAct = { file: "y.json", seat: "julian", agentShaped: false, kind: "revision", logIndex: 1, blocks: [] };
+    const view = changesView([one, two], new Set(["x.json"]), null);
+
+    expect(view.since.rows).toBe(1);
+    expect(view.since.hands).toBe(1);
+  });
+
+  test("acknowledging everything empties both", () => {
+    const readFiles = new Set(["late.json", "mention.json", "old.json"]);
+    expect(paneUnread(readFiles)).toBe(0);
+    expect(bellUnread(readFiles)).toBe(0);
+  });
+
+  // The lane's amber and the pane's rows are ONE derivation, not two that agree.
+  test("the lane's lit set is emptied by the same acknowledgement that clears the rows", () => {
+    const lit = (readFiles: ReadonlySet<string>) => changesView(
+      [{ file: "x.json", seat: "julian", agentShaped: false, kind: "revision", logIndex: 0,
+         blocks: [{ key: "s:1", handle: "h1", text: "a block" }] }],
+      readFiles,
+      null,
+    ).lit;
+
+    expect([...lit(new Set())]).toEqual(["s:1"]);
+    expect([...lit(new Set(["x.json"]))]).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The ink's cost, pinned by CALL COUNT -- a bound asserted in prose is a comment, not a contract.
+// ---------------------------------------------------------------------------------------------
+describe("what a row's ink costs", () => {
+  const countingSource = (): { source: ChangesSource; asked: number[] } => {
+    const asked: number[] = [];
+    const d = article();
+    return {
+      asked,
+      source: {
+        doc: d,
+        logKeys: () => [],
+        docAt: (count) => { asked.push(count); return d; },
+        logTxnAt: () => null,
+      },
+    };
+  };
+
+  const burst = (size: number): ChangeAct[] => Array.from({ length: size }, (_, i) => ({
+    file: `f${i}.json`,
+    seat: "julian",
+    agentShaped: false,
+    kind: "revision" as const,
+    logIndex: size - 1 - i, // newest first, as the ledger orders them
+    blocks: [{ key: "seed:20", handle: "h", text: "first" }],
+  }));
+
+  // TWO REPLAYS PER ROW, NOT PER TRANSACTION. This is the second reason grouping earns its
+  // place: a burst of twelve keystroke transactions on one block costs what a single act costs.
+  // Resolving each member separately would make this twenty-four.
+  test("a row's ink costs two replays however many transactions the row holds", () => {
+    const { source, asked } = countingSource();
+    const groups = groupActs(burst(12));
+
+    expect(groups).toHaveLength(1);
+    groupInk(groups[0]!, source);
+    expect(asked).toHaveLength(2);
+  });
+
+  // ...and the two it asks for SPAN the run: the document before its oldest act and after its
+  // newest. What a reader wants from "12 revisions" is the passage before the burst and the
+  // passage after it, not an intermediate state nobody typed on purpose.
+  test("the two replays span the run, oldest before to newest after", () => {
+    const { source, asked } = countingSource();
+    groupInk(groupActs(burst(12))[0]!, source);
+
+    expect([...asked].sort((a, b) => a - b)).toEqual([0, 12]);
+  });
+
+  test("a repaint that changed nothing replays nothing", () => {
+    const { source, asked } = countingSource();
+    const cache = createInkCache();
+    const group = groupActs(burst(4))[0]!;
+
+    cache(group, source);
+    const first = asked.length;
+    cache(group, source);
+    cache(group, source);
+
+    expect(first).toBe(2);
+    expect(asked).toHaveLength(2);
+  });
+
+  // THE CACHE KEY IS THE LOG SPAN, NOT THE ROW'S NAME, and this is the case that needs it.
+  // `applyExternal` can splice a late-merged transaction into the MIDDLE of the log, shifting
+  // every index after it. The row keeps its filename; the positions its excerpt was read from do
+  // not. A cache keyed on identity alone would keep serving an excerpt taken at a position that
+  // act no longer occupies -- stale in the one direction nobody would think to look.
+  test("a shifted log position is a miss, not a stale excerpt", () => {
+    const { source, asked } = countingSource();
+    const cache = createInkCache();
+    const before = groupActs(burst(4))[0]!;
+    cache(before, source);
+
+    // The same files, one position later -- exactly what a late merge below them produces.
+    const shifted = groupActs(burst(4).map((a) => ({ ...a, logIndex: (a.logIndex ?? 0) + 1 })))[0]!;
+    expect(shifted.key).toBe(before.key); // same row identity...
+    cache(shifted, source);
+
+    expect(asked).toHaveLength(4); // ...and it replayed again anyway
+  });
+});
+
+// A CHARACTER-minimal diff is the right answer for ops and the wrong one for reading: it turns
+// one reworded word into a scatter of one-character spans. The bridge puts the word back, and
+// the reconstruction property is what proves it did so without inventing or losing a character.
+test("a reworded word reads as one change, not a scatter of characters", () => {
+  const before = "The desk hasn't confirmed the source.";
+  const after = "The desk has not confirmed the source.";
+  const segments = inkSegments(before, after);
+  const join = (kinds: readonly string[]) =>
+    segments.filter((s) => kinds.includes(s.kind)).map((s) => s.text).join("");
+
+  expect(segments.filter((s) => s.kind !== "same")).toHaveLength(2);
+  expect(join(["del"])).toBe("n'");
+  expect(join(["ins"])).toBe(" no");
+  expect(join(["same", "del"])).toBe(before);
+  expect(join(["same", "ins"])).toBe(after);
 });

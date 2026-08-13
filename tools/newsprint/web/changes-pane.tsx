@@ -7,6 +7,19 @@
 // and a mode implies a persistence question ("does it stick, per record or globally?") that
 // not having modes deletes. Scope (below) is a STATE the reader can see and clear, not a mode.
 //
+// WHAT A ROW SPENDS ITSELF ON, because the first cut spent it wrongly and the result was a
+// better-typeset version of the panel this pane replaced:
+//
+//   the INK is the row.        The derived before/after is the primary content. It is the only
+//                              thing here the record actually knows.
+//   the MESSAGE is a quote.    `-m` is what the writer SAID they did. It sits beside the ink,
+//                              marked as their words, and it can never stand in for them --
+//                              a row whose only content is the author's own account of what
+//                              they did is the author marking their own homework.
+//   the SEAT is a run header.  Six rows repeating one bold seat name differ in the one place
+//                              they do not emphasise. Consecutive acts by one hand say the hand
+//                              ONCE; the row spends its weight on what happened and where.
+//
 // TWO RULES THIS FILE MUST NOT BREAK:
 //
 // (1) UNREAD IS FILE IDENTITY. `readFiles` is the reader-local set of transaction filenames the
@@ -22,34 +35,51 @@ import { agentColor } from "@zettel/marginalia";
 import { Fragment, render } from "preact";
 import { activityNoun } from "./activity.ts";
 import { formatClaimedTime } from "./attribution.ts";
-import type { ActBlock, ActInk, ChangeAct } from "./changes.ts";
+import { inkSegments, type ActBlock, type ActGroup, type ActInk, type ChangeAct } from "./changes.ts";
 import { initialOf } from "./mention-menu.ts";
 
 export interface ChangesPaneState {
-  /** Newest arrival first, as `buildChangeActs` returns them. */
-  readonly acts: readonly ChangeAct[];
+  /** The rows, newest first, already run together by `groupActs`. */
+  readonly groups: readonly ActGroup[];
   /** The reader-local read set, straight off `AttentionReadLedger.readFiles`. One set, two consumers. */
   readonly readFiles: ReadonlySet<string>;
   /** The block handle the pane is scoped to, or null for the whole ledger. */
   readonly scope: string | null;
   /** A human-readable name for the scoped block, when one is available. */
   readonly scopeLabel?: string;
+  /** The selected row's group key. Lights its block on the page; never changes what a row shows. */
   readonly selected: string | null;
+  /** Group keys the reader has opened to see the individual transactions inside them. */
+  readonly expanded: ReadonlySet<string>;
   /**
-   * The SELECTED act's ink, and only its ink.
+   * Each row's ink, by group key.
    *
-   * The caller computes it through `actInk`, which replays the document twice. Keeping that
-   * read outside the view is what stops a ledger of two hundred acts from replaying the record
-   * four hundred times to paint a list nobody has selected anything in.
+   * THE CALLER COMPUTES IT, and that is deliberate rather than incidental: `groupInk` replays the
+   * document twice per row. A view that fetched its own ink would put those replays on the paint
+   * path, where a repaint nobody asked for costs a full history read. Keeping the read at the call
+   * site keeps it countable -- and keeps this module a pure function of what it is handed.
    */
-  readonly ink: readonly ActInk[];
+  readonly ink: ReadonlyMap<string, readonly ActInk[]>;
+  /** One member act's own ink, by transaction filename. Only ever populated for expanded rows. */
+  readonly memberInk: ReadonlyMap<string, readonly ActInk[]>;
+  /** What arrived since this reader was last here, for the summary line. */
+  readonly since: { readonly rows: number; readonly hands: number };
+  /** Injected so a test can assert a rendered time without racing the clock. */
+  readonly now?: number;
 }
 
 export interface ChangesPaneHandlers {
-  readonly onSelect: (file: string) => void;
+  readonly onSelect: (key: string) => void;
+  readonly onToggleExpand: (key: string) => void;
   readonly onClearScope: () => void;
   readonly onClose: () => void;
 }
+
+/** How much of a block's own text is enough to recognise it in a row. */
+const ADDRESS_CHARS = 56;
+
+const clip = (text: string, max: number): string =>
+  text.length <= max ? text : `${text.slice(0, max).trimEnd()}…`;
 
 const SeatChip = ({ seat }: { readonly seat: string }) => (
   <span className="changes-seat-chip" style={{ "--agent-color": agentColor(seat) }} aria-hidden="true">
@@ -57,171 +87,296 @@ const SeatChip = ({ seat }: { readonly seat: string }) => (
   </span>
 );
 
-const Seat = ({ act }: { readonly act: ChangeAct }) => act.agentShaped
-  ? <em className="changes-seat">{act.seat}</em>
-  : <span className="changes-seat">{act.seat}</span>;
+/**
+ * Where the act landed: the section, then the block inside it.
+ *
+ * THE HEADING ALONE WAS NOT AN ADDRESS -- it repeated identically down every row of a busy thread
+ * and could not tell a reply from a resolve. The block's own words are what distinguish one row
+ * from its neighbour, so they are what the row shows; the heading survives as the coarser half of
+ * the address. A block that IS its heading says it once rather than twice.
+ */
+const Where = ({ block }: { readonly block: ActBlock }) => {
+  const own = block.text.trim();
+  const heading = block.heading;
+  const sameAsHeading = heading !== undefined && heading.trim() === own;
+  return (
+    <span className="changes-act-where" data-handle={block.handle} data-key={block.key}>
+      {heading !== undefined && <span className="changes-where-section">{clip(heading, ADDRESS_CHARS)}</span>}
+      {heading !== undefined && !sameAsHeading && <span className="changes-where-sep" aria-hidden="true"> › </span>}
+      {!sameAsHeading && (
+        own === ""
+          ? <span className="changes-where-block is-empty">an empty block</span>
+          : <span className="changes-where-block">{clip(own, ADDRESS_CHARS)}</span>
+      )}
+    </span>
+  );
+};
 
 /**
- * Where the act landed. The heading is what a reader recognizes; the handle is what the page
- * can be scrolled to, and it rides on a data attribute so the wiring never has to re-derive it.
+ * The derived change, inside the pane. This is the row's reason to exist.
+ *
+ * Clipping is drawn as an ellipsis HERE and is never written into the derived text itself, so an
+ * assertion about what changed reads the record's characters and not the view's decoration.
  */
-const Where = ({ block }: { readonly block: ActBlock }) => (
-  <span className="changes-act-where" data-handle={block.handle} data-key={block.key}>
-    {block.heading ?? "before the first heading"}
-  </span>
+const Ink = ({ ink }: { readonly ink: ActInk }) => {
+  const segments = inkSegments(ink.before, ink.after);
+  if (segments.length === 0) {
+    return <p className="changes-ink is-empty">an empty block</p>;
+  }
+  const changed = segments.some((segment) => segment.kind !== "same");
+  return (
+    <p className={`changes-ink${changed ? "" : " is-unchanged"}`} data-block={ink.key}>
+      {!changed && <span className="changes-ink-note">touched, words unchanged: </span>}
+      {segments.map((segment, index) => (
+        <Fragment key={index}>
+          {segment.clipped === "start" && <span className="changes-ink-clip" aria-hidden="true">…</span>}
+          <span className={`changes-ink-${segment.kind}`}>{segment.text}</span>
+          {segment.clipped === "end" && <span className="changes-ink-clip" aria-hidden="true">…</span>}
+        </Fragment>
+      ))}
+    </p>
+  );
+};
+
+/** The writer's own words, marked as a claim and never as a description of the ops. */
+const Message = ({ message }: { readonly message: string }) => (
+  <blockquote className="changes-act-message" title="the writer's own words, not a description of the ops">
+    {message}
+  </blockquote>
 );
 
-/**
- * The ink, inside the pane. An empty side is rendered as an explicit absence rather than as a
- * blank line: "" means the block did not exist yet, or no longer does, and a reader cannot tell
- * those from a rendering bug unless the pane says which it is.
- */
-const Ink = ({ ink }: { readonly ink: ActInk }) => (
-  <div className="changes-ink">
-    <p className={`changes-ink-line${ink.before === "" ? " is-absent" : ""}`}>
-      <span className="changes-ink-label" aria-hidden="true">−</span>
-      <span className="changes-ink-before">{ink.before}</span>
-      {ink.before === "" && <span className="changes-ink-absent">(did not exist)</span>}
-    </p>
-    <p className={`changes-ink-line${ink.after === "" ? " is-absent" : ""}`}>
-      <span className="changes-ink-label" aria-hidden="true">+</span>
-      <span className="changes-ink-after">{ink.after}</span>
-      {ink.after === "" && <span className="changes-ink-absent">(removed)</span>}
-    </p>
-  </div>
-);
+const When = ({ time, now }: { readonly time: number | undefined; readonly now: number | undefined }) => {
+  // Finer than the caption's, because a column of rows all reading "5h ago" is one mush -- and
+  // still honest about an absent claim, which reads as unclaimed rather than as a manufactured
+  // instant. The exact stamp rides on a native `title`: a styled tooltip would be clipped by the
+  // pane's own scroll box, and a native one is drawn outside the document flow.
+  const claimed = formatClaimedTime(time, now, "fine");
+  return (
+    <span
+      className={`changes-act-when${time === undefined ? " is-unclaimed" : ""}`}
+      title={time === undefined ? "this writer claimed no time" : `claimed by the writer: ${claimed.exact}`}
+    >
+      {claimed.text}
+    </span>
+  );
+};
 
-const Act = ({ act, unread, selected, ink, onSelect }: {
+/** One transaction, shown inside an opened row. The grain the run was hiding. */
+const Member = ({ act, unread, ink, now }: {
   readonly act: ChangeAct;
   readonly unread: boolean;
-  readonly selected: boolean;
   readonly ink: readonly ActInk[];
-  readonly onSelect: (file: string) => void;
+  readonly now: number | undefined;
+}) => (
+  <li className={`changes-member${unread ? " is-unread" : ""}`} data-file={act.file}>
+    <span className="changes-member-head">
+      {activityNoun(act.kind, 1)}
+      <When time={act.claimedTime} now={now} />
+    </span>
+    {ink.map((line) => <Ink key={line.key} ink={line} />)}
+    {act.message !== undefined && <Message message={act.message} />}
+  </li>
+);
+
+const Row = ({ group, readFiles, selected, expanded, ink, memberInk, now, onSelect, onToggleExpand }: {
+  readonly group: ActGroup;
+  readonly readFiles: ReadonlySet<string>;
+  readonly selected: boolean;
+  readonly expanded: boolean;
+  readonly ink: readonly ActInk[];
+  readonly memberInk: ReadonlyMap<string, readonly ActInk[]>;
+  readonly now: number | undefined;
+  readonly onSelect: (key: string) => void;
+  readonly onToggleExpand: (key: string) => void;
 }) => {
-  // `formatClaimedTime` already returns "time unclaimed" for an absent claim, which is the
-  // honest string. The exact ISO stamp rides on a native `title`: a styled tooltip would be
-  // clipped by the pane's own scroll box, and a native one is drawn outside the document flow.
-  const claimed = formatClaimedTime(act.claimedTime);
+  const unread = isUnread(group, readFiles);
+  const count = group.acts.length;
+  // The NEWEST member's claim labels the row, because the row is ordered by its newest arrival.
+  const newest = group.acts[0];
   return (
     <li
       className={`changes-act${unread ? " is-unread" : ""}${selected ? " is-selected" : ""}`}
-      data-file={act.file}
-      data-activity={act.kind}
+      data-file={group.key}
+      data-activity={group.kind}
+      data-acts={count}
     >
-      <button type="button" className="changes-act-go" onClick={() => onSelect(act.file)}>
-        <SeatChip seat={act.seat} />
-        <span className="changes-act-body">
-          <span className="changes-act-summary">
-            <Seat act={act} />
-            {" · "}
-            {activityNoun(act.kind, 1)}
-          </span>
-          {act.blocks.length > 0 && (
+      <button type="button" className="changes-act-go" onClick={() => onSelect(group.key)}>
+        <span className="changes-act-summary">
+          <span className="changes-act-verb">{count} {activityNoun(group.kind, count)}</span>
+          {group.blocks.length > 0 && (
             <span className="changes-act-places">
-              {act.blocks.map((block, index) => (
-                <span key={block.key}>{index > 0 ? ", " : ""}<Where block={block} /></span>
+              {group.blocks.map((block, index) => (
+                <Fragment key={block.key}>
+                  {index > 0 && <span aria-hidden="true">, </span>}
+                  <Where block={block} />
+                </Fragment>
               ))}
             </span>
           )}
-          {act.message !== undefined && (
-            <span className="changes-act-message" title="the writer's own words, not a description of the ops">
-              “{act.message}”
-            </span>
-          )}
-          <span className="changes-act-when" title={`claimed by the writer: ${claimed.exact}`}>
-            {claimed.text}
-          </span>
         </span>
+        <When time={newest?.claimedTime} now={now} />
       </button>
+      {ink.map((line) => <Ink key={line.key} ink={line} />)}
+      {/* One message per row: the newest member's. The rest are reachable by opening the run,
+          where each transaction carries its own. */}
+      {newest?.message !== undefined && <Message message={newest.message} />}
+      {count > 1 && (
+        <button
+          type="button"
+          className="changes-act-expand"
+          aria-expanded={expanded}
+          onClick={() => onToggleExpand(group.key)}
+        >
+          {expanded ? "hide" : `show ${count} ${activityNoun(group.kind, count)}`}
+        </button>
+      )}
+      {expanded && (
+        <ol className="changes-members">
+          {group.acts.map((act) => (
+            <Member
+              key={act.file}
+              act={act}
+              unread={!readFiles.has(act.file)}
+              ink={memberInk.get(act.file) ?? []}
+              now={now}
+            />
+          ))}
+        </ol>
+      )}
       {selected && (
-        <>
-          {ink.map((line) => <Ink key={line.key} ink={line} />)}
-          {/* Reserved, not delivered. Doctrine already banked: a revert is an attributed
-              counter-write, never history rewriting -- so the control exists to say the slice
-              knows where it goes, and is disabled to say it is not this slice. */}
-          <button
-            type="button"
-            className="changes-revert"
-            disabled
-            title="Revert arrives in a later slice — it is an attributed counter-write, never a rewrite of history"
-          >
-            Revert this act
-          </button>
-        </>
+        /* Reserved, not delivered. Doctrine already banked: a revert is an attributed
+           counter-write, never history rewriting -- so the control exists to say the slice
+           knows where it goes, and is disabled to say it is not this slice. */
+        <button
+          type="button"
+          className="changes-revert"
+          disabled
+          title="Revert arrives in a later slice — it is an attributed counter-write, never a rewrite of history"
+        >
+          Revert this act
+        </button>
       )}
     </li>
   );
 };
 
 /**
- * Where the reader was last: the boundary between unread and read acts.
+ * Where the reader was last: the boundary between unread and read rows.
  *
- * INVARIANT: no unread act ever sits below the rule. That is the whole meaning of the line --
+ * INVARIANT: no unread row ever sits below the rule. That is the whole meaning of the line --
  * "everything below this, you have already read" -- so the rule is anchored to the OLDEST
- * unread act, not to the first (newest) read one.
+ * unread row, not to the first (newest) read one.
  *
- * Read acts MAY appear above the rule, and that is correct, not a bug: `markOwnArrivalRead`
- * (GATE 2) puts your own act into `readFiles` the instant it echoes back, and acts render
+ * Read rows MAY appear above the rule, and that is correct, not a bug: `markOwnArrivalRead`
+ * (GATE 2) puts your own act into `readFiles` the instant it echoes back, and rows render
  * newest-first, so your own act can sit read at the very HEAD of the list while an older act
  * from another seat, further down, is still genuinely unread. A prefix-scan implementation --
- * "the boundary is one before the first read act" -- silently assumes `readFiles` is a
- * contiguous suffix of arrival order, and stops at that head read act even when unread acts
+ * "the boundary is one before the first read row" -- silently assumes `readFiles` is a
+ * contiguous suffix of arrival order, and stops at that head read row even when unread rows
  * remain beneath it. Fix round 1 replaced that scan with this one; do not revert it back to a
  * prefix assumption, however tempting the earlier code reads.
  *
  * A boundary, not a timestamp -- and therefore drawn only when there IS one:
- * - no unread act at all (`lastUnread` not found) -> nothing is new, no line.
- * - the OLDEST act is itself unread (`lastUnread === acts.length - 1`) -> there is no read act
- *   beneath any unread one, so there is nothing to mark "last read" against; a rule at the very
- *   bottom of the list would be noise, not information.
+ * - no unread row at all -> nothing is new, no line.
+ * - the OLDEST row is itself unread -> there is no read row beneath any unread one, so there is
+ *   nothing to mark "last read" against; a rule at the very bottom would be noise.
  */
-const boundaryAfter = (acts: readonly ChangeAct[], readFiles: ReadonlySet<string>): number | null => {
+const boundaryAfter = (
+  groups: readonly ActGroup[],
+  readFiles: ReadonlySet<string>,
+): number | null => {
   let lastUnread = -1;
-  for (let index = acts.length - 1; index >= 0; index--) {
-    if (!readFiles.has(acts[index]!.file)) { lastUnread = index; break; }
+  for (let index = groups.length - 1; index >= 0; index--) {
+    if (isUnread(groups[index]!, readFiles)) { lastUnread = index; break; }
   }
-  if (lastUnread === -1) return null;                  // everything read
-  if (lastUnread === acts.length - 1) return null;      // the oldest act is itself unread
+  if (lastUnread === -1) return null;                 // everything read
+  if (lastUnread === groups.length - 1) return null;  // the oldest row is itself unread
   return lastUnread;
 };
+
+/** A row is unread while ANY transaction inside it is. Read straight off the set -- rule (1). */
+const isUnread = (group: ActGroup, readFiles: ReadonlySet<string>): boolean =>
+  group.acts.some((act) => !readFiles.has(act.file));
+
+/**
+ * What arrived since the reader was last here, said on the pane's face.
+ *
+ * The pane opened saying only "Changes", which named the surface and answered neither of the two
+ * questions a reader brings to it: how much, and since when. "Since you were last here" is the
+ * honest anchor because it is the one the ledger actually keeps -- a set of transaction files
+ * this reader has seen, not a clock reading and not a sequence number.
+ */
+const Summary = ({ since, total }: {
+  readonly since: { readonly rows: number; readonly hands: number };
+  readonly total: number;
+}) => (
+  <p className="changes-since">
+    {since.rows === 0
+      ? <>Nothing new since you were last here — {total} {total === 1 ? "act" : "acts"} in all.</>
+      : <>
+          Since you were last here — <strong>{since.rows} {since.rows === 1 ? "act" : "acts"}</strong>
+          {", "}
+          {since.hands} {since.hands === 1 ? "hand" : "hands"}.
+        </>}
+  </p>
+);
 
 const Pane = ({ state, handlers }: {
   readonly state: ChangesPaneState;
   readonly handlers: ChangesPaneHandlers;
 }) => {
-  const boundary = boundaryAfter(state.acts, state.readFiles);
+  const boundary = boundaryAfter(state.groups, state.readFiles);
   return (
     <div className="changes">
       <div className="changes-header">
         <h2 className="changes-title">Changes</h2>
         <button type="button" className="changes-close" aria-label="Close changes" title="Close changes" onClick={handlers.onClose}>×</button>
       </div>
+      <Summary since={state.since} total={state.groups.length} />
       {state.scope !== null && (
         <p className="changes-scope" data-handle={state.scope}>
-          Showing {state.scopeLabel ?? "one block"} — {state.acts.length} {state.acts.length === 1 ? "act" : "acts"}
+          Showing {state.scopeLabel ?? "one block"} — {state.groups.length} {state.groups.length === 1 ? "act" : "acts"}
           {" · "}
           <button type="button" className="changes-scope-clear" onClick={handlers.onClearScope}>show all</button>
         </p>
       )}
-      {state.acts.length === 0
+      {state.groups.length === 0
         ? <p className="changes-empty">nothing has happened here yet</p>
         : (
           <ol className="changes-list">
             {/* The key belongs on the MAPPED element -- the Fragment -- not on a child inside
                 it. A keyless fragment in a `.map` reconciles by position, which is exactly wrong
                 for a list whose head grows as new acts arrive. */}
-            {state.acts.map((act, index) => (
-              <Fragment key={act.file}>
-                <Act
-                  act={act}
-                  unread={!state.readFiles.has(act.file)}
-                  selected={state.selected === act.file}
-                  ink={state.selected === act.file ? state.ink : []}
-                  onSelect={handlers.onSelect}
-                />
-                {boundary === index && <li className="changes-last-read" aria-label="where you were last" />}
-              </Fragment>
-            ))}
+            {state.groups.map((group, index) => {
+              // A run header appears when the hand CHANGES, so consecutive rows by one seat name
+              // that seat once. The chip carries identity; the rows carry what happened.
+              const previous = index === 0 ? undefined : state.groups[index - 1];
+              const newHand = previous === undefined || previous.seat !== group.seat;
+              return (
+                <Fragment key={group.key}>
+                  {newHand && (
+                    <li className="changes-run" data-seat={group.seat}>
+                      <SeatChip seat={group.seat} />
+                      {group.agentShaped
+                        ? <em className="changes-seat">{group.seat}</em>
+                        : <span className="changes-seat">{group.seat}</span>}
+                    </li>
+                  )}
+                  <Row
+                    group={group}
+                    readFiles={state.readFiles}
+                    selected={state.selected === group.key}
+                    expanded={state.expanded.has(group.key)}
+                    ink={state.ink.get(group.key) ?? []}
+                    memberInk={state.memberInk}
+                    now={state.now}
+                    onSelect={handlers.onSelect}
+                    onToggleExpand={handlers.onToggleExpand}
+                  />
+                  {boundary === index && <li className="changes-last-read" aria-label="where you were last" />}
+                </Fragment>
+              );
+            })}
           </ol>
         )}
       <p className="changes-footnote">Ordered by arrival. Times are the writer's own claim.</p>
