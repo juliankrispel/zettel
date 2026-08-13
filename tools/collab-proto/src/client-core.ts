@@ -816,6 +816,44 @@ export class Client {
     }, time).file;
   }
 
+  // `--set` ON AN OCCUPIED NAME IS RETIRE-THEN-ADD, not a rival claim.
+  //
+  // Appending a bare `add` competes in the (type, span) register, and that register takes the
+  // `pidCompare`-max -- agent NAME first (ids.ts), which carries no time. So a seat whose name
+  // sorts below the incumbent's could never change a mark the incumbent had set: not "until they
+  // act again", ever, while the CLI printed success. The ordering is deliberate and stays (ADR
+  // 012 §(c); recency is not in the data in comparable form, and the timestamps that exist are
+  // claimed rather than trusted).
+  //
+  // ADR 019 is the way through: a `remove` that NAMES an op id retires it unconditionally. A
+  // retirement does not compete, so it does not need to outrank. Retire every live claim of this
+  // name over the marker, then add your own -- one transaction, so the record never holds the
+  // retirements without the claim that justified them.
+  //
+  // This does NOT make the register temporal. A genuinely concurrent pair still ties on
+  // `pidCompare`, which is why the caller must re-read and report who ended up holding the name:
+  // an append-only record has no compare-and-swap, and this read-then-write cannot pretend to be
+  // one. See cmdMark's receipt.
+  replaceMarkerMark(
+    markerOffset: number, type: string, value: unknown, time?: number,
+  ): { file: TxnFile; retired: readonly string[] } {
+    const retiredIds: string[] = [];
+    const file = this.commit((doc, alloc) => {
+      const already = retiredSet(doc.markOps);
+      // Adds AND key-form removes: a live remove is an LWW competitor within the key that can
+      // suppress the type outright, so leaving it standing would let it shadow the new claim.
+      const incumbents = doc.markOps.filter((op) =>
+        isLiveClaim(op, already) && op.type === type &&
+        resolveAnchor(doc, op.start) <= markerOffset && markerOffset < resolveAnchor(doc, op.end));
+      const ids = alloc.alloc(incumbents.length + 1);
+      const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!));
+      ops.push(addMark(doc, markerOffset, markerOffset + 1, type, ids[incumbents.length]!, value));
+      retiredIds.push(...incumbents.map((op) => serializePositionId(op.id)));
+      return { txn: tx({ origin: "mark", agent: this.agent }, ...ops), extra: null };
+    }, time).file;
+    return { file, retired: retiredIds };
+  }
+
   // ADR 019, RETIREMENT BY NAME: the remove NAMES the op it retires. A key-form remove is an LWW
   // competitor within (type, start, end), which `serialize()`'s canonicalization can order back
   // behind a surviving add -- reviving the mark the author just removed. Naming the target takes

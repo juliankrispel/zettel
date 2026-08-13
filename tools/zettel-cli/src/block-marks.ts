@@ -1,7 +1,7 @@
 import {
-  isLiveClaim, materialize, pidCompare, resolveAnchor, retiredSet, runLength,
-  serializePositionId,
-  type Anchor, type Doc, type MarkOp,
+  isDeleted, isLiveClaim, materialize, offsetOf, pidCompare, resolveAnchor,
+  retiredSet, runLength, serializePositionId,
+  type Anchor, type Doc, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
 import type { BlockReading } from "./reading.ts";
@@ -165,6 +165,76 @@ export const renderRevisionAnchorImpacts = (impacts: readonly RevisionAnchorImpa
     out.push(`  thread=${impact.thread} ${JSON.stringify(impact.quoted)}  ${impact.liveness}`);
   }
   return out.join("\n");
+};
+
+/** Who currently holds one mark name over one marker, by the rule `attributesAt` folds by. */
+export interface MarkHolder {
+  readonly mark: string;
+  readonly seat: string;
+  readonly value: unknown;
+  /** A live key-form `remove` can win the name and suppress the type entirely. */
+  readonly suppressing: boolean;
+}
+
+/**
+ * The claim a reader will actually fold for `type` over `markerOffset`, or undefined when the
+ * name is unheld.
+ *
+ * This exists for the WRITE half, not the read half: after a retire-then-add the verb has to
+ * report who ended up holding the name, and an append-only record offers no compare-and-swap to
+ * make that a foregone conclusion. Deliberately NOT derived from `blockMarks().state`, which
+ * lists adds only — a live key-form remove can take the name and would be invisible there.
+ */
+export const effectiveMarkerClaim = (doc: Doc, markerOffset: number, type: string): MarkHolder | undefined => {
+  const retired = retiredSet(doc.markOps);
+  let winner: MarkOp | undefined;
+  for (const op of doc.markOps) {
+    if (!isLiveClaim(op, retired) || op.type !== type) continue;
+    if (markerOffset < resolveAnchor(doc, op.start) || markerOffset >= resolveAnchor(doc, op.end)) continue;
+    if (winner === undefined || pidCompare(op.id, winner.id) > 0) winner = op;
+  }
+  if (winner === undefined) return undefined;
+  return {
+    mark: serializePositionId(winner.id),
+    seat: winner.id.agent,
+    value: winner.value ?? true,
+    suppressing: winner.action === "remove",
+  };
+};
+
+/**
+ * What `mark --set` says about the world AFTER its write — pure, so a test drives the claim
+ * rather than the plumbing around it.
+ *
+ * Retire-then-add is read-then-write, and an append-only record has no compare-and-swap. If a
+ * concurrent writer took this name between the read and the write, both retired a stale set and
+ * the two adds tie on `pidCompare` after all — decided by agent NAME, not by who wrote last. So
+ * the verb has to look again and say who holds the name, winning and losing alike. A receipt that
+ * reports only your own append is true about what you wrote and silent about what is true.
+ */
+export const markHolderLines = (
+  doc: Doc, seat: string, markerId: PositionId, name: string, wrote: unknown,
+): readonly string[] => {
+  const target = serializePositionId(markerId);
+  // `offsetOf` returning null is NEVER SEEN, which is not the same fact as removed — so ask
+  // `isDeleted` separately rather than reading one for the other.
+  const at = offsetOf(doc, markerId);
+  if (at === null || isDeleted(doc, markerId)) {
+    return [`now holds: ${target} is no longer a live block — a concurrent write removed it.`];
+  }
+  const holder = effectiveMarkerClaim(doc, at, name);
+  if (holder === undefined) return [`now holds: nothing — no live claim of ${name} on ${target}.`];
+  const what = holder.suppressing
+    ? `${name} suppressed by a remove`
+    : `${name} = ${JSON.stringify(holder.value)}`;
+  if (holder.seat === seat && !holder.suppressing && holder.value === wrote) {
+    return [`now holds: ${what}  mark=${holder.mark} (yours)`];
+  }
+  return [
+    `now holds: ${what}  mark=${holder.mark} by ${holder.seat} — NOT yours.`,
+    "  A concurrent claim took this name between the read and the write, and a tie is decided by",
+    "  agent name, not by who wrote last. Re-run to retire it by name.",
+  ];
 };
 
 export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => {

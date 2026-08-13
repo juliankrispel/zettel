@@ -116,6 +116,8 @@ interface BlockSpan {
 
 export interface BlockReading {
   readonly handle: string;
+  /** The marker's identity. `handle` is its serialization — carry this and nothing re-parses it. */
+  readonly markerId: PositionId;
   readonly blockType: string;
   /** Plain inline materialization, without heading/list reading prefixes. */
   readonly text: string;
@@ -201,6 +203,7 @@ export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
             : (PREFIX[block.blockType] ?? ((text: string) => text))(`${box}${value}`);
           out.push({
             handle,
+            markerId: block.id,
             blockType: block.blockType,
             text: value,
             ...(checked === undefined ? {} : { checked }),

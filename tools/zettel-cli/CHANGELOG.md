@@ -8,6 +8,21 @@ amount of derivation can supply. Neither substitutes for the other.
 Versions are semver over a `0.x` line: **minor** for anything a user could notice, **patch**
 for fixes with no visible surface.
 
+## 0.4.0 — 2026-08-13
+
+- `mark --set` on a name someone already holds now **retires their claim by name** (ADR 019) and
+  then adds yours, in one transaction. Previously it appended a rival claim into a register whose
+  winner is the `pidCompare`-max — agent **name** first — so a seat sorting below the incumbent
+  could never change a mark they had set, and the verb printed "set … = …" regardless. The
+  ordering itself is unchanged and stays: recency is not in the data in comparable form (ADR 012
+  §(c)). A retirement does not compete, so it does not need to outrank.
+- Every `mark --set` now ends with a `now holds:` line naming the claim a reader will fold, its
+  value, and whose it is. Retire-then-add is read-then-write and an append-only record has no
+  compare-and-swap: a concurrent writer can still take the name, and then your claim loses the
+  tie by agent name. Losing says so and names the winner rather than reporting your own append.
+- A `--set` that retired anything says how many claims it retired, and their handles.
+- Unchanged: `blockType` and `parent` are still refused by name, and `--unset` is as it was.
+
 ## 0.3.0 — 2026-08-13
 
 - `revise --old/--new` now works on a block that carries an island or inline object. It refuses
