@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.8.0 — 2026-08-13
+## 0.9.0 — 2026-08-13
 
 - `zettel bootstrap` now writes the same watch instructions this repository's own `AGENTS.md`
   carries: the RESIDENT `watch` form as the default sitting, and `--next` as the
@@ -19,14 +19,38 @@ now does what its help already said — visible bug fixes included. When in doub
 - Re-running `bootstrap` where the instructions are already current is now a genuine no-op. It
   spliced its own template over the block between the `zettel:agent-instructions` markers, so a
   drifted template would overwrite correct instructions — including this repository's own.
-
-## 0.7.1 — 2026-08-13
-
 - The stale-build warning no longer fires in repositories that merely use Zettel. It previously
   treated any enclosing Git checkout as a candidate Zettel source, so a project holding a record
   was told on every single command that its correct install could not be trusted. Inside Zettel's
   own source checkout the warning is unchanged, including for a build from a commit that checkout
   has never seen.
+
+## 0.8.0 — 2026-08-13
+
+- **`--butler <url>` is now `--server <origin>`, and it names a server rather than a document.**
+  `comment`, `reply`, `answer` and `watch` all take a `<dir>` already, so the document's name is
+  derived from that rather than typed a second time. There is no alias: the old spelling is gone.
+  Passing an origin that also carries a path, query or fragment is refused, and the refusal names
+  the origin to use instead — one place should have one address, because two addresses can
+  disagree.
+- **The address is resolved through one chain, stated once:** `--server <origin>`, then
+  `ZETTEL_SERVER`. Each step falls through only when ABSENT; a step that is present but unusable
+  refuses rather than quietly using the next, so a mistyped `--server` cannot leave you talking to
+  a server you did not name. `zettel <verb> --help` prints the chain for every verb that takes the
+  flag. Two further steps — a discovery file, then starting a server for you — are named there and
+  not built yet.
+- **Every butler route now lives under the document's name**: `/doc` is `/<name>/doc`, and likewise
+  `/txns`, `/txn`, `/events`, `/roster`, `/asset`, `/working`, `/selection` and `/seat/release`.
+  A request under a different name is refused with a 404 naming the document that server does
+  serve. The name is the record directory's basename with `.zettel` stripped.
+- `zettel edit`'s banner now prints two lines instead of one — `server:` with how it was found
+  (`spawned`, or `reused` with the pid and start time) and `document:` with the document's URL —
+  because the server and the document are no longer the same address.
+- Fixed: `zettel edit` refused to reuse a butler that was already serving the record, reporting it
+  as "not accepting connections".
+- Fixed: `zettel bootstrap` wrote a `watch`/`answer` command into `AGENTS.md` that no longer parses.
+- Fixed: the refusal from `watch` with no server named the flag it had just rejected.
+- Fixed: a refusal about a malformed server URL was printed with a doubled `zettel: zettel:` prefix.
 
 ## 0.7.0 — 2026-08-13
 

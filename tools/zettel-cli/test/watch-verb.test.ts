@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runWatch, parseResume, type Watcher } from "../src/watch/index.ts";
-import { routeOf } from "./stub-routes.ts";
+import { routeOf, docName } from "./stub-routes.ts";
 
 // The whole loop, wired: notice -> decide -> debounce -> route. There is no spawn step any more
 // (2026-07-28 descope), so the observable is the LOG LINE rather than an injected spawn callback —
@@ -78,8 +78,8 @@ const installFetch = (frames: readonly string[], roster: readonly { agent: strin
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/roster") return new Response(JSON.stringify(roster), { status: 200 });
-    if (route === "/events") {
+    if (route === `/${docName(dir)}/roster`) return new Response(JSON.stringify(roster), { status: 200 });
+    if (route === `/${docName(dir)}/events`) {
       return new Response(new ReadableStream({
         start(controller) {
           for (const frame of frames) controller.enqueue(new TextEncoder().encode(frame));
@@ -110,13 +110,13 @@ const stubButler = (
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/seat/release") {
+    if (route === `/${docName(dir)}/seat/release`) {
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { seat?: string }) : {};
       if (typeof body.seat === "string") onRelease?.(body.seat);
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
-    if (route === "/roster") return new Response("[]", { status: 200 });
-    if (route === "/events") {
+    if (route === `/${docName(dir)}/roster`) return new Response("[]", { status: 200 });
+    if (route === `/${docName(dir)}/events`) {
       onEventsUrl?.(href);
       return new Response(new ReadableStream({
         start(c) {
@@ -128,7 +128,7 @@ const stubButler = (
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
   return {
-    url: "http://stub.test",
+    url: `http://stub.test/${docName(dir)}`,
     sendMention: (file, to) => {
       controller?.enqueue(new TextEncoder().encode(
         eventFrame("mention", { event: "mention", seq: 1, file, to, mintingSeat: "julian" }),
@@ -144,15 +144,25 @@ const stubButler = (
 // token this proves is "<hello-epoch>.6" — the butler's own event-stream counter, never the
 // transaction Lamport seq (see the Wake.seq comment in decide.ts).
 const runNextJson = async (): Promise<Record<string, unknown>> => {
+  // The record comes FIRST now, because the stub cannot route until it knows the name the child
+  // will address it by -- routes live under `/<name>/` and the name is this directory's.
+  const tmp = mkdtempSync(join(tmpdir(), "watch-next-json-"));
+  mkdirSync(join(tmp, "txns"), { recursive: true });
+  writeFileSync(join(tmp, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+  const name = docName(tmp);
+
   const server = createServer((req, res) => {
-    const url = req.url ?? "";
-    if (req.method === "GET" && url.startsWith("/events")) {
+    // `routeOf`, not `startsWith` on the raw url: the path now has TWO joins in it, and a
+    // substring test cannot tell `/<name>/events` from a query-before-path mangling that reaches
+    // no route at all. See stub-routes.ts.
+    const route = routeOf(req.url ?? "");
+    if (req.method === "GET" && route === `/${name}/events`) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.write(eventFrame("hello", { event: "hello", seq: 5, epoch: "11111111-2222-3333-4444-555555555555" }));
       res.write(eventFrame("mention", { event: "mention", seq: 6, file: "julian.1.json", to: "cc/next", mintingSeat: "julian" }));
       return;
     }
-    if (req.method === "GET" && url.startsWith("/roster")) {
+    if (req.method === "GET" && route === `/${name}/roster`) {
       res.writeHead(200, { "content-type": "application/json" });
       res.end("[]");
       return;
@@ -161,11 +171,10 @@ const runNextJson = async (): Promise<Record<string, unknown>> => {
     res.end("not found");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const butler = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-
-  const tmp = mkdtempSync(join(tmpdir(), "watch-next-json-"));
-  mkdirSync(join(tmp, "txns"), { recursive: true });
-  writeFileSync(join(tmp, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+  // `--server` takes the ORIGIN, never the document: the child derives `/${name}` from the `<dir>`
+  // it was already handed (src/server-address.ts), which is what the name-routed stub above is
+  // here to prove -- a child that stopped deriving it would land on the 404 branch.
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   const tsxLoader = fileURLToPath(import.meta.resolve("tsx"));
   const cliEntry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
@@ -176,7 +185,7 @@ const runNextJson = async (): Promise<Record<string, unknown>> => {
     // elsewhere in this repo under exactly this shape (execFileSync starving an in-process stub).
     const child = spawn("node", [
       "--import", tsxLoader, cliEntry, "--agent", "cc/next", "watch", tmp,
-      "--butler", butler, "--next", "--json",
+      "--server", origin, "--next", "--json",
     ], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
@@ -235,7 +244,7 @@ test("with --butler, watch holds ephemeral presence for its own seat until stopp
   const calls: { butler: string | null; self: string }[] = [];
   let stopped = 0;
   w = runWatch(dir, SELF, {
-    butler: "http://127.0.0.1:4321",
+    butler: `http://127.0.0.1:4321/${docName(dir)}`,
     presenceOf: (butler, self) => {
       calls.push({ butler, self });
       return { stop: () => { stopped++; } };
@@ -243,14 +252,14 @@ test("with --butler, watch holds ephemeral presence for its own seat until stopp
     log: () => {},
   });
 
-  assert.deepEqual(calls, [{ butler: "http://127.0.0.1:4321", self: SELF }]);
+  assert.deepEqual(calls, [{ butler: `http://127.0.0.1:4321/${docName(dir)}`, self: SELF }]);
   w.stop();
   w = null;
   assert.equal(stopped, 1);
 });
 
 test("with --butler, watch consumes mention frames and names the minting seat", async () => {
-  const butler = "http://127.0.0.1:4321";
+  const butler = `http://127.0.0.1:4321/${docName(dir)}`;
   installFetch([
     eventFrame("mention", { event: "mention", seq: 1, file: "julian.5-5.json", to: SELF, mintingSeat: "julian" }),
   ], [{ agent: SELF, since: 1 }]);
@@ -272,7 +281,7 @@ test("a butler mention naming a file already on disk at start is ignored (archiv
   ], [{ agent: "julian", since: 0 }]);
   let woke = 0;
   w = runWatch(dir, SELF, {
-    butler: "http://butler.test",
+    butler: `http://butler.test/${docName(dir)}`,
     debounceMs: 10,
     log: (l) => lines.push(l),
     onNext: () => { woke += 1; },
@@ -290,7 +299,7 @@ test("a butler mention naming a fresh file still wakes, and a duplicate of it do
     eventFrame("mention", fresh),
     eventFrame("mention", { ...fresh, seq: 3 }),
   ], [{ agent: "julian", since: 0 }]);
-  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+  w = runWatch(dir, SELF, { butler: `http://butler.test/${docName(dir)}`, debounceMs: 10, log: (l) => lines.push(l) });
 
   await until(() => lines.some((l) => l.includes("julian.200.json") && !l.includes("stale mention replay")));
   await new Promise((r) => setTimeout(r, 50));
@@ -305,7 +314,7 @@ test("with --butler, a stale event cursor reports the butler's refusal text", as
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/events") {
+    if (route === `/${docName(dir)}/events`) {
       return new Response(
         JSON.stringify({ error: "events cursor 0 is older than retained event floor 4; reconnect without since" }),
         { status: 409, headers: { "content-type": "application/json" } },
@@ -314,7 +323,7 @@ test("with --butler, a stale event cursor reports the butler's refusal text", as
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
   const lines: string[] = [];
-  w = runWatch(dir, SELF, { butler: "http://127.0.0.1:4321", debounceMs: 10, log: (l) => lines.push(l) });
+  w = runWatch(dir, SELF, { butler: `http://127.0.0.1:4321/${docName(dir)}`, debounceMs: 10, log: (l) => lines.push(l) });
 
   await until(() => lines.some((l) => l.includes("older than retained event floor")));
 
@@ -334,7 +343,7 @@ test("with --butler, a 409 logs that the reconnect is falling back to a cold sta
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/events") {
+    if (route === `/${docName(dir)}/events`) {
       return new Response(
         JSON.stringify({ error: "events cursor 0 is older than retained event floor 4; reconnect without since" }),
         { status: 409, headers: { "content-type": "application/json" } },
@@ -344,7 +353,7 @@ test("with --butler, a 409 logs that the reconnect is falling back to a cold sta
   }) as typeof fetch;
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    butler: "http://127.0.0.1:4321", debounceMs: 10, resume: { epoch: "stale-epoch", seq: 999 }, log: (l) => lines.push(l),
+    butler: `http://127.0.0.1:4321/${docName(dir)}`, debounceMs: 10, resume: { epoch: "stale-epoch", seq: 999 }, log: (l) => lines.push(l),
   });
 
   await until(() => lines.some((l) => l.includes("events anchor refused")));
@@ -359,7 +368,7 @@ test("with --butler, a 409 logs that the reconnect is falling back to a cold sta
 // "stale mention replay ... ignoring" on a mention that should have woken someone — indistinguishable
 // from the founding defect this task fixes, with nothing in the log to say why.
 test("with --butler, a hello carrying an unrecognized anchor kind is loud, not silently unanchored", async () => {
-  const butler = "http://127.0.0.1:4321";
+  const butler = `http://127.0.0.1:4321/${docName(dir)}`;
   installFetch([
     eventFrame("hello", { event: "hello", seq: 0, epoch: "e-unrecognized", anchor: "server" }),
   ], [{ agent: SELF, since: 1 }]);
@@ -380,7 +389,7 @@ test("with --butler, a duplicate seat claim is terminal instead of retried", asy
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/events") {
+    if (route === `/${docName(dir)}/events`) {
       eventCalls += 1;
       return new Response(
         JSON.stringify({ error: `seat ${JSON.stringify(SELF)} is already claimed by a live connection` }),
@@ -390,7 +399,7 @@ test("with --butler, a duplicate seat claim is terminal instead of retried", asy
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
   const lines: string[] = [];
-  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+  w = runWatch(dir, SELF, { butler: `http://butler.test/${docName(dir)}`, debounceMs: 10, log: (l) => lines.push(l) });
 
   await until(() => lines.some((l) => l.includes("seat claim refused")));
   await new Promise((r) => setTimeout(r, 1100));
@@ -408,8 +417,8 @@ test("a 409 events-floor rejection drops the cursor instead of looping", async (
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/roster") return new Response("[]", { status: 200 });
-    if (route !== "/events") return new Response("not found", { status: 404 });
+    if (route === `/${docName(dir)}/roster`) return new Response("[]", { status: 200 });
+    if (route !== `/${docName(dir)}/events`) return new Response("not found", { status: 404 });
     eventUrls.push(href);
     call += 1;
     if (call === 1) {
@@ -439,7 +448,7 @@ test("a 409 events-floor rejection drops the cursor instead of looping", async (
     return new Response(new ReadableStream({ start(controller) { controller.close(); } }), { status: 200 });
   }) as typeof fetch;
 
-  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+  w = runWatch(dir, SELF, { butler: `http://butler.test/${docName(dir)}`, debounceMs: 10, log: (l) => lines.push(l) });
   await until(() => eventUrls.length >= 3, 8000);
   const afterFirst = eventUrls.slice(1);
   assert.ok(afterFirst.some((u) => u.includes("since=7") && u.includes("epoch=epoch-a")), "reconnect carried the epoch cursor");
@@ -455,8 +464,8 @@ test("with --butler, hello baselines the reconnect cursor before any replay", as
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/roster") return new Response("[]", { status: 200 });
-    if (route !== "/events") return new Response("not found", { status: 404 });
+    if (route === `/${docName(dir)}/roster`) return new Response("[]", { status: 200 });
+    if (route !== `/${docName(dir)}/events`) return new Response("not found", { status: 404 });
     eventUrls.push(href);
     call += 1;
     return new Response(new ReadableStream({
@@ -471,11 +480,11 @@ test("with --butler, hello baselines the reconnect cursor before any replay", as
     }), { status: 200 });
   }) as typeof fetch;
 
-  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+  w = runWatch(dir, SELF, { butler: `http://butler.test/${docName(dir)}`, debounceMs: 10, log: (l) => lines.push(l) });
   await until(() => eventUrls.length >= 2, 8000);
 
   const first = new URL(eventUrls[0]!);
-  assert.equal(first.origin + first.pathname, "http://butler.test/events");
+  assert.equal(first.origin + first.pathname, `http://butler.test/${docName(dir)}/events`);
   assert.equal(first.searchParams.get("as"), SELF);
   assert.equal(first.searchParams.get("doc"), resolve(dir));
   assert.ok(eventUrls[1]!.includes("since=42"), "first hello defines the reconnect cursor");
@@ -491,8 +500,8 @@ test("with --butler, a changed hello epoch rebases the cursor to that process he
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/roster") return new Response("[]", { status: 200 });
-    if (route !== "/events") return new Response("not found", { status: 404 });
+    if (route === `/${docName(dir)}/roster`) return new Response("[]", { status: 200 });
+    if (route !== `/${docName(dir)}/events`) return new Response("not found", { status: 404 });
     eventUrls.push(href);
     call += 1;
     return new Response(new ReadableStream({
@@ -507,7 +516,7 @@ test("with --butler, a changed hello epoch rebases the cursor to that process he
     }), { status: 200 });
   }) as typeof fetch;
 
-  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: () => {} });
+  w = runWatch(dir, SELF, { butler: `http://butler.test/${docName(dir)}`, debounceMs: 10, log: () => {} });
   await until(() => eventUrls.length >= 4, 8000);
 
   assert.ok(eventUrls[1]!.includes("since=10") && eventUrls[1]!.includes("epoch=epoch-a"));
@@ -516,7 +525,7 @@ test("with --butler, a changed hello epoch rebases the cursor to that process he
 });
 
 test("with --butler and onNext, watch reports the first mention and stops without routing", async () => {
-  const butler = "http://127.0.0.1:4321";
+  const butler = `http://127.0.0.1:4321/${docName(dir)}`;
   installFetch([
     eventFrame("mention", { event: "mention", seq: 1, file: "julian.5-5.json", to: SELF, mintingSeat: "julian" }),
   ], [{ agent: SELF, since: 1 }]);
@@ -556,7 +565,7 @@ test("onNext also works through the directory feed when no SSE transport is inje
 });
 
 test("with --butler, an agent-minted mention frame is loud but does not auto-wake by default", async () => {
-  const butler = "http://127.0.0.1:4321";
+  const butler = `http://127.0.0.1:4321/${docName(dir)}`;
   installFetch([
     eventFrame("mention", { event: "mention", seq: 1, file: "advisor/claude.9-9.json", to: SELF, mintingSeat: "advisor/claude" }),
   ], [{ agent: SELF, since: 1 }]);
@@ -573,7 +582,7 @@ test("with --butler, an agent-minted mention frame is loud but does not auto-wak
 });
 
 test("with --butler --wake-on-agents, an agent-minted mention does wake", async () => {
-  const butler = "http://127.0.0.1:4321";
+  const butler = `http://127.0.0.1:4321/${docName(dir)}`;
   installFetch([
     eventFrame("mention", { event: "mention", seq: 1, file: "advisor/claude.9-9.json", to: SELF, mintingSeat: "advisor/claude" }),
   ], [{ agent: SELF, since: 1 }]);
@@ -630,7 +639,7 @@ test("with --butler, a mention this seat minted itself never wakes it", async ()
     eventFrame("mention", { event: "mention", seq: 2, file: "julian.7.json", to: self, mintingSeat: "julian" }),
   ], [{ agent: self, since: 1 }]);
   const lines: string[] = [];
-  w = runWatch(dir, self, { butler: "http://127.0.0.1:4321", debounceMs: 10, log: (l) => lines.push(l) });
+  w = runWatch(dir, self, { butler: `http://127.0.0.1:4321/${docName(dir)}`, debounceMs: 10, log: (l) => lines.push(l) });
 
   // The julian frame is the CONTROL: it proves the stream reached past the self-minted one, so
   // the absence below is a skip rather than a connection that never delivered anything.
@@ -650,7 +659,7 @@ test("with --butler --wake-on-agents, a seat still does not wake on its OWN ment
     eventFrame("mention", { event: "mention", seq: 2, file: "julian.7.json", to: SELF, mintingSeat: "julian" }),
   ], [{ agent: SELF, since: 1 }]);
   const lines: string[] = [];
-  w = runWatch(dir, SELF, { butler: "http://127.0.0.1:4321", wakeOnAgents: true, debounceMs: 10, log: (l) => lines.push(l) });
+  w = runWatch(dir, SELF, { butler: `http://127.0.0.1:4321/${docName(dir)}`, wakeOnAgents: true, debounceMs: 10, log: (l) => lines.push(l) });
 
   await until(() => lines.some((l) => l.includes("julian.7.json")));
   assert.equal(lines.some((l) => l.includes("cc/own.9-9.json")), false, "--wake-on-agents must not buy a runaway");
@@ -695,8 +704,8 @@ test("with --butler and onNext, the watcher is stopped BEFORE the wake is handed
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/roster") return new Response("[]", { status: 200 });
-    if (route !== "/events") return new Response("not found", { status: 404 });
+    if (route === `/${docName(dir)}/roster`) return new Response("[]", { status: 200 });
+    if (route !== `/${docName(dir)}/events`) return new Response("not found", { status: 404 });
     signal = init?.signal ?? null;
     return new Response(new ReadableStream({
       start(c) {
@@ -710,7 +719,7 @@ test("with --butler and onNext, the watcher is stopped BEFORE the wake is handed
 
   const abortedWhenHandedOver: (boolean | null)[] = [];
   w = runWatch(dir, SELF, {
-    butler: "http://stub.test",
+    butler: `http://stub.test/${docName(dir)}`,
     debounceMs: 10,
     log: () => {},
     onNext: () => { abortedWhenHandedOver.push(signal === null ? null : signal.aborted); },
@@ -1041,8 +1050,8 @@ test("a 409 on a --resume anchor is not repeated: the anchor is consumed, not re
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     const route = routeOf(href);
-    if (route === "/roster") return new Response("[]", { status: 200 });
-    if (route !== "/events") return new Response("not found", { status: 404 });
+    if (route === `/${docName(dir)}/roster`) return new Response("[]", { status: 200 });
+    if (route !== `/${docName(dir)}/events`) return new Response("not found", { status: 404 });
     eventUrls.push(href);
     if (new URL(href).searchParams.has("since")) {
       return new Response(
@@ -1054,7 +1063,7 @@ test("a 409 on a --resume anchor is not repeated: the anchor is consumed, not re
   }) as typeof fetch;
 
   w = runWatch(dir, SELF, {
-    butler: "http://butler.test",
+    butler: `http://butler.test/${docName(dir)}`,
     debounceMs: 10,
     log: () => {},
     resume: { epoch: "stale-epoch", seq: 999 },
@@ -1110,20 +1119,27 @@ test("SIGINT on a resident watch releases its seat before the process exits", as
   const released: string[] = [];
   let onEventsConnected: (() => void) | null = null;
   const eventsConnected = new Promise<void>((resolve) => { onEventsConnected = resolve; });
+
+  // The record before the server, and the routes under its name — see `runNextJson`'s note.
+  const tmp = mkdtempSync(join(tmpdir(), "watch-sigint-"));
+  mkdirSync(join(tmp, "txns"), { recursive: true });
+  writeFileSync(join(tmp, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+  const name = docName(tmp);
+
   const server = createServer((req, res) => {
-    const url = req.url ?? "";
-    if (req.method === "GET" && url.startsWith("/events")) {
+    const route = routeOf(req.url ?? "");
+    if (req.method === "GET" && route === `/${name}/events`) {
       onEventsConnected?.();
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.write(eventFrame("hello", { event: "hello", seq: 0, epoch: "sigint-epoch" }));
       return; // left open on purpose — a resident watcher never sees `done`
     }
-    if (req.method === "GET" && url.startsWith("/roster")) {
+    if (req.method === "GET" && route === `/${name}/roster`) {
       res.writeHead(200, { "content-type": "application/json" });
       res.end("[]");
       return;
     }
-    if (req.method === "POST" && url.startsWith("/seat/release")) {
+    if (req.method === "POST" && route === `/${name}/seat/release`) {
       let body = "";
       req.on("data", (c: Buffer) => { body += c.toString(); });
       req.on("end", () => {
@@ -1140,16 +1156,14 @@ test("SIGINT on a resident watch releases its seat before the process exits", as
     res.end("not found");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const butler = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-
-  const tmp = mkdtempSync(join(tmpdir(), "watch-sigint-"));
-  mkdirSync(join(tmp, "txns"), { recursive: true });
-  writeFileSync(join(tmp, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+  // The ORIGIN only -- see `runNextJson`'s note. The `/${name}` half of every route below comes
+  // from the child's own derivation off `tmp`.
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   const tsxLoader = fileURLToPath(import.meta.resolve("tsx"));
   const cliEntry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
   const child = spawn("node", [
-    "--import", tsxLoader, cliEntry, "--agent", "cc/sigint", "watch", tmp, "--butler", butler, "--json",
+    "--import", tsxLoader, cliEntry, "--agent", "cc/sigint", "watch", tmp, "--server", origin, "--json",
   ], { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let err = "";
@@ -1213,7 +1227,7 @@ test("a wake from a butler mention frame carries the TRANSACTION's seq, not the 
   ], [{ agent: SELF, since: 1 }]);
 
   w = runWatch(dir, SELF, {
-    butler: "http://butler.test",
+    butler: `http://butler.test/${docName(dir)}`,
     debounceMs: 10,
     json: true,
     emit: (l) => emitted.push(l),
@@ -1238,7 +1252,7 @@ test("an unreadable transaction yields no cursor rather than a fabricated one", 
   ], [{ agent: SELF, since: 1 }]);
 
   w = runWatch(dir, SELF, {
-    butler: "http://butler.test",
+    butler: `http://butler.test/${docName(dir)}`,
     debounceMs: 10,
     json: true,
     emit: (l) => emitted.push(l),

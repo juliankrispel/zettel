@@ -156,9 +156,9 @@ test("no free-text verb's usage line shows an option after its free text", () =>
     const usage = VERBS[verb]?.usage;
     assert.ok(usage, `${verb} is a free-text verb and must be documented`);
 
-    // Option groups look like `[--butler <url>]` and contain placeholders of their own, so they
+    // Option groups look like `[--server <origin>]` and contain placeholders of their own, so they
     // are MASKED OUT before locating the prose placeholder. Reading `lastIndexOf("<")` off the
-    // raw string finds `<url>` inside the option group instead, and the gate passes on exactly
+    // raw string finds `<origin>` inside the option group instead, and the gate passes on exactly
     // the line it exists to reject — measured, on the first draft of this test.
     const groups = [...usage!.matchAll(/\[--[^\]]*\]/g)];
     const masked = groups.reduce((acc, g) => acc.slice(0, g.index) + " ".repeat(g[0].length) + acc.slice(g.index + g[0].length), usage!);
@@ -196,7 +196,7 @@ const usageArgv = (usage: string): { argv: string[]; expect: Map<string, string 
       const name = inner[0]!.replace(/^--/, "");
       argv.push(`--${name}`);
       if (CLI_OPTIONS.value.includes(name)) {
-        // `--port N` and `--butler <url>` both take a value; the shape of the slot in the usage
+        // `--port N` and `--server <origin>` both take a value; the shape of the slot in the usage
         // line does not matter, only that the parser consumes ONE token after the flag.
         const v = name.endsWith("port") ? "0" : `V-${name}`;
         argv.push(v);

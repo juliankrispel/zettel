@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import * as net from "node:net";
 import { fetchRoster } from "../src/watch/dispatch.ts";
-import { routeOf } from "./stub-routes.ts";
+import { routeOf, docName } from "./stub-routes.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -176,14 +176,14 @@ test("a reply against an idle-exited butler is still written, and says what was 
     assert.ok(handle, "the fixture must actually produce a block handle before it is used");
 
     // Options are legal only BEFORE a free-text verb's prose (args.ts's `TEXT_AFTER`: `comment`
-    // stops option-scanning once verb+dir+handle are seen), so `--butler` has to sit ahead of
+    // stops option-scanning once verb+dir+handle are seen), so `--server` has to sit ahead of
     // "comment", not trail after the text -- trailing there makes it literal prose, not a flag,
     // and the roster read silently never happens. Same class the CLI's own parser calls out by
-    // name: "a silently-dropped --butlr http://... is a command that did something other than
+    // name: "a silently-dropped --servr http://... is a command that did something other than
     // what was asked while reporting success."
     const run = spawnSync(
       "node",
-      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/writer", "--butler", `http://127.0.0.1:${port}`,
+      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/writer", "--server", `http://127.0.0.1:${port}`,
        "comment", rec, handle, "hello @cc/never-written"],
       { env: seat("cc/writer"), encoding: "utf8" },
     );
@@ -232,8 +232,12 @@ test("a butler that answers with an unreadable roster still writes, and says so 
     // spawnCli, not spawnSync: this test's own `srv` is an in-process http.Server on THIS event
     // loop, and only an async spawn leaves that loop free to service it while the child waits on
     // fetchRoster's 100ms budget -- see spawnCli's own comment for what spawnSync did here.
+    // The flag names the ORIGIN ONLY; the CLI derives the document half of the base from `rec`,
+    // the dir it was already given (src/server-address.ts). Which is precisely what the recorded
+    // path below is here to prove -- the request still lands on `/<name>/roster`, and that name
+    // came from the directory rather than from anything the caller typed twice.
     const run = await spawnCli(
-      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/writer", "--butler", `http://127.0.0.1:${port}`,
+      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/writer", "--server", `http://127.0.0.1:${port}`,
        "comment", rec, handle, "hello @cc/never-written"],
       seat("cc/writer"),
     );
@@ -247,7 +251,7 @@ test("a butler that answers with an unreadable roster still writes, and says so 
     // The end-to-end path asked for the roster where it claims to. Without this the test passes
     // while the CLI asks for a route that does not exist: an unreachable roster and a MISADDRESSED
     // one produce identical stderr, and only one of them is the behaviour under test.
-    assert.deepEqual(asked, ["/roster"], "the roster was asked for at the wrong path");
+    assert.deepEqual(asked, [`/${docName(rec)}/roster`], "the roster was asked for at the wrong path");
   } finally {
     srv.close();
     rmSync(home, { recursive: true, force: true });

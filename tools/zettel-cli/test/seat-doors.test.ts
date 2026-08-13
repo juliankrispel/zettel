@@ -99,7 +99,7 @@ test("every write verb inherits the refusal, not just init", () => {
   }
 });
 
-test("watch requires a butler URL so the watched seat is mentionable", () => {
+test("watch requires a server origin so the watched seat is mentionable", () => {
   const d = fixture();
   try {
     const rec = join(d, "r.zettel");
@@ -109,7 +109,7 @@ test("watch requires a butler URL so the watched seat is mentionable", () => {
 
     const r = cli(["--agent", "cc/codex", "watch", rec], d);
     assert.notEqual(r.status, 0, `watch without --butler must refuse:\n${r.both}`);
-    assert.match(r.stderr, /requires --butler <url>/, r.both);
+    assert.match(r.stderr, /requires --server <origin>/, r.both);
     assert.match(r.stderr, /cannot offer @cc\/codex as a mention target/, r.both);
     assert.deepEqual(treeOf(rec), before, "watch refusal must not write into the record");
   } finally {

@@ -57,7 +57,7 @@ export interface VerbHelp {
 // CLAUDE.md tells guests every Example can be -- it parses, connects, is nulled by the butler
 // and cold-starts in silence, which is the failure a guest is least equipped to diagnose. A
 // placeholder refuses to be pasted instead.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN"] as const;
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "SERVER-ORIGIN"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -214,7 +214,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "the type for compatibility, but nothing emits it any more.",
   },
   comment: {
-    usage: "zettel comment [--butler <url>] [-m <message>] <dir> <block-handle> <text>",
+    usage: "zettel comment [--server <origin>] [-m <message>] <dir> <block-handle> <text>",
     example: `zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"`,
     prose:
       "Opens a thread anchored to a block. The text becomes the first reply, and the\n" +
@@ -270,7 +270,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "rehearsing against a copy first, comparing 'read --comments' before and after.",
   },
   reply: {
-    usage: "zettel reply [--butler <url>] [-m <message>] <dir> <thread-handle> <markdown>",
+    usage: "zettel reply [--server <origin>] [-m <message>] <dir> <thread-handle> <markdown>",
     example: `zettel reply thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
       "Replies to a thread. The handle may be thread=... or any reply=... inside it;\n" +
@@ -283,14 +283,14 @@ export const VERBS: Record<string, VerbHelp> = {
       "is content, not a separator.\n" +
       "\n" +
       "Markdown: bold, italic, links, `code`; a blank line starts a new paragraph.\n" +
-      "@seat mentions a seat that has WRITTEN here; add --butler to also mint\n" +
+      "@seat mentions a seat that has WRITTEN here; add --server to also mint\n" +
       "mentions for a seat CONNECTED right now, which is the only way to mention an\n" +
       "agent that has never written.\n" +
       "Options come BEFORE the markdown: everything after the thread handle is your\n" +
-      "text, verbatim, so a line of prose containing --butler stays prose.",
+      "text, verbatim, so a line of prose containing --server stays prose.",
   },
   answer: {
-    usage: "zettel answer [--butler <url>] [-m <message>] <dir> <thread-handle|reply-handle|wake-file> <markdown>",
+    usage: "zettel answer [--server <origin>] [-m <message>] <dir> <thread-handle|reply-handle|wake-file> <markdown>",
     example: `zettel answer thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
       "Agent-safe reply. The target may be a thread= handle, a reply= handle, or the\n" +
@@ -369,8 +369,8 @@ export const VERBS: Record<string, VerbHelp> = {
       "ZETTEL_AGENT, not in defaults.",
   },
   watch: {
-    usage: "zettel watch <dir> --butler <url> [--next] [--json] [--wake-on-agents] [--resume <token>]",
-    example: "zettel watch thesis.zettel --butler http://127.0.0.1:4321 --resume RESUME-TOKEN --next --json",
+    usage: "zettel watch <dir> --server <origin> [--next] [--json] [--wake-on-agents] [--resume <token>]",
+    example: "zettel watch thesis.zettel --server SERVER-ORIGIN --resume RESUME-TOKEN --next --json",
     prose:
       "Notices mentions of your seat while holding presence in the editor roster, so\n" +
       "people can mention you. Starts nothing: when nobody holds the seat it tells\n" +
@@ -397,11 +397,11 @@ export const VERBS: Record<string, VerbHelp> = {
 export const FRONT_PAGE = `zettel — a document, and your collaborators, in your codebase.
 
 QUICK START
-  zettel init <dir>                    create a record
-  zettel bootstrap                     teach agents to collaborate via the CLI
-  zettel edit <dir>                    open the editor in your browser
-  zettel read <dir>                    read it; add --markdown for Markdown
-  zettel watch <dir> --butler <url>    hold this seat's doorbell for mentions
+  zettel init <dir>                     create a record
+  zettel bootstrap                      teach agents to collaborate via the CLI
+  zettel edit <dir>                     open the editor in your browser
+  zettel read <dir>                     read it; add --markdown for Markdown
+  zettel watch <dir> --server <origin>  hold this seat's doorbell for mentions
 
 VERBS
 ${Object.entries(VERBS)
@@ -413,7 +413,7 @@ Details:  zettel <verb> --help
 Words:    a RECORD is a directory: one base document plus an append-only
           txns/ directory holding one file per attributed change. A BUTLER is
           the small server that hosts a record for live collaboration and
-          streams its events — 'watch --butler <url>' is how a session reaches
+          streams its events — 'watch --server <origin>' is how a session reaches
           one. Your DOORBELL is that stream narrowed to mentions of your seat.
 
 Identity: everything you write is attributed to your seat. 'zettel init' asks
@@ -457,6 +457,10 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           is dead the moment that butler restarts — it is accepted, then silently
           resolves to a cold start. The live one is printed by 'watch --next --json'
           under 'resume'; paste that, never a token from a transcript.
+          SERVER-ORIGIN is the scheme, host and port of your server and NOTHING
+          else — 'zettel edit' prints it as 'server:'. The document is never part
+          of it: that comes from the <dir> you pass, so one place keeps one
+          address and an origin naming a document is refused rather than believed.
 
 The record history is append-only: every change is a new attributed transaction under txns/. Remove writes tombstones;
 it never deletes a transaction or rewrites history.`;
@@ -480,5 +484,15 @@ export const renderHelp = (verb?: string): string => {
     ``,
     `Identity: --agent <name>, then ZETTEL_AGENT, then your git worktree name, then`,
     `          any record override, then your global human default when a terminal is present.`,
+    // Shown only for the verbs that take the flag, decided by READING the usage line rather than
+    // from a hand-kept list -- a list would be a second place to update, and therefore to forget.
+    ...(v.usage.includes("--server")
+      ? [
+        `Server:   --server <origin>, then ZETTEL_SERVER. Each falls through only when ABSENT:`,
+        `          one that is named but unreachable refuses rather than quietly using another.`,
+        `          The origin only — the document comes from the <dir> you already passed, so a`,
+        `          URL that names one too is refused instead of believed.`,
+      ]
+      : []),
   ].join("\n");
 };

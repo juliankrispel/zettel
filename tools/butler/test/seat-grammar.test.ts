@@ -2,7 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
@@ -36,7 +36,8 @@ const start = async (files: Record<string, string> = {}): Promise<void> => {
   }
   server = createButler(docDir);
   const port = await new Promise<number>((res) => server.listen(0, () => res((server.address() as AddressInfo).port)));
-  base = `http://127.0.0.1:${port}`;
+  // Origin PLUS the document's name -- shelf.ts's rule (last segment, `.zettel` stripped).
+  base = `http://127.0.0.1:${port}/${basename(docDir, ".zettel")}`;
 };
 
 const post = (name: string, body: string): Promise<Response> =>

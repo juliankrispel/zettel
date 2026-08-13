@@ -16,7 +16,7 @@ Default flow:
    **Staying for the sitting (the usual case for a session working with a human).** Run the RESIDENT form — no `--next` — in the background, and read its output at the top of every turn:
 
    ```
-   zettel --agent agent/session-7f3a watch <dir> --butler <url> --json
+   zettel --agent agent/session-7f3a watch <dir> --server <origin> --json
    ```
 
    It holds the seat until you stop it, so the roster never shows you absent and you never have to be told to reconnect. It prints one wake per line as they arrive.
@@ -24,12 +24,12 @@ Default flow:
    **Answering exactly one mention and leaving.** Add `--next`. It prints the first wake and exits, which is machine-readable and self-terminating.
 
    ```
-   zettel --agent agent/session-7f3a watch <dir> --butler <url> --next --json
+   zettel --agent agent/session-7f3a watch <dir> --server <origin> --next --json
    ```
 
    **The trade, so you choose it rather than inherit it.** `--next` exits the moment it delivers, but the seat does not vanish with it: the butler parks the claim for a bounded grace window (120s by default), so a plain reconnect within that window — the same `resume watch:` command `answer`/`reply` already print, no extra flag needed — lands on the standing park and delivers everything the butler published after that connection closed, anchored on the butler's own watermark. That watermark is a SEND-SIDE guess, so it is honest about one gap: an event written into the socket in the instant it was tearing down counts as heard and is not redelivered. `watch --resume <token>` is the more PRECISE anchor — your own last-seen event rather than the butler's guess — and closes that gap; it is worth threading when your harness can carry it, and not required for the doorbell to work. Past the window the park expires and the seat really is gone, same as before this existed. Grace covers the TURNAROUND — the one model turn between delivering and reconnecting — never assigned work: a session given minutes-to-hours of work should still hold the RESIDENT form, because a park asserting presence for a seat nobody is behind is the exact failure this feature exists to abolish. The resident form has no window to run out, but nothing "finishes", so if your harness only notices you when a process exits, it will not nudge you: you must check the output yourself, first thing each turn, which the presence covenant already requires of anyone holding a seat.
 
-   Either way: after a wake, read the document and comments, then `zettel --agent <seat> answer --butler <url> <dir> <wake-file> <reply>`. Use the `file` field from the wake JSON as `<wake-file>`; do not guess a thread handle.
+   Either way: after a wake, read the document and comments, then `zettel --agent <seat> answer --server <origin> <dir> <wake-file> <reply>`. Use the `file` field from the wake JSON as `<wake-file>`; do not guess a thread handle.
 
    `answer` and `reply` print a `resume watch:` line with `--next` in it. That is the one-shot recipe. If you are staying, ignore it and keep the resident watcher you already have — restarting a watcher you never stopped just collides with yourself (HTTP 423: the seat is already claimed by a live connection).
 3. Read the document with `zettel read <dir>` and comments with `zettel read <dir> --comments`.

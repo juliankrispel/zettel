@@ -23,6 +23,20 @@
  * stub's 404 and redden the test that was asking.
  */
 
+import { resolve } from "node:path";
+import { candidatesFor } from "../src/shelf.ts";
+
+/**
+ * The name a butler serves `dir` under, and therefore the prefix every route in this suite carries.
+ *
+ * Derived, never spelled out: a fixture directory is `mkdtemp`ed, so its name is not knowable when
+ * the test is written, and a hard-coded one would be a second rule that could disagree with the
+ * server's. `createButler` names itself through `candidatesFor` (server.ts) and `zettel edit`
+ * builds its base URL through the same call (edit.ts) -- this is that call, so a test asking
+ * `/${docName(dir)}/roster` is asking wherever those two agree to answer.
+ */
+export const docName = (dir: string): string => candidatesFor(resolve(dir))[0]!;
+
 /** The one place that unpacks fetch's three-shaped argument. */
 export const hrefOf = (url: string | URL | Request): string =>
   typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
