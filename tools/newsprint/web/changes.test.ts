@@ -11,9 +11,10 @@ import {
   turnInto,
   tx,
   type Doc,
+  type Reading,
   type Transaction,
 } from "@zettel/model";
-import { actInk, buildChangeActs, actsForBlock, type ChangesSource, type TxnFileRef, type ChangeAct } from "./changes.ts";
+import { actInk, buildChangeActs, actsForBlock, headingResolver, type ChangesSource, type TxnFileRef, type ChangeAct } from "./changes.ts";
 
 // A transaction envelope as it sits on disk. `txnFromJson` validates tv/agent/range/seq/meta/ops
 // and nothing else, so a fixture only has to be shaped like the real thing.
@@ -155,14 +156,21 @@ const article = (): Doc => doc(
 );
 
 /**
- * A source backed by two real docs and one real transaction: `before` at index 0, `after` (and
+ * A source backed by two real docs and one real transaction: `prior` at index 0, `next` (and
  * head) at index 1. Testing against real docs rather than a stub is the whole point -- a stubbed
  * excerpt proves the formatting and nothing about the lookup.
+ *
+ * THE PARAMETER NAMES ARE LOAD-BEARING, and not for readability. The obvious names are `before`,
+ * `after` and `txn` -- and an object literal naming all three is precisely the shape
+ * `packages/model/src/reading-hint-sites.test.ts` scans the whole repo for, because a `HintLink`
+ * may be constructed by exactly one audited function (`recordHint`) and by no other seam. Nothing
+ * here builds a HintLink; this is a lexical FALSE POSITIVE in a gate that is right to be lexical.
+ * Renaming these back would re-red a gate in another package, from a fixture in this one.
  */
-const twoStateSource = (before: Doc, after: Doc, txn: Transaction): ChangesSource => ({
+const twoStateSource = (prior: Doc, next: Doc, transaction: Transaction): ChangesSource => ({
   logKeys: () => [{ seq: 1, agent: "julian", counter: 0 }],
-  docAt: (count) => (count === 0 ? before : after),
-  logTxnAt: (index) => (index === 0 ? txn : null),
+  docAt: (count) => (count === 0 ? prior : next),
+  logTxnAt: (index) => (index === 0 ? transaction : null),
 });
 
 const oneAct = (source: ChangesSource) =>
@@ -226,6 +234,97 @@ test("a block above every heading has no heading rather than a borrowed one", ()
   const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 3, 0, [text(pid("julian", 0), "X")]));
 
   expect(oneAct(twoStateSource(before, before, txn)).blocks[0]?.heading).toBeUndefined();
+});
+
+// THE BOUND, MEASURED. `headingResolver` walks BACKWARDS through `blockAt` because the fence
+// (`scripts/whole-record-fence.test.ts`) forbids a whole-record enumeration on this layer -- and a
+// backward walk is only affordable because of its memo. This is the gate that stops someone
+// "simplifying" that memo away: without it, resolving N blocks under one heading costs
+// O(N^2) Reading calls (~156 for the 12 below, and it is the LEDGER's length that multiplies it
+// in production), and the pane's build sits behind the lane's lit set, which is recomputed on
+// every scheduled attribution paint.
+//
+// Counted, not timed -- ADR 022's own enforcement doctrine, for the same reason: a bound enforced
+// by wall time can hide behind a fast machine.
+describe("resolving many blocks under one heading is bounded", () => {
+  const BLOCKS = 12;
+
+  // One heading, then BLOCKS paragraphs beneath it. Built in a loop rather than by hand because
+  // the point is the COUNT of blocks; the fixtures above cover the hand-derived-offset idiom.
+  const section = (): Doc => doc(
+    marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"),
+    ...Array.from({ length: BLOCKS }, (_unused, i) => [
+      marker(pid("seed", (i + 1) * 10), "paragraph"),
+      text(pid("seed", (i + 1) * 10 + 1), `body ${i}`),
+    ]).flat(),
+  );
+
+  const counted = (reading: Reading): { readonly reading: Reading; readonly calls: () => number } => {
+    let calls = 0;
+    return {
+      reading: {
+        ...reading,
+        blockSpan: (markerId) => { calls++; return reading.blockSpan(markerId); },
+        blockAt: (offset) => { calls++; return reading.blockAt(offset); },
+      },
+      calls: () => calls,
+    };
+  };
+
+  const markers = () => Array.from({ length: BLOCKS }, (_unused, i) => pid("seed", (i + 1) * 10));
+
+  // Both directions, because a walk that is cheap in one order and quadratic in the other is not
+  // bounded -- it is lucky. Document order fills the memo from the top down; reverse order fills
+  // it in one long walk and then hits it every time after.
+  for (const [order, ids] of [
+    ["document order", markers()] as const,
+    ["reverse order", [...markers()].reverse()] as const,
+  ]) {
+    test(`every block is visited at most once, in ${order}`, () => {
+      const { reading, calls } = counted(readingOf(section()));
+      const resolve = headingResolver(reading);
+
+      for (const id of ids) expect(resolve(id)).toBe("Openings");
+
+      // Measured: 25 for 12 blocks, in either order -- one span per block plus the heading, and
+      // one step up per block. The bound is LINEAR; quadratic would be ~156.
+      expect(calls()).toBeLessThanOrEqual(2 * BLOCKS + 2);
+    });
+  }
+
+  // The half that matters most in production: a ledger is many acts over the SAME blocks. The
+  // second act must ask the record nothing at all.
+  test("a second act over the same blocks costs no reads", () => {
+    const { reading, calls } = counted(readingOf(section()));
+    const resolve = headingResolver(reading);
+    for (const id of markers()) resolve(id);
+
+    const afterFirst = calls();
+    for (const id of markers()) expect(resolve(id)).toBe("Openings");
+
+    expect(calls() - afterFirst).toBe(0);
+  });
+
+  // The lede case, memoized as an answer in its own right: `undefined` is a result, and a `Map`
+  // that HAS the key holds one. Re-walking the blocks above the first heading once each would be
+  // the same quadratic, wearing the absence as a disguise.
+  test("blocks above every heading answer undefined, once", () => {
+    const lede = doc(
+      ...Array.from({ length: BLOCKS }, (_unused, i) => [
+        marker(pid("seed", (i + 1) * 10), "paragraph"),
+        text(pid("seed", (i + 1) * 10 + 1), `body ${i}`),
+      ]).flat(),
+    );
+    const { reading, calls } = counted(readingOf(lede));
+    const resolve = headingResolver(reading);
+
+    for (const id of markers()) expect(resolve(id)).toBeUndefined();
+    const afterFirst = calls();
+    for (const id of markers()) resolve(id);
+
+    expect(afterFirst).toBeLessThanOrEqual(2 * BLOCKS + 2);
+    expect(calls() - afterFirst).toBe(0);
+  });
 });
 
 // An act the log does not carry has no "own position", so it has no honest footprint. The empty

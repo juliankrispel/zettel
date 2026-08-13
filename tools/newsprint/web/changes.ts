@@ -98,29 +98,60 @@ const parseKey = (key: string): PositionId => {
 };
 
 /**
- * `agent:counter` -> the heading standing at or above that block, for every block in the doc.
+ * The heading standing at or above a block, resolved through `Reading` ALONE.
  *
- * ONE `runs()` PASS, which is `attribution.ts`'s `blockCaptions` idiom next door -- not a second
- * projection. `Reading` deliberately exposes no document-order enumeration, and the tempting
- * substitute is a trap worth naming so nobody reaches for it later: walking backwards with
- * `blockAt` (which IS strictly-preceding, and so is the right primitive for one step) costs
- * O(blocks above) per block per act, i.e. quadratic across a long ledger. One forward pass is
- * linear and is paid once per build.
+ * BOUNDED BY CONSTRUCTION, and that is the requirement rather than a nicety.
+ * `scripts/whole-record-fence.test.ts` forbids an unbounded whole-record read on this
+ * keypress-reachable layer, so enumerating every block to build a heading index -- what this
+ * function did in its first form, with `doc.store.runs()` -- is not available here. Nor is
+ * `attribution.ts`'s neighbouring `store.runs()`, however much it looks like a licence: that
+ * allowlist row is rowClass "migrate", which is grandfathered debt awaiting migration, not a
+ * pattern to copy. The fence's own message says what is owed instead: "a read on this layer must
+ * become BOUNDED -- use a Reading method".
  *
- * A block with no heading above it is ABSENT from the map rather than mapped to a stand-in
- * string. The caller renders that absence; it does not borrow the next heading down.
+ * `blockAt` answers with the nearest STRICTLY PRECEDING marker. That asymmetry is normally the
+ * composition hazard `reading.ts`'s own header warns about -- and it is exactly the right
+ * primitive for ONE step backwards, which is all this walk ever takes at a time.
+ *
+ * THE MEMO IS WHAT MAKES THIS CHEAP RATHER THAN QUADRATIC, and it is the whole reason a backward
+ * walk is affordable at all. Each walk stops at the first block whose answer is already known, and
+ * every block it passed on the way is recorded with the answer, so across ONE build each block is
+ * visited at most once no matter how many acts touched it. Remove the memo and this becomes
+ * O(blocks above) per block per act -- quadratic across a long ledger, which is the trap the old
+ * forward pass existed to avoid and which this cache closes without the whole-record read. Gated
+ * by "resolving many blocks under one heading is bounded" in changes.test.ts.
+ *
+ * A block with no heading above it answers `undefined` rather than a stand-in string. The caller
+ * renders that absence; it does not borrow the next heading down. `undefined` is MEMOIZED as an
+ * answer in its own right -- a `Map` that has the key holds a real result, so the lede paragraphs
+ * above the first heading are not re-walked once each.
+ *
+ * EXPORTED FOR ITS GATE, and for nothing else -- `buildChangeActs` is the only caller. The claim
+ * this function makes is about CALL COUNTS, and a call count can only be measured by handing the
+ * thing a counting `Reading`; a bound asserted in prose is a comment, not a contract.
  */
-const headingsOf = (doc: Doc, reading: Reading): ReadonlyMap<string, string> => {
-  const out = new Map<string, string>();
-  let heading: string | undefined;
-  for (const run of doc.store.runs()) {
-    if (run.deleted === true || run.kind !== "marker") continue;
-    const span = reading.blockSpan(run.id);
-    if (span === null) continue; // a marker with no block of its own
-    if (HEADING_TYPES.has(span.effectiveType)) heading = span.text;
-    if (heading !== undefined) out.set(`${run.id.agent}:${run.id.counter}`, heading);
-  }
-  return out;
+export const headingResolver = (reading: Reading): ((markerId: PositionId) => string | undefined) => {
+  const memo = new Map<string, string | undefined>();
+  return (markerId) => {
+    // The blocks passed on the way down, all of which inherit whatever this walk finds.
+    const chain: string[] = [];
+    let at: PositionId | null = markerId;
+    let answer: string | undefined;
+    while (at !== null) {
+      const key = `${at.agent}:${at.counter}`;
+      if (memo.has(key)) { answer = memo.get(key); break; }
+      const span = reading.blockSpan(at);
+      if (span === null) break; // no block here -- nothing to inherit, and nothing above to ask
+      if (HEADING_TYPES.has(span.effectiveType)) { answer = span.text; memo.set(key, answer); break; }
+      chain.push(key);
+      // `contentStart` IS the marker's own offset + 1, so this is the marker's own offset -- and
+      // `blockAt` is strictly preceding, which makes it the block one step above. Asking about
+      // `contentStart` itself would answer with THIS block and loop forever.
+      at = reading.blockAt(span.contentStart - 1);
+    }
+    for (const key of chain) memo.set(key, answer);
+    return answer;
+  };
 };
 
 // Keyed the way `attention-persistence.ts` keys its scope: a JSON array, so no separator
@@ -157,25 +188,29 @@ export const buildChangeActs = (
   let headCache: {
     readonly doc: Doc;
     readonly reading: Reading;
-    readonly headings: ReadonlyMap<string, string>;
+    readonly headingFor: (markerId: PositionId) => string | undefined;
   } | undefined;
   const head = () => (headCache ??= (() => {
     const d = source.docAt(keys.length);
     const reading = readingOf(d);
-    return { doc: d, reading, headings: headingsOf(d, reading) };
+    // ONE resolver for the whole build, because its memo is what bounds the backward walks.
+    // Minting one per act would throw the shared answers away between acts and put the quadratic
+    // cost straight back -- see `headingResolver`'s own header.
+    return { doc: d, reading, headingFor: headingResolver(reading) };
   })());
 
   const blocksOf = (logIndex: number): readonly ActBlock[] => {
     const txn = source.logTxnAt(logIndex);
     if (txn === null) return [];
-    const { doc: headDoc, reading, headings } = head();
+    const { doc: headDoc, reading, headingFor } = head();
     return footprintOf(headDoc, [txn]).flatMap((key): ActBlock[] => {
+      const id = parseKey(key);
       // Non-null by construction: every key `footprintOf` returns names a LIVE block marker.
       // Refusing rather than substituting if that ever stops holding -- a row naming nothing is
       // worse than one row fewer.
-      const span = reading.blockSpan(parseKey(key));
+      const span = reading.blockSpan(id);
       if (span === null) return [];
-      const heading = headings.get(key);
+      const heading = headingFor(id);
       return [{
         key,
         handle: span.key, // BlockSpan.key IS serializePositionId(markerId)
