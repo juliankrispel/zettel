@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,8 +86,21 @@ test("--unset takes a mark NAME when it resolves uniquely, and refuses when it d
   zettel(["mark", dir, handle, "--unset", "checked"]);
   assert.equal(marksOf(dir, handle).state.some((m) => m.type === "checked"), false);
 
+  // TWO LIVE CLAIMS OF ONE NAME NO LONGER COME FROM TWO `--set`s -- since 0.4.0 a `--set`
+  // retires the incumbent by name, so it cannot manufacture the ambiguity it then refuses to
+  // resolve. They still arise the way they really arise: two seats acting CONCURRENTLY, neither
+  // having seen the other. That is the fixture this arm needs, and it is a truer one.
   zettel(["mark", dir, handle, "--set", "checked=true"]);
-  zettel(["mark", dir, handle, "--set", "checked=false"]);
+  const forked = `${dir}.forked`;
+  cpSync(dir, forked, { recursive: true });
+  zettel(["--agent", "aaa", "mark", dir, handle, "--set", "checked=false"]);
+  zettel(["--agent", "zzz", "mark", forked, handle, "--set", "checked=true"]);
+  const here = new Set(readdirSync(join(dir, "txns"), { recursive: true, encoding: "utf8" }));
+  for (const f of readdirSync(join(forked, "txns"), { recursive: true, encoding: "utf8" })) {
+    if (!here.has(f) && f.endsWith(".json")) cpSync(join(forked, "txns", f), join(dir, "txns", f));
+  }
+  assert.equal(marksOf(dir, handle).state.filter((m) => m.type === "checked").length, 2,
+    "the concurrent pair must leave two live claims for the refusal to have anything to refuse");
   assert.throws(() => zettel(["mark", dir, handle, "--unset", "checked"]), /two|ambiguous|more than one/i,
     "a name matching several live claims must refuse and name the handles, never guess");
 });

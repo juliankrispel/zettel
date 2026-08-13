@@ -44,7 +44,7 @@ import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
 import { GRAIN_NAME, requireHandle, resolveHandle } from "./handles.ts";
 import {
-  blockMarks, renderBlockMarks, renderRevisionAnchorImpacts, revisionAnchorImpacts,
+  blockMarks, markHolderLines, renderBlockMarks, renderRevisionAnchorImpacts, revisionAnchorImpacts,
 } from "./block-marks.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
@@ -1103,9 +1103,24 @@ const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: s
       );
     }
     const value = eq < 0 ? true : parseMarkValue(setArg.slice(eq + 1));
-    writeTxn(dir, withTxnMessage(c.setMarkerMark(range.markerOffset, name, value, Date.now()), message));
+    // RETIRE-THEN-ADD (ADR 019), not a rival claim. A bare add competes in a register ordered by
+    // agent NAME, so a lower-sorting seat could never change an incumbent's mark -- while this
+    // line printed success. Retirement does not compete, so it does not need to outrank.
+    const { file, retired } = c.replaceMarkerMark(range.markerOffset, name, value, Date.now());
+    writeTxn(dir, withTxnMessage(file, message));
     const folds = FOLDED_BY[name] ?? "no known reader folds this mark";
     console.log(`set ${name} = ${JSON.stringify(value)} on ${target}${actingSuffix()} — ${folds}`);
+    if (retired.length > 0) {
+      console.log(`retired ${retired.length} prior claim${retired.length === 1 ? "" : "s"} by name: ${retired.join(", ")}`);
+    }
+    // THE RECEIPT IS NOT COSMETIC. Retire-then-add is read-then-write, and an append-only record
+    // has no compare-and-swap: if a concurrent writer took the name between the read and this
+    // write, both retire a stale set and the two adds tie on `pidCompare` after all. So re-read
+    // from disk and say who holds the name NOW. A receipt that reports only your own append is
+    // true about what you wrote and silent about what is true -- which is the whole defect this
+    // slice exists to close.
+    const seat = requireAgent(dir);
+    for (const line of markHolderLines(clientFor(dir, seat).doc, seat, range.markerId, name, value)) console.log(line);
     return;
   }
 

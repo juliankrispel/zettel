@@ -313,6 +313,12 @@ export const VERBS: Record<string, VerbHelp> = {
       "passed through — the model decides what is valid, not this CLI — but the\n" +
       "echo says whether any current reader folds the name you used, so a typo\n" +
       "is recorded rather than refused and still does not wear a clean receipt.\n" +
+      "--set on a name someone already holds RETIRES their claim by name and\n" +
+      "then adds yours, so it works whatever your seat is called. A bare add\n" +
+      "would compete in a register ordered by agent name, where a lower-sorting\n" +
+      "seat can never win. The receipt always says who holds the name after the\n" +
+      "write, because a concurrent claim can still take it and ties are decided\n" +
+      "by name rather than by who wrote last.\n" +
       "--unset takes a mark handle from 'read --block <handle> --marks', or a\n" +
       "mark name when exactly one live claim carries it; several claims refuse\n" +
       "and print their handles rather than guessing which you meant.\n" +
