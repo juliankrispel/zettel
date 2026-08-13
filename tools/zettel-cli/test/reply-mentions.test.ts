@@ -10,6 +10,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { doc, marker, text, pid, serialize, serializePositionId } from "@zettel/model";
 import { mentionedSeats } from "@zettel/marginalia";
+import { routeOf } from "./stub-routes.ts";
 
 // Board row 19: a brand-new agent seat could not be mentioned from the CLI.
 //
@@ -181,7 +182,12 @@ test("a slow roster does not hold up a reply", async () => {
   const ROSTER_DELAY_MS = 10_000;
   let answered = false;
   const pending: NodeJS.Timeout[] = [];
-  const slow = createServer((_req, res) => {
+  const slowAsked: string[] = [];
+  const slow = createServer((req, res) => {
+    // Recorded, because this server answers every path identically and the assertion below is about
+    // ORDERING, not content: a misaddressed request would be just as slow as a correct one, and the
+    // test would keep passing while proving nothing about which document was asked for.
+    slowAsked.push(routeOf(req.url ?? ""));
     const t = setTimeout(() => {
       answered = true;
       res.writeHead(200, { "content-type": "application/json" });
@@ -201,6 +207,7 @@ test("a slow roster does not hold up a reply", async () => {
     assert.match(r.stdout, /replied to/);
     assert.match(r.stderr, /did not answer within 100ms/, "a genuine timeout, not a refused or unusable roster");
     assert.deepEqual(seatsSummoned(dir), [], "a roster that missed the send budget cannot mint a fresh-seat mention");
+    assert.deepEqual(slowAsked, ["/roster"], "the roster was asked for at the wrong path");
   } finally {
     for (const t of pending) clearTimeout(t);
     slow.close();

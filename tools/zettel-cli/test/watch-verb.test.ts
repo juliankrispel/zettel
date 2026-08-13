@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runWatch, parseResume, type Watcher } from "../src/watch/index.ts";
+import { routeOf } from "./stub-routes.ts";
 
 // The whole loop, wired: notice -> decide -> debounce -> route. There is no spawn step any more
 // (2026-07-28 descope), so the observable is the LOG LINE rather than an injected spawn callback —
@@ -76,8 +77,9 @@ const installFetch = (frames: readonly string[], roster: readonly { agent: strin
   restoreFetch = () => { globalThis.fetch = real; };
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/roster")) return new Response(JSON.stringify(roster), { status: 200 });
-    if (href.includes("/events")) {
+    const route = routeOf(href);
+    if (route === "/roster") return new Response(JSON.stringify(roster), { status: 200 });
+    if (route === "/events") {
       return new Response(new ReadableStream({
         start(controller) {
           for (const frame of frames) controller.enqueue(new TextEncoder().encode(frame));
@@ -107,13 +109,14 @@ const stubButler = (
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/seat/release")) {
+    const route = routeOf(href);
+    if (route === "/seat/release") {
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { seat?: string }) : {};
       if (typeof body.seat === "string") onRelease?.(body.seat);
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
-    if (href.includes("/roster")) return new Response("[]", { status: 200 });
-    if (href.includes("/events")) {
+    if (route === "/roster") return new Response("[]", { status: 200 });
+    if (route === "/events") {
       onEventsUrl?.(href);
       return new Response(new ReadableStream({
         start(c) {
@@ -301,7 +304,8 @@ test("with --butler, a stale event cursor reports the butler's refusal text", as
   restoreFetch = () => { globalThis.fetch = real; };
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/events")) {
+    const route = routeOf(href);
+    if (route === "/events") {
       return new Response(
         JSON.stringify({ error: "events cursor 0 is older than retained event floor 4; reconnect without since" }),
         { status: 409, headers: { "content-type": "application/json" } },
@@ -329,7 +333,8 @@ test("with --butler, a 409 logs that the reconnect is falling back to a cold sta
   restoreFetch = () => { globalThis.fetch = real; };
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/events")) {
+    const route = routeOf(href);
+    if (route === "/events") {
       return new Response(
         JSON.stringify({ error: "events cursor 0 is older than retained event floor 4; reconnect without since" }),
         { status: 409, headers: { "content-type": "application/json" } },
@@ -374,7 +379,8 @@ test("with --butler, a duplicate seat claim is terminal instead of retried", asy
   let eventCalls = 0;
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/events")) {
+    const route = routeOf(href);
+    if (route === "/events") {
       eventCalls += 1;
       return new Response(
         JSON.stringify({ error: `seat ${JSON.stringify(SELF)} is already claimed by a live connection` }),
@@ -401,8 +407,9 @@ test("a 409 events-floor rejection drops the cursor instead of looping", async (
   let call = 0;
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/roster")) return new Response("[]", { status: 200 });
-    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    const route = routeOf(href);
+    if (route === "/roster") return new Response("[]", { status: 200 });
+    if (route !== "/events") return new Response("not found", { status: 404 });
     eventUrls.push(href);
     call += 1;
     if (call === 1) {
@@ -423,7 +430,7 @@ test("a 409 events-floor rejection drops the cursor instead of looping", async (
         },
       }), { status: 200 });
     }
-    if (href.includes("since=")) {
+    if (new URL(href).searchParams.has("since")) {
       return new Response(
         JSON.stringify({ error: "events cursor 7 is older than retained event floor 90; reconnect without since to avoid a silent gap" }),
         { status: 409, headers: { "content-type": "application/json" } },
@@ -447,8 +454,9 @@ test("with --butler, hello baselines the reconnect cursor before any replay", as
   let call = 0;
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/roster")) return new Response("[]", { status: 200 });
-    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    const route = routeOf(href);
+    if (route === "/roster") return new Response("[]", { status: 200 });
+    if (route !== "/events") return new Response("not found", { status: 404 });
     eventUrls.push(href);
     call += 1;
     return new Response(new ReadableStream({
@@ -482,8 +490,9 @@ test("with --butler, a changed hello epoch rebases the cursor to that process he
   let call = 0;
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/roster")) return new Response("[]", { status: 200 });
-    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    const route = routeOf(href);
+    if (route === "/roster") return new Response("[]", { status: 200 });
+    if (route !== "/events") return new Response("not found", { status: 404 });
     eventUrls.push(href);
     call += 1;
     return new Response(new ReadableStream({
@@ -685,8 +694,9 @@ test("with --butler and onNext, the watcher is stopped BEFORE the wake is handed
   let signal: AbortSignal | null = null;
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/roster")) return new Response("[]", { status: 200 });
-    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    const route = routeOf(href);
+    if (route === "/roster") return new Response("[]", { status: 200 });
+    if (route !== "/events") return new Response("not found", { status: 404 });
     signal = init?.signal ?? null;
     return new Response(new ReadableStream({
       start(c) {
@@ -1030,10 +1040,11 @@ test("a 409 on a --resume anchor is not repeated: the anchor is consumed, not re
   restoreFetch = () => { globalThis.fetch = real; };
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/roster")) return new Response("[]", { status: 200 });
-    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    const route = routeOf(href);
+    if (route === "/roster") return new Response("[]", { status: 200 });
+    if (route !== "/events") return new Response("not found", { status: 404 });
     eventUrls.push(href);
-    if (href.includes("since=")) {
+    if (new URL(href).searchParams.has("since")) {
       return new Response(
         JSON.stringify({ error: "events cursor 999 is older than retained event floor 4; reconnect without since" }),
         { status: 409, headers: { "content-type": "application/json" } },
