@@ -1,0 +1,248 @@
+# Seat grace period
+
+**Date:** 2026-08-13
+**Status:** accepted
+**Scope:** `tools/butler` (seat lifetime, replay anchor, idle accounting), `tools/zettel-cli`
+(`watch`, and the `resume watch:` footer `answer`/`reply` print). No model changes, no record
+bytes. Board row 45.
+
+## Problem
+
+`zettel watch --next` exits the moment it delivers a wake. The seat it held goes with it: the SSE
+connection closes, `unregisterClient` drops the seat, and the roster no longer lists it. The
+holder is mid-answer — it is *more* present than at any other moment — and the butler says it is
+gone.
+
+That matters because **the dispatch rule routes on the roster**
+(`docs/superpowers/specs/2026-07-26-zettel-watch-design.md` Part B: roster-present → the holder
+answers; roster-absent → spawn). Every `answer` a session writes opens a window in which some other
+watcher can conclude the seat is unheld. Measured across one day's sessions on 2026-08-12, *every*
+`answer`/`reply` opened one, and the CLI's own `resume watch:` footer teaches the pattern that
+opens it.
+
+**The roster blink is the visible half. The invisible half is worse: the window silently eats
+mentions.**
+
+`runWatch` seeds `seen` from `listTxnFiles(txnsDir)` at startup, and `connectButlerEvents` drops
+any mention whose file is in `seen` with `"stale mention replay … already on disk at start;
+ignoring"`. A fresh one-shot watcher also starts with `epoch = null`, so it connects without
+`since` and goes straight to live. A mention txn that lands during the window is therefore on disk
+by the time the next watcher starts: it is neither replayed nor woken on, and the miss is reported
+as a *suppression* — it reads as correct behaviour. For the duration of the window the seat is not
+merely absent from the roster, it is unreachable.
+
+The resident form (`watch` with no `--next`) has neither hole, but nothing ever exits, so a harness
+whose only wake signal is *a process finished* gets no push from it. **Holding presence and being
+woken were mutually exclusive**, which is why nobody chose the better mode.
+
+## Rejected
+
+**`watch --exec <cmd>`** — resident, running a command per wake. Larger, and it invents a
+process-spawn story this verb deliberately deleted (`watch/index.ts`: the spawn path is gone
+because a spawn turns a mention into remote code execution).
+
+**Park every seated disconnect.** No protocol change, but a closed browser tab and a finished
+session both linger in the roster. The roster then lies in the direction that makes a watcher stand
+down and spawn nobody — the black-hole failure `CLAUDE.md` already names, merely time-boxed.
+
+**`POST /seat/park` at teardown.** Needs a successful round-trip at the least reliable moment in a
+process's life, and fails exactly in the case rows 38/39 tell us to design for: the parent that
+dies impolitely. The grace must be established while the connection is healthy.
+
+## Design
+
+The fix is row 39's lesson — *the decision IS the connection* — applied to seats rather than
+butlers. A one-shot watcher declares, at connect time and while everything is healthy, that its
+seat should survive a disconnect; the butler holds the claim for a bounded window; the returning
+watcher resumes it.
+
+### The three ways a seated connection can end
+
+| End | What the butler does |
+|---|---|
+| **Severed** — process killed, socket dropped, machine asleep | Parks for the granted window |
+| **Delivered-and-returning** — `--next` handed over a wake and stopped | Parks. This is the case the row exists for |
+| **Leaving** — Ctrl-C, seat refused, a session that is done | **Releases.** No park; the seat is gone on the spot |
+
+### A park is a seat the butler still owes
+
+`tools/butler/src/clients.ts` already declares itself "THE ONE PLACE the client set and the seat
+roster change together". The park map lives **there**, not beside it: a park map maintained
+anywhere else would be a second roster under another name. `unregisterClient` gains the decision —
+drop the seat as today, or move it into `parks`.
+
+The file's invariant widens honestly:
+
+> **`roster = seats ∪ parks`**, and `seats ⊆ clients` still holds.
+
+A park holds: the seat name, the `since` timestamp (so a resuming holder's age does not reset), the
+**watermark** — the highest event seq the butler wrote to that connection — and the expiry timer.
+
+Grace is requested on the connection that will need it: `/events?as=<seat>&grace=<ms>`.
+`handleEvents` remembers the granted value on the connection, so a severance the client never saw
+coming is covered by a fact the butler already holds. **No `grace`, no park**: browsers and
+resident watchers behave byte-for-byte as they do today.
+
+`MAX_GRACE_MS = 300_000` is a butler constant; the door grants `min(requested, MAX_GRACE_MS)` and
+`hello` echoes the granted value. Without the ceiling, one buggy caller sending `grace=86400000`
+both voids the retention arithmetic below and — since parks now count as reasons to exist — pins
+the butler alive for a day. The event-retention comment cites the constant, so "1024 retained
+events against a park of at most 300s" is checkable rather than asserted.
+
+### Resume, and whose word anchors the drain
+
+A claim arriving for a parked seat **is the holder returning** — the seat name is the only identity
+the butler has. `handleEvents`'s 423 already says "already claimed by a **live** connection", and a
+park has no live connection, so the claim is admitted: the timer is cancelled, `since` restored,
+and the event log drained.
+
+**The drain anchor is the reader's word, not the sender's.** A send-side watermark measures what
+left the butler, not what the watcher heard — and a write into a dying socket succeeds into the
+kernel buffer and evaporates, so the events most likely to be lost are exactly the ones just before
+the disconnect. Only the reader knows what it read.
+
+The returning process is a *new* process, so the reader's word has to survive a process boundary.
+It travels the one channel that provably does: the footer the agent already copies by hand.
+`watch --next` prints — and `answer`/`reply` embed in their `resume watch:` line — a **resume
+token**, `<epoch>.<seq>`: the client's own last-processed seq, stamped with the butler epoch it
+belongs to. `zettel watch --resume <token>` sends both. `--next --json` carries the same token in
+its JSON for scripted harnesses.
+
+Anchor precedence, exhaustively:
+
+| Claim | Anchor | What `hello` says |
+|---|---|---|
+| Token present, epoch matches | The client's seq | anchored on the client's word |
+| Token absent, park exists | The park's watermark | anchored on the butler's guess |
+| Token present, **epoch differs** | **None — cold start** | the token names an epoch this butler has never seen |
+
+The third row is not a fallback to the watermark, and this is the correction that matters: an epoch
+mismatch means the butler *restarted*. Parks live in butler memory and so does the event log; both
+died with the old process. There is no park to resume, no watermark to fall back to, and nothing to
+drain. It resolves to a cold start, and must be built as one.
+
+### The rule that makes redelivery wake anyone
+
+Without this, everything above is theatre. `runWatch` seeds `seen` from disk and drops any mention
+already on disk. Every gap mention is on disk by the time the next process starts, so the archive
+rule eats exactly the frames the park went to the trouble of retaining.
+
+> **A butler-supplied drain anchor outranks the disk seed.** When `hello` reports an *anchored*
+> drain, archive suppression does not apply to that connection.
+
+The disk seed is only ever a proxy for "what this seat has already heard", correct at a cold start
+and strictly worse than a watermark whenever one exists.
+
+**The key is the anchor, not the resume.** Suppression lifts only when the drain is anchored —
+client's word or same-epoch watermark — and **never** on an epoch mismatch. Keying it on "hello
+reports a resume" would let a restarted butler lift suppression with no drain bound, replaying
+every on-disk mention as a wake.
+
+**Why the lift cannot double-wake, said once here because a later reader will fear it:** the drain
+window is `(anchor, head]`. Everything at or below the anchor is by definition what the seat
+already heard, and it is never sent. Nothing the seat has already answered can replay, so lifting
+the disk-seed suppression cannot resurrect the archive — it can only deliver the unheard tail.
+
+### The goodbye path
+
+`POST /seat/release {seat}` is the third ending. It is written so ordering cannot bite: it expires
+any existing park **and** sets a "leaving" mark consulted at disconnect, so it produces the same
+outcome whether it lands before or after the socket closes.
+
+**The mark is scoped to the connection currently holding the seat.** An unscoped one-shot mark
+outlives its occasion: release lands, the socket does not close (a duplicate release, a script
+firing early, a stop path that then does not stop), the mark sits there — and an hour later a
+genuine severance of that same connection, the exact case parks exist for, is silently converted
+into a release. The mark is consumed only by *that* connection's unregister, and a new claim on the
+seat clears it.
+
+`runWatch` releases on its stop paths; only the `onNext` delivery path stops without one. The
+release is best-effort with a short timeout: if it fails, the connection falls through to a park,
+which is the correct fallback, because "I could not say goodbye" is a severance.
+
+Like `?as=` itself, `POST /seat/release` is an **unauthenticated self-claim** — the butler stores
+and acts on whatever the caller says. That is the existing presence contract (server.ts § presence
+seats), stated here so the networked rung inherits the fact rather than the assumption.
+
+### Idle accounting
+
+`idle.clientsChanged(clients.size)` becomes a count of **reasons to exist** — clients plus parks —
+and the method is renamed to say so. `idle.ts`'s doctrine is that continued existence requires an
+ongoing reason, and a promise to hold a seat is one. The rename is not cosmetic: a method called
+`clientsChanged` receiving clients-plus-parks is the quiet lie that costs a later reader an
+afternoon. Without this, a 120s park and a 120s idle countdown start together and race, and the
+butler can exit out from under a seat it promised to hold.
+
+### Expiry is a discard, not a receipt
+
+On expiry the butler drops the seat, the watermark and the timer, tells idle, and broadcasts
+presence. It **acknowledges nothing**: no event is marked delivered anywhere, so events between the
+anchor and expiry remain unread by construction. It logs the one thing it uniquely knows at that
+moment:
+
+```
+park for <seat> expired with <n> mention(s) unread since seq <w>
+```
+
+### Two calls made without asking
+
+**The roster does not distinguish parked from live.** Not blinking is the entire point, and a
+`parked: true` field is an attractive nuisance: the consumer that branches on it is the blink,
+reinvented. The distinction stays server-internal.
+
+**A watermark older than the retained event floor is not silently substituted.** The drain starts
+at the floor and `hello` reports both numbers, so the CLI can say what it could not replay.
+Retention is 1024 events against a park of at most 300s, so this is vanishingly rare — which is
+precisely why it must not be silent.
+
+Selection state is still cleared at disconnect (a parked watcher has no selection); `working`
+claims are seat-keyed and untouched.
+
+## What this does not fix
+
+After an **expiry**, a cold-start watcher still declines to wake on on-disk mentions via the
+pre-existing archive rule, so mentions that arrived in an expired window get no doorbell; the human
+path (`zettel read <dir> --comments`) is how they surface. That hole is older than this row and
+this slice does not close it. With the resume token in the footer the practical path never reaches
+expiry. **Named, not fixed.**
+
+## Gates
+
+Red-first on every gate. Mutation checks are measured **at gate granularity**, not suite
+granularity — a neighbouring test absorbing the failure is how a decorative gate hides.
+
+1. **The roster never blinks.** A seated connection with grace closes; every `presence` frame and
+   every `/roster` read across the window contains the seat; after N, none do.
+2. **Resume is admitted, not 423'd**, and `since` survives, so the holder's age does not reset.
+3. **End-to-end, the gate this row exists for:** a real butler and a real `zettel watch --next`; a
+   mention lands during the park; the returning watcher **wakes on it** despite the file being on
+   disk.
+4. **The claimant's word beats the guess.** (a) A token whose seq is *older* than the butler's
+   watermark drains from the token. (b) **Epoch mismatch is constructed, not asserted by fiat:**
+   restart the butler, present the now-stale token, and assert the cold-start behaviour —
+   suppression stays in force, no drain, `hello` names the unknown epoch. A gate that passes
+   against a state the system cannot reach is green paint.
+5. **Leaving does not park.** Release before close and release after close both leave the roster
+   empty immediately; and — the stale-mark arm — release fired, connection stays up, later
+   severance **still parks**.
+6. **No grace, no change.** Behaviour byte-identical to today.
+7. **Parks defer idle-exit**, and the butler exits after the park expires.
+8. **Clamp and echo.** A `grace` above the ceiling is granted the ceiling, and `hello` says so.
+9. **Pin 4, rewritten rather than retired.** `tools/butler/test/clients.test.ts`'s invariant test
+   asserts `roster = seats ∪ parks`, keeping a negative arm: a seat in neither set never appears in
+   `rosterJson`. Widening an invariant makes the old assertion vacuous the moment parks exist; a
+   green gate whose claim quietly narrowed is the counted-red lesson in reverse.
+
+Mutation checks: delete the watermark-outranks-disk-seed rule → gate 3 red. Make release park
+anyway → gate 5 red. Count only clients in idle → gate 7 red.
+
+## Files
+
+- `tools/butler/src/clients.ts` — the park map, the widened invariant, the leaving mark
+- `tools/butler/src/server.ts` — `grace=` at the door, clamp and echo, anchored drain on resume,
+  `POST /seat/release`, expiry log line
+- `tools/butler/src/idle.ts` — reasons-to-exist rename
+- `tools/zettel-cli/src/watch/index.ts` — declare grace on the one-shot form, release on stop
+  paths, the resume token, suppression lift on an anchored drain
+- `tools/zettel-cli/src/index.ts` — `--resume` flag; the token in the `resume watch:` footer and in
+  `--next --json`
