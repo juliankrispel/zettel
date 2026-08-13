@@ -133,6 +133,21 @@ agent path is covered without the agent threading anything. `watch --next --json
 the exact token under `resume` for a harness that can thread it, which is the only path where the
 reader's own word is available to be threaded.
 
+**Amendment 5 (2026-08-13, from the final whole-branch review: row 4 of the table above does not
+describe the code, and the code is the better answer).** `handleEvents` resolves the anchor as
+"the client's `since` if there is one, otherwise the park's watermark if there is a park" — and an
+epoch mismatch reaches it as a `sinceSeq` of `null`, indistinguishable from a caller that sent no
+token at all. So a token minted under butler B1 and presented to butler B2 that has a **standing
+park** for that seat is anchored on **B2's own watermark**, not cold-started as row 4 says. The
+outcome is safe, and the reasoning that made row 4 look mandatory does not apply to it: the danger
+named under "the key is the anchor, not the resume" is an UNBOUNDED drain — suppression lifted
+with nothing to bound what replays — and a watermark is a bound. It is also necessarily B2's own
+word about this seat, because parks die with the process that holds them: a park can only exist if
+this seat connected to THIS butler since it started. The genuinely anchorless case — epoch differs
+AND no park — still cold-starts exactly as row 4 requires, and gate 4b-restart is that case.
+Written down rather than legislated away: the table is amended to the code, and the code is
+unchanged.
+
 **Amendment 3, consequent: an anchor below the retained floor REFUSES rather than substitutes.**
 This reverses the earlier ruling that the drain starts at the floor, and it is the better answer:
 `/events` already 409s a `since` below `retainedEventFloor` with both numbers in the body
@@ -149,6 +164,8 @@ Anchor precedence, exhaustively:
 | Token absent, park exists | The park's watermark | anchored on the butler's guess |
 | Token absent, no park | **None — cold start** | nothing to resume |
 | Token present, **epoch differs** | **None — cold start** | the token names an epoch this butler has never seen |
+
+*Row 4 as WRITTEN was never built — see Amendment 5.*
 
 **Ruled: row 1 does not depend on a park.** The event log is *epoch*-scoped, not park-scoped, so a
 same-epoch token is meaningful whether or not a park is still standing — a park that expired, or a
@@ -254,11 +271,25 @@ claims are seat-keyed and untouched.
 
 ## What this does not fix
 
-**The hole is confined to returns that arrive without a usable anchor** — token-absent returns, and
-token-present returns after a butler restart. Both resolve to a cold start, where the pre-existing
-archive rule still declines to wake on on-disk mentions, so mentions that arrived unheard get no
-doorbell and the human path (`zettel read <dir> --comments`) is how they surface. That rule is
-older than this row and this slice does not change it.
+**The hole is confined to returns that arrive without a usable anchor** — a return with neither a
+same-epoch token nor a park to guess from (per Amendment 5, an epoch mismatch alone is not that
+case; the absence of a park as well is). Such a return resolves to a cold start, where the
+pre-existing archive rule still declines to wake on on-disk mentions, so mentions that arrived
+unheard get no doorbell and the human path (`zettel read <dir> --comments`) is how they surface.
+That rule is older than this row and this slice does not change it.
+
+**One more thing had to be true for that sentence to be true, and it was not until the final
+review found it.** `--next` used to hand the wake to its printer and stop the watcher afterwards.
+The printer loads the record and reads threads before its first `await` — seconds of blocked event
+loop on a large record — with the SSE socket still open, and a write into a peer that has not
+closed does not throw: every event published during that print was therefore counted by the
+watermark the butler samples at close as HEARD, and fell outside `(watermark, head]` for ever. An
+anchored, token-less return — the common path — never heard about them, which is the same silent
+miss this row exists to abolish, moved one step later. `runWatch` now **stops before it prints**,
+so the watermark is a snapshot taken before the blocking work. The residual window is one event
+loop turn wide: an event written into the socket in the instant between the wake frame and the
+abort is still counted as heard, and only a client token (`--resume`) — the reader's own word —
+excludes it. That is the same reason the drain anchor is the reader's word wherever one exists.
 
 Expiry alone does **not** put a return in that set: a holder coming back after its park expired,
 carrying a same-epoch token, is anchored on its own word and gets its doorbell (anchor table, row
