@@ -416,3 +416,142 @@ test("the lane click hit-tests both edges and refuses to label a block with noth
   expect(handler, "an empty block must produce no label rather than an empty one")
     .toMatch(/=== ""/);
 });
+
+// FINDING M1 (final whole-branch review). GATE 5's second half -- "assert the pane opens
+// unscoped" -- was gated nowhere. The only test claiming it (`changes-pane.test.ts`, "an
+// unscoped pane shows no scope line at all") merely proves that a state with `scope: null`
+// renders no line, which is strictly weaker than proving the pane CANNOT come up scoped. The
+// reviewer proved the gap by rewriting `openChanges` to remember and restore the last scope
+// across opens -- turning `changesScope` back into exactly the persisted mode the spec says
+// not having modes deletes -- and got `tsc -b` clean plus the whole suite green.
+//
+// So this gate does not merely check "the default is spelled `null`" (a mutation can keep that
+// spelling and still smuggle a remembered value in afterwards): it asserts `changesScope` is
+// assigned EXACTLY ONCE inside `openChanges`, and that the one assignment's right-hand side is
+// the bare parameter -- no `??`, no fallback, nothing else in scope it could read from. Any
+// mutation that widens the source of truth, however it is spelled, changes that single
+// assignment and reds here.
+test("openChanges takes its scope from nowhere but its own parameter -- gate 5, second half", () => {
+  const main = codeOf(read("main.ts"));
+
+  // The signature itself: the default is the literal `null`, not a variable that could carry a
+  // remembered scope forward.
+  expect(main).toMatch(/const openChanges = \(scope: string \| null = null, label\?: string\): void => \{/);
+
+  const openBody = /const openChanges = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(openBody, "openChanges must be findable in main.ts").not.toBe("");
+
+  const scopeAssignments = [...openBody.matchAll(/changesScope\s*=[^;]*;/g)].map((m) => m[0]);
+  expect(scopeAssignments, "changesScope must be written exactly once in openChanges").toHaveLength(1);
+  expect(scopeAssignments[0], "the write must be the parameter, verbatim -- no ??, no fallback")
+    .toBe("changesScope = scope;");
+
+  // And the other half of the pin: closing the pane clears the scope back to null, so there is
+  // nowhere for a mode to survive between an open and the next one.
+  const closeBody = /const closeChanges = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(closeBody, "closeChanges must be findable in main.ts").not.toBe("");
+  const closeAssignments = [...closeBody.matchAll(/changesScope\s*=[^;]*;/g)].map((m) => m[0]);
+  expect(closeAssignments, "changesScope must be written exactly once in closeChanges").toHaveLength(1);
+  expect(closeAssignments[0]).toBe("changesScope = null;");
+});
+
+// FINDING M2 (final whole-branch review). Task 9's "forgotten repaint" failure class -- a
+// consumer of the read set changing without the OTHER consumer repainting -- was gated only at
+// boot (`paintChanges()` at the end of `load()`). The two places the read set actually changes
+// at runtime, `visibleReadTracker`'s `onRead` and the bell's `onMarkAllRead`, were ungated. The
+// reviewer proved it: deleting BOTH `paintChanges()` calls there left `tsc -b` clean and the
+// whole suite green, while in the running app "Mark mentions read" would clear the bell but
+// leave the pane's rows bold-unread and the masthead dot lit.
+//
+// GENERALISED rather than pinned to today's two call sites (the shape M2 explicitly asks for):
+// this walks every REAL call to `markAttentionRead(` -- the same regex the existing "sole
+// caller" gate above already uses to tell a call apart from the definition and from the
+// `markOwnArrivalRead(..., markAttentionRead)` handoff -- finds its minimal enclosing `{...}`
+// block by brace-balance (no knowledge of the handler's name or shape), and asserts that block
+// also calls `paintChanges()`. A third acknowledgement site added later, in a handler this test
+// has never heard of, is caught the same way the first two are.
+test("every handler that marks the read set also repaints the changes surface", () => {
+  const main = codeOf(read("main.ts"));
+
+  // Minimal enclosing `{...}` block containing `source[index]`, found by a plain brace-balance
+  // scan: walk backward counting `}`/`{` until the unmatched opening brace, then walk forward
+  // from there to its matching close. Deliberately ignorant of function shape (arrow, method,
+  // named) -- that is what lets it generalise to a handler this test was not written against.
+  const enclosingBlock = (source: string, index: number): string => {
+    let depth = 0;
+    let start = -1;
+    for (let i = index; i >= 0; i--) {
+      const ch = source[i];
+      if (ch === "}") depth++;
+      else if (ch === "{") {
+        if (depth === 0) { start = i; break; }
+        depth--;
+      }
+    }
+    if (start === -1) throw new Error("no enclosing block found for offset " + index);
+    depth = 0;
+    for (let i = start; i < source.length; i++) {
+      const ch = source[i];
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) return source.slice(start, i + 1);
+      }
+    }
+    throw new Error("unbalanced braces from offset " + start);
+  };
+
+  const calls = [...main.matchAll(/markAttentionRead\(/g)];
+  // The two known sites are the floor, not the ceiling -- a third is welcome, as long as it too
+  // repaints Changes.
+  expect(calls.length, "the two known acknowledgement call sites must still exist").toBeGreaterThanOrEqual(2);
+
+  for (const call of calls) {
+    const block = enclosingBlock(main, call.index!);
+    expect(
+      block,
+      `the handler around offset ${call.index} calls markAttentionRead( but not paintChanges() -- ` +
+      "the bell would move while the pane's rows and the lane disagree with it",
+    ).toMatch(/paintChanges\(\)/);
+  }
+});
+
+// FINDING L2 (final whole-branch review). A real defect, confirmed by reading `load()`'s own
+// ordering rather than by observing it in a browser: `createChangesControl`'s button is
+// rendered and `onToggle` is armed both at MODULE scope, synchronously, well before `load()`'s
+// first `await`. A click in that window sets `changesOpen = true` and paints the ledger into
+// `#pane`, but `paneShell` is not constructed until deep inside `load()` -- so
+// `openChanges`'s own `paneShell?.setOccupant("changes")` silently no-ops, and the glyph is
+// left reading `aria-pressed=true` / "Close changes" over a closed dock until a second click
+// repeats the toggle and this time finds a live shell.
+//
+// The fix claims the seat the instant `paneShell` comes into existence, catching up on
+// whatever state a pre-load click already left behind, rather than trying to move or narrow
+// the window in which a click could go unclaimed (which only relocates the same bug).
+test("paneShell claims the changes seat immediately if a pre-load click already opened it", () => {
+  const main = codeOf(read("main.ts"));
+  const boot = /paneShell = createPaneShell\(\{[\s\S]*?\n  \}\);[\s\S]{0,400}/.exec(main)?.[0] ?? "";
+
+  expect(boot, "paneShell's construction must be findable in main.ts").not.toBe("");
+  expect(
+    boot,
+    "the seat must be claimed immediately after paneShell exists, in case a click before " +
+    "load() already set changesOpen while paneShell was still null",
+  ).toMatch(/if \(changesOpen\) paneShell\.setOccupant\("changes"\);/);
+});
+
+// FINDING L3 (final whole-branch review). Cosmetic but real: `openChanges` resets
+// `changesScope`/`changesScopeLabel` on every call but left `selectedAct` standing. The lane
+// click handler (above) calls `openChanges(block.id, ...)` while the pane may already be open
+// and scoped elsewhere -- so a selection made under the OLD scope survived into the new one.
+// Harmless while the new scope's acts don't happen to reuse that file, but `onClearScope`
+// widens back to the whole record without touching `selectedAct` either, which would resurrect
+// a stale selection the reader never made against the wider list.
+test("openChanges clears the previous selection along with the scope", () => {
+  const main = codeOf(read("main.ts"));
+  const openBody = /const openChanges = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+
+  expect(openBody, "openChanges must be findable in main.ts").not.toBe("");
+  expect(openBody, "selectedAct must be cleared whenever the scope changes")
+    .toMatch(/selectedAct = null;/);
+});

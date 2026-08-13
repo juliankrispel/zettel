@@ -1042,6 +1042,15 @@ const openChanges = (scope: string | null = null, label?: string): void => {
   closeActiveThread();
   changesScope = scope;
   changesScopeLabel = label;
+  // FINDING L3 (final whole-branch review). `changesScope`/`changesScopeLabel` are reset on
+  // every open, but `selectedAct` was not -- so re-scoping to a different block (the lane click
+  // at the bottom of this file calls `openChanges(block.id, ...)` while the pane is already
+  // open) left the OLD selection standing in state. Harmless while the new scope's acts don't
+  // happen to share that file, but `onClearScope` widens back to the whole record without
+  // touching `selectedAct` either, which would resurrect a selection the reader never made
+  // against the wider list. Clearing it here, alongside the scope it is scoped by, keeps the
+  // two in lockstep the same way `closeChanges` already does below.
+  selectedAct = null;
   // Paint BEFORE the shell opens: `setOccupant` transitions the dock in, and a frame that shows
   // the frame before its contents is the flash this ordering exists to avoid.
   paintChanges();
@@ -1437,6 +1446,17 @@ const load = async (): Promise<void> => {
       return $("editor");
     },
   });
+  // FINDING L2 (final whole-branch review). `createChangesControl`'s button is rendered at
+  // module scope and `onToggle` is armed at module scope too, both before `load()` ever awaits
+  // `/doc` -- so a click in that window sets `changesOpen = true` and paints the ledger, but
+  // `paneShell` does not exist yet: `openChanges`'s own `paneShell?.setOccupant("changes")`
+  // silently no-ops. The glyph is left reading "Close changes" / `aria-pressed=true` over a
+  // closed dock until a second click. Rather than deferring when the toggle is armed (which
+  // would just move the window instead of closing it -- a click could still land between that
+  // and `load()` finishing), catch up the SEAT the moment it comes into being: if a pre-load
+  // click already flipped `changesOpen`, claim it right here, once, so the state the button
+  // announces and the state the shell shows can never diverge for longer than this one line.
+  if (changesOpen) paneShell.setOccupant("changes");
   $("pane").append(composer.el);
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
