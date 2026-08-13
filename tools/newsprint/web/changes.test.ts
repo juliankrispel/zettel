@@ -39,6 +39,7 @@ const file = (name: string, over: Parameters<typeof envelope>[0]): TxnFileRef =>
 // A source that knows nothing: every act resolves to logIndex null. Enough for the fields this
 // task delivers, and it proves those fields never depend on the log.
 const bareSource: ChangesSource = {
+  doc: doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "hello")),
   logKeys: () => [],
   docAt: () => doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "hello")),
   logTxnAt: () => null,
@@ -168,6 +169,9 @@ const article = (): Doc => doc(
  * Renaming these back would re-red a gate in another package, from a fixture in this one.
  */
 const twoStateSource = (prior: Doc, next: Doc, transaction: Transaction): ChangesSource => ({
+  // `next` is head, and head is what the live surface holds -- the ledger projects THIS, while
+  // `docAt` stays for the ink, which is the one read that genuinely needs two versions.
+  doc: next,
   logKeys: () => [{ seq: 1, agent: "julian", counter: 0 }],
   docAt: (count) => (count === 0 ? prior : next),
   logTxnAt: (index) => (index === 0 ? transaction : null),
@@ -379,31 +383,42 @@ describe("the ink is computed on demand, one act at a time", () => {
     expect(actInk(act, source)).toEqual([]);
   });
 
-  // THE COST GATE. Building the ledger must not replay the document once per act: the lane's lit
-  // set is recomputed on every scheduled attribution paint, and main.ts's repaint seam carries an
-  // explicit "nothing here may be O(history)" invariant. Blocks resolve against ONE doc -- head.
-  test("building the whole ledger asks for exactly one document", () => {
+  // THE COST GATE. Building the ledger must not replay the document AT ALL: the lane's lit set is
+  // recomputed on every scheduled attribution paint, and main.ts's repaint seam carries an
+  // explicit "nothing here may be O(history)" invariant. Blocks resolve against ONE doc, and that
+  // doc is the LIVE one the source already holds -- see `ChangesSource.doc`.
+  //
+  // `docAt` THROWS here rather than counting, and the throw is the point. The gate this replaced
+  // asserted `asked === [3]` -- one replay, which read as thrift and was in fact the whole cost:
+  // `docAt` rebuilds a doc from the newest checkpoint, so the object it returns is never the one
+  // `readingOf` has already memoized, and every build paid a full `Reading` recompute over the
+  // record for a document byte-identical to the one on screen. A count cannot say "and not this
+  // one"; a throw can.
+  test("building the whole ledger replays no document at all", () => {
     const head = article();
     const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(head, 12, 0, [text(pid("julian", 0), "X")]));
-    const asked: number[] = [];
     const source: ChangesSource = {
+      doc: head,
       logKeys: () => [
         { seq: 1, agent: "julian", counter: 0 },
         { seq: 2, agent: "julian", counter: 1 },
         { seq: 3, agent: "julian", counter: 2 },
       ],
-      docAt: (count) => { asked.push(count); return head; },
+      docAt: () => { throw new Error("the ledger must project the LIVE doc, never a replay"); },
       logTxnAt: () => txn,
     };
 
-    buildChangeActs([
+    const acts = buildChangeActs([
       file("a.0.json", { agent: "julian", range: "0", seq: 1 }),
       file("b.1.json", { agent: "julian", range: "1", seq: 2 }),
       file("c.2.json", { agent: "julian", range: "2", seq: 3 }),
     ], source);
 
-    expect(asked).toEqual([3]); // head only, once -- not two replays per act
+    // A POSITIVE CONTROL, without which the throw above could pass for the wrong reason: a build
+    // that resolved no blocks would also never reach a projection.
+    expect(acts.flatMap((a) => a.blocks).map((b) => b.key)).toEqual(["seed:20", "seed:20", "seed:20"]);
   });
+
 });
 
 const withBlocks = (fileName: string, handles: readonly string[]): ChangeAct => ({

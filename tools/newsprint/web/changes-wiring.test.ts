@@ -9,7 +9,8 @@
 import { test, expect, describe } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { changesView, createChangesLedger, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import { changesView, createChangesLedger, createChangesView, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import type { Doc } from "@zettel/model";
 import {
   changesPaneHost,
   clearChangesPane,
@@ -260,9 +261,12 @@ describe("the ledger memo", () => {
   const spySource = (): ChangesSource & { readonly builds: () => number } => {
     let builds = 0;
     return {
+      // A GETTER, so it throws only if READ. No act here has a log index, so the build owes no
+      // projection at all -- and the laziness that makes that true is worth pinning, not assuming.
+      get doc(): Doc { throw new Error("no act has a log index, so no projection is owed"); },
       // `logKeys` is the first thing every build reads, and it is read exactly once per build.
       logKeys: () => { builds++; return []; },
-      docAt: () => { throw new Error("no act has a log index, so no projection is owed"); },
+      docAt: () => { throw new Error("history is for the ink alone, never for a build"); },
       logTxnAt: () => null,
       builds: () => builds,
     };
@@ -310,6 +314,105 @@ describe("the ledger memo", () => {
     expect(ledger(arrivals, [], source)).toHaveLength(0);
     expect(ledger(arrivals, [file("late.json")], source)).toHaveLength(1);
     expect(source.builds()).toBe(2);
+  });
+});
+
+// THE SECOND HALF OF THE SAME SEAM. The ledger memo above keeps the PROJECTION off the repaint
+// path; this keeps the DERIVATION off it. `changesView` filters the ledger and walks every
+// surviving act's blocks, and the lane's `lit` accessor runs it once a frame while the reader is
+// typing -- so a memo on the acts alone left an O(acts x blocks) walk on the seam whose whole
+// invariant is that nothing there is O(history).
+//
+// Counted through the READ SET, because that is the one input `changesView` touches per act. A
+// gate that counted calls to `createChangesView`'s own return value would count the seam, not the
+// work behind it -- and the seam is meant to be called constantly.
+describe("the view memo", () => {
+  /**
+   * A `ReadonlySet` that counts its `has` reads and can still grow behind the reader's back --
+   * which is exactly what `main.ts`'s live set does when a dwell acknowledges an arrival.
+   *
+   * DELEGATION, not `Object.create(new Set())`: `size` is an accessor that needs a real Set's
+   * internal slots as its receiver, so a prototype trick throws the moment the memo reads its own
+   * key. The whole point of the wrapper is that `size` and `has` behave as production's do.
+   */
+  const counting = (files: readonly string[]) => {
+    const inner = new Set(files);
+    let reads = 0;
+    const set: ReadonlySet<string> = {
+      has: (k) => { reads++; return inner.has(k); },
+      get size() { return inner.size; },
+      keys: () => inner.keys(),
+      values: () => inner.values(),
+      entries: () => inner.entries(),
+      forEach: (cb, thisArg) => { inner.forEach(cb as never, thisArg); },
+      [Symbol.iterator]: () => inner[Symbol.iterator](),
+    };
+    return { set, reads: () => reads, acknowledge: (file: string) => { inner.add(file); } };
+  };
+
+  const ledger = [act("c.json", ["H2"]), act("b.json", ["H1"]), act("a.json", ["H1"])];
+
+  test("repainting with nothing changed walks the ledger once, not once a frame", () => {
+    const view = createChangesView();
+    const { set, reads } = counting([]);
+
+    const first = view(ledger, set, null);
+    const afterFirst = reads();
+    expect(afterFirst, "a positive control: the first derivation really did read the set").toBeGreaterThan(0);
+
+    // Thirty frames of typing. The lane's accessor and the pane's paint both land here.
+    for (let i = 0; i < 30; i++) view(ledger, set, null);
+
+    expect(reads() - afterFirst, "no further walk").toBe(0);
+    expect(view(ledger, set, null), "and the same view object, so both readers agree by construction").toBe(first);
+  });
+
+  test("acknowledging an arrival re-derives, because the lane must go out", () => {
+    const view = createChangesView();
+    const { set, reads, acknowledge } = counting([]);
+
+    expect([...view(ledger, set, null).lit].sort()).toEqual(["H1:0", "H2:0"]);
+    const afterFirst = reads();
+
+    // The same live object, grown -- no swap, no new array. This is the case a reference-only key
+    // would serve a stale lit set for, leaving the lane amber over a block already read.
+    acknowledge("b.json");
+    acknowledge("a.json");
+    const after = view(ledger, set, null);
+
+    expect(reads(), "the read set grew, so the memo let go").toBeGreaterThan(afterFirst);
+    expect([...after.lit]).toEqual(["H2:0"]);
+  });
+
+  // The swap `main.ts` performs on boot: the pre-ledger set is replaced by IndexedDB's the moment
+  // it opens, and the two can hold the same NUMBER of files while naming different ones. Size
+  // alone would serve the old answer forever; identity is what sees the handover.
+  test("swapping to the durable read set re-derives, even at identical size", () => {
+    const view = createChangesView();
+    const preLedger = new Set(["c.json"]);
+    const durable = new Set(["a.json"]);
+
+    expect([...view(ledger, preLedger, null).lit].sort()).toEqual(["H1:0"]);
+    expect([...view(ledger, durable, null).lit].sort()).toEqual(["H1:0", "H2:0"]);
+  });
+
+  test("scoping the pane re-derives, because the lit set is scoped with it", () => {
+    const view = createChangesView();
+    const set = new Set<string>();
+
+    expect(view(ledger, set, null).acts).toHaveLength(3);
+    expect(view(ledger, set, "H1").acts.map((a) => a.file)).toEqual(["b.json", "a.json"]);
+    expect(view(ledger, set, null).acts, "and widening back is not a cache hit on the scoped answer").toHaveLength(3);
+  });
+
+  test("a rebuilt ledger re-derives, whatever its length", () => {
+    const view = createChangesView();
+    const set = new Set<string>();
+
+    expect(view(ledger, set, null).acts).toHaveLength(3);
+    // Same COUNT, different acts -- exactly what a head-relative rebuild can produce.
+    const rebuilt = [act("c.json", ["H9"]), act("b.json", ["H9"]), act("a.json", ["H9"])];
+    expect([...view(rebuilt, set, null).lit]).toEqual(["H9:0"]);
   });
 });
 

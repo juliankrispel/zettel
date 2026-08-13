@@ -24,11 +24,16 @@
 // declaration cannot be reached from here at all (it runs fetch/EventSource/location.search at
 // module top level and is importable by nothing), so it is pinned separately, structurally, in
 // changes-wiring.test.ts -- "the reader's read set is handed out as a ReadonlySet".
-import { changesView } from "./changes.ts";
+import { createChangesView } from "./changes.ts";
 import type { ChangesPaneState } from "./changes-pane.tsx";
 
-// The set as `changesView` -- the lane's lit set and the pane's ledger, one derivation -- takes it.
-declare const modelReadFiles: Parameters<typeof changesView>[1];
+// The set as the derivation takes it -- the lane's lit set and the pane's ledger, one call.
+//
+// Through `createChangesView`'s RETURN TYPE rather than `changesView` directly, because the memoized
+// form is the one `main.ts` actually calls, and a papertest that gates an unused overload of the
+// boundary gates nothing. (`changesView` remains the pure kernel underneath it; widening either
+// signature reds this file, since the return type is derived from the parameter list.)
+declare const modelReadFiles: Parameters<ReturnType<typeof createChangesView>>[1];
 
 // The set as the pane's own render state takes it.
 declare const paneReadFiles: ChangesPaneState["readFiles"];
