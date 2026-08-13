@@ -8,6 +8,7 @@ import type { Server } from "node:http";
 import { createButler } from "../../butler/src/server.ts";
 import { runWatch, parseResume, type Watcher } from "../src/watch/index.ts";
 import type { Wake } from "../src/watch/decide.ts";
+import { routeOf } from "./stub-routes.ts";
 
 // Task 7's own gate: a mention that lands while a seat is PARKED (Tasks 1-6) must still wake the
 // watcher that returns to claim it. `runWatch` seeds `seen` from `listTxnFiles` at startup and
@@ -255,8 +256,9 @@ test("gate 4b: an anchored connection's flag does not leak, and a cold hello is 
   let call = 0;
   globalThis.fetch = (async (url: string | URL | Request) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (href.includes("/roster")) return new Response("[]", { status: 200 });
-    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    const route = routeOf(href);
+    if (route === "/roster") return new Response("[]", { status: 200 });
+    if (route !== "/events") return new Response("not found", { status: 404 });
     call += 1;
     if (call === 1) {
       // Connection 1: ANCHORED (the butler says so explicitly) and delivers a mention for a

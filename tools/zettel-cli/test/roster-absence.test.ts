@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import * as net from "node:net";
 import { fetchRoster } from "../src/watch/dispatch.ts";
+import { routeOf } from "./stub-routes.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -75,18 +76,27 @@ test("a butler that answers with something unusable is neither refused nor slow"
   // `res.json()` THROW inside the try, which is caught, and which is neither a TimeoutError nor an
   // ECONNREFUSED cause -- the one route to the catch's own default branch other than a network-
   // level refusal or timeout.
+  // ASKED-FOR PATHS ARE RECORDED, NOT MERELY ANSWERED. These stubs answer every path identically,
+  // which makes them structurally unable to notice a route change: under one-window-many-documents
+  // `/roster` becomes `/<name>/roster`, and a stub that ignores `req` would keep classifying the
+  // failure correctly while the CLI asked for the wrong document -- or, in the query-before-path
+  // shape, for no path at all. 404-ing the unexpected path would NOT fix it, because a 404 is
+  // itself "unusable" and the assertion below would still hold. Only asserting what was asked can
+  // tell the two apart.
   for (const [label, handler] of [
     ["500", (_: unknown, res: any) => { res.writeHead(500); res.end("no"); }],
     ["not an array", (_: unknown, res: any) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"seats":[]}'); }],
     ["malformed json body", (_: unknown, res: any) => { res.writeHead(200, { "content-type": "application/json" }); res.end("not json at all {"); }],
   ] as const) {
-    const srv = createServer(handler as never);
+    const asked: string[] = [];
+    const srv = createServer(((req: any, res: any) => { asked.push(routeOf(req.url)); handler(req, res); }) as never);
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
     const { port } = srv.address() as net.AddressInfo;
     try {
       const read = await fetchRoster(`http://127.0.0.1:${port}`, 500);
       assert.equal(read.reachable, false, label);
       assert.equal(read.failure, "unusable", label);
+      assert.deepEqual(asked, ["/roster"], `${label}: the roster was asked for at the wrong path`);
     } finally {
       srv.close();
     }
@@ -198,7 +208,9 @@ test("a reply against an idle-exited butler is still written, and says what was 
 test("a butler that answers with an unreadable roster still writes, and says so end-to-end", async () => {
   const home = mkdtempSync(join(tmpdir(), "roster-absence-"));
   const rec = join(home, "r.zettel");
-  const srv = createServer((_req, res) => {
+  const asked: string[] = [];
+  const srv = createServer((req, res) => {
+    asked.push(routeOf(req.url ?? ""));
     res.writeHead(200, { "content-type": "application/json" });
     res.end('{"seats":[]}'); // 200 and valid JSON, but not itself an array -- fetchRoster's
     // own "unusable" fallthrough (dispatch.ts's `!Array.isArray(seats)` check), the same shape
@@ -232,6 +244,10 @@ test("a butler that answers with an unreadable roster still writes, and says so 
     assert.match(run.stderr, /answered, but its roster was unreadable/, "name the cause end-to-end");
     assert.match(run.stderr, /zettel edit/, "name the escape");
     assert.match(run.stderr, /NOT be minted/, "state what was lost, rather than leaving an absence to infer");
+    // The end-to-end path asked for the roster where it claims to. Without this the test passes
+    // while the CLI asks for a route that does not exist: an unreachable roster and a MISADDRESSED
+    // one produce identical stderr, and only one of them is the behaviour under test.
+    assert.deepEqual(asked, ["/roster"], "the roster was asked for at the wrong path");
   } finally {
     srv.close();
     rmSync(home, { recursive: true, force: true });
