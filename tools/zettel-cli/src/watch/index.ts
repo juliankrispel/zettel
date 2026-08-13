@@ -193,11 +193,21 @@ const connectButlerEvents = (
               continue;
             }
             seen.add(event.file);
-            // A butler MENTION FRAME carries the stream's event sequence, which is a different
-            // counter from the transaction's Lamport `seq` — mixing them would hand a reader a
-            // cursor that means nothing to `read --since`. Null is the honest answer here; the
-            // file is on disk and can be read for its own seq if one is needed.
-            onMention({ file: event.file, from: event.mintingSeat ?? "unknown", seq: null });
+            // A butler MENTION FRAME carries the STREAM's event sequence, which is a different
+            // counter from the transaction's Lamport `seq` — handing one over as the other would
+            // give a reader a cursor that means nothing to `read --since`. So read the seq from
+            // the file itself, which is on disk by the time the frame arrives.
+            //
+            // This path shipped as a flat `seq: null` and was wrong within the hour: whenever a
+            // butler is connected — the ordinary case — every wake arrives HERE, so the cursor
+            // was null exactly where it was needed. The tests missed it because they inject
+            // `presenceOf` and drive the directory feed, never this branch. Gated now by a test
+            // that drives the butler path specifically.
+            onMention({
+              file: event.file,
+              from: event.mintingSeat ?? "unknown",
+              seq: seqOfTxn(join(docDir, "txns"), event.file),
+            });
           }
         }
       } catch (err) {
@@ -228,6 +238,21 @@ const isAgentSeat = (seat: string | null): seat is string =>
 // wires them, which is deliberate — the wiring is the part no headless test can fully cover, so
 // there should be as little of it as possible (the row-9 lesson: a pin can guard an extracted
 // function while the call site quietly reintroduces the bug).
+// The Lamport `seq` a transaction file declares, or null when it declares none we can trust.
+//
+// Null rather than a guess, every time it cannot be read: a fabricated cursor resumes a reader
+// from the wrong place in silence, which is worse than telling them there is no cursor. An
+// unreadable or half-written file is ordinary traffic here — `fs.watch` fires mid-write — so a
+// failure is a null, never a throw that would take the doorbell down with it.
+const seqOfTxn = (txnsDir: string, file: string): number | null => {
+  try {
+    const raw = (JSON.parse(readFileSync(join(txnsDir, file), "utf8")) as { seq?: unknown }).seq;
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+};
+
 export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher => {
   const txnsDir = join(dir, "txns");
   // An unusable record dir is the ONE fatal condition (spec, Part A). Without this the verb
