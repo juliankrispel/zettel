@@ -5,7 +5,7 @@ import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
-import { createSeatBook, registerClient, rosterSeats, unregisterClient, type SeatBook } from "./clients.ts";
+import { createSeatBook, registerClient, rosterSeats, endConnection, NO_GRACE, type SeatBook } from "./clients.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -337,7 +337,9 @@ const handleEvents = (
   }, heartbeatMs);
   req.on("close", () => {
     clearInterval(heartbeat);
-    const agent = unregisterClient(book, res, idle);
+    // NO_GRACE: no terms for a park yet -- Task 3 wires the real ones. Behaviour here is
+    // unchanged from unregisterClient (graceMs 0 drops the seat outright, no park).
+    const agent = endConnection(book, res, idle, NO_GRACE);
     if (agent !== undefined) book.since.delete(agent);
     if (agent !== undefined) clearSelectionForSeat(agent);
     broadcastPresence();
