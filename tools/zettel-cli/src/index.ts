@@ -426,7 +426,17 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
   const range = requireBodyBlock(c.doc, dir, handle, "revise");
   const oldText = materialize(c.doc).slice(range.from, range.to);
   if (oldText.includes("￼")) {
-    throw new Error("zettel revise: this first slice only revises plain text blocks");
+    // NAME THE DOOR THAT WORKS. This used to say "only revises plain text blocks" and stop,
+    // while the surgical form said "use the legacy whole-block revise form" -- each verb
+    // naming the other, and the pair of them naming no way through at all. The legacy form
+    // genuinely cannot do this (reparsing the block's text would drop the object's identity);
+    // the surgical form now can, for every span that does not cross the placeholder itself.
+    throw new Error(
+      `zettel revise: block ${handle} holds an island or inline object, and the whole-block form ` +
+      "would have to reparse its text — which cannot preserve that object's identity. Edit the " +
+      "prose around it instead: --reading <token> --old <text> --new <text>, with the token from " +
+      "'read --handles --json'. Nothing was written.",
+    );
   }
   if (oldText === newText) {
     console.log(`unchanged ${handle}${actingSuffix()}`);

@@ -6,7 +6,7 @@ import {
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { textDiffHunks } from "@zettel/text-diff";
 import { txnFromJson, type TxnEnvelope } from "../../collab-proto/src/txn-io.ts";
-import { bodyReadings, type BlockReading } from "./reading.ts";
+import { bodyReadings, objectInRecordRange, recordRangeIn, type BlockReading } from "./reading.ts";
 import { requireHandle } from "./handles.ts";
 
 const digest = (doc: Doc): string => createHash("sha256").update(serialize(doc)).digest("hex");
@@ -119,17 +119,18 @@ const contextOf = (text: string, from: number, to: number): string => {
   return `${left > 0 ? "…" : ""}${text.slice(left, right).replace(/\s+/gu, " ")}${right < text.length ? "…" : ""}`;
 };
 
+// The refusal both doors share, so a caller cannot learn one rule from --old and a different
+// one from --at. What is refused is the PLACEHOLDER, never the block that holds it.
+const placeholderRefusal = (subject: string, handle: string): string =>
+  `zettel revise: ${subject} spans an inline object or island in block ${handle}. A placeholder has no ` +
+  "writable interior, and replacing across one would delete the object — for a comment island, the " +
+  "thread hanging off it with it. Quote text that stops on either side of it. Nothing was written.";
+
 export const quotedTarget = (
   reading: ReadingSnapshot,
   block: BlockReading,
   oldText: string,
 ): EditTarget => {
-  if (!block.textOnly) {
-    throw new Error(
-      `zettel revise: block ${block.handle} contains an inline object or island, so its displayed ` +
-      "placeholders are not writable text positions. Use the legacy whole-block revise form. Nothing was written.",
-    );
-  }
   if (oldText.length === 0) {
     throw new Error("zettel revise: --old cannot be empty; use a named span for insertion. Nothing was written.");
   }
@@ -140,19 +141,39 @@ export const quotedTarget = (
       `zettel revise: ${JSON.stringify(oldText)} does not occur in block ${block.handle} at ${reading.token}. Nothing was written.`,
     );
   }
+  // A BLOCK CARRYING AN ISLAND IS NOT A BLOCK THAT CANNOT BE EDITED. Only the placeholder
+  // itself is unaddressable; the prose either side of it is ordinary text, and refusing the
+  // whole block for it left this door pointing at the legacy form -- which refuses the same
+  // blocks and points back here. Translate, and refuse the span rather than the block.
+  const spanned = (at: number) => recordRangeIn(block, at, at + oldText.length);
   if (matches.length > 1) {
     const choices = matches.map((at, index) => {
-      const from = block.from + at;
-      const token = spanToken(reading.token, reading.doc, from, from + oldText.length);
-      return `  ${index + 1}. span=${token}\t${JSON.stringify(contextOf(block.text, at, at + oldText.length))}`;
+      const range = spanned(at);
+      const quoted = JSON.stringify(contextOf(block.text, at, at + oldText.length));
+      if (range === null) return `  ${index + 1}. (spans a placeholder — not addressable)\t${quoted}`;
+      const token = spanToken(reading.token, reading.doc, block.from + range.from, block.from + range.to);
+      return `  ${index + 1}. span=${token}\t${quoted}`;
     });
     throw new Error(
       `zettel revise: ${JSON.stringify(oldText)} occurs ${matches.length} times in block ${block.handle} at ${reading.token}.\n` +
       `Nothing was written. Retry one occurrence with '--at SPAN --new NEW':\n${choices.join("\n")}`,
     );
   }
-  const from = block.from + matches[0]!;
-  const to = from + oldText.length;
+  const range = spanned(matches[0]!);
+  if (range === null) throw new Error(placeholderRefusal(JSON.stringify(oldText), block.handle));
+  const from = block.from + range.from;
+  const to = block.from + range.to;
+  // BELT, BECAUSE THE FAILURE IS SILENT. Every branch above refuses out loud; an arithmetic
+  // slip in the display-to-record translation does not — it writes, to the wrong positions,
+  // and the receipt reads exactly like a correct one. So check that the offsets landed on the
+  // bytes that were actually quoted, and refuse rather than write if they did not.
+  const live = materialize(reading.doc).slice(from, to);
+  if (live !== oldText) {
+    throw new Error(
+      `zettel revise: offsets for ${JSON.stringify(oldText)} in block ${block.handle} resolved to ` +
+      `${JSON.stringify(live)}. That is a bug in this CLI, not in your command. Nothing was written.`,
+    );
+  }
   return { reading, from, to, oldText, span: spanToken(reading.token, reading.doc, from, to) };
 };
 
@@ -176,11 +197,8 @@ export const tokenTarget = (
   if (containing === undefined) {
     throw new Error(`zettel revise: span ${token} crosses a block boundary. Nothing was written.`);
   }
-  if (!containing.textOnly) {
-    throw new Error(
-      `zettel revise: span ${token} belongs to a block containing an inline object or island. ` +
-      "Its placeholders are not writable text positions. Nothing was written.",
-    );
+  if (objectInRecordRange(containing, from, to)) {
+    throw new Error(placeholderRefusal(`span ${token}`, containing.handle));
   }
   const oldText = materialize(reading.doc).slice(from, to);
   if (expect !== null && oldText !== expect) {
