@@ -358,7 +358,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "parking the seat for a short grace window so a fast return neither blinks the\n" +
       "roster nor drops a mention that lands while you are away; --json then carries\n" +
       "that window's cursor under 'resume'. Paste it back with --resume <token> to\n" +
-      "reconnect anchored on your own last-seen event instead of a cold start -- a\n" +
+      "reconnect anchored on your own last-seen event instead of a cold start — a\n" +
       "malformed token refuses before connecting rather than silently resuming from\n" +
       "the wrong place. --json makes the output machine-readable in EITHER mode: one\n" +
       "JSON object per event, carrying each wake's file, author and Lamport seq.\n" +
