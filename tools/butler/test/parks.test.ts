@@ -36,16 +36,19 @@ const MENTION_TXN = JSON.stringify({
 const listen = (srv: Server): Promise<number> =>
   new Promise((res) => srv.listen(0, () => res((srv.address() as AddressInfo).port)));
 
-const startWith = async (): Promise<void> => {
+const startWith = async (opts?: Parameters<typeof createButler>[1]): Promise<void> => {
   docDir = mkdtempSync(join(tmpdir(), "parks-"));
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
   mkdirSync(join(docDir, "txns"), { recursive: true });
-  server = createButler(docDir);
+  server = createButler(docDir, opts);
   base = `http://127.0.0.1:${await listen(server)}`;
 };
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
 const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+const rosterAgents = async (): Promise<string[]> =>
+  ((await (await fetch(`${base}/roster`)).json()) as { agent: string }[]).map((s) => s.agent);
 
 const cleanup = () => {
   server?.close();
@@ -108,8 +111,15 @@ test("gate 1b: after the window, the seat is gone", async (t) => {
   const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "40" });
   await settle();
   c.close();
+  // Observe INSIDE the window too, not only after it: an empty post-window roster is also what a
+  // no-park server produces, so a test that checks only the end state cannot tell "parked, then
+  // expired" from "never parked" -- it passes even with `grace: "40"` deleted entirely. Poll at
+  // ~20ms (well inside the 40ms window, but past the async tick that turns the closed socket into
+  // a `parks` entry) so this is the only assertion that actually exercises parking.
+  await delay(20);
+  assert.deepEqual(await rosterAgents(), ["cc/a"], "still parked mid-window");
   await delay(120);
-  assert.deepEqual(await (await fetch(`${base}/roster`)).json(), []);
+  assert.deepEqual(await rosterAgents(), [], "gone once the window lapses");
 });
 
 test("gate 2: a claim on a parked seat is admitted, not 423'd, and `since` survives", async (t) => {
@@ -175,5 +185,59 @@ test("gate 4a: the client's word outranks the butler's guess", async (t) => {
     assert.ok(back.frames.some((f) => f.includes('"event":"mention"')), "drained from the client's seq");
   } finally {
     back.close(); // see gate 2's comment: must run even when the assertion throws
+  }
+});
+
+test("gate 3: the park's watermark is read at CLOSE, not at request time", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "50000" });
+  await settle();
+  // Published and DELIVERED while `c` is still live: `c` hears both the txn and the mention
+  // frame over the open connection before it closes, so at close time the seat has already
+  // heard through seq 2. Using the request-time `headSeq` snapshot (0, taken before either event
+  // existed) instead of a close-time thunk would understate the watermark and hand the returning
+  // connection a `resumedFrom` low enough to redeliver what it already got.
+  writeFileSync(join(docDir, "txns", "cc-b.1.json"), MENTION_TXN);
+  await settle();
+  c.close();
+  await settle();
+  const back = await openEventsCapturing({ as: "cc/a", doc: docDir });
+  try {
+    await settle();
+    assert.equal(back.hello()?.anchor, "butler");
+    assert.equal(back.hello()?.resumedFrom, 2, "watermark taken at close (after both events), not at request (before either)");
+    const replayed = back.frames.filter((f) => f.startsWith("event: txn") || f.startsWith("event: mention"));
+    assert.deepEqual(replayed, [], "already heard live through seq 2; the drain must not redeliver it");
+  } finally {
+    back.close();
+  }
+});
+
+test("gate 9: a park's watermark below the retained floor is dropped, not substituted", async (t) => {
+  t.after(cleanup);
+  // A tiny retention limit makes "the log outgrew the park's watermark" cheap to construct: park
+  // at watermark 0, then publish past the limit so the floor advances well beyond it.
+  await startWith({ eventRetentionLimit: 5 });
+  const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "50000" });
+  await settle(); // parked at watermark 0 -- nothing has been published yet
+  c.close();
+  await settle();
+  // A bulk import while the seat is away: 8 mention envelopes, 2 events each (txn + mention) =
+  // 16 events, published while nobody is connected to receive them live.
+  for (let i = 1; i <= 8; i++) {
+    writeFileSync(join(docDir, "txns", `cc-b.${i}.json`), MENTION_TXN);
+  }
+  await delay(150);
+  const back = await openEventsCapturing({ as: "cc/a", doc: docDir });
+  try {
+    await settle();
+    const hello = back.hello();
+    assert.equal(hello?.anchor, undefined, "the watermark (0) is behind the retention floor -- absence, not a guess");
+    assert.equal(hello?.resumedFrom, undefined);
+    const replayed = back.frames.filter((f) => f.startsWith("event: txn") || f.startsWith("event: mention"));
+    assert.deepEqual(replayed, [], "no anchor means no drain -- starting from the floor would silently skip events 1-10");
+  } finally {
+    back.close();
   }
 });

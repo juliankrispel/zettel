@@ -317,6 +317,10 @@ const handleEvents = (
   // watermark built from the stale value would be too low, and the returning claim would
   // silently redeliver events the seat already heard.
   currentHeadSeq: () => number,
+  // Read at REQUEST time, same as `headSeq` -- unlike the watermark, this value is consumed
+  // synchronously within this call (not after an arbitrarily-later close), so a snapshot is
+  // correct here, not stale.
+  retainedFloor: number,
   book: SeatBook,
   idle: IdleWatch,
   eventLog: readonly ButlerReplayEvent[],
@@ -347,13 +351,30 @@ const handleEvents = (
     ...CORS,
   });
 
-  const parked = claimsSeat ? adoptPark(book, as) : null;
+  // PEEK the park -- read its watermark without consuming it (clearing its timer, deleting the
+  // entry). Consuming happens below, immediately before `registerClient`: MINOR 6 found that the
+  // old code consumed the park here and then wrote to the socket twice (hello, the connected
+  // comment) before `registerClient` ran, so a write throwing on an already-dead socket left the
+  // seat existing NEITHER live nor parked -- consumed out of `parks`, never added to `clients`.
+  // Peeking first means a throw in either write below leaves the park untouched and reclaimable.
+  const parkPreview = claimsSeat ? book.parks.get(as) ?? null : null;
   // Whose word bounds the drain. A client cursor (`since`) OUTRANKS a park's watermark because
   // the watermark is only ever a GUESS -- see clients.ts's Park.watermark doc comment -- while a
   // client's own `since` is its record of what it actually heard. Absent means neither is
   // available: a cold start with no cursor and no park.
-  const anchor = sinceSeq !== null ? "client" as const : parked !== null ? "butler" as const : undefined;
-  const anchorSeq = sinceSeq ?? parked;
+  const rawAnchor = sinceSeq !== null ? "client" as const : parkPreview !== null ? "butler" as const : undefined;
+  const rawAnchorSeq = sinceSeq ?? (parkPreview !== null ? parkPreview.watermark : null);
+  // A park's watermark can go stale exactly like a client's `since` can: the log's retention
+  // floor can advance past it while the seat was away (a bulk import mid-window, say), and
+  // replaying from a point the log no longer holds is not a smaller drain -- it is a silent GAP.
+  // A client-supplied `since` below the floor is refused with a 409 at the request layer; there
+  // is no request parameter to refuse here, so the fix is the spec's own rule: absence refuses,
+  // it never substitutes. Drop the anchor and resumedFrom entirely -- the cold-start shape the
+  // downstream CLI already handles -- rather than starting the drain at the floor and pretending
+  // nothing was missed.
+  const anchorStale = rawAnchor === "butler" && rawAnchorSeq !== null && rawAnchorSeq < retainedFloor;
+  const anchor = anchorStale ? undefined : rawAnchor;
+  const anchorSeq = anchorStale ? null : rawAnchorSeq;
 
   res.write(eventFrame({
     event: "hello",
@@ -363,6 +384,8 @@ const handleEvents = (
     ...(anchor === undefined ? {} : { anchor, resumedFrom: anchorSeq! }),
   }));
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
+  // Consume the park (if any) now -- immediately before `registerClient`, see the comment above.
+  if (claimsSeat) adoptPark(book, as);
   registerClient(book, res, claimsSeat ? as : null, idle);
   if (claimsSeat && !book.since.has(as)) book.since.set(as, Date.now());
   if (anchorSeq !== null && anchorSeq !== undefined) {
@@ -705,6 +728,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         epoch,
         nextEventSeq - 1,
         () => nextEventSeq - 1,
+        retainedEventFloor,
         book,
         idle,
         eventLog,
