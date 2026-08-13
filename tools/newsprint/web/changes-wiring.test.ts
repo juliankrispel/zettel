@@ -16,6 +16,7 @@ import {
   renderChangesPane,
   CHANGES_HOST_ID,
 } from "./changes-pane.tsx";
+import { createChangesControl } from "./changes-control.tsx";
 
 const act = (file: string, handles: readonly string[], key = handles[0] ?? "k"): ChangeAct => ({
   file,
@@ -131,7 +132,7 @@ test("the visible-read tracker is the sole caller of the ledger's markRead in th
 // (`AttentionItem.mentionsYou`); deriving it a second way here would be a second watermark.
 test("mark-mentions-read narrows to mentioning items, never the whole arrival log", () => {
   const main = readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8");
-  const handler = /onMarkAllRead:[\s\S]{0,600}?\n {6}\}/.exec(main)?.[0] ?? "";
+  const handler = /onMarkAllRead:[\s\S]{0,1400}?\n {6}\}/.exec(main)?.[0] ?? "";
 
   expect(handler, "onMarkAllRead must exist in main.ts").not.toBe("");
   // The whole-log derivation, exactly as it read before this slice. It is the bug.
@@ -139,6 +140,16 @@ test("mark-mentions-read narrows to mentioning items, never the whole arrival lo
   // The narrowing must come off the attention model's own per-item flag.
   expect(handler).toMatch(/mentionsYou/);
   expect(handler).toMatch(/unreadItems/);
+
+  // MINOR 1 (review). The blanket `pendingAttentionThreads.clear()` was correct while the handler
+  // swept every arrival; against a narrowed sweep it drops pending state for threads it did NOT
+  // mark read. A pending thread is how a reply whose render waited for compositionend gets
+  // registered with the visible-read tracker at all, so clearing it means that reply is never
+  // watched again for the life of the page -- unread until a reload, because the one thing that
+  // would have acknowledged it was thrown away. Only what was just acknowledged may be dropped.
+  expect(handler, "a narrowed sweep may not clear pending threads it did not mark read")
+    .not.toMatch(/pendingAttentionThreads\.clear\(\)/);
+  expect(handler).toMatch(/pendingAttentionThreads\.delete\(/);
 });
 
 // ONE DOCK, TWO OCCUPANTS -- and the Margin must not evict a sitting occupant on an ordinary
@@ -300,4 +311,108 @@ describe("the ledger memo", () => {
     expect(ledger(arrivals, [file("late.json")], source)).toHaveLength(1);
     expect(source.builds()).toBe(2);
   });
+});
+
+// IMPORTANT 1 (review). THE DOT MUST BE TRUE BEFORE ANYTHING HAPPENS.
+//
+// `changesControl` is painted once at construction with `{ open: false, unseen: false }`, and the
+// only writer of that state is a `paintChanges()` call. `load()` used to make none, so a reader
+// returning to a record after being away got a LIT LANE (`paintAttribution()` runs the lit
+// accessor as soon as the painter exists) beside a glyph with no dot -- two consumers of one read
+// set, disagreeing, until some unrelated frame arrived or a dwell completed.
+describe("the masthead dot answers on boot, before anything arrives", () => {
+  const seeded = (read: readonly string[]) =>
+    changesView([act("old.json", ["H1"]), act("older.json", ["H2"], "kb")], new Set(read), null);
+
+  test("seeded history with nothing read reads as unseen", () => {
+    expect(seeded([]).unseen).toBe(true);
+  });
+
+  // The control is SILENT until it is told, which is exactly why the missing call was invisible:
+  // its resting paint is indistinguishable from an honest "nothing new".
+  test("the control shows no dot until someone paints the state into it", () => {
+    const host = document.createElement("span");
+    document.body.replaceChildren(host);
+    const control = createChangesControl(host);
+
+    expect(host.querySelector("#changes-open")?.hasAttribute("data-unseen")).toBe(false);
+
+    control.setState({ open: false, unseen: seeded([]).unseen });
+    const button = host.querySelector("#changes-open");
+    expect(button?.hasAttribute("data-unseen")).toBe(true);
+    // The fact rides in the LABEL too, not only in a CSS dot: a pseudo-element is invisible to
+    // assistive technology, so a reader who cannot see it would otherwise never be told.
+    expect(button?.getAttribute("aria-label")).toContain("unseen changes");
+  });
+
+  test("history the reader has already read paints no dot", () => {
+    const host = document.createElement("span");
+    document.body.replaceChildren(host);
+    const control = createChangesControl(host);
+
+    control.setState({ open: false, unseen: seeded(["old.json", "older.json"]).unseen });
+
+    expect(host.querySelector("#changes-open")?.hasAttribute("data-unseen")).toBe(false);
+  });
+
+  // `main.ts` cannot be imported (fetch/EventSource/location.search run at its module top level),
+  // so the CALL is pinned structurally: boot must paint the control after the ledger hydrates and
+  // the arrival log is seeded, not merely construct it.
+  test("load() paints the changes state once the ledger has hydrated", () => {
+    const main = codeOf(read("main.ts"));
+    const boot = /attentionReadFiles = attentionReadLedger\.readFiles;[\s\S]*?paneShell = createPaneShell/.exec(main)?.[0] ?? "";
+
+    expect(boot, "the boot sequence must be findable in main.ts").not.toBe("");
+    expect(boot).toMatch(/seedAttentionFromRecord\(/);
+    expect(boot).toMatch(/paintChanges\(\)/);
+  });
+});
+
+// IMPORTANT 2 (review). THE READ SET IS HANDED OUT AS A READONLY VIEW.
+//
+// The reviewer built `attentionReadFiles.add(file)` inside `paintChanges`'s `onSelect` -- a pane
+// render acknowledging an arrival -- and the whole suite passed 17/17 with `tsc -b` clean,
+// because every gate here watched the ledger's WRITER and this route never calls it. The set is
+// one live object shared by the bell, the pane, the lane and the arrival hook, so that one line
+// darkens the row, puts out the lane and drops the bell's count for all of them.
+//
+// The fix is the TYPE: readers hold `ReadonlySet<string>` and the mutation stops compiling. That
+// is proved by `read-set-is-unwritable.papertest.ts`, which `tsc -b` runs and vitest cannot.
+// THIS test pins the half a compiler cannot be pointed at -- `main.ts`'s own declaration, and the
+// confinement of the one mutable handle. Widen the declaration back and this reds; widen either
+// module boundary back and the papertest reds with TS2578.
+test("the reader's read set is handed out as a ReadonlySet", () => {
+  const main = codeOf(read("main.ts"));
+
+  expect(main).toMatch(/let attentionReadFiles: ReadonlySet<string> = preLedgerReadFiles;/);
+  expect(main, "no reader may mutate the shared set").not.toMatch(/attentionReadFiles\.(add|delete|clear)\(/);
+
+  // FOUR sanctioned mentions of the mutable handle, and THE COUNT IS THE GATE: its declaration,
+  // the hand-over that types it readonly for everyone else, and the two reads/writes inside
+  // `markAttentionRead`, which is the only writer. A fifth means someone found a second hand.
+  expect([...main.matchAll(/preLedgerReadFiles/g)].length).toBe(4);
+  const writer = /const markAttentionRead = [\s\S]*?\n};/.exec(main)?.[0] ?? "";
+  expect(writer, "markAttentionRead must be findable").not.toBe("");
+  expect([...writer.matchAll(/preLedgerReadFiles/g)].length).toBe(2);
+});
+
+// MINORS 3 + 4 (review). The lane click, which `main.ts` alone can run and no test can import.
+test("the lane click hit-tests both edges and refuses to label a block with nothing in it", () => {
+  const main = codeOf(read("main.ts"));
+  const handler = /\$\("editor"\)\.addEventListener\("click"[\s\S]*?\n\}\);/.exec(main)?.[0] ?? "";
+
+  expect(handler, "the lane click must be findable in main.ts").not.toBe("");
+
+  // MINOR 4. The strip is in the gutter to the LEFT above 760px and moves ABOVE the block under
+  // `@media (max-width: 759px)` (newsprint.css). An x-only test discards every click on it below
+  // the breakpoint -- silently, because a discarded click looks like nothing at all.
+  expect(handler, "the hit test must know the strip moves above the block on a narrow viewport")
+    .toMatch(/clientY/);
+  expect(handler).toMatch(/clientX/);
+
+  // MINOR 3. `""` is a defined string, so an empty block would sail past the `=== undefined`
+  // spread in `paintChanges` and render as "Showing  — 1 act". Absence refuses; it does not
+  // substitute a blank.
+  expect(handler, "an empty block must produce no label rather than an empty one")
+    .toMatch(/=== ""/);
 });

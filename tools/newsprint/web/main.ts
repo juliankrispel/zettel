@@ -181,10 +181,27 @@ const arrivals = createArrivalLog();
 let openThreadInMount: ((handle: string) => void) | null = null;
 let closeThreadInMount: (() => void) | null = null;
 let attentionOpen = false;
+// THE READ SET, AND THE ONE HAND THAT CAN WRITE IT.
+//
+// `attentionReadFiles` is typed `ReadonlySet<string>` and that type is the ENFORCEMENT, not a
+// documentation flourish. It is the same object the ledger hands over, shared live by every
+// consumer -- the bell, the pane, the lane, the arrival hook -- so a single stray `.add` from any
+// one of them silently acknowledges an arrival for all of them: the row darkens, the lane goes
+// out, the bell's count drops, and no gate that watches `markAttentionRead` sees a thing. A
+// reviewer built exactly that in `paintChanges`'s `onSelect` and the whole suite stayed green.
+//
+// So the mutable handle is a SEPARATE binding, used on exactly two lines below, and the name
+// everything else reads through cannot express the mutation at all: `ReadonlySet` has no `.add`.
+// This is the house rule -- absence refuses, it never substitutes -- applied to a set instead of
+// a fallback: make the wrong thing unconstructible rather than remembering not to build it.
+// `changes-pane.tsx` already types its own `readFiles` this way, which is why the same mutation
+// is impossible one module over.
+//
 // Before `load()` hydrates IndexedDB the empty set only paints the empty arrival log. Afterwards
-// every acknowledgement goes through `markAttentionRead`, which updates this set synchronously
-// and queues the durable write without putting storage latency on a repaint.
-let attentionReadFiles = new Set<string>();
+// every acknowledgement goes through `markAttentionRead`, which updates the ledger's own set
+// synchronously and queues the durable write without putting storage latency on a repaint.
+const preLedgerReadFiles = new Set<string>();
+let attentionReadFiles: ReadonlySet<string> = preLedgerReadFiles;
 let attentionReadLedger: AttentionReadLedger | null = null;
 // The Changes pane's own reader-local state.
 //
@@ -361,12 +378,15 @@ const attentionModel = () => buildAttention(arrivals.events(), {
   readFiles: attentionReadFiles,
 });
 
+// THE ONLY WRITER. Once the ledger exists it owns the set and the durable queue both; before it
+// does, this is the one place `preLedgerReadFiles` is ever mutated -- which is what makes the
+// `ReadonlySet` view above true rather than merely declared.
 const markAttentionRead = (files: readonly string[]): boolean => {
   if (attentionReadLedger !== null) return attentionReadLedger.markRead(files);
   let changed = false;
   for (const file of files) {
-    if (attentionReadFiles.has(file)) continue;
-    attentionReadFiles.add(file);
+    if (preLedgerReadFiles.has(file)) continue;
+    preLedgerReadFiles.add(file);
     changed = true;
   }
   return changed;
@@ -532,10 +552,17 @@ const paintAttention = (): void => {
       // re-deriving "does this address me" at the call site is how the panel and its button
       // start disagreeing about what the reader is looking at.
       onMarkAllRead: () => {
-        markAttentionRead(
-          attentionModel().unreadItems.filter((item) => item.mentionsYou).flatMap((item) => item.files),
-        );
-        pendingAttentionThreads.clear();
+        const mentions = attentionModel().unreadItems.filter((item) => item.mentionsYou);
+        markAttentionRead(mentions.flatMap((item) => item.files));
+        // ONLY the threads this just acknowledged. A blanket `clear()` was right when the handler
+        // swept every arrival; against a narrowed sweep it drops pending state for threads it did
+        // NOT mark read, and a pending thread is how a reply whose render waited for
+        // compositionend gets registered with the visible-read tracker at all. Clearing it means
+        // that reply is never watched again for the life of the page -- it stays unread until a
+        // reload, because the one thing that would have acknowledged it was thrown away.
+        for (const item of mentions) {
+          if (item.thread !== undefined) pendingAttentionThreads.delete(item.thread);
+        }
         paintAttention();
         // ONE LEDGER: the set the pane and the lane read just changed under them.
         paintChanges();
@@ -1043,12 +1070,29 @@ $("editor").addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : null;
   const block = target?.closest<HTMLElement>("[data-lane-mark][data-z][id]") ?? null;
   if (block === null) return;
-  // Only the lane strip itself, never the prose: a click in the text is a caret placement, and
-  // the strip is drawn OUTSIDE the block's own box, to its left.
-  if (event.clientX > block.getBoundingClientRect().left) return;
-  event.preventDefault();
+  // Only the lane strip itself, never the prose: a click in the text is a caret placement.
+  //
+  // THE STRIP MOVES, so the hit test has to. Above 760px it sits in the gutter to the LEFT of the
+  // block's box; under `@media (max-width: 759px)` the lane has collapsed and the mark is drawn
+  // ABOVE the block at `left: 0` (newsprint.css, the narrow-viewport block that travelled with
+  // the lane-mark merge). Testing only the left edge made the pane unscopable by click at every
+  // width below the breakpoint -- silently, since a discarded click looks like nothing at all.
+  // The strip is drawn by a pseudo-element, so either way the event target is the block itself
+  // and the rectangle is the block's; only WHICH edge the click falls outside changes.
+  //
+  // NO `preventDefault()` HERE, deliberately. There was one, and it read as "do not place the
+  // caret" while doing nothing of the kind: caret placement is settled on `mousedown`, long
+  // before a `click` handler can object. A line that looks like protection and is not is worse
+  // than no line, so it is gone rather than moved -- clicking the strip places the caret in that
+  // block and scopes the pane, which is the behaviour it always had.
+  const box = block.getBoundingClientRect();
+  if (event.clientX > box.left && event.clientY >= box.top) return;
   if (changesOpen && changesScope === block.id) { closeChanges(); return; }
-  openChanges(block.id, block.textContent?.trim().slice(0, 48));
+  // An empty block has no words to name it. `""` is a defined string, so it would sail past the
+  // `scopeLabel === undefined` spread and render as "Showing  — 1 act"; absence must refuse, not
+  // substitute a blank.
+  const label = block.textContent?.trim().slice(0, 48);
+  openChanges(block.id, label === undefined || label === "" ? undefined : label);
 });
 
 // INVARIANT: nothing in this repaint seam may be O(history). The editor's live doc
@@ -1355,6 +1399,15 @@ const load = async (): Promise<void> => {
   seedAttentionFromRecord(files);
   recomputeMentionSeats();
   paintAttention();
+  // ONE LEDGER MEANS ONE FIRST PAINT. `changesControl` was painted once at construction with
+  // `{ open: false, unseen: false }`, and every writer of that state is a `paintChanges()` call.
+  // Without this line a reader returning to a record after being away sees the LANE light amber
+  // (`paintAttribution()` runs the lit accessor the moment the painter exists) while the Changes
+  // glyph shows no dot -- until some unrelated frame arrives or a dwell completes. Two consumers
+  // of one set, disagreeing, arrived at by a forgotten repaint: the exact failure this slice is
+  // about. Safe here: `client` is assigned above and the pane is closed, so this only sets the
+  // control's state.
+  paintChanges();
 
   // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
   // BEFORE `mountConversation` below ever runs its first `paint()` -- that first `paint()` is
