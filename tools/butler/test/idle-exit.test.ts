@@ -10,7 +10,6 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
 import { spawn } from "node:child_process";
-import * as net from "node:net";
 import { butlerLockPath } from "../src/lock.ts";
 
 // Unit gates on the countdown itself. Real timers at tiny values rather than mocked ones: the
@@ -409,15 +408,6 @@ const CLI_HERE = dirname(fileURLToPath(import.meta.url));
 const BUTLER_ENTRY = join(CLI_HERE, "..", "src", "index.ts");
 const TSX = fileURLToPath(import.meta.resolve("tsx"));
 
-const freePort = (): Promise<number> =>
-  new Promise((res) => {
-    const srv = net.createServer();
-    srv.listen(0, "127.0.0.1", () => {
-      const { port } = srv.address() as AddressInfo;
-      srv.close(() => res(port));
-    });
-  });
-
 const exitOf = (proc: ReturnType<typeof spawn>): Promise<{ code: number | null; stderr: string }> =>
   new Promise((res) => {
     let stderr = "";
@@ -425,24 +415,45 @@ const exitOf = (proc: ReturnType<typeof spawn>): Promise<{ code: number | null; 
     proc.on("exit", (code) => res({ code, stderr }));
   });
 
-const startButler = async (dir: string, port: number, args: string[] = []) => {
-  const proc = spawn("node", ["--import", TSX, BUTLER_ENTRY, dir, String(port), ...args], {
+// The butler binds an EPHEMERAL port and says which one it got; this reads that back.
+//
+// It used to ask the OS for a free port by binding one, closing it, and handing the number on --
+// which leaves a window between the close and the butler's own bind where anything else on the
+// machine can take it. Under a parallel suite that window is not theoretical. Binding `0` once,
+// in the process that actually wants the socket, has no window at all: the port is never
+// unheld between being chosen and being used.
+const startButler = async (dir: string, args: string[] = []) => {
+  const proc = spawn("node", ["--import", TSX, BUTLER_ENTRY, dir, "0", ...args], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   const done = exitOf(proc);
+  let out = "";
+  const port = await new Promise<number>((res, rej) => {
+    const timer = setTimeout(() => rej(new Error(`butler never announced a port:\n${out}`)), 20_000);
+    timer.unref();
+    proc.stdout?.on("data", (b) => {
+      out += String(b);
+      const m = /on http:\/\/127\.0\.0\.1:(\d+)/.exec(out);
+      if (m) { clearTimeout(timer); res(Number(m[1])); }
+    });
+    proc.on("exit", (code) => {
+      clearTimeout(timer);
+      rej(new Error(`butler exited (${code}) before announcing a port:\n${out}`));
+    });
+  });
+  // Announcing is not serving: the readiness poll stays, and now has a port it knows is real.
   for (let i = 0; i < 100; i++) {
     try {
       if ((await fetch(`http://127.0.0.1:${port}/doc`)).ok) break;
     } catch { /* not up yet */ }
     await delay(100);
   }
-  return { proc, done };
+  return { proc, done, port };
 };
 
 test("a spawned butler with --idle-exit exits 0 when nobody ever connects", { timeout: 30_000 }, async () => {
   const dir = bootDoc();
-  const port = await freePort();
-  const { proc, done } = await startButler(dir, port, ["--idle-exit", "1"]);
+  const { proc, done } = await startButler(dir, ["--idle-exit", "1"]);
   try {
     const { code, stderr } = await Promise.race([
       done,
@@ -461,8 +472,7 @@ test("a spawned butler with --idle-exit exits 0 when nobody ever connects", { ti
 
 test("a hand-started butler (no flag) is still running after two idle windows", { timeout: 30_000 }, async () => {
   const dir = bootDoc();
-  const port = await freePort();
-  const { proc } = await startButler(dir, port);
+  const { proc, port } = await startButler(dir);
   try {
     await delay(3000); // 2N against the 1s used above, and 25x the largest value in these tests
     assert.equal(proc.exitCode, null, "nothing armed a countdown, so nothing may end it");
@@ -475,9 +485,11 @@ test("a hand-started butler (no flag) is still running after two idle windows", 
 
 test("--idle-exit refuses a value that is not a positive number, loudly and non-zero", { timeout: 30_000 }, async () => {
   const dir = bootDoc();
-  const port = await freePort();
+  // No port is allocated: this gate never gets as far as a socket. `--idle-exit` is validated
+  // during the startup sequence, ahead of the bind, which is why all four bad values can run
+  // back-to-back without ever contending for anything.
   for (const bad of ["0", "-5", "soon", ""]) {
-    const proc = spawn("node", ["--import", TSX, BUTLER_ENTRY, dir, String(port), "--idle-exit", bad], {
+    const proc = spawn("node", ["--import", TSX, BUTLER_ENTRY, dir, "0", "--idle-exit", bad], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     const { code, stderr } = await exitOf(proc);
