@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.8.0 — 2026-08-13
+
+- `zettel bootstrap` now writes the same watch instructions this repository's own `AGENTS.md`
+  carries: the RESIDENT `watch` form as the default sitting, and `--next` as the
+  answer-one-mention form. It previously taught `--next` as the default, so agents bootstrapped
+  from it were being told to use the one-shot form for sittings it was never meant to cover.
+- Re-running `bootstrap` where the instructions are already current is now a genuine no-op. It
+  spliced its own template over the block between the `zettel:agent-instructions` markers, so a
+  drifted template would overwrite correct instructions — including this repository's own.
+
 ## 0.7.1 — 2026-08-13
 
 - The stale-build warning no longer fires in repositories that merely use Zettel. It previously
