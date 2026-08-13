@@ -39,10 +39,9 @@ const BUTLER_ENTRY = join(CLI_DIR, "..", "butler", "src", "index.ts");
 // unattended run.
 const seat = (s: string) => ({ ...process.env, ZETTEL_AGENT: s, ZETTEL_NO_BROWSER: "1" });
 
-// Non-default ports so this test never collides with a real `zettel edit` (or anything else)
-// already bound to 4321/5174 on the machine running the suite.
-const BPORT = 14321;
-const SPORT = 15174;
+// (There used to be two non-default fixed ports here, 14321/15174, chosen so this file would
+// not collide with a real `zettel edit` on 4321/5174. Ephemeral ports make the question moot:
+// nothing can collide with a port the OS hands out one run at a time.)
 
 // Detect "is something listening on this port" by CONNECTING, not by trying to bind. A
 // bind-attempt check (create a server, try to listen, see if it errors) is the more obvious
@@ -74,24 +73,99 @@ const httpGet = (url: string) => {
   return req;
 };
 
-// Belt-and-braces port reclaim, used in `finally` regardless of pass/fail. `child` (the
-// `zettel edit` process) is spawned WITHOUT `detached`, so it shares this test process's
-// process group rather than heading its own -- killing `child` alone does not reach its
-// grandchildren (butler, newsprint) if `child` dies before it gets to propagate SIGINT to
-// them itself (e.g. this test's own bound-wait timing out and SIGKILLing `child` first).
-// Measured: exactly that sequence once left butler+newsprint orphaned and bound to
-// BPORT/SPORT for minutes, which would otherwise wedge every later run of this test.
-const freePort = (port: number): void => {
+// ---- A TEST OWNS ONLY THE SERVERS IT SPAWNED ----------------------------------------------
+//
+// The problem this replaces is real and stays real: killing `child` (the `zettel edit`
+// process) does not reach its grandchildren. `edit` spawns butler and newsprint itself, and a
+// SIGKILLed `edit` never runs the cleanup closure that would relay SIGINT to them. MEASURED
+// 2026-08-13, spawning `edit` on ephemeral ports and SIGKILLing it: both children were still
+// listening 1.5s later. That is an orphan, every time, not a rare race.
+//
+// What changed is HOW they are reclaimed. The old fixture asked the OS who was holding a fixed
+// port (`lsof -tiTCP:<port>`) and SIGKILLed them. That works only while the port is nobody
+// else's; once one long-lived server owns the default port, the same line kills the person's
+// live editing session. It is the most dangerous line in the harness and it cannot be made
+// safe, because a port does not tell you whose process it is.
+//
+// So the seam is a rule rather than a fix: **a test owns only the servers it spawned, and the
+// harness never signals a pid it did not spawn.** Every server-bearing child here is spawned
+// `detached`, which makes it a process-group leader; signalling the NEGATIVE pid reaches the
+// whole tree that child fathered and, by construction, nothing else. Identity, not address.
+//
+// Measured the same day, same fixture: group-reaped, both children were gone and no process
+// leaked. `detached` does not change what `child.kill(sig)` means -- that still signals the one
+// pid -- so the gates below that assert SIGINT PROPAGATION from `edit` down to its children
+// still assert it. Reaping the group is only ever the `finally` path.
+const reap = (child: { pid?: number | undefined } | undefined): void => {
+  if (!child?.pid) return;
   try {
-    const out = execFileSync("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"], {
-      stdio: ["ignore", "pipe", "ignore"],
-    }).toString();
-    for (const pid of out.split(/\s+/).filter(Boolean)) {
-      try { process.kill(Number(pid), "SIGKILL"); } catch { /* already gone */ }
-    }
+    process.kill(-child.pid, "SIGKILL");
   } catch {
-    // lsof exits non-zero when nothing is listening on the port -- nothing to free.
+    // ESRCH: the group is already gone, which is the outcome this wanted.
   }
+};
+
+// Every server in this file announces the port it actually BOUND, which is the only way to
+// learn an ephemeral one -- `--port 0` asks the OS to choose (butler/src/index.ts prints
+// `bound` from server.address(), and writes that same number into its lock file, which is what
+// `zettel edit`'s reuse path reads). Fixed ports are gone from this file: a fixed port is a
+// shared global resource, and reclaiming one is what the deleted sweep above was for.
+const ANNOUNCED = /on http:\/\/127\.0\.0\.1:(\d+)/g;
+const announcedPorts = (out: string): number[] =>
+  [...new Set([...out.matchAll(ANNOUNCED)].map((m) => Number(m[1])))];
+
+// The same two lines read by WHO said them, for the tests that need one server specifically
+// rather than "both of them". `edit` relays its children's output verbatim, so both sentences
+// arrive in its own buffer. Deliberately anchored on each server's own announcement rather than
+// on `edit`'s banner: the banner is the CLI's claim about its children, and a test that wants
+// the surface's real port should ask the surface. (What the banner claims is gated separately,
+// by "the URL zettel edit opens is the one its own child is serving".)
+const butlerPortIn = (out: string): number | undefined => {
+  const m = /butler serving .* on http:\/\/127\.0\.0\.1:(\d+)/.exec(out);
+  return m ? Number(m[1]) : undefined;
+};
+const surfacePortIn = (out: string): number | undefined => {
+  const m = /newsprint surface on http:\/\/127\.0\.0\.1:(\d+)/.exec(out);
+  return m ? Number(m[1]) : undefined;
+};
+
+// A butler this test spawns and therefore owns, on an ephemeral port, with `bound` resolving to
+// the port it announces. Rejects rather than hanging if it dies or never says -- a fixture that
+// waits forever for a port turns a crashed server into a suite that hangs instead of failing.
+const spawnButler = (
+  rec: string,
+  extra: string[] = [],
+  timeoutMs = 20_000,
+): { proc: ReturnType<typeof spawn>; bound: Promise<number>; out: () => string } => {
+  const proc = spawn(
+    "node",
+    ["--import", TSX_LOADER, BUTLER_ENTRY, rec, "0", ...extra],
+    { stdio: ["ignore", "pipe", "pipe"], detached: true },
+  );
+  let buf = "";
+  const bound = new Promise<number>((res, rej) => {
+    const timer = setTimeout(
+      () => rej(new Error(`butler never announced a bound port within ${timeoutMs}ms:\n${buf}`)),
+      timeoutMs,
+    );
+    timer.unref();
+    const onData = (d: Buffer): void => {
+      buf += d.toString();
+      const [port] = announcedPorts(buf);
+      if (port !== undefined) { clearTimeout(timer); res(port); }
+    };
+    proc.stdout?.on("data", onData);
+    proc.stderr?.on("data", onData);
+    proc.on("exit", (code) => {
+      clearTimeout(timer);
+      rej(new Error(`butler exited (${code}) before announcing a port:\n${buf}`));
+    });
+  });
+  // Same no-op handler, and the same reason, as edit.ts's `serving.catch(() => {})`: several
+  // gates below deliberately kill this butler once they have its port, and a rejection nobody
+  // is awaiting by then would take the test process down instead of the gate reporting.
+  bound.catch(() => {});
+  return { proc, bound, out: () => buf };
 };
 
 // Poll until `pred()` is true or the deadline passes, rather than a single fixed sleep --
@@ -109,11 +183,14 @@ const waitUntil = async (pred: () => Promise<boolean>, timeoutMs: number): Promi
 };
 
 test(
-  "G-E1 + G-E2: zettel edit binds butler+surface on the given ports, and SIGINT frees both",
+  "G-E1 + G-E2: zettel edit binds butler+surface on the ports it announces, and SIGINT frees both",
   { timeout: 30_000 },
   async () => {
     const dir = join(mkdtempSync(join(tmpdir(), "zettel-edit-g1g2-")), "record");
     let child: ReturnType<typeof spawn> | undefined;
+    let buf = "";
+    let bport: number | undefined;
+    let sport: number | undefined;
     try {
       execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
         env: seat("julian"),
@@ -126,12 +203,14 @@ test(
         "node",
         [
           "--import", TSX_LOADER, CLI_ENTRY,
-          "--port", String(SPORT),
-          "--butler-port", String(BPORT),
+          "--port", "0",
+          "--butler-port", "0",
           "edit", dir,
         ],
-        { env: seat("julian"), stdio: "pipe" },
+        { env: seat("julian"), stdio: "pipe", detached: true },
       );
+      child.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
+      child.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
 
       // 20s bound-wait, not the ~200ms measured on a warm cache: the FIRST tsx invocation of
       // a session cold-compiles the CLI's full import graph (model/projection/islands) plus
@@ -139,15 +218,32 @@ test(
       // seconds. A tight timeout here doesn't make the suite faster -- it just turns a slow
       // machine's first run into a false failure, so it's set generously and left to the
       // overall 30s test timeout to catch a genuine hang.
-      const bound = await waitUntil(async () => (await isListening(BPORT)) && (await isListening(SPORT)), 20_000);
-      assert.strictEqual(bound, true, "butler + surface should both bind within 20s");
+      //
+      // Waiting on the ANNOUNCEMENTS, not on two known numbers: with `--port 0` the ports are
+      // the OS's to choose, so the test learns them the same way `edit` itself does -- by
+      // reading what each child says it bound.
+      const announced = await waitUntil(
+        async () => butlerPortIn(buf) !== undefined && surfacePortIn(buf) !== undefined, 20_000,
+      );
+      assert.strictEqual(announced, true, `butler + surface should both announce a bound port within 20s:\n${buf}`);
+      bport = butlerPortIn(buf)!;
+      sport = surfacePortIn(buf)!;
+
+      // The announcement is a claim; this is the claim checked against the world. (It also
+      // keeps the ORIGINAL subject of this gate intact -- that both servers are really up --
+      // which a pair of parsed numbers on their own would not assert.)
+      const bound = await waitUntil(async () => (await isListening(bport!)) && (await isListening(sport!)), 20_000);
+      assert.strictEqual(bound, true, `butler + surface should both be listening on ${bport}/${sport}:\n${buf}`);
 
       // Regression: source-mode serve.mjs used to ignore ZETTEL_ASSET_DIR. Upload succeeded,
       // the figure rendered an <img>, and that image's request landed here as a 404.
-      const asset = await fetch(`http://127.0.0.1:${SPORT}/assets/probe.png`);
+      const asset = await fetch(`http://127.0.0.1:${sport}/assets/probe.png`);
       assert.equal(asset.status, 200, "the source-mode surface must serve this record's uploaded assets");
       assert.match(asset.headers.get("content-type") ?? "", /image\/png/);
 
+      // SIGINT to the ONE pid, not to the group `detached` created: this gate's whole subject
+      // is that `edit` relays the signal down to children it spawned. Signalling the group
+      // would deliver it to those children directly and pass no matter what `edit` did.
       child.kill("SIGINT");
 
       // Freeing is fast once both children are actually up (measured ~100ms: newsprint still
@@ -157,16 +253,15 @@ test(
       // directly as `node --import tsx ...` with no wrapper process in between -- see edit.ts's
       // header comment). 8s leaves ample margin without masking a real "SIGINT didn't propagate"
       // regression.
-      const freed = await waitUntil(async () => !(await isListening(BPORT)) && !(await isListening(SPORT)), 8_000);
-      assert.strictEqual(freed, true, "butler + surface should both release their ports after SIGINT");
+      const freed = await waitUntil(async () => !(await isListening(bport!)) && !(await isListening(sport!)), 8_000);
+      assert.strictEqual(freed, true, `butler + surface should both release ${bport}/${sport} after SIGINT:\n${buf}`);
     } finally {
-      // SIGKILL fallback so a wedged child can never leak past this test and wedge a later
-      // one reusing the same fixed ports.
-      if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      // Reclaim the ports directly too (see freePort's comment) -- covers the case where
-      // `child` died (or was just SIGKILLed above) before it could reach butler/newsprint.
-      freePort(BPORT);
-      freePort(SPORT);
+      // The whole tree `edit` fathered, in one signal -- covering the case where `child` died
+      // (or the bound-wait above timed out and it is about to be killed) before it could reach
+      // butler and newsprint itself. See `reap`'s comment: identity, never address.
+      reap(child);
+      child?.stdout?.destroy();
+      child?.stderr?.destroy();
       rmSync(dir, { recursive: true, force: true });
     }
   },
@@ -267,7 +362,7 @@ test("the URL zettel edit opens is the one its own child is serving", { timeout:
   const child = spawn(
     "node",
     ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0"],
-    { env, stdio: "pipe" },
+    { env, stdio: "pipe", detached: true },
   );
   let buf = "";
   child.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
@@ -307,8 +402,10 @@ test("the URL zettel edit opens is the one its own child is serving", { timeout:
   } finally {
     child.kill("SIGINT");
     await delay(500);
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+    // The group, not the parent and then a guess at its children's ports: SIGINT above is the
+    // graceful path (it lets `edit` relay to its own children), and this is what makes the
+    // cleanup total even when that path did not run.
+    reap(child);
     child.stdout?.destroy();
     child.stderr?.destroy();
     rmSync(root, { recursive: true, force: true });
@@ -391,7 +488,7 @@ test("--port 0 is a valid port (any free one), not a malformed one", () => {
     const child = spawn(
       "node",
       ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0", "--no-browser"],
-      { env, stdio: "pipe" },
+      { env, stdio: "pipe", detached: true },
     );
     let buf = "";
     child.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
@@ -406,8 +503,10 @@ test("--port 0 is a valid port (any free one), not a malformed one", () => {
       } finally {
         child.kill("SIGINT");
         await delay(500);
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-        for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+        // The group, not the parent and then a guess at its children's ports: SIGINT above is the
+        // graceful path (it lets `edit` relay to its own children), and this is what makes the
+        // cleanup total even when that path did not run.
+        reap(child);
         child.stdout?.destroy();
         child.stderr?.destroy();
         rmSync(root, { recursive: true, force: true });
@@ -443,7 +542,7 @@ test(
       first = spawn(
         "node",
         ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0", "--no-browser"],
-        { env, stdio: "pipe" },
+        { env, stdio: "pipe", detached: true },
       );
       first.stdout?.on("data", (d: Buffer) => { firstBuf += d.toString(); });
       first.stderr?.on("data", (d: Buffer) => { firstBuf += d.toString(); });
@@ -458,7 +557,7 @@ test(
       second = spawn(
         "node",
         ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0", "--no-browser"],
-        { env, stdio: "pipe" },
+        { env, stdio: "pipe", detached: true },
       );
       second.stdout?.on("data", (d: Buffer) => { secondBuf += d.toString(); });
       second.stderr?.on("data", (d: Buffer) => { secondBuf += d.toString(); });
@@ -484,13 +583,12 @@ test(
         "a reused butler must survive the reusing invocation's own shutdown",
       );
     } finally {
-      if (second && second.exitCode === null && second.signalCode === null) second.kill("SIGKILL");
+      reap(second);
       if (first) {
         first.kill("SIGINT");
         await delay(500);
-        if (first.exitCode === null && first.signalCode === null) first.kill("SIGKILL");
       }
-      for (const m of `${firstBuf}${secondBuf}`.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      reap(first);
       rmSync(root, { recursive: true, force: true });
     }
   },
@@ -513,22 +611,22 @@ test("zettel edit spawns its butler with an idle-exit budget", () => {
 // silently is the worst thing idle-exit could do, so the gate uses `zettel watch` itself --
 // the spec's Pin 1 verified that watch holds a real SSE connection, and this is that
 // verification made executable.
-test("a resident `zettel watch --butler` keeps a butler alive past its idle window", { timeout: 60_000 }, async () => {
+test("a resident `zettel watch --server` keeps a butler alive past its idle window", { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "watch-keeps-alive-"));
   const rec = join(dir, "r.zettel");
-  const port = 14322;
   execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env: seat("julian") });
-  const butler = spawn(
-    "node",
-    ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(port), "--idle-exit", "2"],
-    { stdio: "ignore" },
-  );
-  const watcher = spawn(
-    "node",
-    ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/resident", "watch", rec, "--butler", `http://127.0.0.1:${port}/${docName(rec)}`, "--next", "--json"],
-    { stdio: "ignore", env: seat("cc/resident") },
-  );
+  const { proc: butler, bound } = spawnButler(rec, ["--idle-exit", "2"]);
+  let watcher: ReturnType<typeof spawn> | undefined;
   try {
+    // The watcher can only be pointed at the butler once the butler has said where it is --
+    // which is also a stronger precondition than the old fixed port, where "the butler is up"
+    // was assumed rather than observed before the client was aimed at it.
+    const port = await bound;
+    watcher = spawn(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/resident", "watch", rec, "--server", `http://127.0.0.1:${port}`, "--next", "--json"],
+      { stdio: "ignore", env: seat("cc/resident"), detached: true },
+    );
     await delay(1500);            // let the watcher connect
     await delay(6000);            // 3x the idle window
     assert.equal(butler.exitCode, null, "the butler must not have exited under a live watcher");
@@ -538,8 +636,8 @@ test("a resident `zettel watch --butler` keeps a butler alive past its idle wind
       "and the watcher must still be holding its seat",
     );
   } finally {
-    watcher.kill("SIGKILL");
-    butler.kill("SIGKILL");
+    reap(watcher);
+    reap(butler);
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -573,25 +671,24 @@ test(
     const root = mkdtempSync(join(tmpdir(), "zettel-edit-hold-"));
     const rec = join(root, "r.zettel");
     const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
-    const bport = 14323;
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
 
     // --idle-exit 2, not the shipped 120: the gate has to be able to observe the failure mode it
     // guards, and a 120s window cannot be watched inside a test's lifetime.
-    const butler = spawn(
-      "node",
-      ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport), "--idle-exit", "2"],
-      { stdio: "ignore" },
-    );
+    const { proc: butler, bound } = spawnButler(rec, ["--idle-exit", "2"], G1_BUTLER_BIND_MS);
     let edit: ReturnType<typeof spawn> | undefined;
     let buf = "";
     try {
-      assert.equal(await waitUntil(() => isListening(bport), G1_BUTLER_BIND_MS), true, "butler never bound");
+      // The butler's own announcement, rather than a number this test picked and then polled
+      // for. `edit` learns the port the same way -- from the lock file the butler writes with
+      // its BOUND port -- so nothing about the reuse path under test changes.
+      const bport = await bound;
+      assert.equal(await isListening(bport), true, `butler announced ${bport} but nothing is listening there`);
 
       edit = spawn(
         "node",
         ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0", "--no-browser"],
-        { env, stdio: "pipe" },
+        { env, stdio: "pipe", detached: true },
       );
       edit.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
       edit.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
@@ -609,11 +706,8 @@ test(
       );
       assert.equal(await isListening(bport), true, "and its port must still answer");
     } finally {
-      if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
-      butler.kill("SIGKILL");
-      await delay(300);
-      freePort(bport);
-      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      reap(edit);
+      reap(butler);
       rmSync(root, { recursive: true, force: true });
     }
   },
@@ -707,27 +801,23 @@ test(
       ZETTEL_OPENER: `${process.execPath} ${opener}`,
     };
     delete (env as Record<string, unknown>)["ZETTEL_NO_BROWSER"];
-    const bport = 14325;
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
 
     // --idle-exit 2: long enough for the hold to land (G-1 already proves it reliably does,
     // well under 2s), short enough for the survival check below to observe within this test's
     // own budget.
-    const butler = spawn(
-      "node",
-      ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport), "--idle-exit", "2"],
-      { stdio: "ignore" },
-    );
+    const { proc: butler, bound } = spawnButler(rec, ["--idle-exit", "2"], G6_BUTLER_BIND_MS);
     let edit: ReturnType<typeof spawn> | undefined;
     let newsprintPid: number | null = null;
     let buf = "";
     try {
-      assert.equal(await waitUntil(() => isListening(bport), G6_BUTLER_BIND_MS), true, "butler never bound");
+      const bport = await bound;
+      assert.equal(await isListening(bport), true, `butler announced ${bport} but nothing is listening there`);
 
       edit = spawn(
         "node",
         ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0"],
-        { env, stdio: "pipe" },
+        { env, stdio: "pipe", detached: true },
       );
       edit.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
       edit.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
@@ -803,21 +893,23 @@ test(
       // SIGKILL, not SIGCONT: on a failure between the SIGSTOP above and the SIGCONT in the try
       // block (i.e. one of the two self-check assertions), the old finally resumed newsprint and
       // THEN SIGKILLed `edit` -- which bypasses edit's own SIGINT relay to its children, so a
-      // resumed newsprint became a parentless orphan with no line in `buf` for the freePort sweep
-      // below to find its port from. SIGKILL is deliverable to a stopped process and terminates
-      // it without requiring it be resumed first, so it subsumes the SIGCONT outright: killing it
-      // while still stopped is strictly tighter than resuming it and then racing to kill it before
-      // it does anything (bind a port, print a line). Safe to call even when the try block already
-      // resumed and the production code's own cleanup already sent it SIGINT -- a dead pid just
-      // throws ESRCH, caught below same as the pre-existing SIGCONT case was.
+      // resumed newsprint became a parentless orphan. SIGKILL is deliverable to a stopped process
+      // and terminates it without requiring it be resumed first, so it subsumes the SIGCONT
+      // outright: killing it while still stopped is strictly tighter than resuming it and then
+      // racing to kill it before it does anything (bind a port, print a line). Safe to call even
+      // when the try block already resumed and the production code's own cleanup already sent it
+      // SIGINT -- a dead pid just throws ESRCH, caught below same as the pre-existing SIGCONT
+      // case was.
+      //
+      // `reap(edit)` below would now reach this process too -- a process group is inherited
+      // across fork and survives the leader's death, so the orphan the old note worried about is
+      // covered by identity where it used to be hunted by port. This stays because it is
+      // narrower: this test froze this exact pid by hand, and unfreezing is its business.
       if (newsprintPid !== null) {
         try { process.kill(newsprintPid, "SIGKILL"); } catch { /* already gone */ }
       }
-      if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
-      if (butler.exitCode === null) butler.kill("SIGKILL");
-      await delay(300);
-      freePort(bport);
-      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      reap(edit);
+      reap(butler);
       rmSync(root, { recursive: true, force: true });
     }
   },
@@ -848,26 +940,22 @@ test(
     const root = mkdtempSync(join(tmpdir(), "zettel-edit-hold-leak-"));
     const rec = join(root, "r.zettel");
     const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
-    const bport = 14324;
     const idleSecs = 3;
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
 
-    const butler = spawn(
-      "node",
-      ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport), "--idle-exit", String(idleSecs)],
-      { stdio: "ignore" },
-    );
+    const { proc: butler, bound } = spawnButler(rec, ["--idle-exit", String(idleSecs)], G2_BUTLER_BIND_MS);
     let exitedAt: number | null = null;
     butler.on("exit", () => { exitedAt = Date.now(); });
 
     let edit: ReturnType<typeof spawn> | undefined;
     let buf = "";
     try {
-      assert.equal(await waitUntil(() => isListening(bport), G2_BUTLER_BIND_MS), true, "butler never bound");
+      const bport = await bound;
+      assert.equal(await isListening(bport), true, `butler announced ${bport} but nothing is listening there`);
       edit = spawn(
         "node",
         ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0", "--no-browser"],
-        { env, stdio: "pipe" },
+        { env, stdio: "pipe", detached: true },
       );
       edit.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
       edit.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
@@ -891,11 +979,8 @@ test(
       );
       assert.equal(butler.exitCode, 0, "and it must exit cleanly, the way idle-exit does");
     } finally {
-      if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
-      butler.kill("SIGKILL");
-      await delay(300);
-      freePort(bport);
-      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      reap(edit);
+      reap(butler);
       rmSync(root, { recursive: true, force: true });
     }
   },
@@ -924,18 +1009,16 @@ test(
     const root = mkdtempSync(join(tmpdir(), "zettel-edit-hold-seat-"));
     const rec = join(root, "r.zettel");
     const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
-    // 14326, not the brief's 14325: G-6 (line ~703) already uses 14325 -- collision was harmless
-    // today (node:test runs this file's top-level tests sequentially) but a latent footgun.
-    const bport = 14326;
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
 
-    const butler = spawn(
-      "node",
-      // No --idle-exit: this gate is about the roster, and a countdown would add a second reason
-      // for it to go red. One gate, one subject.
-      ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport)],
-      { stdio: "ignore" },
-    );
+    // No --idle-exit: this gate is about the roster, and a countdown would add a second reason
+    // for it to go red. One gate, one subject.
+    //
+    // (This test used to pick 14326 to avoid colliding with G-6's 14325 -- a distinction that
+    // mattered only because both were fixed. Ephemeral ports remove the class: two butlers in
+    // this file can no longer be handed the same number to begin with.)
+    const { proc: butler, bound } = spawnButler(rec, [], G3_BUTLER_BIND_MS);
+    let bport: number;
     const roster = async (): Promise<{ agent: string }[]> =>
       (await (await fetch(`http://127.0.0.1:${bport}/${docName(rec)}/roster`)).json()) as { agent: string }[];
 
@@ -943,11 +1026,12 @@ test(
     let probe: ReturnType<typeof httpGet> | undefined;
     let buf = "";
     try {
-      assert.equal(await waitUntil(() => isListening(bport), G3_BUTLER_BIND_MS), true, "butler never bound");
+      bport = await bound;
+      assert.equal(await isListening(bport), true, `butler announced ${bport} but nothing is listening there`);
       edit = spawn(
         "node",
         ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0", "--no-browser"],
-        { env, stdio: "pipe" },
+        { env, stdio: "pipe", detached: true },
       );
       edit.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
       edit.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
@@ -972,11 +1056,8 @@ test(
       assert.equal(seats[0]?.agent, "probe/g3");
     } finally {
       probe?.destroy();
-      if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
-      butler.kill("SIGKILL");
-      await delay(300);
-      freePort(bport);
-      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      reap(edit);
+      reap(butler);
       rmSync(root, { recursive: true, force: true });
     }
   },
@@ -1033,7 +1114,7 @@ test(
     const edit = spawn(
       "node",
       ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0", "--no-browser"],
-      { env, stdio: "pipe" },
+      { env, stdio: "pipe", detached: true },
     );
     let buf = "";
     const ports: number[] = [];
@@ -1083,10 +1164,7 @@ test(
         );
       }
     } finally {
-      if (edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
-      await delay(300);
-      for (const port of ports) freePort(port);
-      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      reap(edit);
       rmSync(root, { recursive: true, force: true });
     }
   },

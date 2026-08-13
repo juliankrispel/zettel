@@ -192,15 +192,20 @@ const isListening = (port: number): Promise<boolean> =>
     sock.once("error", () => res(false));
   });
 
-// Kill whatever still holds a port, by asking the OS who has it. Used only as the reclaim after a
-// failed stop — never as the stop itself, which is the behaviour under test.
-const freePort = (port: number): void => {
-  try {
-    const out = execFileSync("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"], { stdio: ["ignore", "pipe", "ignore"] }).toString();
-    for (const pid of out.split(/\s+/).filter(Boolean)) {
-      try { process.kill(Number(pid), "SIGKILL"); } catch { /* already gone */ }
-    }
-  } catch { /* lsof exits non-zero when nothing is listening — nothing to free */ }
+// Reclaim after a failed stop — never the stop itself, which is the behaviour under test.
+//
+// This used to ask the OS who held a port and SIGKILL them, which reclaims a stranger's server
+// as readily as this test's own. It reaps by IDENTITY instead: `spawnVerb` starts every
+// long-running verb `detached`, making it a process-group leader, so the negative pid reaches
+// the whole tree that verb fathered — including the butler and newsprint that `zettel edit`
+// spawns for itself — and reaches nothing else.
+//
+// Reclaiming still matters as much as it did, and for the reason recorded below: `zettel edit`'s
+// children inherit THIS test's pipes, so an orphan keeps the pipe open and the suite hangs
+// instead of failing. A gate whose failure mode is a wedged machine is not a gate.
+const reap = (child: ChildProcess | undefined): void => {
+  if (!child?.pid) return;
+  try { process.kill(-child.pid, "SIGKILL"); } catch { /* the group is already gone */ }
 };
 
 const waitFor = async <T>(probe: () => T | null | Promise<T | null>, ms: number): Promise<T | null> => {
@@ -218,7 +223,9 @@ const waitFor = async <T>(probe: () => T | null | Promise<T | null>, ms: number)
 // THIS process's pipes), and SIGINT at the end.
 const spawnVerb = (args: string[]): { child: ChildProcess; out: () => string; exited: Promise<void> } => {
   const child = spawn("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
-    cwd: ROOT, env: ENV, stdio: ["ignore", "pipe", "pipe"],
+    // `detached` so this verb heads its own process group and everything it spawns can be
+    // reaped by identity afterwards — see `reap`.
+    cwd: ROOT, env: ENV, stdio: ["ignore", "pipe", "pipe"], detached: true,
   });
   let buf = "";
   child.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
@@ -250,9 +257,10 @@ test("example: zettel edit brings up butler + surface, and SIGINT stops both", a
     ports = found!;
     for (const p of ports) assert.equal(await isListening(p), true, `nothing is listening on ${p}\n${out()}`);
   } finally {
+    // SIGINT to the one pid — whether it reaches the children is the claim under test, so it
+    // must not be delivered to them by any other route.
     child.kill("SIGINT");
     await Promise.race([exited, delay(10_000)]);
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
   const freed = await waitFor(async () => {
     for (const p of ports) if (await isListening(p)) return null;
@@ -263,7 +271,10 @@ test("example: zettel edit brings up butler + surface, and SIGINT stops both", a
   // orphans a server that keeps both the port and the pipe alive, and the suite hangs instead of
   // failing. Measured, by mutating edit.ts's kill() to skip the surface — the run had to be
   // interrupted at two minutes. A gate whose failure mode is a wedged machine is not a gate.
-  for (const p of ports) freePort(p);
+  //
+  // `freed` is read AFTER this, so the reclaim cannot decide the verdict: what is asserted is
+  // what SIGINT did, and this only stops the failure from wedging the machine.
+  reap(child);
   if (child.stdout) child.stdout.destroy();
   if (child.stderr) child.stderr.destroy();
   assert.ok(freed, `SIGINT left a server listening on ${ports.join(", ")} — 'Ctrl+C stops both' is false`);
@@ -285,7 +296,10 @@ test("example: zettel watch starts watching the record, then stops on SIGINT", a
   } finally {
     child.kill("SIGINT");
     await Promise.race([exited, delay(10_000)]);
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    // `watch` spawns nothing of its own here, so the group is just this pid — but reaping the
+    // group is what every long-running verb in this file does, and a rule with one exception in
+    // it is a rule someone has to remember.
+    reap(child);
   }
   assert.notEqual(child.signalCode ?? child.exitCode, null, "watch did not stop on SIGINT");
 });
