@@ -156,14 +156,33 @@ const Act = ({ act, unread, selected, ink, onSelect }: {
 /**
  * Where the reader was last: the boundary between unread and read acts.
  *
- * A boundary, not a timestamp -- and therefore drawn only when there IS one. With nothing read
- * the reader was never anywhere; with everything read there is nothing above the line. Both
- * would otherwise render a rule that means nothing.
+ * INVARIANT: no unread act ever sits below the rule. That is the whole meaning of the line --
+ * "everything below this, you have already read" -- so the rule is anchored to the OLDEST
+ * unread act, not to the first (newest) read one.
+ *
+ * Read acts MAY appear above the rule, and that is correct, not a bug: `markOwnArrivalRead`
+ * (GATE 2) puts your own act into `readFiles` the instant it echoes back, and acts render
+ * newest-first, so your own act can sit read at the very HEAD of the list while an older act
+ * from another seat, further down, is still genuinely unread. A prefix-scan implementation --
+ * "the boundary is one before the first read act" -- silently assumes `readFiles` is a
+ * contiguous suffix of arrival order, and stops at that head read act even when unread acts
+ * remain beneath it. Fix round 1 replaced that scan with this one; do not revert it back to a
+ * prefix assumption, however tempting the earlier code reads.
+ *
+ * A boundary, not a timestamp -- and therefore drawn only when there IS one:
+ * - no unread act at all (`lastUnread` not found) -> nothing is new, no line.
+ * - the OLDEST act is itself unread (`lastUnread === acts.length - 1`) -> there is no read act
+ *   beneath any unread one, so there is nothing to mark "last read" against; a rule at the very
+ *   bottom of the list would be noise, not information.
  */
 const boundaryAfter = (acts: readonly ChangeAct[], readFiles: ReadonlySet<string>): number | null => {
-  const firstRead = acts.findIndex((act) => readFiles.has(act.file));
-  if (firstRead <= 0) return null;      // nothing read, or the newest act is already read
-  return firstRead - 1;
+  let lastUnread = -1;
+  for (let index = acts.length - 1; index >= 0; index--) {
+    if (!readFiles.has(acts[index]!.file)) { lastUnread = index; break; }
+  }
+  if (lastUnread === -1) return null;                  // everything read
+  if (lastUnread === acts.length - 1) return null;      // the oldest act is itself unread
+  return lastUnread;
 };
 
 const Pane = ({ state, handlers }: {

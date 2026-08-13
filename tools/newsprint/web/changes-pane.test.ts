@@ -146,6 +146,39 @@ describe("unread is file identity, never a sequence", () => {
     });
     expect(host.querySelectorAll(".changes-last-read")).toHaveLength(0);
   });
+
+  // Fix round 1, Important finding: `markOwnArrivalRead` (GATE 2) puts YOUR OWN act into
+  // `readFiles` the instant it echoes back, and acts are newest-first -- so your own act sits
+  // read at the very HEAD of the list while older acts from other seats beneath it may still be
+  // genuinely unread. The old prefix-scan implementation took `readFiles` as a contiguous
+  // suffix and read "first read act" as "the boundary", which made it stop at index 0 and
+  // report "nothing to mark" here even though two rows below are unread. The rule's job is to
+  // guarantee no unread act sits below it -- so the fix anchors to the OLDEST unread act instead.
+  test("your own act at the head does not suppress the rule's meaning", () => {
+    const host = paint({
+      acts: [act({ file: "mine-new.json" }), act({ file: "older1.json" }), act({ file: "older2.json" })],
+      readFiles: new Set(["mine-new.json"]),
+    });
+
+    // The oldest act is itself unread, so there is no read act below any unread one -- no line.
+    expect(host.querySelectorAll(".changes-last-read")).toHaveLength(0);
+    const painted = rows(host);
+    expect(painted[1]?.className).toContain("is-unread");
+    expect(painted[2]?.className).toContain("is-unread");
+  });
+
+  // The genuinely interleaved case: a read act sits ABOVE an unread act, which sits above
+  // another read act. The rule must land after the unread one, not after the first read one.
+  test("a read act above an unread act does not move the rule above that unread act", () => {
+    const host = paint({
+      acts: [act({ file: "mine.json" }), act({ file: "older1.json" }), act({ file: "older2.json" })],
+      readFiles: new Set(["mine.json", "older2.json"]),
+    });
+
+    const marks = [...host.querySelectorAll(".changes-last-read")];
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.previousElementSibling?.getAttribute("data-file")).toBe("older1.json");
+  });
 });
 
 describe("times are claims", () => {
