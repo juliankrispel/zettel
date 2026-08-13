@@ -1,6 +1,6 @@
 import {
   attributesAt, authorship, serializePositionId,
-  type Doc, type PositionId,
+  type Doc, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 import {
@@ -163,7 +163,37 @@ const blockSpans = (doc: Doc): readonly BlockSpan[] => {
   return out;
 };
 
+// ── THE MEMO (board row 44) ────────────────────────────────────────────────────────────────────
+//
+// Reading ONE block cost a full-document reading, and nothing remembered it. Measured on
+// `docs/newsprint-lifetime.zettel`: `read --handles` 1.67s and `read --block <one>` 1.66s — the
+// same price for one row as for all of them, because `blockReading` is a `find` over
+// `bodyReadings`. Verbs that touch several blocks paid it several times: `remove` of 77 blocks
+// took 508s before it was hand-rewritten to take one reading, which fixed that verb and left the
+// defect.
+//
+// Keyed on the `(store, markOps)` PAIR by identity, exactly as `packages/model/src/reading.ts`
+// keys its own memo, and safe for the same reason: every op returns a new `{store, markOps}`
+// object (`ops.ts` — `replaceRun`, `applySplice`), so a doc that has changed is never the doc
+// that was cached. `markOps` must be checked as well as the store: `mark --set` changes attributes
+// with no splice at all, and `attributesAt` is what decides a block's effective parent.
+//
+// A WeakMap rather than a cache with a size: entries die with the docs that own them, so probe
+// docs cost nothing and there is no capacity number to tune.
+const readingsMemo = new WeakMap<object, {
+  readonly markOps: readonly MarkOp[];
+  readonly rows: readonly BlockReading[];
+}>();
+
 export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
+  const cached = readingsMemo.get(doc.store);
+  if (cached !== undefined && cached.markOps === doc.markOps) return cached.rows;
+  const rows = computeBodyReadings(doc);
+  readingsMemo.set(doc.store, { markOps: doc.markOps, rows });
+  return rows;
+};
+
+const computeBodyReadings = (doc: Doc): readonly BlockReading[] => {
   const spans = new Map(blockSpans(doc).map((span) => [serializePositionId(span.id), span]));
   const out: BlockReading[] = [];
 
