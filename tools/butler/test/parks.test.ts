@@ -251,6 +251,24 @@ test("gate 5c: a release does not disarm a LATER severance of the same connectio
   assert.equal((await (await fetch(`${base}/roster`)).json()).length, 1, "a stale mark must not convert a severance into a release");
 });
 
+test("gate 7: a park is a reason to exist; expiry lets the butler go", async (t) => {
+  t.after(cleanup);
+  docDir = mkdtempSync(join(tmpdir(), "parks-idle-"));
+  writeFileSync(join(docDir, "base.json"), BASE_JSON);
+  mkdirSync(join(docDir, "txns"), { recursive: true });
+  let exited = 0;
+  server = createButler(docDir, { idleExit: { afterMs: 60, onExit: () => { exited++; } } });
+  base = `http://127.0.0.1:${await listen(server)}`;
+
+  const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "400" });
+  await settle();
+  c.close();
+  await delay(200);                       // well past the idle window, inside the park
+  assert.equal(exited, 0, "a parked seat must hold the butler open");
+  await delay(400);                       // park expires, then the countdown runs
+  assert.equal(exited, 1, "once the park is gone there is no reason left");
+});
+
 test("gate 9: a park's watermark below the retained floor is dropped, not substituted", async (t) => {
   t.after(cleanup);
   // A tiny retention limit makes "the log outgrew the park's watermark" cheap to construct: park
