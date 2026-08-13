@@ -1,5 +1,9 @@
 # Agent Instructions
 
+<!-- The block below is what `zettel bootstrap` writes into other repositories. It is mirrored
+     verbatim in tools/zettel-cli/src/bootstrap.ts; edit here, then copy it there. A gate in
+     tools/zettel-cli/test/bootstrap.test.ts reds while the two disagree. -->
+
 <!-- zettel:agent-instructions:start -->
 ## Working With Zettel Documents
 

@@ -22,6 +22,18 @@ now does what its help already said — visible bug fixes included. When in doub
   do not arm the lease unless the resident opted in.
 - One-shot `watch --next` keeps its existing grace-period behavior, and browser/unleased presence
   is unchanged.
+- `zettel bootstrap` now writes the same watch instructions this repository's own `AGENTS.md`
+  carries: the RESIDENT `watch` form as the default sitting, and `--next` as the
+  answer-one-mention form. It previously taught `--next` as the default, so agents bootstrapped
+  from it were being told to use the one-shot form for sittings it was never meant to cover.
+- Re-running `bootstrap` where the instructions are already current is now a genuine no-op. It
+  spliced its own template over the block between the `zettel:agent-instructions` markers, so a
+  drifted template would overwrite correct instructions — including this repository's own.
+- The stale-build warning no longer fires in repositories that merely use Zettel. It previously
+  treated any enclosing Git checkout as a candidate Zettel source, so a project holding a record
+  was told on every single command that its correct install could not be trusted. Inside Zettel's
+  own source checkout the warning is unchanged, including for a build from a commit that checkout
+  has never seen.
 
 ## 0.8.0 — 2026-08-13
 

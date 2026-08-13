@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { BUILD_SHA, PKG_VERSION } from "./paths.ts";
 
 // WHICH BUILD AM I RUNNING, AND IS IT THE ONE I AM READING?
@@ -24,6 +26,30 @@ const git = (args: readonly string[], cwd: string): string | null => {
     }).trim();
   } catch {
     return null;
+  }
+};
+
+
+/**
+ * Is this checkout the one that BUILDS this binary, rather than one that merely uses it?
+ *
+ * Row 54. Without this, any enclosing Git checkout was treated as a candidate Zettel source, so
+ * a consumer repository holding a record — the intended use — was told on every command that its
+ * correct install could not be trusted. The warning is addressed to someone reading Zettel's own
+ * `--help` while verifying a fix in Zettel's own source; nowhere else can it be acted on, and a
+ * warning nobody can act on is how the one that matters gets ignored.
+ *
+ * Identity by build manifest rather than by shared history: "does this tree contain the commit"
+ * cannot tell an unrelated repository from a source checkout that simply has not fetched the
+ * branch the binary was built from — and that second case is exactly when the warning is most
+ * worth printing.
+ */
+const isZettelSource = (root: string): boolean => {
+  try {
+    const manifest = readFileSync(join(root, "tools", "zettel-cli", "package.json"), "utf8");
+    return (JSON.parse(manifest) as { name?: unknown }).name === "zettel";
+  } catch {
+    return false; // No manifest, or unreadable/!JSON: not something we can claim to be behind.
   }
 };
 
@@ -57,6 +83,7 @@ export const stalenessWarning = (
 
   const root = git(["rev-parse", "--show-toplevel"], cwd);
   if (root === null) return null; // Not inside a checkout: nothing to be behind.
+  if (!isZettelSource(root)) return null; // Someone else's repository: not ours to grade.
 
   const say = (body: string): string =>
     `zettel: ${body}\nzettel: running ${stamp}, checkout ${root} is at ` +
