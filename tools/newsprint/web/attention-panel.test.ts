@@ -332,11 +332,11 @@ describe("attention is triage, not an event log", () => {
       { seat: "cc/a", thread, since: 20, mandate: "Tighten the collaboration model." },
       { seat: "cc/b", thread, since: 10 },
       { seat: "cc/a", thread, since: 30 },
-    ])).toEqual([{ thread, seats: ["cc/a", "cc/b"], since: 10, mandate: "Tighten the collaboration model." }]);
+    ])).toEqual([{ thread, seats: ["cc/a", "cc/b"], since: 10, mandate: "Tighten the collaboration model.", summary: thread }]);
 
     const selected: string[] = [];
     const host = paint(
-      { working: [{ thread, seats: ["cc/a", "cc/b"], since: 10, mandate: "Tighten the collaboration model." }] },
+      { working: [{ thread, seats: ["cc/a", "cc/b"], since: 10, mandate: "Tighten the collaboration model.", summary: thread }] },
       () => {},
       () => {},
       () => {},
@@ -411,5 +411,48 @@ describe("dismissing the popover", () => {
 
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(dismissed, "two repaints must not mean two dismissals").toBe(1);
+  });
+});
+
+describe("working rows say WHICH thread", () => {
+  // 2026-08-13, from a screenshot: one seat working in two threads rendered two rows that were
+  // pixel-identical — seat chip, seat name again, "working in thread" — and navigated to
+  // different places. The row was keyed by `thread` and never showed it. Cardinality was right;
+  // legibility was zero.
+  const claims = [
+    { seat: "agent/session-window-4c1e", thread: "3305.anVsaWFu", since: 10 },
+    { seat: "agent/session-window-4c1e", thread: "10038.YWdlbnQ", since: 20 },
+  ];
+
+  test("gives two rows by one seat different words", () => {
+    const rows = groupWorkingClaims(claims, (t) =>
+      t === "3305.anVsaWFu" ? "Newsprint has nothing to count." : "Thirteen leftover programs");
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((r) => r.summary)).size).toBe(2);
+  });
+
+  test("falls back to the handle rather than to nothing when a thread has no anchor text", () => {
+    // An orphaned thread has lost the prose it pointed at. A row that cannot name itself has no
+    // reason to be a separate row, so the handle stands in — ugly, but never ambiguous.
+    const rows = groupWorkingClaims(claims, () => undefined);
+    expect(rows.map((r) => r.summary)).toEqual(["3305.anVsaWFu", "10038.YWdlbnQ"]);
+    expect(new Set(rows.map((r) => r.summary)).size).toBe(2);
+  });
+
+  test("an empty or whitespace anchor is absence, not a summary", () => {
+    const rows = groupWorkingClaims(claims, () => "   ");
+    expect(new Set(rows.map((r) => r.summary)).size).toBe(2);
+  });
+
+  test("renders the thread's words into the row, not just the seat", () => {
+    const rows = groupWorkingClaims(claims, (t) =>
+      t === "3305.anVsaWFu" ? "Newsprint has nothing to count." : "Thirteen leftover programs");
+    const host = paint({ working: rows }, () => {}, () => {}, () => {}, () => {});
+    const texts = [...host.querySelectorAll(".attention-working")].map((el) => el.textContent ?? "");
+    expect(texts).toHaveLength(2);
+    // THE ASSERTION THAT WOULD HAVE CAUGHT IT: two rows, two different readings.
+    expect(new Set(texts).size).toBe(2);
+    expect(texts.some((t) => t.includes("Newsprint has nothing to count."))).toBe(true);
+    expect(texts.some((t) => t.includes("Thirteen leftover programs"))).toBe(true);
   });
 });
