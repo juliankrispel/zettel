@@ -332,8 +332,13 @@ const handleEvents = (
 ): void => {
   const claimsSeat = as !== null && as !== "" && sameDoc(servedDocDir, doc);
 
+  // GATED ON `claimsSeat`. Grace is a promise about a SEAT, and `endConnection` can only keep it
+  // for a connection that holds one: `?as=X&grace=N` with no matching `doc=` claims no seat, so
+  // echoing a granted window back to it is an affirmative promise the butler will never keep --
+  // the connection closes and nothing is parked, because there is nothing to park. Found by the
+  // final whole-branch review (MINOR 9). No seat, no grant, and `hello` therefore says nothing.
   const requestedGrace = Number(graceParam);
-  const grantedGrace = Number.isInteger(requestedGrace) && requestedGrace > 0
+  const grantedGrace = claimsSeat && Number.isInteger(requestedGrace) && requestedGrace > 0
     ? Math.min(requestedGrace, MAX_GRACE_MS)
     : 0;
 
@@ -373,6 +378,17 @@ const handleEvents = (
   // downstream CLI already handles -- rather than starting the drain at the floor and pretending
   // nothing was missed.
   const anchorStale = rawAnchor === "butler" && rawAnchorSeq !== null && rawAnchorSeq < retainedFloor;
+  // SAID OUT LOUD, because the resulting `hello` is byte-identical to an ordinary cold start:
+  // dropping the anchor is the right call, but done silently it is invisible to every party --
+  // the returning seat cannot tell it lost a drain, and an operator reading the butler's output
+  // sees nothing at all (final whole-branch review, MINOR 5). The butler is the only process that
+  // holds both numbers at this moment, so it is the only one that can report them.
+  if (anchorStale) {
+    console.error(
+      `butler: dropped the park anchor for ${as} - watermark ${rawAnchorSeq} is below the retained ` +
+      `event floor ${retainedFloor}; serving a cold start rather than a drain with a silent gap`,
+    );
+  }
   const anchor = anchorStale ? undefined : rawAnchor;
   const anchorSeq = anchorStale ? null : rawAnchorSeq;
 

@@ -284,6 +284,12 @@ test("gate 9: a park's watermark below the retained floor is dropped, not substi
     writeFileSync(join(docDir, "txns", `cc-b.${i}.json`), MENTION_TXN);
   }
   await delay(150);
+  // The DROP ITSELF must be observable (final review, MINOR 5): the hello this produces is shaped
+  // exactly like an ordinary cold start, so without the butler saying so nothing anywhere records
+  // that a drain was refused. Captured rather than eyeballed -- an unasserted log line rots.
+  const realError = console.error;
+  const logged: string[] = [];
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
   const back = await openEventsCapturing({ as: "cc/a", doc: docDir });
   try {
     await settle();
@@ -292,7 +298,31 @@ test("gate 9: a park's watermark below the retained floor is dropped, not substi
     assert.equal(hello?.resumedFrom, undefined);
     const replayed = back.frames.filter((f) => f.startsWith("event: txn") || f.startsWith("event: mention"));
     assert.deepEqual(replayed, [], "no anchor means no drain -- starting from the floor would silently skip events 1-10");
+    const dropped = logged.filter((l) => l.includes("dropped the park anchor"));
+    assert.equal(dropped.length, 1, `the drop must be logged exactly once; saw ${JSON.stringify(logged)}`);
+    assert.match(dropped[0]!, /cc\/a/, "the line must name the seat that lost its anchor");
+    assert.match(dropped[0]!, /watermark 0\b/, "the line must name the watermark that was dropped");
+    assert.match(dropped[0]!, /floor 11\b/, "the line must name the floor it fell below");
   } finally {
+    console.error = realError;
     back.close();
   }
+});
+
+test("gate 9b: grace is not promised to a connection that holds no seat", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  // `as=` without a matching `doc=` claims NO seat (`sameDoc` is false), so nothing will ever be
+  // parked for this connection. An echoed `grace` here is a promise the butler cannot keep -- the
+  // MINOR 9 finding of the final whole-branch review.
+  const c = await openEventsCapturing({ as: "cc/a", grace: "50000" });
+  try {
+    await settle();
+    assert.equal(c.hello()?.grace, undefined, "no seat claimed, so no grace granted and none echoed");
+    assert.deepEqual(await rosterAgents(), [], "and the connection is not in the roster at all");
+  } finally {
+    c.close();
+  }
+  await settle();
+  assert.deepEqual(await rosterAgents(), [], "nothing parked once it closes, exactly as the absent grace said");
 });
