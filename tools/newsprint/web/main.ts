@@ -486,7 +486,9 @@ const paintAttention = (): void => {
       known: [...seatsFromEnvelopes(seatsInRecord)].sort(),
       open: attentionOpen,
       reader: AGENT,
-      working: groupWorkingClaims(enrichedWorkingClaims()),
+      // The anchor text a working row needs to say WHICH thread it is. `classify` is
+      // lineage-cached, so this costs nothing on a re-render that did not change the doc.
+      working: groupWorkingClaims(enrichedWorkingClaims(), workingThreadSummary),
     },
     {
       onToggle: () => {
@@ -578,6 +580,19 @@ const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
 });
 let commentsSidebarVisible = true;
 let lastPaneHandle: string | null = null;
+
+// The commented prose behind a thread handle, for the attention panel's "working now" rows.
+// Undefined is ordinary rather than exceptional: an orphaned thread has lost the text it pointed
+// at, and the caller falls back to the handle so the row can still identify itself.
+const workingThreadSummary = (thread: string): string | undefined => {
+  // No editor mounted yet means no document to ask. Undefined, never a stand-in string: the
+  // caller falls back to the handle, which still tells two rows apart.
+  if (editor === null) return undefined;
+  const { open, group } = classify(editor.doc);
+  const found = [...open, ...group].find((v) => v.thread.handle === thread);
+  const text = found?.thread.anchorText.trim();
+  return text === undefined || text === "" ? undefined : text;
+};
 
 const enrichedWorkingClaims = (thread?: string): readonly AgentWorkClaim[] =>
   workingClaims

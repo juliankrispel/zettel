@@ -45,6 +45,18 @@ export interface WorkingThread {
   readonly since: number;
   /** The waking turn's own words, when the transaction can be read. */
   readonly mandate?: string;
+  /**
+   * WHICH thread this is, in words. Every row in this section is keyed by `thread` and
+   * navigates to it, and until 2026-08-13 none of them SHOWED it: the seat was rendered twice
+   * (chip and label) and the thread not at all, so one seat working in two threads produced two
+   * rows that were pixel-identical and went to different places. The only way to tell them
+   * apart was to click one.
+   *
+   * Never optional in effect: `groupWorkingClaims` falls back to the handle when no anchor text
+   * is available, because a row that cannot say which thread it is has no reason to be a
+   * separate row.
+   */
+  readonly summary: string;
 }
 
 export const groupWorkingClaims = (
@@ -54,7 +66,17 @@ export const groupWorkingClaims = (
     readonly since: number;
     readonly mandate?: string;
   }[],
+  /**
+   * The commented prose a thread is anchored to, when the document can supply it. Absence is
+   * ordinary — an orphaned thread has no anchor text left — so the fallback is the handle
+   * rather than an empty string: distinguishable beats pretty.
+   */
+  summaryFor: (thread: string) => string | undefined = () => undefined,
 ): readonly WorkingThread[] => {
+  const label = (thread: string): string => {
+    const text = summaryFor(thread)?.trim();
+    return text === undefined || text === "" ? thread : text;
+  };
   const byThread = new Map<string, WorkingThread>();
   for (const claim of claims) {
     const current = byThread.get(claim.thread);
@@ -63,6 +85,7 @@ export const groupWorkingClaims = (
         thread: claim.thread,
         seats: [claim.seat],
         since: claim.since,
+        summary: label(claim.thread),
         ...(claim.mandate === undefined ? {} : { mandate: claim.mandate }),
       });
       continue;
@@ -254,7 +277,9 @@ const WorkingNow = ({ working, onSelect }: {
                   <SeatChip seat={item.seats[0]!} />
                   <span className="attention-entry-body">
                     <span className="attention-entry-summary">{label}</span>
-                    <span className="attention-working-status">working in thread</span>
+                    {/* The thread, in words. Without this the seat is the only text in the row,
+                        so two threads worked by one seat render identically -- see WorkingThread.summary. */}
+                    <span className="attention-working-status">working in "{item.summary}"</span>
                     {item.mandate !== undefined && (
                       <span className="attention-working-mandate">{item.mandate}</span>
                     )}
