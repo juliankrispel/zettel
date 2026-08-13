@@ -56,6 +56,21 @@ Rules that follow:
 - Never `git add -A` or `git add .` in this repo — stage paths explicitly. Record files may appear at any moment from other live seats, and sweeping them into an unrelated commit misattributes them.
 - Never delete, rewrite, or "clean up" txn files. The record is append-only; there is nothing to tidy.
 
+## Version And Changelog — Every User-Visible Change
+
+`tools/zettel-cli` carries a semver in `package.json` and a `CHANGELOG.md` beside it. **A change
+anyone could notice bumps the version and gains an entry, in the same commit.**
+
+- **Minor** for anything with a visible surface: a new flag, a changed output, a new refusal.
+  **Patch** for fixes nobody can see. The line is `0.x`, so neither is a compatibility promise.
+- The two are gated against each other — `test/version.test.ts` fails when the newest entry's
+  version is not the manifest's, or when that entry has no bullets. A bump with no entry
+  documents nothing; an entry with no bump ships under the previous version's name.
+- **This does not replace the build stamp, and the stamp does not replace this.** `--version`
+  prints a commit sha, which cannot be forgotten because it is derived, and answers *which build
+  am I running*. The changelog answers *what changed, and does it break me*, which nothing can
+  derive. The stamp is what makes a stale install visible; the entry is what makes it actionable.
+
 ## Newsprint-Only Delivery
 
 When a change is confined to `tools/newsprint/` and does not modify core packages, use proportionate focused verification and merge the completed branch into local `main` directly. It does not require a rigorous review cycle unless the user explicitly asks for one or the focused checks expose broader risk.
