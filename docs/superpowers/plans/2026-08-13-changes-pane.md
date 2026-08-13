@@ -1104,7 +1104,7 @@ Create `tools/newsprint/web/changes-pane.tsx`:
 //     (attention-read.ts). This module therefore takes NO acknowledgement callback -- it cannot
 //     acknowledge anything, which is stronger than remembering not to.
 import { agentColor } from "@zettel/marginalia";
-import { render } from "preact";
+import { Fragment, render } from "preact";
 import { activityNoun } from "./activity.ts";
 import { formatClaimedTime } from "./attribution.ts";
 import type { ActBlock, ActInk, ChangeAct } from "./changes.ts";
@@ -1273,10 +1273,12 @@ const Pane = ({ state, handlers }: {
         ? <p className="changes-empty">nothing has happened here yet</p>
         : (
           <ol className="changes-list">
+            {/* The key belongs on the MAPPED element -- the Fragment -- not on a child inside
+                it. A keyless fragment in a `.map` reconciles by position, which is exactly wrong
+                for a list whose head grows as new acts arrive. */}
             {state.acts.map((act, index) => (
-              <>
+              <Fragment key={act.file}>
                 <Act
-                  key={act.file}
                   act={act}
                   unread={!state.readFiles.has(act.file)}
                   selected={state.selected === act.file}
@@ -1284,7 +1286,7 @@ const Pane = ({ state, handlers }: {
                   onSelect={handlers.onSelect}
                 />
                 {boundary === index && <li className="changes-last-read" aria-label="where you were last" />}
-              </>
+              </Fragment>
             ))}
           </ol>
         )}
@@ -1345,9 +1347,13 @@ Append to `tools/newsprint/web/newsprint.css`, after the Margin pane block (sear
 .changes-act-summary { font-size: 0.78rem; }
 .changes-seat { font-style: normal; font-variant-caps: small-caps; letter-spacing: 0.04em; }
 em.changes-seat { font-style: italic; font-variant-caps: normal; }
+/* `agentColor` hands JS a HEX string, not an rgb triple, so `rgb(var(--agent-color) / a)` would
+   be invalid here. `color-mix` is this stylesheet's idiom for it -- see `.attention-seat`. */
 .changes-seat-chip { display: inline-grid; place-items: center; flex: none; width: 1.15rem; height: 1.15rem;
-  border-radius: 999px; background: rgb(var(--agent-color, var(--accent-rgb)) / 0.16);
-  font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; color: var(--agent-color, var(--accent)); }
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-color) 18%, transparent);
+  color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
+  font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; }
 .changes-act-places { font-size: 0.68rem; color: var(--ink-subtle); }
 .changes-act-message { font-size: 0.72rem; color: var(--ink-soft); font-style: italic; }
 .changes-act-when { font-size: 0.66rem; color: var(--ink-caption); }
