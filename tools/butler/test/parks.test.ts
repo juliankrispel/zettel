@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
+import { RELEASE_MARK_TTL_MS } from "../src/clients.ts";
 
 // `grace=<ms>` at the door of `GET /events`: a severed connection that declared grace gets its
 // seat PARKED (still on the roster) for that window instead of dropped, and a returning claim on
@@ -212,6 +213,42 @@ test("gate 3: the park's watermark is read at CLOSE, not at request time", async
   } finally {
     back.close();
   }
+});
+
+test("gate 5a: release before close — the seat is gone at once, despite grace", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "50000" });
+  await settle();
+  await fetch(`${base}/seat/release`, { method: "POST", body: JSON.stringify({ seat: "cc/a" }) });
+  c.close();
+  await settle();
+  assert.deepEqual(await (await fetch(`${base}/roster`)).json(), []);
+});
+
+test("gate 5b: release after close expires the standing park", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "50000" });
+  await settle();
+  c.close();
+  await settle();
+  assert.equal((await (await fetch(`${base}/roster`)).json()).length, 1, "parked first");
+  await fetch(`${base}/seat/release`, { method: "POST", body: JSON.stringify({ seat: "cc/a" }) });
+  await settle();
+  assert.deepEqual(await (await fetch(`${base}/roster`)).json(), []);
+});
+
+test("gate 5c: a release does not disarm a LATER severance of the same connection", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "50000" });
+  await settle();
+  await fetch(`${base}/seat/release`, { method: "POST", body: JSON.stringify({ seat: "cc/a" }) });
+  await delay(RELEASE_MARK_TTL_MS + 50);   // the mark has expired; the connection is still up
+  c.close();
+  await settle();
+  assert.equal((await (await fetch(`${base}/roster`)).json()).length, 1, "a stale mark must not convert a severance into a release");
 });
 
 test("gate 9: a park's watermark below the retained floor is dropped, not substituted", async (t) => {

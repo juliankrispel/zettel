@@ -5,7 +5,7 @@ import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
-import { createSeatBook, registerClient, rosterSeats, endConnection, adoptPark, MAX_GRACE_MS, type SeatBook } from "./clients.ts";
+import { createSeatBook, registerClient, rosterSeats, endConnection, adoptPark, markLeaving, reasonsToExist, MAX_GRACE_MS, type SeatBook } from "./clients.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -704,6 +704,24 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     broadcastSelection();
   };
 
+  const handleReleaseSeat = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = await readJsonBody(req);
+    const seat = typeof body.seat === "string" ? body.seat : "";
+    if (seat === "") return sendError(res, 400, "seat release requires seat");
+    // Like `?as=` itself, this is an UNAUTHENTICATED SELF-CLAIM: the butler acts on whatever the
+    // caller says its seat is. That is the existing presence contract (§ presence seats), stated
+    // here so the networked rung inherits the fact rather than the assumption.
+    markLeaving(book, seat);
+    // markLeaving can delete a standing park without touching a connection, so it does not run
+    // through endConnection/registerClient -- the one place membership changes normally carry
+    // their own idle notification. Told explicitly here for the same reason those two functions
+    // tell it: a release that removes a park is a `reasonsToExist` change nothing else will
+    // report until something unrelated resyncs it.
+    idle.reasonsChanged(reasonsToExist(book));
+    broadcastPresence();
+    sendJson(res, 200, JSON.stringify({ ok: true }));
+  };
+
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
@@ -770,6 +788,8 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
       return void handlePostSelection(req, res).catch(() => sendError(res, 500, "selection claim failed"));
     if (req.method === "POST" && path === "/selection/clear")
       return void handleClearSelection(req, res).catch(() => sendError(res, 500, "selection clear failed"));
+    if (req.method === "POST" && path === "/seat/release")
+      return void handleReleaseSeat(req, res).catch(() => sendError(res, 500, "seat release failed"));
     if (req.method === "POST" && path === "/txn")
       return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
     if (req.method === "POST" && path === "/asset")
