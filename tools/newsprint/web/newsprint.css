@@ -2102,6 +2102,59 @@ body.is-resizing-pane {
   line-height: 1.5;
 }
 
+/* ---- the Changes pane ------------------------------------------------------------
+   The record talking about the document. Second occupant of the SAME dock as the Margin --
+   the frame, the reservation and the resize edge are `#pane`'s and are not duplicated here.
+   Only the contents fork. */
+.changes-header { display: flex; align-items: baseline; justify-content: space-between; padding: 1rem 0 0.5rem; }
+.changes-title { margin: 0; font-size: 0.78rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-muted); }
+.changes-close { border: 0; background: none; font: inherit; font-size: 1.1rem; line-height: 1; color: var(--accent); cursor: pointer; padding: 0 0.2rem; }
+.changes-close:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 2px; }
+
+.changes-scope { margin: 0 0 0.6rem; padding: 0.35rem 0.5rem; border-left: 2px solid rgb(var(--accent-rgb) / 0.4);
+  background: rgb(var(--paper-passage-rgb) / 0.5); font-size: 0.72rem; color: var(--ink-soft); }
+.changes-scope-clear { border: 0; background: none; font: inherit; font-size: inherit; color: var(--accent); cursor: pointer; padding: 0; text-decoration: underline; }
+
+.changes-list { list-style: none; margin: 0; padding: 0; }
+.changes-act { border-top: 1px solid rgb(var(--accent-rgb) / 0.14); }
+.changes-act-go { display: flex; gap: 0.5rem; width: 100%; border: 0; background: none; font: inherit; text-align: left;
+  padding: 0.55rem 0.2rem; cursor: pointer; color: inherit; }
+.changes-act-go:hover { background: rgb(var(--accent-rgb) / 0.04); }
+.changes-act-go:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -2px; }
+.changes-act-body { display: flex; flex-direction: column; gap: 0.12rem; min-width: 0; }
+.changes-act-summary { font-size: 0.78rem; }
+.changes-seat { font-style: normal; font-variant-caps: small-caps; letter-spacing: 0.04em; }
+em.changes-seat { font-style: italic; font-variant-caps: normal; }
+/* `agentColor` hands JS a HEX string, not an rgb triple, so `rgb(var(--agent-color) / a)` would
+   be invalid here. `color-mix` is this stylesheet's idiom for it -- see `.attention-seat`. */
+.changes-seat-chip { display: inline-grid; place-items: center; flex: none; width: 1.15rem; height: 1.15rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-color) 18%, transparent);
+  color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
+  font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; }
+.changes-act-places { font-size: 0.68rem; color: var(--ink-subtle); }
+.changes-act-message { font-size: 0.72rem; color: var(--ink-soft); font-style: italic; }
+.changes-act-when { font-size: 0.66rem; color: var(--ink-caption); }
+
+/* The ink, inside the pane. There is deliberately no counterpart on the document. */
+.changes-ink { margin: 0 0 0.6rem 1.65rem; font-size: 0.72rem; line-height: 1.5; }
+.changes-ink-line { display: flex; gap: 0.4rem; margin: 0.1rem 0; }
+.changes-ink-label { flex: none; opacity: 0.5; font-family: ui-monospace, monospace; }
+.changes-ink-before { color: var(--ink-subtle); text-decoration: line-through; text-decoration-thickness: 1px; }
+.changes-ink-after { color: var(--ink); background: rgb(var(--paper-passage-rgb) / 0.7); }
+.changes-ink-absent { color: var(--ink-caption); font-style: italic; }
+
+.changes-revert { margin: 0 0 0.6rem 1.65rem; border: 1px solid rgb(var(--accent-rgb) / 0.2); border-radius: 2px;
+  background: none; font: inherit; font-size: 0.68rem; padding: 0.15rem 0.4rem; color: var(--ink-caption); }
+.changes-revert[disabled] { cursor: not-allowed; opacity: 0.55; }
+
+/* Where you were last: a rule across the list, not a timestamp. */
+.changes-last-read { height: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.55); margin: 0.3rem 0; list-style: none; }
+.changes-act.is-unread .changes-act-summary { font-weight: 600; }
+.changes-act.is-selected { background: rgb(var(--paper-passage-rgb) / 0.35); }
+.changes-empty, .changes-footnote { font-size: 0.7rem; color: var(--ink-caption); }
+.changes-footnote { margin: 1rem 0; }
+
 /* ---- reactions and turn controls --------------------------------------------------------
    A reaction chip states a fact ("two people, including me"), so `mine` is carried by weight
    and a ring rather than by colour alone — the roster's own rule, applied one scale down. */
