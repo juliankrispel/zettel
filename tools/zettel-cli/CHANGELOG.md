@@ -1,0 +1,58 @@
+# Changelog
+
+Kept because a build stamp and a version answer different questions. The sha in
+`zettel --version` answers *which build am I running* — it cannot be forgotten, because it is
+derived. This file answers *what changed between two builds, and does it break me* — which no
+amount of derivation can supply. Neither substitutes for the other.
+
+Versions are semver over a `0.x` line: **minor** for anything a user could notice, **patch**
+for fixes with no visible surface.
+
+## 0.2.0 — 2026-08-13
+
+### Added
+
+- **`zettel --version` / `-v`.** It did not exist: the flag fell through to the front page and
+  exited 0, so the one question that identifies a build was answered with the help screen and a
+  success code. Now prints `zettel 0.2.0 (<sha>)`, or `(source)` when running from a checkout
+  with no build to name.
+- **A build stamp, and a warning when the install is behind the checkout it runs inside.** The
+  sha is stamped at build time through the same esbuild `define` that already carried
+  `__BUNDLE__`, with `-dirty` when anything under `tools/` or `packages/` was modified. The
+  warning goes to stderr, unasked, because nobody runs `--version` — they run `--help` and
+  believe it. This shipped after an installed CLI that predated `main` caused a fix to be
+  reported as missing.
+- **`zettel remove` takes any number of block handles.** One reading for the whole call, every
+  handle resolved before anything is written, a repeated handle refused, and deletion in
+  descending offset order so the single reading stays valid throughout. Measured against
+  identical copies of a 265-transaction record: 77 separate invocations took **508s**; one
+  invocation with 77 handles took **9s**, reaching a byte-identical document.
+- **`zettel watch --json` now applies to resident mode**, not only `--next`. One JSON object per
+  event, carrying each wake's file, author and Lamport `seq`. The highest `seq` is a cursor for
+  `read <dir> --since <seq>`, so a reader that drops out can resume exactly rather than guess.
+  `seq` is omitted when unknown rather than defaulted to 0 — a fabricated cursor resumes from
+  the wrong place silently.
+
+### Changed
+
+- **In `watch --json`, stdout is pure JSONL and every prose line moves to stderr.** A consumer
+  should never have to filter English out of a machine-readable stream, and a human should never
+  lose the sentence to get one. Resident mode without `--json` is unchanged.
+- **`zettel remove --help` now says what a removal can cost a conversation** — including the part
+  `read --block --marks` cannot tell you: a thread's replies live *inside* some block, often not
+  the one its anchor points at, so removing that block destroys the thread wherever it was
+  anchored. See `docs/thread-body-storage.zettel`.
+
+### Fixed
+
+- **Projection no longer re-projects untouched island bodies, and `segment` indexes marks
+  instead of re-resolving every mark op per character.** Resolving a comment thread stalled the
+  editor for 124–886 ms per click; the same quadratic made every handle-taking CLI verb slow.
+  Measured on a 480-transaction record: `read --handles` went from **8.54s to 1.32s**.
+- The build's dirty check is scoped to `tools/` and `packages/`. Repo-wide, it saw the
+  append-only record files that land constantly in this project and stamped every build dirty —
+  a warning that always fires is one nobody reads.
+
+## 0.1.0
+
+Predates this changelog.

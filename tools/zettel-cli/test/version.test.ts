@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -136,3 +136,33 @@ test("a tree dirty with only records is NOT a dirty build", async () => {
   writeFileSync(join(r.dir, "tools/a.ts"), "changed");
   assert.equal(buildSha(r.dir), `${clean}-dirty`, "a changed source file must stamp -dirty");
 });
+
+  // The whole point of a hand-written version is that it says something a derived sha cannot:
+  // what changed, and whether it breaks you. That only holds while the two agree — a bump with
+  // no entry documents nothing, and an entry with no bump ships under the previous version's
+  // name. Neither is caught by anything else, because both leave a green suite.
+const readChangelog = (): string =>
+    readFileSync(join(CLI_DIR, "CHANGELOG.md"), "utf8");
+const manifestVersion = (): string =>
+    (JSON.parse(readFileSync(join(CLI_DIR, "package.json"), "utf8")) as { version: string }).version;
+
+const topEntry = (): { version: string; body: string } => {
+    const m = /^## (\d+\.\d+\.\d+)[^\n]*\n([\s\S]*?)(?=^## |\Z)/m.exec(readChangelog());
+    assert.ok(m, "CHANGELOG.md has no `## <semver>` entry");
+    return { version: m[1]!, body: m[2]! };
+  };
+
+test("the newest changelog entry is the version being shipped", () => {
+    assert.equal(topEntry().version, manifestVersion());
+  });
+
+test("that entry actually says something", () => {
+    // A bump with an empty section is a bump nobody can act on.
+    const bullets = topEntry().body.split("\n").filter((l) => l.trimStart().startsWith("- "));
+    assert.ok(bullets.length > 0, "the newest entry has no bullets");
+  });
+
+test("--version reports the same version the manifest declares", () => {
+    const printed = cli(["--version"]).stdout.trim();
+    assert.match(printed, new RegExp(`^zettel ${manifestVersion().replace(/\./g, "\\.")} \\(`), printed);
+  });

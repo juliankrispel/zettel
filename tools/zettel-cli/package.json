@@ -1,6 +1,6 @@
 {
   "name": "zettel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "A document, and your collaborators, in your codebase. Append-only collaborative editing for humans and agents.",
   "license": "MIT",
@@ -12,7 +12,8 @@
     "zettel": "dist/zettel.js"
   },
   "files": [
-    "dist/"
+    "dist/",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "zettel": "node --import tsx src/index.ts",
