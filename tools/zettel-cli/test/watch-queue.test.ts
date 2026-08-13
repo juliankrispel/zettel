@@ -7,7 +7,7 @@ import type { Wake } from "../src/watch/decide.ts";
 //
 // The distinction this module exists to hold: the SESSION is deduplicated, the SUMMONS never is.
 
-const wake = (n: number): Wake => ({ file: `julian.${n}.json`, from: "julian" });
+const wake = (n: number): Wake => ({ file: `julian.${n}.json`, from: "julian", seq: null });
 
 test("five files landing together produce ONE dispatch that names all five", async () => {
   const batches: string[][] = [];

@@ -1,9 +1,23 @@
 import { mentionedSeats } from "@zettel/marginalia";
 
-/** A txn that summons this seat: which file it was, and who wrote it. */
+/** A txn that summons this seat: which file it was, who wrote it, and where it sits in the log. */
 export interface Wake {
   readonly file: string;
   readonly from: string;
+  /**
+   * The envelope's Lamport `seq`, so a reader can resume from a cursor instead of from a guess.
+   *
+   * This is the whole reason the resident stream is worth emitting as JSON: paired with
+   * `read <dir> --since <seq>` it turns "what did I miss" into a bounded question with an exact
+   * answer, which is the property `/events?since=<seq>` was already built and gated for (see
+   * docs/agent-presence.md and the watch design's gates 14 and 16 — "no silent gap"). Without
+   * it, a reader that drops out has nothing to resume from and starts inventing cursors of its
+   * own; one such invention lost a mention on 2026-08-13.
+   *
+   * `null` when the envelope carries no usable seq. Absence, never a stand-in number: a
+   * fabricated cursor would resume from the wrong place silently, which is worse than refusing.
+   */
+  readonly seq: number | null;
 }
 
 // Is this txn file a summons for `self`? Decided from the ENVELOPE ALONE — no document is
@@ -34,5 +48,7 @@ export const decideWake = (file: string, json: string, self: string): Wake | nul
   // `mentionedSeats` is defensive by contract — unique, and `[]` for anything it cannot read —
   // so a malformed `ops` needs no separate guard here: it simply mentions nobody.
   if (!mentionedSeats(env).includes(self)) return null;
-  return { file, from: agent };
+  const rawSeq = (env as { seq?: unknown } | null)?.seq;
+  const seq = typeof rawSeq === "number" && Number.isFinite(rawSeq) ? rawSeq : null;
+  return { file, from: agent, seq };
 };

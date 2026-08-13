@@ -123,7 +123,8 @@ test("a tree dirty with only records is NOT a dirty build", async () => {
   // The first version of buildSha asked git repo-wide, so in this repository every build was
   // stamped dirty and the warning fired on every invocation — a warning that always fires is
   // one nobody reads, which is the failure this whole change exists to prevent.
-  const { buildSha } = await import("../build.mjs");
+  // build.mjs is plain JS with no declarations — the import is deliberate, the cast is the price.
+  const { buildSha } = await import("../build.mjs") as { buildSha: (cwd?: string) => string };
   const r = repo("record-dirt");
   const clean = r.commit("tools/a.ts", "one");
   assert.equal(buildSha(r.dir), clean, "a clean source tree stamps a bare sha");

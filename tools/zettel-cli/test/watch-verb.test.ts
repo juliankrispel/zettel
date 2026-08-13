@@ -360,10 +360,10 @@ test("with --butler and onNext, watch reports the first mention and stops withou
 
   await until(() => wakes.length === 1);
 
-  assert.deepEqual(wakes, [{ file: "julian.5-5.json", from: "julian" }]);
+  assert.deepEqual(wakes, [{ file: "julian.5-5.json", from: "julian", seq: null }]);
   assert.equal(lines.some((l) => l.includes("awaiting")), false, "--next is the output; do not also route");
   await new Promise((r) => setTimeout(r, 30));
-  assert.deepEqual(wakes, [{ file: "julian.5-5.json", from: "julian" }], "one-shot mode stops after the first wake");
+  assert.deepEqual(wakes, [{ file: "julian.5-5.json", from: "julian", seq: null }], "one-shot mode stops after the first wake");
 });
 
 test("onNext also works through the directory feed when no SSE transport is injected", async () => {
@@ -380,7 +380,7 @@ test("onNext also works through the directory feed when no SSE transport is inje
   write("julian.5.json", mention("julian", [SELF]));
   await until(() => wakes.length === 1);
 
-  assert.deepEqual(wakes, [{ file: "julian.5.json", from: "julian" }]);
+  assert.deepEqual(wakes, [{ file: "julian.5.json", from: "julian", seq: 1 }]);
   assert.equal(lines.some((l) => l.includes("no holder")), false);
 });
 
@@ -537,4 +537,96 @@ test("the watch verb cannot start a process — no child-process import survives
   assert.equal(/child_process/.test(src), false, "a spawn is back in the doorbell; the RCE surface this ruling deleted has returned");
   assert.equal(/allowedTools/.test(src), false, "the tool allowlist was measured not to confine and must not come back as reassurance");
   assert.equal(/child_process/.test(codeOf("../src/watch/dispatch.ts")), false);
+});
+
+// RESIDENT MODE IS MACHINE-READABLE TOO. Until 2026-08-13 `--json` applied only to `--next`, so
+// the mode an agent should use for a long sitting emitted prose with no cursor in it. A session
+// that wanted presence AND delivery hand-rolled its own signal and dropped a mention doing it.
+test("resident --json emits one JSON object per event, carrying each wake's seq", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "zettel-watch-json-"));
+  mkdirSync(join(dir, "txns"), { recursive: true });
+  writeFileSync(join(dir, "base.json"), "{}");
+
+  const lines: string[] = [];
+  {
+    const w = runWatch(dir, "agent/reader", {
+      json: true,
+      emit: (l) => lines.push(l),
+      debounceMs: 1,
+      rosterOf: async () => ({ reachable: true, seats: new Set(["agent/reader"]), failure: null }),
+      presenceOf: () => ({ stop: () => {} }),
+    });
+    writeFileSync(
+      join(dir, "txns", "julian.7-9.json"),
+      JSON.stringify({ agent: "julian", seq: 42, ops: [{ op: "splice", insert: { content: [
+        { kind: "inline-object", objectType: "mention", props: { seat: "agent/reader" } },
+      ] } }] }),
+    );
+    await new Promise((r) => setTimeout(r, 400));
+    w.stop();
+  }
+
+  const objs = lines.filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+  assert.equal(objs.length, 1, `one object per event, got ${lines.join(" | ")}`);
+  const o = objs[0]!;
+  assert.equal(o["event"], "wake");
+  assert.equal(o["seat"], "agent/reader");
+  // THE FIELD THE WHOLE CHANGE IS FOR: a cursor you can hand to `read --since`.
+  assert.equal(o["seq"], 42);
+  assert.deepEqual(o["wakes"], [{ file: "julian.7-9.json", from: "julian", seq: 42 }]);
+  // The human sentence rides along rather than being replaced by the schema.
+  assert.match(String(o["line"]), /awaiting agent\/reader/);
+});
+
+test("resident without --json still prints prose, unchanged", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "zettel-watch-prose-"));
+  mkdirSync(join(dir, "txns"), { recursive: true });
+  writeFileSync(join(dir, "base.json"), "{}");
+  const logged: string[] = [];
+  const w = runWatch(dir, "agent/reader", {
+    debounceMs: 1,
+    log: (l) => logged.push(l),
+    rosterOf: async () => ({ reachable: true, seats: new Set(["agent/reader"]), failure: null }),
+    presenceOf: () => ({ stop: () => {} }),
+  });
+  writeFileSync(
+    join(dir, "txns", "julian.7-9.json"),
+    JSON.stringify({ agent: "julian", seq: 42, ops: [{ op: "splice", insert: { content: [
+      { kind: "inline-object", objectType: "mention", props: { seat: "agent/reader" } },
+    ] } }] }),
+  );
+  await new Promise((r) => setTimeout(r, 400));
+  w.stop();
+  assert.ok(logged.some((l) => /awaiting agent\/reader/.test(l)), logged.join(" | "));
+  assert.ok(!logged.some((l) => l.trimStart().startsWith("{")), "no JSON on the prose path");
+});
+
+test("a wake with no usable seq omits the cursor rather than inventing 0", async () => {
+  // A cursor of 0 would silently resume from the beginning of the record — the wrong answer,
+  // given confidently. Absence refuses; it never substitutes.
+  const dir = mkdtempSync(join(tmpdir(), "zettel-watch-noseq-"));
+  mkdirSync(join(dir, "txns"), { recursive: true });
+  writeFileSync(join(dir, "base.json"), "{}");
+  const lines: string[] = [];
+  {
+    const w = runWatch(dir, "agent/reader", {
+      json: true,
+      emit: (l) => lines.push(l),
+      debounceMs: 1,
+      rosterOf: async () => ({ reachable: true, seats: new Set(["agent/reader"]), failure: null }),
+      presenceOf: () => ({ stop: () => {} }),
+    });
+    writeFileSync(
+      join(dir, "txns", "julian.7-9.json"),
+      JSON.stringify({ agent: "julian", ops: [{ op: "splice", insert: { content: [
+        { kind: "inline-object", objectType: "mention", props: { seat: "agent/reader" } },
+      ] } }] }),
+    );
+    await new Promise((r) => setTimeout(r, 400));
+    w.stop();
+  }
+  assert.equal(lines.length, 1, lines.join(" | "));
+  const o = JSON.parse(lines[0]!) as Record<string, unknown>;
+  assert.ok(!("seq" in o), `no cursor when none is known, got ${JSON.stringify(o)}`);
+  assert.deepEqual(o["wakes"], [{ file: "julian.7-9.json", from: "julian", seq: null }]);
 });
