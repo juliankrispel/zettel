@@ -23,10 +23,87 @@ const PREFIX: Record<string, (text: string) => string> = {
   code: (text) => text.split("\n").map((line) => `    ${line}`).join("\n"),
 };
 
-const inlineText = (block: BlockNode): string =>
-  block.inline
-    .map((node) => node.kind === "text" ? node.text : node.kind === "island" ? "🗨" : "￼")
-    .join("");
+// ONE definition of how an inline node reads. `inlineText` and `inlineSegments` must agree
+// character-for-character: the segments are what translates a quoted `--old` back into record
+// offsets, so a placeholder whose displayed width drifted from the width the segments claim
+// would move every edit after it by exactly that drift, silently.
+const displayOf = (node: BlockNode["inline"][number]): string =>
+  node.kind === "text" ? node.text : node.kind === "island" ? "🗨" : "￼";
+
+const inlineText = (block: BlockNode): string => block.inline.map(displayOf).join("");
+
+/**
+ * One inline node's extent, in the displayed reading and in the record at once.
+ *
+ * These are not the same width. An island shows as a two-code-unit emoji and occupies ONE
+ * record position; a text node occupies its own length in both. Named writes match against
+ * the display and must write against the record, so the two coordinate systems have to be
+ * carried together rather than assumed equal.
+ */
+export interface InlineSegment {
+  /** True for an island or any other inline object — a placeholder with no writable interior. */
+  readonly object: boolean;
+  /** Indices into the block's `text`. */
+  readonly displayFrom: number;
+  readonly displayTo: number;
+  /** Record offsets RELATIVE to the block's `from`. */
+  readonly recordFrom: number;
+  readonly recordTo: number;
+}
+
+const inlineSegmentsOf = (block: BlockNode): readonly InlineSegment[] => {
+  const out: InlineSegment[] = [];
+  let display = 0;
+  let record = 0;
+  for (const node of block.inline) {
+    const shown = displayOf(node).length;
+    const held = node.kind === "text" ? node.text.length : 1;
+    out.push({
+      object: node.kind !== "text",
+      displayFrom: display, displayTo: display + shown,
+      recordFrom: record, recordTo: record + held,
+    });
+    display += shown;
+    record += held;
+  }
+  return out;
+};
+
+export interface RecordRange { readonly from: number; readonly to: number; }
+
+/**
+ * Translates a half-open range of `block.text` indices into record offsets relative to the
+ * block's `from`.
+ *
+ * Returns null when the range TOUCHES an inline object. That is the whole refusal: a
+ * placeholder has no interior to address, and a replacement spanning one would delete the
+ * object — and, for a comment island, the conversation hanging off it. Prose either side of
+ * a placeholder is ordinary writable text and translates cleanly.
+ */
+export const recordRangeIn = (
+  block: BlockReading,
+  displayFrom: number,
+  displayTo: number,
+): RecordRange | null => {
+  const segments = block.inlineSegments;
+  for (const segment of segments) {
+    if (segment.object && segment.displayFrom < displayTo && displayFrom < segment.displayTo) return null;
+  }
+  const boundary = (index: number): number => {
+    for (const segment of segments) {
+      if (index < segment.displayTo) return segment.recordFrom + (segment.object ? 0 : index - segment.displayFrom);
+    }
+    const last = segments[segments.length - 1];
+    return last === undefined ? 0 : last.recordTo;
+  };
+  return { from: boundary(displayFrom), to: boundary(displayTo) };
+};
+
+/** True when an absolute record range overlaps any inline object inside this block. */
+export const objectInRecordRange = (block: BlockReading, from: number, to: number): boolean =>
+  block.inlineSegments.some(
+    (segment) => segment.object && block.from + segment.recordFrom < to && from < block.from + segment.recordTo,
+  );
 
 interface BlockSpan {
   readonly id: PositionId;
@@ -49,6 +126,8 @@ export interface BlockReading {
   readonly author: string;
   /** True when every displayed code unit maps directly to a record text position. */
   readonly textOnly: boolean;
+  /** Per-inline-node extents in both coordinate systems. See `recordRangeIn`. */
+  readonly inlineSegments: readonly InlineSegment[];
   /** Internal live coordinates used by named write verbs. Never serialize these fields. */
   readonly markerOffset: number;
   readonly from: number;
@@ -106,6 +185,7 @@ export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
         // supplies the addressable empty paragraph in every initialized record.
         if (span !== undefined) {
           const value = inlineText(block);
+          const segments = inlineSegmentsOf(block);
           // A task item is a list-item CARRYING A `checked` MARK -- there is no distinct block
           // type to match on, which is why a reading that switched on blockType alone saw a
           // ticked box as a bullet. Read it exactly as view-dom does (render.ts: `blockType ===
@@ -126,7 +206,11 @@ export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
             ...(checked === undefined ? {} : { checked }),
             rendered,
             author: authorship(doc, span.from - 1, span.from)[0]?.agent ?? block.id.agent,
-            textOnly: block.inline.every((node) => node.kind === "text"),
+            // DERIVED, not recomputed. `textOnly` and the segments answer the same question --
+            // does this block hold a placeholder -- and two independent answers to one question
+            // is how a guard and the arithmetic it guards start disagreeing.
+            textOnly: !segments.some((segment) => segment.object),
+            inlineSegments: segments,
             markerOffset: span.markerOffset,
             from: span.from,
             to: span.to,

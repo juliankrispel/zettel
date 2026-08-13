@@ -8,6 +8,20 @@ amount of derivation can supply. Neither substitutes for the other.
 Versions are semver over a `0.x` line: **minor** for anything a user could notice, **patch**
 for fixes with no visible surface.
 
+## 0.3.0 — 2026-08-13
+
+- `revise --old/--new` now works on a block that carries an island or inline object. It refuses
+  the **span**, not the block: prose either side of a placeholder is ordinary writable text, and
+  only an edit that would run across the placeholder is turned away. Previously any such block
+  was refused outright, and since a block hosting a comment thread is exactly that shape, whole
+  sections of a record could be edited by nobody.
+- Both revise doors used to name each other and neither one worked. The surgical form said "use
+  the legacy whole-block revise form"; the legacy form said "only revises plain text blocks".
+  The legacy form still cannot rewrite such a block — reparsing its text cannot preserve an
+  object's identity — but it now says so, and names the surgical form and the flags it needs.
+- The refusal that remains says what it is protecting: replacing across a comment island would
+  delete the thread hanging off it.
+
 ## 0.2.1 — 2026-08-13
 
 ### Fixed

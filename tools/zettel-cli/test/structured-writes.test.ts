@@ -5,12 +5,12 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addMark, authorship, doc, inlineObject, marker, materialize, pid, serialize, text, tx } from "@zettel/model";
+import { addMark, authorship, doc, inlineObject, island, marker, materialize, pid, serialize, text, tx } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { bodyReadings } from "../src/reading.ts";
-import { appendPlacement, currentReading, quotedTarget, resolveReading } from "../src/structured-writes.ts";
+import { appendPlacement, currentReading, quotedTarget, resolveReading, spanToken, tokenTarget } from "../src/structured-writes.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -406,10 +406,13 @@ test("structured writes refuse identity-less display placeholders and shadow par
   const objectReading = currentReading(serialize(objectDoc), [], objectDoc);
   const objectBlock = bodyReadings(objectDoc)[0]!;
   assert.equal(objectBlock.textOnly, false);
+  // The placeholder has no writable interior -- but it never made the prose around it
+  // unwritable, and this assertion used to claim it did.
   assert.throws(
-    () => quotedTarget(objectReading, objectBlock, "after"),
-    /placeholders are not writable text positions/,
+    () => quotedTarget(objectReading, objectBlock, "before \uFFFC after"),
+    /spans an inline object or island/,
   );
+  assert.equal(quotedTarget(objectReading, objectBlock, "after").oldText, "after");
 
   const deadList = pid("writer", 90);
   const shadowDoc = doc(
@@ -523,4 +526,81 @@ test("-m reaches every remaining record-writing CLI verb", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ── EDITING PAST A PLACEHOLDER ────────────────────────────────────────────────────────────────
+//
+// An island DISPLAYS as a two-code-unit emoji and OCCUPIES one record position. Every one of
+// these cases exists because those two numbers differ: quote text after an island and the naive
+// `block.from + matchIndex` lands one position too far right, which is silent corruption rather
+// than a refusal. The block itself was never the problem, and refusing it left both revise doors
+// naming each other and neither one working.
+
+test("a quoted edit before an island writes the positions it named", () => {
+  const d = doc(
+    marker(pid("w", 0), "paragraph"),
+    text(pid("w", 1), "alpha bravo "),
+    island(pid("w", 20), "comment-thread"),
+    text(pid("w", 21), " charlie delta"),
+  );
+  const block = bodyReadings(d)[0]!;
+  assert.equal(block.textOnly, false, "fixture must actually carry an island");
+  const target = quotedTarget(currentReading(serialize(d), [], d), block, "bravo");
+  assert.equal(materialize(d).slice(target.from, target.to), "bravo");
+});
+
+test("a quoted edit AFTER an island is not shifted by the placeholder's display width", () => {
+  const d = doc(
+    marker(pid("w", 0), "paragraph"),
+    text(pid("w", 1), "alpha bravo "),
+    island(pid("w", 20), "comment-thread"),
+    text(pid("w", 21), " charlie delta"),
+  );
+  const block = bodyReadings(d)[0]!;
+  // The whole point, stated as an inequality: display index != record offset once an island
+  // is behind you. If these were equal the assertion below could pass for the wrong reason.
+  assert.equal(block.text.indexOf("charlie"), 15);
+  const target = quotedTarget(currentReading(serialize(d), [], d), block, "charlie");
+  assert.equal(target.from - block.from, 14, "one position of drift per island crossed");
+  assert.equal(materialize(d).slice(target.from, target.to), "charlie");
+});
+
+test("an edit that would swallow a placeholder refuses, naming the thread it would take with it", () => {
+  const d = doc(
+    marker(pid("w", 0), "paragraph"),
+    text(pid("w", 1), "alpha "),
+    island(pid("w", 20), "comment-thread"),
+    text(pid("w", 21), " omega"),
+  );
+  const block = bodyReadings(d)[0]!;
+  const reading = currentReading(serialize(d), [], d);
+  for (const quoted of ["alpha \u{1F5E8} omega", "\u{1F5E8}", "a \u{1F5E8} o"]) {
+    assert.throws(
+      () => quotedTarget(reading, block, quoted),
+      /spans an inline object or island[\s\S]*thread hanging off it/,
+      `quoting ${JSON.stringify(quoted)} must refuse`,
+    );
+  }
+  // ...and the refusal is about the SPAN, not the block: prose either side still resolves.
+  assert.doesNotThrow(() => quotedTarget(reading, block, "alpha"));
+  assert.doesNotThrow(() => quotedTarget(reading, block, "omega"));
+});
+
+test("a span token covering a placeholder refuses at the same rule as --old", () => {
+  const d = doc(
+    marker(pid("w", 0), "paragraph"),
+    text(pid("w", 1), "alpha "),
+    inlineObject(pid("w", 20), "specimen"),
+    text(pid("w", 21), " omega"),
+  );
+  const baseJson = serialize(d);
+  const block = bodyReadings(d)[0]!;
+  const reading = currentReading(baseJson, [], d);
+  const across = spanToken(reading.token, d, block.from, block.to);
+  assert.throws(
+    () => tokenTarget(baseJson, [], across, null),
+    /spans an inline object or island/,
+  );
+  const safe = quotedTarget(reading, block, "omega").span;
+  assert.equal(tokenTarget(baseJson, [], safe, null).oldText, "omega");
 });
