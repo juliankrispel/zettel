@@ -26,8 +26,8 @@ const held = (...seats: string[]): RosterRead => ({ reachable: true, seats: new 
 const noButler: RosterRead = { reachable: false, seats: new Set(), failure: "no-butler" };
 
 const wakes: Wake[] = [
-  { file: "julian.800-817.json", from: "julian" },
-  { file: "julian.818.json", from: "julian" },
+  { file: "julian.800-817.json", from: "julian", seq: null },
+  { file: "julian.818.json", from: "julian", seq: null },
 ];
 
 test("a seat somebody is holding is left for them — no spawn", () => {

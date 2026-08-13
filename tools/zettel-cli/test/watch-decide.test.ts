@@ -49,7 +49,9 @@ test("fixture check: the test envelope really does carry a mention mentionedSeat
 
 test("a txn mentioning my seat is a wake, and names who summoned me", () => {
   const got = decideWake("julian.800-817.json", envelope("julian", [SELF]), SELF);
-  assert.deepEqual(got, { file: "julian.800-817.json", from: "julian" });
+  // `seq` rides along so a reader can resume from a cursor rather than from a guess — the
+  // envelope above carries seq 1.
+  assert.deepEqual(got, { file: "julian.800-817.json", from: "julian", seq: 1 });
 });
 
 // The only rule standing between the doorbell and a runaway: a reply this seat writes is itself

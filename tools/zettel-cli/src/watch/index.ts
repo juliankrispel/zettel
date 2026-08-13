@@ -24,6 +24,13 @@ export interface WatchOpts {
   readonly debounceMs?: number;
   readonly sweepMs?: number;
   readonly wakeOnAgents?: boolean;
+  /**
+   * Emit one JSON object per event on stdout instead of the prose line — for RESIDENT mode.
+   * `--next` has always had this; the long-sitting mode did not, which is the gap this closes.
+   */
+  readonly json?: boolean;
+  /** Where the JSON stream goes. Injected so a test never has to monkey-patch stdout. */
+  readonly emit?: (line: string) => void;
   /** One-shot mode for agents: called with the first wake, then the watcher stops. */
   readonly onNext?: (wake: Wake) => void;
   readonly log?: (line: string) => void;
@@ -186,7 +193,11 @@ const connectButlerEvents = (
               continue;
             }
             seen.add(event.file);
-            onMention({ file: event.file, from: event.mintingSeat ?? "unknown" });
+            // A butler MENTION FRAME carries the stream's event sequence, which is a different
+            // counter from the transaction's Lamport `seq` — mixing them would hand a reader a
+            // cursor that means nothing to `read --since`. Null is the honest answer here; the
+            // file is on disk and can be read for its own seq if one is needed.
+            onMention({ file: event.file, from: event.mintingSeat ?? "unknown", seq: null });
           }
         }
       } catch (err) {
@@ -225,11 +236,26 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   // the failure this whole slice exists to abolish, so it must be loud and immediate.
   if (!existsSync(join(dir, "base.json"))) throw new Error(`no base.json in ${dir} — not a record directory`);
   if (!existsSync(txnsDir)) throw new Error(`no txns/ in ${dir} — not a record directory`);
-  const log = opts?.log ?? ((l: string) => console.log(`zettel watch: ${l}`));
+  // In JSON mode stdout is a PAYLOAD, so it carries nothing but the event stream: every prose
+  // line -- startup, skips, presence chatter -- moves to stderr. Same discipline as the staleness
+  // warning and as `remove`'s echo: a consumer must never have to filter English out of a
+  // machine-readable stream, and a human must never lose the sentence to get one.
+  const log = opts?.log
+    ?? ((l: string) => {
+      const line = `zettel watch: ${l}`;
+      if (opts?.json === true) console.error(line); else console.log(line);
+    });
   const docDir = resolve(dir);
   const butler = opts?.butler ?? null;
   const rosterOf = opts?.rosterOf ?? fetchRoster;
   const wakeOnAgents = opts?.wakeOnAgents ?? false;
+  // Resident mode's output becomes machine-readable, not just --next's. Until 2026-08-13 `--json`
+  // applied ONLY to the one-shot form, so the mode an agent should use for a long sitting was the
+  // one whose output could not be parsed and carried no cursor to resume from. A session that
+  // wanted both presence and delivery therefore hand-rolled its own signal, and the one that did
+  // dropped a mention. See docs/agent-presence.md and the watch design's gates 14 and 16.
+  const emitJson = opts?.json ?? false;
+  const emit = opts?.emit ?? ((line: string) => process.stdout.write(`${line}\n`));
   let stopped = false;
   let presence: Watcher = { stop: () => {} };
   let feed: Feed = { stop: () => {} };
@@ -244,7 +270,26 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   // it noticed and who it believes should answer — the acting is a human's.
   const dispatch = async (wakes: readonly Wake[]): Promise<void> => {
     const roster = await rosterOf(butler);
-    log(routeWake(self, roster, wakes).line);
+    const route = routeWake(self, roster, wakes);
+    if (!emitJson) {
+      log(route.line);
+      return;
+    }
+    // ONE OBJECT PER LINE, and the prose line rides inside it rather than being replaced: the
+    // sentence is what a human debugging this at 2am reads, and dropping it to make room for
+    // fields would trade a diagnosis for a schema. `seq` is the field that matters — the highest
+    // one here is a cursor the reader can hand straight to `read --since`.
+    const seqs = wakes.map((w) => w.seq).filter((n): n is number => n !== null);
+    emit(JSON.stringify({
+      event: route.kind === "await" ? "wake" : "unheld",
+      dir: docDir,
+      seat: self,
+      wakes: wakes.map((w) => ({ file: w.file, from: w.from, seq: w.seq })),
+      // Absent rather than zero when nothing carried a seq: a cursor of 0 would silently resume
+      // from the beginning of the record, which is the wrong answer confidently given.
+      ...(seqs.length === 0 ? {} : { seq: Math.max(...seqs) }),
+      line: route.line,
+    }));
   };
 
   const queue = createQueue(dispatch, { debounceMs: opts?.debounceMs ?? 250 });

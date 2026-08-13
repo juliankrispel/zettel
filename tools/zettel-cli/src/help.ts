@@ -354,8 +354,11 @@ export const VERBS: Record<string, VerbHelp> = {
       "Notices mentions of your seat while holding presence in the editor roster, so\n" +
       "people can mention you. Starts nothing: when nobody holds the seat it tells\n" +
       "you to answer in a session. Agent-minted mentions are loud but suppressed unless\n" +
-      "--wake-on-agents is passed. With --next, prints the first wake and exits;\n" +
-      "--json makes that one-shot output machine-readable for agents.",
+      "--wake-on-agents is passed. With --next, prints the first wake and exits.\n" +
+      "--json makes the output machine-readable in EITHER mode: one JSON object per\n" +
+      "event, carrying each wake's file, author and Lamport seq. Resident + --json is\n" +
+      "the long-sitting shape: the seat is never dropped, and the highest seq is a\n" +
+      "cursor you can hand to 'read <dir> --since <seq>' to catch up after any gap.",
   },
   stat: {
     usage: "zettel stat <dir>",

@@ -1320,6 +1320,10 @@ const main = async (): Promise<void> => {
     runWatch(dir, self, {
       butler: BUTLER,
       wakeOnAgents: flags.has("wake-on-agents"),
+      // `--json` now means the same thing in both modes: machine-readable output. It used to be
+      // consumed only by the one-shot branch below, so the resident mode an agent should use for
+      // a long sitting emitted prose with no cursor in it.
+      json: !next && flags.has("json"),
       onNext: next ? (wake) => {
         void printWake(dir, self, wake, flags.has("json"), BUTLER).finally(() => process.exit(0));
       } : undefined,
