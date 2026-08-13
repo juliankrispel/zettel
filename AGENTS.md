@@ -61,10 +61,25 @@ Rules that follow:
 `tools/zettel-cli` carries a semver in `package.json` and a `CHANGELOG.md` beside it. **A change
 anyone could notice bumps the version and gains an entry, in the same commit.**
 
-- **Minor** for anything with a visible surface: a new flag, a changed output, a new refusal.
-  **Patch** for fixes nobody can see. The line is `0.x`, so neither is a compatibility promise.
-- The two are gated against each other — `test/version.test.ts` fails when the newest entry's
-  version is not the manifest's, or when that entry has no bullets. A bump with no entry
+- **The test is NOVELTY, not visibility.** *Does a reader of the help text have something new to
+  learn, or something to unlearn?*
+  - **Minor** — yes. A new verb or flag; an existing invocation that now means something
+    different; output whose shape a script would have to change for.
+  - **Patch** — no. It now does what its help text already said. **Visible bug fixes are patches**,
+    as are speed, wording, and refusals that were already documented.
+  - **When in doubt, patch.**
+
+  The line is `0.x`, so neither is a compatibility promise. The earlier wording — "minor for
+  anything with a visible surface, patch for fixes nobody can see" — had a gap exactly where most
+  CLI work lands: **a bug fix whose fix is visible**, which is nearly all of them. On 2026-08-13
+  that gap resolved toward minor three times in one day before anyone noticed it was a gap.
+  Worked example from that day: `mark --set` was silently failing for some seats, and fixing it
+  is a patch — the verb had always claimed to set a mark. It shipped as **0.4.0 because it also
+  added a `now holds:` receipt line**, which is new surface. The fix did not earn the minor; the
+  new output did. That distinction is the whole point of this rule.
+- **No gate can gate this one.** `test/version.test.ts` fails when the newest entry's version is
+  not the manifest's, or when that entry has no bullets — but nothing can decide minor-vs-patch
+  for you, which is why the tie-breaker above is written down instead of assumed. A bump with no entry
   documents nothing; an entry with no bump ships under the previous version's name.
 - **This does not replace the build stamp, and the stamp does not replace this.** `--version`
   prints a commit sha, which cannot be forgotten because it is derived, and answers *which build
