@@ -47,6 +47,7 @@ import {
   blockMarks, markHolderLines, renderBlockMarks, renderRevisionAnchorImpacts, revisionAnchorImpacts,
 } from "./block-marks.ts";
 import { renderUnanswered, unansweredFor } from "./unanswered.ts";
+import { serverBaseFor } from "./server-address.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -411,8 +412,12 @@ const buildBeats = (
 
 const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
 
-const resumeWatchCommand = (opts: { dir: string; seat: string; butler: string }): string =>
-  `${cliInvocation()} --agent ${shellQuote(opts.seat)} watch ${shellQuote(opts.dir)} --butler ${shellQuote(opts.butler)} --next --json`;
+// The pasteable line names the SERVER; the value we hold names the DOCUMENT. Those are different
+// strings now, so the origin is derived here rather than printed as-is: pasting a base that ends
+// in a document name would be refused by `--server`, which is the refusal working as intended and
+// a terrible thing to hand someone as a "resume" command.
+const resumeWatchCommand = (opts: { dir: string; seat: string; base: string }): string =>
+  `${cliInvocation()} --agent ${shellQuote(opts.seat)} watch ${shellQuote(opts.dir)} --server ${shellQuote(new URL(opts.base).origin)} --next --json`;
 
 const cmdComment = async (
   dir: string,
@@ -704,7 +709,7 @@ const cmdAnswer = async (
   await postWorking(butler, { seat: self, thread, file: wakeContext.thread === null ? null : targetArg }, true);
   console.log(`answered ${targetArg} in ${thread}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
   if (butler !== null && wakeContext.thread !== null) {
-    console.log(`resume watch: ${resumeWatchCommand({ dir, seat: self, butler })}`);
+    console.log(`resume watch: ${resumeWatchCommand({ dir, seat: self, base: butler })}`);
     console.log(`If the wake assigned work, do that work next and report progress on this thread; resume watch when idle.`);
   }
 };
@@ -896,7 +901,10 @@ const ARGV_AGENT = PARSED.options["agent"] ?? null;
 // `--butler <url>`, read by `reply`/`comment` (the minting set) and `watch` (the dispatch
 // roster); `--port`/`--butler-port` are `edit`'s. All of them come out of the one parse, so a
 // second option cannot invent a second convention.
-const BUTLER = PARSED.options["butler"] ?? null;
+// The flag names an ORIGIN. Each verb turns it into that verb's document base through
+// `serverBaseFor(dir)`, so the document is derived from the dir the caller already gave rather
+// than typed a second time. See src/server-address.ts for the precedence chain.
+const SERVER_FLAG = PARSED.options["server"] ?? null;
 const PORT = PARSED.options["port"] ?? null;
 const BUTLER_PORT = PARSED.options["butler-port"] ?? null;
 const MARK_SET = PARSED.options["set"] ?? null;
@@ -1284,7 +1292,7 @@ const main = async (): Promise<void> => {
     if (rest.length !== 1) usage();
     else cmdFind(dir, rest[0]!, flags.has("json"));
   }
-  else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER, message); }
+  else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "revise") {
     warnIfUnbootstrapped(verb, dir);
     if (hasSurgicalOption) {
@@ -1309,8 +1317,8 @@ const main = async (): Promise<void> => {
     } else cmdRevise(dir, rest[0], text(1), message);
   }
   else if (verb === "remove") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRemove(dir, rest, message); }
-  else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER, message); }
-  else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER, message); }
+  else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
+  else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "mark") {
     warnIfUnbootstrapped(verb, dir);
     if (!rest[0]) usage(); else cmdMark(dir, rest[0], MARK_SET, MARK_UNSET, message);
@@ -1385,10 +1393,11 @@ const main = async (): Promise<void> => {
     // failure would be silent in the worst direction: it would answer to nobody's name and report
     // nothing wrong. Row 14's refusal, inherited for free.
     const self = requireAgent(dir);
-    if (BUTLER === null) {
+    if (SERVER_FLAG === null) {
       throw new Error(
-        "zettel watch requires --butler <url>, because without presence the editor cannot offer " +
-        `@${self} as a mention target. Start the editor with 'zettel edit ${dir}' and use its butler URL.`,
+        "zettel watch requires --server <origin>, because without presence the editor cannot offer " +
+        `@${self} as a mention target. Start the editor with 'zettel edit ${dir}' and use the ` +
+        "server origin it prints — the origin only; the document comes from the directory you pass.",
       );
     }
     const next = flags.has("next");
@@ -1406,7 +1415,7 @@ const main = async (): Promise<void> => {
     // the connection knows its own cursor — see resumeTokenOf in watch/index.ts.
     let resumeToken: string | null = null;
     const watcher = runWatch(dir, self, {
-      butler: BUTLER,
+      butler: serverBaseFor(SERVER_FLAG, dir),
       wakeOnAgents: flags.has("wake-on-agents"),
       // `--json` now means the same thing in both modes: machine-readable output. It used to be
       // consumed only by the one-shot branch below, so the resident mode an agent should use for
@@ -1415,7 +1424,7 @@ const main = async (): Promise<void> => {
       resume: resume ?? undefined,
       onAnchor: (token) => { resumeToken = token; },
       onNext: next ? (wake) => {
-        void printWake(dir, self, wake, flags.has("json"), BUTLER, resumeToken).finally(() => process.exit(0));
+        void printWake(dir, self, wake, flags.has("json"), serverBaseFor(SERVER_FLAG, dir), resumeToken).finally(() => process.exit(0));
       } : undefined,
     });
     // AN INTERRUPTED WATCH USED TO LEAVE A PHANTOM SEAT. `runWatch`'s `Watcher` was discarded

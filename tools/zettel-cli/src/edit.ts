@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { butlerEntry, newsprintServerEntry, newsprintStaticDir, spawnArgsFor, BUNDLED } from "./paths.ts";
 import { liveButlerLock } from "../../butler/src/lock.ts";
 import { holdButler, decideAfterFailedHold, type Held } from "./butler-hold.ts";
+import { candidatesFor } from "./shelf.ts";
 
 // `zettel edit <dir>` — the dev-server verb. Spawns butler (record server) and newsprint
 // (editor surface) as child processes, opens a browser pointed at the surface with the
@@ -151,17 +152,23 @@ export const cmdEdit = async (
   //
   // The note is written from the HOLD, not from the lock: it now means "we are connected to it",
   // not "a file said it was there".
+  // ONE NAME, COMPUTED ONCE. Both hold sites and the banner build their URL from this, because
+  // the alternative -- deriving it at each site -- is what went wrong the first time: the spawned
+  // path was given the name and the REUSE path below was not, so `holdButler` appended `/events`
+  // to a bare origin, got the router's 404, classified it `unusable`, and made `zettel edit`
+  // refuse to reuse a butler that was serving perfectly well.
+  const docName = candidatesFor(resolve(docDir))[0]!;
   let held: Held | null = null;
   let butlerNote = "";
   let butler: Child | ReusedButler;
   if (reused === null) {
     butler = spawnButler();
   } else {
-    const hold = await holdButler(`http://127.0.0.1:${reused.port}`);
+    const hold = await holdButler(`http://127.0.0.1:${reused.port}/${docName}`);
     if (hold.ok) {
       held = hold.held;
       butler = { proc: null, serving: Promise.resolve(reused.port) };
-      butlerNote = ` (reusing running butler, pid ${reused.pid}, started ${new Date(reused.startedAt).toISOString()})`;
+      butlerNote = `reusing running butler, pid ${reused.pid}, started ${new Date(reused.startedAt).toISOString()}`;
       // Moved here from before the hold attempt: on the fall-through-to-spawn arm below, this
       // notice would have told a human "ignoring --butler-port 9999" and then the banner would
       // go on to report `butler : http://127.0.0.1:9999` -- the very port it just said it was
@@ -253,7 +260,12 @@ export const cmdEdit = async (
     );
   }
 
-  const butlerUrl = `http://127.0.0.1:${boundButler}`;
+  // THE DOCUMENT'S NAME IS IN THE BASE URL, which is what keeps every caller unchanged: the page
+  // and the CLI both treat `butler` as an opaque base and append `/doc`, `/events`, `/roster` to
+  // it, so moving every route under `/<name>` costs one join here rather than one at each of the
+  // dozen append sites. Derived through `shelf.ts`, the same module the server names itself
+  // through -- the two agreeing is a property of sharing one rule, not of matching strings.
+  const butlerUrl = `http://127.0.0.1:${boundButler}/${docName}`;
   // The spawned path holds too. ONE RULE: the butler `zettel edit` is using stays alive for the
   // life of the invocation -- no second case for a reader to work out. This is the earliest it
   // can happen; the child has just told us the port it bound.
@@ -315,7 +327,12 @@ export const cmdEdit = async (
       `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(docDir)}`;
     console.log(`zettel edit ${docDir}`);
     console.log(`  seat    : ${seat}`);
-    console.log(`  butler  : ${butlerUrl}${butlerNote}`);
+    // NAME HOW IT WAS FOUND, not just where it is. `(spawned)` versus `(reused)` is the difference
+  // between five minutes and an afternoon the first time someone is talking to a server they did
+  // not expect to be talking to. `(discovered)` and `(--server)` join this list when the
+  // discovery file lands.
+  console.log(`  server  : ${new URL(butlerUrl).origin} (${butlerNote === "" ? "spawned" : butlerNote})`);
+  console.log(`  document: ${butlerUrl}`);
     console.log(`  surface : ${url}`);
     opened = true;
   } catch (err) {

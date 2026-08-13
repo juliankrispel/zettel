@@ -12,6 +12,7 @@ import * as net from "node:net";
 // `request` (aliased httpRequest) is G-3's positive-control probe -- a raw held SSE connection.
 import { createServer, request as httpRequest } from "node:http";
 import { butlerSpawnArgs, BUTLER_IDLE_EXIT_SECS } from "../src/edit.ts";
+import { docName } from "./stub-routes.ts";
 
 // node:test, not vitest -- vitest imports won't collect here (Tasks 9-17's pattern).
 //
@@ -389,9 +390,15 @@ test("the URL zettel edit opens is the one its own child is serving", { timeout:
     );
     // The butler it baked into the query string must be live too — a surface pointed at a dead
     // record server is the same defect one layer down.
-    const butler = new URL(url.searchParams.get("butler")!);
+    const butlerBase = url.searchParams.get("butler")!;
+    const butler = new URL(butlerBase);
     assert.notStrictEqual(butler.port, "0");
-    assert.strictEqual((await fetch(new URL("/doc", butler))).status, 200);
+    // `${base}/doc`, NOT `new URL("/doc", base)`. The base now carries the document's name
+    // (`http://host:port/<name>`) and an absolute-path join throws that segment away -- the
+    // request lands on `/doc`, which the named router does not serve. Appending is what makes
+    // the base opaque, which is the property that let every other caller stay unchanged; this
+    // is the same one-character-class fix newsprint's own `ATTENTION_RECORD` needed.
+    assert.strictEqual((await fetch(`${butlerBase}/doc`)).status, 200);
   } finally {
     child.kill("SIGINT");
     await delay(500);
@@ -539,9 +546,9 @@ test(
       );
       first.stdout?.on("data", (d: Buffer) => { firstBuf += d.toString(); });
       first.stderr?.on("data", (d: Buffer) => { firstBuf += d.toString(); });
-      const firstUp = await waitUntil(async () => /butler {2}: http/.test(firstBuf), 30_000);
+      const firstUp = await waitUntil(async () => /server {2}: http/.test(firstBuf), 30_000);
       assert.strictEqual(firstUp, true, `first zettel edit never reported its butler:\n${firstBuf}`);
-      const firstButlerPort = Number(/butler {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(firstBuf)?.[1]);
+      const firstButlerPort = Number(/server {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(firstBuf)?.[1]);
       assert.ok(
         Number.isInteger(firstButlerPort) && firstButlerPort > 0,
         `could not read a butler port from:\n${firstBuf}`,
@@ -554,14 +561,14 @@ test(
       );
       second.stdout?.on("data", (d: Buffer) => { secondBuf += d.toString(); });
       second.stderr?.on("data", (d: Buffer) => { secondBuf += d.toString(); });
-      const secondUp = await waitUntil(async () => /butler {2}: http/.test(secondBuf), 30_000);
+      const secondUp = await waitUntil(async () => /server {2}: http/.test(secondBuf), 30_000);
       assert.strictEqual(secondUp, true, `second zettel edit never reported its butler:\n${secondBuf}`);
 
       assert.match(
         secondBuf, /reusing running butler/,
         `the second invocation must say it reused the running butler, not silently share a port:\n${secondBuf}`,
       );
-      const secondButlerPort = Number(/butler {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(secondBuf)?.[1]);
+      const secondButlerPort = Number(/server {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(secondBuf)?.[1]);
       assert.strictEqual(
         secondButlerPort, firstButlerPort,
         "the reused butler URL must name the SAME butler the first invocation started, not a second server",
@@ -604,7 +611,7 @@ test("zettel edit spawns its butler with an idle-exit budget", () => {
 // silently is the worst thing idle-exit could do, so the gate uses `zettel watch` itself --
 // the spec's Pin 1 verified that watch holds a real SSE connection, and this is that
 // verification made executable.
-test("a resident `zettel watch --butler` keeps a butler alive past its idle window", { timeout: 60_000 }, async () => {
+test("a resident `zettel watch --server` keeps a butler alive past its idle window", { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "watch-keeps-alive-"));
   const rec = join(dir, "r.zettel");
   execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env: seat("julian") });
@@ -617,13 +624,13 @@ test("a resident `zettel watch --butler` keeps a butler alive past its idle wind
     const port = await bound;
     watcher = spawn(
       "node",
-      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/resident", "watch", rec, "--butler", `http://127.0.0.1:${port}`, "--next", "--json"],
+      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/resident", "watch", rec, "--server", `http://127.0.0.1:${port}`, "--next", "--json"],
       { stdio: "ignore", env: seat("cc/resident"), detached: true },
     );
     await delay(1500);            // let the watcher connect
     await delay(6000);            // 3x the idle window
     assert.equal(butler.exitCode, null, "the butler must not have exited under a live watcher");
-    const roster = await (await fetch(`http://127.0.0.1:${port}/roster`)).json();
+    const roster = await (await fetch(`http://127.0.0.1:${port}/${docName(rec)}/roster`)).json();
     assert.ok(
       (roster as { agent: string }[]).some((s) => s.agent === "cc/resident"),
       "and the watcher must still be holding its seat",
@@ -1013,7 +1020,7 @@ test(
     const { proc: butler, bound } = spawnButler(rec, [], G3_BUTLER_BIND_MS);
     let bport: number;
     const roster = async (): Promise<{ agent: string }[]> =>
-      (await (await fetch(`http://127.0.0.1:${bport}/roster`)).json()) as { agent: string }[];
+      (await (await fetch(`http://127.0.0.1:${bport}/${docName(rec)}/roster`)).json()) as { agent: string }[];
 
     let edit: ReturnType<typeof spawn> | undefined;
     let probe: ReturnType<typeof httpGet> | undefined;
@@ -1038,7 +1045,7 @@ test(
       // The control. `sameDoc` requires the SAME path string edit passed, or the seat is ignored
       // and this control would silently prove nothing.
       probe = httpGet(
-        `http://127.0.0.1:${bport}/events?as=${encodeURIComponent("probe/g3")}&doc=${encodeURIComponent(rec)}`,
+        `http://127.0.0.1:${bport}/${docName(rec)}/events?as=${encodeURIComponent("probe/g3")}&doc=${encodeURIComponent(rec)}`,
       );
       assert.equal(
         await waitUntil(async () => (await roster()).length > 0, G3_CONTROL_APPEAR_MS), true,

@@ -32,7 +32,7 @@ import { VERBS } from "../src/help.ts";
 // output must be accepted. They are NOT harvested from a live watch run, and the substitution is
 // named here rather than left silent:
 //
-//   * WHY NOT LIVE. `watch` refuses to start without `--butler <url>` (index.ts, the watch
+//   * WHY NOT LIVE. `watch` refuses to start without `--server <origin>` (index.ts, the watch
 //     branch: "without presence the editor cannot offer @<seat> as a mention target"), and with a
 //     butler set `runWatch` disables the filesystem feed entirely and takes its wakes from the
 //     butler's SSE stream. So there is no butler-free path to a wake, and standing a butler up

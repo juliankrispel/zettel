@@ -127,41 +127,41 @@ test("ZETTEL_AGENT=\"\" is blank — falls through to derivation, not treated as
 
 // ---- readOption: an option's VALUE is not a positional ---------------------
 //
-// Row 19's pre-flight finding. index.ts used to locate `--butler` by index and read the next
+// Row 19's pre-flight finding. index.ts used to locate the server option by index and read the next
 // element WITHOUT removing either, which was invisible while only `watch` took the option
 // (`watch` reads no positionals) and became a record-corrupting bug the moment `reply` did:
 // the URL was appended to the reply markdown and written into the doc.
 
 test("readOption removes both the flag and its value from argv", () => {
-  const { value, rest } = readOption(["reply", "dir", "thread", "hello", "--butler", "http://x"], "butler");
+  const { value, rest } = readOption(["reply", "dir", "thread", "hello", "--server", "http://x"], "server");
   assert.equal(value, "http://x");
   assert.deepEqual(rest, ["reply", "dir", "thread", "hello"], "the url must not survive as a positional");
 });
 
 test("readOption accepts the --name=value form", () => {
-  const { value, rest } = readOption(["reply", "--butler=http://x", "dir"], "butler");
+  const { value, rest } = readOption(["reply", "--server=http://x", "dir"], "server");
   assert.equal(value, "http://x");
   assert.deepEqual(rest, ["reply", "dir"]);
 });
 
 test("readOption returns null when the option is absent, leaving argv untouched", () => {
-  const { value, rest } = readOption(["reply", "dir", "thread"], "butler");
+  const { value, rest } = readOption(["reply", "dir", "thread"], "server");
   assert.equal(value, null);
   assert.deepEqual(rest, ["reply", "dir", "thread"]);
 });
 
 test("a trailing --name with no value keeps the previous value rather than clobbering it", () => {
-  const { value, rest } = readOption(["--butler", "http://x", "reply", "--butler"], "butler");
+  const { value, rest } = readOption(["--server", "http://x", "reply", "--server"], "server");
   assert.equal(value, "http://x");
   assert.deepEqual(rest, ["reply"]);
 });
 
 test("last occurrence wins", () => {
-  assert.equal(readOption(["--butler", "http://a", "--butler=http://b"], "butler").value, "http://b");
+  assert.equal(readOption(["--server", "http://a", "--server=http://b"], "server").value, "http://b");
 });
 
 test("readOption leaves OTHER flags alone — one extractor per option, not a general parser", () => {
-  const { value, rest } = readOption(["watch", "dir", "--butler", "http://x", "--comments", "--authors"], "butler");
+  const { value, rest } = readOption(["watch", "dir", "--server", "http://x", "--comments", "--authors"], "server");
   assert.equal(value, "http://x");
   assert.deepEqual(rest, ["watch", "dir", "--comments", "--authors"]);
 });

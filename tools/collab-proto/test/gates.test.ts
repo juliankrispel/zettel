@@ -2,7 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -33,7 +33,12 @@ const startButler = async (t: TestContext, baseJson: string): Promise<string> =>
   const server: Server = createButler(dir);
   t.after(() => server.close());
   const port = await new Promise<number>((res) => server.listen(0, () => res((server.address() as AddressInfo).port)));
-  return `http://127.0.0.1:${port}`;
+  // The document's NAME is part of the base URL now: butler serves every route under `/<name>`,
+  // and derives that name from the record directory. `B` is used as an opaque base by every caller
+  // below (`${B}/txn`, `${B}/txns`), so carrying the name here is the whole change -- the same
+  // property that made this migration one join in `edit.ts` rather than one per call site.
+  // These fixtures are bare temp dirs rather than `*.zettel`, so the name is the basename as-is.
+  return `http://127.0.0.1:${port}/${basename(dir)}`;
 };
 
 const postTxn = (B: string) => async (f: TxnFile): Promise<void> => {

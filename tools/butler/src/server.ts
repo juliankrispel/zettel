@@ -6,6 +6,7 @@ import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
 import { createSeatBook, registerClient, rosterSeats, endConnection, adoptPark, markLeaving, reasonsToExist, MAX_GRACE_MS, type SeatBook } from "./clients.ts";
+import { candidatesFor } from "../../zettel-cli/src/shelf.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -241,6 +242,15 @@ interface ButlerOptions {
   // Absent means "runs until killed" -- see idle.ts. The CLI decides what exiting means;
   // the server only decides when there is no longer a reason not to.
   readonly idleExit?: IdleExit;
+  /**
+   * The document's name in the URL — every route lives under `/<name>/`.
+   *
+   * Defaults to the name this record would carry on a shelf that held only it, derived through
+   * `shelf.ts` rather than re-implemented, so the server and the CLI cannot drift on what a
+   * document is called. One rule, one module: when the server learns roots (and therefore
+   * learns to disambiguate), it reads them from the same place.
+   */
+  readonly name?: string;
 }
 
 const DEFAULT_EVENT_RETENTION_LIMIT = 1024;
@@ -465,6 +475,11 @@ const handleEvents = (
 
 export const createButler = (docDir: string, opts: ButlerOptions = {}): Server => {
   const servedDocDir = resolve(docDir);
+  // `candidatesFor` returns every string this path answers to, shortest first; the first is the
+  // bare name a document carries when nothing collides with it. One document per process today,
+  // so nothing can.
+  const name = opts.name ?? candidatesFor(servedDocDir)[0]!;
+  const prefix = `/${name}`;
   const txnsDir = join(servedDocDir, "txns");
   const book = createSeatBook();
   const idle = idleWatch(opts.idleExit);
@@ -740,8 +755,24 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const path = url.pathname;
     if (req.method === "OPTIONS") { res.writeHead(204, CORS); return void res.end(); } // CORS preflight
+    // EVERY ROUTE LIVES UNDER THE DOCUMENT'S NAME, and a request for any other name is a 404
+    // rather than a fallthrough to this document. One server will serve many records; a router
+    // that ignored the name would answer for whichever record it happened to hold and hand the
+    // caller another document's bytes while reporting success.
+    //
+    // `startsWith(prefix + "/")` rather than a split on "/": a name may itself contain a
+    // separator once two documents collide (`docs/margin`), so the prefix is matched whole.
+    const named = url.pathname;
+    const path = named === prefix
+      ? "/"
+      : named.startsWith(`${prefix}/`) ? named.slice(prefix.length) : null;
+    if (path === null) {
+      res.writeHead(404, { ...CORS, "content-type": "application/json" });
+      return void res.end(JSON.stringify({
+        error: `this server serves ${JSON.stringify(name)}; ${JSON.stringify(named)} is not one of its routes`,
+      }));
+    }
     if (req.method === "GET" && path === "/doc") return handleGetDoc(res, servedDocDir, txnsDir);
     if (req.method === "GET" && path === "/txns") return handleGetTxns(res, txnsDir, url.searchParams.get("since"));
     // A ONE-SHOT read of the same in-memory roster the `presence` frames carry. `zettel watch`

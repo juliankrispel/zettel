@@ -162,6 +162,11 @@ const substitute = (
     // Nothing here can mint a real token (that needs a butler this gate never starts), and the
     // example's own butler URL contacts nothing — what is under test is that the example RUNS.
     if (tok === "RESUME-TOKEN") return "an-epoch-from-a-prior-run.0";
+    // SHAPE-VALID and deliberately dead, exactly like RESUME-TOKEN above: `--server` parses the
+    // origin before it connects, so a literal placeholder is refused and the example never runs.
+    // Port 1 on loopback contacts nothing, which is what this gate wants -- what is under test is
+    // that the example RUNS, not that a server answers.
+    if (tok === "SERVER-ORIGIN") return "http://127.0.0.1:1";
     return tok;
   });
 };

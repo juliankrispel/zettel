@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { idleWatch } from "../src/idle.ts";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -170,6 +170,15 @@ const listen = (srv: Server): Promise<number> =>
   new Promise((res) => srv.listen(0, "127.0.0.1", () => res((srv.address() as AddressInfo).port)));
 
 /**
+ * The prefix every route hangs off: the origin PLUS the document's name.
+ *
+ * The name is shelf.ts's rule -- the directory's last segment with `.zettel` stripped -- derived
+ * here rather than spelled out, because each of these tests boots its own temp record.
+ */
+const docBase = (port: number, dir: string): string =>
+  `http://127.0.0.1:${port}/${basename(dir, ".zettel")}`;
+
+/**
  * An SSE client held open exactly the way a browser or `zettel watch` holds one.
  *
  * `docDir`, when given, is what makes a seat claim REAL (`claimsSeat` in server.ts requires
@@ -177,13 +186,13 @@ const listen = (srv: Server): Promise<number> =>
  * connection to count against the idle watch, which happens regardless of `?as=` or `?doc=`, so
  * this stays optional rather than forcing every call site to plumb a directory it doesn't need.
  */
-const connect = async (port: number, as?: string, docDir?: string): Promise<{ close: () => void }> => {
+const connect = async (base: string, as?: string, docDir?: string): Promise<{ close: () => void }> => {
   const ac = new AbortController();
   const params = new URLSearchParams();
   if (as !== undefined) params.set("as", as);
   if (docDir !== undefined) params.set("doc", docDir);
   const qs = params.size === 0 ? "" : `?${params.toString()}`;
-  const res = await fetch(`http://127.0.0.1:${port}/events${qs}`, { signal: ac.signal });
+  const res = await fetch(`${base}/events${qs}`, { signal: ac.signal });
   // Drain in the background; without a reader the socket can stay unestablished.
   void res.body?.getReader().read().catch(() => {});
   await delay(50); // let the server register the connection before anyone asserts on it
@@ -212,7 +221,7 @@ test("a connected client keeps the butler alive indefinitely -- and proves the m
   let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
-    client = await connect(port, "cc/resident");
+    client = await connect(docBase(port, dir), "cc/resident");
     await delay(700); // several windows
     assert.equal(exits, 0, "a resident agent must never be reaped out from under its doorbell");
     // Proof the mechanism was actually live, not merely absent: an unwired createButler would
@@ -263,9 +272,9 @@ test("a refused second claim on a live seat must not be registered -- an immorta
   let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
-    client = await connect(port, "cc/incumbent", dir); // ?doc= is what makes claimsSeat true
+    client = await connect(docBase(port, dir), "cc/incumbent", dir); // ?doc= is what makes claimsSeat true
     const refused = await fetch(
-      `http://127.0.0.1:${port}/events?as=${encodeURIComponent("cc/incumbent")}&doc=${encodeURIComponent(dir)}`,
+      `${docBase(port, dir)}/events?as=${encodeURIComponent("cc/incumbent")}&doc=${encodeURIComponent(dir)}`,
     );
     assert.equal(refused.status, 423, "a duplicate seat claim must be refused");
     await refused.text(); // drain the completed error response -- it was never a held-open stream
@@ -299,12 +308,12 @@ test("one-shot POST traffic with no SSE client never extends the idle window", {
     const port = await listen(server);
     const seat = "cc/no-sse-writer";
     for (let i = 0; i < 4; i++) {
-      await fetch(`http://127.0.0.1:${port}/working`, {
+      await fetch(`${docBase(port, dir)}/working`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ seat, thread: "t", file: "f" }),
       });
-      await fetch(`http://127.0.0.1:${port}/working/clear`, {
+      await fetch(`${docBase(port, dir)}/working/clear`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ seat }),
@@ -327,7 +336,7 @@ test("an anonymous client (no ?as=) also counts as a reason to exist", { timeout
   let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
-    client = await connect(port); // a reader that never claimed a seat is still a reader
+    client = await connect(docBase(port, dir)); // a reader that never claimed a seat is still a reader
     await delay(500);
     assert.equal(exits, 0);
   } finally {
@@ -348,7 +357,7 @@ test("the last client leaving starts the countdown", { timeout: 15_000 }, async 
   let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
-    client = await connect(port, "cc/leaving");
+    client = await connect(docBase(port, dir), "cc/leaving");
     await delay(300);
     assert.equal(exits, 0);
     client.close();
@@ -371,14 +380,14 @@ test("a client that disconnects and returns inside the window finds the butler s
   let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
-    client = await connect(port, "cc/refresher");
+    client = await connect(docBase(port, dir), "cc/refresher");
     client.close();
     client = undefined;
     await delay(200); // well inside the 1000ms window -- a page reload's gap
-    client = await connect(port, "cc/refresher");
+    client = await connect(docBase(port, dir), "cc/refresher");
     await delay(1200); // past the ORIGINAL deadline
     assert.equal(exits, 0, "the reconnect renews the reason to exist");
-    const res = await fetch(`http://127.0.0.1:${port}/doc`);
+    const res = await fetch(`${docBase(port, dir)}/doc`);
     assert.equal(res.ok, true, "and the butler is still serving, not merely un-exited");
   } finally {
     client?.close();
@@ -393,7 +402,7 @@ test("without idleExit, createButler arms nothing at all", { timeout: 15_000 }, 
   try {
     const port = await listen(server);
     await delay(400);
-    const res = await fetch(`http://127.0.0.1:${port}/doc`);
+    const res = await fetch(`${docBase(port, dir)}/doc`);
     assert.equal(res.ok, true, "the bare butler's contract is unchanged");
   } finally {
     server.close();
@@ -444,7 +453,7 @@ const startButler = async (dir: string, args: string[] = []) => {
   // Announcing is not serving: the readiness poll stays, and now has a port it knows is real.
   for (let i = 0; i < 100; i++) {
     try {
-      if ((await fetch(`http://127.0.0.1:${port}/doc`)).ok) break;
+      if ((await fetch(`${docBase(port, dir)}/doc`)).ok) break;
     } catch { /* not up yet */ }
     await delay(100);
   }
@@ -476,7 +485,7 @@ test("a hand-started butler (no flag) is still running after two idle windows", 
   try {
     await delay(3000); // 2N against the 1s used above, and 25x the largest value in these tests
     assert.equal(proc.exitCode, null, "nothing armed a countdown, so nothing may end it");
-    assert.equal((await fetch(`http://127.0.0.1:${port}/doc`)).ok, true);
+    assert.equal((await fetch(`${docBase(port, dir)}/doc`)).ok, true);
   } finally {
     proc.kill("SIGKILL");
     rmSync(dir, { recursive: true, force: true });

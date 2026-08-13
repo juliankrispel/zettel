@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
@@ -18,9 +18,13 @@ import { createButler } from "../src/server.ts";
 
 let docDir: string;
 let server: Server;
+// Origin PLUS the document's name: every route lives under it (see name-prefix.test.ts).
 let base: string;
 
 const BASE_JSON = '{"markOps":[],"runs":[],"v":1}';
+
+// shelf.ts's rule, derived rather than spelled out: the last segment, `.zettel` stripped.
+const nameOf = (dir: string): string => basename(dir, ".zettel");
 
 const listen = (srv: Server): Promise<number> =>
   new Promise((res) => srv.listen(0, () => res((srv.address() as AddressInfo).port)));
@@ -30,7 +34,7 @@ const startWith = async (): Promise<void> => {
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
   mkdirSync(join(docDir, "txns"), { recursive: true });
   server = createButler(docDir);
-  base = `http://127.0.0.1:${await listen(server)}`;
+  base = `http://127.0.0.1:${await listen(server)}/${nameOf(docDir)}`;
 };
 
 const openEvents = async (as?: string, doc: string | null | undefined = as === undefined ? undefined : docDir): Promise<{ close: () => void }> => {
