@@ -1044,7 +1044,8 @@ const refresh = async (): Promise<void> => {
 // `?as=` is how this tab appears in the butler's presence roster.
 const connect = (): void => {
   const params = new URLSearchParams({ as: AGENT });
-  if (DOC_DIR !== null) params.set("doc", DOC_DIR);
+  // `doc=` is not sent: the butler base already carries `/<name>`, so the record is chosen by the
+  // path before the seat claim is read. DOC_DIR survives only as the attention-ledger key.
   const es = new EventSource(`${BUTLER}/events?${params}`);
 
   // The claimed time and the activity kind are read back off the integrated file rather than

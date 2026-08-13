@@ -316,10 +316,13 @@ test("gate 9: a park's watermark below the retained floor is dropped, not substi
 test("gate 9b: grace is not promised to a connection that holds no seat", async (t) => {
   t.after(cleanup);
   await startWith();
-  // `as=` without a matching `doc=` claims NO seat (`sameDoc` is false), so nothing will ever be
-  // parked for this connection. An echoed `grace` here is a promise the butler cannot keep -- the
-  // MINOR 9 finding of the final whole-branch review.
-  const c = await openEventsCapturing({ as: "cc/a", grace: "50000" });
+  // THE SEATLESS CONNECTION IS NOW THE ANONYMOUS ONE. This gate used to build its seatless case as
+  // `as=` with a mismatched `doc=`, which `sameDoc` rejected; the document is chosen by the
+  // `/<name>/` prefix now, so that construction cannot be written and the case it stood for would
+  // have been deleted along with it. The claim is unchanged and still the MINOR 9 finding of the
+  // final whole-branch review: a connection that holds no seat can never have anything parked for
+  // it, so echoing a granted `grace` back to it is a promise the butler cannot keep.
+  const c = await openEventsCapturing({ grace: "50000" });
   try {
     await settle();
     assert.equal(c.hello()?.grace, undefined, "no seat claimed, so no grace granted and none echoed");

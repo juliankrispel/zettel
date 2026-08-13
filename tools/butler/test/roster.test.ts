@@ -84,19 +84,26 @@ test("GET /roster names a connected seat", async (t) => {
   conn.close();
 });
 
-test("GET /roster ignores a named events connection for another record", async (t) => {
+// TRANSLATED, NOT DELETED. This gate used to prove that a `?doc=` naming another record claimed
+// no seat here -- the only way, when one process served one record, to catch a client aimed
+// somewhere else. The document is now chosen by the `/<name>/` prefix, so a connection cannot
+// reach this record while meaning another one and that construction is unwritable.
+//
+// The property did not go away; it moved. Its cross-document half is
+// `many-documents.test.ts` :: "a roster names only the seats connected to that document", where
+// two records are served by one process and each roster names only its own. What remains HERE is
+// the half that is still about one record: a connection that names no seat is in no roster.
+test("GET /roster lists only connections that named a seat", async (t) => {
   t.after(cleanup);
   await startWith();
-  const noDoc = await openEvents("cc/stale-watch", null);
-  const wrongDoc = await openEvents("cc/other-record", join(tmpdir(), "other.zettel"));
-  const currentDoc = await openEvents("cc/current-record");
+  const anonymous = await openEvents(undefined);
+  const named = await openEvents("cc/current-record");
   try {
     await settle();
     assert.deepEqual((await roster()).map((s) => s.agent), ["cc/current-record"]);
   } finally {
-    noDoc.close();
-    wrongDoc.close();
-    currentDoc.close();
+    anonymous.close();
+    named.close();
   }
 });
 
