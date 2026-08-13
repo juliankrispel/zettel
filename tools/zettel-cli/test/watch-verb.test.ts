@@ -958,6 +958,11 @@ test("SIGINT on a resident watch releases its seat before the process exits", as
     );
     assert.deepEqual(released, ["cc/sigint"], "SIGINT must release the seat before the process exits, not just kill it");
   } finally {
+    // On any failure ABOVE this point the child is still alive (the SIGINT assertions haven't
+    // run, or didn't hold), its /events connection stays open, and `server.close()` never
+    // completes without a hard kill first — a reportable failure turning into a hung suite,
+    // matching what `runNextJson` already guards against on its own timeout path.
+    child.kill("SIGKILL");
     server.close();
     rmSync(tmp, { recursive: true, force: true });
   }

@@ -127,6 +127,11 @@ interface ButlerHelloEvent {
   readonly event: "hello";
   readonly seq: number;
   readonly epoch: string;
+  /** Whose word bounded the drain (server.ts's own field of the same name). Absent means the
+   *  connection was NOT anchored — a cold start with neither a client cursor nor a park to guess
+   *  from — which is the one case where the disk-seed proxy below is still the best answer this
+   *  process has. */
+  readonly anchor?: "client" | "butler";
 }
 
 interface ButlerMentionEvent {
@@ -147,7 +152,8 @@ const eventPayload = (event: string, data: string): ButlerEvent | null => {
     if (typeof payload.seq !== "number" || !Number.isInteger(payload.seq)) return null;
     if (event === "hello") {
       if (typeof payload.epoch !== "string") return null;
-      return { event, seq: payload.seq, epoch: payload.epoch };
+      const anchor = payload.anchor === "client" || payload.anchor === "butler" ? payload.anchor : undefined;
+      return { event, seq: payload.seq, epoch: payload.epoch, ...(anchor === undefined ? {} : { anchor }) };
     }
     if (typeof payload.file !== "string") return null;
     if (payload.mintingSeat !== null && typeof payload.mintingSeat !== "string") return null;
@@ -234,6 +240,12 @@ const connectButlerEvents = (
 
   void (async () => {
     while (!ac.signal.aborted) {
+      // PER CONNECTION ATTEMPT, not per process: a `let` declared inside this loop's body gets a
+      // fresh binding every iteration, so a reconnect that lands cold (no hello anchor, or a 409)
+      // cannot inherit `true` from a PRIOR connection that happened to be anchored. Set on the
+      // hello frame below, and forced back to `false` on a 409 (an anchor the butler just refused
+      // must never silently read as one it granted).
+      let anchored = false;
       const params = new URLSearchParams({ as: self, doc: docDir });
       if (graceMs > 0) params.set("grace", String(graceMs));
       if (epoch !== null) {
@@ -265,6 +277,7 @@ const connectButlerEvents = (
                 epoch = event.epoch;
                 cursor = event.seq;
               }
+              anchored = event.anchor !== undefined;
               onAnchor(resumeTokenOf({ cursor, epoch }));
               continue;
             }
@@ -278,10 +291,19 @@ const connectButlerEvents = (
               );
               continue;
             }
-            // The doorbell answers what arrives, never the archive. This is the
-            // same seeded set the fs fallback owns; replayed butler frames must
-            // not wake twice, whether they are startup archive or reconnect gap-fill.
-            if (seen.has(event.file)) {
+            // THE DISK SEED IS A PROXY. It answers "has this seat already heard this?" by asking
+            // whether the file was on disk when this process started — correct at a cold start,
+            // and strictly worse than a butler-supplied anchor whenever one exists: a mention that
+            // lands during a park hits disk before the returning watcher's next process even
+            // starts, so the proxy alone eats exactly the frames the park's retained-log drain was
+            // built to redeliver (Task 7's founding defect). When the drain IS anchored, the
+            // butler's own word is authoritative and the proxy stands down.
+            //
+            // This cannot double-wake: the drain window is (anchor, head]. Everything at or below
+            // the anchor is by definition what this seat already heard, and is never sent — so
+            // lifting the proxy here can only deliver the unheard tail, never resurrect the
+            // archive.
+            if (!anchored && seen.has(event.file)) {
               log(`stale mention replay for ${event.file} - already on disk at start; ignoring`);
               continue;
             }
@@ -304,6 +326,13 @@ const connectButlerEvents = (
           if ((err as { status?: number }).status === 409) {
             cursor = 0;
             epoch = null;
+            // A refused resume anchor must never silently read as a resumed one: the retry below
+            // reconnects with no `since`/`epoch` (see pendingResume's own comment), which the
+            // butler will answer with a cold-start hello carrying no `anchor` — but that hello has
+            // not arrived yet, and until it does `anchored` must already say "no anchor here",
+            // not linger at whatever the last successful connection happened to leave it.
+            anchored = false;
+            log(`events anchor refused at ${butler} - reconnecting as a cold start`);
           }
         }
       }
