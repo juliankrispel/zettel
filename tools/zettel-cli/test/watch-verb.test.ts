@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { runWatch, type Watcher } from "../src/watch/index.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { runWatch, parseResume, type Watcher } from "../src/watch/index.ts";
 
 // The whole loop, wired: notice -> decide -> debounce -> route. There is no spawn step any more
 // (2026-07-28 descope), so the observable is the LOG LINE rather than an injected spawn callback —
@@ -83,6 +87,111 @@ const installFetch = (frames: readonly string[], roster: readonly { agent: strin
 
 const eventFrame = (event: string, payload: unknown): string =>
   `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+
+const settle = (ms = 50): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+// A fetch MOCK, not a real server — this backs the two in-process tests below (grace/URL and
+// release), which call `runWatch` directly in this process and only ever need `globalThis.fetch`
+// to answer. `runNextJson` (task 6's third test) is the one that needs a REAL socket, because it
+// spawns the CLI as a separate process that cannot see this process's mocked fetch.
+const stubButler = (
+  onEventsUrl?: (url: string) => void,
+  onRelease?: (seat: string) => void,
+): { url: string; sendMention: (file: string, to: string) => void } => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/seat/release")) {
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { seat?: string }) : {};
+      if (typeof body.seat === "string") onRelease?.(body.seat);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (href.includes("/events")) {
+      onEventsUrl?.(href);
+      return new Response(new ReadableStream({
+        start(c) {
+          controller = c;
+          c.enqueue(new TextEncoder().encode(eventFrame("hello", { event: "hello", seq: 0, epoch: "stub-epoch" })));
+        },
+      }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  return {
+    url: "http://stub.test",
+    sendMention: (file, to) => {
+      controller?.enqueue(new TextEncoder().encode(
+        eventFrame("mention", { event: "mention", seq: 1, file, to, mintingSeat: "julian" }),
+      ));
+    },
+  };
+};
+
+// Spawns the REAL CLI binary against a REAL http server: the only way to observe `--next --json`
+// end to end, because it is `index.ts`'s `printWake` — not anything `runWatch` exposes on its
+// own — that puts `resume` on the wire, and a spawned child cannot see this process's mocked
+// fetch. `cursor` starts at 5 (the hello) and the mention frame carries seq 6, so the resume
+// token this proves is "<hello-epoch>.6" — the butler's own event-stream counter, never the
+// transaction Lamport seq (see the Wake.seq comment in decide.ts).
+const runNextJson = async (): Promise<Record<string, unknown>> => {
+  const server = createServer((req, res) => {
+    const url = req.url ?? "";
+    if (req.method === "GET" && url.startsWith("/events")) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(eventFrame("hello", { event: "hello", seq: 5, epoch: "11111111-2222-3333-4444-555555555555" }));
+      res.write(eventFrame("mention", { event: "mention", seq: 6, file: "julian.1.json", to: "cc/next", mintingSeat: "julian" }));
+      return;
+    }
+    if (req.method === "GET" && url.startsWith("/roster")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("[]");
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const butler = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const tmp = mkdtempSync(join(tmpdir(), "watch-next-json-"));
+  mkdirSync(join(tmp, "txns"), { recursive: true });
+  writeFileSync(join(tmp, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+
+  const tsxLoader = fileURLToPath(import.meta.resolve("tsx"));
+  const cliEntry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+  try {
+    // ASYNC spawn, not spawnSync: the stub butler above runs IN THIS PROCESS, so a synchronous
+    // spawn would park the very event loop the stub's http server needs to answer the child's
+    // request — a clean-looking timeout with the child never actually connecting. Measured
+    // elsewhere in this repo under exactly this shape (execFileSync starving an in-process stub).
+    const child = spawn("node", [
+      "--import", tsxLoader, cliEntry, "--agent", "cc/next", "watch", tmp,
+      "--butler", butler, "--next", "--json",
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    child.stderr.on("data", (d: Buffer) => { err += d.toString(); });
+    await new Promise<void>((resolvePromise, reject) => {
+      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`timed out; stdout=${JSON.stringify(out)} stderr=${JSON.stringify(err)}`)); }, 10_000);
+      // `close`, not `exit`: `exit` can fire before the stdio pipes have finished draining, which
+      // is a race this suite does not need to add on top of the one flake it already carries
+      // (test/reply-mentions.test.ts). `close` fires only once stdout/stderr are fully read.
+      child.on("close", () => { clearTimeout(timer); resolvePromise(); });
+    });
+    const line = out.trim().split("\n").find((l) => l.startsWith("{"));
+    if (line === undefined) {
+      throw new Error(`no JSON line on stdout; stdout=${JSON.stringify(out)} stderr=${JSON.stringify(err)}`);
+    }
+    return JSON.parse(line) as Record<string, unknown>;
+  } finally {
+    server.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+};
 
 test("a mention arriving after start is reported, naming the file and the seat", async () => {
   const lines: string[] = [];
@@ -204,6 +313,55 @@ test("with --butler, a stale event cursor reports the butler's refusal text", as
   const line = lines.find((l) => l.includes("older than retained event floor"))!;
   assert.match(line, /HTTP 409/);
   assert.match(line, /reconnect without since/);
+});
+
+// Task 7, Minor 1: the 409 branch also resets `anchored` to false — belt-and-braces under
+// today's per-iteration scoping (see index.ts's own comment on that line), but still a real
+// state transition worth a human-visible line of its own: without it, a refused resume anchor
+// would fall through to a cold-start reconnect with no trace in the log that it happened, and
+// "why did this seat stop trusting its own resume token" would have nothing to grep for.
+test("with --butler, a 409 logs that the reconnect is falling back to a cold start", async () => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/events")) {
+      return new Response(
+        JSON.stringify({ error: "events cursor 0 is older than retained event floor 4; reconnect without since" }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, {
+    butler: "http://127.0.0.1:4321", debounceMs: 10, resume: { epoch: "stale-epoch", seq: 999 }, log: (l) => lines.push(l),
+  });
+
+  await until(() => lines.some((l) => l.includes("events anchor refused")));
+
+  const line = lines.find((l) => l.includes("events anchor refused"))!;
+  assert.match(line, /reconnecting as a cold start/);
+});
+
+// Task 7, Minor 2: the anchor parse fails CLOSED on anything it doesn't recognize (correct — it
+// is the same conservative default a cold start already uses), but that must not be SILENT. If
+// the butler ever ships a third anchor kind, the only visible symptom without this line would be
+// "stale mention replay ... ignoring" on a mention that should have woken someone — indistinguishable
+// from the founding defect this task fixes, with nothing in the log to say why.
+test("with --butler, a hello carrying an unrecognized anchor kind is loud, not silently unanchored", async () => {
+  const butler = "http://127.0.0.1:4321";
+  installFetch([
+    eventFrame("hello", { event: "hello", seq: 0, epoch: "e-unrecognized", anchor: "server" }),
+  ], [{ agent: SELF, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler, debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("unrecognized anchor kind")));
+
+  const line = lines.find((l) => l.includes("unrecognized anchor kind"))!;
+  assert.match(line, /"server"/, "the raw value the butler actually sent must be named, not just that something was wrong");
+  assert.match(line, /treating as unanchored/);
 });
 
 test("with --butler, a duplicate seat claim is terminal instead of retried", async () => {
@@ -442,6 +600,131 @@ test("a txn this seat wrote itself never wakes it, even mentioning itself", asyn
   assert.deepEqual(lines.filter((l) => l.includes("no holder")), []);
 });
 
+// THE SSE MIRROR of the test above, and the rule the anchored drain removed the last backstop
+// for. The butler's `offerTxn` adds every thread subscriber to a mention's recipients without
+// excluding the seat that minted the txn, so a seat answering in a thread it was mentioned in is
+// handed `mention{to: self, mintingSeat: self}` for its own reply — one spurious wake per turn,
+// each one writing the reply that produces the next. `hello` is ANCHORED here deliberately: an
+// anchored drain outranks the disk seed, so the seed cannot quietly stand in for the skip, which
+// is exactly the state this branch created.
+test("with --butler, a mention this seat minted itself never wakes it", async () => {
+  // NO "/" in the seat — `claude-cowork` is a real one, named in CLAUDE.md — so `isAgentSeat` is
+  // false and the agent-seat suppression is not silently doing this gate's job for it.
+  const self = "claude-cowork";
+  installFetch([
+    eventFrame("hello", { event: "hello", seq: 0, epoch: "e1", anchor: "client" }),
+    eventFrame("mention", { event: "mention", seq: 1, file: "own-reply.json", to: self, mintingSeat: self }),
+    eventFrame("mention", { event: "mention", seq: 2, file: "julian.7.json", to: self, mintingSeat: "julian" }),
+  ], [{ agent: self, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, self, { butler: "http://127.0.0.1:4321", debounceMs: 10, log: (l) => lines.push(l) });
+
+  // The julian frame is the CONTROL: it proves the stream reached past the self-minted one, so
+  // the absence below is a skip rather than a connection that never delivered anything.
+  await until(() => lines.some((l) => l.includes("julian.7.json")));
+  assert.equal(
+    lines.some((l) => l.includes("own-reply.json")), false,
+    "waking on your own reply is the runaway decide.ts:47 exists to prevent",
+  );
+});
+
+test("with --butler --wake-on-agents, a seat still does not wake on its OWN mention", async () => {
+  // The other arm: --wake-on-agents disables `isAgentSeat` outright, so for a slash-shaped seat
+  // it is the only thing left between an anchored drain and the runaway.
+  installFetch([
+    eventFrame("hello", { event: "hello", seq: 0, epoch: "e1", anchor: "butler" }),
+    eventFrame("mention", { event: "mention", seq: 1, file: "cc/own.9-9.json", to: SELF, mintingSeat: SELF }),
+    eventFrame("mention", { event: "mention", seq: 2, file: "julian.7.json", to: SELF, mintingSeat: "julian" }),
+  ], [{ agent: SELF, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler: "http://127.0.0.1:4321", wakeOnAgents: true, debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("julian.7.json")));
+  assert.equal(lines.some((l) => l.includes("cc/own.9-9.json")), false, "--wake-on-agents must not buy a runaway");
+});
+
+// A stale or foreign `--resume` token is nulled by the butler (`clientEpoch !== epoch`) and the
+// hello it sends back is byte-identical to a cold start's. Without this line the only trace is
+// "stale mention replay ... already on disk at start; ignoring" — which names the WRONG cause and
+// is indistinguishable from the founding defect of this whole row.
+test("with --butler, a resume anchor that comes back unanchored says so", async () => {
+  // On disk BEFORE the watcher starts, so the CONSEQUENCE the line claims — suppression is still
+  // in force — is asserted here too, not just the diagnosis.
+  write("julian.4.json", mention("julian", [SELF]));
+  const urls: string[] = [];
+  const butler = stubButler((u) => urls.push(u));   // its hello carries no `anchor`
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, {
+    butler: butler.url, debounceMs: 10, log: (l) => lines.push(l), resume: parseResume("e-yesterday.9")!,
+  });
+
+  await until(() => lines.some((l) => l.includes("hello came back unanchored")));
+  assert.match(urls[0]!, /since=9\b/, "the anchor really was sent — otherwise this gate proves nothing");
+  assert.match(urls[0]!, /epoch=e-yesterday\b/);
+  const line = lines.find((l) => l.includes("hello came back unanchored"))!;
+  assert.match(line, /COLD START/, "the consequence, not just the fact");
+
+  butler.sendMention("julian.4.json", SELF);
+  await until(() => lines.some((l) => l.includes("stale mention replay for julian.4.json")));
+  assert.equal(lines.some((l) => l.includes("awaiting")), false, "suppression stays in force on a cold start");
+});
+
+// ORDER, not tidiness: `onNext` is the CLI's `printWake`, which loads the record and reads
+// threads synchronously before its first `await`. Every event the butler publishes while that
+// blocks is written into a socket that is still open, so the watermark it samples at close counts
+// them as HEARD — and a token-less return (the common path, spec Amendment 4) never hears about
+// them again. Stopping first makes that watermark a snapshot taken before the blocking work.
+// The observable is the fetch signal, which `ac.abort()` flips SYNCHRONOUSLY.
+test("with --butler and onNext, the watcher is stopped BEFORE the wake is handed over", async () => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let signal: AbortSignal | null = null;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    signal = init?.signal ?? null;
+    return new Response(new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(eventFrame("hello", { event: "hello", seq: 0, epoch: "e1" })));
+        c.enqueue(new TextEncoder().encode(
+          eventFrame("mention", { event: "mention", seq: 1, file: "julian.5-5.json", to: SELF, mintingSeat: "julian" }),
+        ));
+      },
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  const abortedWhenHandedOver: (boolean | null)[] = [];
+  w = runWatch(dir, SELF, {
+    butler: "http://stub.test",
+    debounceMs: 10,
+    log: () => {},
+    onNext: () => { abortedWhenHandedOver.push(signal === null ? null : signal.aborted); },
+  });
+
+  await until(() => abortedWhenHandedOver.length === 1);
+  assert.deepEqual(
+    abortedWhenHandedOver, [true],
+    "the SSE connection must already be closing when the wake is handed to the printer",
+  );
+});
+
+test("through the directory feed too, the watcher is stopped before the wake is handed over", async () => {
+  let presenceStopped = false;
+  const stoppedWhenHandedOver: boolean[] = [];
+  w = runWatch(dir, SELF, {
+    presenceOf: () => ({ stop: () => { presenceStopped = true; } }),
+    debounceMs: 10,
+    sweepMs: 20,
+    log: () => {},
+    onNext: () => { stoppedWhenHandedOver.push(presenceStopped); },
+  });
+
+  write("julian.5.json", mention("julian", [SELF]));
+  await until(() => stoppedWhenHandedOver.length === 1);
+  assert.deepEqual(stoppedWhenHandedOver, [true], "same rule on both delivery paths, so neither drifts");
+});
+
 // Gate 13's wording, kept verbatim through the descope: `watch` knows the seat is HELD but cannot
 // observe whether the holder ever looks, so it must not say "delivered".
 test("when the seat is HELD, the log defers to the holder and does not claim delivery", async () => {
@@ -629,6 +912,234 @@ test("a wake with no usable seq omits the cursor rather than inventing 0", async
   const o = JSON.parse(lines[0]!) as Record<string, unknown>;
   assert.ok(!("seq" in o), `no cursor when none is known, got ${JSON.stringify(o)}`);
   assert.deepEqual(o["wakes"], [{ file: "julian.7-9.json", from: "julian", seq: null }]);
+});
+
+// ---- task 6: grace, goodbye, and the resume token --------------------------
+
+// `Number(...)` accepts far more than digits, and the FIRST version of `parseResume` handed the
+// tail straight to `Number` and range-checked the RESULT rather than checking the tail's SHAPE.
+// Every case below is a real string `Number` would happily coerce into something that reads as a
+// valid, non-negative integer:
+//   Number("")     === 0     (a TRUNCATED token: "<epoch>." with nothing after the dot)
+//   Number("0x10") === 16    (hex)
+//   Number(" 7")   === 7     (leading whitespace)
+//   Number("1e3")  === 1000  (exponent notation)
+// A truncated token is the dangerous one: it parses as a valid anchor at streamSeq 0, which is
+// indistinguishable from a genuinely fresh stream, so no refusal ever fires and the caller's typo
+// silently becomes "replay the entire retained log".
+test("parseResume refuses anything whose tail is not plain digits", () => {
+  assert.equal(parseResume("11111111-2222-3333-4444-555555555555."), null, "truncated token (empty tail)");
+  assert.equal(parseResume("e.0x10"), null, "hex");
+  assert.equal(parseResume("e. 7"), null, "leading whitespace");
+  assert.equal(parseResume("e.1e3"), null, "exponent notation");
+  assert.equal(parseResume("no-dot-at-all"), null, "no separator at all");
+  // The one legitimate zero: a butler with no events yet reports `hello.seq = 0`, so a token
+  // ending in a bare "0" must be ACCEPTED, not folded into the "falsy tail" refusal.
+  assert.deepEqual(parseResume("11111111-2222-3333-4444-555555555555.0"), {
+    epoch: "11111111-2222-3333-4444-555555555555", seq: 0,
+  });
+  assert.deepEqual(parseResume("11111111-2222-3333-4444-555555555555.42"), {
+    epoch: "11111111-2222-3333-4444-555555555555", seq: 42,
+  });
+});
+
+test("the one-shot form asks for grace; the resident form does not", async () => {
+  const asked: string[] = [];
+  const stub = stubButler((url) => { asked.push(url); });
+  const w1 = runWatch(dir, "cc/a", { butler: stub.url, onNext: () => {} });
+  await settle();
+  assert.match(asked[0]!, /grace=120000/);
+  w1.stop();
+
+  asked.length = 0;
+  const w2 = runWatch(dir, "cc/a", { butler: stub.url });
+  await settle();
+  assert.equal(asked[0]!.includes("grace="), false, "a resident watcher intends to stay; grace is for a return");
+  w2.stop();
+});
+
+test("stopping a watcher releases its seat; delivering a wake does not", async () => {
+  const released: string[] = [];
+  const stub = stubButler(undefined, (seat) => released.push(seat));
+  const w1 = runWatch(dir, "cc/a", { butler: stub.url });
+  await settle();
+  w1.stop();
+  await settle();
+  assert.deepEqual(released, ["cc/a"], "an explicit stop is a goodbye");
+
+  released.length = 0;
+  const wakes: { file: string; from: string; seq: number | null }[] = [];
+  runWatch(dir, "cc/a", { butler: stub.url, onNext: (wake) => wakes.push(wake) });
+  await settle();
+  stub.sendMention("cc-b.1.json", "cc/a");
+  await settle();
+  // Proven IN THIS ORDER on purpose: `onNext` records nothing when nothing arrives, so
+  // `assert.deepEqual(released, [])` alone cannot tell "delivery did not release" from "delivery
+  // never happened" — a wrong `to`, a `seen` suppression, or a frame-parse regression would pass
+  // this gate just as happily as the real thing. Proving the wake landed is what makes the
+  // absence of a release below mean anything.
+  assert.deepEqual(wakes, [{ file: "cc-b.1.json", from: "julian", seq: null }], "the mention must actually have been routed as a wake");
+  assert.deepEqual(released, [], "delivery is the one exit that must NOT release — it parks");
+});
+
+// CRITICAL: a `--resume` anchor the butler 409s used to be repeated on every retry, forever — the
+// 409 branch reset `cursor`/`epoch` to a cold start but never touched `resume`, and the request
+// builder's `epoch !== null` gate only stops consulting `resume` once a HELLO has actually
+// arrived, which a 409'd connection never gets. The fix consumes the anchor (nulls it) the
+// instant it is READ into a request, whether or not that request succeeds — so a refused first
+// attempt falls through to a genuine cold start on the very next try, exactly like no `--resume`
+// had been given.
+test("a 409 on a --resume anchor is not repeated: the anchor is consumed, not retried forever", async () => {
+  const eventUrls: string[] = [];
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    eventUrls.push(href);
+    if (href.includes("since=")) {
+      return new Response(
+        JSON.stringify({ error: "events cursor 999 is older than retained event floor 4; reconnect without since" }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(new ReadableStream({ start(controller) { controller.close(); } }), { status: 200 });
+  }) as typeof fetch;
+
+  w = runWatch(dir, SELF, {
+    butler: "http://butler.test",
+    debounceMs: 10,
+    log: () => {},
+    resume: { epoch: "stale-epoch", seq: 999 },
+  });
+  await until(() => eventUrls.length >= 2, 8000);
+  assert.ok(
+    eventUrls[0]!.includes("since=999") && eventUrls[0]!.includes("epoch=stale-epoch"),
+    `first attempt must carry the caller's resume anchor, got ${eventUrls[0]}`,
+  );
+  assert.ok(
+    !eventUrls[1]!.includes("since=") && !eventUrls[1]!.includes("epoch="),
+    `the anchor must be consumed, not repeated after a 409, got ${eventUrls[1]}`,
+  );
+  // A further wait proves the retry loop STAYS cold rather than reviving the refused anchor a
+  // beat later — the bug this guards against was an infinite loop, so one clean retry is not
+  // enough evidence on its own.
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.ok(
+    eventUrls.slice(1).every((u) => !u.includes("since=") && !u.includes("epoch=")),
+    `no attempt after the first may repeat the refused anchor, got ${JSON.stringify(eventUrls)}`,
+  );
+});
+
+test("--next --json carries a resume token under `resume`, never under `seq`", async () => {
+  const out = await runNextJson();
+  // THE EXACT STRING, not just its shape: the fixture deliberately separates the two counters
+  // (hello carries seq 5, the mention that actually wakes carries seq 6) so that a regression
+  // which freezes the token at the hello's seq — e.g. dropping the `onAnchor` call on the
+  // txn/mention arm in watch/index.ts and keeping only the hello's — still produces a string
+  // that MATCHES `/^[0-9a-f-]{36}\.\d+$/` (hello's "5" is a `\d+` too) while silently handing a
+  // stale cursor to whatever resumes from it. Only the exact value proves the token tracked the
+  // wake, not just the connection's opening handshake.
+  assert.equal(
+    out["resume"], "11111111-2222-3333-4444-555555555555.6",
+    "resume must reflect the MENTION's seq (6), not freeze at the hello's (5)",
+  );
+  // `printWake`'s JSON has never carried `seq` at all — `assert.notEqual(typeof out["seq"],
+  // "string")` passes unconditionally whether or not the key exists, so it cannot fail. This
+  // states the real intent: the key itself must be absent.
+  assert.ok(!("seq" in out), `'seq' must stay absent from --next --json output, got ${JSON.stringify(out)}`);
+});
+
+// IMPORTANT: nothing in the CLI ever called `.stop()` on the `Watcher` `runWatch` returns for
+// the `watch` verb, and there was no SIGINT/SIGTERM handler installed for it either — so an
+// operator's Ctrl-C (or a harness's SIGTERM) fell straight through to Node's default
+// disposition: immediate death, no goodbye. The severed connection then sat PARKED for the full
+// grace window it had declared instead of being released, and `/roster` reported a seat held by
+// a process that no longer existed. This is a REAL signal test, not a structural stand-in for
+// one: it spawns the actual CLI binary, sends it a genuine SIGINT, and proves both that the
+// process exits (rather than hanging under the harness's default disposition once a handler is
+// registered) AND that the release POST actually reached the stub butler before it did.
+test("SIGINT on a resident watch releases its seat before the process exits", async () => {
+  const released: string[] = [];
+  let onEventsConnected: (() => void) | null = null;
+  const eventsConnected = new Promise<void>((resolve) => { onEventsConnected = resolve; });
+  const server = createServer((req, res) => {
+    const url = req.url ?? "";
+    if (req.method === "GET" && url.startsWith("/events")) {
+      onEventsConnected?.();
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(eventFrame("hello", { event: "hello", seq: 0, epoch: "sigint-epoch" }));
+      return; // left open on purpose — a resident watcher never sees `done`
+    }
+    if (req.method === "GET" && url.startsWith("/roster")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("[]");
+      return;
+    }
+    if (req.method === "POST" && url.startsWith("/seat/release")) {
+      let body = "";
+      req.on("data", (c: Buffer) => { body += c.toString(); });
+      req.on("end", () => {
+        try {
+          const parsed = JSON.parse(body) as { seat?: string };
+          if (typeof parsed.seat === "string") released.push(parsed.seat);
+        } catch { /* malformed body in the stub is not this test's subject */ }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const butler = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const tmp = mkdtempSync(join(tmpdir(), "watch-sigint-"));
+  mkdirSync(join(tmp, "txns"), { recursive: true });
+  writeFileSync(join(tmp, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+
+  const tsxLoader = fileURLToPath(import.meta.resolve("tsx"));
+  const cliEntry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+  const child = spawn("node", [
+    "--import", tsxLoader, cliEntry, "--agent", "cc/sigint", "watch", tmp, "--butler", butler, "--json",
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+  child.stderr.on("data", (d: Buffer) => { err += d.toString(); });
+
+  try {
+    // Wait for the CHILD to actually reach the butler before signalling it — this proves module
+    // load, arg parsing, and (synchronously, in the same tick as `runWatch` returning) the
+    // SIGINT/SIGTERM registration have all already happened, not just that the process exists.
+    await Promise.race([
+      eventsConnected,
+      new Promise<void>((_, reject) =>
+        setTimeout(() => reject(new Error(`timed out waiting for /events; stdout=${out} stderr=${err}`)), 5000)),
+    ]);
+    child.kill("SIGINT");
+    const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolvePromise, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`process did not exit after SIGINT; stdout=${out} stderr=${err}`)), 5000,
+      );
+      child.on("close", (code, signal) => { clearTimeout(timer); resolvePromise({ code, signal }); });
+    });
+    assert.equal(
+      exit.code, 130,
+      `a caught SIGINT should exit with the conventional 128+2 code, got ${JSON.stringify(exit)}; stderr=${err}`,
+    );
+    assert.deepEqual(released, ["cc/sigint"], "SIGINT must release the seat before the process exits, not just kill it");
+  } finally {
+    // On any failure ABOVE this point the child is still alive (the SIGINT assertions haven't
+    // run, or didn't hold), its /events connection stays open, and `server.close()` never
+    // completes without a hard kill first — a reportable failure turning into a hung suite,
+    // matching what `runNextJson` already guards against on its own timeout path.
+    child.kill("SIGKILL");
+    server.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 // THE BUTLER PATH CARRIES THE FILE'S OWN SEQ. Shipped wrong on 2026-08-13 as a flat `seq: null`:

@@ -157,6 +157,11 @@ const substitute = (
     if (tok === "BLOCK-HANDLE") return ctx.block ?? BLOCK;
     if (tok === "THREAD-HANDLE") return (thread ??= ctx.thread());
     if (tok === "REPLY-HANDLE") return (reply ??= ctx.reply());
+    // SHAPE-VALID, and deliberately not a live token: `watch --resume` refuses a malformed one
+    // before it connects, so the example could not even start with the placeholder left literal.
+    // Nothing here can mint a real token (that needs a butler this gate never starts), and the
+    // example's own butler URL contacts nothing — what is under test is that the example RUNS.
+    if (tok === "RESUME-TOKEN") return "an-epoch-from-a-prior-run.0";
     return tok;
   });
 };

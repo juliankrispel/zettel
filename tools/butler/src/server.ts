@@ -5,7 +5,7 @@ import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
-import { registerClient, unregisterClient } from "./clients.ts";
+import { createSeatBook, registerClient, rosterSeats, endConnection, adoptPark, markLeaving, reasonsToExist, MAX_GRACE_MS, type SeatBook } from "./clients.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -215,7 +215,18 @@ type ButlerReplayEvent =
         readonly stopCondition: string;
       };
     };
-type ButlerHelloEvent = { readonly event: "hello"; readonly seq: number; readonly epoch: string };
+type ButlerHelloEvent = {
+  readonly event: "hello";
+  readonly seq: number;
+  readonly epoch: string;
+  /** The grace actually GRANTED, which is not always the grace requested. Echoed so a caller
+   *  learns the clamp happened rather than discovering it as a surprise expiry. */
+  readonly grace?: number;
+  /** Whose word bounded the drain. Absent means the drain was not anchored -- a cold start with
+   *  neither a client cursor nor a park to guess from. */
+  readonly anchor?: "client" | "butler";
+  readonly resumedFrom?: number;
+};
 type ButlerEvent = ButlerHelloEvent | ButlerReplayEvent;
 type MentionPointer = Extract<ButlerReplayEvent, { event: "mention" }>["pointer"];
 type NewButlerEvent =
@@ -297,13 +308,21 @@ const handleEvents = (
   as: string | null,
   doc: string | null,
   sinceSeq: number | null,
+  graceParam: string | null,
   servedDocDir: string,
   epoch: string,
   headSeq: number,
-  clients: Set<ServerResponse>,
-  seats: Map<ServerResponse, string>,
+  // A THUNK, not the `headSeq` snapshot above: `headSeq` is captured when the request arrives
+  // and is stale by the time this connection closes, which can be arbitrarily later. A park's
+  // watermark built from the stale value would be too low, and the returning claim would
+  // silently redeliver events the seat already heard.
+  currentHeadSeq: () => number,
+  // Read at REQUEST time, same as `headSeq` -- unlike the watermark, this value is consumed
+  // synchronously within this call (not after an arbitrarily-later close), so a snapshot is
+  // correct here, not stale.
+  retainedFloor: number,
+  book: SeatBook,
   idle: IdleWatch,
-  since: Map<string, number>,
   eventLog: readonly ButlerReplayEvent[],
   heartbeatMs: number,
   broadcastPresence: (only?: ServerResponse) => void,
@@ -312,7 +331,20 @@ const handleEvents = (
   clearSelectionForSeat: (seat: string) => void,
 ): void => {
   const claimsSeat = as !== null && as !== "" && sameDoc(servedDocDir, doc);
-  if (claimsSeat && [...seats.values()].includes(as)) {
+
+  // GATED ON `claimsSeat`. Grace is a promise about a SEAT, and `endConnection` can only keep it
+  // for a connection that holds one: `?as=X&grace=N` with no matching `doc=` claims no seat, so
+  // echoing a granted window back to it is an affirmative promise the butler will never keep --
+  // the connection closes and nothing is parked, because there is nothing to park. Found by the
+  // final whole-branch review (MINOR 9). No seat, no grant, and `hello` therefore says nothing.
+  const requestedGrace = Number(graceParam);
+  const grantedGrace = claimsSeat && Number.isInteger(requestedGrace) && requestedGrace > 0
+    ? Math.min(requestedGrace, MAX_GRACE_MS)
+    : 0;
+
+  // A park has NO live connection, so today's rule -- "already claimed by a live connection" --
+  // admits this claim unchanged. Only a live duplicate is refused.
+  if (claimsSeat && [...book.seats.values()].includes(as)) {
     return sendError(res, 423, `seat ${JSON.stringify(as)} is already claimed by a live connection`);
   }
   req.socket.setTimeout(0);
@@ -323,27 +355,106 @@ const handleEvents = (
     connection: "keep-alive",
     ...CORS,
   });
-  res.write(eventFrame({ event: "hello", seq: headSeq, epoch }));
-  res.write(": connected\n\n"); // a comment frame flushes headers immediately
-  registerClient(clients, seats, res, claimsSeat ? as : null, idle);
-  if (claimsSeat && !since.has(as)) since.set(as, Date.now());
-  if (sinceSeq !== null) {
-    for (const e of eventLog) if (e.seq > sinceSeq) res.write(eventFrame(e));
+
+  // PEEK the park -- read its watermark without consuming it (clearing its timer, deleting the
+  // entry). Consuming happens below, immediately before `registerClient`: MINOR 6 found that the
+  // old code consumed the park here and then wrote to the socket twice (hello, the connected
+  // comment) before `registerClient` ran, so a write throwing on an already-dead socket left the
+  // seat existing NEITHER live nor parked -- consumed out of `parks`, never added to `clients`.
+  // Peeking first means a throw in either write below leaves the park untouched and reclaimable.
+  const parkPreview = claimsSeat ? book.parks.get(as) ?? null : null;
+  // Whose word bounds the drain. A client cursor (`since`) OUTRANKS a park's watermark because
+  // the watermark is only ever a GUESS -- see clients.ts's Park.watermark doc comment -- while a
+  // client's own `since` is its record of what it actually heard. Absent means neither is
+  // available: a cold start with no cursor and no park.
+  const rawAnchor = sinceSeq !== null ? "client" as const : parkPreview !== null ? "butler" as const : undefined;
+  const rawAnchorSeq = sinceSeq ?? (parkPreview !== null ? parkPreview.watermark : null);
+  // A park's watermark can go stale exactly like a client's `since` can: the log's retention
+  // floor can advance past it while the seat was away (a bulk import mid-window, say), and
+  // replaying from a point the log no longer holds is not a smaller drain -- it is a silent GAP.
+  // A client-supplied `since` below the floor is refused with a 409 at the request layer; there
+  // is no request parameter to refuse here, so the fix is the spec's own rule: absence refuses,
+  // it never substitutes. Drop the anchor and resumedFrom entirely -- the cold-start shape the
+  // downstream CLI already handles -- rather than starting the drain at the floor and pretending
+  // nothing was missed.
+  const anchorStale = rawAnchor === "butler" && rawAnchorSeq !== null && rawAnchorSeq < retainedFloor;
+  // SAID OUT LOUD, because the resulting `hello` is byte-identical to an ordinary cold start:
+  // dropping the anchor is the right call, but done silently it is invisible to every party --
+  // the returning seat cannot tell it lost a drain, and an operator reading the butler's output
+  // sees nothing at all (final whole-branch review, MINOR 5). The butler is the only process that
+  // holds both numbers at this moment, so it is the only one that can report them.
+  if (anchorStale) {
+    console.error(
+      `butler: dropped the park anchor for ${as} - watermark ${rawAnchorSeq} is below the retained ` +
+      `event floor ${retainedFloor}; serving a cold start rather than a drain with a silent gap`,
+    );
   }
-  const heartbeat = setInterval(() => {
+  const anchor = anchorStale ? undefined : rawAnchor;
+  const anchorSeq = anchorStale ? null : rawAnchorSeq;
+
+  res.write(eventFrame({
+    event: "hello",
+    seq: headSeq,
+    epoch,
+    ...(grantedGrace > 0 ? { grace: grantedGrace } : {}),
+    ...(anchor === undefined ? {} : { anchor, resumedFrom: anchorSeq! }),
+  }));
+  res.write(": connected\n\n"); // a comment frame flushes headers immediately
+  // Consume the park (if any) now -- immediately before `registerClient`, see the comment above.
+  if (claimsSeat) adoptPark(book, as);
+  registerClient(book, res, claimsSeat ? as : null, idle);
+  if (claimsSeat && !book.since.has(as)) book.since.set(as, Date.now());
+  // `heartbeat` is declared here and assigned below, AFTER `req.on("close", ...)` is attached --
+  // the closure below reads the binding, not a value, so it sees the real timer once it exists.
+  // Splitting declaration from assignment is what lets the close handler go up FIRST.
+  let heartbeat: ReturnType<typeof setInterval>;
+  // Attached immediately after `registerClient`, BEFORE the drain loop and the heartbeat timer:
+  // this connection is now live in `book.clients`, so nothing that can throw on this socket (the
+  // drain writes below, the heartbeat's writes) may run before there is a handler that will call
+  // `endConnection` when the socket actually goes away. The old order ran the drain first with no
+  // handler attached yet -- a write throwing there left the client permanently in `book.clients`
+  // with no close handler ever going to fire: a phantom that blocks idle-exit and 423s the seat
+  // forever, since nothing was ever going to call `endConnection` for it. Proven with an injected
+  // throw (see task-3-report.md, finding 4 fix round): under the old ordering the same throw left
+  // the seat un-reclaimable (a returning claim got 423 forever); under this ordering it does not.
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    const seat = book.seats.get(res);
+    endConnection(book, res, idle, {
+      graceMs: grantedGrace,
+      // The head IS this connection's watermark: publish() writes every event to every client,
+      // so "the last event we tried to send you" is the last event that existed. Read via the
+      // thunk, HERE, not the `headSeq` parameter above -- see that parameter's own comment.
+      watermark: currentHeadSeq(),
+      onExpire: (expiredSeat, watermark) => {
+        const unread = eventLog.filter((e) => e.seq > watermark && e.event === "mention" && e.to === expiredSeat).length;
+        console.error(`butler: park for ${expiredSeat} expired with ${unread} mention(s) unread since seq ${watermark}`);
+        broadcastPresence();
+      },
+    });
+    if (seat !== undefined) clearSelectionForSeat(seat);
+    broadcastPresence();
+  });
+  // Guarded like every other client write in this file (`publish`, the presence broadcasts, the
+  // heartbeat below): a socket that died between accept and drain is ordinary traffic, not an
+  // error condition, and this used to be the ONE unguarded client-write loop in the file.
+  if (anchorSeq !== null && anchorSeq !== undefined) {
+    for (const e of eventLog) {
+      if (e.seq <= anchorSeq) continue;
+      try {
+        res.write(eventFrame(e));
+      } catch {
+        /* socket already gone; req.on("close") will clean up shortly */
+      }
+    }
+  }
+  heartbeat = setInterval(() => {
     try {
       res.write(": heartbeat\n\n");
     } catch {
       /* socket already gone; req.on("close") will clean up shortly */
     }
   }, heartbeatMs);
-  req.on("close", () => {
-    clearInterval(heartbeat);
-    const agent = unregisterClient(clients, seats, res, idle);
-    if (agent !== undefined) since.delete(agent);
-    if (agent !== undefined) clearSelectionForSeat(agent);
-    broadcastPresence();
-  });
   // Every new connection gets a snapshot, named or not — a second tab under an agent already
   // in the roster is refused above, but anonymous and wrong-doc observers still need a view.
   broadcastPresence(res);
@@ -355,10 +466,8 @@ const handleEvents = (
 export const createButler = (docDir: string, opts: ButlerOptions = {}): Server => {
   const servedDocDir = resolve(docDir);
   const txnsDir = join(servedDocDir, "txns");
-  const clients = new Set<ServerResponse>();
-  const seats = new Map<ServerResponse, string>();
+  const book = createSeatBook();
   const idle = idleWatch(opts.idleExit);
-  const since = new Map<string, number>();
   const eventLog: ButlerReplayEvent[] = [];
   const eventRetentionLimit = eventRetentionLimitOf(opts);
   const eventHeartbeatMs = eventHeartbeatMsOf(opts);
@@ -381,7 +490,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     eventLog.push(e);
     while (eventLog.length > eventRetentionLimit) eventLog.shift();
     retainedEventFloor = eventLog.length === 0 ? nextEventSeq - 1 : eventLog[0]!.seq - 1;
-    for (const c of clients) {
+    for (const c of book.clients) {
       try {
         c.write(eventFrame(e));
       } catch {
@@ -459,7 +568,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
 
   const rosterJson = (): string => {
     const out: Seat[] = [];
-    for (const agent of new Set(seats.values())) out.push({ agent, since: since.get(agent) ?? 0 });
+    for (const agent of rosterSeats(book)) out.push({ agent, since: book.since.get(agent) ?? 0 });
     out.sort((a, b) => a.since - b.since || a.agent.localeCompare(b.agent));
     return JSON.stringify(out);
   };
@@ -492,7 +601,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
     if (json === lastRoster) return;
     lastRoster = json;
-    for (const c of clients) {
+    for (const c of book.clients) {
       try {
         c.write(`event: presence\ndata: ${json}\n\n`);
       } catch {
@@ -513,7 +622,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
     if (json === lastWorking) return;
     lastWorking = json;
-    for (const c of clients) {
+    for (const c of book.clients) {
       try {
         c.write(`event: working\ndata: ${json}\n\n`);
       } catch {
@@ -534,7 +643,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
     if (json === lastSelection) return;
     lastSelection = json;
-    for (const c of clients) {
+    for (const c of book.clients) {
       try {
         c.write(`event: selection\ndata: ${json}\n\n`);
       } catch {
@@ -611,6 +720,24 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     broadcastSelection();
   };
 
+  const handleReleaseSeat = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = await readJsonBody(req);
+    const seat = typeof body.seat === "string" ? body.seat : "";
+    if (seat === "") return sendError(res, 400, "seat release requires seat");
+    // Like `?as=` itself, this is an UNAUTHENTICATED SELF-CLAIM: the butler acts on whatever the
+    // caller says its seat is. That is the existing presence contract (§ presence seats), stated
+    // here so the networked rung inherits the fact rather than the assumption.
+    markLeaving(book, seat);
+    // markLeaving can delete a standing park without touching a connection, so it does not run
+    // through endConnection/registerClient -- the one place membership changes normally carry
+    // their own idle notification. Told explicitly here for the same reason those two functions
+    // tell it: a release that removes a park is a `reasonsToExist` change nothing else will
+    // report until something unrelated resyncs it.
+    idle.reasonsChanged(reasonsToExist(book));
+    broadcastPresence();
+    sendJson(res, 200, JSON.stringify({ ok: true }));
+  };
+
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
@@ -653,13 +780,14 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         url.searchParams.get("as"),
         url.searchParams.get("doc"),
         sinceSeq,
+        url.searchParams.get("grace"),
         servedDocDir,
         epoch,
         nextEventSeq - 1,
-        clients,
-        seats,
+        () => nextEventSeq - 1,
+        retainedEventFloor,
+        book,
         idle,
-        since,
         eventLog,
         eventHeartbeatMs,
         broadcastPresence,
@@ -676,6 +804,8 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
       return void handlePostSelection(req, res).catch(() => sendError(res, 500, "selection claim failed"));
     if (req.method === "POST" && path === "/selection/clear")
       return void handleClearSelection(req, res).catch(() => sendError(res, 500, "selection clear failed"));
+    if (req.method === "POST" && path === "/seat/release")
+      return void handleReleaseSeat(req, res).catch(() => sendError(res, 500, "seat release failed"));
     if (req.method === "POST" && path === "/txn")
       return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
     if (req.method === "POST" && path === "/asset")

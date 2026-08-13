@@ -15,7 +15,7 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
-import { runWatch } from "./watch/index.ts";
+import { runWatch, parseResume } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
 import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
@@ -843,11 +843,19 @@ const cmdStat = (dir: string): void => {
   console.log(JSON.stringify(stat));
 };
 
-const printWake = async (dir: string, self: string, wake: Wake, json: boolean, butler: string | null): Promise<void> => {
+const printWake = async (
+  dir: string, self: string, wake: Wake, json: boolean, butler: string | null, resume: string | null,
+): Promise<void> => {
   const ctx = wakeContextFromFile(dir, wake.file, clientFor(dir, self).doc);
   if (ctx.thread !== null) await postWorking(butler, { seat: self, thread: ctx.thread, file: wake.file });
   if (json) {
-    console.log(JSON.stringify({ event: "wake", dir, seat: self, file: wake.file, from: wake.from, thread: ctx.thread, reply: ctx.reply }));
+    console.log(JSON.stringify({
+      event: "wake", dir, seat: self, file: wake.file, from: wake.from, thread: ctx.thread, reply: ctx.reply,
+      // Absent rather than null before any hello has landed on this connection — the same rule
+      // `dispatch`'s own cursor follows a few lines up in watch/index.ts: a caller must never be
+      // handed a token that silently means "start over".
+      ...(resume === null ? {} : { resume }),
+    }));
     return;
   }
   const thread = ctx.thread === null ? "" : ` thread=${ctx.thread}`;
@@ -905,6 +913,7 @@ const REVISE_NEW = PARSED.options["new"] ?? null;
 const REVISE_AT = PARSED.options["at"] ?? null;
 const REVISE_EXPECT = PARSED.options["expect"] ?? null;
 const MESSAGE_ARG = PARSED.options["message"] ?? null;
+const RESUME_ARG = PARSED.options["resume"] ?? null;
 const argv = PARSED.positionals;
 
 const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expect", "--require-fresh"] as const;
@@ -1368,17 +1377,51 @@ const main = async (): Promise<void> => {
       );
     }
     const next = flags.has("next");
-    runWatch(dir, self, {
+    // Parsed and refused HERE, before anything connects: a malformed `--resume` silently
+    // ignored would reconnect from the record's live head instead of the caller's own cursor,
+    // which is a silent gap wearing the resume feature's own name.
+    const resume = RESUME_ARG === null ? null : parseResume(RESUME_ARG);
+    if (RESUME_ARG !== null && resume === null) {
+      throw new Error(
+        `zettel watch: --resume must be <epoch>.<seq>, not ${JSON.stringify(RESUME_ARG)} — ` +
+        "paste the 'resume' token a prior 'watch --next --json' printed, verbatim.",
+      );
+    }
+    // Captured from the stream's own onAnchor callback rather than computed here, because only
+    // the connection knows its own cursor — see resumeTokenOf in watch/index.ts.
+    let resumeToken: string | null = null;
+    const watcher = runWatch(dir, self, {
       butler: BUTLER,
       wakeOnAgents: flags.has("wake-on-agents"),
       // `--json` now means the same thing in both modes: machine-readable output. It used to be
       // consumed only by the one-shot branch below, so the resident mode an agent should use for
       // a long sitting emitted prose with no cursor in it.
       json: !next && flags.has("json"),
+      resume: resume ?? undefined,
+      onAnchor: (token) => { resumeToken = token; },
       onNext: next ? (wake) => {
-        void printWake(dir, self, wake, flags.has("json"), BUTLER).finally(() => process.exit(0));
+        void printWake(dir, self, wake, flags.has("json"), BUTLER, resumeToken).finally(() => process.exit(0));
       } : undefined,
     });
+    // AN INTERRUPTED WATCH USED TO LEAVE A PHANTOM SEAT. `runWatch`'s `Watcher` was discarded
+    // here and nothing else in this process ever calls `.stop()`, so a Ctrl-C or a harness's
+    // SIGTERM fell straight through to Node's default disposition — immediate death, no handler
+    // runs, no goodbye said. The severed connection then sat PARKED for the grace window it had
+    // declared (two minutes for `--next`) rather than released, `/roster` reported a seat held by
+    // a process that no longer existed, and the dispatch rule that routes on that roster stood
+    // down instead of spawning anyone — exactly the "black hole that reports success" this whole
+    // slice exists to abolish, this time on the goodbye path itself.
+    //
+    // `process.exitCode`, not `process.exit()`: setting the code lets the event loop drain
+    // naturally instead of tearing it down on the spot, which is what gives `stop()`'s
+    // fire-and-forget release POST (never awaited — see `releaseSeat` in watch/index.ts) a chance
+    // to actually leave the process before it exits, rather than being cut off mid-flight.
+    const stopOnSignal = (exitCode: number): void => {
+      watcher.stop();
+      process.exitCode = exitCode;
+    };
+    process.on("SIGINT", () => stopOnSignal(130)); // 128 + SIGINT(2), the conventional shell code
+    process.on("SIGTERM", () => stopOnSignal(143)); // 128 + SIGTERM(15)
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // here — this catch cannot see anything a watcher callback throws.

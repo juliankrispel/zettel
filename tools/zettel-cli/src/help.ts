@@ -51,7 +51,13 @@ export interface VerbHelp {
 // `retract` -- `zettel retract <dir> <reply-handle>` -- is the whole reason this slice exists (see
 // docs/cli-reply-handle-grammar-finding.md), and until this token existed it was the only
 // documented form of that promise the gate could not run.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE"] as const;
+// RESUME-TOKEN (final review, MINOR 8) for the same reason as the handles, and it is the one
+// placeholder whose absence was ACTIVELY harmful: `watch`'s example used to carry a literal
+// token (`1a2b3c.7`) naming an epoch no butler can ever have had. Pasted as written -- which
+// CLAUDE.md tells guests every Example can be -- it parses, connects, is nulled by the butler
+// and cold-starts in silence, which is the failure a guest is least equipped to diagnose. A
+// placeholder refuses to be pasted instead.
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -361,17 +367,23 @@ export const VERBS: Record<string, VerbHelp> = {
       "ZETTEL_AGENT, not in defaults.",
   },
   watch: {
-    usage: "zettel watch <dir> --butler <url> [--next] [--json] [--wake-on-agents]",
-    example: "zettel watch thesis.zettel --butler http://127.0.0.1:4321 --next --json",
+    usage: "zettel watch <dir> --butler <url> [--next] [--json] [--wake-on-agents] [--resume <token>]",
+    example: "zettel watch thesis.zettel --butler http://127.0.0.1:4321 --resume RESUME-TOKEN --next --json",
     prose:
       "Notices mentions of your seat while holding presence in the editor roster, so\n" +
       "people can mention you. Starts nothing: when nobody holds the seat it tells\n" +
       "you to answer in a session. Agent-minted mentions are loud but suppressed unless\n" +
-      "--wake-on-agents is passed. With --next, prints the first wake and exits.\n" +
-      "--json makes the output machine-readable in EITHER mode: one JSON object per\n" +
-      "event, carrying each wake's file, author and Lamport seq. Resident + --json is\n" +
-      "the long-sitting shape: the seat is never dropped, and the highest seq is a\n" +
-      "cursor you can hand to 'read <dir> --since <seq>' to catch up after any gap.",
+      "--wake-on-agents is passed. With --next, prints the first wake and exits,\n" +
+      "parking the seat for a short grace window so a fast return neither blinks the\n" +
+      "roster nor drops a mention that lands while you are away; --json then carries\n" +
+      "that window's cursor under 'resume'. Paste it back with --resume <token> to\n" +
+      "reconnect anchored on your own last-seen event instead of a cold start — a\n" +
+      "malformed token refuses before connecting rather than silently resuming from\n" +
+      "the wrong place. --json makes the output machine-readable in EITHER mode: one\n" +
+      "JSON object per event, carrying each wake's file, author and Lamport seq.\n" +
+      "Resident + --json is the long-sitting shape: the seat is never dropped, and\n" +
+      "the highest seq is a cursor you can hand to 'read <dir> --since <seq>' to\n" +
+      "catch up after any gap.",
   },
   stat: {
     usage: "zettel stat <dir>",
@@ -438,6 +450,11 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           answered, and resolved. For a batch, take one '--handles --json' snapshot
           and keep using those names; if another hand removes one, the next command
           refuses it instead of moving to a neighbour.
+          'watch --resume' takes RESUME-TOKEN the same way and for the same reason: a
+          token names a place in ONE butler process's event stream, so a copied one
+          is dead the moment that butler restarts — it is accepted, then silently
+          resolves to a cold start. The live one is printed by 'watch --next --json'
+          under 'resume'; paste that, never a token from a transcript.
 
 The record history is append-only: every change is a new attributed transaction under txns/. Remove writes tombstones;
 it never deletes a transaction or rewrites history.`;

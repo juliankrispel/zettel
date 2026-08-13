@@ -23,8 +23,15 @@ export interface IdleExit {
 export interface IdleWatch {
   /** The socket is bound and serving. PIN 2: the countdown starts here, never at spawn. */
   readonly ready: () => void;
-  /** The client set changed size. Call on every add and every remove. */
-  readonly clientsChanged: (count: number) => void;
+  /**
+   * The number of REASONS TO EXIST changed — connected clients plus parked seats.
+   *
+   * Not "clients": a park is a seat this butler has promised to hold, which is an ongoing reason
+   * within this module's own doctrine. Counting only clients would let a 120s park and a 120s
+   * countdown start together and race, and the butler could exit out from under a seat it
+   * promised to keep.
+   */
+  readonly reasonsChanged: (count: number) => void;
   /** The server is closing; stop counting. */
   readonly stop: () => void;
   /** Whether a countdown is currently running. Introspection for the gates. */
@@ -33,7 +40,7 @@ export interface IdleWatch {
 
 const NEVER: IdleWatch = {
   ready: () => {},
-  clientsChanged: () => {},
+  reasonsChanged: () => {},
   stop: () => {},
   armed: () => false,
 };
@@ -46,14 +53,14 @@ export const idleWatch = (exit: IdleExit | undefined): IdleWatch => {
 
   let timer: NodeJS.Timeout | null = null;
   let serving = false;
-  let clients = 0;
+  let reasons = 0;
   // Once true, no call to reassess() ever arms again -- see below. The contract is "onExit is
   // called at most once, ever," and that guarantee has to live HERE, not in whatever onExit is
   // wired to. A caller who wires onExit to process.exit gets away with a second firing by
   // accident (the process is already gone), but Task 4's tests wire it to a plain spy, and any
   // future caller might too -- the module cannot assume its own side effect will save it from
   // its own bug. So firing is a one-way transition checked at the single place arming happens,
-  // not a flag re-checked at each call site (ready/clientsChanged/stop), which would leave as
+  // not a flag re-checked at each call site (ready/reasonsChanged/stop), which would leave as
   // many chances to forget the check as there are call sites.
   let fired = false;
 
@@ -69,7 +76,7 @@ export const idleWatch = (exit: IdleExit | undefined): IdleWatch => {
   // present, and must buy a full new window rather than one second of grace.
   const reassess = (): void => {
     disarm();
-    if (fired || !serving || clients > 0) return;
+    if (fired || !serving || reasons > 0) return;
     timer = setTimeout(() => {
       timer = null;
       fired = true;
@@ -79,7 +86,7 @@ export const idleWatch = (exit: IdleExit | undefined): IdleWatch => {
 
   return {
     ready: () => { serving = true; reassess(); },
-    clientsChanged: (count: number) => { clients = count; reassess(); },
+    reasonsChanged: (count: number) => { reasons = count; reassess(); },
     stop: () => { serving = false; disarm(); },
     armed: () => timer !== null,
   };
