@@ -1,7 +1,8 @@
-import { attributesAt, attrsEqual, isDeleted, offsetOf, type Doc, type PositionId } from "@zettel/model";
+import { attrsEqual, isDeleted, offsetOf, type Doc, type PositionId } from "@zettel/model";
 import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
+import { buildMarkIndex } from "./mark-index.js";
 import { getIslandProjection } from "./island-registry.js";
 
 export type { RawBlock };
@@ -94,6 +95,15 @@ export const buildClassAt = (decorations: readonly AbsoluteDecoration[]): ((offs
 export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?: ProjectOpts): Segmentation => {
   const items: SegItem[] = [];
   const classAt = buildClassAt(resolveDecorations(doc, decorations));
+  // Mark attributes come from the index, NOT from `attributesAt(doc, offset)` per offset.
+  // Both fold identically by construction (mark-index.ts's header states the obligation;
+  // mark-index-retirement.test.ts asserts equality at every offset) — the difference is
+  // WHERE the anchor resolution happens. `attributesAt` re-resolves every mark op's two
+  // anchors on every call, so calling it once per character made this O(chars x markOps)
+  // sumtree/HAMT walks: one 12,845-char comment body with 76 marks cost 956 ms. The index
+  // pays those resolutions ONCE per doc, which is the same trick `projector.ts`'s main-doc
+  // text path already uses via `foldAttrsAt`. Pinned by segment-scaling.test.ts.
+  const marks = buildMarkIndex(doc);
   let offset = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted === true) {
@@ -111,7 +121,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       continue; // a tombstone advances NO live offset (offset only counts live positions)
     }
     if (r.kind === "marker") {
-      const attrs = attributesAt(doc, offset);
+      const attrs = marks.attrsAt(offset);
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
@@ -147,7 +157,7 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
     // text: one inline item per character (pre-seam-merge)
     for (let i = 0; i < r.text.length; i++) {
       const ch = r.text[i]!, off = offset++;
-      const base = attributesAt(doc, off);
+      const base = marks.attrsAt(off);
       const cls = classAt(off);
       const a = cls === undefined ? base : { ...base, class: cls };
       items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: a } });

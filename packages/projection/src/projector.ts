@@ -209,7 +209,15 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 // defined to equal `attributesAt(doc, offset)` exactly (Task 5's contract,
 // preserved by `overlap`'s doc.markOps-order guarantee). Mirrors segment.ts's
 // per-run item shape so the output slots into assembleForest unchanged.
-const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex): SegItem[] => {
+// `projectSlot` is the callback island facets receive for their slot docs. It is a PARAMETER
+// rather than the bare `projectPure` import so the projector can hand down an instance-scoped
+// memo (see `slotMemo` in `projector()`): a slot Doc is an immutable value, so the same Doc
+// object must project to the same subtree, and re-walking it is pure waste. Without this, ANY
+// chunk going dirty re-projected every island in it from scratch — on the newsprint-lifetime
+// record, resolving one thread (which changes island PROPS only, leaving all 30 body slot docs
+// reference-identical) cost 124-886 ms of re-projecting bodies nobody had touched.
+// Pinned by island-slot-reuse.test.ts.
+const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex, projectSlot: (d: Doc) => ProjTree): SegItem[] => {
   const items: SegItem[] = [];
   const t0Overlap = _t();
   const overlapping = idx.overlap(chunkLo, chunkHi);
@@ -245,10 +253,10 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       const facet = getIslandProjection(r.islandType);
       let node: IslandNode;
       if (facet) {
-        node = facet.project(r, projectPure);
+        node = facet.project(r, projectSlot);
       } else {
         const slots: Record<string, ProjTree> = {};
-        for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = projectPure(slotDoc);
+        for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = projectSlot(slotDoc);
         node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots };
       }
       items.push({ kind: "inline", node });
@@ -310,6 +318,24 @@ const fullRecompute = (
 export const projector = (): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let prevMarkOpCount = 0;
+  // ISLAND SLOT MEMO. Keyed on the slot Doc's OBJECT IDENTITY, which is a sound key precisely
+  // because Docs are immutable: `apply` returns a new Doc for any real change, so a hit means
+  // the content provably did not change, and a miss (new object) always re-projects. This is
+  // the island-boundary counterpart to the chunk cache — without it the incremental projector's
+  // guarantees stopped dead at every island.
+  //
+  // A WeakMap, not a Map: entries die with the Docs they describe, so a long editing session
+  // that churns through thousands of body revisions cannot accumulate them. Instance-scoped
+  // (not module-level) so a projector's lifetime bounds its cache, matching every other cache
+  // in here; nothing about correctness depends on the scope, since the key is identity.
+  const slotMemo = new WeakMap<Doc, ProjTree>();
+  const projectSlot = (d: Doc): ProjTree => {
+    const hit = slotMemo.get(d);
+    if (hit !== undefined) return hit;
+    const tree = projectPure(d);
+    slotMemo.set(d, tree);
+    return tree;
+  };
   // The LINEAGE token of the store we last projected — its process-unique identity, used to
   // verify TRUE succession before trusting the store's single-step `changedChunks()` delta.
   // Epoch arithmetic (`epoch === lastEpoch + 1`) is NOT enough: a sibling/branch/undo store
@@ -901,7 +927,7 @@ export const projector = (): Projector => {
     for (const c of chunks) {
       const isDirty = dirty.has(c.id);
       if (isDirty) {
-        const items = buildChunkItems(c.runs, c.lo, c.hi, idx);
+        const items = buildChunkItems(c.runs, c.lo, c.hi, idx, projectSlot);
         const segments = segmentChunkItems(items);
         const shape = chunkShape(segments);
         // Compare to the OLD cached shape (read from `cache` BEFORE it's overwritten
