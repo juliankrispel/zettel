@@ -112,11 +112,23 @@ Anchor precedence, exhaustively:
 
 | Claim | Anchor | What `hello` says |
 |---|---|---|
-| Token present, epoch matches | The client's seq | anchored on the client's word |
+| Token present, epoch matches — **park or no park** | The client's seq | anchored on the client's word |
 | Token absent, park exists | The park's watermark | anchored on the butler's guess |
+| Token absent, no park | **None — cold start** | nothing to resume |
 | Token present, **epoch differs** | **None — cold start** | the token names an epoch this butler has never seen |
 
-The third row is not a fallback to the watermark, and this is the correction that matters: an epoch
+**Ruled: row 1 does not depend on a park.** The event log is *epoch*-scoped, not park-scoped, so a
+same-epoch token is meaningful whether or not a park is still standing — a park that expired, or a
+seat that never asked for grace, changes nothing about the butler's ability to serve the reader's
+own word. **The drain must not be keyed on the park's existence**; an implementer who does so
+narrows this row without noticing, and the sole visible symptom is a doorbell that fails to ring.
+The park's job is to preserve the roster entry and `since`, not to gatekeep the drain.
+
+One consequence, stated so it is not mistaken for a defect: on the no-park path **`since` does not
+survive** — the park was what held it, so a holder returning after expiry is a new roster entry
+with a new age. Only the drain is preserved.
+
+The last row is not a fallback to the watermark, and this is the correction that matters: an epoch
 mismatch means the butler *restarted*. Parks live in butler memory and so does the event log; both
 died with the old process. There is no park to resume, no watermark to fall back to, and nothing to
 drain. It resolves to a cold start, and must be built as one.
@@ -190,21 +202,26 @@ park for <seat> expired with <n> mention(s) unread since seq <w>
 `parked: true` field is an attractive nuisance: the consumer that branches on it is the blink,
 reinvented. The distinction stays server-internal.
 
-**A watermark older than the retained event floor is not silently substituted.** The drain starts
-at the floor and `hello` reports both numbers, so the CLI can say what it could not replay.
-Retention is 1024 events against a park of at most 300s, so this is vanishingly rare — which is
-precisely why it must not be silent.
+**An anchor older than the retained event floor is not silently substituted — either kind.** A
+client's token can fall below the floor exactly as a watermark can, so the rule is written for the
+anchor, not for the watermark: the drain starts at the floor and `hello` reports both numbers, so
+the CLI can say what it could not replay. Retention is 1024 events against a park of at most 300s,
+so this is vanishingly rare — which is precisely why it must not be silent.
 
 Selection state is still cleared at disconnect (a parked watcher has no selection); `working`
 claims are seat-keyed and untouched.
 
 ## What this does not fix
 
-After an **expiry**, a cold-start watcher still declines to wake on on-disk mentions via the
-pre-existing archive rule, so mentions that arrived in an expired window get no doorbell; the human
-path (`zettel read <dir> --comments`) is how they surface. That hole is older than this row and
-this slice does not close it. With the resume token in the footer the practical path never reaches
-expiry. **Named, not fixed.**
+**The hole is confined to returns that arrive without a usable anchor** — token-absent returns, and
+token-present returns after a butler restart. Both resolve to a cold start, where the pre-existing
+archive rule still declines to wake on on-disk mentions, so mentions that arrived unheard get no
+doorbell and the human path (`zettel read <dir> --comments`) is how they surface. That rule is
+older than this row and this slice does not change it.
+
+Expiry alone does **not** put a return in that set: a holder coming back after its park expired,
+carrying a same-epoch token, is anchored on its own word and gets its doorbell (anchor table, row
+1). **Named, not fixed** — and smaller than it first appeared.
 
 ## Gates
 
@@ -213,7 +230,9 @@ granularity — a neighbouring test absorbing the failure is how a decorative ga
 
 1. **The roster never blinks.** A seated connection with grace closes; every `presence` frame and
    every `/roster` read across the window contains the seat; after N, none do.
-2. **Resume is admitted, not 423'd**, and `since` survives, so the holder's age does not reset.
+2. **Resume is admitted, not 423'd**, and — *on the park-resume path* — `since` survives, so the
+   holder's age does not reset. (After an expiry there is no park to carry it; the age resets by
+   design, and gate 4(c) covers that path's drain.)
 3. **End-to-end, the gate this row exists for:** a real butler and a real `zettel watch --next`; a
    mention lands during the park; the returning watcher **wakes on it** despite the file being on
    disk.
@@ -221,7 +240,10 @@ granularity — a neighbouring test absorbing the failure is how a decorative ga
    watermark drains from the token. (b) **Epoch mismatch is constructed, not asserted by fiat:**
    restart the butler, present the now-stale token, and assert the cold-start behaviour —
    suppression stays in force, no drain, `hello` names the unknown epoch. A gate that passes
-   against a state the system cannot reach is green paint.
+   against a state the system cannot reach is green paint. (c) **The drain is not keyed on the
+   park:** let the park *expire*, then resume with a same-epoch token — the gap mention still wakes
+   the watcher, and the roster entry is new (no `since` carried). This is the arm that catches an
+   implementer who gates the drain on a live park.
 5. **Leaving does not park.** Release before close and release after close both leave the roster
    empty immediately; and — the stale-mark arm — release fired, connection stays up, later
    severance **still parks**.
@@ -234,7 +256,8 @@ granularity — a neighbouring test absorbing the failure is how a decorative ga
    green gate whose claim quietly narrowed is the counted-red lesson in reverse.
 
 Mutation checks: delete the watermark-outranks-disk-seed rule → gate 3 red. Make release park
-anyway → gate 5 red. Count only clients in idle → gate 7 red.
+anyway → gate 5 red. Count only clients in idle → gate 7 red. Key the drain on a live park →
+gate 4(c) red.
 
 ## Files
 
