@@ -7,8 +7,27 @@ When asked to work on a `.zettel` document, use the `zettel` CLI as the collabor
 
 Default flow:
 1. Choose a seat that identifies this exact agent session, not the human collaborator and not just the agent product. Prefer an assigned session seat; otherwise mint a fresh one under the agent's namespace, such as `agent/session-7f3a`. Reuse an existing seat only when explicitly resuming that same session. Do not reuse a live seat: the butler refuses a second connection that claims the same seat.
-2. For live collaboration, start in foreground watch mode and pass the seat explicitly before the verb, for example `zettel --agent agent/session-7f3a watch <dir> --butler <url> --next --json`. Do not rely on a stored local seat.
-   `--next` is intentionally one-shot: after it wakes, read the document and comments, then `zettel --agent <seat> answer --butler <url> <dir> <wake-file> <reply>`. Use the `file` field from the wake JSON as `<wake-file>`; do not guess a thread handle.
+2. For live collaboration, hold the seat with `watch`, and pass the seat explicitly before the verb. Do not rely on a stored local seat. **There are two modes and they are not interchangeable — pick by how long you intend to stay.**
+
+   **Staying for the sitting (the usual case for a session working with a human).** Run the RESIDENT form — no `--next` — in the background, and read its output at the top of every turn:
+
+   ```
+   zettel --agent agent/session-7f3a watch <dir> --butler <url> --json
+   ```
+
+   It holds the seat until you stop it, so the roster never shows you absent and you never have to be told to reconnect. It prints one wake per line as they arrive.
+
+   **Answering exactly one mention and leaving.** Add `--next`. It prints the first wake and exits, which is machine-readable and self-terminating.
+
+   ```
+   zettel --agent agent/session-7f3a watch <dir> --butler <url> --next --json
+   ```
+
+   **The trade, so you choose it rather than inherit it.** `--next` exits the moment it delivers, so between the wake and your next `watch` your seat is OFF THE ROSTER — and the dispatch rule routes on the roster, so during that window a watcher sees your seat unheld and may spawn someone else. Every answer you write is a hole in your own presence. The resident form has no such hole, but nothing "finishes", so if your harness only notices you when a process exits, it will not nudge you: you must check the output yourself, first thing each turn, which the presence covenant already requires of anyone holding a seat.
+
+   Either way: after a wake, read the document and comments, then `zettel --agent <seat> answer --butler <url> <dir> <wake-file> <reply>`. Use the `file` field from the wake JSON as `<wake-file>`; do not guess a thread handle.
+
+   `answer` and `reply` print a `resume watch:` line with `--next` in it. That is the one-shot recipe. If you are staying, ignore it and keep the resident watcher you already have — restarting a watcher you never stopped just collides with yourself (HTTP 423: the seat is already claimed by a live connection).
 3. Read the document with `zettel read <dir>` and comments with `zettel read <dir> --comments`.
 4. Read block handles with `zettel read <dir> --handles` when anchoring a comment.
    Handles are copy-paste, everywhere, always — the handle's grain decides what a verb
