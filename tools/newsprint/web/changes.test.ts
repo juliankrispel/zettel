@@ -1,6 +1,19 @@
-import { test, expect } from "vitest";
-import { doc, marker, pid, text } from "@zettel/model";
-import { buildChangeActs, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import { describe, test, expect } from "vitest";
+import {
+  apply,
+  doc,
+  marker,
+  pid,
+  readingOf,
+  serializePositionId,
+  spliceAt,
+  text,
+  turnInto,
+  tx,
+  type Doc,
+  type Transaction,
+} from "@zettel/model";
+import { actInk, buildChangeActs, type ChangesSource, type TxnFileRef } from "./changes.ts";
 
 // A transaction envelope as it sits on disk. `txnFromJson` validates tv/agent/range/seq/meta/ops
 // and nothing else, so a fixture only has to be shaped like the real thing.
@@ -130,4 +143,166 @@ test("a file the log does not carry resolves to a null index rather than a wrong
   const acts = buildChangeActs([file("stranger.9.json", { agent: "peer", range: "9", seq: 4 })], source);
 
   expect(acts[0]?.logIndex).toBeNull();
+});
+
+// Three real blocks under a heading. Offsets are derived by hand from run lengths -- a `marker`
+// occupies one position, a `text` occupies one per character -- NOT from the PositionId
+// counters, which are only id-space spacing. Same fixture idiom footprint.test.ts uses.
+const article = (): Doc => doc(
+  marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"),   // marker@0, text@1-8
+  marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),  // marker@9, text@10-14
+  marker(pid("seed", 40), "paragraph"), text(pid("seed", 41), "second"), // marker@15, text@16-21
+);
+
+/**
+ * A source backed by two real docs and one real transaction: `before` at index 0, `after` (and
+ * head) at index 1. Testing against real docs rather than a stub is the whole point -- a stubbed
+ * excerpt proves the formatting and nothing about the lookup.
+ */
+const twoStateSource = (before: Doc, after: Doc, txn: Transaction): ChangesSource => ({
+  logKeys: () => [{ seq: 1, agent: "julian", counter: 0 }],
+  docAt: (count) => (count === 0 ? before : after),
+  logTxnAt: (index) => (index === 0 ? txn : null),
+});
+
+const oneAct = (source: ChangesSource) =>
+  buildChangeActs([file("julian.0.json", { agent: "julian", range: "0", seq: 1 })], source)[0]!;
+
+test("an act names the blocks its transaction touched, by handle and by nearest heading", () => {
+  const before = article();
+  const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 12, 0, [text(pid("julian", 0), "X")]));
+
+  const act = oneAct(twoStateSource(before, article(), txn));
+
+  expect(act.blocks).toHaveLength(1);
+  expect(act.blocks[0]?.key).toBe("seed:20");
+  expect(act.blocks[0]?.handle).toBe(serializePositionId(pid("seed", 20)));
+  expect(act.blocks[0]?.heading).toBe("Openings");
+});
+
+// THE COUPLING THE FOOTPRINT MODULE CANNOT CLOSE ITSELF (footprint.ts's own header says so):
+// `footprintOf` mints `agent:counter` with marginalia's local one-liner, and the rendered DOM is
+// addressed by view-dom's SEPARATE `zid` one-liner. Nothing structural ties them together, so a
+// drift in either would leave the pane and the lane silently naming nothing while every test in
+// both packages stayed green. This asserts the key an act reports resolves to a REAL live block
+// through Reading, and that the handle it carries is that block's own serialization.
+test("every footprint key an act reports resolves to a live block, with its handle", () => {
+  const before = article();
+  const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 12, 0, [text(pid("julian", 0), "X")]));
+  const head = article();
+  const reading = readingOf(head);
+
+  const act = oneAct(twoStateSource(before, head, txn));
+
+  expect(act.blocks.length).toBeGreaterThan(0);
+  for (const block of act.blocks) {
+    const at = block.key.lastIndexOf(":");
+    const span = reading.blockSpan({ agent: block.key.slice(0, at), counter: Number(block.key.slice(at + 1)) });
+    expect(span, `${block.key} names a live block`).not.toBeNull();
+    expect(block.handle).toBe(span!.key);
+  }
+});
+
+// `effectiveType`, not the structural type: a paragraph that a `blockType` mark turned into a
+// heading IS a heading, and reading the run's own `markerType` would miss it. `turnInto` + `apply`
+// is the model's own idiom for this -- see `reading.test.ts`'s "a blockType mark beats the marker
+// run's own type", which this mirrors one layer up.
+test("a heading created by a mark still names the section below it", () => {
+  const plain = doc(
+    marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "Openings"),  // marker@0, text@1-8
+    marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "first"),   // marker@9, text@10-14
+  );
+  const head = apply(plain, tx(
+    { origin: "test", agent: "julian" },
+    turnInto(plain, pid("seed", 0), "heading", pid("julian", 90)),
+  ));
+  const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(plain, 12, 0, [text(pid("julian", 0), "X")]));
+
+  expect(oneAct(twoStateSource(plain, head, txn)).blocks[0]?.heading).toBe("Openings");
+});
+
+test("a block above every heading has no heading rather than a borrowed one", () => {
+  const before = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "lede"));
+  const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 3, 0, [text(pid("julian", 0), "X")]));
+
+  expect(oneAct(twoStateSource(before, before, txn)).blocks[0]?.heading).toBeUndefined();
+});
+
+// An act the log does not carry has no "own position", so it has no honest footprint. The empty
+// list is the refusal; there is no plausible set of blocks to substitute.
+test("an act with no log position reports no blocks rather than guessing at some", () => {
+  const source: ChangesSource = { ...bareSource, logKeys: () => [] };
+  const act = buildChangeActs([file("stranger.9.json", { agent: "peer", range: "9", seq: 4 })], source)[0]!;
+
+  expect(act.logIndex).toBeNull();
+  expect(act.blocks).toEqual([]);
+});
+
+describe("the ink is computed on demand, one act at a time", () => {
+  test("the ink is the block's own text on either side of this act", () => {
+    const before = article();
+    const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 12, 0, [text(pid("julian", 0), "XY")]));
+    const after = doc(
+      marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"),
+      marker(pid("seed", 20), "paragraph"), text(pid("seed", 21), "fiXYrst"),
+      marker(pid("seed", 40), "paragraph"), text(pid("seed", 41), "second"),
+    );
+    const source = twoStateSource(before, after, txn);
+
+    const ink = actInk(oneAct(source), source);
+
+    expect(ink).toHaveLength(1);
+    expect(ink[0]?.before).toBe("first");
+    expect(ink[0]?.after).toBe("fiXYrst");
+  });
+
+  test("a block that did not exist before the act reads as empty before, not as missing", () => {
+    const before = doc(marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"));
+    const after = doc(
+      marker(pid("seed", 0), "heading"), text(pid("seed", 1), "Openings"),
+      marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "new"),
+    );
+    const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(before, 9, 0, [
+      marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "new"),
+    ]));
+    const source = twoStateSource(before, after, txn);
+
+    const line = actInk(oneAct(source), source).find((i) => i.key === "julian:0");
+
+    expect(line?.before).toBe("");
+    expect(line?.after).toBe("new");
+  });
+
+  test("an act with no log position has no ink, rather than a fabricated excerpt", () => {
+    const source: ChangesSource = { ...bareSource, logKeys: () => [] };
+    const act = buildChangeActs([file("stranger.9.json", { agent: "peer", range: "9", seq: 4 })], source)[0]!;
+
+    expect(actInk(act, source)).toEqual([]);
+  });
+
+  // THE COST GATE. Building the ledger must not replay the document once per act: the lane's lit
+  // set is recomputed on every scheduled attribution paint, and main.ts's repaint seam carries an
+  // explicit "nothing here may be O(history)" invariant. Blocks resolve against ONE doc -- head.
+  test("building the whole ledger asks for exactly one document", () => {
+    const head = article();
+    const txn = tx({ origin: "insert", agent: "julian" }, spliceAt(head, 12, 0, [text(pid("julian", 0), "X")]));
+    const asked: number[] = [];
+    const source: ChangesSource = {
+      logKeys: () => [
+        { seq: 1, agent: "julian", counter: 0 },
+        { seq: 2, agent: "julian", counter: 1 },
+        { seq: 3, agent: "julian", counter: 2 },
+      ],
+      docAt: (count) => { asked.push(count); return head; },
+      logTxnAt: () => txn,
+    };
+
+    buildChangeActs([
+      file("a.0.json", { agent: "julian", range: "0", seq: 1 }),
+      file("b.1.json", { agent: "julian", range: "1", seq: 2 }),
+      file("c.2.json", { agent: "julian", range: "2", seq: 3 }),
+    ], source);
+
+    expect(asked).toEqual([3]); // head only, once -- not two replays per act
+  });
 });

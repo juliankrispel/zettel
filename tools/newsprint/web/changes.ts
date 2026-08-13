@@ -18,8 +18,8 @@
 // (2) A MALFORMED TRANSACTION COSTS ITS ROW, NOT THE LEDGER. Envelopes off the wire are
 //     untrusted input. A shape this code cannot read is skipped, never thrown -- the loader's
 //     quarantine remains the authority on whether a transaction integrates at all.
-import type { OrderedKey } from "@zettel/marginalia";
-import type { Doc, Transaction } from "@zettel/model";
+import { footprintOf, type OrderedKey } from "@zettel/marginalia";
+import { readingOf, type Doc, type PositionId, type Reading, type Transaction } from "@zettel/model";
 import { rangeStart, txnFromJson } from "../../collab-proto/src/txn-io.ts";
 import { classifyTxnActivity, type ActivityKind } from "./activity.ts";
 import { agentShaped } from "./attribution.ts";
@@ -57,7 +57,71 @@ export interface ChangeAct {
   readonly thread?: string;
   /** Canonical log position, or null when this file is not in the log the source reports. */
   readonly logIndex: number | null;
+  /** The blocks this act touched. Empty when the act has no canonical log position. */
+  readonly blocks: readonly ActBlock[];
 }
+
+export interface ActBlock {
+  /**
+   * The `agent:counter` block-marker key. The SAME shape `footprintOf` mints and
+   * `view-dom`'s `zid` stamps as `data-z` -- see footprint.ts's header on why nothing
+   * structural ties those two one-liners together, and why a consumer has to assert the
+   * coupling rather than assume it.
+   */
+  readonly key: string;
+  /** `serializePositionId` -- the rendered block's DOM id, for scoping and scrolling. */
+  readonly handle: string;
+  /** The heading standing above this block, in words. Absent when none does. */
+  readonly heading?: string;
+}
+
+/** One block's text on either side of one act. Built on demand -- see `actInk`. */
+export interface ActInk {
+  readonly key: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+// Mark-resolved block types that name a section. Compared against `BlockSpan.effectiveType`, so a
+// paragraph a `blockType` mark turned into a heading counts as one.
+const HEADING_TYPES: ReadonlySet<string> = new Set(["heading", "heading-2", "heading-3"]);
+
+/**
+ * `footprintOf` mints `agent:counter`; `Reading` takes a `PositionId`. `parsePositionId` is NOT the
+ * converter -- it parses the dense wire format (`${counter}.${base64url(agent)}`), a different
+ * encoding. `lastIndexOf` rather than `split`, because a seat name may contain a slash but the
+ * counter is always the final segment.
+ */
+const parseKey = (key: string): PositionId => {
+  const at = key.lastIndexOf(":");
+  return { agent: key.slice(0, at), counter: Number(key.slice(at + 1)) };
+};
+
+/**
+ * `agent:counter` -> the heading standing at or above that block, for every block in the doc.
+ *
+ * ONE `runs()` PASS, which is `attribution.ts`'s `blockCaptions` idiom next door -- not a second
+ * projection. `Reading` deliberately exposes no document-order enumeration, and the tempting
+ * substitute is a trap worth naming so nobody reaches for it later: walking backwards with
+ * `blockAt` (which IS strictly-preceding, and so is the right primitive for one step) costs
+ * O(blocks above) per block per act, i.e. quadratic across a long ledger. One forward pass is
+ * linear and is paid once per build.
+ *
+ * A block with no heading above it is ABSENT from the map rather than mapped to a stand-in
+ * string. The caller renders that absence; it does not borrow the next heading down.
+ */
+const headingsOf = (doc: Doc, reading: Reading): ReadonlyMap<string, string> => {
+  const out = new Map<string, string>();
+  let heading: string | undefined;
+  for (const run of doc.store.runs()) {
+    if (run.deleted === true || run.kind !== "marker") continue;
+    const span = reading.blockSpan(run.id);
+    if (span === null) continue; // a marker with no block of its own
+    if (HEADING_TYPES.has(span.effectiveType)) heading = span.text;
+    if (heading !== undefined) out.set(`${run.id.agent}:${run.id.counter}`, heading);
+  }
+  return out;
+};
 
 // Keyed the way `attention-persistence.ts` keys its scope: a JSON array, so no separator
 // character can ever collide with an agent name.
@@ -73,10 +137,52 @@ export const buildChangeActs = (
   arrivalOrder: readonly TxnFileRef[],
   source: ChangesSource,
 ): readonly ChangeAct[] => {
+  const keys = source.logKeys();
   const indexByKey = new Map<string, number>();
-  source.logKeys().forEach((key, index) => {
+  keys.forEach((key, index) => {
     indexByKey.set(logIndexKey(key.seq, key.agent, key.counter), index);
   });
+
+  // ONE document for the whole build, and one projection of it.
+  //
+  // A historical act's ids still resolve here: `offsetOf` gives a tombstoned id a live COLLAPSE
+  // POINT -- which is exactly where a deletion's footprint belongs -- and `null` for an id this
+  // version never saw, which `footprintOf` already skips. Resolving each act against its own
+  // `docAt` instead would cost a full replay per act, and the lane's lit set is recomputed on
+  // every scheduled attribution paint. See this task's header for the whole argument.
+  //
+  // Built lazily so a record with no readable transactions never replays anything at all. The
+  // `Reading` here is the SAME memo entry `footprintOf` uses for this doc -- `readingOf` keys its
+  // WeakMap on `doc.store`, so asking for it costs nothing beyond what the footprint already paid.
+  let headCache: {
+    readonly doc: Doc;
+    readonly reading: Reading;
+    readonly headings: ReadonlyMap<string, string>;
+  } | undefined;
+  const head = () => (headCache ??= (() => {
+    const d = source.docAt(keys.length);
+    const reading = readingOf(d);
+    return { doc: d, reading, headings: headingsOf(d, reading) };
+  })());
+
+  const blocksOf = (logIndex: number): readonly ActBlock[] => {
+    const txn = source.logTxnAt(logIndex);
+    if (txn === null) return [];
+    const { doc: headDoc, reading, headings } = head();
+    return footprintOf(headDoc, [txn]).flatMap((key): ActBlock[] => {
+      // Non-null by construction: every key `footprintOf` returns names a LIVE block marker.
+      // Refusing rather than substituting if that ever stops holding -- a row naming nothing is
+      // worse than one row fewer.
+      const span = reading.blockSpan(parseKey(key));
+      if (span === null) return [];
+      const heading = headings.get(key);
+      return [{
+        key,
+        handle: span.key, // BlockSpan.key IS serializePositionId(markerId)
+        ...(heading === undefined ? {} : { heading }),
+      }];
+    });
+  };
 
   const acts: ChangeAct[] = [];
   for (const ref of arrivalOrder) {
@@ -97,7 +203,40 @@ export const buildChangeActs = (
       ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
       ...(activity.thread === undefined ? {} : { thread: activity.thread }),
       logIndex: at ?? null,
+      blocks: at === undefined ? [] : blocksOf(at),
     });
   }
   return acts.reverse(); // pin (1): the pane reads newest first
+};
+
+/**
+ * One act's ink: the text of each block it touched, immediately before and immediately after it.
+ *
+ * ON DEMAND, ONE ACT AT A TIME. This is the expensive read -- two `docAt` replays -- and it is
+ * called only when a reader selects an act, which is the only moment a before/after is shown.
+ * Never call it in a loop over the ledger, and never from a paint.
+ *
+ * A block absent from one side reads as "" rather than as missing: it did not exist yet, or no
+ * longer does, and both are ordinary. Absence refuses to substitute a stand-in sentence; it
+ * substitutes nothing, and the view says which side is empty.
+ */
+export const actInk = (act: ChangeAct, source: ChangesSource): readonly ActInk[] => {
+  if (act.logIndex === null) return [];
+  const txn = source.logTxnAt(act.logIndex);
+  if (txn === null) return [];
+  // Two FRESH docs, so these are two memo misses by construction -- each pays one `Reading`
+  // recompute. That is the same per-position cost the retired scrubber paid on every tick, and
+  // it is charged here to one act, on one click.
+  const after = readingOf(source.docAt(act.logIndex + 1));
+  const before = readingOf(source.docAt(act.logIndex));
+  return act.blocks.map((block) => {
+    const id = parseKey(block.key);
+    // `blockSpan` returns null for a marker this version never saw AND for a deleted one. Both
+    // mean "no block on this side", which is exactly what "" says.
+    return {
+      key: block.key,
+      before: before.blockSpan(id)?.text ?? "",
+      after: after.blockSpan(id)?.text ?? "",
+    };
+  });
 };
