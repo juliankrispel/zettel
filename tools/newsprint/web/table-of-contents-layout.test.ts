@@ -34,16 +34,16 @@ test("wide contents is only the serif title list, with compact chrome removed", 
     /\.contents-list\s*\{[^}]*display:\s*block;[^}]*line-height:\s*1em;/s,
   );
   expect(wideRules).toMatch(/\.contents-link\s*\{[^}]*padding:\s*0\.24rem 0\.3rem;/s);
-  expect(wideRules).toMatch(/body:not\(\.is-margin-open\) \.contents-link-label\s*\{[^}]*position: static;[^}]*font-size:/s);
+  expect(wideRules).toMatch(/body:not\(\.is-dock-open\) \.contents-link-label\s*\{[^}]*position: static;[^}]*font-size:/s);
   expect(wideRules).toMatch(/\.contents-link-label\s*\{[^}]*font-size:\s*0\.62rem;[^}]*line-height:\s*1;/s);
-  expect(wideRules).toMatch(/body:not\(\.is-margin-open\) \.contents-link::before\s*\{ display: none; \}/);
+  expect(wideRules).toMatch(/body:not\(\.is-dock-open\) \.contents-link::before\s*\{ display: none; \}/);
   expect(css).not.toMatch(/\.contents-(?:summary|count|sidebar-heading)/);
 });
 
 test("wide contents makes vertical overflow explicit", () => {
   const wideRules = css.slice(css.indexOf("@media (min-width: 72rem)"));
   expect(wideRules).toMatch(
-    /body:not\(\.is-margin-open\) \.contents-scroll-cues\s*\{[^}]*display:\s*flex;/s,
+    /body:not\(\.is-dock-open\) \.contents-scroll-cues\s*\{[^}]*display:\s*flex;/s,
   );
   expect(wideRules).toMatch(/\.contents-scroll-cue-later\s*\{[^}]*margin-left:\s*auto;/s);
   expect(wideRules).toMatch(/\.contents-scroll-cues\[hidden\][^}]*\{\s*display:\s*none;/s);

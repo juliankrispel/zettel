@@ -348,14 +348,14 @@ header#masthead {
 /* The initial-font-size `rem` used by media queries makes this a stable 1152px threshold even
    though Newsprint's document type scales fluidly. At that width the measure's attribution lane
    can hold full titles to the LEFT of its avatars. The Margin moves the conversation rail into
-   that lane, so `body:not(.is-margin-open)` is as much an available-space condition as the
+   that lane, so `body:not(.is-dock-open)` is as much an available-space condition as the
    viewport query: when either condition fails, the section-line outline remains in place. */
 @media (min-width: 72rem) {
-  body:not(.is-margin-open) #contents {
+  body:not(.is-dock-open) #contents {
     width: clamp(7.5rem, 9vw, 10rem);
     transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
   }
-  body:not(.is-margin-open) .contents-list {
+  body:not(.is-dock-open) .contents-list {
     display: block;
     max-height: calc(100dvh - var(--masthead-height, 3.25rem) - 4rem);
     overflow-y: auto;
@@ -367,7 +367,7 @@ header#masthead {
   /* A long outline has its own scroll region. Persistent paging controls make that fact visible
      even on overlay-scrollbar platforms, where a half-title otherwise reads as accidental
      clipping. The max-height above already reserves the small strip these controls occupy. */
-  body:not(.is-margin-open) .contents-scroll-cues {
+  body:not(.is-dock-open) .contents-scroll-cues {
     display: flex;
     align-items: center;
     gap: 0.35rem;
@@ -376,9 +376,9 @@ header#masthead {
     min-height: 1.35rem;
     padding: 0.2rem 0.3rem 0;
   }
-  body:not(.is-margin-open) .contents-scroll-cues[hidden],
-  body:not(.is-margin-open) .contents-scroll-cue[hidden] { display: none; }
-  body:not(.is-margin-open) .contents-scroll-cue {
+  body:not(.is-dock-open) .contents-scroll-cues[hidden],
+  body:not(.is-dock-open) .contents-scroll-cue[hidden] { display: none; }
+  body:not(.is-dock-open) .contents-scroll-cue {
     border: 0;
     border-bottom: 1px solid rgb(var(--accent-rgb) / 0.28);
     background: transparent;
@@ -391,23 +391,23 @@ header#masthead {
     text-transform: uppercase;
     cursor: pointer;
   }
-  body:not(.is-margin-open) .contents-scroll-cue-later { margin-left: auto; }
-  body:not(.is-margin-open) .contents-scroll-cue:hover,
-  body:not(.is-margin-open) .contents-scroll-cue:focus-visible {
+  body:not(.is-dock-open) .contents-scroll-cue-later { margin-left: auto; }
+  body:not(.is-dock-open) .contents-scroll-cue:hover,
+  body:not(.is-dock-open) .contents-scroll-cue:focus-visible {
     border-bottom-color: var(--accent);
     color: var(--accent);
     outline: none;
   }
-  body:not(.is-margin-open) .contents-item[data-level="2"] { padding-left: 0.55rem; }
-  body:not(.is-margin-open) .contents-item[data-level="3"] { padding-left: 1.1rem; }
-  body:not(.is-margin-open) .contents-link {
+  body:not(.is-dock-open) .contents-item[data-level="2"] { padding-left: 0.55rem; }
+  body:not(.is-dock-open) .contents-item[data-level="3"] { padding-left: 1.1rem; }
+  body:not(.is-dock-open) .contents-link {
     height: auto;
     border-left: 1px solid transparent;
     padding: 0.24rem 0.3rem;
     text-align: left;
   }
-  body:not(.is-margin-open) .contents-link::before { display: none; }
-  body:not(.is-margin-open) .contents-link-label {
+  body:not(.is-dock-open) .contents-link::before { display: none; }
+  body:not(.is-dock-open) .contents-link-label {
     position: static;
     width: auto;
     max-width: none;
@@ -427,16 +427,16 @@ header#masthead {
     transform: none;
     transition: color 120ms ease;
   }
-  body:not(.is-margin-open) .contents-item[data-level="1"] .contents-link-label {
+  body:not(.is-dock-open) .contents-item[data-level="1"] .contents-link-label {
     color: var(--ink-soft);
     font-weight: 600;
   }
-  body:not(.is-margin-open) .contents-link:hover,
-  body:not(.is-margin-open) .contents-link:focus-visible {
+  body:not(.is-dock-open) .contents-link:hover,
+  body:not(.is-dock-open) .contents-link:focus-visible {
     border-left-color: rgb(var(--accent-rgb) / 0.52);
   }
-  body:not(.is-margin-open) .contents-link:hover .contents-link-label,
-  body:not(.is-margin-open) .contents-link:focus-visible .contents-link-label {
+  body:not(.is-dock-open) .contents-link:hover .contents-link-label,
+  body:not(.is-dock-open) .contents-link:focus-visible .contents-link-label {
     color: var(--ink);
     transform: none;
   }
@@ -1736,15 +1736,15 @@ body[data-comments-sidebar="hidden"] #rail {
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
 }
 
-/* On a wide desk the Margin consumes real layout space. Padding changes the body's content box,
+/* On a wide desk an open dock consumes real layout space. Padding changes the body's content box,
    so `.measure` re-centres in the remaining page instead of being translated under an overlay.
    main.ts schedules the one conversation paint after this class changes, remeasuring every
    anchor against the final (unanimated) wrapping geometry. */
 @media (min-width: 72rem) {
-  body.is-margin-open { padding-right: var(--pane-effective-width); }
+  body.is-dock-open { padding-right: var(--pane-effective-width); }
   /* The dock already removes its width from body's content box, and the thread index has moved
      to the left gutter. Keeping the closed-page rail reservation here would charge twice. */
-  body.is-margin-open .measure { padding-right: var(--measure-xpad); }
+  body.is-dock-open .measure { padding-right: var(--measure-xpad); }
 }
 
 /* The rail moves to the left gutter for the WHOLE span an open Margin can reach it -- not only
@@ -1757,17 +1757,17 @@ body[data-comments-sidebar="hidden"] #rail {
    pane still overlays the prose -- that is the declared overlay behaviour -- but the index it
    was summoned from stays reachable, which is what "non-modal" claims. */
 @media (min-width: 901px) {
-  body.is-margin-open #rail {
+  body.is-dock-open #rail {
     left: clamp(0.75rem, 2vw, 1.25rem);
     right: auto;
     width: 6rem;
   }
-  body.is-margin-open #rail .rail-card {
+  body.is-dock-open #rail .rail-card {
     gap: 0.08rem;
     padding: 0.32rem 0.38rem;
   }
-  body.is-margin-open #rail .rail-kind { font-size: 0.62rem; }
-  body.is-margin-open #rail .rail-meta { font-size: 0.52rem; }
+  body.is-dock-open #rail .rail-kind { font-size: 0.62rem; }
+  body.is-dock-open #rail .rail-meta { font-size: 0.52rem; }
 }
 
 @media (max-width: 759px) {
@@ -1793,7 +1793,7 @@ body[data-comments-sidebar="hidden"] #rail {
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 280ms;
   will-change: transform;
 }
-body.is-margin-open #pane-resize {
+body.is-dock-open #pane-resize {
   transform: translate3d(0, 0, 0);
   visibility: visible;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;

@@ -851,7 +851,7 @@ const paintPane = (): void => {
   });
   // Focus can only enter the pane after renderPane has created its controls. Keeping the shell
   // transition after the render also lets it restore the opener on close without a timer.
-  paneShell?.setOpen(view !== null);
+  paneShell?.setOccupant(view === null ? null : "margin");
 
   // The in-turn editor is mounted AFTER `renderPane`, into the empty host it just drew, and
   // only when one is owed and none is live. Both halves matter:

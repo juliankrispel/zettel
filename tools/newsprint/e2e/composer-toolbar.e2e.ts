@@ -96,7 +96,7 @@ test("the composer's floating toolbar is placed on its selection in the dock and
   const s = await startSession();
   try {
     await openThread(page, s);
-    await expect(page.locator("body")).toHaveClass(/is-margin-open/);
+    await expect(page.locator("body")).toHaveClass(/is-dock-open/);
     const input = page.locator(".composer-input");
     await input.click();
     await page.keyboard.type("select some of this text", { delay: 15 });

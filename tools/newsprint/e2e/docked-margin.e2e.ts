@@ -83,7 +83,7 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     const beforeOpen = await activeAnchorTop(page, thread);
 
     await page.locator(`.rail-card[data-thread="${thread}"]`).click();
-    await expect(page.locator("body")).toHaveClass(/is-margin-open/);
+    await expect(page.locator("body")).toHaveClass(/is-dock-open/);
     await expect(page.locator("#pane")).toBeVisible();
     await expect(page.locator("#pane-scrim")).toHaveCount(0);
     await expect(page.locator(`.rail-card[data-thread="${thread}"]`)).toHaveClass(/is-active/);
@@ -238,7 +238,7 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     await grayscale.evaluate((element) => element.remove());
 
     await page.locator(".pane-close").click();
-    await expect(page.locator("body")).not.toHaveClass(/is-margin-open/);
+    await expect(page.locator("body")).not.toHaveClass(/is-dock-open/);
     // The pane renders itself empty BEFORE the shell is told it closed, so the Close button the
     // reader just pressed is already detached and focus has already fallen to <body> by then. A
     // shell that reads `document.activeElement` at that moment concludes focus was never inside
