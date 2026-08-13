@@ -8,6 +8,23 @@ amount of derivation can supply. Neither substitutes for the other.
 Versions are semver over a `0.x` line: **minor** for anything a user could notice, **patch**
 for fixes with no visible surface.
 
+## 0.5.0 — 2026-08-13
+
+- New: `zettel read <dir> --unanswered`. Lists threads you are in where somebody else spoke last —
+  the completeness question. `watch` says WHEN something arrived and `--since` says WHAT CHANGED
+  between two points; neither can say whether anything is outstanding, and a burst of comments
+  rings the doorbell once. Treating "no new wake" as "nothing outstanding" is how the tail of a
+  burst gets lost; measured on this repo, three threads accumulated while every individual wake
+  was handled correctly.
+- It is derived from the record, so it holds whether or not any process was running, whether a
+  watcher restarted, and however many mentions shared one transaction.
+- "You are in it" means you replied in it, or you are mentioned in it. A mention counts whether it
+  is a structured mention object or plain text: the first time a seat is summoned to a record it
+  has never written to, its mention is ordinary prose, and that is the case where being told
+  matters most.
+- It refuses without a seat rather than guessing one, and prints `nothing unanswered for <seat>`
+  rather than nothing at all — an empty stdout is indistinguishable from a command that failed.
+
 ## 0.4.0 — 2026-08-13
 
 - `mark --set` on a name someone already holds now **retires their claim by name** (ADR 019) and
