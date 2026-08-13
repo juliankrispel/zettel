@@ -46,10 +46,18 @@ export interface ChangesSource {
    * IT MUST BE THIS ONE AND NOT AN EQUAL ONE, and the reason is `readingOf`'s memo, which is keyed
    * on `doc.store`. `docAt(logKeys().length)` returns a document byte-identical to this one and
    * structurally distinct from it: it rebuilds from the newest checkpoint, so its store is a fresh
-   * object, so it is a memo MISS, so projecting it costs a full `Reading` recompute over the whole
-   * record -- on a seam that runs on every scheduled attribution paint. Handing the live doc in
-   * makes that recompute unnecessary rather than merely cheaper: the reading it needs is the one
-   * the editor already paid for. Gated by "building the whole ledger replays no document at all".
+   * object, so it is a memo MISS, so projecting it costs a `Reading` recompute for a document the
+   * editor had already paid for. Handing the live doc in makes that recompute unnecessary rather
+   * than merely cheaper.
+   *
+   * DO NOT READ THIS AS THE BUILD'S COST STORY -- it is not, and the honest number is worth having
+   * here rather than in a commit message nobody will find. Measured at 800 blocks / 2000 acts, the
+   * replay cost 55.2ms and the live doc 54.6ms: ONE PERCENT. The recompute is real and small; the
+   * build's cost was always `footprintOf`, at 24.5us of the 27us an act takes, which is what
+   * `ChangeAct.blocks` being lazy addresses. This change is correctness of composition -- the
+   * ledger reads the document on screen -- and the performance argument for it is thin.
+   *
+   * Gated by "building the whole ledger replays no document at all".
    */
   readonly doc: Doc;
   readonly logKeys: () => readonly OrderedKey[];
