@@ -166,3 +166,71 @@ test("GATE 6 -- resizing and folding the panes leaves the record byte-identical"
     await s.stop();
   }
 });
+
+test("the outline's width and its form agree: readable titles get a column to be read in", async ({ page }) => {
+  // THE DEFECT THIS EXISTS FOR, shipped and caught by eye rather than by this suite. `#contents`
+  // read `--contents-compact-width` directly while the wide block overrode it with a `width` of
+  // its own -- two rules deciding one number. When the wide block stopped setting a width (the
+  // outline is draggable now, so the number is the reader's), this was left saying "compact"
+  // while the LABEL rules in that same block still said "expanded": a 1.5rem column with full
+  // titles in it, one character per line, straight down the gutter.
+  //
+  // Every unit test passed through it, and always would have: the two facts are a computed width
+  // and a computed label style, and jsdom has neither. The property is "these two agree", and the
+  // only place to ask it is an engine that lays out.
+  const s = await startSession({ prefix: "pane-outline-e2e-", seat: "agent" });
+  try {
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    await page.locator("#editor").click();
+    await page.keyboard.type("# A heading long enough to need a column\n");
+    await expect(page.locator(".contents-link-label").first()).toBeVisible();
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(150);
+
+    const wide = await page.evaluate(() => {
+      const outline = document.getElementById("contents")!;
+      const label = document.querySelector(".contents-link-label")!;
+      return {
+        outlineWidth: outline.getBoundingClientRect().width,
+        outlineLeft: outline.getBoundingClientRect().left,
+        labelWidth: label.getBoundingClientRect().width,
+        labelPosition: getComputedStyle(label).position,
+      };
+    });
+
+    // The label is IN FLOW at this width -- that is what "expanded" means here, as opposed to the
+    // compact form's absolutely-positioned hover flyout.
+    expect(wide.labelPosition, "fixture: the outline must be in its expanded form").toBe("static");
+    // ...so the column has to be able to hold it. A title wrapping to one character per line
+    // gives a label far narrower than the words in it; the check is that the column is a column.
+    expect(wide.outlineWidth, "the outline shows titles in a column too narrow to read them")
+      .toBeGreaterThan(80);
+    expect(wide.labelWidth, "the label is narrower than the column it sits in")
+      .toBeGreaterThan(60);
+    // ...AND THE COLUMN IS ON SCREEN. The outline is translated left by its own width into the
+    // measure's left padding, so a lane sized for something narrower pushes it off the window
+    // edge -- readable titles with their first characters cut away, which is the shape the first
+    // fix for this took. The lane clears whichever of the outline and the attribution lane is
+    // wider, and this is what says so.
+    // `-1`, not `0`: the lane is now exactly the outline's width plus its gap, so the left edge
+    // lands ON zero and sub-pixel rounding puts it a few thousandths either side. The gate is
+    // about being CLIPPED -- the shipped bug hid whole characters -- not about being flush.
+    expect(wide.outlineLeft, "the outline is clipped off the left edge of the window")
+      .toBeGreaterThan(-1);
+
+    // FOLDED, it is the miniature again -- and the labels go back to being flyouts, so the two
+    // halves stay in step in that direction too.
+    await page.locator("#contents-toggle").click();
+    await page.waitForTimeout(150);
+    const folded = await page.evaluate(() => ({
+      outlineWidth: document.getElementById("contents")!.getBoundingClientRect().width,
+      labelPosition: getComputedStyle(document.querySelector(".contents-link-label")!).position,
+    }));
+    expect(folded.outlineWidth, "a folded outline is the miniature").toBeLessThan(48);
+    expect(folded.labelPosition, "and its titles go back to being flyouts").toBe("absolute");
+  } finally {
+    await s.stop();
+  }
+});
