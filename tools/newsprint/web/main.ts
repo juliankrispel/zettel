@@ -823,9 +823,16 @@ const paintCommentControls = (): void => {
 // door (`writer.replyBlocks`) -- `writer` is null until `load()` finishes booting, which is the same
 // window every other write callback below guards for; a Send clicked before that has nothing to
 // send through yet.
+// The record's own directory, once the surface knows it. Null until `fetchDocDir()` resolves.
+let composerDocDir: string | null = null;
+
 const composer = createComposer({
   seats: menuSeats,
   mentionableSeats: () => cachedMentionable,
+  // WHERE AN UNHELD MENTION GETS ITS BRIEF. Read at paint time, not captured: `docDir` arrives
+  // with `load()` and this composer is built at module scope, so a captured value would be the
+  // `null` that means "no record path" forever -- which the refusal renders as offering nothing.
+  brief: () => ({ docDir: composerDocDir, butler: BUTLER }),
   // The write door is not open until `load()` finishes. Before this, `onSend` returned false
   // and the composer returned from `doSend` having told nobody -- a dead button. NOT a fix for
   // any reported bug; a silent path that was wrong either way.
@@ -1526,7 +1533,10 @@ const load = async (): Promise<void> => {
   // loads, and again when the server has said where the record is. The second render is what
   // enables the copy-paste commands; before it they are visibly disabled rather than wrong.
   renderRecordTools($("record-tools"), { docDir: null, butler: BUTLER });
-  void fetchDocDir().then((dir) => renderRecordTools($("record-tools"), { docDir: dir, butler: BUTLER }));
+  void fetchDocDir().then((dir) => {
+    composerDocDir = dir;
+    renderRecordTools($("record-tools"), { docDir: dir, butler: BUTLER });
+  });
   paintAttention();
   installMastheadMeasure();
   syncCommentsSidebarVisibility();

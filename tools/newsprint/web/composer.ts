@@ -16,6 +16,7 @@ import {
   menuPlacement,
   type MentionableSeat,
 } from "./mention-menu.ts";
+import type { MentionBriefOptions } from "./mention-brief.tsx";
 import { matchShortcut } from "./shortcuts.ts";
 import { replyBlocksAreEmpty, replyBlocksFromDoc, replyBlocksText } from "./reply-doc.ts";
 import { createReplyEditor } from "./reply-editor.ts";
@@ -154,6 +155,11 @@ export const createComposer = (opts: {
   onUnavailable?(why: string): void;
   seats?: () => readonly MentionableSeat[];
   mentionableSeats?: () => readonly string[];
+  /**
+   * Where an unminted `@seat` gets its start brief. Read at paint time rather than captured,
+   * because the record path arrives with `load()` and the composer is built at module scope.
+   */
+  brief?: () => MentionBriefOptions | undefined;
 }): Composer => {
   const el = document.createElement("div");
   el.id = "pane-composer";
@@ -164,12 +170,17 @@ export const createComposer = (opts: {
   let menuMatches: readonly MentionableSeat[] = [];
   let menuActive = 0;
   let sendNow = (): void => {};
+  let copyStatus = "";
   let pickNow = (_seat: string): void => {};
   const paintChrome = (): void => render(h(ComposerView, {
     tokens,
     menu,
     onPickMention: (seat) => pickNow(seat),
     onSend: () => sendNow(),
+    brief: opts.brief?.(),
+    win: el.ownerDocument.defaultView ?? window,
+    copyStatus,
+    onCopied: (message) => { copyStatus = message; paintChrome(); },
   }), el);
   paintChrome();
 
