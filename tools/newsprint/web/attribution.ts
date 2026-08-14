@@ -151,15 +151,23 @@ export const blockCaptions = (doc: Doc, index: AttributionIndex): readonly Block
 };
 
 /**
- * How much resolution a surface wants inside the first day.
+ * How much resolution a surface wants.
  *
  * `coarse` is the caption's and the masthead's answer -- one number beside a name, where "5h ago"
- * is as much as the glance can use. `fine` is the CHANGES PANE's, and it exists because a column
- * of rows all reading "5h ago" is one mush: the ledger's whole job is to separate acts from each
- * other, and a label that collapses a working afternoon into a single string undoes that for
- * exactly the rows a reader is trying to tell apart.
+ * is as much as the glance can use.
+ *
+ * `fine` was the changes pane's, and it was the OVERCORRECTION from six rows all reading
+ * "5h ago": the ledger's job is to separate acts from each other, so the pane reached for
+ * minutes. `5h 13m ago` is false precision -- nothing five hours old is improved by a minute --
+ * and amendment 2 replaced it with `proportional`. Nothing in this codebase asks for `fine` any
+ * more; it survives as the name of a decision, and the next surface tempted by it should read
+ * this sentence first.
+ *
+ * `proportional` is the answer the pane takes now: minutes under an hour, whole hours under a
+ * day, the weekday beyond that. The resolution follows the age rather than the surface, so rows
+ * separate where separation is real and stop pretending where it is not.
  */
-export type TimePrecision = "coarse" | "fine";
+export type TimePrecision = "coarse" | "fine" | "proportional";
 
 /**
  * A claimed time, in words. NEVER FAKED: an absent claim says so.
@@ -185,6 +193,14 @@ export const formatClaimedTime = (
     const hours = Math.floor(delta / hour);
     const minutes = Math.floor((delta % hour) / minute);
     text = precision === "fine" && minutes > 0 ? `${hours}h ${minutes}m ago` : `${hours}h ago`;
+  }
+  // PROPORTIONAL, past a day, names the DAY. `5d ago` is a subtraction the reader has to
+  // perform; "Sunday" is the thing they were going to work out. Amendment 2 to the changes-pane
+  // spec asks for precision proportional to age, and this is the step the coarse scale was
+  // missing -- it went straight from hours to an arithmetic count of days.
+  else if (precision === "proportional" && delta < 7 * day) {
+    text = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" })
+      .format(new Date(time));
   }
   else if (delta < 7 * day) text = `${Math.floor(delta / day)}d ago`;
   else text = new Date(time).toISOString().slice(0, 10);

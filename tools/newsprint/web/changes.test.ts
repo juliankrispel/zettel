@@ -14,7 +14,7 @@ import {
   type Reading,
   type Transaction,
 } from "@zettel/model";
-import { actInk, buildChangeActs, actsForBlock, changesView, createInkCache, groupActs, groupInk, headingResolver, inkSegments, type ChangesSource, type TxnFileRef, type ChangeAct } from "./changes.ts";
+import { actInk, buildChangeActs, actsForBlock, changesView, createInkCache, groupActs, groupInk, headingResolver, inkSegments, sectionCounts, sectionLabel, type ChangesSource, type TxnFileRef, type ChangeAct } from "./changes.ts";
 import { buildAttention, type ArrivalEvent } from "./attention.ts";
 
 // A transaction envelope as it sits on disk. `txnFromJson` validates tv/agent/range/seq/meta/ops
@@ -615,7 +615,7 @@ describe("one ledger, two consumers", () => {
   const bellUnread = (readFiles: ReadonlySet<string>) =>
     buildAttention(events, { reader, watermark: -1, readFiles }).unreadCount;
   const paneUnread = (readFiles: ReadonlySet<string>) =>
-    changesView(acts, readFiles, null).since.rows;
+    changesView(acts, readFiles, null).since.acts;
 
   test("with nothing acknowledged, both consumers see everything as unread", () => {
     const readFiles = new Set<string>();
@@ -662,8 +662,26 @@ describe("one ledger, two consumers", () => {
     const view = changesView([burst("a3.json"), burst("a2.json"), burst("a1.json"), solo], readFiles, null);
 
     expect(view.groups).toHaveLength(2);
-    expect(view.since.rows).toBe(2);   // `groups.length - readFiles.size` would say 0
+    expect(view.since.acts).toBe(2);   // `groups.length - readFiles.size` would say 0
     expect(view.since.hands).toBe(2);
+  });
+
+  // THE ARITHMETIC ARM, RE-AIMED. The summary counts ACTS now (amendment 2: the header and the
+  // cards must measure one unit), and for acts the naive subtraction `acts.length -
+  // readFiles.size` is right *whenever the read set happens to be a subset of what is on
+  // screen*. It is not, in the two cases that matter: a SCOPED view shows a slice of the ledger
+  // while the read set covers the whole record, and the read set outlives acts the reader can no
+  // longer see. So the fixture puts files in the read set that are not among these acts, where
+  // the subtraction goes NEGATIVE against a ledger that is simply read per file.
+  test("the summary reads the set per file, and is not arithmetic on its size", () => {
+    const mine: ChangeAct = {
+      file: "here.json", seat: "julian", agentShaped: false, kind: "revision", logIndex: 0, blocks: [],
+    };
+    const readFiles = new Set(["elsewhere-1.json", "elsewhere-2.json", "elsewhere-3.json"]);
+    const view = changesView([mine], readFiles, null);
+
+    expect(view.since.acts).toBe(1);          // `1 - 3` would say -2
+    expect(view.since.hands).toBe(1);
   });
 
   // `hands` counts the hands behind what is NEW, not every hand in the ledger. A seat whose acts
@@ -673,7 +691,7 @@ describe("one ledger, two consumers", () => {
     const two: ChangeAct = { file: "y.json", seat: "julian", agentShaped: false, kind: "revision", logIndex: 1, blocks: [] };
     const view = changesView([one, two], new Set(["x.json"]), null);
 
-    expect(view.since.rows).toBe(1);
+    expect(view.since.acts).toBe(1);
     expect(view.since.hands).toBe(1);
   });
 
@@ -795,4 +813,65 @@ test("a reworded word reads as one change, not a scatter of characters", () => {
   expect(join(["ins"])).toBe(" no");
   expect(join(["same", "del"])).toBe(before);
   expect(join(["same", "ins"])).toBe(after);
+});
+
+// -------------------------------------------------------------------------------------------
+// AMENDMENT 2: what an act card says.
+//
+// Observed on `hosted-workspace.zettel`: one card rendered the section title "Architecture: the
+// easiest thing that is also the right t…" EIGHT times in one comma-joined paragraph, each copy
+// truncated at the same character count. Roughly four hundred characters spent to say *four
+// revisions, mostly in the Architecture section*. The where-list groups by section instead.
+// -------------------------------------------------------------------------------------------
+
+describe("a section label", () => {
+  test("is cut at its first colon, and never mid-word", () => {
+    expect(sectionLabel("Architecture: the easiest thing that is also the right thing"))
+      .toBe("Architecture");
+    // Headings in these records are overwhelmingly `Topic: elaboration`, but a dash is the same
+    // shape and must be cut the same way.
+    expect(sectionLabel("Presence — who is here")).toBe("Presence");
+    expect(sectionLabel("Presence - who is here")).toBe("Presence");
+    // No punctuation to cut at: a WORD boundary. `the right t…` is worse than omitting the item,
+    // which is exactly what the shipped rendering did.
+    expect(sectionLabel("a very long heading with no punctuation at all in it whatsoever"))
+      .toBe("a very long heading with no punctuation…");
+    // A block standing under no heading is not nameless; it is elsewhere.
+    expect(sectionLabel(undefined)).toBe("elsewhere");
+  });
+});
+
+describe("the where-list", () => {
+  const block = (key: string, heading: string | undefined) => ({
+    key,
+    handle: key,
+    text: `block ${key}`,
+    ...(heading === undefined ? {} : { heading }),
+  });
+
+  test("groups by section with a count, ordered by count descending", () => {
+    const blocks = [
+      block("p1", "Presence: who is here"),
+      ...Array.from({ length: 8 }, (_, i) => block(`a${i}`, "Architecture: the easiest thing")),
+    ];
+    // Document order puts Presence first; WHERE THE WORK HAPPENED is the signal, so count wins.
+    expect(sectionCounts(blocks)).toEqual([
+      { label: "Architecture", count: 8 },
+      { label: "Presence", count: 1 },
+    ]);
+  });
+
+  test("ties break on the label, so the order is stable across repaints", () => {
+    expect(sectionCounts([block("a", "Beta"), block("b", "Alpha")]))
+      .toEqual([{ label: "Alpha", count: 1 }, { label: "Beta", count: 1 }]);
+  });
+
+  test("two headings that differ only past the colon are ONE section", () => {
+    // This is the defect in one assertion: the shipped card treated these as distinct because it
+    // never labelled them at all -- it printed the full heading, truncated, once per block.
+    expect(sectionCounts([
+      block("a", "Architecture: the easiest thing that is also the right thing"),
+      block("b", "Architecture: a second elaboration entirely"),
+    ])).toEqual([{ label: "Architecture", count: 2 }]);
+  });
 });

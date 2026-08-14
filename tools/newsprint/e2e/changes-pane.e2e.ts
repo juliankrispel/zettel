@@ -223,12 +223,24 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
     // Each SURVIVING act must genuinely touch the scoped block -- not that every block it ever
     // touched equals the scope, since one act (the comment below) legitimately names more than
     // one place (its own thread anchor, as well as the paragraph it was filed against).
+    //
+    // THE ROWS ARE OPENED TO READ THIS. Amendment 2 took the per-block address off the collapsed
+    // card -- it names sections and counts now -- and moved one line per changed block, with its
+    // own ink, into the expansion. The property is unchanged and so is the assertion; only where
+    // it is read moved. Left pointing at the collapsed card it would have found no
+    // `.changes-act-where` at all and passed on an empty array, which is the shape a gate takes
+    // when its subject is renamed underneath it.
     const scopedRows = page.locator(".changes-act");
-    for (let i = 0; i < (await scopedRows.count()); i++) {
-      const handles = await scopedRows.nth(i).locator(".changes-act-where").evaluateAll(
+    const scopedCount = await scopedRows.count();
+    for (let i = 0; i < scopedCount; i++) {
+      const row = scopedRows.nth(i);
+      await row.locator(".changes-act-expand").click();
+      const handles = await row.locator(".changes-block .changes-act-where").evaluateAll(
         (els) => els.map((el) => (el as HTMLElement).dataset["handle"]),
       );
+      expect(handles.length, "an opened act must name the blocks it touched").toBeGreaterThan(0);
       expect(handles, "every act left after scoping must touch the scoped block").toContain(block);
+      await row.locator(".changes-act-expand").click();
     }
 
     // SELECT. A real row, a real click -- the ink read is charged only to what a reader asked for.

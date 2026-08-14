@@ -213,7 +213,7 @@ describe("the dock is shared, so the ledger needs a host of its own", () => {
     expanded: new Set<string>(),
     ink: new Map(),
     memberInk: new Map(),
-    since: { rows: 0, hands: 0 },
+    since: { acts: 0, hands: 0 },
   };
   const handlers = {
     onSelect: () => {},

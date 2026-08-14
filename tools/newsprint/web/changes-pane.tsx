@@ -35,8 +35,9 @@ import { agentColor } from "@zettel/marginalia";
 import { Fragment, render } from "preact";
 import { activityNoun } from "./activity.ts";
 import { formatClaimedTime } from "./attribution.ts";
-import { inkSegments, type ActBlock, type ActGroup, type ActInk, type ChangeAct } from "./changes.ts";
+import { inkSegments, sectionCounts, type ActBlock, type ActGroup, type ActInk, type ChangeAct } from "./changes.ts";
 import { initialOf } from "./mention-menu.ts";
+import { shortcutFor, shortcutTooltip } from "./shortcuts.ts";
 
 export interface ChangesPaneState {
   /** The rows, newest first, already run together by `groupActs`. */
@@ -52,18 +53,23 @@ export interface ChangesPaneState {
   /** Group keys the reader has opened to see the individual transactions inside them. */
   readonly expanded: ReadonlySet<string>;
   /**
-   * Each row's ink, by group key.
+   * Each OPENED row's ink, by group key. One entry per changed block, spanning the run.
    *
    * THE CALLER COMPUTES IT, and that is deliberate rather than incidental: `groupInk` replays the
    * document twice per row. A view that fetched its own ink would put those replays on the paint
    * path, where a repaint nobody asked for costs a full history read. Keeping the read at the call
    * site keeps it countable -- and keeps this module a pure function of what it is handed.
+   *
+   * Amendment 2 narrowed WHICH rows are in here. The ink used to be drawn on every collapsed
+   * card, so the pane replayed the document twice for every row on screen whether or not anyone
+   * was reading it. The collapsed card is three lines now and the ink lives in the expansion, so
+   * a closed pane full of rows costs no replays at all.
    */
   readonly ink: ReadonlyMap<string, readonly ActInk[]>;
   /** One member act's own ink, by transaction filename. Only ever populated for expanded rows. */
   readonly memberInk: ReadonlyMap<string, readonly ActInk[]>;
   /** What arrived since this reader was last here, for the summary line. */
-  readonly since: { readonly rows: number; readonly hands: number };
+  readonly since: { readonly acts: number; readonly hands: number };
   /** Injected so a test can assert a rendered time without racing the clock. */
   readonly now?: number;
 }
@@ -88,12 +94,16 @@ const SeatChip = ({ seat }: { readonly seat: string }) => (
 );
 
 /**
- * Where the act landed: the section, then the block inside it.
+ * Where the act landed: the section, then the block inside it. THE EXPANSION'S address.
  *
  * THE HEADING ALONE WAS NOT AN ADDRESS -- it repeated identically down every row of a busy thread
  * and could not tell a reply from a resolve. The block's own words are what distinguish one row
  * from its neighbour, so they are what the row shows; the heading survives as the coarser half of
  * the address. A block that IS its heading says it once rather than twice.
+ *
+ * This is the OPENED card's grain. Amendment 2 took it off the collapsed card, where one
+ * breadcrumb per block joined into prose spent four hundred characters saying "mostly in the
+ * Architecture section" -- see `SectionCounts` below.
  */
 const Where = ({ block }: { readonly block: ActBlock }) => {
   const own = block.text.trim();
@@ -108,6 +118,39 @@ const Where = ({ block }: { readonly block: ActBlock }) => {
           ? <span className="changes-where-block is-empty">an empty block</span>
           : <span className="changes-where-block">{clip(own, ADDRESS_CHARS)}</span>
       )}
+    </span>
+  );
+};
+
+/** How many sections a collapsed card will name before it starts counting the rest. */
+const SECTIONS_SHOWN = 3;
+
+/**
+ * The collapsed card's where-line: sections and counts, loudest first.
+ *
+ * "Architecture 8 · Presence 1" is the whole of amendment 2 in one line. What it replaced was
+ * eight copies of *"Architecture: the easiest thing that is also the right t…"* comma-joined into
+ * a paragraph -- every copy truncated at the same character count, every one of them mid-word.
+ *
+ * NEVER ENUMERATE BLOCK PATHS HERE. The blocks are not lost: they are one line each, with their
+ * own ink, inside the expansion. A collapsed card answers *where did the work happen*; the
+ * opened one answers *what happened to each block*.
+ */
+const SectionCounts = ({ blocks }: { readonly blocks: readonly ActBlock[] }) => {
+  const sections = sectionCounts(blocks);
+  const shown = sections.slice(0, SECTIONS_SHOWN);
+  const rest = sections.length - shown.length;
+  return (
+    <span className="changes-act-line changes-act-places">
+      {shown.map((section, index) => (
+        <Fragment key={section.label}>
+          {index > 0 && <span aria-hidden="true"> · </span>}
+          <span className="changes-act-section">{section.label}</span>
+          {" "}
+          <span className="changes-act-section-count">{section.count}</span>
+        </Fragment>
+      ))}
+      {rest > 0 && <span className="changes-act-more"> · +{rest} more</span>}
     </span>
   );
 };
@@ -146,11 +189,13 @@ const Message = ({ message }: { readonly message: string }) => (
 );
 
 const When = ({ time, now }: { readonly time: number | undefined; readonly now: number | undefined }) => {
-  // Finer than the caption's, because a column of rows all reading "5h ago" is one mush -- and
-  // still honest about an absent claim, which reads as unclaimed rather than as a manufactured
-  // instant. The exact stamp rides on a native `title`: a styled tooltip would be clipped by the
-  // pane's own scroll box, and a native one is drawn outside the document flow.
-  const claimed = formatClaimedTime(time, now, "fine");
+  // PROPORTIONAL TO AGE, and still honest about an absent claim, which reads as unclaimed rather
+  // than as a manufactured instant. This was `fine` -- minutes inside the hour, then minutes
+  // inside the DAY -- which was the overcorrection from six rows all reading "5h ago": nothing
+  // five hours old is improved by knowing it was thirteen minutes past. The exact stamp rides on
+  // a native `title`: a styled tooltip would be clipped by the pane's own scroll box, and a
+  // native one is drawn outside the document flow.
+  const claimed = formatClaimedTime(time, now, "proportional");
   return (
     <span
       className={`changes-act-when${time === undefined ? " is-unclaimed" : ""}`}
@@ -200,48 +245,66 @@ const Row = ({ group, readFiles, selected, expanded, ink, memberInk, now, onSele
       data-activity={group.kind}
       data-acts={count}
     >
+      {/* THREE LINES, NEVER MORE, collapsed: what happened and when, where it happened, and the
+          door to the detail. Two of them live inside the button so the whole card is one click
+          target -- the where-line is not a separate destination, it is part of saying which card
+          this is. */}
       <button type="button" className="changes-act-go" onClick={() => onSelect(group.key)}>
-        <span className="changes-act-summary">
+        <span className="changes-act-line changes-act-head">
           <span className="changes-act-verb">{count} {activityNoun(group.kind, count)}</span>
-          {group.blocks.length > 0 && (
-            <span className="changes-act-places">
-              {group.blocks.map((block, index) => (
-                <Fragment key={block.key}>
-                  {index > 0 && <span aria-hidden="true">, </span>}
-                  <Where block={block} />
-                </Fragment>
-              ))}
-            </span>
-          )}
+          <When time={newest?.claimedTime} now={now} />
         </span>
-        <When time={newest?.claimedTime} now={now} />
+        {group.blocks.length > 0 && <SectionCounts blocks={group.blocks} />}
       </button>
-      {ink.map((line) => <Ink key={line.key} ink={line} />)}
-      {/* One message per row: the newest member's. The rest are reachable by opening the run,
-          where each transaction carries its own. */}
-      {newest?.message !== undefined && <Message message={newest.message} />}
-      {count > 1 && (
-        <button
-          type="button"
-          className="changes-act-expand"
-          aria-expanded={expanded}
-          onClick={() => onToggleExpand(group.key)}
-        >
-          {expanded ? "hide" : `show ${count} ${activityNoun(group.kind, count)}`}
-        </button>
-      )}
+      {/* ALWAYS, not only for runs of more than one. The expansion is where the ink lives now, so
+          a card that cannot open is a card whose ink is unreachable -- which is what the control
+          being conditional on `count > 1` would mean. */}
+      <button
+        type="button"
+        className="changes-act-expand"
+        aria-expanded={expanded}
+        onClick={() => onToggleExpand(group.key)}
+      >
+        {expanded ? "hide" : count === 1 ? "show the ink" : `show ${count} ${activityNoun(group.kind, count)}`}
+      </button>
       {expanded && (
-        <ol className="changes-members">
-          {group.acts.map((act) => (
-            <Member
-              key={act.file}
-              act={act}
-              unread={!readFiles.has(act.file)}
-              ink={memberInk.get(act.file) ?? []}
-              now={now}
-            />
-          ))}
-        </ol>
+        <div className="changes-detail">
+          {/* ONE ROW PER CHANGED BLOCK, each on its own line, each with its own before-and-after.
+              Never comma-joined -- that instruction is the whole of amendment 2, and the
+              collapsed card is where it was being broken. The excerpt spans the RUN: the
+              document before the row's oldest act and after its newest. */}
+          {/* Driven by the BLOCKS, not by the ink. The blocks are what the record holds; the ink
+              is derived from them and can legitimately be absent (a caller that has not read the
+              history yet). Iterating the ink instead would make a block with no excerpt vanish
+              address and all, which reads as "this act touched nothing". */}
+          <ol className="changes-blocks">
+            {group.blocks.map((block) => {
+              const line = ink.find((candidate) => candidate.key === block.key);
+              return (
+                <li className="changes-block" key={block.key}>
+                  <Where block={block} />
+                  {line !== undefined && <Ink ink={line} />}
+                </li>
+              );
+            })}
+          </ol>
+          {/* BESIDE the diff, never in place of it. A row whose only content is the author's own
+              account of what they did is the author marking their own homework. */}
+          {newest?.message !== undefined && <Message message={newest.message} />}
+          {count > 1 && (
+            <ol className="changes-members">
+              {group.acts.map((act) => (
+                <Member
+                  key={act.file}
+                  act={act}
+                  unread={!readFiles.has(act.file)}
+                  ink={memberInk.get(act.file) ?? []}
+                  now={now}
+                />
+              ))}
+            </ol>
+          )}
+        </div>
       )}
       {selected && (
         /* Reserved, not delivered. Doctrine already banked: a revert is an attributed
@@ -307,14 +370,14 @@ const isUnread = (group: ActGroup, readFiles: ReadonlySet<string>): boolean =>
  * this reader has seen, not a clock reading and not a sequence number.
  */
 const Summary = ({ since, total }: {
-  readonly since: { readonly rows: number; readonly hands: number };
+  readonly since: { readonly acts: number; readonly hands: number };
   readonly total: number;
 }) => (
   <p className="changes-since">
-    {since.rows === 0
+    {since.acts === 0
       ? <>Nothing new since you were last here — {total} {total === 1 ? "act" : "acts"} in all.</>
       : <>
-          Since you were last here — <strong>{since.rows} {since.rows === 1 ? "act" : "acts"}</strong>
+          Since you were last here — <strong>{since.acts} {since.acts === 1 ? "act" : "acts"}</strong>
           {", "}
           {since.hands} {since.hands === 1 ? "hand" : "hands"}.
         </>}
@@ -330,9 +393,24 @@ const Pane = ({ state, handlers }: {
     <div className="changes">
       <div className="changes-header">
         <h2 className="changes-title">Changes</h2>
-        <button type="button" className="changes-close" aria-label="Close changes" title="Close changes" onClick={handlers.onClose}>×</button>
+        {/* ESCAPE'S HOME. The key closes this pane and always has; until GATE 8 went looking,
+            nothing on screen said so. */}
+        <button
+          type="button"
+          className="changes-close"
+          aria-label="Close changes"
+          aria-keyshortcuts={shortcutFor("close").ariaKeyShortcuts}
+          title={shortcutTooltip("close", "Close changes")}
+          data-shortcut-home="close"
+          onClick={handlers.onClose}
+        >×</button>
       </div>
-      <Summary since={state.since} total={state.groups.length} />
+      {/* ACTS, not rows. The cards below count acts ("4 revisions"); a header counting groups
+          above them made two true numbers read as a contradiction -- see `ChangesView.since`. */}
+      <Summary
+        since={state.since}
+        total={state.groups.reduce((sum, group) => sum + group.acts.length, 0)}
+      />
       {state.scope !== null && (
         <p className="changes-scope" data-handle={state.scope}>
           Showing {state.scopeLabel ?? "one block"} — {state.groups.length} {state.groups.length === 1 ? "act" : "acts"}

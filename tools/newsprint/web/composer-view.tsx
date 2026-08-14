@@ -1,4 +1,6 @@
 import { agentColor } from "@zettel/marginalia";
+import { MentionBrief, type MentionBriefOptions } from "./mention-brief.tsx";
+import { shortcutFor, shortcutTooltip } from "./shortcuts.ts";
 import { initialOf, type MentionableSeat } from "./mention-menu.ts";
 
 export interface MentionToken {
@@ -25,9 +27,32 @@ export interface ComposerViewProps {
   readonly menu: MentionMenuSnapshot | null;
   readonly onPickMention: (seat: string) => void;
   readonly onSend: () => void;
+  /** Absent until the surface knows which record it is on; the refusal then states the absence. */
+  readonly brief?: MentionBriefOptions;
+  readonly win?: Window;
+  readonly onCopied?: (message: string) => void;
+  /** The last copy's outcome, announced rather than silently succeeding. */
+  readonly copyStatus?: string;
 }
 
-const MentionPreview = ({ tokens }: { readonly tokens: readonly MentionToken[] }) =>
+/**
+ * What the composer says about the seats this reply will address.
+ *
+ * A MINTED token is bold and carries its seat's colour: this will summon someone. A PLAIN one
+ * will not mint, and until now that was the whole message -- a muted italic word, true and
+ * silent about why. `@cc/reviewer` at a seat nobody holds looked exactly like a typo, and a typo
+ * looked exactly like a seat that has not been started yet.
+ *
+ * The refusal now says which it is and, where the record can be named, hands over the brief that
+ * starts that seat. Per record, per seat, at the moment of intent -- which is what the masthead's
+ * INVITE AGENT button could never be, because chrome has no addressee.
+ */
+const MentionPreview = ({ tokens, brief, win, onCopied }: {
+  readonly tokens: readonly MentionToken[];
+  readonly brief: MentionBriefOptions | undefined;
+  readonly win: Window;
+  readonly onCopied: (message: string) => void;
+}) =>
   <div className="composer-mentions" hidden={tokens.length === 0}>
     {tokens.map((token, index) => <span
       className={`composer-mention ${token.seat === null ? "plain" : "minted"}`}
@@ -35,7 +60,12 @@ const MentionPreview = ({ tokens }: { readonly tokens: readonly MentionToken[] }
         ? undefined
         : { "--agent-color": agentColor(token.seat) } as Record<string, string>}
       key={`${token.token}:${index}`}
-    >{token.token}</span>)}
+    >
+      {token.token}
+      {token.seat === null && brief !== undefined && (
+        <MentionBrief seat={token.token.slice(1)} opts={brief} win={win} onCopied={onCopied} />
+      )}
+    </span>)}
   </div>;
 
 const MentionMenu = ({ snapshot, onPick }: {
@@ -78,7 +108,7 @@ const MentionMenu = ({ snapshot, onPick }: {
 };
 
 /** The contenteditable host is an opaque leaf: Preact creates it but never supplies children. */
-export const ComposerView = ({ tokens, menu, onPickMention, onSend }: ComposerViewProps) => <>
+export const ComposerView = ({ tokens, menu, onPickMention, onSend, brief, win, onCopied, copyStatus }: ComposerViewProps) => <>
   <div
     className="composer-resize"
     tabIndex={0}
@@ -96,12 +126,20 @@ export const ComposerView = ({ tokens, menu, onPickMention, onSend }: ComposerVi
     data-placeholder="Write a reply…"
     key="editor-host"
   />
-  <MentionPreview tokens={tokens} />
+  <MentionPreview
+    tokens={tokens}
+    brief={brief}
+    win={win ?? window}
+    onCopied={onCopied ?? (() => {})}
+  />
+  <span className="composer-copy-status" role="status">{copyStatus ?? ""}</span>
   <button
     type="button"
     className="composer-send"
-    aria-label="Reply (Cmd or Ctrl+Enter)"
-    title="Reply (Cmd or Ctrl+Enter)"
+    aria-label="Reply"
+    aria-keyshortcuts={shortcutFor("send").ariaKeyShortcuts}
+    title={shortcutTooltip("send", "Reply")}
+    data-shortcut-home="send"
     onMouseDown={(event) => event.preventDefault()}
     onClick={onSend}
   >Reply ⌘↵</button>

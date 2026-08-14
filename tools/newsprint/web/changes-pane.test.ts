@@ -28,7 +28,7 @@ const paint = (over: {
   readonly expanded?: ReadonlySet<string>;
   readonly ink?: ReadonlyMap<string, readonly ActInk[]>;
   readonly memberInk?: ReadonlyMap<string, readonly ActInk[]>;
-  readonly since?: { readonly rows: number; readonly hands: number };
+  readonly since?: { readonly acts: number; readonly hands: number };
   readonly now?: number;
 } = {}, handlers: Partial<ChangesPaneHandlers> = {}): HTMLElement => {
   const host = document.createElement("div");
@@ -43,7 +43,7 @@ const paint = (over: {
     expanded: over.expanded ?? new Set<string>(),
     ink: over.ink ?? new Map(),
     memberInk: over.memberInk ?? new Map(),
-    since: over.since ?? { rows: 0, hands: 0 },
+    since: over.since ?? { acts: 0, hands: 0 },
     ...(over.now === undefined ? {} : { now: over.now }),
   };
   renderChangesPane(host, state, {
@@ -62,6 +62,18 @@ const textOf = (host: HTMLElement, selector: string) =>
 
 /** One row's ink map, for the common case of a single row. */
 const inkFor = (key: string, ink: readonly ActInk[]) => new Map([[key, ink]]);
+
+/**
+ * Paint with every row OPENED.
+ *
+ * Amendment 2 moved the ink and the per-block address into the expansion: a collapsed card is
+ * three lines, and the blocks it touched are named by section and count rather than enumerated.
+ * The properties below -- the ink is derived, the message cannot stand in for it -- did not
+ * change, only where they are read. Opening the card is stated here rather than folded into
+ * `paint`, so a gate that needs the expansion says so on its face.
+ */
+const paintOpen = (over: Parameters<typeof paint>[0] = {}, handlers: Partial<ChangesPaneHandlers> = {}) =>
+  paint({ ...over, expanded: new Set((over.acts ?? []).map((a) => a.file)) }, handlers);
 
 describe("the ledger", () => {
   // Cardinality, not just presence: `querySelector` prefers the first match, so a test that
@@ -114,14 +126,15 @@ describe("the ledger", () => {
   });
 
   test("the writer's message is shown as their claim, not as fact", () => {
-    const host = paint({ acts: [act({ file: "a.0.json", message: "tighten the opening" })] });
+    // BESIDE THE DIFF, so it lives where the diff lives: inside the opened card.
+    const host = paintOpen({ acts: [act({ file: "a.0.json", message: "tighten the opening" })] });
     const claim = rows(host)[0]?.querySelector(".changes-act-message");
     expect(claim?.textContent).toContain("tighten the opening");
     expect(claim?.getAttribute("title")).toContain("the writer's own words");
   });
 
   test("an act with no message shows no message element at all", () => {
-    const host = paint({ acts: [act({ file: "a.0.json" })] });
+    const host = paintOpen({ acts: [act({ file: "a.0.json" })] });
     expect(rows(host)[0]?.querySelector(".changes-act-message")).toBeNull();
   });
 });
@@ -129,11 +142,11 @@ describe("the ledger", () => {
 // -------------------------------------------------------------------------------------------
 // FINDING 1 / GATE: the excerpt is DERIVED, and the `-m` message cannot stand in for it.
 // -------------------------------------------------------------------------------------------
-describe("the ink is the row", () => {
+describe("the ink is the row the reader opened", () => {
   const block = { key: "seed:20", handle: "20.c2VlZA", text: "alpha beta" };
 
   test("a text revision renders its before/after excerpt, unselected and unasked", () => {
-    const host = paint({
+    const host = paintOpen({
       acts: [act({ file: "a.0.json", blocks: [block] })],
       ink: inkFor("a.0.json", [{ key: "seed:20", before: "alpha", after: "alpha beta" }]),
     });
@@ -143,7 +156,7 @@ describe("the ink is the row", () => {
   });
 
   test("a kill renders as a kill", () => {
-    const host = paint({
+    const host = paintOpen({
       acts: [act({ file: "a.0.json", blocks: [block] })],
       ink: inkFor("a.0.json", [{ key: "seed:20", before: "alpha beta", after: "alpha" }]),
     });
@@ -159,7 +172,7 @@ describe("the ink is the row", () => {
   test("the painted segments reconstruct both sides of the record", () => {
     const before = "Evidence status: pending review by the desk";
     const after = "Evidence status: confirmed by the desk";
-    const host = paint({
+    const host = paintOpen({
       acts: [act({ file: "a.0.json", blocks: [block] })],
       ink: inkFor("a.0.json", [{ key: "seed:20", before, after }]),
     });
@@ -178,7 +191,7 @@ describe("the ink is the row", () => {
   // The two arms the finding names. The row must not change when the writer's account of it
   // does -- including when that account is absent, and including when it is a lie.
   test("the excerpt is unchanged by a missing message", () => {
-    const host = paint({
+    const host = paintOpen({
       acts: [act({ file: "a.0.json", blocks: [block] })],
       ink: inkFor("a.0.json", [{ key: "seed:20", before: "alpha", after: "alpha beta" }]),
     });
@@ -188,7 +201,7 @@ describe("the ink is the row", () => {
   });
 
   test("the excerpt is unchanged by a message that describes the opposite act", () => {
-    const host = paint({
+    const host = paintOpen({
       acts: [act({ file: "a.0.json", blocks: [block], message: "removed the whole passage" })],
       ink: inkFor("a.0.json", [{ key: "seed:20", before: "alpha", after: "alpha beta" }]),
     });
@@ -203,7 +216,7 @@ describe("the ink is the row", () => {
   // An act can touch a block without rewriting it (a mark, an anchored comment). Showing nothing
   // there would read as a rendering bug rather than as "the words did not move".
   test("a block touched without changing reads as touched, not as empty", () => {
-    const host = paint({
+    const host = paintOpen({
       acts: [act({ file: "a.0.json", blocks: [block] })],
       ink: inkFor("a.0.json", [{ key: "seed:20", before: "alpha beta", after: "alpha beta" }]),
     });
@@ -249,22 +262,33 @@ describe("rows are acts, not transactions", () => {
       .toEqual(["c.json", "b.json", "a.json"]);
   });
 
-  test("a closed row shows no members, and a single-act row offers nothing to open", () => {
+  test("a closed row shows no members, and no per-block detail either", () => {
     const collapsed = paint({ acts: [reply("c.json"), reply("b.json")] });
     expect(collapsed.querySelectorAll(".changes-member")).toHaveLength(0);
+    expect(collapsed.querySelectorAll(".changes-block")).toHaveLength(0);
     expect(collapsed.querySelector(".changes-act-expand")).not.toBeNull();
 
+    // A SINGLE-ACT ROW OPENS TOO, which is the one thing amendment 2 changed here: the control
+    // used to be conditional on `count > 1` because the expansion only held the transactions
+    // inside a run. It now holds the ink, and a card whose ink cannot be reached is a card
+    // showing three lines and hiding the only thing the record actually knows.
     const alone = paint({ acts: [reply("a.json")] });
-    expect(alone.querySelector(".changes-act-expand")).toBeNull();
+    expect(alone.querySelector(".changes-act-expand")).not.toBeNull();
+    // ...and it still says there is nothing collapsed to unfold.
+    expect(alone.querySelector(".changes-act-expand")?.textContent).toBe("show the ink");
   });
 });
 
 // -------------------------------------------------------------------------------------------
 // FINDING 4: "where" is an address, not a section name repeated down the column.
 // -------------------------------------------------------------------------------------------
-describe("where an act landed", () => {
+describe("where an act landed, inside the opened card", () => {
+  // Amendment 2 moved this grain. A COLLAPSED card names sections and counts; enumerating one
+  // breadcrumb per block is what rendered "Architecture: the easiest thing that is also the
+  // right t…" eight times in one paragraph. The address itself did not change, and neither did
+  // the finding it answers -- two blocks under one heading must not read the same.
   test("the blocks an act touched are named by heading AND block, and carry their handle", () => {
-    const host = paint({ acts: [act({
+    const host = paintOpen({ acts: [act({
       file: "a.0.json",
       blocks: [{ key: "seed:20", handle: "20.c2VlZA", heading: "Openings", text: "the epoch-mismatch row" }],
     })] });
@@ -278,7 +302,7 @@ describe("where an act landed", () => {
   // The defect this finding named: rows under one heading were indistinguishable. Two acts on two
   // different blocks of the SAME section must not render the same address.
   test("two blocks under one heading do not render the same address", () => {
-    const host = paint({ acts: [
+    const host = paintOpen({ acts: [
       act({ file: "b.json", seat: "one", blocks: [{ key: "s:1", handle: "h1", heading: "Evidence status", text: "the first claim" }] }),
       act({ file: "a.json", seat: "two", blocks: [{ key: "s:2", handle: "h2", heading: "Evidence status", text: "the second claim" }] }),
     ] });
@@ -289,7 +313,7 @@ describe("where an act landed", () => {
   });
 
   test("a block that IS its heading says so once, not twice", () => {
-    const host = paint({ acts: [act({
+    const host = paintOpen({ acts: [act({
       file: "a.json",
       blocks: [{ key: "s:1", handle: "h1", heading: "Evidence status", text: "Evidence status" }],
     })] });
@@ -407,7 +431,7 @@ describe("unread is file identity, never a sequence", () => {
 // -------------------------------------------------------------------------------------------
 describe("the pane says what it is showing", () => {
   test("the summary names how much arrived since the reader was last here, and how many hands", () => {
-    const host = paint({ acts: [act({ file: "a.json" })], since: { rows: 3, hands: 2 } });
+    const host = paint({ acts: [act({ file: "a.json" })], since: { acts: 3, hands: 2 } });
     const summary = host.querySelector(".changes-since")?.textContent ?? "";
 
     expect(summary.toLowerCase()).toContain("since you were last here");
@@ -416,7 +440,7 @@ describe("the pane says what it is showing", () => {
   });
 
   test("nothing new says so, rather than showing a zero", () => {
-    const host = paint({ acts: [act({ file: "a.json" })], since: { rows: 0, hands: 0 } });
+    const host = paint({ acts: [act({ file: "a.json" })], since: { acts: 0, hands: 0 } });
     const summary = host.querySelector(".changes-since")?.textContent ?? "";
 
     expect(summary).toContain("Nothing new");
@@ -424,7 +448,7 @@ describe("the pane says what it is showing", () => {
   });
 
   test("one act and one hand are said in the singular", () => {
-    const host = paint({ acts: [act({ file: "a.json" })], since: { rows: 1, hands: 1 } });
+    const host = paint({ acts: [act({ file: "a.json" })], since: { acts: 1, hands: 1 } });
     const summary = host.querySelector(".changes-since")?.textContent ?? "";
 
     expect(summary).toContain("1 act,");
@@ -462,8 +486,12 @@ describe("times are claims", () => {
     expect(textOf(host, ".changes-act-when")).toEqual(["2h ago", "time unclaimed"]);
   });
 
-  // FINDING 5. Six rows reading "5h ago" is one mush; the ledger exists to separate acts.
-  test("acts within one afternoon are told apart, not rounded into one string", () => {
+  // FINDING 5, AS AMENDED. The finding was that six rows reading "5h ago" is one mush, and the
+  // first answer -- minutes inside the hour -- was the overcorrection amendment 2 names by
+  // number: `5h 13m ago` is false precision, because nothing five hours old is improved by a
+  // minute. The separation the finding actually wanted is still here; it moved to the hover,
+  // where it is exact rather than merely finer.
+  test("acts within one afternoon read alike, and are told apart exactly on hover", () => {
     const host = paint({
       acts: [
         act({ file: "c.json", seat: "x", claimedTime: now - (5 * HOUR + 5 * 60_000) }),
@@ -472,8 +500,13 @@ describe("times are claims", () => {
       now,
     });
 
+    const titles = [...host.querySelectorAll(".changes-act-when")]
+      .map((el) => el.getAttribute("title") ?? "");
+    expect(new Set(titles).size).toBe(2);
+    expect(titles[0]).toContain(new Date(now - (5 * HOUR + 5 * 60_000)).toISOString());
+
     const times = textOf(host, ".changes-act-when");
-    expect(times).toEqual(["5h 5m ago", "5h 40m ago"]);
+    expect(times).toEqual(["5h ago", "5h ago"]);
   });
 
   test("a claimed time carries the exact stamp on the title", () => {
@@ -563,3 +596,166 @@ describe("the pane cannot acknowledge what it paints", () => {
 /** Kept honest about the type it claims to build. */
 const _groupShape: (acts: readonly ChangeAct[]) => readonly ActGroup[] = groupActs;
 void _groupShape;
+
+// -------------------------------------------------------------------------------------------
+// AMENDMENT 2: what an act card says.
+//
+// The card that provoked this rendered "Architecture: the easiest thing that is also the right
+// t…" EIGHT times in one comma-joined paragraph. The where-list groups by section now, and the
+// per-block detail -- one line each, with its own ink -- lives in the expansion.
+// -------------------------------------------------------------------------------------------
+
+describe("the collapsed card", () => {
+  const block = (key: string, heading: string) => ({
+    key,
+    handle: `h-${key}`,
+    text: `the ${key} block`,
+    heading,
+  });
+
+  /** The observed shape: four revisions over nine blocks, eight of them in one section. */
+  const busy = () => paint({
+    acts: [
+      act({ file: "a.3.json", seat: "advisor/claude", agentShaped: true, blocks: [
+        block("b1", "Architecture: the easiest thing that is also the right thing"),
+        block("b2", "Architecture: the easiest thing that is also the right thing"),
+        block("b3", "Architecture: a second elaboration entirely"),
+      ] }),
+      act({ file: "a.2.json", seat: "advisor/claude", agentShaped: true, blocks: [
+        block("b4", "Architecture: the easiest thing that is also the right thing"),
+        block("b5", "Architecture: the easiest thing that is also the right thing"),
+      ] }),
+      act({ file: "a.1.json", seat: "advisor/claude", agentShaped: true, blocks: [
+        block("b6", "Architecture: the easiest thing that is also the right thing"),
+        block("b7", "Architecture: the easiest thing that is also the right thing"),
+        block("b8", "Architecture: the easiest thing that is also the right thing"),
+      ] }),
+      act({ file: "a.0.json", seat: "advisor/claude", agentShaped: true, blocks: [
+        block("b9", "Presence: who is here"),
+      ] }),
+    ],
+  });
+
+  // THE WHOLE AMENDMENT IN ONE ASSERTION. This is the gate that fails against the shipped
+  // rendering, and it is the one to keep if every other assertion here is ever rewritten.
+  test("GATE A2.1: no section label appears twice in one card", () => {
+    const labels = textOf(busy(), ".changes-act-section");
+    expect(labels).toEqual(["Architecture", "Presence"]);
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  test("the card says the count per section, loudest first", () => {
+    const card = rows(busy())[0]!;
+    expect(card.querySelector(".changes-act-places")?.textContent).toBe("Architecture 8 · Presence 1");
+  });
+
+  // CARDINALITY ON THE ELEMENT CHILDREN, not on a class the next line could forget to wear. A
+  // count of `.changes-card-line` would be blind to exactly the row that caused this amendment.
+  // THE EXACT SHAPE, not a count of a class the next line could forget to wear. Any row added to
+  // this card has to appear in one of these two lists, so the gate cannot be blind to it -- which
+  // a `querySelectorAll(".changes-card-line").length` assertion would be.
+  const linesOf = (card: HTMLElement) => ({
+    card: [...card.children].map((n) => n.className),
+    inside: [...(card.querySelector(".changes-act-go")?.children ?? [])].map((n) => n.className),
+  });
+
+  test("GATE A2.2: a card is at most three lines collapsed, whatever the number of blocks", () => {
+    expect(linesOf(rows(busy())[0]!)).toEqual({
+      card: ["changes-act-go", "changes-act-expand"],
+      inside: ["changes-act-line changes-act-head", "changes-act-line changes-act-places"],
+    });
+    // ...and one act touching one block is no taller. Nine blocks, one block: same three lines.
+    const small = paint({ acts: [act({ file: "s.0.json", blocks: [block("x", "Presence")] })] });
+    expect(linesOf(rows(small)[0]!)).toEqual(linesOf(rows(busy())[0]!));
+  });
+
+  test("the ink is not on the collapsed card; it is in the expansion", () => {
+    // The ink is HANDED IN and still not drawn: a fixture that simply supplied none would pass
+    // against the shipped card, which drew every line it was given.
+    const host = paint({
+      acts: [act({ file: "s.0.json", blocks: [block("x", "Presence")] })],
+      ink: new Map([["s.0.json", [{ key: "x", before: "was", after: "is" }]]]),
+    });
+    expect(host.querySelectorAll(".changes-ink")).toHaveLength(0);
+    const opened = paint({
+      acts: [act({ file: "s.0.json", blocks: [block("x", "Presence")] })],
+      expanded: new Set(["s.0.json"]),
+      ink: new Map([["s.0.json", [{ key: "x", before: "was", after: "is" }]]]),
+    });
+    expect(opened.querySelectorAll(".changes-ink")).toHaveLength(1);
+  });
+
+  test("every card can be opened, because every card's ink lives inside it", () => {
+    // The expand control used to appear only for runs of more than one act. Now it is the door
+    // to the ink, so a single-act card that cannot open is a card whose ink is unreachable.
+    const small = paint({ acts: [act({ file: "s.0.json", blocks: [block("x", "Presence")] })] });
+    expect(small.querySelector(".changes-act-expand")).not.toBeNull();
+  });
+
+  test("more than three sections show the top three and say how many are left", () => {
+    const host = paint({ acts: [act({ file: "m.0.json", blocks: [
+      block("a", "Alpha"), block("a2", "Alpha"), block("a3", "Alpha"),
+      block("b", "Beta"), block("b2", "Beta"),
+      block("c", "Gamma"),
+      block("d", "Delta"),
+      block("e", "Epsilon"),
+    ] })] });
+    // Alpha 3, Beta 2, then a three-way tie at 1 broken on the label: Delta, Epsilon, Gamma.
+    expect(textOf(host, ".changes-act-section")).toEqual(["Alpha", "Beta", "Delta"]);
+    expect(host.querySelector(".changes-act-places")?.textContent)
+      .toBe("Alpha 3 · Beta 2 · Delta 1 · +2 more");
+  });
+
+  test("GATE A2.3: a label containing a colon renders only the part before it", () => {
+    const host = paint({ acts: [act({ file: "c.0.json", blocks: [
+      block("a", "Architecture: the easiest thing that is also the right thing"),
+    ] })] });
+    expect(textOf(host, ".changes-act-section")).toEqual(["Architecture"]);
+    expect(host.textContent).not.toContain("the right t");
+  });
+});
+
+describe("the header and the cards", () => {
+  test("GATE A2.4: they count the same unit, and the cards sum to the header", () => {
+    const host = paint({
+      acts: [
+        act({ file: "a.2.json", seat: "julian" }),
+        act({ file: "a.1.json", seat: "julian" }),
+        act({ file: "b.0.json", seat: "cc/other", kind: "reply" }),
+      ],
+      since: { acts: 0, hands: 0 },
+    });
+    const perCard = [...host.querySelectorAll(".changes-act-verb")]
+      .map((n) => Number.parseInt(n.textContent ?? "", 10));
+    expect(perCard).toEqual([2, 1]);
+    expect(host.querySelector(".changes-since")?.textContent)
+      .toContain(`${perCard.reduce((a, b) => a + b, 0)} acts in all`);
+  });
+
+  test("the unread summary counts acts too, not rows", () => {
+    const host = paint({
+      acts: [act({ file: "a.1.json" }), act({ file: "a.0.json" })],
+      since: { acts: 2, hands: 1 },
+    });
+    // Two acts in ONE row. A summary saying "1 act" above a card saying "2 revisions" is the
+    // contradiction this gate exists for.
+    expect(host.querySelector(".changes-since")?.textContent).toContain("2 acts");
+  });
+});
+
+describe("a claimed time", () => {
+  const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+  const now = Date.UTC(2026, 7, 14, 12, 0, 0);
+  const shape = (time: number) =>
+    paint({ acts: [act({ file: "t.0.json", claimedTime: time })], now })
+      .querySelector(".changes-act-when")?.textContent;
+
+  test("GATE A2.5: its precision follows its age", () => {
+    expect(shape(now - 4 * MINUTE)).toBe("4m ago");
+    // `5h 13m ago` is false precision -- nothing five hours old is improved by a minute.
+    expect(shape(now - 5 * HOUR - 13 * MINUTE)).toBe("5h ago");
+    expect(shape(now - 5 * DAY)).toBe("Sunday");
+    expect(new Set([shape(now - 4 * MINUTE), shape(now - 5 * HOUR), shape(now - 5 * DAY)]).size)
+      .toBe(3);
+  });
+});

@@ -17,17 +17,25 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     // not a navigation control, so this stop is pinned rather than skipped over.
     await expect(page.locator("#shelf-link")).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(page.locator(".record-path")).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(page.getByRole("button", { name: "Invite agent" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    const shortcutHelp = page.getByRole("button", { name: "Keyboard shortcuts" });
-    await expect(shortcutHelp).toBeFocused();
+    // F6's CONTROL, second in the tab order and invisible until it is reached. The keyboard-help
+    // popover that used to sit further along this cycle is gone; what replaced it is the rule
+    // that a shortcut is named where its action lives, and F6's action -- moving between regions
+    // -- had no control at all until this one. Reaching it by Tab from the top of the page is the
+    // point of it, so this stop is pinned by name rather than skipped over.
+    const skip = page.locator("#region-skip");
+    await expect(skip).toBeFocused();
+    await expect(skip).toHaveAttribute("aria-keyshortcuts", "F6 Shift+F6");
+    // ...and it DOES what the key does, not merely says so.
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("F6 / Shift+F6");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toHaveCount(0);
-    await expect(shortcutHelp).toBeFocused();
+    await expect(page.locator("#editor")).toBeFocused();
+    // Back to the masthead by the key, which lands on the region's first focusable -- the way
+    // out -- and then forward by Tab through the skip control to the record's own name.
+    await page.keyboard.press("Shift+F6");
+    await expect(page.locator("#shelf-link")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(skip).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".record-path")).toBeFocused();
     await page.keyboard.press("F6");
     await expect(page.locator("#editor")).toBeFocused();
     await page.keyboard.type("keyboard only text");

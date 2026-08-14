@@ -47,7 +47,7 @@ import { selectorFor } from "./thread-class.ts";
 import { renderThreadUnread } from "./marginalia.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
-import { installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
+import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { installImageZoom } from "./image-zoom.ts";
@@ -193,6 +193,13 @@ let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
 installKeyboardNavigation();
+// F6's control does what F6 does, by calling the SAME function -- not a second walk of the
+// regions that could drift from it. It is in the static page so the tab order is right before
+// the bundle lands; this is the moment it starts working. See `shortcuts.ts` on why F6 has a
+// control at all.
+document.getElementById("region-skip")?.addEventListener("click", (event) => {
+  focusNextRegion(document, (event as MouseEvent).shiftKey);
+});
 // ADR 023 amendment: the peer-render boundary rule (boundary-render.ts). Created in `load()`
 // alongside the commit scheduler it wraps; `refresh()` (module scope, called from `connect()`
 // only after `load()` has fully resolved) reaches it through this variable rather than a
@@ -816,9 +823,16 @@ const paintCommentControls = (): void => {
 // door (`writer.replyBlocks`) -- `writer` is null until `load()` finishes booting, which is the same
 // window every other write callback below guards for; a Send clicked before that has nothing to
 // send through yet.
+// The record's own directory, once the surface knows it. Null until `fetchDocDir()` resolves.
+let composerDocDir: string | null = null;
+
 const composer = createComposer({
   seats: menuSeats,
   mentionableSeats: () => cachedMentionable,
+  // WHERE AN UNHELD MENTION GETS ITS BRIEF. Read at paint time, not captured: `docDir` arrives
+  // with `load()` and this composer is built at module scope, so a captured value would be the
+  // `null` that means "no record path" forever -- which the refusal renders as offering nothing.
+  brief: () => ({ docDir: composerDocDir, butler: BUTLER }),
   // The write door is not open until `load()` finishes. Before this, `onSend` returned false
   // and the composer returned from `doSend` having told nobody -- a dead button. NOT a fix for
   // any reported bug; a silent path that was wrong either way.
@@ -1083,17 +1097,22 @@ const paintChanges = (): void => {
   changesControl.setState({ open: changesOpen, unseen: view.unseen });
   if (!changesOpen) return;
   const source = client;
-  // THE INK IS THE ROW, so every row is handed its own -- which is what makes this the one place
-  // the replays are counted. `groupInk` costs two `docAt` reads per ROW regardless of how many
-  // transactions the run holds, and `changesInk` memoizes on the span the ink was read from, so a
-  // repaint that changed nothing replays nothing.
+  // THE INK IS THE OPENED ROW, and this is the one place the replays are counted. `groupInk`
+  // costs two `docAt` reads per row regardless of how many transactions the run holds, and
+  // `changesInk` memoizes on the span the ink was read from, so a repaint that changed nothing
+  // replays nothing.
+  //
+  // ONLY OPENED ROWS PAY, since amendment 2. The collapsed card is three lines -- what happened,
+  // where, and the door -- so a pane showing forty closed rows now replays the document ZERO
+  // times where it used to replay it eighty. That is not an optimisation bolted on: it is what
+  // taking the ink off the collapsed card means, and putting the read back on every row would
+  // quietly restore the cost with nothing on screen to show for it.
   const ink = new Map<string, readonly ActInk[]>();
   const memberInk = new Map<string, readonly ActInk[]>();
   if (source !== null) {
     for (const group of view.groups) {
-      ink.set(group.key, changesInk(group, source));
-      // Only an OPENED run pays per-transaction. A closed one is a single row and reads as one.
       if (!expandedRows.has(group.key)) continue;
+      ink.set(group.key, changesInk(group, source));
       for (const act of group.acts) memberInk.set(act.file, actInk(act, source));
     }
   }
@@ -1514,7 +1533,10 @@ const load = async (): Promise<void> => {
   // loads, and again when the server has said where the record is. The second render is what
   // enables the copy-paste commands; before it they are visibly disabled rather than wrong.
   renderRecordTools($("record-tools"), { docDir: null, butler: BUTLER });
-  void fetchDocDir().then((dir) => renderRecordTools($("record-tools"), { docDir: dir, butler: BUTLER }));
+  void fetchDocDir().then((dir) => {
+    composerDocDir = dir;
+    renderRecordTools($("record-tools"), { docDir: dir, butler: BUTLER });
+  });
   paintAttention();
   installMastheadMeasure();
   syncCommentsSidebarVisibility();

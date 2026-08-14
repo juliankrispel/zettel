@@ -192,6 +192,37 @@ header#masthead {
   white-space: nowrap;
   border-radius: 2px;
 }
+/* F6's control: INVISIBLE UNTIL FOCUSED, so a shortcut gains a home without the chrome gaining
+   a surface. Not `display: none` and not `visibility: hidden` -- either would take it out of the
+   tab order, which is the one thing it exists to be in. It clips to a point and paints itself
+   into the masthead only when the keyboard arrives at it. */
+#region-skip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+#region-skip:focus-visible {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.45);
+  border-radius: 2px;
+  background: var(--paper-raised);
+  color: var(--accent);
+  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline-offset: 1px;
+}
 #shelf-link:hover { color: var(--ink); text-decoration: underline; }
 #shelf-link:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 1px; }
 
@@ -571,100 +602,10 @@ header#masthead {
   color: rgb(var(--ink-muted-rgb) / 0.72);
   white-space: nowrap;
 }
-.record-commands {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  letter-spacing: 0;
-  text-transform: none;
-}
-.record-command {
-  display: flex;
-}
-.record-command button {
-  border: 1px solid rgb(var(--accent-rgb) / 0.25);
-  border-radius: 2px;
-  background: rgb(var(--paper-raised-rgb) / 0.52);
-  color: var(--accent);
-  font: inherit;
-  font-size: 0.68rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  padding: 0.18rem 0.35rem;
-  cursor: pointer;
-}
-.record-command button:hover,
-.record-command button:focus-visible {
-  background: rgb(var(--accent-rgb) / 0.08);
-}
-.record-command button:focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.42);
-  outline-offset: 2px;
-}
-.record-command button:disabled {
-  opacity: 0.46;
-  cursor: not-allowed;
-  background: rgb(var(--paper-raised-rgb) / 0.22);
-}
-.record-copy-status {
-  display: inline-block;
-  min-height: 1rem;
-  font-size: 0.62rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--success);
-}
-.keyboard-help { position: relative; }
-.keyboard-help-trigger {
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.75rem;
-}
-.keyboard-help-popover {
-  position: absolute;
-  top: calc(100% + 0.45rem);
-  right: 0;
-  z-index: 42;
-  box-sizing: border-box;
-  width: min(26rem, calc(100vw - 1rem));
-  max-height: min(32rem, calc(100dvh - var(--masthead-height, 3.25rem) - 1rem));
-  overflow-y: auto;
-  padding: 0.8rem 0.9rem;
-  border: 1px solid rgb(var(--ink-soft-rgb) / 0.22);
-  border-radius: 3px;
-  background: var(--paper-raised);
-  color: var(--ink);
-  box-shadow: 0 6px 22px rgb(var(--shadow-rgb) / 0.14);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-  letter-spacing: 0;
-  text-transform: none;
-}
-.keyboard-help-popover h2 {
-  margin: 0 0 0.55rem;
-  font: inherit;
-  font-weight: 600;
-}
-.keyboard-help-popover dl { margin: 0; }
-.keyboard-help-popover dl > div {
-  display: grid;
-  grid-template-columns: minmax(8.5rem, 0.9fr) minmax(10rem, 1.2fr);
-  gap: 0.7rem;
-  padding: 0.28rem 0;
-  border-top: 1px solid rgb(var(--ink-soft-rgb) / 0.08);
-}
-.keyboard-help-popover dt,
-.keyboard-help-popover dd { margin: 0; }
-.keyboard-help-popover kbd {
-  color: var(--accent);
-  font: inherit;
-  font-weight: 600;
-}
-.keyboard-help-popover p {
-  margin: 0.65rem 0 0;
-  color: var(--ink-subtle);
-  font-size: 0.58rem;
-  line-height: 1.45;
-}
+/* THE RECORD COMMANDS AND THE KEYBOARD-HELP POPOVER retired here, together with the two things
+   they were: a button that could not know who you meant, and an index of keys nobody could find.
+   The brief they generated lives at the mention that wants it (`.composer-mention-refusal`); the
+   keys live on the controls that perform them. */
 .comment-controls {
   display: flex;
   align-items: center;
@@ -779,27 +720,10 @@ header#masthead .ui-tooltip {
        turned the compact masthead into a three-row mobile stack. */
     display: none;
   }
-  .record-commands {
-    flex-direction: row;
-  }
-  .record-command button,
   header#masthead .attention-bell,
   .comment-control-button {
     min-width: 2.75rem;
     height: 2.75rem;
-  }
-  .record-command button {
-    padding: 0.45rem 0.6rem;
-    white-space: nowrap;
-  }
-  .keyboard-help-popover {
-    position: fixed;
-    top: var(--masthead-height, 66px);
-    right: 0.5rem;
-  }
-  .keyboard-help-popover dl > div {
-    grid-template-columns: 1fr;
-    gap: 0.05rem;
   }
 }
 
@@ -2237,15 +2161,34 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
   font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; }
 
 .changes-act { border-top: 1px solid rgb(var(--accent-rgb) / 0.14); padding-bottom: 0.2rem; }
-.changes-act-go { display: flex; gap: 0.5rem; align-items: baseline; justify-content: space-between;
+/* THREE LINES COLLAPSED, and the card is laid out as lines rather than as a row with things in
+   it, because that is the constraint amendment 2 imposes: two lines inside the button, the
+   expand control below it. `.changes-act-line` is a BLOCK, so a where-list that grows cannot
+   push a second column out of the card -- it wraps within its own line and clips. */
+.changes-act-go { display: flex; flex-direction: column; gap: 0.15rem; align-items: stretch;
   width: 100%; border: 0; background: none; font: inherit; text-align: left;
   padding: 0.45rem 0.2rem 0.2rem; cursor: pointer; color: inherit; }
 .changes-act-go:hover { background: rgb(var(--accent-rgb) / 0.04); }
 .changes-act-go:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -2px; }
-.changes-act-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem; min-width: 0; }
+.changes-act-line { display: block; min-width: 0; }
+.changes-act-head { display: flex; gap: 0.5rem; align-items: baseline; justify-content: space-between; }
 /* The verb is what differs between rows, so it is what carries the weight. */
 .changes-act-verb { font-size: 0.76rem; font-weight: 600; color: var(--ink); }
-.changes-act-places { font-size: 0.68rem; color: var(--ink-subtle); min-width: 0; }
+/* ONE LINE, ALWAYS. `Architecture 8 · Presence 1` is short by construction -- three sections at
+   most, each label cut at its first colon -- and the ellipsis is the backstop for the heading
+   long enough to survive that cut. Never `flex-wrap`: a second row here is the fourth line the
+   card is not allowed to have. */
+.changes-act-places { display: block; font-size: 0.68rem; color: var(--ink-subtle);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changes-act-section { color: var(--ink-soft); }
+.changes-act-section-count { color: var(--ink-caption); font-variant-numeric: tabular-nums; }
+.changes-act-more { color: var(--ink-caption); font-style: italic; }
+/* The detail: one line per changed block, each with its own excerpt. This is where the block
+   paths the collapsed card stopped enumerating actually live. */
+.changes-detail { padding-left: 0.2rem; }
+.changes-blocks { list-style: none; margin: 0; padding: 0; }
+.changes-block { padding: 0.2rem 0 0.1rem; }
+.changes-block .changes-act-where { display: block; font-size: 0.66rem; margin-bottom: 0.1rem; }
 /* The address, visually distinct from the verb: the section quiet, the block itself in the
    document's own voice, so two rows under one heading cannot look alike. */
 .changes-act-where { display: inline; }
@@ -2641,10 +2584,61 @@ body.is-resizing-composer {
   background: rgb(var(--accent-rgb) / 0.08);
   box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.12);
 }
+/* AN UNMINTED MENTION, and why it is more than a grey word now. This chip used to say only
+   "this will not summon anyone", which is true of a typo and of a seat nobody has started yet --
+   two very different situations wearing one appearance. It now states which, and where the record
+   can be named it hands over the brief that starts the seat. */
 .composer-mention.plain {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.3rem;
   color: var(--ink-muted);
   font-style: italic;
   background: rgb(var(--ink-muted-rgb) / 0.08);
+}
+.composer-mention-refusal {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  font-style: normal;
+}
+.composer-mention-why { color: var(--ink-caption); }
+.composer-mention-brief {
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  padding: 0 0.15rem;
+  font: inherit;
+  font-size: 0.68rem;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.composer-mention-brief:hover { background: rgb(var(--accent-rgb) / 0.08); }
+.composer-mention-brief:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.45);
+  outline-offset: 1px;
+}
+/* OUT OF FLOW, and that is not decoration.
+
+   `#pane-composer` is a FIXED-HEIGHT flex column (`height: var(--composer-collapsed-height)`)
+   that is `position: sticky; bottom: 0`. A new child added to that flow does not make it taller
+   -- it makes the contents overflow and the sticky pin drift, so the composer stops sitting on
+   the pane's bottom edge. Measured in real Chromium by `docked-margin.e2e.ts`'s pin assertion,
+   which failed by more than its 2.5px tolerance the moment this span was added in flow. jsdom
+   does no layout, so all 77 unit files stayed green through it.
+   THE SAME CLASS AS `.masthead-inner`'s three tracks, in a different element: a container whose
+   geometry is declared once and silently contradicted by a new child. */
+.composer-copy-status {
+  position: absolute;
+  top: 0.1rem;
+  right: 0;
+  z-index: 1;
+  font-size: 0.62rem;
+  color: var(--success);
+  pointer-events: none;
 }
 .mention-menu {
   position: absolute;

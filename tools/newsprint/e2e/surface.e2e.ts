@@ -280,13 +280,18 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
     await expect(page.locator("#booting")).toBeHidden();
     await expect(page.locator("#record-tools")).toContainText(basename(s.rec));
     await expect(page.locator(".record-path")).toHaveAttribute("title", s.rec);
-    // Named by its accessible name, not by position. `.record-command` stopped being one command
-    // per element when record-tools.tsx gave `KeyboardHelp`'s root the same class to inherit the
-    // command styling (`className="record-command keyboard-help"`), so the bare descendant
-    // selector now resolves to two buttons and strict mode refuses it. The property is unchanged —
-    // the invite-agent command shows its own label — and `aria-label` is the one spelling of it
-    // that cannot be captured by a neighbour that happens to share a class.
-    await expect(page.locator('.record-command button[aria-label="Invite agent"]')).toHaveText("Invite agent");
+    // THE MASTHEAD CARRIES WHAT HAS AN ADDRESSEE. Invitation is a mention, not a control
+    // (docs/roadmap.zettel, 2026-08-12): the brief that button copied is generated per record AND
+    // per seat at the mention that wants it, which chrome could never do. The keyboard-help
+    // popover went with it, because every shortcut is now named by the control that performs its
+    // action (GATE 8, shortcuts.test.ts).
+    //
+    // Asserted in a REAL browser as well as in jsdom because this is where a control that
+    // survived under another name would still be visible.
+    await expect(page.locator(".record-commands")).toHaveCount(0);
+    await expect(page.locator('[aria-label="Invite agent"]')).toHaveCount(0);
+    await expect(page.locator('[aria-label="Keyboard shortcuts"]')).toHaveCount(0);
+    await expect(page.locator("#record-tools button")).toHaveCount(0);
   } finally {
     await s.stop();
   }

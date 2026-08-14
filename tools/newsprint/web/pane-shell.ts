@@ -1,5 +1,6 @@
 import { h, render } from "preact";
 import { PaneResizeView } from "./pane-resize-view.tsx";
+import { matchShortcut } from "./shortcuts.ts";
 
 const STORAGE_KEY = "newsprint:pane-width";
 const MIN_WIDTH_REM = 20;
@@ -150,7 +151,7 @@ export const createPaneShell = (opts: {
   // false, so Escape is the only document-level behavior this shell owns.
   const handleKeyDown = (event: KeyboardEvent): void => {
     if (!open) return;
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.defaultPrevented || !matchShortcut("close", event)) return;
     event.preventDefault();
     opts.onClose();
   };

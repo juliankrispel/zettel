@@ -1,17 +1,8 @@
 /** @jsxImportSource preact */
 import { agentColor } from "@zettel/marginalia";
 import { render } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
 import { initialOf } from "./mention-menu.ts";
 import { Button, Tooltip } from "./ui.tsx";
-
-export interface RecordCommand {
-  readonly label: string;
-  readonly command: string;
-  readonly copyText: string;
-  readonly tooltip: string;
-  readonly disabled?: boolean;
-}
 
 export interface RecordToolsOptions {
   readonly docDir: string | null;
@@ -60,35 +51,35 @@ export const recordDisplayName = (docDir: string | null): string => {
   return trimmed.split(/[\\/]/).at(-1) || docDir;
 };
 
-export const recordCommands = (opts: RecordToolsOptions): readonly RecordCommand[] => {
+/**
+ * A terminal-ready brief that starts one agent session on THIS record, as THIS seat.
+ *
+ * THE CAPABILITY SURVIVES ITS CHROME. This text used to be reachable only through the masthead's
+ * INVITE AGENT button, where the seat was a placeholder the reader had to substitute
+ * (`AGENT-SEAT`) because chrome has no addressee -- a button cannot know who you meant. The
+ * mention path does: you typed a seat. So the brief is now generated per record AND per seat, at
+ * the moment of intent, and the button that could not do that retires
+ * (`mention-brief.tsx`, and the ruling it quotes).
+ *
+ * `seat` is deliberately required rather than defaulted to the old placeholder. A brief with a
+ * hole in it is the thing being replaced, and a default would let one back in silently.
+ */
+export const agentBrief = (opts: RecordToolsOptions & { readonly seat: string }): string => {
   const cli = opts.cli ?? "zettel";
-  const agentSeat = "AGENT-SEAT";
   const dir = opts.docDir;
-  if (dir === null || dir.trim() === "") {
-    return [{
-      label: "Invite agent",
-      command: "",
-      copyText: "",
-      tooltip: "Record path unavailable; reopen with zettel edit to create a path-specific agent brief.",
-      disabled: true,
-    }];
-  }
+  if (dir === null || dir.trim() === "") return "";
   const qdir = shellQuote(dir);
   const qbutler = shellQuote(opts.butler || "BUTLER-URL");
-  const watch = command([cli, "--agent", agentSeat, "watch", qdir, "--butler", qbutler, "--next", "--json"]);
-  const tooltip = "Copy a terminal-ready brief for starting an agent watcher on this record.";
-  const brief = [
-    `Invite a Zettel agent session into ${qdir}.`,
-    `Choose the assigned seat for this exact session, or mint a fresh one under the agent's namespace such as agent/session-7f3a. Replace ${agentSeat} with that seat and wait for the next mention: ${watch}`,
+  const seat = opts.seat;
+  const watch = command([cli, "--agent", seat, "watch", qdir, "--butler", qbutler, "--next", "--json"]);
+  return [
+    `Invite a Zettel agent session into ${qdir} as ${seat}.`,
+    `Hold that seat and wait for the next mention: ${watch}`,
     `Reuse an existing seat only when explicitly resuming that same session; a live seat cannot be claimed twice.`,
     `Use the zettel CLI only. Do not edit, move, or delete files under ${qdir} directly.`,
-    `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${agentSeat} answer --butler ${qbutler} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
+    `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${seat} answer --butler ${qbutler} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
     `A wake is the start of a turn: answer acknowledges the mention; it is not completion. If the mention assigns work, do that work in this session after answering, report progress and completion back on the same thread via answer/reply, and resume watch only when idle or waiting on a human.`,
   ].join("\n");
-
-  return [
-    { label: "Invite agent", command: watch, copyText: brief, tooltip },
-  ];
 };
 
 const copyWithFallback = (text: string, doc: Document): boolean => {
@@ -198,85 +189,19 @@ const RecordPresence = ({ seats, now }: PresenceProps) => (
 
 interface RecordToolsProps {
   readonly opts: RecordToolsOptions;
-  readonly win: Window;
 }
 
-const SHORTCUTS: readonly { readonly keys: string; readonly action: string }[] = [
-  { keys: "F6 / Shift+F6", action: "next / previous app region or embedded control" },
-  { keys: "Alt+F10", action: "focus tools for selected text" },
-  { keys: "Cmd/Ctrl+Shift+M", action: "comment on selected document text" },
-  { keys: "Cmd/Ctrl+Enter", action: "send a reply or save an edit" },
-  { keys: "Cmd/Ctrl+B / I / K / E", action: "bold, italic, link, or inline code" },
-  { keys: "Cmd/Ctrl+Alt+0–3", action: "paragraph or heading level" },
-  { keys: "Escape", action: "close the active menu or thread" },
-];
+// THE KEYBOARD-HELP POPOVER RETIRED HERE, and with it the hand-kept list of seven key strings
+// that lived beside it. It was not wrong; it was UNREACHABLE -- an index you have to already
+// suspect exists, open, read and remember, while the place you are standing when you want a
+// shortcut is in front of the control. `shortcuts.ts` is what replaced it: every shortcut is
+// named by the control that performs its action, and GATE 8 enforces that for every entry.
+//
+// The list is not simply gone. Two of its seven lines named keystrokes with NO control anywhere
+// on the page (Cmd/Ctrl+B and Cmd/Ctrl+I), which is what a popover can hide and a rule cannot.
 
-const KeyboardHelp = () => {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const panelId = "newsprint-keyboard-shortcuts";
-
-  useEffect(() => {
-    if (!open || root.current === null) return;
-    const doc = root.current.ownerDocument;
-    const onPointerDown = (event: Event): void => {
-      if (event.target instanceof Node && root.current?.contains(event.target)) return;
-      setOpen(false);
-    };
-    doc.addEventListener("pointerdown", onPointerDown, true);
-    return () => {
-      doc.removeEventListener("pointerdown", onPointerDown, true);
-    };
-  }, [open]);
-
-  return (
-    <div
-      className="record-command keyboard-help"
-      ref={root}
-      onFocusOut={(event) => {
-        const next = event.relatedTarget;
-        if (open && (!(next instanceof Node) || !event.currentTarget.contains(next))) setOpen(false);
-      }}
-      onKeyDown={(event) => {
-        if (!open || event.key !== "Escape") return;
-        // Keep dismissal local to the focused layer. A document effect races the first key after
-        // opening and also lets Escape fall through to the non-modal thread pane underneath.
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-      }}
-    >
-      <Button
-        className="keyboard-help-trigger"
-        aria-label="Keyboard shortcuts"
-        aria-expanded={open}
-        aria-controls={panelId}
-        tooltip="Keyboard shortcuts"
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span aria-hidden="true">⌨</span>
-      </Button>
-      {open && (
-        <div id={panelId} className="keyboard-help-popover" role="dialog" aria-label="Keyboard shortcuts">
-          <h2>Keyboard shortcuts</h2>
-          <dl>
-            {SHORTCUTS.map(({ keys, action }) => (
-              <div key={keys}>
-                <dt><kbd>{keys}</kbd></dt>
-                <dd>{action}</dd>
-              </div>
-            ))}
-          </dl>
-          <p>Within a region, use Tab normally. In the document, Tab keeps its editing meaning: list depth.</p>
-        </div>
-      )}
-    </div>
-  );
-};
-
-const RecordTools = ({ opts, win }: RecordToolsProps) => {
-  const [copyStatus, setCopyStatus] = useState("");
-  return <div className="record-toolbar">
+const RecordTools = ({ opts }: RecordToolsProps) => (
+  <div className="record-toolbar">
     <div className="record-summary">
       <Tooltip label={opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`}>
         {(tooltipProps) => (
@@ -287,30 +212,8 @@ const RecordTools = ({ opts, win }: RecordToolsProps) => {
       </Tooltip>
     </div>
     <RecordPresence seats={[]} />
-    <div className="record-commands">
-      {recordCommands(opts).map((item) => (
-        <div className="record-command" key={item.label}>
-          <Button
-            aria-label={item.label}
-            disabled={item.disabled}
-            tooltip={item.command === "" ? item.tooltip : `${item.tooltip}\n\n${item.command}`}
-            onClick={() => {
-              void copyText(item.copyText, win).then(
-                () => setCopyStatus(`copied ${item.label.toLowerCase()}`),
-                () => setCopyStatus("clipboard unavailable"),
-              );
-            }}
-          >
-            {item.label}
-          </Button>
-        </div>
-      ))}
-      <KeyboardHelp />
-      <span className="record-copy-status" role="status">{copyStatus}</span>
-    </div>
   </div>
-  ;
-};
+);
 
 export const renderRecordPresence = (
   host: HTMLElement,
@@ -325,5 +228,5 @@ export const renderRecordPresence = (
 };
 
 export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): void => {
-  render(<RecordTools opts={opts} win={host.ownerDocument.defaultView ?? window} />, host);
+  render(<RecordTools opts={opts} />, host);
 };

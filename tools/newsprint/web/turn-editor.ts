@@ -21,6 +21,7 @@ import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
 import { createReplyEditor } from "./reply-editor.ts";
 import { replyBlocksFromDoc, replyBlocksToDoc } from "./reply-doc.ts";
+import { matchShortcut } from "./shortcuts.ts";
 
 export interface TurnEditor {
   /** The reply being edited. */
@@ -78,7 +79,7 @@ export const mountTurnEditor = (opts: {
   // Escape abandons, matching the mention menu's own dismissal.
   const onKeyDown = (e: KeyboardEvent): void => {
     if (e.key === "Escape") { e.preventDefault(); cancel(); return; }
-    if (e.key !== "Enter" || (!e.metaKey && !e.ctrlKey)) return;
+    if (!matchShortcut("send", e)) return;
     e.preventDefault();
     save();
   };
