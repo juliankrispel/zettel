@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { serveRoots } from "../../butler/src/serve.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 import { handshake } from "./handshake.ts";
@@ -162,6 +163,17 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const server = serveRoots(roots, {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
+    // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
+    // the seat it is writing as -- so an unseated link from the shelf would be an error page one
+    // click after the shelf did its job. The per-document seat first, since that is the one this
+    // person chose for this document; the global default second. Both are read from disk here
+    // rather than in the server, which has no business knowing where seats are written down.
+    //
+    // Deliberately NOT gated on `globalSeatIsReadable()`. That gate stops a SCRIPTED write from
+    // silently borrowing a human's name when nobody is at the terminal; this is a link rendered
+    // for a person who is about to click it in their own browser, on their own machine, which is
+    // the interactive case the gate exists to protect rather than an end-run around it.
+    seatFor: (docPath: string) => readStoredSeat(docPath)?.seat ?? readGlobalSeat()?.seat ?? null,
     // STOPPING IS MORE THAN CLOSING A SOCKET, so the server hands it back here: only this process
     // knows a discovery note exists, and only `releaseServer` may remove it (pid AND epoch). The
     // route has already answered by the time this runs -- see butler's serve.ts.

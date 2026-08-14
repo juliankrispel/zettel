@@ -384,6 +384,9 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Serves every document under your configured folders, from one process.\n" +
       "The shelf is at /, and each document is at /<name>/ — the same names\n" +
+      "'zettel roots' explains. Opened in a browser, / is a page listing every\n" +
+      "document with a link into it; asked for by anything else it stays the JSON\n" +
+      "list it has always been.\n" +
       "'zettel roots' explains. It prints each document's URL as it starts, so\n" +
       "the way in is on screen rather than inferred from a name and an origin.\n" +
       "It binds a port the operating system chooses, on\n" +

@@ -6,6 +6,7 @@ import { idleWatch, type IdleExit } from "./idle.ts";
 import { createRecord, type RecordOptions, type ServedRecord } from "./server.ts";
 import { refusalFor, resolve as resolveName, shelfFor, type Shelf } from "../../zettel-cli/src/shelf.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
+import { prefersHtml, shelfPage } from "./shelf-page.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
@@ -46,6 +47,15 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * predates the merge wants. Present means `GET /<name>/` is the editor.
    */
   readonly staticDir?: string;
+  /**
+   * Which seat to offer for a document on the shelf page, given its directory.
+   *
+   * A FUNCTION rather than a map, and injected rather than read here, because where a person's
+   * seats are written down is the CLI's business: this server relays records and would other-
+   * wise have to grow an opinion about a config file it has no other reason to know exists.
+   * Absent, shelf links carry no seat -- which is what every test that predates the page wants.
+   */
+  readonly seatFor?: (docPath: string) => string | null;
   /**
    * "I was asked to stop" — told to whoever OWNS this server, because stopping is more than
    * closing a socket.
@@ -119,7 +129,7 @@ interface ShelfEntry { readonly name: string; readonly path: string }
 
 export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): Server => {
   const idle = idleWatch(opts.idleExit);
-  const { idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, ...recordOpts } = opts;
+  const { idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor, ...recordOpts } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
   // builds -- and, when the caller supplied it, the same one it wrote in the discovery file.
   const epoch = givenEpoch ?? randomUUID();
@@ -289,7 +299,22 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
       return sendJson(res, 200, helloJson());
     }
 
-    if (pathname === "/" || pathname === "") return sendJson(res, 200, shelfJson());
+    if (pathname === "/" || pathname === "") {
+      // ONE URL, TWO REPRESENTATIONS, decided by what the caller asked for. `/` is the only root
+      // path that cannot collide with a document name, so it has to be both the machine list and
+      // the page a person is handed. `prefersHtml` requires an EXPLICIT `text/html`, so a bare
+      // wildcard -- every fetch() and curl, the editor page here included -- still gets JSON.
+      if (prefersHtml(req.headers.accept)) {
+        const docs = refreshed().docs.map((doc) => ({
+          name: doc.name,
+          path: doc.path,
+          seat: seatFor === undefined ? null : seatFor(doc.path),
+        }));
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        return void res.end(shelfPage(docs, roots));
+      }
+      return sendJson(res, 200, shelfJson());
+    }
 
     const hit = split(pathname);
     if (hit === null) {
