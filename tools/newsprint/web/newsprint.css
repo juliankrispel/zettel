@@ -2621,11 +2621,24 @@ body.is-resizing-composer {
   outline: 2px solid rgb(var(--accent-rgb) / 0.45);
   outline-offset: 1px;
 }
+/* OUT OF FLOW, and that is not decoration.
+
+   `#pane-composer` is a FIXED-HEIGHT flex column (`height: var(--composer-collapsed-height)`)
+   that is `position: sticky; bottom: 0`. A new child added to that flow does not make it taller
+   -- it makes the contents overflow and the sticky pin drift, so the composer stops sitting on
+   the pane's bottom edge. Measured in real Chromium by `docked-margin.e2e.ts`'s pin assertion,
+   which failed by more than its 2.5px tolerance the moment this span was added in flow. jsdom
+   does no layout, so all 77 unit files stayed green through it.
+   THE SAME CLASS AS `.masthead-inner`'s three tracks, in a different element: a container whose
+   geometry is declared once and silently contradicted by a new child. */
 .composer-copy-status {
-  display: block;
-  min-height: 0.9rem;
+  position: absolute;
+  top: 0.1rem;
+  right: 0;
+  z-index: 1;
   font-size: 0.62rem;
   color: var(--success);
+  pointer-events: none;
 }
 .mention-menu {
   position: absolute;
