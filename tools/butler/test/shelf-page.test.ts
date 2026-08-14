@@ -1,0 +1,162 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { serveRoots } from "../src/serve.ts";
+import { prefersHtml, shelfPage } from "../src/shelf-page.ts";
+
+// THE SHELF IS TWO THINGS AT ONE ADDRESS.
+//
+// `GET /` is the list every machine client reads AND the page a person is handed, because `/` is
+// the only root path that cannot collide with a document name -- a folder called `shelf.zettel`
+// legitimately answers to `/shelf/`. So these gates are mostly about the SEAM: that asking one way
+// never gets you the other, and in particular that the page never displaces the JSON, since this
+// project's own editor reads that JSON to find its own directory.
+
+const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
+
+const bootRoot = (...names: readonly string[]): string => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "shelf-")));
+  for (const name of names) {
+    const dir = join(root, `${name}.zettel`);
+    mkdirSync(join(dir, "txns"), { recursive: true });
+    writeFileSync(join(dir, "base.json"), JSON.stringify({ blocks: [] }));
+  }
+  return root;
+};
+
+const serving = async (roots: readonly string[]): Promise<{ base: string; stop: () => Promise<void> }> => {
+  const server = serveRoots(roots);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const { port } = server.address() as AddressInfo;
+  return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
+};
+
+test("a browser asking for / gets a page listing every document, each linking to its own address", async () => {
+  const { base, stop } = await serving([bootRoot("margin", "roadmap")]);
+  try {
+    const res = await fetch(base, { headers: { accept: BROWSER } });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+    const html = await res.text();
+    for (const name of ["margin", "roadmap"]) {
+      assert.ok(html.includes(`href="/${name}/"`), `the page must link to ${name}, got:\n${html}`);
+      assert.ok(html.includes(`>${name}<`), `and name it, got:\n${html}`);
+    }
+  } finally { await stop(); }
+});
+
+test("the JSON answer at / survives the page: a wildcard Accept is still the machine list", async () => {
+  // THE REGRESSION THIS EXISTS FOR. `fetch()` sends `*/*`, and the editor page calls `GET /` to
+  // find its own directory. If content negotiation treated "anything" as "html", every existing
+  // client of this route would start receiving a document listing page instead of the list.
+  const { base, stop } = await serving([bootRoot("margin")]);
+  try {
+    for (const accept of ["*/*", "application/json", undefined]) {
+      const res = await fetch(base, accept === undefined ? {} : { headers: { accept } });
+      assert.match(
+        res.headers.get("content-type") ?? "", /application\/json/,
+        `Accept: ${accept ?? "(absent)"} must still be answered with the list`,
+      );
+      const shelf = (await res.json()) as { name: string; path: string }[];
+      assert.equal(shelf.length, 1);
+      assert.equal(shelf[0]!.name, "margin");
+      assert.ok(shelf[0]!.path.endsWith("margin.zettel"), "and the path the editor needs");
+    }
+  } finally { await stop(); }
+});
+
+test("prefersHtml answers on an explicit text/html and on nothing else", () => {
+  assert.equal(prefersHtml(BROWSER), true, "a browser address bar");
+  assert.equal(prefersHtml("text/html"), true);
+  assert.equal(prefersHtml("*/*"), false, "a wildcard means anything, and anything is not a request for html");
+  assert.equal(prefersHtml("application/json"), false);
+  assert.equal(prefersHtml(undefined), false);
+  // The one thing a caller can say that explicitly REFUSES html. Getting html anyway would be
+  // worse than never negotiating at all.
+  assert.equal(prefersHtml("text/html;q=0,application/json"), false, "q=0 is a refusal, not a preference");
+});
+
+test("a document whose name is markup appears as text, not as markup", () => {
+  // Names come from the FILESYSTEM, so they are not a trusted vocabulary: `a<b&c.zettel` is a
+  // legal directory. On the page that is text.
+  const html = shelfPage([{ name: "a<b&c", path: "/notes/a<b&c.zettel" }], ["/notes"]);
+  assert.ok(!html.includes("<b&c"), `the raw name must not reach the markup, got:\n${html}`);
+  assert.ok(html.includes("a&lt;b&amp;c"), `it must appear escaped, got:\n${html}`);
+});
+
+test("an empty shelf says so out loud, and names the verb that changes it", () => {
+  // Configured roots with nothing under them is a real state and a confusing one: a blank page
+  // reads as a broken server. The banner makes the same statement for the same reason.
+  const html = shelfPage([], ["/notes"]);
+  assert.match(html, /no documents yet/i, `an empty shelf must say so, got:\n${html}`);
+  assert.match(html, /zettel roots add/, `and name the way out, got:\n${html}`);
+});
+
+test("documents are grouped under the root they were found in, longest match winning", () => {
+  // Roots may nest through symlinks or later edits, and the heading has to name the folder that
+  // actually holds the document rather than the first one that happens to be a prefix of it.
+  const html = shelfPage(
+    [{ name: "deep", path: "/notes/inner/deep.zettel" }, { name: "top", path: "/notes/top.zettel" }],
+    ["/notes", "/notes/inner"],
+  );
+  const inner = html.indexOf("/notes/inner");
+  const deep = html.indexOf(">deep<");
+  assert.ok(inner !== -1 && deep > inner, `deep belongs under the inner root, got:\n${html}`);
+});
+
+test("a document under no configured root is still listed rather than silently dropped", () => {
+  // A shelf that omits something the server is actually serving is worse than an odd heading:
+  // the page is how a person finds out what exists.
+  const html = shelfPage([{ name: "stray", path: "/elsewhere/stray.zettel" }], ["/notes"]);
+  assert.ok(html.includes('href="/stray/"'), `the stray document must still be reachable, got:\n${html}`);
+});
+
+test("a shelf link carries the seat, because the page refuses a URL that does not name one", () => {
+  // The editor throws on a missing `?as=`. An unseated shelf link would therefore be an error page
+  // one click after the shelf did its job, which is the whole loop this page exists to close.
+  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: "julian-krispel" }], ["/notes"]);
+  assert.ok(html.includes('href="/margin/?as=julian-krispel"'), `got:\n${html}`);
+});
+
+test("a seat with characters that mean something in a URL is encoded, not pasted", () => {
+  // Agent seats are namespaced with a slash (`agent/session-7f3a`), which is a path separator in
+  // the href it is being written into.
+  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: "agent/session-7f3a" }], ["/notes"]);
+  assert.ok(html.includes("as=agent%2Fsession-7f3a"), `the seat must be encoded, got:\n${html}`);
+  assert.ok(!html.includes("as=agent/session"), `and never raw, got:\n${html}`);
+});
+
+test("with no seat resolvable the document is still listed, rather than hidden", () => {
+  // A shelf that omits what it cannot fully describe is a shelf that lies about what exists. The
+  // page's own refusal is a better teacher than an absence.
+  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: null }], ["/notes"]);
+  assert.ok(html.includes('href="/margin/"'), `got:\n${html}`);
+});
+
+test("the server puts the resolver's seat into the links it serves", async () => {
+  const root = bootRoot("margin");
+  const server = serveRoots([root], { seatFor: (p) => (p.endsWith("margin.zettel") ? "julian-krispel" : null) });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const html = await (await fetch(`http://127.0.0.1:${port}/`, { headers: { accept: BROWSER } })).text();
+    assert.ok(html.includes('href="/margin/?as=julian-krispel"'), `got:\n${html}`);
+  } finally { await new Promise<void>((r) => server.close(() => r())); }
+});
+
+test("with nothing to seat any link, the page says why rather than letting the click fail", () => {
+  // A FRESH MACHINE IS THIS CASE. The interactive `init` prompt does not persist the name it asks
+  // for, so a person can have used the CLI and still have nothing stored — and every link here
+  // would then land on the editor's "missing ?as=" refusal, with no hint of what to do about it.
+  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: null }], ["/notes"]);
+  assert.match(html, /no seat is stored/i, `the page must say what is missing, got:\n${html}`);
+  assert.match(html, /zettel seat --global/, `and name the command that fixes it, got:\n${html}`);
+});
+
+test("when the seats are known the page does not nag about seats", () => {
+  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: "julian" }], ["/notes"]);
+  assert.doesNotMatch(html, /no seat is stored/i, `got:\n${html}`);
+});

@@ -24,6 +24,10 @@
   </head>
   <body>
     <header id="masthead">
+      <!-- The way back out. A plain anchor to the server root, not a scripted control: the shelf
+           is at the origin whatever document this is, and a navigation affordance that stops
+           working when the bundle fails to load is the one you needed most at that moment. -->
+      <a id="shelf-link" href="/" title="every document on this server">documents</a>
       <div class="masthead-inner">
         <div id="record-tools"></div>
         <div id="attention"></div>

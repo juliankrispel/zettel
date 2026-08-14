@@ -171,13 +171,30 @@ header#masthead {
   backdrop-filter: blur(8px);
   font-size: 0.72rem;
   color: var(--ink-muted);
-  /* `header#masthead` has TWO children: `.masthead-inner`'s three-track grid, and the
-     reader-local controls beside it. Flex, not absolute positioning, so they claim real space
-     from the header's own box instead of floating over whatever `.masthead-inner`'s own
-     right-aligned children (#comment-controls) happen to be occupying at that same offset. */
+  /* `header#masthead` has THREE children: the #shelf-link back out, `.masthead-inner`'s
+     three-track grid, and the reader-local controls beside it. Flex, not absolute positioning,
+     so they claim real space from the header's own box instead of floating over whatever
+     `.masthead-inner`'s own right-aligned children (#comment-controls) happen to be occupying
+     at that same offset. */
   display: flex;
   align-items: center;
 }
+/* The door back to the shelf. Sized and coloured like the masthead's other quiet text so it
+   reads as chrome rather than as part of the document, and given a real focus ring because it
+   is the first thing in the tab order on every page. */
+#shelf-link {
+  flex: 0 0 auto;
+  padding: 0.15rem max(0.6rem, 1vw) 0.15rem max(1rem, 2vw);
+  color: var(--ink-muted);
+  text-decoration: none;
+  letter-spacing: 0.08em;
+  text-transform: lowercase;
+  white-space: nowrap;
+  border-radius: 2px;
+}
+#shelf-link:hover { color: var(--ink); text-decoration: underline; }
+#shelf-link:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 1px; }
+
 .masthead-inner {
   display: grid;
   /* THREE children -- #record-tools, #attention, #comment-controls -- so three tracks. This

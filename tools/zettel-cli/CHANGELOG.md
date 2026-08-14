@@ -10,6 +10,23 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.14.0
+
+- **The shelf has a page.** Opened in a browser, `/` now lists every document this server holds,
+  grouped by the folder it was found in, each linking straight into it. Asked for by anything
+  else — `fetch`, `curl`, the editor page itself — it is the same JSON list as before; the two
+  are told apart by an explicit `text/html`, never by a wildcard. `/` has to carry both, because
+  it is the only root path that cannot collide with a document: a folder named `shelf.zettel`
+  legitimately answers to `/shelf/`.
+- **The editor has a way back out.** A `documents` link in the masthead returns to the shelf from
+  any document. It is a plain anchor, so it works before the bundle loads and when it fails to,
+  and it is the masthead's first keyboard stop.
+- **Shelf links carry your seat**, resolved per document and falling back to your global one,
+  because the editor refuses a URL that does not name who you are writing as — an unseated link
+  would have been an error page one click after the shelf did its job. With no seat stored
+  anywhere, the page says so and names `zettel seat --global`, rather than handing out links
+  that fail on arrival.
+
 ## 0.13.0
 
 - **`zettel serve` prints each document's URL**, not just its name beside an origin. The name

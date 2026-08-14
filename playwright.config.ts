@@ -44,11 +44,18 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
   ],
-  // Serves the view-dom demo pages only. `reuseExistingServer` keeps a focused
+  // Serves the view-dom demo pages only.
+  //
+  // `< /dev/zero` is load-bearing: esbuild --serve EXITS when its stdin closes, and Playwright
+  // gives a webServer no stdin, so without it this command can never start -- it only ever
+  // appeared to work because `reuseExistingServer` adopted a server somebody had left running,
+  // which made a cold machine the only place the defect was visible. /dev/zero rather than the
+  // usual `sleep | ` because a held-open pipe is a second process to leak, and one of those ran
+  // here for ten days. `reuseExistingServer` keeps a focused
   // `--project=newsprint` run cheap when one is already up; when it is not, the build cost is
   // the price of one command that runs everything.
   webServer: {
-    command: "pnpm demo:build:m1-ime && pnpm demo:build && pnpm demo:build:playground && pnpm demo:build:table && pnpm demo:build:figure && pnpm demo:build:spans && npx esbuild --servedir=packages/view-dom/demo --serve=127.0.0.1:5599",
+    command: "pnpm demo:build:m1-ime && pnpm demo:build && pnpm demo:build:playground && pnpm demo:build:table && pnpm demo:build:figure && pnpm demo:build:spans && npx esbuild --servedir=packages/view-dom/demo --serve=127.0.0.1:5599 < /dev/zero",
     url: "http://127.0.0.1:5599",
     reuseExistingServer: true,
   },

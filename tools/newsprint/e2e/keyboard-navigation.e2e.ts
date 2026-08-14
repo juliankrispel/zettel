@@ -12,6 +12,11 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
 
     // F6 enters the masthead, then the document. No click is needed to begin writing.
     await page.keyboard.press("F6");
+    // The way out of this document is the masthead’s first stop, because F6 cycles by DOM order
+    // and the shelf link opens the header. A navigation control that a keyboard cannot reach is
+    // not a navigation control, so this stop is pinned rather than skipped over.
+    await expect(page.locator("#shelf-link")).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(page.locator(".record-path")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Invite agent" })).toBeFocused();
