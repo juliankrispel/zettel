@@ -613,6 +613,13 @@ const setPaneStack = (next: PaneStackState): void => {
 
   const paneEl = document.getElementById("pane");
   if (paneEl !== null) {
+    // WHAT FRAME IS ON TOP, for the sheet. The Margin's organs -- `#pane-body` and the reply
+    // composer -- belong to a THREAD, not to the Comments root: a composer offering to write into
+    // a thread that is not open, sitting above the list of threads, is an offer with no
+    // addressee. `data-occupant` cannot answer this, because the root is `comments` either way.
+    const frame = topOf(paneStack);
+    if (frame === null) delete paneEl.dataset["frame"];
+    else paneEl.dataset["frame"] = frame.kind;
     renderPaneStackHeader(paneEl, paneStack, {
       onBack: () => setPaneStack(popStack(paneStack)),
       onClose: () => setPaneStack(closeStack()),

@@ -2158,13 +2158,28 @@ body.is-resizing-pane {
   line-height: 1.5;
 }
 
-/* ONE DOCK, TWO OCCUPANTS -- and only the CONTENTS fork. `#pane-body` and `#pane-composer` are
-   MARGIN organs and they are not merely idle under this occupant: `#pane-body` is `flex: 1 0
-   auto`, so it would spend the dock's whole height before the ledger got a pixel, and the
-   composer offers a place to write into a thread that is not open. The frame, the width
-   reservation and the resize edge stay `#pane`'s, untouched and unduplicated. */
-#pane[data-occupant="changes"] > #pane-body,
-#pane[data-occupant="changes"] > #pane-composer { display: none; }
+/* ONE DOCK, MANY ROOTS -- and only the CONTENTS fork. `#pane-body` and `#pane-composer` are
+   THREAD organs and they are not merely idle elsewhere: `#pane-body` is `flex: 1 0 auto`, so it
+   would spend the dock's whole height before a root got a pixel, and the composer offers a place
+   to write into a thread that is not open. The frame, the width reservation and the resize edge
+   stay `#pane`'s, untouched and unduplicated.
+
+   KEYED ON THE FRAME, NOT THE ROOT, and that distinction was found by looking at the real page.
+   `[data-occupant="changes"]` was enough while a thread WAS an occupant; a thread is a frame
+   pushed onto the Comments root now, so the root is `comments` whether the reader is looking at
+   the list or at a thread inside it -- and an occupant-keyed rule left the reply composer sitting
+   above the list of threads, offering to write into nothing. */
+#pane:not([data-frame="thread"]) > #pane-body,
+#pane:not([data-frame="thread"]) > #pane-composer { display: none; }
+
+/* Every root reads in the same measure the Margin does. Without this the rows run to the pane's
+   own edge and clip against the window -- the constraint lived on `.pane-context`/`.pane-replies`
+   (thread organs), so each new root arrived unmeasured. */
+#pane-changes, #pane-comments, #pane-notifications {
+  box-sizing: border-box;
+  width: min(100%, 42ch);
+  margin-inline: auto;
+}
 
 /* ---- the pane stack ---------------------------------------------------------------
    ONE header for every root and every depth: [back] Title [close]. If you find yourself adding

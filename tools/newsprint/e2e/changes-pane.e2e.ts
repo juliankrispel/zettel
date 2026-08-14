@@ -141,6 +141,18 @@ test("the dock holds one occupant at a time and reserves its width once", async 
     await page.locator("#rail > .rail-card").first().click();
     await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "comments");
     await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Thread");
+    // THE THREAD ORGANS FOLLOW THE FRAME, NOT THE ROOT, and this is a browser gate because jsdom
+    // does no layout and could not see it. `#pane-body` and the reply composer belong to a
+    // THREAD; while the Comments LIST is showing, the root is still `comments`, so a rule keyed
+    // on the occupant left a composer offering to write into nothing sitting above the roster.
+    await expect(page.locator("#pane")).toHaveAttribute("data-frame", "thread");
+    await expect(page.locator("#pane-composer")).toBeVisible();
+    await page.locator(".pane-stack-back").click();
+    await expect(page.locator("#pane")).toHaveAttribute("data-frame", "root");
+    await expect(page.locator("#pane-composer")).toBeHidden();
+    await expect(page.locator("#pane-body")).toBeHidden();
+    await page.locator(".comments-row").first().click();
+    await expect(page.locator("#pane-composer")).toBeVisible();
     await expect(page.locator(".pane-stack-back")).toHaveAttribute("aria-label", "Back to Comments");
     expect(await page.evaluate(() => getComputedStyle(document.body).paddingRight)).toBe(reserved);
 
