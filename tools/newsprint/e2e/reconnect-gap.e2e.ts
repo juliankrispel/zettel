@@ -111,6 +111,6 @@ test("a page reload's disconnect-to-reconnect gap stays far below the idle-exit 
     // slower, this fails while there is still an enormous margin to N -- which is the point.
     expect(worst).toBeLessThan(15_000);
   } finally {
-    session?.stop();
+    await session?.stop();
   }
 });

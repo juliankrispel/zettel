@@ -1,11 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   BUTLER_ENTRY, CLI_ENTRY, TSX_LOADER,
-  freePort, startSession as start, txnNames, typeInto, waitFor, waitUntilReady, zettel,
+  startSession as start, txnNames, typeInto, waitFor, waitUntilReady, zettel,
   type Session,
 } from "./harness.ts";
 
@@ -13,7 +13,7 @@ import {
 //
 //   1. A stranger answers "Who are you?" with `Julian Krispel`, confirms the normalized seat,
 //      and the live editor round-trips a keystroke end-to-end into the record.
-//   6. The butler is killed mid-session; the surface tells the human, on screen, within one
+//   6. The record server is killed mid-session; the surface tells the human, on screen, within one
 //      commit cycle — rather than console.error-ing while the editor keeps taking keystrokes.
 //
 // Neither is expressible in jsdom: gate 1 is a keystroke through a contenteditable into a
@@ -46,6 +46,28 @@ const meterPosts = (page: Page): Promise<void> =>
 const readMeter = (page: Page): Promise<PostMeter> =>
   page.evaluate(() => (window as unknown as { __meter: PostMeter }).__meter);
 
+/**
+ * Put a record server back at the EXACT address the killed one held — the only thing that can make
+ * "and it heals" mean anything.
+ *
+ * The page has unsaved words in it, so the property under test is that it recovers WITHOUT a
+ * reload; a reload is precisely the thing that would lose them. That rules out starting a second
+ * `zettel serve`: it binds `127.0.0.1:0` by design (the OS chooses, the discovery note records),
+ * so it can never land back on the address this tab is talking to.
+ *
+ * The single-document butler can, because it takes the port. It serves every route under the
+ * document's own name — `candidatesFor()` on `<home>/r.zettel` gives `r`, the same module the
+ * shelf names documents through — so `/r/doc`, `/r/txn` and `/r/events` are exactly where the page
+ * is already asking. What comes back is a different PROCESS at the same ADDRESS, which is what the
+ * user's own recovery looks like too.
+ *
+ * Spawned by this test, so this test may signal it.
+ */
+const reviveAt = (s: Session): ChildProcess =>
+  spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, s.rec, String(s.port)], {
+    stdio: "ignore", env: { ...process.env, PORT: String(s.port) },
+  });
+
 // ---- GATE 1 ----------------------------------------------------------------
 
 test("a keystroke typed under the prompt-confirmed seat reaches the record and comes back", async ({ page }) => {
@@ -75,7 +97,7 @@ test("a keystroke typed under the prompt-confirmed seat reaches the record and c
     // Nothing was failing, so nothing was claimed to be.
     await expect(page.locator("#alarm")).toBeHidden();
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -117,50 +139,82 @@ test("pasted text reaches the record, blocks and all", async ({ page, context })
     await expect(page.locator("#editor")).toContainText("pasted second line");
     await expect(page.locator("#alarm")).toBeHidden();
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
 test("`zettel edit` itself opens a surface that writes", async () => {
-  // The verb the stranger actually runs, end to end: it spawns both servers, bakes the seat
-  // into the URL, and that URL must be one the record server will accept writes from.
-  const home = mkdtempSync(join(tmpdir(), "newsprint-edit-"));
+  // The verb the stranger actually runs, end to end. What it DOES has changed completely and what
+  // it must PROVE has not: the URL it hands a browser names a real page, carries the seat, and is
+  // one the record server will accept writes at.
+  //
+  // `edit` no longer spawns anything of its own — no `--port`, no `--butler-port`, no two children
+  // whose stdout it scrapes for ports. It finds a server or starts ONE (ensure-server.ts), works
+  // out this document's name on that server's own shelf, prints the address, and EXITS. So this
+  // test now provides the two things a first run needs — a root, and somewhere private to keep the
+  // discovery note — and then reads the verb's own banner.
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "newsprint-edit-")));
   const rec = join(home, "r.zettel");
+  // XDG_STATE_HOME is not tidiness here: without it, `edit` reads the DEVELOPER's discovery note,
+  // finds their real running server, and this test starts editing their actual documents.
+  const env = {
+    ...process.env, ZETTEL_AGENT: "",
+    XDG_CONFIG_HOME: join(home, "xdg"), XDG_STATE_HOME: join(home, "state"),
+    ZETTEL_NO_BROWSER: "1",
+  };
   const initialized = zettel(["init", rec, "--agent", "julian-krispel"], home);
   expect(initialized.status, initialized.stderr || initialized.stdout).toBe(0);
-  const bport = await freePort();
-  const sport = await freePort();
+  // A record outside every root has no name and therefore no address; `edit` refuses and names this
+  // command. Running the command the refusal names is the whole first-run path.
+  const rooted = zettel(["roots", "add", home], home);
+  expect(rooted.status, rooted.stderr || rooted.stdout).toBe(0);
+
   // `--agent` on the EDIT invocation too, and not because a seat is merely convenient here: this
   // spawn is the third of the four seatless-write failures dbc59df fixed in this file, and it was
   // left behind because its symptom looked like a hung server ("nothing came up at …/index.html")
   // rather than a refusal. It is the same cause. `init --agent` deliberately does NOT store the
   // seat — "cannot be confirmed as a human's choice when stdin is not a terminal" — so the seat a
   // stranger's terminal would supply from the stored default has to be named here, exactly as the
-  // CLI's own refusal instructs ("a script, CI step, or test passes --agent <name>"). Without it
-  // `zettel edit` exits before spawning either child, and nothing this test asserts can run.
+  // CLI's own refusal instructs ("a script, CI step, or test passes --agent <name>").
   const edit = spawn("node", [
-    "--import", TSX_LOADER, CLI_ENTRY, "--agent", "julian-krispel", "edit", rec,
-    "--port", String(sport), "--butler-port", String(bport), "--no-browser",
-  ], {
-    cwd: home, stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(home, "xdg"), ZETTEL_NO_BROWSER: "1" },
-  });
+    "--import", TSX_LOADER, CLI_ENTRY, "--agent", "julian-krispel", "edit", rec, "--no-browser",
+  ], { cwd: home, stdio: ["ignore", "pipe", "pipe"], env });
   let out = "";
   edit.stdout?.on("data", (c: Buffer) => { out += c.toString(); });
   edit.stderr?.on("data", (c: Buffer) => { out += c.toString(); });
+  let origin: string | null = null;
   try {
-    await waitFor(`http://127.0.0.1:${sport}/index.html`);
-    await waitFor(`http://127.0.0.1:${bport}/doc`);
-    const url = /surface : (\S+)/.exec(out)?.[1];
-    expect(url, `zettel edit must print the surface URL:\n${out}`).toBeTruthy();
-    // The seat it baked in is one the record server accepts — the property that was false.
-    const posted = await fetch(`http://127.0.0.1:${bport}/txn?name=${encodeURIComponent("julian-krispel.9999.json")}`, {
+    // The verb EXITS now — it has no children to wait on and must never own the shared server —
+    // so waiting for its exit is the readiness signal, and its status is part of the claim.
+    const code = await new Promise<number | null>((r) => edit.on("exit", r));
+    expect(code, `zettel edit must exit 0:\n${out}`).toBe(0);
+
+    const url = /open\s*: (\S+)/.exec(out)?.[1];
+    expect(url, `zettel edit must print the URL it opened:\n${out}`).toBeTruthy();
+    const opened = new URL(url!);
+    origin = opened.origin;
+    // The page is under the DOCUMENT'S NAME, with the trailing slash its relative references need,
+    // and `?as=` is the only parameter left — `?butler=`, `?doc=` and `?agent=` went with the
+    // second process, because a page served beside its record already knows both.
+    expect(opened.pathname).toBe("/r/");
+    expect(opened.searchParams.get("as")).toBe("julian-krispel");
+    expect([...opened.searchParams.keys()]).toEqual(["as"]);
+
+    // The address really serves the page...
+    await waitFor(url!);
+    // ...and the seat it baked in is one the record server accepts — the property that was false.
+    const posted = await fetch(`${origin}/r/txn?name=${encodeURIComponent("julian-krispel.9999.json")}`, {
       method: "POST", body: '{"agent":"julian-krispel","ops":[],"range":"9999","seq":1,"v":1}',
     });
     expect(posted.status).toBe(201);
-    expect(new URL(url!).searchParams.get("agent")).toBe("julian-krispel");
-    expect(new URL(url!).searchParams.get("doc")).toBe(rec);
   } finally {
+    // THE SERVER `edit` STARTED IS NOT OURS TO SIGNAL. It is detached and unref'd on purpose, so
+    // its pid was never this process's to kill — the standing rule is that nothing signals a pid it
+    // did not spawn. It is asked to stop over HTTP instead, which is the door the product ships
+    // (`zettel serve --stop`), and only a process that is really there can answer.
+    if (origin !== null) {
+      await fetch(`${origin}/.well-known/zettel/stop`, { method: "POST" }).catch(() => {});
+    }
     edit.kill("SIGKILL");
     rmSync(home, { recursive: true, force: true });
   }
@@ -207,7 +261,7 @@ test("with the bundle blocked, the surface refuses input instead of pretending",
     // The page must also SAY so rather than looking like a slow load forever.
     await expect(page.locator("#booting")).toBeVisible();
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -234,7 +288,7 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
     // that cannot be captured by a neighbour that happens to share a class.
     await expect(page.locator('.record-command button[aria-label="Invite agent"]')).toHaveText("Invite agent");
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -305,7 +359,7 @@ test("a record commented from the CLI renders in the browser with no object-repl
     expect(zettel(["read", s.rec, "--comments"], s.home).stdout).toContain("ein Kommentar");
     await expect(page.locator("#alarm")).toBeHidden();
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -345,13 +399,17 @@ test("forward-delete at the end of the visible document cannot reach the hidden 
     expect(zettel(["read", s.rec], s.home).stdout).not.toContain("🗨");
     expect(zettel(["read", s.rec, "--comments"], s.home).stdout).toContain("ein Kommentar");
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
 // ---- GATE 6 ----------------------------------------------------------------
 
-test("killing the butler mid-session puts a banner on screen within one commit cycle", async ({ page }) => {
+// THE SUBJECT IS RENAMED, THE CLAIM IS NOT. There is no separate butler to kill any more — one
+// server holds the record and serves the page — so what dies here is that one process. The property
+// the gate exists for is untouched and is about the PAGE: a surface whose writes are failing must
+// say so on screen, not console.error while it keeps taking keystrokes.
+test("killing the record server mid-session puts a banner on screen within one commit cycle", async ({ page }) => {
   const s = await startSession();
   try {
     await page.goto(s.url);
@@ -360,7 +418,7 @@ test("killing the butler mid-session puts a banner on screen within one commit c
     await expect(page.locator("#alarm")).toBeHidden();
 
     // The record server dies. Nothing tells the page; it finds out by trying to write.
-    s.butler.kill("SIGKILL");
+    s.server.kill("SIGKILL");
     await new Promise((r) => setTimeout(r, 300));
 
     const t0 = Date.now();
@@ -380,12 +438,9 @@ test("killing the butler mid-session puts a banner on screen within one commit c
 
     // AND IT HEALS. The words are still in the editor, so bringing the record server back
     // must deliver them rather than requiring a reload that would lose them.
-    const bport = new URL(new URL(s.url).searchParams.get("butler")!).port;
-    const revived = spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, s.rec, bport], {
-      stdio: "ignore", env: { ...process.env, PORT: bport },
-    });
+    const revived = reviveAt(s);
     try {
-      await waitFor(`http://127.0.0.1:${bport}/doc`);
+      await waitFor(`${s.butlerUrl}/doc`);
       await expect(page.locator("#alarm")).toBeHidden({ timeout: 15_000 });
       const read = zettel(["read", s.rec], s.home);
       expect(read.stdout, `${read.stdout}${read.stderr}`).toContain("before after");
@@ -393,7 +448,7 @@ test("killing the butler mid-session puts a banner on screen within one commit c
       revived.kill("SIGKILL");
     }
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -422,7 +477,7 @@ test("the retry loop does not spin, accumulate, or leak over an outage", async (
     await typeInto(page, "before");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
 
-    s.butler.kill("SIGKILL");
+    s.server.kill("SIGKILL");
     await new Promise((r) => setTimeout(r, 300));
     await typeInto(page, " during");
     await expect(page.locator("#alarm")).toBeVisible({ timeout: 5_000 });
@@ -440,12 +495,9 @@ test("the retry loop does not spin, accumulate, or leak over an outage", async (
 
     // Recovery, then IDLE: the queue drains, the banner clears, and with nothing pending the
     // loop must go completely quiet. This is the assertion that says "it does not spin".
-    const bport = new URL(new URL(s.url).searchParams.get("butler")!).port;
-    const revived = spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, s.rec, bport], {
-      stdio: "ignore", env: { ...process.env, PORT: bport },
-    });
+    const revived = reviveAt(s);
     try {
-      await waitFor(`http://127.0.0.1:${bport}/doc`);
+      await waitFor(`${s.butlerUrl}/doc`);
       await expect(page.locator("#alarm")).toBeHidden({ timeout: 15_000 });
       const settled = await readMeter(page);
       await new Promise((r) => setTimeout(r, 4_000)); // four seconds of nobody typing
@@ -456,6 +508,6 @@ test("the retry loop does not spin, accumulate, or leak over an outage", async (
       revived.kill("SIGKILL");
     }
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

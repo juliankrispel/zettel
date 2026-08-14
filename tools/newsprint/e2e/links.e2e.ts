@@ -3,11 +3,17 @@ import { startSession as start, txnNames, waitUntilReady, zettel, type Session }
 
 const startSession = (): Promise<Session> => start({ prefix: "newsprint-links-e2e-", seat: "agent" });
 
+// THE LINK TARGETS ARE DOCUMENT-RELATIVE, and the leading slash they used to carry is the whole
+// difference. `/index.html` was a real page while a separate surface process served `web/` at the
+// origin's root; one server per person serves documents at `/<name>/` and nothing at all at the
+// root, so an absolute `/index.html` is now "no document named index.html" — a 404 the popup would
+// open and the assertions would then read as a link failure. Resolved against `s.url` instead, it
+// is `/r/index.html`: the same chrome file, served under the document, 200.
 test("a linked phrase reveals a preview whose URL opens in a new tab and can be edited", async ({ page }) => {
   const s = await startSession();
   try {
-    const initialUrl = new URL("/index.html?link-preview=initial", s.url).href;
-    const editedUrl = new URL("/index.html?link-preview=edited", s.url).href;
+    const initialUrl = new URL("index.html?link-preview=initial", s.url).href;
+    const editedUrl = new URL("index.html?link-preview=edited", s.url).href;
     const appended = zettel(["--agent", s.seat, "append", s.rec, `[linked phrase](${initialUrl})`], s.home);
     expect(appended.status, appended.stderr || appended.stdout).toBe(0);
 
@@ -53,15 +59,15 @@ test("a linked phrase reveals a preview whose URL opens in a new tab and can be 
     await waitUntilReady(page);
     await expect(page.locator("#editor a", { hasText: "linked phrase" })).toHaveAttribute("href", editedUrl);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
 test("the existing selection-toolbar path can edit a linked phrase", async ({ page }) => {
   const s = await startSession();
   try {
-    const initialUrl = new URL("/index.html?selection-edit=initial", s.url).href;
-    const editedUrl = new URL("/index.html?selection-edit=edited", s.url).href;
+    const initialUrl = new URL("index.html?selection-edit=initial", s.url).href;
+    const editedUrl = new URL("index.html?selection-edit=edited", s.url).href;
     const appended = zettel(["--agent", s.seat, "append", s.rec, `[linked phrase](${initialUrl})`], s.home);
     expect(appended.status, appended.stderr || appended.stdout).toBe(0);
 
@@ -99,6 +105,6 @@ test("the existing selection-toolbar path can edit a linked phrase", async ({ pa
 
     await expect(page.locator("#editor a", { hasText: "linked phrase" })).toHaveAttribute("href", editedUrl);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

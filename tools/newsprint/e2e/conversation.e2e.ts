@@ -129,7 +129,7 @@ test("G3: an anchor split into >=3 spans positions the rail indicator at the uni
     const cardTopPx = await page.locator(".rail-card").first().evaluate((el) => parseFloat((el as HTMLElement).style.top));
     expect(Math.abs(cardTopPx - unionMinTop), `card top ${cardTopPx} vs union min top ${unionMinTop}`).toBeLessThanOrEqual(2);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -219,7 +219,7 @@ test("G5-ii: keystrokes land in the composer and never in the document -- before
       { timeout: 10_000 },
     ).toBe(true);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -266,7 +266,7 @@ test("clicking a text anchor selects its thread, and the pane it opens from the 
     await expect(page.locator("#pane")).toBeVisible();
     await expect(page.locator(".pane-excerpt")).toContainText(sentence);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -276,11 +276,18 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
   const watcher = spawn("node", [
     "--import", TSX_LOADER, CLI_ENTRY,
     "--agent", watcherSeat,
-    "--butler", s.butlerUrl,
+    // `--server` takes the ORIGIN and nothing else — never `s.butlerUrl`, which carries the
+    // document. The verb already has the document (it takes a `<dir>`), and a flag that carried it
+    // too would give one invocation two addresses that can disagree; `server-address.ts` refuses a
+    // path for exactly that reason. This used to say `--butler`, which 0.8.0 removed.
+    "--server", s.origin,
     "watch", s.rec,
   ], {
     cwd: s.home,
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(s.home, "xdg") },
+    env: {
+      ...process.env, ZETTEL_AGENT: "",
+      XDG_CONFIG_HOME: join(s.home, "xdg"), XDG_STATE_HOME: join(s.home, "state"),
+    },
   });
   let watcherOut = "";
   watcher.stdout?.on("data", (d) => { watcherOut += String(d); });
@@ -335,7 +342,7 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
     await expect.poll(() => watcherOut.includes(`awaiting ${watcherSeat}`), { timeout: 10_000 }).toBe(true);
   } finally {
     watcher.kill("SIGKILL");
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -385,7 +392,7 @@ test("mentions UX: a never-written agent stays mentionable while working after i
       mentionedSeats(JSON.parse(readFileSync(join(s.rec, "txns", name), "utf8"))));
     expect(summoned).toContain(workingSeat);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -445,7 +452,7 @@ test("G7: a mouse selection commented from the browser reads back, verbatim, fro
     expect(m, `no anchored excerpt found in:\n${commentsOut}`).toBeTruthy();
     expect(m![1]).toBe(phrase);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -499,7 +506,7 @@ test("carried (Task 5 review): the resolved/orphaned group is never absolutely p
     const lastChildClass = await page.locator("#rail").evaluate((el) => el.lastElementChild?.className ?? "");
     expect(lastChildClass).toContain("rail-group");
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -550,7 +557,7 @@ test("carried (Task 5 review): a late anchor on a tall record is reached by page
     const anchorCenter = anchorRect!.y + anchorRect!.height / 2;
     expect(Math.abs(cardCenter - anchorCenter), `card center ${cardCenter} vs anchor center ${anchorCenter}`).toBeLessThan(200);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -633,7 +640,7 @@ test("carried (Task 9 review): could not reproduce a genuinely all-zero Range re
     expect(zwspRect.collapsed).toBe(false);
     expect(zwspRect.top === 0 && zwspRect.bottom === 0, `the zero-width-space range measured fully zero: ${JSON.stringify(zwspRect)}`).toBe(false);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -724,7 +731,7 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
     const m = /“([^”]*)”/.exec(finalRead);
     expect(m![1]).toBe(phrase);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -808,6 +815,6 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
       { timeout: 10_000 },
     ).toBe(true);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

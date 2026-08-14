@@ -13,8 +13,8 @@ import { cliEntry, newsprintPackageDir, spawnArgsFor } from "../src/paths.ts";
 // THE PAGE THE SERVER SERVES MUST BE A PAGE THAT WORKS.
 //
 // In a source checkout `web/dist/bundle.js` does not exist until esbuild has written it -- the
-// directory is gitignored, so a fresh clone has none. The page asks for it by name. Until now the
-// build happened in `serve.mjs`, which is being deleted; without it, `zettel serve` would bind a
+// directory is gitignored, so a fresh clone has none. The page asks for it by name. The build used
+// to happen in `serve.mjs`, which is now DELETED; without a build, `zettel serve` would bind a
 // port and hand out a page whose only script 404s. That failure is not merely unreported, it is
 // UNREPORTABLE: every notice the surface can draw is drawn by the script that did not load.
 //

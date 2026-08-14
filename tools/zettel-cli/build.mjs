@@ -91,7 +91,10 @@ export const build = async () => {
   await Promise.all([
     nodeEntry(join(HERE, "src/index.ts"), join(DIST, "zettel.js"), "#!/usr/bin/env node"),
     nodeEntry(join(TOOLS, "butler/src/index.ts"), join(DIST, "butler.js"), "#!/usr/bin/env node"),
-    nodeEntry(join(HERE, "src/newsprint-server.ts"), join(DIST, "newsprint-server.js")),
+    // NO `newsprint-server.js`. The tarball used to ship a second node entry whose only job was to
+    // static-serve `newsprint-static/`; `zettel serve` serves that directory itself now, from the
+    // same process that holds the records. The ASSETS below still ship — only the process that
+    // used to hand them out is gone.
     // The BROWSER bundle, at newsprint-static/dist/bundle.js -- BESIDE a copy of index.html,
     // laid out exactly as tools/newsprint/web/ lays it out.
     //

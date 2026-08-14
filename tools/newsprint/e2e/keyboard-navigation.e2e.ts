@@ -104,6 +104,6 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     await page.keyboard.press("Space");
     await expect(task).toBeChecked();
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

@@ -277,7 +277,7 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
       body: await page.screenshot(), contentType: "image/png",
     });
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -432,7 +432,7 @@ test("the reply editor stays pinned, expands on focus, resizes within bounds, an
       (window as unknown as { __caretScrollProbe: { calls: number } }).__caretScrollProbe.calls,
     ), "an already-visible caret must not retrigger scrolling").toBe(corrected.calls);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -536,6 +536,6 @@ test("composer and in-turn editors survive drag and dock-overlay crossings witho
     await dragPaneWider(page);
     await assertLiveEditors("after dock drag");
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

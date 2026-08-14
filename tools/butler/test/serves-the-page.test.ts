@@ -112,6 +112,55 @@ test("a record's assets are served under its own name, and only its own", async 
   } finally { await stop(); }
 });
 
+// ---- RE-HOMED FROM tools/zettel-cli/test/newsprint-server.test.ts -------------------------------
+//
+// Those gates were written against `createNewsprintServer`, the standalone static server that
+// `zettel edit` used to spawn per document. That process is deleted; the claims are not. Each one
+// is a promise the BROWSER depends on, and the browser now asks this server instead — so they are
+// re-asked here, under `/<name>/`, against the routes that answer today.
+//
+// Two of the five needed no new test: "/ serves index.html as text/html" is the first test in this
+// file, and "a traversal cannot escape the static dir" is the last one — refused at the name layer,
+// with the refusal's REASON asserted, which is strictly stronger than the old `assert.notEqual(200)`.
+
+test("every kind of file the page can ask for arrives with the content type a browser needs", async () => {
+  // A stylesheet served as application/octet-stream is not applied, and a script served as
+  // text/plain is not executed — so "200" is not the property. The extensions here are the ones
+  // that actually travel: the page's own chrome (.html/.css/.js) and a record's figure images
+  // (.png), which is the one an editor puts on screen from inside a document.
+  const root = bootRoot("margin");
+  mkdirSync(join(root, "margin.zettel", "assets"), { recursive: true });
+  writeFileSync(join(root, "margin.zettel", "assets", "diagram.png"), "image-bytes");
+  const { base, stop } = await serving(root);
+  try {
+    const cases: readonly [string, RegExp][] = [
+      ["/margin/", /text\/html/],
+      ["/margin/newsprint.css", /text\/css/],
+      ["/margin/dist/bundle.js", /javascript/],
+      ["/margin/assets/diagram.png", /image\/png/],
+    ];
+    for (const [path, type] of cases) {
+      const res = await fetch(`${base}${path}`);
+      assert.equal(res.status, 200, `${path} did not answer`);
+      assert.match(res.headers.get("content-type") ?? "", type, `${path} came back mistyped`);
+      assert.ok((await res.arrayBuffer()).byteLength > 0, `${path} answered 200 with nothing in it`);
+    }
+  } finally { await stop(); }
+});
+
+test("a file the chrome does not have 404s rather than throwing", async () => {
+  // `readFile` on a missing path REJECTS, and an unhandled rejection inside a request handler kills
+  // the server for everybody — every other document on the shelf included, which is a consequence
+  // the one-document server could not have had. So the gate is not only "404": it is that the
+  // server is still answering afterwards.
+  const { base, stop } = await serving(bootRoot("margin"));
+  try {
+    assert.equal((await fetch(`${base}/margin/nope.js`)).status, 404);
+    assert.equal((await fetch(`${base}/margin/assets/nope.png`)).status, 404);
+    assert.equal((await fetch(`${base}/margin/`)).status, 200, "a miss must not take the server down");
+  } finally { await stop(); }
+});
+
 test("a static path cannot escape the chrome directory, and an asset path cannot escape its record", async () => {
   const root = bootRoot("margin");
   mkdirSync(join(root, "margin.zettel", "assets"), { recursive: true });

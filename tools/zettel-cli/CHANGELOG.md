@@ -32,6 +32,10 @@ now does what its help already said — visible bug fixes included. When in doub
 - **The editor URL is `<origin>/<name>/?as=<seat>`.** `?butler=`, `?doc=` and `?agent=` are gone.
 - With no folders configured, anything that would need a server refuses immediately and names
   `zettel roots add`, instead of starting one that cannot serve anything and timing out.
+- **The second process is gone, not merely unused.** The static surface server that `edit` used
+  to start alongside the record relay has been deleted, and no longer ships in the tarball. It
+  never exited on its own, so sessions left them behind: 55 were found running on one machine,
+  the oldest for ten days. There is one process now, and stopping it is a command.
 
 ## 0.11.0 — 2026-08-13
 

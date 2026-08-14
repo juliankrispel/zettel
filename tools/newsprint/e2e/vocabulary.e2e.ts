@@ -46,7 +46,7 @@ test("G-8: '# ' becomes a heading, and what the author types next lands INSIDE i
     await type(page, "Title");
     await expect(page.locator("#editor h1")).toHaveText("Title");
     await expect(page.locator("#editor > p")).toHaveCount(0);
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: '### ' becomes a third-level heading", async ({ page }) => {
@@ -57,7 +57,7 @@ test("G-8: '### ' becomes a third-level heading", async ({ page }) => {
 
     await type(page, "Minor");
     await expect(page.locator("#editor h3")).toHaveText("Minor");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: backtick-space converts inline code and leaves the caret after a plain space", async ({ page }) => {
@@ -69,7 +69,7 @@ test("G-8: backtick-space converts inline code and leaves the caret after a plai
 
     await expect(page.locator("#editor code")).toHaveText("console.log('')");
     await expect(page.locator("#editor")).toHaveText("console.log('') next");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: '- ' becomes a bullet, and what the author types next lands INSIDE the item", async ({ page }) => {
@@ -86,7 +86,7 @@ test("G-8: '- ' becomes a bullet, and what the author types next lands INSIDE th
     await expect(page.locator("#editor li")).toHaveText("milk");
     // ...and nowhere else. If the caret had escaped the item, the text would still be SOMEWHERE.
     await expect(page.locator("#editor")).toHaveText("milk");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: a second list trigger inside an existing item remains literal text", async ({ page }) => {
@@ -101,7 +101,7 @@ test("G-8: a second list trigger inside an existing item remains literal text", 
     await expect(page.locator("#editor ul")).toHaveCount(1);
     await expect(page.locator("#editor li")).toHaveCount(1);
     await expect(page.locator("#editor li")).toHaveText("- literal");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: ONE undo takes the bullet back to the literal text that was typed", async ({ page }) => {
@@ -117,7 +117,7 @@ test("G-8: ONE undo takes the bullet back to the literal text that was typed", a
     // prevented, so it never entered the document and undo cannot return it. (The plan
     // predicted "- "; the prediction was wrong about its own mechanism, not the code.)
     await expect(page.locator("#editor p").first()).toHaveText("-");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: inside a fence the caret crosses the newline, and typing lands on the right line", async ({ page }) => {
@@ -140,7 +140,7 @@ test("G-8: inside a fence the caret crosses the newline, and typing lands on the
     await page.keyboard.press("End");
     await type(page, "!");
     await expect(page.locator("#editor pre")).toHaveText("one!\ntwo");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: triple-backtick Space opens a code block", async ({ page }) => {
@@ -151,7 +151,7 @@ test("G-8: triple-backtick Space opens a code block", async ({ page }) => {
 
     await type(page, "const x = 1");
     await expect(page.locator("#editor pre")).toHaveText("const x = 1");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: code blocks get syntax highlighting on first typed content", async ({ page }) => {
@@ -163,7 +163,7 @@ test("G-8: code blocks get syntax highlighting on first typed content", async ({
 
     await expect(page.locator("#editor pre .zcode-keyword")).toHaveText("const");
     await expect(page.locator("#editor pre .zcode-number")).toHaveText("1");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: nested ordered lists use document-style marker cycling", async ({ page }) => {
@@ -184,7 +184,7 @@ test("G-8: nested ordered lists use document-style marker cycling", async ({ pag
     const styles = await page.locator("#editor ol").evaluateAll((els) =>
       els.map((el) => getComputedStyle(el).listStyleType));
     expect(styles).toEqual(["decimal", "lower-alpha", "lower-roman", "decimal"]);
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: Enter inside a blockquote keeps the empty line and continuation inside the quote", async ({ page }) => {
@@ -205,7 +205,7 @@ test("G-8: Enter inside a blockquote keeps the empty line and continuation insid
     await expect(paragraphs).toHaveCount(2);
     await expect.poll(() => paragraphs.evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["quoted", "continued"]);
     await expect(page.locator("#editor > p")).toHaveCount(0);
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: a list created in a blockquote remains inside the quote", async ({ page }) => {
@@ -220,7 +220,7 @@ test("G-8: a list created in a blockquote remains inside the quote", async ({ pa
     await expect(page.locator("#editor blockquote > p")).toHaveText("quoted");
     await expect(page.locator("#editor blockquote > ul > li")).toHaveText("nested");
     await expect(page.locator("#editor > ul")).toHaveCount(0);
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-8: one undo restores a nested list trigger inside its blockquote", async ({ page }) => {
@@ -238,7 +238,7 @@ test("G-8: one undo restores a nested list trigger inside its blockquote", async
     await expect(paragraphs).toHaveCount(2);
     await expect.poll(() => paragraphs.evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["quoted", "-"]);
     await expect(page.locator("#editor > p, #editor > ul")).toHaveCount(0);
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("G-5: newsprint INHERITS Tab — it indents inside a list and never moves focus out", async ({ page }) => {
@@ -260,5 +260,5 @@ test("G-5: newsprint INHERITS Tab — it indents inside a list and never moves f
     await expect(page.locator("#editor li li, #editor li ul li, #editor li ol li")).toHaveCount(1);
     // Focus never left the editor — a Tab that moves focus is a Tab the editor did not handle.
     await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe("editor");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });

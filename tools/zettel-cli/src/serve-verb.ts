@@ -84,10 +84,10 @@ const shutDown = async (server: Server): Promise<void> => {
  *
  * `index.html` asks for `./dist/bundle.js`, and in a source checkout that file does not exist
  * until esbuild has written it -- `web/dist/` is gitignored, so a fresh clone has no bundle at all.
- * The old `serve.mjs` built on startup, which is the only reason nobody noticed; it is being
- * deleted, and a page whose only script 404s is a surface that renders, takes the caret, and saves
- * nothing. So the page is built BEFORE the port is bound: a server that is listening is a server
- * somebody can open, and there is no moment at which that is true and the page is not there.
+ * The old `serve.mjs` built on startup, which is the only reason nobody noticed; it is DELETED, and
+ * a page whose only script 404s is a surface that renders, takes the caret, and saves nothing. So
+ * the page is built BEFORE the port is bound: a server that is listening is a server somebody can
+ * open, and there is no moment at which that is true and the page is not there.
  *
  * NOT in bundle mode, and not conditionally-if-it-looks-missing: a tarball ships the built assets
  * and does not ship esbuild, so "build it if it is absent" would be an import that throws for the

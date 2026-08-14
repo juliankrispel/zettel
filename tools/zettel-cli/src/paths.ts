@@ -80,9 +80,14 @@ export const butlerEntry = (): string =>
 export const cliEntry = (): string =>
   BUNDLED ? join(HERE, "zettel.js") : join(HERE, "index.ts");
 
-export const newsprintServerEntry = (): string =>
-  BUNDLED ? join(HERE, "newsprint-server.js") : join(TOOLS_DIR, "newsprint", "web", "serve.mjs");
-
+// THERE IS NO `newsprintServerEntry`, AND THAT IS THE POINT. A second process used to serve the
+// page — `web/serve.mjs` from source, `newsprint-server.js` from a tarball — and `zettel edit`
+// spawned it per document. It held no connection, so it could never tell that nobody was there:
+// 55 orphaned surface processes were measured on one laptop, the oldest ten days old. The page is
+// now served by the one server, from `newsprintStaticDir()` below, at `/<name>/`.
+//
+// The ASSETS still ship, which is why the accessor under this comment survives the process that
+// used to hand them out.
 export const newsprintStaticDir = (): string =>
   BUNDLED ? join(HERE, "newsprint-static") : join(TOOLS_DIR, "newsprint", "web");
 
