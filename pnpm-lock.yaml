@@ -300,6 +300,9 @@ importers:
       '@zettel/projection':
         specifier: workspace:*
         version: link:../../packages/projection
+      '@zettel/text-diff':
+        specifier: workspace:*
+        version: link:../../packages/text-diff
       '@zettel/view-dom':
         specifier: workspace:*
         version: link:../../packages/view-dom
