@@ -2070,25 +2070,13 @@ body.is-resizing-pane {
 #pane:not([data-frame="thread"]) > #pane-body,
 #pane:not([data-frame="thread"]) > #pane-composer { display: none; }
 
-/* AND THE OTHER DIRECTION, the half that was missing. A pushed frame covers the root it came
-   from: the root's host stays mounted on purpose -- popping back must be instant and must not
-   re-derive a list the reader has scrolled -- so something has to stop it taking layout under the
-   thread. Nothing did, and `#pane-comments` sat below `#pane-composer` and pushed the pinned reply
-   editor 122px off the pane's bottom edge, measured in real Chromium. */
-#pane[data-frame="thread"] > #pane-comments,
-#pane[data-frame="thread"] > #pane-changes,
-#pane[data-frame="thread"] > #pane-notifications { display: none; }
-
-/* AND THE OTHER DIRECTION, which is the half that was missing. A pushed frame covers the root it
-   was pushed FROM: the root's host is left mounted on purpose -- popping back must be instant and
-   must not re-derive a list the reader has scrolled -- so something has to stop it taking layout
-   underneath the thread.
-   Nothing did, for two commits. `#pane-comments` sat below `#pane-composer` at thread depth and
-   pushed the pinned reply editor 122px off the pane's bottom edge, measured in real Chromium.
-   The symmetry is the point: a frame hides what is under it, whichever way the stack is standing. */
-#pane[data-frame="thread"] > #pane-comments,
-#pane[data-frame="thread"] > #pane-changes,
-#pane[data-frame="thread"] > #pane-notifications { display: none; }
+/* THE OTHER DIRECTION IS NOT CSS ANY MORE. A pushed frame covers the root it came from, and that
+   used to need a rule here -- twice, written a commit apart, because the root's host stayed
+   mounted at depth and took layout under the thread: `#pane-comments` sat below `#pane-composer`
+   and pushed the pinned reply editor 122px off the pane's bottom edge, measured in real Chromium.
+   The right pane is one preact tree now (`pane-chrome.tsx`), and at depth the root is simply not
+   rendered -- there is nothing to hide, so there is no rule to forget. Gated in
+   `three-panes.test.ts` against the tree rather than against this sheet. */
 
 /* Every root reads in the same measure the Margin does. Without this the rows run to the pane's
    own edge and clip against the window -- the constraint lived on `.pane-context`/`.pane-replies`

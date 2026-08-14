@@ -99,7 +99,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
 /**
  * The list's OWN host inside the left pane, created once and reused.
  *
- * Same reasoning as `comments-root.tsx`'s `COMMENTS_HOST_ID`, and the same measurement behind it:
+ * Same reasoning as `pane-chrome.tsx`'s `PANE_CHROME_HOST_ID`, and the same measurement behind it:
  * `render(vnode, parent)` claims a container's existing children as excess DOM the first time it
  * renders into it. The left pane is not empty -- the contents outline lives there -- so rendering
  * straight into it would delete the outline on first paint, and do it silently, because the pane

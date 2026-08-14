@@ -326,7 +326,8 @@ const WorkingNow = ({ working, onSelect }: {
  * that left two of these behind would be invisible to `querySelector`, which is why the gate for
  * it counts rather than looks.
  */
-const Root = ({ state, handlers, now }: {
+/** Exported so `pane-chrome.tsx` can compose it into the pane's one tree. */
+export const NotificationsRoot = ({ state, handlers, now }: {
   readonly state: AttentionPanelState;
   readonly handlers: AttentionPanelHandlers;
   readonly now?: number;
@@ -358,9 +359,17 @@ const Root = ({ state, handlers, now }: {
 /**
  * Paint the Notifications root into the host it is HANDED.
  *
- * It does not look the host up. A module that found its own container would be a second opinion
- * about where this root lives, and the wiring already has one -- `notificationsRootHost` below,
- * called by whoever owns the pane. The same reason `renderChangesPane` takes a host.
+ * It does not look the host up, and it no longer owns one. This module used to carry its own
+ * `#pane-notifications` host plus the unmounter that emptied it, because three roots each
+ * rendering into `#pane` would have eaten each other -- `render(vnode, parent)` claims a
+ * container's existing children as excess DOM the first time it renders into it. That reasoning
+ * survives in one place now: `pane-chrome.tsx`'s `chromeHost`, which owns the pane's single tree.
+ * With one tree, unmounting is the renderer's job -- what is not rendered is gone -- so there is
+ * no `clear*` here to forget to call.
+ *
+ * This entry point stays because it paints the root ALONE, into any element: the tests mount
+ * through it, and a module that found its own container would be a second opinion about where
+ * this root lives.
  */
 export const renderAttentionPanel = (
   host: HTMLElement,
@@ -368,42 +377,5 @@ export const renderAttentionPanel = (
   handlers: AttentionPanelHandlers,
   now?: number,
 ): void => {
-  render(<Root state={state} handlers={handlers} now={now} />, host);
-};
-
-/**
- * The root's OWN host inside the pane, created once and reused.
- *
- * WHY THIS EXISTS, and why rendering into `#pane` directly is not the same thing. Preact's
- * `render(vnode, parent)` treats a container it has not rendered into before as fair game: it
- * claims the parent's existing children as "excess DOM" and reuses one of them for the new tree.
- * Measured against this exact dock (preact 10.29): rendering `<div class="changes">` into `#pane`
- * REBRANDED `#pane-body` -- id stripped, class overwritten -- because it is a `div` in the right
- * position. The Margin's host would have been eaten by the Changes pane.
- *
- * Three roots now share one frame, so the rule is three times as load-bearing as when
- * `changes-pane.tsx` first wrote it down: two callers must never append into one parent and hope.
- * This is that answer for the third occupant, and it is deliberately the same shape as
- * `CHANGES_HOST_ID` / `changesPaneHost` and `COMMENTS_HOST_ID` / `commentsRootHost` so that a
- * reader who has seen one has seen all three.
- */
-export const NOTIFICATIONS_HOST_ID = "pane-notifications";
-
-export const notificationsRootHost = (paneEl: HTMLElement): HTMLElement => {
-  const existing = paneEl.querySelector<HTMLElement>(`#${NOTIFICATIONS_HOST_ID}`);
-  if (existing !== null) return existing;
-  const host = paneEl.ownerDocument.createElement("div");
-  host.id = NOTIFICATIONS_HOST_ID;
-  paneEl.append(host);
-  return host;
-};
-
-/**
- * Unmount the root. Leaving a root behind means a hidden surface holding last week's roster --
- * a screen-reader tree that disagrees with the screen, and a presence list nobody is refreshing
- * still claiming seats are connected. The host element stays; only the tree inside it goes.
- */
-export const clearNotificationsRoot = (paneEl: HTMLElement): void => {
-  const host = paneEl.querySelector<HTMLElement>(`#${NOTIFICATIONS_HOST_ID}`);
-  if (host !== null) render(null, host);
+  render(<NotificationsRoot state={state} handlers={handlers} now={now} />, host);
 };

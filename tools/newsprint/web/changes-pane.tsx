@@ -382,7 +382,8 @@ const Summary = ({ since, total }: {
   </p>
 );
 
-const Pane = ({ state, handlers }: {
+/** Exported so `pane-chrome.tsx` can compose it into the pane's one tree. */
+export const ChangesPane = ({ state, handlers }: {
   readonly state: ChangesPaneState;
   readonly handlers: ChangesPaneHandlers;
 }) => {
@@ -450,45 +451,24 @@ const Pane = ({ state, handlers }: {
   );
 };
 
+/**
+ * Mount the ledger into a host the CALLER owns.
+ *
+ * This module no longer mints a host, and no longer exports an unmounter. The pane used to build
+ * its own `#pane-changes` inside `#pane` and hand back a clear function that every site moving the
+ * stack had to remember to call. Both belong to `pane-chrome.tsx` now: it owns the one
+ * host (`chromeHost` / `PANE_CHROME_HOST_ID`) that answers the reason a host is needed at all --
+ * preact's `render(vnode, parent)` claims a container's existing children as excess DOM the first
+ * time it renders into one, which against this exact dock REBRANDED `#pane-body`, id stripped and
+ * class overwritten, because it was a `div` in the right position. Unmounting is the renderer's
+ * job there: a root the chrome tree does not render is gone, with nobody remembering anything.
+ *
+ * This function survives because a test can point it at a bare `div` and read the result.
+ */
 export const renderChangesPane = (
   host: HTMLElement,
   state: ChangesPaneState,
   handlers: ChangesPaneHandlers,
 ): void => {
-  render(<Pane state={state} handlers={handlers} />, host);
-};
-
-/**
- * The pane's OWN host element inside the dock, created once and reused.
- *
- * WHY THIS EXISTS, and why rendering into `#pane` directly is not the same thing. Preact's
- * `render(vnode, parent)` treats a container it has not rendered into before as fair game: it
- * claims the parent's existing children as "excess DOM" and reuses one of them for the new
- * tree. Measured against this exact dock (preact 10.29): rendering `<div class="changes">`
- * into `#pane` REBRANDED `#pane-body` -- id stripped, class overwritten -- because it is a
- * `div` in the right position. The Margin's host would have been eaten by the Changes pane.
- *
- * `pane.ts` already answered this for the Margin with `bodyHost`, and its comment says why in
- * the same words: two callers must never append into one parent and hope. This is that answer
- * for the second occupant. Gated in changes-wiring.test.ts.
- */
-export const CHANGES_HOST_ID = "pane-changes";
-
-export const changesPaneHost = (paneEl: HTMLElement): HTMLElement => {
-  const existing = paneEl.querySelector<HTMLElement>(`#${CHANGES_HOST_ID}`);
-  if (existing !== null) return existing;
-  const host = paneEl.ownerDocument.createElement("div");
-  host.id = CHANGES_HOST_ID;
-  paneEl.append(host);
-  return host;
-};
-
-/**
- * Unmount the ledger. Closing the dock must leave no stale acts behind it -- the next occupant
- * shares this frame, and a hidden pane holding last week's list is a screen-reader tree that
- * disagrees with the screen.
- */
-export const clearChangesPane = (paneEl: HTMLElement): void => {
-  const host = paneEl.querySelector<HTMLElement>(`#${CHANGES_HOST_ID}`);
-  if (host !== null) render(null, host);
+  render(<ChangesPane state={state} handlers={handlers} />, host);
 };

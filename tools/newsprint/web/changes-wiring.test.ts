@@ -13,13 +13,9 @@ import { buildChangeActs, changesView, createChangesLedger, createChangesView, g
 import { doc, marker, text, tx, spliceAt, type Doc } from "@zettel/model";
 
 const pid = (agent: string, counter: number) => ({ agent, counter });
-import {
-  changesPaneHost,
-  clearChangesPane,
-  renderChangesPane,
-  CHANGES_HOST_ID,
-  type ChangesPaneState,
-} from "./changes-pane.tsx";
+import { renderChangesPane, type ChangesPaneState } from "./changes-pane.tsx";
+import { PANE_CHROME_HOST_ID, renderPaneChrome } from "./pane-chrome.tsx";
+import { CLOSED, openRoot } from "./pane-stack.tsx";
 
 const act = (file: string, handles: readonly string[], key = handles[0] ?? "k"): ChangeAct => ({
   file,
@@ -135,7 +131,10 @@ test("the visible-read tracker is the sole caller of the ledger's markRead in th
 // (`AttentionItem.mentionsYou`); deriving it a second way here would be a second watermark.
 test("mark-mentions-read narrows to mentioning items, never the whole arrival log", () => {
   const main = readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8");
-  const handler = /onMarkAllRead:[\s\S]{0,1400}?\n {6}\}/.exec(main)?.[0] ?? "";
+  // TWO SPACES, not six: the handler used to be an object literal nested inside
+  // `renderAttentionPanel(...)`'s call, and is now a property of the module-level
+  // `notificationsHandlers`. The indent is what bounds the match, so it moves with the code.
+  const handler = /onMarkAllRead: \(\) => \{[\s\S]*?\n {2}\},/.exec(main)?.[0] ?? "";
 
   expect(handler, "onMarkAllRead must exist in main.ts").not.toBe("");
   // The whole-log derivation, exactly as it read before this slice. It is the bug.
@@ -182,7 +181,7 @@ test("an ordinary repaint cannot change what the dock is showing", () => {
   expect(occupantCalls, "setOccupant must have exactly one call site").toHaveLength(1);
   const driver = /const setPaneStack = [\s\S]*?\n};/.exec(main)?.[0] ?? "";
   expect(driver, "setPaneStack must be findable in main.ts").not.toBe("");
-  expect(driver).toMatch(/setOccupant\(root\)/);
+  expect(driver).toMatch(/setOccupant\(rootOf\(paneStack\)\)/);
 });
 
 // OPENING A THREAD HAS ONE DOOR, AND `showThread` IS NOT IT.
@@ -214,9 +213,10 @@ test("showThread is reached only through the mount's opener, never called as one
   expect(goTo, "goToThread's pre-mount fallback must still open the pane").toMatch(/showThread\(handle\)/);
   expect(goTo, "and its live path must go through the mount").toMatch(/openThreadInMount\(handle\)/);
 
-  // The Comments root's rows go through the door, not around it.
-  const comments = /const paintComments = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
-  expect(comments, "paintComments must be findable in main.ts").not.toBe("");
+  // The Comments root's rows go through the door, not around it. `paintComments` is now
+  // `commentsHandlers` -- the paint became a tree, and what is left of it is the handlers.
+  const comments = /const commentsHandlers[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(comments, "commentsHandlers must be findable in main.ts").not.toBe("");
   expect(comments, "a Comments row must open through goToThread").toMatch(/onOpenThread: \(handle\) => goToThread\(handle\)/);
   expect(comments, "a Comments row must not call the pane half directly").not.toMatch(/showThread/);
 });
@@ -237,16 +237,23 @@ test("the shell's close closes the pane, without asking what is in it", () => {
   expect(shell, "closing must not branch on which root is showing").not.toMatch(/onClose:[\s\S]{0,240}occupant\(\)/);
 });
 
-// The pane renders into its OWN host, not into `#pane`. See `changesPaneHost`'s doc comment:
-// preact claims a bare container's existing children, and `#pane` already holds the Margin's.
-test("main.ts renders the ledger into the pane's own host, never into #pane itself", () => {
+// THE HOST MOVED INSIDE. main.ts used to name a host per root -- `renderChangesPane(
+// changesPaneHost($("pane")), ...)` -- which made "render into your own host, never into #pane"
+// a rule every call site had to keep. There is one call site now, it hands over `#pane` itself,
+// and `pane-chrome.tsx` makes the host: the rule became one function's job instead of four
+// callers' discipline. What is gated here is that main.ts still does not name a root's renderer
+// directly, because doing so is how a second, unmanaged root appears in the frame.
+test("main.ts renders the pane through one chrome tree, not one renderer per root", () => {
   const main = codeOf(read("main.ts"));
 
-  expect(main).toMatch(/renderChangesPane\(\s*changesPaneHost\(\$\("pane"\)\)/);
-  expect(main).not.toMatch(/renderChangesPane\(\s*\$\("pane"\)/);
+  expect(main).toMatch(/renderPaneChrome\(paneEl, \{/);
+  for (const renderer of ["renderChangesPane", "renderCommentsRoot", "renderAttentionPanel", "renderPaneStackHeader"]) {
+    expect(main, `${renderer} is a per-root render path main.ts must no longer hold`)
+      .not.toMatch(new RegExp(`${renderer}\\(`));
+  }
 });
 
-describe("the dock is shared, so the ledger needs a host of its own", () => {
+describe("the dock is shared, so the chrome needs a host of its own", () => {
   const dock = (): HTMLElement => {
     const pane = document.createElement("div");
     pane.id = "pane";
@@ -259,7 +266,7 @@ describe("the dock is shared, so the ledger needs a host of its own", () => {
     return pane;
   };
 
-  const state: ChangesPaneState = {
+  const changesState: ChangesPaneState = {
     groups: groupActs([act("a.json", ["H1"])]),
     readFiles: new Set<string>(),
     scope: null,
@@ -274,43 +281,75 @@ describe("the dock is shared, so the ledger needs a host of its own", () => {
     onToggleExpand: () => {},
     onClearScope: () => {},
   };
+  const chromeHandlers = {
+    stack: { onBack: () => {}, onClose: () => {} },
+    changes: handlers,
+    comments: { onTab: () => {}, onOpenThread: () => {} },
+    notifications: { onMarkAllRead: () => {}, onSelect: () => {}, onSelectThread: () => {} },
+  };
+  const showingChanges = {
+    stack: openRoot(CLOSED, "changes"),
+    root: { kind: "changes", state: changesState },
+  } as const;
 
-  // THE MEASUREMENT THIS DEVIATION RESTS ON. Preact treats a container it has not rendered into
+  // THE MEASUREMENT THE DEVIATION RESTS ON. Preact treats a container it has not rendered into
   // before as fair game: the parent's existing children are "excess DOM" and one of them is
   // reused for the new tree. Here `#pane-body` -- a div in the right position -- is rebranded,
-  // losing its id to the class the pane wanted. That is the Margin's host, eaten.
+  // losing its id to the class the pane wanted. That is the thread's body host, eaten.
   //
-  // If a preact upgrade ever makes this red, the deviation below has become unnecessary and
-  // `changesPaneHost`'s doc comment can be rewritten as history. Until then it is the evidence.
-  test("rendering straight into #pane claims the Margin's own host", () => {
+  // If a preact upgrade ever makes this red, the host below has become unnecessary and
+  // `chromeHost`'s doc comment can be rewritten as history. Until then it is the evidence.
+  test("rendering straight into #pane claims the thread's own host", () => {
     const pane = dock();
-    renderChangesPane(pane, state, handlers);
+    renderChangesPane(pane, changesState, handlers);
 
     expect(pane.querySelector("#pane-body")).toBeNull();
     expect(pane.querySelector(".changes")).not.toBeNull();
   });
 
-  test("rendering into the pane's own host leaves both Margin organs standing", () => {
+  test("the chrome renders into its own host and leaves both thread organs standing", () => {
     const pane = dock();
-    renderChangesPane(changesPaneHost(pane), state, handlers);
+    renderPaneChrome(pane, showingChanges, chromeHandlers);
 
-    expect(pane.querySelector("#pane-body"), "the Margin's body host").not.toBeNull();
+    expect(pane.querySelector("#pane-body"), "the thread's body host").not.toBeNull();
     expect(pane.querySelector("#pane-composer"), "the composer").not.toBeNull();
-    expect(pane.querySelector(`#${CHANGES_HOST_ID} .changes`), "the ledger").not.toBeNull();
+    expect(pane.querySelector(`#${PANE_CHROME_HOST_ID} .changes`), "the ledger").not.toBeNull();
   });
 
-  // Closing must leave no stale acts mounted behind a hidden pane: the next occupant shares
-  // this frame, and an invisible list is still in the accessibility tree.
-  test("clearing unmounts the ledger and disturbs nothing else", () => {
+  // WHAT REPLACED `clearChangesPane`, AND WHY IT IS A STRONGER GATE. Unmounting used to be a call
+  // -- `clearChangesPane(pane)` -- that every site moving the stack had to remember, and the one
+  // that forgot left the Threads list mounted under an open thread, taking layout and pushing the
+  // composer off the bottom of the pane. Nothing is called now: the root is simply not in the
+  // tree, and preact unmounts what it does not render. So this asks the question the way a
+  // reader would -- show a different root, is the last one gone? -- rather than checking that a
+  // cleanup function did its job.
+  test("showing another root unmounts the last one and disturbs nothing else", () => {
     const pane = dock();
-    renderChangesPane(changesPaneHost(pane), state, handlers);
-    clearChangesPane(pane);
+    renderPaneChrome(pane, showingChanges, chromeHandlers);
+    expect(pane.querySelector(".changes"), "fixture: the ledger must be mounted first").not.toBeNull();
 
-    expect(pane.querySelector(".changes")).toBeNull();
+    renderPaneChrome(pane, {
+      stack: openRoot(CLOSED, "comments"),
+      root: { kind: "comments", state: { open: [], resolved: [], tab: "open", unreadByThread: new Map(), activeHandle: null } },
+    }, chromeHandlers);
+
+    expect(pane.querySelector(".changes"), "the ledger is gone without anyone clearing it").toBeNull();
+    expect(pane.querySelector("#pane-comments"), "and the root that replaced it is there").not.toBeNull();
     expect(pane.querySelector("#pane-body")).not.toBeNull();
     expect(pane.querySelector("#pane-composer")).not.toBeNull();
     // The host itself stays: it is created once, exactly like the composer.
-    expect(pane.querySelector(`#${CHANGES_HOST_ID}`)).not.toBeNull();
+    expect(pane.querySelector(`#${PANE_CHROME_HOST_ID}`)).not.toBeNull();
+  });
+
+  test("closing the stack leaves the pane with no root and no header at all", () => {
+    const pane = dock();
+    renderPaneChrome(pane, showingChanges, chromeHandlers);
+    renderPaneChrome(pane, { stack: CLOSED }, chromeHandlers);
+
+    expect(pane.querySelector(".changes")).toBeNull();
+    expect(pane.querySelector("#pane-stack-header"), "the one header goes with the stack").toBeNull();
+    expect(pane.querySelector("#pane-body")).not.toBeNull();
+    expect(pane.querySelector("#pane-composer")).not.toBeNull();
   });
 });
 
@@ -741,7 +780,14 @@ test("openChanges takes its scope from nowhere but its own parameter -- gate 5, 
 // block by brace-balance (no knowledge of the handler's name or shape), and asserts that block
 // also calls `paintChanges()`. A third acknowledgement site added later, in a handler this test
 // has never heard of, is caught the same way the first two are.
-test("every handler that marks the read set also repaints the changes surface", () => {
+// RE-AIMED WHEN THE RIGHT PANE BECAME ONE TREE. This said `paintChanges()`, because there were
+// two repaints -- one for the bell, one for the ledger -- and a handler that ran only the first
+// left a block lit against a ledger that said it was read. There is one repaint now, and the call
+// that must appear is `paintAttention()`: it is the seam that recomputes the unread-per-thread map
+// AND paints the showing root, so a handler that reaches it cannot acknowledge a file while
+// leaving any surface holding the old answer. The gate is stricter than the one it replaces --
+// `paintChanges()` would no longer refresh the map.
+test("every handler that marks the read set also repaints the surfaces that read it", () => {
   const main = codeOf(read("main.ts"));
 
   // Minimal enclosing `{...}` block containing `source[index]`, found by a plain brace-balance
@@ -781,10 +827,19 @@ test("every handler that marks the read set also repaints the changes surface", 
     const block = enclosingBlock(main, call.index!);
     expect(
       block,
-      `the handler around offset ${call.index} calls markAttentionRead( but not paintChanges() -- ` +
+      `the handler around offset ${call.index} calls markAttentionRead( but not paintAttention() -- ` +
       "the bell would move while the pane's rows and the lane disagree with it",
-    ).toMatch(/paintChanges\(\)/);
+    ).toMatch(/paintAttention\(\)/);
   }
+
+  // ...and `paintAttention` is only worth naming above because it ends at the pane's one paint.
+  // Without this, the gate above could be satisfied by a function that recomputed the map and
+  // drew nothing.
+  const attention = /const paintAttention = [\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(attention, "paintAttention must be findable in main.ts").not.toBe("");
+  expect(attention, "the acknowledgement seam must repaint the pane").toMatch(/paintPaneChrome\(\)/);
+  expect(attention, "...and recompute the unread-per-thread map the Threads rows wear")
+    .toMatch(/cachedUnreadThreadMessages = /);
 });
 
 // FINDING L2 (final whole-branch review). A real defect, confirmed by reading `load()`'s own

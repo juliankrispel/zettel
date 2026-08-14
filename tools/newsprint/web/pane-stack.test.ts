@@ -11,16 +11,22 @@
 //
 // If a root renders its own title or its own close control, this slice has failed. GATE 2 and
 // GATE 3 below are what say so out loud.
+//
+// WHERE THE HEADER IS MOUNTED IS NO LONGER THIS FILE'S SUBJECT. `PaneStackHeader` is a component
+// composed into `pane-chrome.tsx`'s one tree, so the property "the header sits FIRST in `#pane`,
+// however many other callers prepend themselves" moved with the host it belongs to -- it is
+// `chromeHost` / `PANE_CHROME_HOST_ID`'s in `pane-chrome.tsx`, and the tests that used to assert it
+// here were deleted rather than re-pointed. What is left below renders the component into a plain
+// detached `div` and reads its shape.
 import { afterEach, describe, expect, test } from "vitest";
-import { h } from "preact";
+import { h, render } from "preact";
 import {
   CLOSED,
   close,
   openRoot,
+  PaneStackHeader,
   pop,
   push,
-  PANE_STACK_HOST_ID,
-  renderPaneStackHeader,
   rootOf,
   showRoot,
   titleOf,
@@ -157,12 +163,16 @@ describe("the title", () => {
 // THE HEADER. One, for every root and every depth.
 // -----------------------------------------------------------------------------------------
 const header = (state: PaneStackState, handlers: { onBack?: () => void; onClose?: () => void } = {}) => {
-  const host = document.createElement("aside");
+  const host = document.createElement("div");
   document.body.append(host);
-  renderPaneStackHeader(host, state, {
-    onBack: handlers.onBack ?? (() => {}),
-    onClose: handlers.onClose ?? (() => {}),
-  });
+  render(
+    h(PaneStackHeader, {
+      state,
+      handlers: { onBack: handlers.onBack ?? (() => {}), onClose: handlers.onClose ?? (() => {}) },
+      slots: {},
+    }),
+    host,
+  );
   return host;
 };
 
@@ -199,13 +209,18 @@ describe("GATE 3: the header is [back] Title [close], once", () => {
     // Slots are how a thread contributes its resolve control and the Threads root its tabs,
     // WITHOUT drawing a header of its own -- which is what it used to do, leaving the reader
     // looking at two titles and two closes with the stack's own header stranded below the body.
-    const host = document.createElement("aside");
+    const host = document.createElement("div");
     document.body.append(host);
-    renderPaneStackHeader(
+    render(
+      h(PaneStackHeader, {
+        state: push(openRoot(CLOSED, "comments"), { kind: "thread", root: "comments", handle: "c1" }),
+        handlers: { onBack: () => {}, onClose: () => {} },
+        slots: {
+          actions: h("button", { className: "pane-action" }, "resolve"),
+          tabs: h("span", { className: "t" }, "tabs"),
+        },
+      }),
       host,
-      push(openRoot(CLOSED, "comments"), { kind: "thread", root: "comments", handle: "c1" }),
-      { onBack: () => {}, onClose: () => {} },
-      { actions: h("button", { className: "pane-action" }, "resolve"), tabs: h("span", { className: "t" }, "tabs") },
     );
 
     expect([...host.querySelectorAll(".pane-stack-bar > *")].map((el) => el.className))
@@ -215,24 +230,6 @@ describe("GATE 3: the header is [back] Title [close], once", () => {
     // be a header a frame draws, wearing a different name.
     expect(host.querySelectorAll(".pane-stack-close")).toHaveLength(1);
     expect(host.querySelectorAll(".pane-stack-title")).toHaveLength(1);
-  });
-
-  test("the header sits FIRST in the pane, however many other hosts prepend themselves", () => {
-    // The defect, observed on the real page: `pane.ts`'s `bodyHost` also prepends, so whichever
-    // ran last won and the header rendered BELOW the thread body -- reading as a second footer
-    // above the composer. The host re-asserts its position instead of hoping about call order.
-    const pane = document.createElement("aside");
-    document.body.append(pane);
-    renderPaneStackHeader(pane, openRoot(CLOSED, "comments"), { onBack: () => {}, onClose: () => {} });
-    const body = document.createElement("div");
-    body.id = "pane-body";
-    pane.prepend(body);
-    expect(pane.firstElementChild?.id, "another caller prepended in front of it").toBe("pane-body");
-
-    renderPaneStackHeader(pane, openRoot(CLOSED, "comments"), { onBack: () => {}, onClose: () => {} });
-    expect(pane.firstElementChild?.id, "the next render must take the top back").toBe(PANE_STACK_HOST_ID);
-    expect(pane.querySelectorAll(`#${PANE_STACK_HOST_ID}`), "and not by minting a second host")
-      .toHaveLength(1);
   });
 
   test("its controls call back and close, and Escape is named on close", () => {
@@ -259,7 +256,14 @@ describe("GATE 3: the header is [back] Title [close], once", () => {
     // Cardinality on repaint: `querySelector` prefers the first match, so a header that is
     // appended rather than reconciled would go unnoticed by every assertion above.
     const host = header(openRoot(CLOSED, "changes"));
-    renderPaneStackHeader(host, openRoot(CLOSED, "comments"), { onBack: () => {}, onClose: () => {} });
+    render(
+      h(PaneStackHeader, {
+        state: openRoot(CLOSED, "comments"),
+        handlers: { onBack: () => {}, onClose: () => {} },
+        slots: {},
+      }),
+      host,
+    );
     expect(host.querySelectorAll("#pane-stack-header")).toHaveLength(1);
     expect(host.querySelector(".pane-stack-title")?.textContent).toBe("Threads");
   });
