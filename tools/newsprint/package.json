@@ -5,7 +5,7 @@
   "type": "module",
   "description": "The generic newsprint editor surface. Doc-agnostic. Loads any record dir via the butler and mounts one continuous editor.",
   "scripts": {
-    "dev": "node --import tsx web/serve.mjs",
+    "dev": "node -e 'console.error(\"newsprint has no dev server of its own. One zettel serve process serves every record under your roots at /<name>/ -- the editor page included -- and builds this bundle on the way up, so the surface can no longer outlive its record server. Run: zettel serve (or zettel edit <record>). pnpm build still builds the bundle by hand. Why, in full: tools/newsprint/README.md, section Running it.\"); process.exit(1)'",
     "build": "node --import tsx web/build.mjs",
     "test": "vitest run"
   },

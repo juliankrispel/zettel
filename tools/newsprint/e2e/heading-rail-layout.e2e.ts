@@ -48,6 +48,6 @@ test("headings stay inside the reading column beside the thread rail", async ({ 
       ).toBeLessThanOrEqual(geometry.cardLeft + 1);
     }
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { BUNDLED, butlerEntry, newsprintServerEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
+import { BUNDLED, butlerEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
 
 const PATHS_MODULE = fileURLToPath(new URL("../src/paths.ts", import.meta.url));
 // tools/zettel-cli/src/paths.ts -> src -> zettel-cli -> tools -> repo root. Genuinely a
@@ -23,8 +23,8 @@ test("source mode: __BUNDLE__ is undefined, so BUNDLED is false", () => {
 test("source mode resolves the real sibling tool trees, which exist on disk", () => {
   assert.ok(butlerEntry().endsWith("tools/butler/src/index.ts"), butlerEntry());
   assert.ok(existsSync(butlerEntry()), `butler entry must exist: ${butlerEntry()}`);
-  assert.ok(newsprintServerEntry().endsWith("tools/newsprint/web/serve.mjs"));
-  assert.ok(existsSync(newsprintServerEntry()));
+  // No surface ENTRY is asserted here any more: there is no second server process to spawn. What
+  // survives is the DIRECTORY, because `zettel serve` hands those files out itself.
   assert.ok(newsprintStaticDir().endsWith("tools/newsprint/web"));
   assert.ok(existsSync(newsprintStaticDir()));
 });
@@ -41,8 +41,8 @@ test("source mode resolves the real sibling tool trees, which exist on disk", ()
 // its OWN unrelated cwd is the only way to make an import-time cwd read visible.
 test("paths never derive from cwd — a subprocess launched from an unrelated cwd gets the same answers", () => {
   const script = `
-    import { butlerEntry, newsprintServerEntry, newsprintStaticDir } from ${JSON.stringify(PATHS_MODULE)};
-    process.stdout.write(JSON.stringify({ b: butlerEntry(), s: newsprintServerEntry(), d: newsprintStaticDir() }));
+    import { butlerEntry, newsprintStaticDir } from ${JSON.stringify(PATHS_MODULE)};
+    process.stdout.write(JSON.stringify({ b: butlerEntry(), d: newsprintStaticDir() }));
   `;
   const out = execFileSync(
     process.execPath,
@@ -51,7 +51,6 @@ test("paths never derive from cwd — a subprocess launched from an unrelated cw
   ).toString();
   const got = JSON.parse(out);
   assert.equal(got.b, butlerEntry());
-  assert.equal(got.s, newsprintServerEntry());
   assert.equal(got.d, newsprintStaticDir());
 });
 

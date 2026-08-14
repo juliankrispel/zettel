@@ -75,6 +75,6 @@ test("the scrolling wide contents list keeps every title reachable and advertise
     expect(finalGeometry[1]!.y + finalGeometry[1]!.height)
       .toBeLessThanOrEqual(finalGeometry[0]!.y + finalGeometry[0]!.height + 0.5);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

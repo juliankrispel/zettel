@@ -85,7 +85,7 @@ test("the same keystroke in the comment composer keeps a block the model owns", 
     await page.locator(".composer-send").click();
     await expect.poll(() => zettelRead(s, true), { timeout: 10_000 })
       .toContain("a reply that must survive");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 
@@ -133,7 +133,7 @@ test("the composer survives content, select-all and Backspace", async ({ page })
     await page.locator(".composer-send").click();
     await expect.poll(() => zettelRead(s, true), { timeout: 10_000 })
       .toContain("a reply that must survive");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 // Imported late so the helper reads naturally above.

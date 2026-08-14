@@ -1,18 +1,25 @@
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 // THE SHARED SESSION HARNESS for the newsprint browser gates.
 //
-// Every gate in this directory needs the same scene: a temp record, a butler and a newsprint
-// surface on free ports over it, and a URL that names all three. Building that scene is thirty
-// lines that have nothing to do with any gate, so it lived — three times over — inside the spec
-// files themselves (surface.e2e.ts, then a copy in conversation.e2e.ts, then a copy in
-// vocabulary.e2e.ts, each copy's header naming the duplication as debt).
+// Every gate in this directory needs the same scene: a temp record, a server live over it, and a
+// URL that names the document and the seat. Building that scene is thirty lines that have nothing
+// to do with any gate, so it lived — three times over — inside the spec files themselves
+// (surface.e2e.ts, then a copy in conversation.e2e.ts, then a copy in vocabulary.e2e.ts, each
+// copy's header naming the duplication as debt).
+//
+// ONE SERVER, NOT TWO. This used to spawn a butler AND a `newsprint/web/serve.mjs` surface on two
+// hand-picked ports, and hand the page `?butler=<origin>&agent=<seat>&doc=<dir>` so it could find
+// its way back. Both of those are gone. `zettel serve` serves every `*.zettel` under the configured
+// roots at `/<name>/`, the editor page included, so the page talks to where it came from and `?as=`
+// is the only parameter it reads. The surface process is deleted outright — it held no connection,
+// so it could never learn that nobody was there, and 55 orphans were measured on one laptop.
 //
 // THE FILENAME IS THE MECHANISM. Playwright's `testMatch` is `**/*.e2e.ts` (../../../
 // playwright.config.ts), so a spec importing another SPEC makes Playwright discover and run that
@@ -35,40 +42,72 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const TOOLS = dirname(dirname(HERE));
 export const CLI_ENTRY = join(TOOLS, "zettel-cli", "src", "index.ts");
 export const BUTLER_ENTRY = join(TOOLS, "butler", "src", "index.ts");
-export const NEWSPRINT_SERVE = join(TOOLS, "newsprint", "web", "serve.mjs");
 export const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 /** The seat every gate in this directory writes as. */
 const SEAT = "julian-krispel";
 
-export const freePort = (): Promise<number> =>
-  new Promise((res, rej) => {
-    const s = createServer();
-    s.on("error", rej);
-    s.listen(0, "127.0.0.1", () => {
-      const p = (s.address() as { port: number }).port;
-      s.close(() => res(p));
-    });
-  });
+/** The record every session births, and therefore the name it is served under. */
+const DOC_NAME = "r";
 
+// NO `freePort` ANY MORE, and its absence is load-bearing. Two hand-picked ports existed because
+// the harness started two servers and had to tell each one where to listen. `zettel serve` binds
+// `127.0.0.1:0` — the OS chooses and the discovery note records — so there is no port to pick, and
+// a helper that picked one would be inviting somebody to hand it to a server that will ignore it.
+// (It was also a release-then-rebind race: bind :0, close, hand the number on, hope.)
+
+/**
+ * Wait until `url` ANSWERS — 200, not merely "the socket accepted the connection".
+ *
+ * The `catch`-only form this replaces returned the moment `fetch` did not throw, and a 404 is a
+ * successful fetch. Against the one-server routes that made the harness declare readiness while the
+ * server was answering `{"error":"this server serves \"r\"; \"/doc\" is not one of its routes"}`,
+ * and the failure then surfaced twenty assertions downstream instead of once, at the door. A
+ * reference is a promise, and the only way to check a promise is to call it.
+ */
 export const waitFor = async (url: string, ms = 20_000): Promise<void> => {
   const deadline = Date.now() + ms;
+  let last = "nothing was tried";
   for (;;) {
     try {
-      await fetch(url);
-      return;
-    } catch {
-      if (Date.now() > deadline) throw new Error(`nothing came up at ${url}`);
-      await new Promise((r) => setTimeout(r, 150));
+      const res = await fetch(url);
+      await res.body?.cancel().catch(() => {});
+      if (res.ok) return;
+      last = `HTTP ${res.status}`;
+    } catch (err) {
+      last = err instanceof Error ? err.message : String(err);
     }
+    if (Date.now() > deadline) throw new Error(`${url} never answered 200 within ${ms}ms — last: ${last}`);
+    await delay(150);
   }
 };
 
+/**
+ * Run the CLI inside a session's home.
+ *
+ * BOTH XDG dirs are redirected under `cwd`, and that is a containment rule rather than tidiness:
+ * `XDG_CONFIG_HOME` keeps a fixture out of the developer's `seats.json`/`roots.json`, and
+ * `XDG_STATE_HOME` keeps it out of their `server.json` — which is the note that says where their
+ * REAL running server is. Without the second one, any verb that falls through to discovery would
+ * find the machine's live server and start reading and writing somebody's actual documents.
+ */
 export const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) =>
   spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
     cwd, encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(cwd, "xdg"), ...env },
+    env: {
+      ...process.env, ZETTEL_AGENT: "",
+      XDG_CONFIG_HOME: configHomeOf(cwd), XDG_STATE_HOME: stateHomeOf(cwd),
+      ...env,
+    },
   });
+
+// Spelled once, because the spawned server and every CLI call must agree about them: the roots the
+// server reads are the roots `zettel roots add` wrote, and the note the harness polls is the note
+// the server writes.
+const configHomeOf = (home: string): string => join(home, "xdg");
+const stateHomeOf = (home: string): string => join(home, "state");
+/** Where `zettel serve` writes down the address it landed on. See zettel-cli/src/discovery.ts. */
+const discoveryNoteOf = (home: string): string => join(stateHomeOf(home), "zettel", "server.json");
 
 /** Every txn file in the record, path-relative to `txns/`, sorted. */
 export const txnNames = (rec: string): string[] => {
@@ -87,17 +126,32 @@ export const txnNames = (rec: string): string[] => {
 export interface Session {
   readonly rec: string;
   readonly home: string;
-  // The seat this record was born with, and the seat its browser surface writes as (`?agent=`
+  // The seat this record was born with, and the seat its browser surface writes as (`?as=`
   // in `url` below). A CLI write in a test must name a seat: the stored global default is read
   // back only when stdin is a terminal, and this harness drives the CLI through `spawnSync`,
   // whose stdin never is. Exposed here rather than by exporting `SEAT` so there is exactly one
   // name for it — every session-scoped CLI write in the suite passes `s.seat`, never a literal.
   readonly seat: string;
+  /** The page, seated: `<origin>/r/?as=<seat>`. `?as=` is the only parameter the page reads. */
   readonly url: string;
+  /** The SERVER's origin, with no document on it — what `--server` wants, and only that. */
+  readonly origin: string;
+  /** The bound port, for the one gate that has to put something else on this exact address. */
+  readonly port: number;
+  /**
+   * This document's base on that server: `<origin>/r`. Every record route hangs off it
+   * (`/doc`, `/txns`, `/txn`, `/events`, `/roster`, `/working`), which is exactly what the page
+   * itself computes from its own location.
+   */
   readonly butlerUrl: string;
-  readonly butler: ChildProcess;
-  readonly surface: ChildProcess;
-  stop(): void;
+  /**
+   * The one server process, held so a gate can kill it. `s.butler` is gone with the two-process
+   * shape — there is no second handle to confuse this one with.
+   */
+  readonly server: ChildProcess;
+  /** Whatever the server said on its way up. Named in failures, so a refusal is readable. */
+  readonly output: () => string;
+  stop(): Promise<void>;
 }
 
 /**
@@ -131,7 +185,10 @@ const initByPrompt = (home: string, rec: string): string => {
   const cmd = `${feed} | script -q /dev/null node --import ${JSON.stringify(TSX_LOADER)} ${JSON.stringify(CLI_ENTRY)} init ${JSON.stringify(rec)}`;
   const r = spawnSync("/bin/sh", ["-c", cmd], {
     cwd: home, encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(home, "xdg") },
+    env: {
+      ...process.env, ZETTEL_AGENT: "",
+      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home),
+    },
   });
   const both = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   // Spelled from SEAT, not repeated: these assert that the prompt's normalization of the fed
@@ -168,47 +225,157 @@ const birthRecord = (home: string, rec: string, seat: SeatBirth): string => {
   return initWithAgent(home, rec);
 };
 
+/** The port `zettel serve` wrote in its discovery note, or null while it has not written one. */
+const publishedPort = (home: string): number | null => {
+  try {
+    const note: unknown = JSON.parse(readFileSync(discoveryNoteOf(home), "utf8"));
+    const port = (note as { port?: unknown }).port;
+    return typeof port === "number" && Number.isInteger(port) ? port : null;
+  } catch {
+    return null;
+  }
+};
+
 /**
- * A temp record with a butler and a newsprint surface live over it, and the URL that names all
- * three. The two entrypoints are the same pair `zettel edit` spawns (tools/zettel-cli/src/
- * paths.ts), started here directly so the caller holds each handle — which is the only way "kill
- * the butler mid-session" can be more than a metaphor.
+ * Wait until the server is genuinely ready to be a scene — and prove each half separately.
+ *
+ * THREE FACTS, NOT ONE. The note says where it landed; the handshake says a zettel server of the
+ * right protocol is really there and which documents it holds; `/<name>/doc` says THIS record is
+ * reachable at the address the page will use. The old harness checked none of them — it waited for
+ * `fetch` not to throw, which any listening socket satisfies — so a server that was up and serving
+ * the wrong routes read as ready, and twenty browser assertions failed instead of one.
+ */
+// COMFORTABLY UNDER PLAYWRIGHT'S OWN TEST TIMEOUT (90s, ../../../playwright.config.ts), and that is
+// the whole reason for the number. A readiness budget that reaches the test timeout is a budget
+// that can never report: the run dies with "Test timeout of 90000ms exceeded" and the sentence
+// below -- which names the document, the route and the server's own output -- is never printed.
+// Measured: at 90s a mutated fixture failed in exactly that useless way. A source-mode start is an
+// esbuild build plus a bind, ~2s observed and a few seconds under parallel load, so 40s is still
+// four doublings of headroom.
+const untilServing = async (home: string, child: ChildProcess, output: () => string, ms = 40_000): Promise<{ origin: string; port: number }> => {
+  const deadline = Date.now() + ms;
+  let last = "no discovery note yet";
+  for (;;) {
+    // A server that has EXITED will never become ready, and waiting the full budget for it turns a
+    // one-line refusal (no roots, a bad seat, a failed build) into a timeout that names nothing.
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(
+        `zettel serve exited (code ${child.exitCode}, signal ${child.signalCode}) before it served anything:\n${output()}`,
+      );
+    }
+    const port = publishedPort(home);
+    if (port !== null) {
+      const origin = `http://127.0.0.1:${port}`;
+      try {
+        const hello = await fetch(`${origin}/.well-known/zettel`);
+        if (hello.ok) {
+          const facts = (await hello.json()) as { documents?: unknown };
+          const documents = Array.isArray(facts.documents) ? facts.documents : [];
+          if (documents.includes(DOC_NAME)) {
+            const doc = await fetch(`${origin}/${DOC_NAME}/doc`);
+            await doc.body?.cancel().catch(() => {});
+            if (doc.ok) return { origin, port };
+            last = `${origin}/${DOC_NAME}/doc answered HTTP ${doc.status}`;
+          } else {
+            last = `the handshake lists ${JSON.stringify(documents)}, which does not include ${JSON.stringify(DOC_NAME)}`;
+          }
+        } else {
+          last = `the handshake answered HTTP ${hello.status}`;
+        }
+      } catch (err) {
+        last = err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`zettel serve never became ready within ${ms}ms — ${last}\n${output()}`);
+    }
+    await delay(100);
+  }
+};
+
+/** Wait for a child to be really gone. Bounded, and it only ever waits on what we spawned. */
+const reap = async (child: ChildProcess, ms = 10_000): Promise<boolean> => {
+  const deadline = Date.now() + ms;
+  while (child.exitCode === null && child.signalCode === null) {
+    if (Date.now() > deadline) return false;
+    await delay(25);
+  }
+  return true;
+};
+
+/**
+ * A temp record with ONE server live over it, and the URL that names the document and the seat.
+ *
+ * The server is the same one `zettel edit` finds (tools/zettel-cli/src/ensure-server.ts) — started
+ * here directly rather than discovered, so the caller holds the handle, which is the only way "kill
+ * the record server mid-session" can be more than a metaphor.
  */
 export const startSession = async (opts: SessionOptions = {}): Promise<Session> => {
-  const home = mkdtempSync(join(tmpdir(), opts.prefix ?? "newsprint-e2e-"));
-  const rec = join(home, "r.zettel");
+  // REALPATHED AT BIRTH. On macOS `mkdtemp` hands back `/var/…` and `shelf.ts` realpaths every root
+  // it walks, so the server reports the record at `/private/var/…`. A fixture holding the other
+  // spelling compares two names for one directory and fails on a difference that is not one — and
+  // `s.rec` is asserted against what the PAGE displays (surface.e2e.ts's `.record-path` title).
+  const home = realpathSync(mkdtempSync(join(tmpdir(), opts.prefix ?? "newsprint-e2e-")));
+  const rec = join(home, `${DOC_NAME}.zettel`);
   const seat = birthRecord(home, rec, opts.seat ?? "prompt");
 
-  const bport = await freePort();
-  const sport = await freePort();
-  const butler = spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport)], {
-    stdio: "ignore", env: { ...process.env, PORT: String(bport) },
+  // THE SHELF IS THE ONLY WAY IN. A server serves what its roots say it serves; a record outside
+  // them has no name and therefore no address. `zettel edit` refuses in exactly this situation and
+  // names this command, so the fixture runs the command the refusal names.
+  const added = zettel(["roots", "add", home], home);
+  expect(added.status, `roots add: ${added.stderr || added.stdout}`).toBe(0);
+
+  let output = "";
+  const server = spawn("node", ["--import", TSX_LOADER, CLI_ENTRY, "serve"], {
+    cwd: home,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env, ZETTEL_AGENT: "",
+      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home),
+    },
   });
-  const surface = spawn("node", [NEWSPRINT_SERVE], {
-    stdio: "ignore", cwd: join(TOOLS, "newsprint"), env: { ...process.env, PORT: String(sport) },
-  });
-  const butlerUrl = `http://127.0.0.1:${bport}`;
-  await waitFor(`${butlerUrl}/doc`);
-  await waitFor(`http://127.0.0.1:${sport}/index.html`);
+  const collect = (chunk: Buffer): void => { output += chunk.toString(); };
+  server.stdout?.on("data", collect);
+  server.stderr?.on("data", collect);
+  const say = (): string => output;
+
+  let origin: string;
+  let port: number;
+  try {
+    ({ origin, port } = await untilServing(home, server, say));
+  } catch (err) {
+    // A session that never came up must still leave nothing behind — otherwise the first failure
+    // of the day leaks the process that caused it and every later diagnosis is polluted.
+    server.kill("SIGKILL");
+    await reap(server);
+    rmSync(home, { recursive: true, force: true });
+    throw err;
+  }
 
   return {
-    rec, home, seat, butlerUrl,
-    url:
-      `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(butlerUrl)}` +
-      `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(rec)}`,
-    butler, surface,
-    stop: () => {
-      butler.kill("SIGKILL");
-      surface.kill("SIGKILL");
+    rec, home, seat, origin, port, server, output: say,
+    butlerUrl: `${origin}/${DOC_NAME}`,
+    url: `${origin}/${DOC_NAME}/?as=${encodeURIComponent(seat)}`,
+    stop: async () => {
+      // SIGKILL AND VERIFY, in that order, and only on what this harness spawned. A `stop()` that
+      // signals and returns is how a green run leaks: the suite that measured this whole migration
+      // was itself producing the orphans it was meant to be counting.
+      server.kill("SIGKILL");
+      const gone = await reap(server);
+      // Removed AFTER the server is dead, never before: a live server holds this record and would
+      // be writing into a directory that is being deleted underneath it.
       rmSync(home, { recursive: true, force: true });
+      if (!gone) {
+        throw new Error(`the session's server (pid ${server.pid}) survived SIGKILL — it is leaked:\n${output}`);
+      }
     },
   };
 };
 
 /** Click into the document and type it, at a rate a person could produce. */
-export const typeInto = async (page: Page, text: string, delay = 30): Promise<void> => {
+export const typeInto = async (page: Page, text: string, delayMs = 30): Promise<void> => {
   await page.locator("#editor").click();
-  await page.keyboard.type(text, { delay });
+  await page.keyboard.type(text, { delay: delayMs });
 };
 
 export const waitUntilReady = async (page: Page): Promise<void> => {

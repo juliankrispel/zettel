@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { idleWatch, type IdleExit } from "./idle.ts";
 import { createRecord, type RecordOptions, type ServedRecord } from "./server.ts";
 import { refusalFor, resolve as resolveName, shelfFor, type Shelf } from "../../zettel-cli/src/shelf.ts";
+import { PROTOCOL_VERSION } from "./protocol.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
@@ -28,12 +29,36 @@ import { refusalFor, resolve as resolveName, shelfFor, type Shelf } from "../../
 export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   readonly idleExit?: IdleExit;
   /**
+   * The name of THIS PROCESS'S MEMORY, when the caller has somewhere else to write it down.
+   *
+   * `zettel serve` puts the epoch in the discovery file and this server reports it at
+   * `/.well-known/zettel`, and those two have to be the SAME value or the handshake is comparing a
+   * number against a copy of itself. One epoch, one definition: the caller mints it once and hands
+   * it here, rather than reading back what the server chose (which is a second definition wearing a
+   * getter). Absent, the server mints its own -- the shape every caller that has nowhere to write
+   * it down still wants.
+   */
+  readonly epoch?: string;
+  /**
    * The editor's static chrome — `index.html`, its stylesheet and its bundle.
    *
    * Absent means this server relays records and serves no page, which is what every test that
    * predates the merge wants. Present means `GET /<name>/` is the editor.
    */
   readonly staticDir?: string;
+  /**
+   * "I was asked to stop" — told to whoever OWNS this server, because stopping is more than
+   * closing a socket.
+   *
+   * `zettel serve` holds a discovery note that says where it is, and that note has to be released
+   * by the process that wrote it (`releaseServer` compares pid AND epoch, so a successor's claim
+   * survives). This server cannot do that: it does not know the note exists. So it does the half
+   * it owns -- answer the request -- and hands the rest back to its owner.
+   *
+   * Called ONCE, and only AFTER the response has flushed. Absent, the server closes itself, which
+   * is what every caller with nowhere to write anything down wants.
+   */
+  readonly onStopRequested?: () => void;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -73,14 +98,31 @@ const sendFile = async (res: ServerResponse, root: string, relative: string): Pr
   }
 };
 
+/**
+ * A resolution that named SOMETHING -- `unknown` never leaves `split`, which returns null instead.
+ *
+ * Spelled out because the router relies on it: after the `ambiguous` branch returns, what is left
+ * has to be the `one` case for `hit.found.doc` to mean anything. Typed as the full `Resolution` it
+ * was a latent error, invisible because nothing typechecked this file until a test in the CLI
+ * package imported it. Behaviour unchanged -- the narrowing was already true, it was just unsaid.
+ */
+type Routed = Exclude<ReturnType<typeof resolveName>, { kind: "unknown" }>;
+
+/** Where a client asks "are you a zettel server, and which one". See the router for why here. */
+const WELL_KNOWN = "/.well-known/zettel";
+
+/** Where a client asks this server to stop. Under the handshake, for the same reason it is. */
+const STOP = `${WELL_KNOWN}/stop`;
+
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry { readonly name: string; readonly path: string }
 
 export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): Server => {
   const idle = idleWatch(opts.idleExit);
-  // See RecordOptions: minted once, here, and handed to every record this process builds.
-  const epoch = randomUUID();
-  const { idleExit: _idleExit, ...recordOpts } = opts;
+  const { idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, ...recordOpts } = opts;
+  // See RecordOptions: ONE value, decided once here, and handed to every record this process
+  // builds -- and, when the caller supplied it, the same one it wrote in the discovery file.
+  const epoch = givenEpoch ?? randomUUID();
 
   const records = new Map<string, ServedRecord>();
   const staticRoot = opts.staticDir === undefined ? null : resolvePath(opts.staticDir);
@@ -105,7 +147,7 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
    * a shortest-first scan would match a hypothetical `docs` and hand `margin/doc` to it as a route.
    * The remainder always starts with "/" so a record sees exactly what `createButler` gives it.
    */
-  const split = (pathname: string): { found: ReturnType<typeof resolveName>; rest: string } | null => {
+  const split = (pathname: string): { found: Routed; rest: string } | null => {
     const segments = pathname.split("/").filter((s) => s !== "");
     for (let take = segments.length; take > 0; take--) {
       const name = segments.slice(0, take).join("/");
@@ -126,16 +168,46 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
     return made;
   };
 
+  /** Re-read the shelf and keep it. Every answer that LISTS documents is worked out from disk. */
+  const refreshed = (): Shelf => (shelf = shelfFor(roots));
+
   const shelfJson = (): string => {
-    shelf = shelfFor(roots);
-    const entries: ShelfEntry[] = shelf.docs.map((doc) => ({ name: doc.name, path: doc.path }));
+    const entries: ShelfEntry[] = refreshed().docs.map((doc) => ({ name: doc.name, path: doc.path }));
     return JSON.stringify(entries);
   };
+
+  /**
+   * The handshake: what a client needs to turn a discovery file's HINT into a fact.
+   *
+   * The pid rides along because a client that refuses this server has to be able to name the
+   * process to act on; the epoch because a park is only judgeable against the memory it was made
+   * in; the roots and documents because "is my document here" is the next question every caller
+   * asks, and one round trip is better than two.
+   */
+  const helloJson = (): string => JSON.stringify({
+    protocol: PROTOCOL_VERSION,
+    epoch,
+    pid: process.pid,
+    roots: [...roots],
+    documents: refreshed().docs.map((doc) => doc.name),
+  });
 
   const sendJson = (res: ServerResponse, status: number, body: string): void => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(body);
   };
+
+  /**
+   * What "I was asked to stop" does when nobody upstream wants to hear about it.
+   *
+   * Closing the connections as well as the listener, not `close()` alone: `close()` waits for every
+   * open connection, and this server's `/events` streams are by design never done. A shutdown that
+   * waits for them is a shutdown that never happens.
+   */
+  const stopRequested = opts.onStopRequested ?? ((): void => {
+    server.closeAllConnections();
+    server.close();
+  });
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -152,6 +224,69 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
     // letting it fall through to "no document named" says which rule it broke.
     if (pathname.split("/").some((s) => s === "..")) {
       return sendJson(res, 400, JSON.stringify({ error: "a document name cannot contain '..'" }));
+    }
+
+    // STOPPING, OVER HTTP, BECAUSE THE ALTERNATIVE IS A SIGNAL.
+    //
+    // This server is long-lived and usually detached: whoever started it has typically gone home,
+    // so a person needs a way to end it that does not involve finding it in `ps`. The standing rule
+    // in this codebase is that nothing ever signals a pid it did not itself spawn -- a note's pid
+    // may have been recycled into somebody's editor an hour ago (see `replaceServer`) -- and a
+    // `--stop` built on `process.kill` would turn that into "never, except here", which is not a
+    // rule, it is a habit with an exception. Asking the server to stop needs no exception at all:
+    // only a process that is really there can answer, and what answers stops itself.
+    //
+    // LOOPBACK IS THE ACCESS CONTROL, and it is the only one -- exactly as it is for `?as=<seat>`
+    // and `POST /seat/release`, which are equally unauthenticated self-claims. Anyone who can reach
+    // this port can already hold any seat and drop anyone else's; the bind address is the boundary,
+    // and this route sits inside the same boundary rather than inventing a second, weaker one.
+    //
+    // POST, AND ONLY POST. GET is what a browser prefetch, a link preview, a restored tab and a
+    // curl-to-see-what-that-does all send, and a server that stopped on one could be taken down by
+    // a mouse resting over a link. 405 rather than 404, because someone who guessed the method
+    // still deserves a door: the refusal names the method that works.
+    //
+    // RESPOND FIRST, CLOSE SECOND. If the socket dropped before the response flushed, the client
+    // would see a dead connection and could not tell "it stopped" from "it crashed" -- one symptom
+    // for two opposite facts. So the acknowledgement is written, and only its `finish` callback --
+    // the response is on the wire -- calls the hook that ends the process. `connection: close` says
+    // so in the response itself, so the client never waits for a keep-alive that is not coming.
+    //
+    // Matched BEFORE the shelf split, for the reason the handshake is: `shelf.ts` prunes any
+    // directory whose name begins with a dot, so no document can ever be named `.well-known`, and
+    // this path is unconstructible rather than merely reserved.
+    if (pathname === STOP) {
+      if (req.method !== "POST") {
+        return sendJson(res, 405, JSON.stringify({
+          error: `stopping this server is a POST to ${STOP}; ${req.method ?? "that"} is not answered here, and nothing was stopped`,
+        }));
+      }
+      res.writeHead(200, { "content-type": "application/json", "connection": "close" });
+      return void res.end(
+        JSON.stringify({ stopping: true, pid: process.pid, epoch }),
+        () => stopRequested(),
+      );
+    }
+
+    // THE HANDSHAKE, AND WHY IT IS AT THIS PATH RATHER THAN `/hello`.
+    //
+    // A document could legitimately be named `hello`, and a whitelisted `/hello` would then shadow
+    // a real document -- the route would be stealing a name that belongs to somebody's record, and
+    // the theft would only surface for the one person unlucky enough to have used it.
+    //
+    // `shelf.ts`'s `scan` prunes any directory whose name starts with `.` (see `prunes` there), so
+    // NO document name's first segment can ever begin with a dot. `/.well-known/...` is therefore
+    // UNCONSTRUCTIBLE as a document path, not merely reserved: there is no name to lose, and no
+    // fixture that could take it. Make the lookalike unconstructible rather than whitelisting the
+    // real one -- a reservation is a promise someone can break, and this is not.
+    //
+    // Matched BEFORE the shelf split, so no document -- present or future -- is consulted first,
+    // and before the chrome, so a static file cannot answer a protocol question with a page.
+    if (pathname === WELL_KNOWN) {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return sendJson(res, 405, JSON.stringify({ error: `the handshake is a GET; ${req.method} is not answered here` }));
+      }
+      return sendJson(res, 200, helloJson());
     }
 
     if (pathname === "/" || pathname === "") return sendJson(res, 200, shelfJson());

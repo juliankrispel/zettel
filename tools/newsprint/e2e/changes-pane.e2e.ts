@@ -131,12 +131,13 @@ test("the dock holds one occupant at a time and reserves its width once", async 
     // wrapper, and this test carried that omission forward even though the other two tests in
     // this exact file (below) already use it. When a brief's example contradicts the established
     // convention in the file being edited, the file wins. Without this, `s.stop()` never runs and
-    // the butler + surface child processes (and the temp record directory) outlive the test --
-    // confirmed by hand: a run of the un-wrapped test left an orphaned
+    // the server process (and the temp record directory) outlives the test -- confirmed by hand
+    // back when there were two of them: a run of the un-wrapped test left an orphaned
     // `tools/butler/src/index.ts` process and an orphaned `serve.mjs` process, both still
     // pointing at an abandoned `/tmp/newsprint-e2e-*/r.zettel`, findable in `ps aux` after the
-    // test process had already reported passing and exited.
-    s.stop();
+    // test process had already reported passing and exited. There is one process now, and
+    // `stop()` waits for its corpse rather than trusting the signal.
+    await s.stop();
   }
 });
 
@@ -238,7 +239,7 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
     expect(after.digest, "the read cycle must not change one byte inside any txn file")
       .toBe(before.digest);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });
 
@@ -282,6 +283,6 @@ test("below 759px, a real click on the lane mark still scopes the pane (Task 9's
     await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "changes", { timeout: 10_000 });
     await expect(page.locator(".changes-scope")).toHaveAttribute("data-handle", block);
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

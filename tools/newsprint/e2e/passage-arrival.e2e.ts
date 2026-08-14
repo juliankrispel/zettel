@@ -130,6 +130,6 @@ test("a deliberate canonical-hash arrival draws one snug swish per wrapped glyph
     await expect(page.locator(".passage-marker-layer")).toHaveCount(1);
     expect((await passageGeometry(page, wrappedHandle)).markerLines).toHaveLength(first.glyphLines.length);
   } finally {
-    session.stop();
+    await session.stop();
   }
 });

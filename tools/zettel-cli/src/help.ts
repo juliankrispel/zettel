@@ -120,12 +120,18 @@ export const VERBS: Record<string, VerbHelp> = {
       "present and missing without writing.",
   },
   edit: {
-    usage: "zettel edit <dir> [--port N] [--butler-port N] [--no-browser]",
+    usage: "zettel edit <dir> [--server <origin>] [--no-browser]",
     example: "zettel edit thesis.zettel",
     prose:
-      "Starts the record server and the editing surface, then opens your browser at\n" +
-      "the port they actually bound — if either port is taken, it refuses and opens\n" +
-      "nothing rather than pointing you at somebody else's server. Ctrl+C stops both.\n" +
+      "Opens this document in your browser. It does not start a server of its own:\n" +
+      "it finds the one running (or starts it, once) and opens that document's page\n" +
+      "there, then exits. The server stays — closing this command does not close it,\n" +
+      "and 'zettel serve --stop' is what does.\n" +
+      "--server names an origin to use instead of the one that would be found; if\n" +
+      "nothing is listening there it refuses rather than quietly going elsewhere.\n" +
+      "A document outside your configured folders refuses too, and names\n" +
+      "'zettel roots add' — a page for a document the server cannot serve is a\n" +
+      "link that 404s.\n" +
       "The surface edits TEXT, with a comment margin alongside it: threads are\n" +
       "visible there, and openable, answerable, and resolvable right in the\n" +
       "browser. Select a phrase and click Comment to start a new thread there\n" +
@@ -371,6 +377,27 @@ export const VERBS: Record<string, VerbHelp> = {
       "Overlapping folders are refused in either direction, naming the overlap:\n" +
       "a root inside another would be walked twice and would silently rename its\n" +
       "documents the day the outer one is removed.",
+  },
+  serve: {
+    usage: "zettel serve [--stop] [--status]",
+    example: "zettel serve",
+    prose:
+      "Serves every document under your configured folders, from one process.\n" +
+      "The shelf is at /, and each document is at /<name>/ — the same names\n" +
+      "'zettel roots' explains. It binds a port the operating system chooses, on\n" +
+      "127.0.0.1 and nothing else: holding a seat is an unauthenticated self-claim,\n" +
+      "so the loopback bind is the whole of the access control, not a default.\n" +
+      "Where it landed is written down in your state directory, so every other\n" +
+      "command finds this server without being told — and starts one for you if\n" +
+      "none is running. A second serve refuses while a live one holds that note and\n" +
+      "names the running one. A note pointing at nothing alive is taken over rather\n" +
+      "than believed, and the process it named is never signalled: a note can be\n" +
+      "stale, and its number may belong to something else entirely by now.\n" +
+      "Ctrl-C stops it and takes the note with it.\n" +
+      "--status says where the running server is, what protocol it speaks, and what\n" +
+      "is on its shelf. --stop asks it to stop, over HTTP — it is never signalled,\n" +
+      "because a process this command did not start is not its to kill. Where\n" +
+      "nothing answers, it reports the number in the note and leaves both alone.",
   },
   seat: {
     usage: "zettel seat [--global] <dir-or-name> [name]",

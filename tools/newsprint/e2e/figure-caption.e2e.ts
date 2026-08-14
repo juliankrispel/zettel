@@ -86,6 +86,6 @@ test("persisted images open in a keyboard-accessible viewer with real magnificat
     await expect(dialog).toBeHidden();
     await expect(figure).toBeFocused();
   } finally {
-    s.stop();
+    await s.stop();
   }
 });

@@ -89,7 +89,7 @@ test("a new comment pins and focuses an unobstructed reply editor at the bottom"
     }));
     expect(resting.content).toContain("Write a reply");
     expect(resting.position, "the placeholder must be out of the editable paragraph's flow").toBe("absolute");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 test("the composer's floating toolbar is placed on its selection in the dock and follows a pane resize", async ({ page }) => {
@@ -176,7 +176,7 @@ test("the composer's floating toolbar is placed on its selection in the dock and
       expect(Math.abs(after.barCentre - after.selCentre), "toolbar stayed at its pre-resize coordinates").toBeLessThan(3);
       expect(after.barBottom).toBeLessThanOrEqual(after.selTop + 1);
     }
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
 
 
@@ -257,5 +257,5 @@ test("the toolbar tracks its selection across pane scrolling, or dismisses", asy
         expect(g.gap, `after scrolling ${dy}px the toolbar is not adjacent to its selection`).toBeGreaterThan(-40);
       }
     }
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });

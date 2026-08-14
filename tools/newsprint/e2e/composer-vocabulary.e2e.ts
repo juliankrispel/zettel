@@ -67,5 +67,5 @@ test("a bullet typed in the composer becomes a list, and reaches the record as o
 
     // THE GATE: a bullet must reach the record as a list item, never as the characters "- ".
     expect(rev, "the input rule never fired: '- ' was stored as literal text").not.toContain("- hello");
-  } finally { s.stop(); }
+  } finally { await s.stop(); }
 });
