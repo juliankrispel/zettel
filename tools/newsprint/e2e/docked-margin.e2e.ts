@@ -237,7 +237,15 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     });
     await grayscale.evaluate((element) => element.remove());
 
+    // LEAVING A THREAD IS A POP, NOT A CLOSE. The thread was pushed onto the Comments root, so
+    // stepping out of it lands on the list it came from -- shutting the pane here would throw
+    // away the roster the reader is working through. The dock stays open, showing the list.
     await page.locator(".pane-close").click();
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Comments");
+    await expect(page.locator("body")).toHaveClass(/is-dock-open/);
+
+    // ...and the stack's own close is what dismisses it, from any depth.
+    await page.locator(".pane-stack-close").click();
     await expect(page.locator("body")).not.toHaveClass(/is-dock-open/);
     // The pane renders itself empty BEFORE the shell is told it closed, so the Close button the
     // reader just pressed is already detached and focus has already fallen to <body> by then. A

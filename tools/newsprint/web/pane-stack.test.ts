@@ -20,6 +20,7 @@ import {
   push,
   renderPaneStackHeader,
   rootOf,
+  showRoot,
   titleOf,
   topOf,
   type PaneStackState,
@@ -98,6 +99,34 @@ describe("the reducer", () => {
     const thread = push(openRoot(CLOSED, "comments"), { kind: "thread", root: "comments", handle: "c1" });
     expect(push(thread, { kind: "thread", root: "comments", handle: "c1" })).toEqual(thread);
     expect(push(thread, { kind: "thread", root: "comments", handle: "c2" }).frames).toHaveLength(3);
+  });
+});
+
+describe("showRoot is not a toggle", () => {
+  // THE DEFECT THIS EXISTS FOR, found in a browser: clicking a lane mark scopes the Changes pane
+  // to that block, and it routed through `openRoot` -- so doing it while Changes was already open
+  // CLOSED the pane. A re-scope that dismissed the thing it was re-scoping.
+  test("showing the root already showing changes nothing", () => {
+    const open = openRoot(CLOSED, "changes");
+    expect(showRoot(open, "changes")).toEqual(open);
+    expect(rootOf(showRoot(open, "changes"))).toBe("changes");
+  });
+
+  test("showing it from a depth returns to the root, so a re-scope lands on the list", () => {
+    const deep = push(openRoot(CLOSED, "changes"), {
+      kind: "block", root: "changes", handle: "b1", label: "a block",
+    });
+    expect(showRoot(deep, "changes").frames).toHaveLength(1);
+  });
+
+  test("showing another root replaces the stack, exactly as opening one does", () => {
+    expect(showRoot(openRoot(CLOSED, "comments"), "changes")).toEqual(openRoot(CLOSED, "changes"));
+  });
+
+  test("the toggle still toggles -- the two verbs stay different", () => {
+    const open = openRoot(CLOSED, "changes");
+    expect(openRoot(open, "changes")).toEqual(CLOSED);
+    expect(showRoot(open, "changes")).not.toEqual(CLOSED);
   });
 });
 

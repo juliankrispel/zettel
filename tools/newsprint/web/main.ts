@@ -55,6 +55,7 @@ import {
   push as pushStack,
   renderPaneStackHeader,
   rootOf,
+  showRoot,
   topOf,
   type PaneRoot,
   type PaneStackState,
@@ -667,11 +668,7 @@ const paintComments = (): void => {
     activeHandle,
   }, {
     onTab: (tab) => { commentsTab = tab; paintComments(); },
-    onOpenThread: (handle) => {
-      activeHandle = handle;
-      setPaneStack(pushStack(paneStack, { kind: "thread", root: "comments", handle }));
-      paintPane();
-    },
+    onOpenThread: showThread,
   });
 };
 
@@ -1006,12 +1003,32 @@ const closeTurnEditor = (): void => {
   turnEditor = null;
 };
 
+/**
+ * A THREAD IS A FRAME, NOT AN OCCUPANT.
+ *
+ * Every path that opens a thread -- a click on an inline anchor, a row in the Comments list, a
+ * Notifications row, a presence chip -- comes through here, so all of them agree on what opening
+ * one MEANS: push it onto the Comments root, whatever root was showing before. That is what makes
+ * `back` land on the list of threads rather than wherever the reader happened to come from, and
+ * what makes "opened from the Comments list" and "opened from the prose" the same gesture.
+ */
+const showThread = (handle: string): void => {
+  activeHandle = handle;
+  setPaneStack(pushStack(showRoot(paneStack, "comments"), { kind: "thread", root: "comments", handle }));
+  paintPane();
+};
+
 const closeActiveThread = (): void => {
   closeTurnEditor();
   editingHandle = null;
   activeHandle = null;
   if (closeThreadInMount !== null) closeThreadInMount();
   else paintPane();
+  // POP, NOT CLOSE. Leaving a thread returns to the list it was pushed from -- that is the whole
+  // meaning of a stack, and shutting the pane here would throw away the reader's place in the
+  // roster they are working through. `pop` at depth 0 is a no-op, so a close arriving when no
+  // thread is showing cannot dismiss the pane behind it.
+  if (topOf(paneStack)?.kind === "thread") setPaneStack(popStack(paneStack));
 };
 
 const paintPane = (): void => {
@@ -1249,7 +1266,6 @@ const paintChanges = (): void => {
         paintChanges();
       },
       onClearScope: () => { changesScope = null; changesScopeLabel = undefined; paintChanges(); },
-      onClose: () => { closeChanges(); },
     },
   );
 };
@@ -1277,7 +1293,7 @@ const openChanges = (scope: string | null = null, label?: string): void => {
   expandedRows = new Set();
   // `setPaneStack` paints the root before it asks the shell to open, so a frame showing the
   // frame before its contents cannot exist. The scope is set above because the paint reads it.
-  setPaneStack(openRoot(paneStack, "changes"));
+  setPaneStack(showRoot(paneStack, "changes"));
 };
 
 const closeChanges = (): void => {
@@ -1773,7 +1789,10 @@ const load = async (): Promise<void> => {
       registerCloseThread: (close) => { closeThreadInMount = close; },
       registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
       onOpen: (handle) => {
-        activeHandle = handle;
+        // `mountConversation` has already set its own active handle; this pushes the frame that
+        // makes the pane show it. Without it the thread is decorated in the prose and the dock
+        // never opens -- the state says "a thread is active" and the screen says nothing.
+        showThread(handle);
         lastPaneHandle = handle;
         recomputeMentionSeats(); // composer opened: refresh @ from current roster ∪ working ∪ authors
         // The mount paints immediately after this callback. Observe on the next frame so a rail
@@ -1928,8 +1947,7 @@ const load = async (): Promise<void> => {
     try {
       const handle = writer?.comment(from, to);
       if (handle) {
-        activeHandle = handle;
-        paintPane();
+        showThread(handle);
         // Both toolbar and keyboard comment paths consume the document selection immediately
         // after this callback returns. Focus on the next frame so the fresh reply editor receives
         // the real caret after that cleanup, not a focus ring with its selection removed.

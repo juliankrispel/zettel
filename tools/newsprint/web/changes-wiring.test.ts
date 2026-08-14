@@ -237,7 +237,6 @@ describe("the dock is shared, so the ledger needs a host of its own", () => {
     onSelect: () => {},
     onToggleExpand: () => {},
     onClearScope: () => {},
-    onClose: () => {},
   };
 
   // THE MEASUREMENT THIS DEVIATION RESTS ON. Preact treats a container it has not rendered into

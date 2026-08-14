@@ -87,6 +87,20 @@ export const openRoot = (state: PaneStackState, root: PaneRoot): PaneStackState 
   return { frames: [{ kind: "root", root }] };
 };
 
+/**
+ * Show a root, IDEMPOTENTLY -- never a toggle.
+ *
+ * `openRoot` is what a masthead BUTTON does, and a button that is already lit must close when
+ * pressed again. A programmatic open is a different sentence: "the pane is now showing Changes,
+ * scoped to this block" is what a lane-mark click means, and routing that through the toggle made
+ * it CLOSE the pane whenever it happened to already be open -- a re-scope that dismissed the
+ * thing it was re-scoping. Two verbs, because there are two meanings.
+ */
+export const showRoot = (state: PaneStackState, root: PaneRoot): PaneStackState =>
+  rootOf(state) === root && state.frames.length === 1
+    ? state
+    : { frames: [{ kind: "root", root }] };
+
 /** Go deeper. Pushing the frame already on top is a no-op, not a second copy of it. */
 export const push = (state: PaneStackState, frame: PaneFrame): PaneStackState => {
   if (state.frames.length === 0) return { frames: [{ kind: "root", root: frame.root }, frame] };

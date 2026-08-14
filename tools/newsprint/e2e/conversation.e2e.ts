@@ -717,8 +717,15 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
     await expect(resolveButton).toBeVisible();
     await resolveButton.click();
 
-    await expect(page.locator("#pane")).not.toHaveClass(/is-open/);
+    // RESOLVING RETURNS TO THE LIST, it does not dismiss the pane. The thread was a frame pushed
+    // onto the Comments root, so finishing with it pops -- and what the reader lands on is the
+    // roster they were working through, with this thread moved into its Resolved tab. Shutting
+    // the pane here would have been the old one-occupant behaviour, where a thread WAS the pane.
+    await expect(page.locator("#pane")).toHaveClass(/is-open/);
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Comments");
     await expect(page.locator(".zthread-active")).toHaveCount(0);
+    await page.locator(".comments-tab", { hasText: "Resolved" }).click();
+    await expect(page.locator(".comments-row.is-resolved")).toHaveCount(1);
 
     // The rail's group line reads with the counts that follow: one resolved, zero orphaned --
     // this thread is the only one, and it was resolved, not orphaned.

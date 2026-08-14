@@ -126,7 +126,7 @@ test("the dock holds one occupant at a time and reserves its width once", async 
     await expect(page.locator("#rail > .rail-card").first()).toBeVisible({ timeout: 10_000 });
 
     // Changes takes the dock.
-    await page.locator("#changes-open").click();
+    await page.locator("[data-pane-button='changes']").click();
     await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "changes");
     await expect(page.locator("body")).toHaveClass(/is-dock-open/);
     const reserved = await page.evaluate(() => getComputedStyle(document.body).paddingRight);
@@ -134,8 +134,14 @@ test("the dock holds one occupant at a time and reserves its width once", async 
 
     // Opening a thread DISPLACES Changes rather than stacking beside it -- and the reservation is
     // the same one number, because it is the same one class.
+    //
+    // The occupant is `comments`, not `margin`: a thread is a FRAME pushed onto the Comments
+    // root now, not an occupant in its own right. The pane names the root; the stack header
+    // names the frame, which is the finer answer the old attribute could not give.
     await page.locator("#rail > .rail-card").first().click();
-    await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "margin");
+    await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "comments");
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Thread");
+    await expect(page.locator(".pane-stack-back")).toHaveAttribute("aria-label", "Back to Comments");
     expect(await page.evaluate(() => getComputedStyle(document.body).paddingRight)).toBe(reserved);
 
     // The rail stays reachable: it must not sit under the dock.
@@ -188,7 +194,10 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
       `@${s.seat} does this still read well?`,
     ], s.home);
     expect(filed.status, filed.stderr || filed.stdout).toBe(0);
-    await expect(page.locator(".attention-badge-mention")).toBeVisible({ timeout: 10_000 });
+    // The count moved from the bell's badge onto the Notifications pane button when the popover
+    // became a root. Same number, same meaning -- obligations, and only obligations.
+    await expect(page.locator("[data-pane-button='notifications'] .pane-button-badge"))
+      .toBeVisible({ timeout: 10_000 });
 
     // The lane mark needs a caption before it has a click point at all.
     await expect(page.locator(`#editor [id="${block}"]`))
@@ -201,9 +210,9 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
 
     // OPEN. Changes takes the dock, unscoped, and the ledger genuinely rendered rows -- a gate
     // that passed because the pane never opened would prove nothing.
-    await page.locator("#changes-open").click();
+    await page.locator("[data-pane-button='changes']").click();
     await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "changes");
-    await expect(page.locator(".changes-title")).toHaveText("Changes");
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Changes");
     await expect.poll(() => page.locator(".changes-act").count(), { timeout: 10_000 })
       .toBeGreaterThanOrEqual(2);
     const unscopedCount = await page.locator(".changes-act").count();
@@ -248,17 +257,25 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
     await expect(page.locator(".changes-act.is-selected")).toHaveCount(1);
     await expect(page.locator(".changes-revert")).toBeVisible();
 
-    // MARK-READ. The bell's own control -- a different ledger's UI from the Changes pane's,
-    // sharing only the one read set (GATE 1) -- narrowed to mentions (Task 6 / Important 1).
-    await page.locator(".attention-bell").click();
+    // MARK-READ, from the NOTIFICATIONS ROOT. This was the bell's popover; the popover retired
+    // and its content became a root of the same pane, so opening it now DISPLACES the Changes
+    // ledger instead of floating over it. The property under test is untouched: two consumers of
+    // ONE read set (GATE 1), and a mark-read narrowed to mentions.
+    await page.locator("[data-pane-button='notifications']").click();
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Notifications");
     const markRead = page.locator(".attention-mark-read");
     await expect(markRead).toBeVisible({ timeout: 10_000 });
     await markRead.click();
-    await expect(page.locator(".attention-badge-mention")).toHaveCount(0);
+    // The count moved onto the button with the label that carries it.
+    await expect(page.locator("[data-pane-button='notifications']"))
+      .toHaveAttribute("aria-label", "attention: nothing for you");
+    await expect(page.locator(".pane-button-badge")).toHaveCount(0);
 
-    // CLOSE, so nothing stale is mounted behind the next occupant.
-    await page.locator(".changes-close").click();
+    // CLOSE, so nothing stale is mounted behind the next root. ONE close now, in the stack's
+    // header, whatever is showing and however deep -- there is no per-root close to pick.
+    await page.locator(".pane-stack-close").click();
     await expect(page.locator("body")).not.toHaveClass(/is-dock-open/);
+    await expect(page.locator("#pane-stack-header")).toHaveCount(0);
 
     // ---- THE ASSERTION. Same files, same order, same bytes.
     const after = recordFingerprint(s.rec);
