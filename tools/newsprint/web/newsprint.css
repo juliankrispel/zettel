@@ -1712,8 +1712,12 @@ body.is-resizing-pane {
   margin: 0 -2rem 0.8rem;
   padding: 0.7rem 2rem 0.65rem;
   background: rgb(var(--paper-soft-rgb) / 0.97);
-  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.15);
 }
+/* NO BORDER OF ITS OWN. This band holds the thread's quoted anchor, and it used to draw a rule
+   under itself directly below the header's -- two lines with a gap between them, and on an ORPHAN,
+   whose excerpt is empty, the gap was all there was: two rules around a band of nothing. The
+   header owns the pane's one horizontal edge; this is content beneath it. */
+#pane-sticky-header:empty { display: none; }
 .pane-header {
   display: flex;
   align-items: center;
@@ -1839,6 +1843,10 @@ body.is-resizing-pane {
   .pane-action, .pane-locate, .pane-close { width: 2.75rem; height: 2.75rem; }
 }
 
+/* An orphan has no quote to show -- `PaneStickyView` renders the empty string -- and an empty
+   bordered band reads as a rendering fault rather than as absence. The orphan's own sentence is
+   said in the pane below, where there is room for it. */
+.pane-excerpt:empty { display: none; }
 .pane-excerpt {
   box-sizing: border-box;
   width: min(100%, 42ch);
@@ -2024,11 +2032,82 @@ body.is-resizing-pane {
 /* Every root reads in the same measure the Margin does. Without this the rows run to the pane's
    own edge and clip against the window -- the constraint lived on `.pane-context`/`.pane-replies`
    (thread organs), so each new root arrived unmeasured. */
+/* THE ROOTS LINE UP WITH THE HEADER THAT NAMES THEM. `42ch` centred is the MARGIN's measure --
+   right for a column of prose replies, wrong for a list, a ledger or a roster, which then sat
+   narrower than the header above them and left the tab strip pointing at nothing. They take the
+   pane's own width; the header's full-bleed rule is the frame, and these meet it. */
 #pane-changes, #pane-comments, #pane-notifications {
   box-sizing: border-box;
-  width: min(100%, 42ch);
-  margin-inline: auto;
+  width: 100%;
 }
+
+/* ---- the anchor preview -------------------------------------------------------------
+   What the rail's cards did, done by the document itself: hover an inline anchor and its thread
+   previews. The rail knew which paragraph a thread belonged to because its card sat beside it; a
+   list cannot say that, so the association moved into the prose, where the anchor already is.
+
+   TWO THINGS THIS SHEET MUST NOT DO, both of which would break the module rather than restyle it:
+
+     * it must NOT set `position`. `attachAnchorPreview` writes `position/left/top` INLINE from the
+       measured anchor rect, and that inline `fixed` is what GATE 7 reads when it asserts the
+       prose does not reflow.
+     * it must NOT set `pointer-events: none` on the shell. The popover carries one control, and
+       the pointer has to cross the shell to reach it. The hide rule reads `relatedTarget` instead,
+       so moving onto the popover keeps it. */
+.anchor-preview {
+  z-index: 60;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(24rem, calc(100vw - 2rem));
+  padding: 0.5rem 0.6rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.22);
+  border-radius: 3px;
+  background: var(--paper-raised);
+  box-shadow: 0 0.4rem 1.1rem rgb(var(--shadow-rgb) / 0.16);
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+.anchor-preview-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin-bottom: 0.15rem;
+}
+.anchor-preview-author { font-weight: 600; color: var(--ink); }
+.anchor-preview-time { color: var(--ink-caption); font-size: 0.66rem; }
+.anchor-preview-line {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+/* Liveness is STATED, never a reason to hide. A damaged anchor still previews -- the thread is
+   still readable, and the reader is entitled to know which of the two it is. */
+.anchor-preview-damage {
+  margin: 0.25rem 0 0;
+  color: var(--ink-caption);
+  font-style: italic;
+  font-size: 0.68rem;
+}
+.anchor-preview.is-removed { border-left: 3px solid rgb(var(--ink-muted-rgb) / 0.5); }
+.anchor-preview.is-partially-removed { border-left: 3px solid rgb(var(--accent-rgb) / 0.4); }
+.anchor-preview-open {
+  margin-top: 0.4rem;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  padding: 0.1rem 0.2rem;
+  font: inherit;
+  font-size: 0.68rem;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.anchor-preview-open:hover { background: rgb(var(--accent-rgb) / 0.1); }
+.anchor-preview-open:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 1px; }
 
 /* ---- the left pane: documents on this server ----------------------------------------
    Symmetric with the right pane, deliberately: it CLAIMS space rather than floating over the
@@ -2102,25 +2181,38 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   z-index: 4;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0;
   box-sizing: border-box;
-  padding: 0.7rem 0.2rem 0;
+  /* FULL-BLEED to the pane's own edges: `#pane` pads by 2rem, and a header inset by that padding
+     draws a bottom rule shorter than the frame it is heading. The tabs ride the same bleed, so the
+     strip is part of the frame rather than a control floating inside it. */
+  margin-inline: -2rem;
+  padding: 0.7rem 2rem 0;
   background: var(--paper-soft);
-  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
 }
+/* ONE BOTTOM EDGE, drawn by whatever is last inside the header -- the bar when there are no tabs,
+   the tab strip when there are. It used to be the header's own `border-bottom`, which sat BELOW
+   the tab strip's own rule and below the thread excerpt's band: two and sometimes three
+   horizontal lines stacked under one title, with empty space between them. */
+#pane-stack-header > :last-child { border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14); }
 /* [back] Title [actions] [close] -- the row that is identical for every root at every depth. */
 .pane-stack-bar {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding-bottom: 0.15rem;
+  padding-bottom: 0.55rem;
 }
 /* What the frame on top contributes: a thread's locate/resolve controls. Between the title and
    the close, so the close stays where the eye expects it whatever else the header carries. */
 .pane-stack-actions { display: flex; align-items: center; gap: 0.15rem; }
 /* The Threads root's open/resolved split, INSIDE the header rather than above the list, so it
    stays put when the list scrolls -- beside the title that names it. */
-.pane-stack-tabs { margin: 0 -0.2rem; }
+/* Flush to the frame's edges and to its bottom rule: the active tab's 2px underline sits ON the
+   header's hairline (`margin-bottom: -1px` below) rather than above it with a gap. */
+/* Full-bleed INSIDE the header too: the header pads by 2rem so its title clears the pane's edge,
+   and a tab strip inside that padding stops short of the very rule it is supposed to be part of.
+   The tabs are `flex: 1`, so bleeding them spreads the strip across the whole frame. */
+.pane-stack-tabs { margin-inline: -2rem; }
 .pane-stack-title {
   flex: 1;
   min-width: 0;
@@ -2166,12 +2258,14 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
    surface pretending to be an index. */
 .comments-tabs {
   display: flex;
-  gap: 0.15rem;
-  padding: 0 0.2rem;
+  gap: 0;
 }
 .comments-tab {
   flex: 1;
   border: 0;
+  /* Overlaps the header's own hairline so the two read as one edge with a lit segment, which is
+     what makes the strip part of the frame instead of a control sitting above it. */
+  margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   background: none;
   padding: 0.28rem 0.35rem;

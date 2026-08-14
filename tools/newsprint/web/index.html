@@ -134,6 +134,12 @@
          Deliberately non-modal: on a wide desk the document remains visible and editable beside
          it. Starts `hidden`; pane-shell.ts unhides the chrome only after it is wired. -->
     <aside id="pane" aria-label="thread" hidden></aside>
+    <!-- THE ANCHOR PREVIEW's layer. Outside `#editor` by construction -- anything inside the mount
+         host belongs to the model, and `attachAnchorPreview` refuses a host the editor contains
+         rather than trusting the caller. It is what replaced the rail's cards: hovering the
+         inline anchor in the prose previews its thread, so the connection between a comment and
+         the words it is about survived the column that used to draw it. -->
+    <div id="anchor-preview-host"></div>
     <!-- Keep the resize edge outside the pane's scroll container so it always spans the
          viewport below the masthead, even when the conversation itself is scrolled. -->
     <div id="pane-resize-host"></div>
