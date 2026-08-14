@@ -3,11 +3,8 @@ import { describe, expect, test, vi } from "vitest";
 import { buildAttention, type ArrivalEvent, type AttentionItem } from "./attention.ts";
 import {
   bellLabel,
-  clearNotificationsRoot,
   dormantSeats,
   groupWorkingClaims,
-  NOTIFICATIONS_HOST_ID,
-  notificationsRootHost,
   renderAttentionPanel,
   type AttentionPanelHandlers,
   type AttentionPanelState,
@@ -165,58 +162,15 @@ describe("Escape belongs to the pane stack, not to this module", () => {
   // header control and the "close" shortcut, both written once for all three roots.
 });
 
-describe("the root's own host inside the pane", () => {
-  // WHY THIS EXISTS is measured, not theoretical -- see changes-pane.tsx's CHANGES_HOST_ID.
-  // Preact's `render(vnode, parent)` claims a container's existing children as excess DOM the
-  // first time it renders into that container, and rebrands one of them. Two roots sharing
-  // `#pane` directly eat each other's hosts.
-  const pane = () => {
+describe("the root is painted where it is told", () => {
+  // The host-owning tests that stood here retired with the helpers they exercised: this module
+  // no longer makes `#pane-notifications` or unmounts it. One tree owns the pane now
+  // (`pane-chrome.tsx`'s `chromeHost`), and inside a tree the renderer unmounts what it stops
+  // rendering. What survives is the property that belongs to THIS module's entry point.
+  test("renderAttentionPanel paints into the host it is handed, never one it finds", () => {
     const el = document.createElement("div");
     el.id = "pane";
     document.body.append(el);
-    return el;
-  };
-
-  test("the host is created once and reused", () => {
-    const el = pane();
-    const first = notificationsRootHost(el);
-    expect(first.id).toBe(NOTIFICATIONS_HOST_ID);
-    expect(notificationsRootHost(el)).toBe(first);
-    expect(el.querySelectorAll(`#${NOTIFICATIONS_HOST_ID}`)).toHaveLength(1);
-  });
-
-  test("a sibling host in the same pane is not eaten by a render into ours", () => {
-    const el = pane();
-    const body = document.createElement("div");
-    body.id = "pane-body";
-    body.className = "pane-body";
-    el.append(body);
-
-    renderAttentionPanel(notificationsRootHost(el), emptyState(), noHandlers());
-
-    expect(el.querySelector("#pane-body")).toBe(body);
-    expect(body.className).toBe("pane-body");
-  });
-
-  test("clearing unmounts the root and leaves the host standing", () => {
-    const el = pane();
-    const host = notificationsRootHost(el);
-    renderAttentionPanel(host, emptyState(), noHandlers());
-    expect(host.querySelector(".attention-root")).not.toBeNull();
-
-    clearNotificationsRoot(el);
-
-    expect(host.querySelector(".attention-root")).toBeNull();
-    expect(el.querySelector(`#${NOTIFICATIONS_HOST_ID}`)).toBe(host);
-  });
-
-  test("clearing a pane that never held the root is a no-op, not a throw", () => {
-    expect(() => clearNotificationsRoot(pane())).not.toThrow();
-  });
-
-  test("renderAttentionPanel paints into the host it is handed, never one it finds", () => {
-    const el = pane();
-    notificationsRootHost(el);
     const elsewhere = document.createElement("div");
     document.body.append(elsewhere);
 

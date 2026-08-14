@@ -403,8 +403,13 @@ export const openCommentsRoot = async (page: Page): Promise<void> => {
   const button = page.locator("[data-pane-button='comments']");
   await expect(button, "the Comments pane button appears once the document has a thread")
     .toBeVisible({ timeout: 10_000 });
-  await button.click();
+  // THE BUTTON IS A TOGGLE, so this asks first. A helper called `open` that shuts the pane when
+  // it was already open is a trap, and it sprang: a test that read a row and then opened a thread
+  // through `openThreadFromComments` (which calls this) got a closed pane and a five-second
+  // timeout on `data-occupant`, which reads as "the root never opened" rather than "it opened
+  // twice".
   const pane = page.locator("#pane");
+  if (await pane.getAttribute("data-occupant") !== "comments") await button.click();
   await expect(pane).toHaveAttribute("data-occupant", "comments");
   await expect(pane).toHaveAttribute("data-frame", "root");
   await expect(page.locator(".comments-row").first()).toBeVisible({ timeout: 10_000 });

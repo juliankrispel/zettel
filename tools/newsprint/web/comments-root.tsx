@@ -126,7 +126,8 @@ export const CommentsTabs = ({ state, onTab }: {
   </div>
 );
 
-const Root = ({ state, handlers }: {
+/** Exported so `pane-chrome.tsx` can compose it into the pane's one tree. */
+export const CommentsRoot = ({ state, handlers }: {
   readonly state: CommentsRootState;
   readonly handlers: CommentsRootHandlers;
 }) => {
@@ -157,33 +158,18 @@ const Root = ({ state, handlers }: {
 };
 
 /**
- * The root's OWN host inside the pane, created once and reused.
+ * Paint the list into the host it is HANDED.
  *
- * Same reasoning as `changes-pane.tsx`'s `CHANGES_HOST_ID`, and the same measurement behind it:
+ * This module used to own a `#pane-comments` host and the unmounter that emptied it, because
  * `render(vnode, parent)` claims a container's existing children as excess DOM the first time it
- * renders into it. Two roots sharing `#pane` directly would eat each other's hosts.
+ * renders into one, so two roots sharing `#pane` would eat each other. That reasoning lives in
+ * `pane-chrome.tsx`'s `chromeHost` now, which owns the pane's single tree; inside one tree the
+ * renderer unmounts what it stops rendering, so there is nothing left here to clear by hand.
  */
-export const COMMENTS_HOST_ID = "pane-comments";
-
-export const commentsRootHost = (paneEl: HTMLElement): HTMLElement => {
-  const existing = paneEl.querySelector<HTMLElement>(`#${COMMENTS_HOST_ID}`);
-  if (existing !== null) return existing;
-  const host = paneEl.ownerDocument.createElement("div");
-  host.id = COMMENTS_HOST_ID;
-  paneEl.append(host);
-  return host;
-};
-
 export const renderCommentsRoot = (
   host: HTMLElement,
   state: CommentsRootState,
   handlers: CommentsRootHandlers,
 ): void => {
-  render(<Root state={state} handlers={handlers} />, host);
-};
-
-/** Unmount the list. A hidden pane holding a stale roster is a tree that disagrees with the screen. */
-export const clearCommentsRoot = (paneEl: HTMLElement): void => {
-  const host = paneEl.querySelector<HTMLElement>(`#${COMMENTS_HOST_ID}`);
-  if (host !== null) render(null, host);
+  render(<CommentsRoot state={state} handlers={handlers} />, host);
 };

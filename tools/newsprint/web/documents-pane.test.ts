@@ -60,7 +60,7 @@ const rows = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>(".doc
 
 describe("the host", () => {
   test("is made once, reused, and never eats the pane's existing children", () => {
-    // WHY THIS HELPER EXISTS AT ALL, same as `commentsRootHost` and `changesPaneHost`:
+    // WHY THIS HELPER EXISTS AT ALL, same as `pane-chrome.tsx`'s `chromeHost`:
     // `render(vnode, parent)` claims a container's EXISTING children as excess DOM the first time
     // it renders into it. Rendering straight into `#contents` would delete the contents outline
     // on first paint -- and it would do it silently, because the pane still looks populated.

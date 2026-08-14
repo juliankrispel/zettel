@@ -212,14 +212,26 @@ test("clicking a text anchor selects its thread without summoning the pane, and 
     // `Row`): a list with no positions has nothing but the words to say WHICH thread a row is. So
     // that assertion is not re-aimed, it is contradicted, and keeping it would pin the opposite of
     // the design. What survives -- the pane's excerpt is the quote, in full -- is below.
+    // The row says which thread it is, in the anchor's own words, and it is asserted BEFORE the
+    // row is clicked. That ordering is not incidental: the right pane is one preact tree now
+    // (`pane-chrome.tsx`), and a pushed thread frame does not render the root it came from -- the
+    // list is unmounted, not hidden, so there is no row left to read once the thread is open. It
+    // used to survive behind `display: none`, which is exactly the mounted-underneath state that
+    // pushed the pinned composer 122px off the pane's bottom edge.
+    //
+    // This is the half of the retired "metadata, not a duplicate quote" claim that INVERTED: the
+    // rail's cards deliberately withheld the anchored text, and a list with no positions has
+    // nothing but the words to say WHICH thread a row is.
+    await openCommentsRoot(page);
+    await expect(page.locator(`.comments-row[data-thread="${threadHandle}"] .comments-row-anchor`))
+      .toHaveText(sentence);
+
     await openThreadFromComments(page, threadHandle!);
     await expect(page.locator("#pane")).toBeVisible();
     await expect(page.locator(".pane-excerpt")).toContainText(sentence);
-    // The row that summoned it says which thread it is, in the anchor's own words. This is the
-    // half of the retired "metadata, not a duplicate quote" claim that INVERTED, pinned in its new
-    // direction so a row that silently stopped naming its anchor is caught here.
-    await expect(page.locator(`.comments-row[data-thread="${threadHandle}"] .comments-row-anchor`))
-      .toHaveText(sentence);
+    // ...and the list really is gone rather than sitting under the thread taking layout.
+    await expect(page.locator(".comments-row"), "the Threads list must not stay mounted under a thread")
+      .toHaveCount(0);
   } finally {
     await s.stop();
   }

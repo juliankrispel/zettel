@@ -130,7 +130,7 @@ const Preview = ({ state, at, now, onOpen }: {
 /**
  * The popover's own host, created once and reused.
  *
- * Same reasoning as `comments-root.tsx`'s `commentsRootHost`: `render(vnode, parent)` claims a
+ * Same reasoning as `pane-chrome.tsx`'s `chromeHost`: `render(vnode, parent)` claims a
  * container's existing children as excess DOM the first time it renders into it, so a layer that
  * shared a container with another root would eat it. Optional -- `attachAnchorPreview` takes any
  * element outside the editor -- but this is the shape the rest of the page uses.

@@ -17,10 +17,11 @@
 // frames would be two facts about one thing, and they drift: the pane becomes able to be open
 // with nothing in it, or shut with a stack still standing behind it. Closed is the empty stack.
 //
-// WHAT THIS MODULE DOES NOT KNOW: what any root renders. It owns the stack, the header, and
-// nothing else -- the roots are painted into `#pane-stack-body` by their own modules, exactly as
-// the Margin and the Changes ledger already paint into hosts of their own.
-import { render, type ComponentChildren } from "preact";
+// WHAT THIS MODULE DOES NOT KNOW: what any root renders, and where any of it is mounted. It owns
+// the stack reducer and the header component, and nothing else -- `pane-chrome.tsx` composes
+// `<PaneStackHeader/>` and whichever root is showing into the pane's one tree, and owns the one
+// host that tree lands in.
+import { type ComponentChildren } from "preact";
 import { shortcutFor, shortcutTooltip } from "./shortcuts.ts";
 
 /** The three surfaces the right pane can be showing. Nothing else is a pane. */
@@ -150,7 +151,8 @@ export interface PaneHeaderSlots {
   readonly tabs?: ComponentChildren;
 }
 
-const Header = ({ state, handlers, slots }: {
+/** Exported so `pane-chrome.tsx` can compose it into the pane's one tree. */
+export const PaneStackHeader = ({ state, handlers, slots }: {
   readonly state: PaneStackState;
   readonly handlers: PaneStackHandlers;
   readonly slots: PaneHeaderSlots;
@@ -189,36 +191,11 @@ const Header = ({ state, handlers, slots }: {
   );
 };
 
-/**
- * The pane's OWN header host, created once and reused.
- *
- * Preact's `render(vnode, parent)` treats a container it has not rendered into before as fair
- * game: it claims the parent's existing children as excess DOM and reuses one of them. `#pane`
- * already holds `#pane-body` and `#pane-changes` for exactly this reason -- see
- * `changes-pane.tsx`'s `CHANGES_HOST_ID`, which carries the measurement of what happened when
- * two callers appended into one parent and hoped.
- */
-export const PANE_STACK_HOST_ID = "pane-stack-header-host";
-
-const headerHost = (paneEl: HTMLElement): HTMLElement => {
-  const existing = paneEl.querySelector<HTMLElement>(`:scope > #${PANE_STACK_HOST_ID}`);
-  const host = existing ?? paneEl.ownerDocument.createElement("div");
-  if (existing === null) host.id = PANE_STACK_HOST_ID;
-  // FIRST, EVERY TIME, and re-asserted rather than assumed. `prepend` on creation is not enough:
-  // `pane.ts`'s `bodyHost` also prepends, so whichever runs LAST wins and the pane's own body
-  // jumped in front of this header. Observed on the real page -- the header rendered BELOW the
-  // thread, above the composer, which reads as a second footer rather than a header.
-  // Re-prepending is idempotent and costs a node comparison; hoping about order costs a bug that
-  // only appears once two callers both prepend.
-  if (paneEl.firstElementChild !== host) paneEl.prepend(host);
-  return host;
-};
-
-export const renderPaneStackHeader = (
-  paneEl: HTMLElement,
-  state: PaneStackState,
-  handlers: PaneStackHandlers,
-  slots: PaneHeaderSlots = {},
-): void => {
-  render(<Header state={state} handlers={handlers} slots={slots} />, headerHost(paneEl));
-};
+// NO MOUNT WRAPPER HERE, deliberately. This module used to export one, and it minted
+// `#pane-stack-header-host` and re-prepended it on every render -- because `pane.ts`'s
+// `bodyHost` also prepends, so whichever ran last won and the header rendered BELOW the thread
+// body, reading as a second footer. The header is one node inside `pane-chrome.tsx`'s single tree
+// now, so there is no second prepending caller to race: `chromeHost` / `PANE_CHROME_HOST_ID` is
+// the one host and it is what carries the re-prepend. It also carries the reason a host exists at
+// all -- preact claims a bare container's existing children as excess DOM on its first render into
+// it, and `#pane` holds the thread's organs.

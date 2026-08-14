@@ -25,6 +25,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
+import { renderPaneChrome } from "./pane-chrome.tsx";
+import { CLOSED, openRoot, push as pushThread } from "./pane-stack.tsx";
 
 const html = readFileSync(resolve(process.cwd(), "tools/newsprint/web/index.html"), "utf8");
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
@@ -122,17 +124,43 @@ describe("what replaced them", () => {
   });
 
   test("a pushed frame hides the root it was pushed from, both ways round", () => {
-    // The rules are a PAIR and were written one at a time, which is how the second one went
-    // missing: `#pane-body`/`#pane-composer` are thread organs and hide off a thread, and the
-    // root hosts are root organs and must hide ON one. Without the second, the Comments list sat
-    // under the thread taking layout, and pushed the pinned reply editor off the pane's bottom
-    // edge by 122px in real Chromium. jsdom does no layout; this reads the sheet instead.
+    // THE RULES WERE A PAIR, AND ONE HALF LEFT CSS. `#pane-body`/`#pane-composer` are the thread's
+    // organs, built imperatively so a repaint cannot replace a half-typed draft -- they are
+    // siblings of the tree, so hiding them off a thread frame is still the stylesheet's job and
+    // still read out of the sheet here.
     expect(rules, "thread organs must hide off a thread frame")
       .toMatch(/#pane:not\(\[data-frame="thread"\]\) > #pane-composer/);
-    for (const host of ["#pane-comments", "#pane-changes", "#pane-notifications"]) {
-      expect(rules, `${host} must hide under a pushed thread frame`)
-        .toMatch(new RegExp(`#pane\\[data-frame="thread"\\] > ${host}`));
-    }
+
+    // The other half was a rule saying the root hosts hide ON a thread frame, and it went missing
+    // for two commits: the Comments list sat under the thread taking layout and pushed the pinned
+    // reply editor off the pane's bottom edge by 122px in real Chromium. It is not a rule now. The
+    // root is rendered by `pane-chrome.tsx` only at root depth, so at depth there is no element to
+    // hide -- which is a stronger statement than `display: none`, and asked of the tree rather
+    // than of the sheet.
+    const pane = document.createElement("div");
+    pane.id = "pane";
+    document.body.replaceChildren(pane);
+    const handlers = {
+      stack: { onBack: () => {}, onClose: () => {} },
+      changes: { onSelect: () => {}, onToggleExpand: () => {}, onClearScope: () => {} },
+      comments: { onTab: () => {}, onOpenThread: () => {} },
+      notifications: { onMarkAllRead: () => {}, onSelect: () => {}, onSelectThread: () => {} },
+    };
+    const atRoot = openRoot(CLOSED, "comments");
+    const commentsRoot = {
+      kind: "comments",
+      state: { open: [], resolved: [], tab: "open", unreadByThread: new Map(), activeHandle: null },
+    } as const;
+
+    renderPaneChrome(pane, { stack: atRoot, root: commentsRoot }, handlers);
+    expect(pane.querySelector("#pane-comments"), "fixture: the root must show at root depth")
+      .not.toBeNull();
+
+    renderPaneChrome(pane, { stack: pushThread(atRoot, { kind: "thread", root: "comments", handle: "T1" }), root: commentsRoot }, handlers);
+    expect(pane.querySelector("#pane-comments"), "the root must not be in the tree under a thread")
+      .toBeNull();
+    expect(pane.querySelector("#pane-stack-header"), "...but the one header stays, at every depth")
+      .not.toBeNull();
   });
 
   test("the Comments root is a list, with none of the rail's geometry", () => {

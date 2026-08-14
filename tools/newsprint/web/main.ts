@@ -46,12 +46,17 @@ import {
   type FeedEntry,
 } from "./attention.ts";
 import {
-  clearNotificationsRoot,
   groupWorkingClaims,
-  notificationsRootHost,
-  renderAttentionPanel,
+  type AttentionPanelHandlers,
+  type AttentionPanelState,
 } from "./attention-panel.tsx";
-import { clearCommentsRoot, CommentsTabs, commentsRootHost, partitionThreads, renderCommentsRoot, type CommentsTab } from "./comments-root.tsx";
+import {
+  partitionThreads,
+  type CommentsRootHandlers,
+  type CommentsRootState,
+  type CommentsTab,
+} from "./comments-root.tsx";
+import { renderPaneChrome, type PaneRootState } from "./pane-chrome.tsx";
 import { renderPaneButtons } from "./pane-buttons.tsx";
 import {
   CLOSED,
@@ -59,7 +64,6 @@ import {
   openRoot,
   pop as popStack,
   push as pushStack,
-  renderPaneStackHeader,
   rootOf,
   showRoot,
   topOf,
@@ -104,7 +108,7 @@ import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-capt
 import { installThemeControl } from "./theme.ts";
 import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
 import { actInk, createChangesLedger, createChangesView, createInkCache, type ActInk, type ChangeAct } from "./changes.ts";
-import { changesPaneHost, clearChangesPane, renderChangesPane } from "./changes-pane.tsx";
+import type { ChangesPaneHandlers, ChangesPaneState } from "./changes-pane.tsx";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -612,12 +616,14 @@ const visibleReadTracker = createVisibleReadTracker({
   observe: observeReadableVisibility,
   onRead: (files) => {
     if (!markAttentionRead(files)) return;
-    paintAttention();
     // ONE LEDGER, so one acknowledgement moves BOTH consumers of it: the pane's unread rows and
-    // the lane's amber. Repainting only the bell would leave a block lit against a ledger that
-    // says it was read -- the exact drift a second watermark would have caused, arrived at by
-    // forgetting a repaint instead.
-    paintChanges();
+    // the lane's amber. This used to be two repaints -- `paintAttention()` for the bell and
+    // `paintChanges()` for the ledger -- and forgetting the second left a block lit against a
+    // ledger that said it was read, which is the drift a second watermark would have caused,
+    // arrived at by forgetting a call. There is one right pane now and one function that paints
+    // it, so the pair cannot come apart: `paintAttention` recomputes the unread map and repaints
+    // whichever root is showing. The lane is the other consumer, and still its own schedule.
+    paintAttention();
     scheduleAttribution();
   },
 });
@@ -718,29 +724,25 @@ const threadActionOpts = {
 };
 
 /**
- * The header's slots for whatever is on top: a thread's controls, or the Threads root's tabs.
+ * The controls the frame on top contributes to the one header -- a thread's Resolve.
  *
- * Built HERE rather than inside the stack, because the stack must not know what a root is -- it
+ * Built HERE rather than inside the stack, because the stack must not know what a thread is: it
  * owns the frame chrome and nothing else. This is the seam that keeps "one header" true while
  * still letting a thread offer a Resolve.
+ *
+ * IT NO LONGER BUILDS THE TABS. It used to, and that made the tab strip the one control drawn by
+ * two hands: this function partitioned the threads to count them, and the Threads root partitioned
+ * them again to list them -- two answers to "which threads are open" that agree only until one
+ * side changes. The tabs are the Threads root's, so `pane-chrome.tsx` renders them from the state
+ * it is already holding for the list.
  */
-const threadHeaderSlots = (): PaneHeaderSlots => {
+const threadActions = (): PaneHeaderSlots["actions"] | undefined => {
   const top = topOf(paneStack);
-  if (top === null) return {};
-  if (top.kind === "thread") {
-    const view = editor === null ? null : viewFor(editor.doc, top.handle);
-    // ONE SET OF HANDLERS, shared with `renderPane` below. Two copies of "resolve this thread"
-    // would be two chances to forget the `MintRefusedError` arm.
-    return view === null ? {} : { actions: h(PaneThreadActions, { view, opts: threadActionOpts }) };
-  }
-  if (rootOf(paneStack) !== "comments" || editor === null) return {};
-  const { open, resolved } = partitionThreads(classify(editor.doc));
-  return {
-    tabs: h(CommentsTabs, {
-      state: { open, resolved, tab: commentsTab },
-      onTab: (tab: CommentsTab) => { commentsTab = tab; paintComments(); },
-    }),
-  };
+  if (top === null || top.kind !== "thread") return undefined;
+  const view = editor === null ? null : viewFor(editor.doc, top.handle);
+  // ONE SET OF HANDLERS, shared with `renderPane` below. Two copies of "resolve this thread"
+  // would be two chances to forget the `MintRefusedError` arm.
+  return view === null ? undefined : h(PaneThreadActions, { view, opts: threadActionOpts });
 };
 
 /**
@@ -752,40 +754,68 @@ const threadHeaderSlots = (): PaneHeaderSlots => {
  * the shell to open or shut, so a frame that shows the frame before its contents cannot exist.
  */
 const setPaneStack = (next: PaneStackState): void => {
-  const wasRoot = rootOf(paneStack);
   paneStack = next;
-  const root = rootOf(paneStack);
+  paintPaneChrome();
+  paneShell?.setOccupant(rootOf(paneStack));
+  scheduleAttribution(); // the lane's lit set is pane-scoped
+};
 
+/**
+ * THE ONE ROOT THE STACK IS SHOWING, WITH ITS STATE.
+ *
+ * Only the showing root's state is built. That is not an optimisation added on top: it is the
+ * three early returns the old `paint*` functions each opened with (`if (rootOf(paneStack) !==
+ * "changes") return`), moved to the one place that knows which root is showing -- so the ink
+ * replay, the thread partition and the arrival-log walk each still run exactly when their root
+ * is on screen, and never because a neighbour repainted.
+ */
+const paneRootState = (): PaneRootState | undefined => {
+  switch (rootOf(paneStack)) {
+    case "changes": return { kind: "changes", state: changesPaneState() };
+    case "comments": return { kind: "comments", state: commentsRootState() };
+    case "notifications": return { kind: "notifications", state: notificationsState() };
+    default: return undefined;
+  }
+};
+
+/**
+ * THE RIGHT PANE, IN ONE RENDER.
+ *
+ * This was five calls and three `clear*`s: a header render, a per-root paint chosen by an `if`,
+ * and three hand-written unmounts for the roots that were not showing. Every one of those was a
+ * rule someone had to remember at every site that moved the stack -- and the one that was
+ * forgotten (`paintComments` returning early at depth without clearing) left the Threads list
+ * mounted under an open thread, taking layout, pushing the composer off the bottom of the pane.
+ *
+ * A tree cannot forget. What is not rendered is unmounted, by the renderer, every paint.
+ */
+const paintPaneChrome = (): void => {
   const paneEl = document.getElementById("pane");
-  if (paneEl !== null) {
-    // WHAT THE FRAME ON TOP CONTRIBUTES to the one header. A thread hands in its own two controls
-    // (go to the quoted text, resolve/reopen); the Threads root hands in its open/resolved tabs.
-    // Neither draws a header -- see `PaneHeaderSlots`, and the two-headers defect it ended.
-    const paneSlots = threadHeaderSlots();
-    // WHAT FRAME IS ON TOP, for the sheet. The Margin's organs -- `#pane-body` and the reply
-    // composer -- belong to a THREAD, not to the Comments root: a composer offering to write into
-    // a thread that is not open, sitting above the list of threads, is an offer with no
-    // addressee. `data-occupant` cannot answer this, because the root is `comments` either way.
-    const frame = topOf(paneStack);
-    if (frame === null) delete paneEl.dataset["frame"];
-    else paneEl.dataset["frame"] = frame.kind;
-    renderPaneStackHeader(paneEl, paneStack, {
+  if (paneEl === null) return;
+  // WHAT FRAME IS ON TOP, for the sheet. `#pane-body` and the reply composer belong to a THREAD,
+  // not to the Threads root: a composer offering to write into a thread that is not open, above
+  // the list of threads, is an offer with no addressee. `data-occupant` cannot answer this,
+  // because the root is `comments` either way.
+  const frame = topOf(paneStack);
+  if (frame === null) delete paneEl.dataset["frame"];
+  else paneEl.dataset["frame"] = frame.kind;
+
+  const root = paneRootState();
+  const actions = threadActions();
+  renderPaneChrome(paneEl, {
+    stack: paneStack,
+    ...(root === undefined ? {} : { root }),
+    ...(actions === undefined ? {} : { actions }),
+  }, {
+    stack: {
       onBack: () => setPaneStack(popStack(paneStack)),
       onClose: () => setPaneStack(closeStack()),
-    }, paneSlots);
-    // A root that has left the screen gives up its DOM. A hidden pane still holding last week's
-    // list is a screen-reader tree that disagrees with the screen.
-    if (root !== "changes") clearChangesPane(paneEl);
-    if (root !== "comments") clearCommentsRoot(paneEl);
-    if (root !== "notifications") clearNotificationsRoot(paneEl);
-  }
-
-  if (root === "changes") paintChanges();
-  if (root === "comments" || wasRoot === "comments") paintComments();
-  if (root === "notifications" || wasRoot === "notifications") paintAttention();
+    },
+    changes: changesHandlers,
+    comments: commentsHandlers,
+    notifications: notificationsHandlers,
+  });
   paintPaneButtons();
-  paneShell?.setOccupant(root);
-  scheduleAttribution(); // the lane's lit set is pane-scoped
 };
 
 const paintPaneButtons = (): void => {
@@ -804,117 +834,114 @@ const paintPaneButtons = (): void => {
   });
 };
 
-const paintComments = (): void => {
-  const paneEl = document.getElementById("pane");
+/**
+ * The Threads root's state. A DERIVATION, not a paint.
+ *
+ * It used to be a paint that decided for itself whether to run -- "am I the showing root? am I at
+ * depth? then return" -- three conditions, each a chance to return without cleaning up after the
+ * last render. Two of this slice's defects came from that shape. The tree above asks for the
+ * state and decides whether to show it; this only has to be able to answer.
+ */
+const commentsRootState = (): CommentsRootState => {
   const doc = editor?.doc ?? null;
-  if (paneEl === null || doc === null) return;
-  if (rootOf(paneStack) !== "comments") return;
-  const top = topOf(paneStack);
-  // At depth the THREAD is what is showing, painted by `paintPane` into the Margin's own host.
-  // The list is only the root frame, and clearing it at depth is what makes back cheap: the
-  // reader's scroll position is restored by re-rendering the same list, not by leaving a second
-  // copy of it standing behind the thread.
-  if (top !== null && top.kind !== "root") return;
+  if (doc === null) {
+    return { open: [], resolved: [], tab: commentsTab, unreadByThread: new Map(), activeHandle };
+  }
   const { open, resolved } = partitionThreads(classify(doc));
-  renderCommentsRoot(commentsRootHost(paneEl), {
-    open,
-    resolved,
-    tab: commentsTab,
-    unreadByThread: cachedUnreadThreadMessages,
-    activeHandle,
-  }, {
-    onTab: (tab) => { commentsTab = tab; paintComments(); },
-    // THE DOOR, not the pane half. `goToThread` reaches the mount's opener, which marks the
-    // anchor in the prose and then calls back into `showThread`. Calling `showThread` from here
-    // is what left a row-opened thread undecorated for two commits.
-    onOpenThread: (handle) => goToThread(handle),
-  });
+  return { open, resolved, tab: commentsTab, unreadByThread: cachedUnreadThreadMessages, activeHandle };
 };
 
+const commentsHandlers: CommentsRootHandlers = {
+  onTab: (tab) => { commentsTab = tab; paintPaneChrome(); },
+  // THE DOOR, not the pane half. `goToThread` reaches the mount's opener, which marks the anchor
+  // in the prose and then calls back into `showThread`. Calling `showThread` from here is what
+  // left a row-opened thread undecorated for two commits.
+  onOpenThread: (handle) => goToThread(handle),
+};
+
+/**
+ * The Notifications root's state. A DERIVATION, not a paint.
+ *
+ * `groupWorkingClaims` needs anchor text per thread and `classify` is lineage-cached, so a
+ * re-render that did not change the document costs nothing here.
+ */
+const notificationsState = (): AttentionPanelState => ({
+  model: attentionModel(),
+  present: rosterSeats,
+  known: [...seatsFromEnvelopes(seatsInRecord)].sort(),
+  reader: AGENT,
+  working: groupWorkingClaims(enrichedWorkingClaims(), workingThreadSummary),
+});
+
+const notificationsHandlers: AttentionPanelHandlers = {
+  // NO `onToggle`, NO `onDismiss`. Openness is the stack's, and Escape is the stack's registered
+  // `close` shortcut -- two owners of one question is how a surface ends up shut on screen and
+  // open in state. Opening remains triage rather than evidence of reading: concrete targets
+  // acknowledge themselves only through `visibleReadTracker`.
+  //
+  // "MARK MENTIONS READ", AND ONLY MENTIONS.
+  //
+  // The bell counts OBLIGATIONS -- things addressed to this reader. What merely happened to the
+  // document moved to the Changes pane, and the two share ONE read set. So a sweep from the bell
+  // that acknowledged every arrival would silently acknowledge the whole document history too:
+  // the pane would open with nothing unread and the lane would go dark, because the reader
+  // answered a mention. That is the slice's Gate 1 negative arm, and this handler was where it
+  // leaked.
+  //
+  // The narrowing is taken from the attention model's OWN per-item flag rather than derived here
+  // a second time. `mentionsYou` is one rule with one implementation (attention.ts); re-deriving
+  // "does this address me" at the call site is how the panel and its button start disagreeing
+  // about what the reader is looking at.
+  onMarkAllRead: () => {
+    const mentions = attentionModel().unreadItems.filter((item) => item.mentionsYou);
+    markAttentionRead(mentions.flatMap((item) => item.files));
+    // ONLY the threads this just acknowledged. A blanket `clear()` was right when the handler
+    // swept every arrival; against a narrowed sweep it drops pending state for threads it did NOT
+    // mark read, and a pending thread is how a reply whose render waited for compositionend gets
+    // registered with the visible-read tracker at all. Clearing it means that reply is never
+    // watched again for the life of the page -- it stays unread until a reload, because the one
+    // thing that would have acknowledged it was thrown away.
+    for (const item of mentions) {
+      if (item.thread !== undefined) pendingAttentionThreads.delete(item.thread);
+    }
+    // ONE LEDGER: the set the pane, the bell and the lane all read just changed under them.
+    // `paintAttention` recomputes the unread-per-thread map and repaints the showing root, so
+    // the bell and the ledger cannot move apart the way they could when this was two calls.
+    paintAttention();
+    scheduleAttribution();
+  },
+  onSelect: (item) => {
+    // The pane STAYS OPEN now, and that is the change the stack makes here rather than an
+    // oversight. The popover was an overlay covering the text the reader had just asked to be
+    // taken to, so it had to dismiss itself; a docked pane sits beside the prose and closing it
+    // would throw away the list they are working through.
+    goToAttentionItem(item);
+  },
+  onSelectThread: (thread) => {
+    goToThread(thread);
+  },
+};
+
+/**
+ * What has to happen when the ARRIVALS change, as opposed to when the pane repaints.
+ *
+ * The pruning and the unread-per-thread map are not the Notifications root's business: the map is
+ * worn by the Threads rows and the buttons carry what is owed whether or not any root is showing.
+ * They stay on this seam -- cold, once per change -- so that a repaint cannot drag a history
+ * rebuild along with it.
+ */
 const paintAttention = (): void => {
-  const paneEl = document.getElementById("pane");
   const model = attentionModel();
-  // Pending means "the target has not rendered yet", not "this thread was once unread".
-  // Prune at the cold attention-model seam so a completed dwell can never leave a history
-  // rebuild attached to every later editor paint.
+  // Pending means "the target has not rendered yet", not "this thread was once unread". Prune at
+  // the cold attention-model seam so a completed dwell can never leave a history rebuild attached
+  // to every later editor paint.
   const unreadThreads = new Set(model.unreadItems.flatMap((item) =>
     item.thread === undefined ? [] : [item.thread]));
   for (const thread of pendingAttentionThreads) {
     if (!unreadThreads.has(thread)) pendingAttentionThreads.delete(thread);
   }
   cachedUnreadThreadMessages = unreadThreadMessageCounts(model);
-  // The buttons carry what is OWED even when the root is not showing -- that is what a badge is
-  // for. The root itself paints only while it is the one on screen.
-  paintPaneButtons();
-  if (paneEl === null) return;
-  // The unread-per-thread map was just recomputed, and the Comments rows wear it. This is where
-  // `paintThreadUnread` stood: it repainted those counts into the rail's cards. Same seam, same
-  // reason, one fewer render path -- the root reads the map off state rather than being told.
-  if (rootOf(paneStack) !== "notifications") {
-    clearNotificationsRoot(paneEl);
-    paintComments();
-    return;
-  }
-  renderAttentionPanel(
-    notificationsRootHost(paneEl),
-    {
-      model,
-      present: rosterSeats,
-      known: [...seatsFromEnvelopes(seatsInRecord)].sort(),
-      reader: AGENT,
-      // The anchor text a working row needs to say WHICH thread it is. `classify` is
-      // lineage-cached, so this costs nothing on a re-render that did not change the doc.
-      working: groupWorkingClaims(enrichedWorkingClaims(), workingThreadSummary),
-    },
-    {
-      // NO `onToggle`, NO `onDismiss`. Openness is the stack's, and Escape is the stack's
-      // registered `close` shortcut -- two owners of one question is how a surface ends up shut
-      // on screen and open in state. Opening remains triage rather than evidence of reading:
-      // concrete targets acknowledge themselves only through `visibleReadTracker`.
-      //
-      // "MARK MENTIONS READ", AND ONLY MENTIONS.
-      //
-      // The bell counts OBLIGATIONS -- things addressed to this reader. What merely happened to
-      // the document moved to the Changes pane, and the two share ONE read set. So a sweep from
-      // the bell that acknowledged every arrival would silently acknowledge the whole document
-      // history too: the pane would open with nothing unread and the lane would go dark, because
-      // the reader answered a mention. That is the slice's Gate 1 negative arm, and this handler
-      // was where it leaked.
-      //
-      // The narrowing is taken from the attention model's OWN per-item flag rather than derived
-      // here a second time. `mentionsYou` is one rule with one implementation (attention.ts);
-      // re-deriving "does this address me" at the call site is how the panel and its button
-      // start disagreeing about what the reader is looking at.
-      onMarkAllRead: () => {
-        const mentions = attentionModel().unreadItems.filter((item) => item.mentionsYou);
-        markAttentionRead(mentions.flatMap((item) => item.files));
-        // ONLY the threads this just acknowledged. A blanket `clear()` was right when the handler
-        // swept every arrival; against a narrowed sweep it drops pending state for threads it did
-        // NOT mark read, and a pending thread is how a reply whose render waited for
-        // compositionend gets registered with the visible-read tracker at all. Clearing it means
-        // that reply is never watched again for the life of the page -- it stays unread until a
-        // reload, because the one thing that would have acknowledged it was thrown away.
-        for (const item of mentions) {
-          if (item.thread !== undefined) pendingAttentionThreads.delete(item.thread);
-        }
-        paintAttention();
-        // ONE LEDGER: the set the pane and the lane read just changed under them.
-        paintChanges();
-        scheduleAttribution();
-      },
-      onSelect: (item) => {
-        // The pane STAYS OPEN now, and that is the change the stack makes here rather than an
-        // oversight. The popover was an overlay covering the text the reader had just asked to be
-        // taken to, so it had to dismiss itself; a docked pane sits beside the prose and closing
-        // it would throw away the list they are working through.
-        goToAttentionItem(item);
-      },
-      onSelectThread: (thread) => {
-        goToThread(thread);
-      },
-    },
-  );
-  paintComments();
+  paintPaneChrome();
 };
 
 const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =>
@@ -1373,24 +1400,17 @@ const changesInk = createInkCache();
  * ONE LEDGER. `attentionReadFiles` is the same set the bell reads. Two watermarks would drift,
  * and each would then lie about the other.
  */
-const paintChanges = (): void => {
+/**
+ * The Changes root's state. A DERIVATION, not a paint.
+ *
+ * The ink read stays HERE, on the derivation, rather than moving into the view: `groupInk` costs
+ * two `docAt` replays per opened row, and a view that fetched its own would put those on the
+ * paint path where a repaint nobody asked for costs a full history read. ONLY OPENED ROWS PAY --
+ * a pane of forty closed rows replays the document zero times.
+ */
+const changesPaneState = (): ChangesPaneState => {
   const view = changesViewNow();
-  // The DOT lives on the Changes pane button and is painted from the same view, whether or not
-  // the root is showing -- an unseen-changes dot that only appeared once you opened the pane
-  // would answer a question you had already answered by opening it.
-  paintPaneButtons();
-  if (rootOf(paneStack) !== "changes") return;
   const source = client;
-  // THE INK IS THE OPENED ROW, and this is the one place the replays are counted. `groupInk`
-  // costs two `docAt` reads per row regardless of how many transactions the run holds, and
-  // `changesInk` memoizes on the span the ink was read from, so a repaint that changed nothing
-  // replays nothing.
-  //
-  // ONLY OPENED ROWS PAY, since amendment 2. The collapsed card is three lines -- what happened,
-  // where, and the door -- so a pane showing forty closed rows now replays the document ZERO
-  // times where it used to replay it eighty. That is not an optimisation bolted on: it is what
-  // taking the ink off the collapsed card means, and putting the read back on every row would
-  // quietly restore the cost with nothing on screen to show for it.
   const ink = new Map<string, readonly ActInk[]>();
   const memberInk = new Map<string, readonly ActInk[]>();
   if (source !== null) {
@@ -1400,40 +1420,47 @@ const paintChanges = (): void => {
       for (const act of group.acts) memberInk.set(act.file, actInk(act, source));
     }
   }
-  renderChangesPane(
-    changesPaneHost($("pane")),
-    {
-      groups: view.groups,
-      readFiles: attentionReadFiles,
-      scope: changesScope,
-      ...(changesScopeLabel === undefined ? {} : { scopeLabel: changesScopeLabel }),
-      selected: selectedAct,
-      expanded: expandedRows,
-      ink,
-      memberInk,
-      since: view.since,
-    },
-    {
-      onSelect: (key) => {
-        selectedAct = selectedAct === key ? null : key;
-        paintChanges();
-        // Selecting a row lights its block in the EXISTING passage wash and scrolls to it. The
-        // page acquires no other treatment: no redline ink on the document.
-        const group = view.groups.find((g) => g.key === key);
-        const handle = group?.blocks[0]?.handle;
-        if (handle !== undefined) requestPassageArrival(handle, "in-page-link");
-      },
-      onToggleExpand: (key) => {
-        // A fresh Set per toggle: `expandedRows` is read by a paint, and mutating the set the
-        // last paint was handed makes the two disagree about what it contained.
-        const next = new Set(expandedRows);
-        if (!next.delete(key)) next.add(key);
-        expandedRows = next;
-        paintChanges();
-      },
-      onClearScope: () => { changesScope = null; changesScopeLabel = undefined; paintChanges(); },
-    },
-  );
+  return {
+    groups: view.groups,
+    readFiles: attentionReadFiles,
+    scope: changesScope,
+    ...(changesScopeLabel === undefined ? {} : { scopeLabel: changesScopeLabel }),
+    selected: selectedAct,
+    expanded: expandedRows,
+    ink,
+    memberInk,
+    since: view.since,
+  };
+};
+
+const changesHandlers: ChangesPaneHandlers = {
+  onSelect: (key) => {
+    selectedAct = selectedAct === key ? null : key;
+    paintPaneChrome();
+    // Selecting a row lights its block in the EXISTING passage wash and scrolls to it. The page
+    // acquires no other treatment: no redline ink on the document.
+    const handle = changesViewNow().groups.find((g) => g.key === key)?.blocks[0]?.handle;
+    if (handle !== undefined) requestPassageArrival(handle, "in-page-link");
+  },
+  onToggleExpand: (key) => {
+    // A fresh Set per toggle: `expandedRows` is read by a paint, and mutating the set the last
+    // paint was handed makes the two disagree about what it contained.
+    const next = new Set(expandedRows);
+    if (!next.delete(key)) next.add(key);
+    expandedRows = next;
+    paintPaneChrome();
+  },
+  onClearScope: () => { changesScope = null; changesScopeLabel = undefined; paintPaneChrome(); },
+};
+
+/**
+ * The masthead's Changes DOT is painted from the same view whether or not the root is showing --
+ * an unseen-changes dot that only appeared once you opened the pane would answer a question you
+ * had already answered by opening it.
+ */
+const paintChanges = (): void => {
+  paintPaneButtons();
+  if (rootOf(paneStack) === "changes") paintPaneChrome();
 };
 
 const openChanges = (scope: string | null = null, label?: string): void => {
@@ -1531,7 +1558,7 @@ const paintSurface = (): void => {
   paintPane();
   scheduleAttribution();
   paintPaneButtons();
-  paintComments();
+  paintPaneChrome();
   // Derived navigation is deliberately off the synchronous editor repaint seam: refresh()
   // only queues a frame-coalesced DOM derivation, so a keypress never walks the record here.
   tableOfContents?.refresh();
