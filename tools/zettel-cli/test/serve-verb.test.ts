@@ -1,0 +1,271 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer, Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
+import { discoveryPath, readServer, replaceServer, type ServerRecord } from "../src/discovery.ts";
+import { addRoot } from "../src/roots.ts";
+import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
+
+// `zettel serve` -- the one way a server starts.
+//
+// Every test here injects BOTH a config dir (where roots live) and a state dir (where the
+// discovery file lives), so nothing in this file can read or write the developer's real
+// ~/.config/zettel or ~/.local/state/zettel. Realpathed on the way in: macOS `mkdtemp` hands back
+// /var/... for /private/var/..., `shelfFor` realpaths what it scans, and the banner assertions
+// compare strings.
+
+interface Sandbox extends ServeVerbOpts {
+  readonly configDir: string;
+  readonly stateDir: string;
+  readonly staticDir: string;
+  readonly lines: string[];
+  readonly log: (line: string) => void;
+}
+
+const sandbox = (): Sandbox => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "serve-verb-")));
+  const lines: string[] = [];
+  return {
+    configDir: join(base, "config"),
+    stateDir: join(base, "state"),
+    // Not newsprint's real chrome: what is under test is the verb, and an empty directory keeps
+    // the fixture from depending on a built surface.
+    staticDir: join(base, "static"),
+    lines,
+    log: (line: string) => { lines.push(line); },
+  };
+};
+
+/** A folder holding `names` as real records, added as a root of `opts`. */
+const rootWith = (opts: Sandbox, ...names: readonly string[]): string => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "serve-root-")));
+  for (const name of names) {
+    const dir = join(root, `${name}.zettel`);
+    mkdirSync(join(dir, "txns"), { recursive: true });
+    writeFileSync(join(dir, "base.json"), JSON.stringify({ blocks: [] }));
+  }
+  assert.equal(addRoot(root, opts).kind, "added");
+  return root;
+};
+
+/** A port nothing is listening on: bound to learn a free number, then given straight back. */
+const deadPort = async (): Promise<number> => {
+  const s = createServer(() => {});
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
+  const { port } = s.address() as AddressInfo;
+  await new Promise<void>((r) => s.close(() => r()));
+  return port;
+};
+
+/**
+ * How many HTTP servers this process still has BOUND. "We left no socket behind" is a countable
+ * claim, and this is the counter.
+ *
+ * NOT `process.getActiveResourcesInfo()`, which is the documented API and the wrong instrument:
+ * measured, it still reports a `TCPServerWrap` for a server whose `close()` has already completed,
+ * so a refusal that leaked a listener and one that cleaned up read identically -- the assertion
+ * below passed under the very mutation it exists to catch. `_getActiveHandles()` hands back the
+ * objects, and `listening` is a public property that flips the moment a server stops, so the count
+ * means what the assertion says it means.
+ */
+const boundServers = (): number =>
+  (process as unknown as { _getActiveHandles: () => readonly unknown[] })._getActiveHandles()
+    .filter((h): h is Server => h instanceof Server && h.listening).length;
+
+/**
+ * The origin, replaced by a word.
+ *
+ * Load-bearing, not tidy: `http://127.0.0.1:51713` contains a `1`, a `2`, a `7` and a `0`, so an
+ * assertion that a refusal "names pid 4242" or "names port 51713" can be satisfied by the ADDRESS
+ * rather than by the thing under test. That exact mistake -- a message asserted to name "version 1"
+ * being satisfied by the 1 in 127.0.0.1 -- has already been made in this codebase. Substitute the
+ * origin out, then match numbers on word boundaries.
+ */
+const withoutOrigin = (message: string, origin: string): string => message.split(origin).join("<origin>");
+
+test("serving with no roots configured refuses, and names 'zettel roots add' as the way out", async () => {
+  // A REFUSAL WITH NO DOOR IS A WALL. The failure here is not an error so much as an unfinished
+  // setup, so the refusal has to carry the one command that finishes it.
+  const opts = sandbox();
+  await assert.rejects(
+    () => cmdServe(opts),
+    (err: Error) => {
+      assert.match(err.message, /no folders are configured/, `the reason must be the missing roots, got: ${err.message}`);
+      assert.match(err.message, /zettel roots add/, `the refusal must name the remedy, got: ${err.message}`);
+      return true;
+    },
+  );
+  assert.equal(existsSync(discoveryPath(opts)), false, "a refusal must not leave a discovery file behind");
+  assert.equal(opts.lines.length, 0, "nothing was served, so nothing may be announced");
+});
+
+test("serve binds an ephemeral loopback port, and the note carries the BOUND port, never the 0 it asked for", async (t: TestContext) => {
+  // `listen(0)` means "you choose". The requested port is 0 and the useful one exists only in
+  // `address()`; a discovery file carrying the 0 would publish an address nobody can connect to.
+  const opts = sandbox();
+  rootWith(opts, "margin");
+  const handle = await cmdServe(opts);
+  t.after(() => handle.stop());
+
+  assert.notEqual(handle.record.port, 0, "port 0 is a request, not an address");
+  assert.ok(handle.record.port > 1024, `an ephemeral port, got ${handle.record.port}`);
+  assert.equal(handle.origin, `http://127.0.0.1:${handle.record.port}`, "loopback and nothing else");
+
+  const noted = readServer(opts);
+  assert.ok(noted, "serve must write a discovery file");
+  assert.equal(noted!.port, handle.record.port, "the note must carry the port that was actually bound");
+  assert.equal(noted!.pid, process.pid);
+  assert.equal(noted!.protocol, PROTOCOL_VERSION);
+
+  const res = await fetch(`${handle.origin}/`);
+  assert.equal(res.status, 200, "and something is really listening at the address it published");
+  assert.deepEqual(((await res.json()) as Array<{ name: string }>).map((d) => d.name), ["margin"]);
+});
+
+test("the running server reports the SAME epoch the discovery file carries", async (t: TestContext) => {
+  // ONE EPOCH, TWO READERS. The file's copy is what a client checks a park against; the server's
+  // copy is what the park was minted in. Two definitions is exactly the drift the handshake exists
+  // to catch, and it would be silent -- every resume would cold-start and nothing would say why.
+  const opts = sandbox();
+  rootWith(opts, "margin");
+  const handle = await cmdServe(opts);
+  t.after(() => handle.stop());
+
+  const noted = readServer(opts);
+  assert.ok(noted, "serve must write a discovery file");
+  assert.equal(noted!.epoch, handle.record.epoch, "the note carries the epoch the verb minted");
+  assert.match(noted!.epoch, /^[0-9a-f-]{36}$/, "a fresh uuid, not a derived or empty string");
+
+  const facts = (await (await fetch(`${handle.origin}/.well-known/zettel`)).json()) as { epoch: string };
+  assert.equal(facts.epoch, noted!.epoch, "the SERVER's epoch and the FILE's epoch must be one value");
+});
+
+test("a second serve refuses while a live one holds the note, names the running server, and leaves no socket behind", async (t: TestContext) => {
+  const opts = sandbox();
+  rootWith(opts, "margin");
+  const first = await cmdServe(opts);
+  t.after(() => first.stop());
+
+  const before = boundServers();
+  await assert.rejects(
+    () => cmdServe(opts),
+    (err: Error) => {
+      assert.ok(err.message.includes(first.origin), `the refusal must name where the running server is, got: ${err.message}`);
+      const scrubbed = withoutOrigin(err.message, first.origin);
+      assert.match(scrubbed, /already running/, `the reason must be that one is already up, got: ${scrubbed}`);
+      assert.match(
+        scrubbed, new RegExp(String.raw`\bpid ${process.pid}\b`),
+        `the refusal must name the process to act on, got: ${scrubbed}`,
+      );
+      assert.match(scrubbed, /Nothing was started/, `it must say what did NOT happen, got: ${scrubbed}`);
+      return true;
+    },
+  );
+
+  assert.equal(boundServers(), before, "the refused serve left a listening socket bound behind its own error");
+  assert.deepEqual(readServer(opts), first.record, "the standing note must survive the refusal untouched");
+});
+
+test("a serve whose standing note points at nothing alive takes it over, and never signals the pid it found", async (t: TestContext) => {
+  // THE FILE IS A HINT, NEVER A TRUTH: a failed handshake rewrites the note, and it NEVER kills
+  // the pid. That number may have been recycled into somebody's editor an hour ago -- a process
+  // signals only what it spawned.
+  const opts = sandbox();
+  const root = rootWith(opts, "margin");
+  const dead = await deadPort();
+  mkdirSync(opts.stateDir, { recursive: true });
+  writeFileSync(discoveryPath(opts), JSON.stringify({
+    protocol: PROTOCOL_VERSION, port: dead, pid: 424242, epoch: "a-dead-servers-memory",
+    roots: [root], startedAt: "2026-08-13T10:00:00.000Z",
+  }));
+
+  const signalled: Array<{ pid: number; signal: unknown }> = [];
+  const realKill = process.kill.bind(process);
+  process.kill = ((pid: number, signal?: unknown) => {
+    signalled.push({ pid, signal });
+    return true;
+  }) as typeof process.kill;
+  t.after(() => { process.kill = realKill; });
+
+  const handle = await cmdServe(opts);
+  t.after(() => handle.stop());
+
+  assert.deepEqual(signalled, [], "a failed handshake rewrites the note; it must not signal the pid in it");
+  const noted = readServer(opts);
+  assert.ok(noted, "the stale note must have been replaced, not left standing");
+  assert.equal(noted!.epoch, handle.record.epoch, "the note is now OURS");
+  assert.equal(noted!.port, handle.record.port);
+  assert.notEqual(noted!.port, dead, "and no longer points at the port nothing answered on");
+  assert.equal((await fetch(`${handle.origin}/.well-known/zettel`)).status, 200, "and we really are serving");
+});
+
+test("a serve that loses the claim to an UNREADABLE note takes it over too — there is no address to ask", async (t: TestContext) => {
+  // A corrupt file is not a third case. There is nothing to handshake, which is the same answer as
+  // handshaking and getting nothing: the note is wrong, and correcting it is all we may do.
+  const opts = sandbox();
+  rootWith(opts, "margin");
+  mkdirSync(opts.stateDir, { recursive: true });
+  writeFileSync(discoveryPath(opts), "{ half a record");
+
+  const handle = await cmdServe(opts);
+  t.after(() => handle.stop());
+
+  const noted = readServer(opts);
+  assert.ok(noted, "the unreadable note must have been replaced with a readable one");
+  assert.equal(noted!.epoch, handle.record.epoch);
+});
+
+test("the banner names the origin and every document, and says an empty shelf out loud", async (t: TestContext) => {
+  // Configured roots with no documents under them is a real state and a confusing one: a banner
+  // that showed nothing would read as a broken server.
+  const full = sandbox();
+  const root = rootWith(full, "margin", "roadmap");
+  const served = await cmdServe(full);
+  t.after(() => served.stop());
+  const banner = full.lines.join("\n");
+  assert.ok(banner.includes(served.origin), `the banner must say where it is, got:\n${banner}`);
+  for (const name of ["margin", "roadmap"]) {
+    assert.match(banner, new RegExp(String.raw`\b${name}\b`), `the banner must list ${name}, got:\n${banner}`);
+  }
+  assert.ok(banner.includes(join(root, "margin.zettel")), `and where each document lives, got:\n${banner}`);
+  assert.match(banner, /Ctrl-C/, `the banner must say how to stop it, got:\n${banner}`);
+
+  const bare = sandbox();
+  rootWith(bare); // a root, no documents
+  const empty = await cmdServe(bare);
+  t.after(() => empty.stop());
+  assert.match(
+    bare.lines.join("\n"), /no documents yet/,
+    `an empty shelf must be stated, not shown as a blank, got:\n${bare.lines.join("\n")}`,
+  );
+});
+
+test("stopping takes OUR note with it, and leaves a note that has since become somebody else's", async () => {
+  // Two halves of one property, and the second is the one with teeth: `releaseServer` compares pid
+  // AND epoch, so a `stop` that simply unlinked would delete a SUCCESSOR's claim -- leaving a live
+  // server nobody can find and a clean-looking state dir that invites a third.
+  const opts = sandbox();
+  rootWith(opts, "margin");
+  const mine = await cmdServe(opts);
+  assert.ok(readServer(opts), "a running server has a note");
+  await mine.stop();
+  assert.equal(existsSync(discoveryPath(opts)), false, "stopping must take the note with it");
+
+  // Now the same again, except the name moves on while we are still up -- exactly what a stale-file
+  // takeover by another server looks like from in here.
+  const running = await cmdServe(opts);
+  const successor: ServerRecord = {
+    protocol: PROTOCOL_VERSION, port: running.record.port + 1, pid: process.pid,
+    epoch: "somebody-elses-memory", roots: [...running.record.roots], startedAt: "2026-08-13T11:00:00.000Z",
+  };
+  replaceServer(successor, opts);
+  await running.stop();
+  assert.deepEqual(
+    readServer(opts), successor,
+    "a stopping server must never remove a note that is no longer its own — pid alone is not identity",
+  );
+});

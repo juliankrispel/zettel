@@ -49,6 +49,8 @@ import {
 import { renderUnanswered, unansweredFor } from "./unanswered.ts";
 import { serverBaseFor } from "./server-address.ts";
 import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots.ts";
+import { cmdServe } from "./serve-verb.ts";
+import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -979,8 +981,9 @@ const ARGV_AGENT = PARSED.options["agent"] ?? null;
 // `serverBaseFor(dir)`, so the document is derived from the dir the caller already gave rather
 // than typed a second time. See src/server-address.ts for the precedence chain.
 const SERVER_FLAG = PARSED.options["server"] ?? null;
-const PORT = PARSED.options["port"] ?? null;
-const BUTLER_PORT = PARSED.options["butler-port"] ?? null;
+// `--port` / `--butler-port` are RETIRED, and stay declared in `CLI_OPTIONS.value` on purpose:
+// `edit` refuses them BY NAME off raw argv, and a parser that stopped recognising them would fire
+// "unknown option" first, making that refusal unreachable. Nothing reads their values any more.
 const MARK_SET = PARSED.options["set"] ?? null;
 const MARK_UNSET = PARSED.options["unset"] ?? null;
 const READ_BLOCK = PARSED.options["block"] ?? null;
@@ -1148,25 +1151,6 @@ if (PARSED.error !== null) {
   usage();
 }
 
-// A port option, VALIDATED HERE rather than handed to Node's socket layer to reject.
-//
-// `Number("abc")` is NaN, and `??` passes NaN straight through as a "provided" port. Measured:
-// `zettel edit <rec> --port abc` printed `surface : http://127.0.0.1:NaN`, brought butler up,
-// then killed newsprint with a raw `ERR_SOCKET_BAD_PORT` stack carrying no `zettel:` line at
-// all — and because `cmdEdit` awaits BOTH children, the parent then hung forever on a promise
-// the dead child would never settle. A malformed option must be fatal before anything is
-// spawned, the same way `PARSED.error` is: one line, exit 1, nothing started.
-//
-// `0` is deliberately valid — it means "any free port", and both the help gate and the smoke
-// tests pass it.
-const port = (name: string, raw: string | null): number | undefined => {
-  if (raw === null) return undefined;
-  if (!/^\d+$/.test(raw.trim()) || Number(raw) > 65535) {
-    throw new Error(`--${name} must be a port number between 0 and 65535, not ${JSON.stringify(raw)}`);
-  }
-  return Number(raw);
-};
-
 // The free-TEXT tail: everything the caller typed from `from` onward, joined verbatim. Nothing is
 // filtered out of it, because by the time a token reaches here the parser has already guaranteed
 // it was never in option position.
@@ -1310,6 +1294,19 @@ const main = async (): Promise<void> => {
     }
   }
   else if (verb === "roots") { cmdRoots(dir, rest[0]); }
+  // `zettel serve` takes NO arguments -- not a port, not a document. The port is the OS's to
+  // choose (see serve-verb.ts) and the documents come from the configured roots, so there is
+  // nothing here for a caller to get wrong. It returns once it is listening and never resolves
+  // into an exit: the listener holds the process open until a signal stops it.
+  else if (verb === "serve") {
+    if (dir !== undefined || rest.length > 0) usage();
+    // `--stop` and `--status` are mutually exclusive: each is a different question about the one
+    // running server, and a caller who typed both has not said which answer they want.
+    if (flags.has("stop") && flags.has("status")) usage();
+    if (flags.has("stop")) await cmdServeStop();
+    else if (flags.has("status")) await cmdServeStatus();
+    else await cmdServe();
+  }
   else if (verb === "seat") {
     if (flags.has("global")) {
       if (rest.length > 0) {
@@ -1455,8 +1452,7 @@ const main = async (): Promise<void> => {
   else if (verb === "edit") {
     warnIfUnbootstrapped(verb, dir);
     await cmdEdit(dir, requireAgent(dir), {
-      port: port("port", PORT),
-      butlerPort: port("butler-port", BUTLER_PORT),
+      server: SERVER_FLAG,
       noBrowser: flags.has("no-browser"),
     });
   }

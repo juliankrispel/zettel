@@ -1,0 +1,265 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { serveRoots } from "../../butler/src/serve.ts";
+import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
+import { handshake } from "./handshake.ts";
+import {
+  claimServer, originOfRecord, releaseServer, replaceServer,
+  type DiscoveryOpts, type ServerRecord,
+} from "./discovery.ts";
+import { displayRoot, readRoots, type RootsOpts } from "./roots.ts";
+import { shelfFor } from "./shelf.ts";
+import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
+
+// ONE SERVER PER PERSON, STARTED ON PURPOSE.
+//
+// `zettel serve` is the whole of the "start a server" story: `ensureServer` spawns exactly this
+// verb, and a person who prefers a terminal they can watch runs exactly this verb. There is no
+// second, private way to start one, because two ways to start a server is two answers to "is one
+// already running".
+//
+// LOOPBACK IS THE ACCESS CONTROL, and it is the ONLY access control. `?as=<seat>` and
+// `POST /seat/release` are unauthenticated SELF-CLAIMS -- anyone who can reach the port can hold
+// any seat and drop anyone else's. Binding 127.0.0.1 is therefore not a default to be relaxed by a
+// flag: it is the security boundary. Port 0, equally deliberately -- the OS picks, the discovery
+// file records where it landed, and nothing probes a range. A range is a fixed port wearing a
+// costume: it collides with whatever else is on the machine, and it invites a second server to
+// assume the first one's address is free.
+
+export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
+  /** Injected by tests; the real verb serves newsprint's chrome. */
+  readonly staticDir?: string;
+  /** Where the banner goes. Injected so a test can read it without capturing stdout. */
+  readonly log?: (line: string) => void;
+}
+
+/** A running server, and the one way to stop it. */
+export interface ServeHandle {
+  readonly origin: string;
+  /** Exactly what was written to the discovery file -- the same epoch the server reports. */
+  readonly record: ServerRecord;
+  readonly stop: () => Promise<void>;
+  /**
+   * Resolves when this server has stopped, for ANY reason -- a signal, a caller's `stop()`, or
+   * somebody else's `zettel serve --stop` arriving over HTTP.
+   *
+   * `zettel serve` is a command that does not return until the server is done, and until this
+   * existed the only thing holding it open was the listener itself. That is enough to keep the
+   * process alive, and NOT enough for its caller to know when it ended or to run anything after --
+   * which is exactly what an HTTP stop needs, since the request that ends this process arrives
+   * from another one.
+   */
+  readonly whenStopped: Promise<void>;
+}
+
+const listen = (server: Server): Promise<void> =>
+  new Promise<void>((resolve, reject) => {
+    const failed = (err: Error): void => reject(err);
+    server.once("error", failed);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", failed);
+      resolve();
+    });
+  });
+
+/**
+ * Stop listening AND drop the sockets.
+ *
+ * `close()` alone stops new connections and then waits for every open one, which for this server
+ * means waiting for SSE streams that by design never end. On the refusal path that would leave a
+ * listener alive behind a thrown error; on Ctrl-C it would hang the terminal. Shutting down means
+ * shutting down.
+ */
+const shutDown = async (server: Server): Promise<void> => {
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  server.closeAllConnections();
+  await closed;
+};
+
+/**
+ * Build the browser surface this server is about to serve. SOURCE MODE ONLY.
+ *
+ * `index.html` asks for `./dist/bundle.js`, and in a source checkout that file does not exist
+ * until esbuild has written it -- `web/dist/` is gitignored, so a fresh clone has no bundle at all.
+ * The old `serve.mjs` built on startup, which is the only reason nobody noticed; it is being
+ * deleted, and a page whose only script 404s is a surface that renders, takes the caret, and saves
+ * nothing. So the page is built BEFORE the port is bound: a server that is listening is a server
+ * somebody can open, and there is no moment at which that is true and the page is not there.
+ *
+ * NOT in bundle mode, and not conditionally-if-it-looks-missing: a tarball ships the built assets
+ * and does not ship esbuild, so "build it if it is absent" would be an import that throws for the
+ * one audience that cannot fix it. `BUNDLED` is stamped at build time (see paths.ts) and is the
+ * whole question.
+ *
+ * absWorkingDir IS LOAD-BEARING. `buildWeb`'s entry point and outfile are RELATIVE ("web/main.ts",
+ * "web/dist/bundle.js"), and esbuild resolves relative options against the working directory --
+ * which for `zettel serve` is wherever the person happened to be standing. Without this the build
+ * either fails naming a file nobody asked about or, worse, finds a `web/main.ts` under their cwd
+ * and writes a bundle there: a build that silently lands in the wrong place is worse than no build,
+ * because the page it was supposed to fix still 404s and the evidence is in another directory.
+ *
+ * The specifier is COMPUTED rather than a static import for the same reason the branch exists: a
+ * top-level `import ... from "../../newsprint/web/build.mjs"` would pull esbuild into the bundle
+ * (and into every `zettel` invocation's startup), which is precisely what bundle mode must not do.
+ */
+const buildSurface = async (log: (line: string) => void): Promise<void> => {
+  const pkg = newsprintPackageDir();
+  // SAID OUT LOUD, because it takes a second or two and silence at startup reads as a hang.
+  log("building the newsprint surface…");
+  const mod = (await import(pathToFileURL(join(pkg, "web", "build.mjs")).href)) as {
+    buildWeb: (opts?: Record<string, unknown>) => Promise<unknown>;
+  };
+  // `logLevel` overrides build.mjs's "info": esbuild's timing line is noise in front of the banner
+  // that matters. Warnings still print, and an error still throws -- a build that failed must not
+  // be able to reach the bind below.
+  await mod.buildWeb({ absWorkingDir: pkg, logLevel: "warning" });
+};
+
+/**
+ * Bind a server for every document under the configured roots, and claim the name of "the server
+ * on this machine".
+ *
+ * Returns once it is listening and the discovery file is ours. The process stays alive because the
+ * listener holds the loop open; `stop()` (or SIGINT/SIGTERM) is what ends it.
+ */
+export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> => {
+  const log = opts.log ?? ((line: string) => console.log(line));
+
+  const roots = readRoots(opts);
+  // A REFUSAL WITH NO DOOR IS A WALL. "No roots" is not an error state so much as an unfinished
+  // setup, and the one command that finishes it is the only useful thing this can say.
+  if (roots.length === 0) {
+    // NO `zettel: ` PREFIX. The top-level handler in index.ts adds one, and a second produced
+    // `zettel: zettel serve: ...` the first time this fired for real -- the same defect
+    // server-address.ts records at its own `refuse`.
+    throw new Error(
+      "serve: no folders are configured, so there is nothing to serve. " +
+      "Run 'zettel roots add <dir>' to name a folder your documents live in — " +
+      "the server then serves every *.zettel under it.",
+    );
+  }
+
+  // ONE EPOCH, ONE DEFINITION. It is minted here because here is where it is WRITTEN DOWN: the
+  // discovery file carries it and the server reports it at /.well-known/zettel, and a client
+  // judging a park against the file's copy has to be judging the same value the server means. A
+  // server that minted its own and a file that recorded a second would drift, and drift is exactly
+  // what the handshake exists to catch.
+  const epoch = randomUUID();
+
+  // THE PAGE BEFORE THE PORT. See `buildSurface`. Skipped when the caller INJECTED a static dir:
+  // that directory is theirs, already whatever they made it, and building newsprint's would be
+  // building something this server is not about to serve.
+  if (!BUNDLED && opts.staticDir === undefined) await buildSurface(log);
+
+  // Resolved by `stop()`, whoever calls it -- a signal, this handle's owner, or the HTTP stop
+  // route reaching in from another process.
+  let announceStopped: () => void = () => {};
+  const whenStopped = new Promise<void>((resolve) => { announceStopped = resolve; });
+
+  const server = serveRoots(roots, {
+    staticDir: opts.staticDir ?? newsprintStaticDir(),
+    epoch,
+    // STOPPING IS MORE THAN CLOSING A SOCKET, so the server hands it back here: only this process
+    // knows a discovery note exists, and only `releaseServer` may remove it (pid AND epoch). The
+    // route has already answered by the time this runs -- see butler's serve.ts.
+    onStopRequested: () => { void stop(); },
+  });
+  await listen(server);
+  // The BOUND port, never the requested one. `listen(0)` means "you choose"; `address()` is the
+  // only place the answer exists, and writing the 0 we asked for would publish an address nobody
+  // can connect to.
+  const port = (server.address() as AddressInfo).port;
+
+  const record: ServerRecord = {
+    protocol: PROTOCOL_VERSION,
+    port,
+    pid: process.pid,
+    epoch,
+    roots: [...roots],
+    startedAt: new Date().toISOString(),
+  };
+
+  const claim = claimServer(record, opts);
+  if (claim.kind === "taken") {
+    // THE FILE IS A HINT, NEVER A TRUTH. Someone holds the name; whether anything is actually
+    // there is a question only a handshake can answer.
+    //
+    // A CORRUPT file (existing === null) is handled as a failed handshake rather than as its own
+    // case: there is no address to ask, which is indistinguishable from asking and getting
+    // nothing. Same answer, same remedy -- take the name and write a readable note.
+    const standing = claim.existing;
+    const origin = standing === null ? null : originOfRecord(standing);
+    const shake = origin === null ? null : await handshake(origin);
+    if (shake !== null && shake.ok) {
+      // A LIVE SERVER IS NOT AN ERROR TO PAPER OVER. Two servers on one shelf is the defect this
+      // whole shape exists to abolish, so the second one refuses -- and closes its own listener
+      // first, so a refusal never leaves a socket bound behind a thrown error.
+      await shutDown(server);
+      throw new Error(
+        `serve: a zettel server is already running at ${origin} (pid ${shake.facts.pid}), ` +
+        `serving ${shake.facts.documents.length} document${shake.facts.documents.length === 1 ? "" : "s"}. ` +
+        "Nothing was started. Open a document there, or stop that server " +
+        `— \`kill ${shake.facts.pid}\` — and run this again.`,
+      );
+    }
+    // A FAILED HANDSHAKE REWRITES THE FILE. It NEVER kills the pid: a process signals only what it
+    // spawned, and the pid in a stale record may long since have been recycled into somebody's
+    // editor. Unreachable, not-a-zettel-server and version-mismatch are one answer here -- the
+    // note is wrong, and correcting a note is all we are entitled to do.
+    replaceServer(record, opts);
+  }
+
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    // Ours only: `releaseServer` compares pid AND epoch, so a successor that already took the name
+    // over keeps it. Deleting somebody else's claim would leave a live server nobody can find.
+    releaseServer(record, opts);
+    await shutDown(server);
+    // NOTHING CALLS process.exit HERE. With the listener closed and the note released there is no
+    // handle left holding the loop, so `zettel serve` ends on its own with status 0 -- and an
+    // in-process caller (every test in this suite) is not killed by a verb it merely awaited.
+    announceStopped();
+  };
+  function onSignal(): void {
+    void stop().then(() => process.exit(0));
+  }
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+
+  const origin = originOfRecord(record);
+  for (const line of banner(origin, roots)) log(line);
+  return { origin, record, stop, whenStopped };
+};
+
+/**
+ * What a person sees when the server comes up: where it is, what is on it, how to stop it.
+ *
+ * The empty shelf is SAID OUT LOUD rather than shown as an absence. Configured roots with no
+ * documents under them is a real state and a confusing one -- a blank banner reads as a broken
+ * server, when the truth is that there is nothing to serve yet.
+ */
+const banner = (origin: string, roots: readonly string[]): string[] => {
+  const docs = shelfFor(roots).docs;
+  const lines = [`zettel serving ${origin}`];
+  if (docs.length === 0) {
+    lines.push(
+      `  no documents yet under ${roots.map(displayRoot).join(", ")} — ` +
+      "a folder named <something>.zettel appears here as soon as it exists",
+    );
+  } else {
+    const width = Math.max(...docs.map((doc) => doc.name.length));
+    for (const doc of docs) lines.push(`  ${doc.name.padEnd(width)}  ${displayRoot(doc.path)}`);
+  }
+  // Both doors, because they are not the same door. Ctrl-C is for the terminal you are looking at;
+  // `zettel serve --stop` is for the server somebody started three days ago from a shell that is
+  // gone, which is the normal case for a detached one.
+  lines.push("Ctrl-C to stop, or `zettel serve --stop` from anywhere.");
+  return lines;
+};

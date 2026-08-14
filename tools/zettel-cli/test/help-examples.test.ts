@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +52,11 @@ const ENV = {
   // that forgets both opens a real browser tab on whatever machine runs the suite. That has
   // already happened once here, against a live Chrome, from an unattended run.
   ZETTEL_NO_BROWSER: "1",
+  // `zettel serve` writes down where it landed, and it writes it to the STATE dir rather than the
+  // config dir. Without this, the serve example below would put a discovery file into the
+  // developer's real ~/.local/state/zettel -- and, worse, could hand a real `zettel` invocation on
+  // this machine the address of a server this test is about to kill.
+  XDG_STATE_HOME: join(ROOT, "state"),
 };
 
 const zettel = (args: string[]): string =>
@@ -239,50 +244,57 @@ const spawnVerb = (args: string[]): { child: ChildProcess; out: () => string; ex
   return { child, out: () => buf, exited };
 };
 
-// `zettel edit` is the hardest example to gate and the one most worth gating: it spawns two
-// servers and opens a browser, which is exactly why it would otherwise be exempted and exactly
-// why it would then be free to rot. It is NOT exempted. The example runs with the three options
-// its own usage line documents — `--no-browser` (so no tab opens) and `--port 0 --butler-port 0`
-// (so the run cannot collide with a `zettel edit` already on 4321/5174, and needs no free-port
-// dance). Those are additions to the example string, and the only ones: the verb, the record and
-// everything else are the reader's line. What is asserted is the claim the prose makes — both
-// servers come up, and Ctrl+C stops both.
-test("example: zettel edit brings up butler + surface, and SIGINT stops both", async () => {
-  const argv = substitute(shellWords(VERBS["edit"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "" });
-  const { child, out, exited } = spawnVerb([...argv, "--no-browser", "--port", "0", "--butler-port", "0"]);
-  let ports: number[] = [];
+// `zettel edit` is the hardest example to gate and the one most worth gating -- and what it
+// claims changed completely in the one-window slice. It used to start two servers and hold the
+// foreground until Ctrl+C; the old gate asserted "both come up, and SIGINT stops both".
+//
+// It now starts NOTHING of its own. It finds the one server (starting it once if there is none),
+// opens this document's page there, and EXITS. So the claim to gate inverted: the interesting
+// thing is no longer that Ctrl+C stops the servers, it is that finishing does NOT stop the
+// server -- a shared server that died with the command that opened a tab would be useless.
+//
+// The example runs with the one option its usage line documents (`--no-browser`, so no tab
+// opens). Everything else is the reader's line, verbatim.
+test("example: zettel edit opens this document on the one server, and leaves it running", async () => {
+  // The record has to be ON THE SHELF for there to be an address to open -- `edit` refuses
+  // otherwise, by design, and names this command. Adding a root that is already a root refuses;
+  // that refusal means the precondition already holds, so it is the success case here too.
   try {
-    // Both servers print their BOUND port (the ephemeral one the OS chose), which is the only
-    // way to learn it: the parent prints the requested `:0`.
-    const found = await waitFor(() => {
-      const p = [...out().matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)].map((m) => Number(m[1]));
-      return p.length >= 2 ? p : null;
-    }, 60_000);
-    assert.ok(found, `edit did not report two bound servers within 60s. Output:\n${out()}`);
-    ports = found!;
-    for (const p of ports) assert.equal(await isListening(p), true, `nothing is listening on ${p}\n${out()}`);
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "roots", "add", ROOT], { cwd: ROOT, env: ENV, stdio: "pipe" });
+  } catch { /* already a root */ }
+
+  const argv = substitute(shellWords(VERBS["edit"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "" });
+  const { child, out, exited } = spawnVerb([...argv, "--no-browser"]);
+  let origin = "";
+  try {
+    await Promise.race([exited, delay(90_000)]);
+    assert.equal(child.exitCode, 0, `zettel edit did not exit 0. Output:\n${out()}`);
+
+    // THE URL IS READ OFF THE BANNER, NOT COMPOSED HERE. Composing it would assert this test's
+    // own arithmetic; reading it asserts the tool's.
+    const opened = /^ {2}open {4}: (\S+)$/m.exec(out())?.[1];
+    assert.ok(opened, `edit printed no 'open :' line. Output:\n${out()}`);
+    const server = /^ {2}server {2}: (\S+) \((spawned|discovered|--server|ZETTEL_SERVER)\)$/m.exec(out());
+    assert.ok(server, `edit printed no 'server :' line naming how it was found. Output:\n${out()}`);
+    origin = server![1]!;
+
+    // THE SERVER OUTLIVES THE COMMAND. This is the whole inversion, so it is asserted after
+    // `edit` has demonstrably exited, against the address `edit` itself printed.
+    const page = await fetch(opened!);
+    assert.equal(page.status, 200, `${opened} answered ${page.status} after edit exited\n${out()}`);
+    assert.match(await page.text(), /<html/i, `${opened} did not answer with the editor page\n${out()}`);
   } finally {
-    // SIGINT to the one pid — whether it reaches the children is the claim under test, so it
-    // must not be delivered to them by any other route.
-    child.kill("SIGINT");
-    await Promise.race([exited, delay(10_000)]);
+    reap(child);
+    if (child.stdout) child.stdout.destroy();
+    if (child.stderr) child.stderr.destroy();
+    // Stop the server this gate caused to exist -- over HTTP, through the verb, never by signal.
+    // The state dir is inside the fixture, so this can only ever reach the server it started.
+    if (origin !== "") {
+      const stop = spawnVerb(["serve", "--stop"]);
+      await Promise.race([stop.exited, delay(20_000)]);
+      reap(stop.child);
+    }
   }
-  const freed = await waitFor(async () => {
-    for (const p of ports) if (await isListening(p)) return null;
-    return true;
-  }, 10_000);
-  // RECLAIM BEFORE ASSERTING. `zettel edit`'s children are spawned with stdio:"inherit", so they
-  // hold THIS test's pipes open: if SIGINT ever stops reaching one of them, SIGKILLing the parent
-  // orphans a server that keeps both the port and the pipe alive, and the suite hangs instead of
-  // failing. Measured, by mutating edit.ts's kill() to skip the surface — the run had to be
-  // interrupted at two minutes. A gate whose failure mode is a wedged machine is not a gate.
-  //
-  // `freed` is read AFTER this, so the reclaim cannot decide the verdict: what is asserted is
-  // what SIGINT did, and this only stops the failure from wedging the machine.
-  reap(child);
-  if (child.stdout) child.stdout.destroy();
-  if (child.stderr) child.stderr.destroy();
-  assert.ok(freed, `SIGINT left a server listening on ${ports.join(", ")} — 'Ctrl+C stops both' is false`);
 });
 
 // `zettel watch` never exits on its own — it holds the process open on the feed, by design (the
@@ -311,8 +323,52 @@ test("example: zettel watch starts watching the record, then stops on SIGINT", a
 
 // ---- every other example, executed --------------------------------------------
 
-// The two above own their verbs; everything else is run to completion and must exit 0.
-const LONG_RUNNING = new Set(["edit", "watch"]);
+// `zettel serve` is the third verb that never exits on its own -- it IS the server. Its example
+// is bare (`zettel serve`, no arguments at all), so the only setup it needs is the one thing it
+// refuses without: a configured root. The gate gives it one holding a real record, so the claims
+// its prose makes are all checkable -- it comes up on loopback, it names the document it is
+// serving, and Ctrl-C "takes the note with it".
+//
+// The root is added HERE rather than relying on the `roots add ROOT-DIR` example, which runs later
+// in the file: a gate that depends on another test having gone first is a gate that passes or
+// fails on declaration order.
+test("example: zettel serve comes up on loopback serving the shelf, and SIGINT takes the note with it", async () => {
+  const served = realpathSync(mkdtempSync(join(tmpdir(), "example-serve-root-")));
+  const doc = join(served, "kitchen.zettel");
+  zettel(["init", doc]);
+  zettel(["roots", "add", served]);
+
+  const argv = substitute(shellWords(VERBS["serve"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "" });
+  const { child, out, exited } = spawnVerb(argv);
+  let port = 0;
+  try {
+    const found = await waitFor(() => {
+      const m = out().match(/serving http:\/\/127\.0\.0\.1:(\d+)/);
+      return m ? Number(m[1]) : null;
+    }, 60_000);
+    assert.ok(found, `serve never printed a bound origin. Output:\n${out()}`);
+    port = found!;
+    assert.equal(await isListening(port), true, `nothing is listening on ${port}\n${out()}`);
+    // The banner's second claim: it says what is on the shelf, by name.
+    assert.match(out(), /\bkitchen\b/, `the banner must name the document it is serving:\n${out()}`);
+    // ...and the note it promises to write really is written, with the BOUND port in it.
+    const note = JSON.parse(readFileSync(join(ROOT, "state", "zettel", "server.json"), "utf8")) as { port: number };
+    assert.equal(note.port, port, "the discovery file must carry the port that was actually bound");
+  } finally {
+    child.kill("SIGINT");
+    await Promise.race([exited, delay(10_000)]);
+    reap(child);
+  }
+  const freed = await waitFor(async () => ((await isListening(port)) ? null : true), 10_000);
+  assert.ok(freed, `SIGINT left a server listening on ${port} — 'Ctrl-C stops it' is false`);
+  assert.equal(
+    existsSync(join(ROOT, "state", "zettel", "server.json")), false,
+    "'Ctrl-C ... takes the note with it' — the discovery file outlived the server",
+  );
+});
+
+// The three above own their verbs; everything else is run to completion and must exit 0.
+const LONG_RUNNING = new Set(["watch", "serve"]);
 
 for (const [verb, v] of Object.entries(VERBS)) {
   if (LONG_RUNNING.has(verb)) continue;
@@ -330,6 +386,12 @@ for (const [verb, v] of Object.entries(VERBS)) {
       });
       const out = zettel(argv); // execFileSync throws on a non-zero exit
       assert.equal(typeof out, "string");
+      // `edit` is the one example here that leaves something running ON PURPOSE: it starts the
+      // shared server if none is up and then exits, which is the whole point of the new shape.
+      // Correct behaviour by the verb is still a leak by the SUITE, so the example that caused a
+      // server cleans it up. Measured: without this, a fully green run of this file left one
+      // `zettel serve` behind, and nothing in the file could see it.
+      if (verb === "edit") zettel(["serve", "--stop"]);
     });
   }
 }
@@ -356,6 +418,9 @@ test("every command in the package README runs, too", () => {
     if (LONG_RUNNING.has(verb)) continue;
     const dir = verb === "init" ? join(ROOT, `readme-${verb}.zettel`) : RECORD;
     zettel(substitute(argv, { dir, thread: () => freshThread(`readme ${verb}`), reply: () => freshReply(`readme ${verb}`) }));
+    // Same reason as the example loop above: `edit` correctly leaves the shared server running,
+    // and a suite that starts one is the suite that has to stop it.
+    if (verb === "edit") zettel(["serve", "--stop"]);
   }
 });
 
@@ -550,4 +615,22 @@ test("every file path named in help is one the tool actually writes", () => {
       `help names '${path}', and nothing the fixture ran created a matching file. Either the tool stopped writing it (drift 1's exact shape) or the fixture never exercises it.`,
     );
   }
+});
+
+// ---- the leak detector ----------------------------------------------------
+//
+// LAST ON PURPOSE. Every gate above is responsible for stopping what it starts, and this asserts
+// that they did — because a leaked server is invisible to every other assertion in the file. A
+// fully green run of this file once left a `zettel serve` running for ninety seconds before
+// anyone noticed, which is the same shape as the thirteen orphaned surfaces this whole change
+// exists to end: the suite could not observe the thing it was about.
+//
+// It asks the product's own question (`serve --status`), so it can only ever see servers reachable
+// through THIS fixture's state directory — never Julian's real one, and never another test file's.
+test("no zettel server outlives this file", () => {
+  const status = zettel(["serve", "--status"]);
+  assert.match(
+    status, /no zettel server/i,
+    `a gate in this file left a server running:\n${status}`,
+  );
 });

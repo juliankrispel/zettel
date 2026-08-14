@@ -10,6 +10,29 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.12.0
+
+- **One server, many documents.** `zettel serve` serves every `*.zettel` under your configured
+  folders from one process, each at its own path `/<name>/`, and serves the editor page from the
+  same place — so the page talks to where it came from. The shelf is at `/`.
+- **`zettel edit` no longer starts anything of its own.** It finds the running server (starting one
+  once, if there is none), opens that document's page, and exits. The server stays; closing `edit`
+  does not close it. It is 202 lines where it was 388.
+- **`--port` and `--butler-port` are retired.** `zettel edit` refuses them by name and points at
+  `zettel serve`. The port is the operating system's to choose.
+- **`zettel serve --status`** says where the running server is, what protocol it speaks, and what is
+  on its shelf. **`zettel serve --stop`** asks it to stop, over HTTP — a process this command did
+  not start is never signalled. Where nothing answers, it reports the pid and leaves it alone.
+- **A version handshake.** Every command that finds a server checks `/.well-known/zettel` first; a
+  protocol mismatch refuses, names both versions, and names the remedy rather than negotiating down.
+- **Where the server landed is written to your state directory** (`$XDG_STATE_HOME/zettel/`), created
+  atomically and readable only by you. It is a hint, never a truth: absence, an unreachable address
+  and a version mismatch are all handled the same way, and a failed handshake rewrites the note
+  rather than killing whatever the note named.
+- **The editor URL is `<origin>/<name>/?as=<seat>`.** `?butler=`, `?doc=` and `?agent=` are gone.
+- With no folders configured, anything that would need a server refuses immediately and names
+  `zettel roots add`, instead of starting one that cannot serve anything and timing out.
+
 ## 0.11.0 — 2026-08-13
 
 - **New verb: `zettel roots`.** Shows the folders your documents live in; `zettel roots add <dir>`

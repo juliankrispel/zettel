@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readServer } from "../src/discovery.ts";
 import { docName } from "./stub-routes.ts";
 
 // THE gate that proves the bundle is real. It must run from a directory containing no repo
@@ -28,13 +29,49 @@ const relativeRefs = (html: string): string[] =>
 const run = (cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}): string =>
   execFileSync(cmd, args, { cwd, encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
 
+/**
+ * Stop the server this fixture caused to exist, by IDENTITY.
+ *
+ * `zettel edit` starts a server when none is running, and that server is detached and outlives the
+ * command on purpose -- so a tarball run leaves one behind unless something stops it. The pid comes
+ * from THIS FIXTURE'S OWN discovery note, in a temp state dir nothing else can have written; this
+ * never signals a pid it did not cause to exist, and never asks who is holding a port. It watches
+ * for a floor rather than until the first absence: a note that has not been written yet is not
+ * proof that nothing is coming.
+ */
+const reapServer = async (stateDir: string): Promise<void> => {
+  const floor = Date.now() + 8_000;
+  let quiet = 0;
+  while (Date.now() < floor || quiet < 5) {
+    const pid = readServer({ stateDir })?.pid ?? null;
+    if (pid === null) quiet++;
+    else { quiet = 0; try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ } }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+};
+
 test("the packed tarball installs into a bare directory and works end to end", async (t) => {
   const tmp = `/tmp/zettel-pack-${Math.random().toString(36).slice(2)}`;
   const install = join(tmp, "install");
-  const rec = join(tmp, "rec");
+  // A ROOT, AND A `*.zettel` RECORD INSIDE IT. The shelf is what gives a document an address, and it
+  // only ever sees `<something>.zettel` directories under a configured root -- so a tarball run that
+  // wants to OPEN a document has to arrange both, exactly as a person would.
+  const docs = join(tmp, "docs");
+  const rec = join(docs, "rec.zettel");
   mkdirSync(install, { recursive: true });
+  mkdirSync(docs, { recursive: true });
 
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  // BOTH XDG DIRS, INSIDE THE FIXTURE. Config holds roots and seats; state holds the discovery note
+  // that says where the server is. Without the state dir this test would find -- or start, or
+  // stop -- the developer's own live server from a tarball run.
+  const stateHome = join(tmp, "xdg", "state");
+  const XDG = { XDG_CONFIG_HOME: join(tmp, "xdg", "config"), XDG_STATE_HOME: stateHome };
+  const stateDir = join(stateHome, "zettel");
+
+  t.after(async () => {
+    await reapServer(stateDir);
+    rmSync(tmp, { recursive: true, force: true });
+  });
 
   // 1-2. Build and pack.
   run("node", ["build.mjs"], PKG);
@@ -71,7 +108,7 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // 4. init, from a cwd with no git and no repo.
   // XDG_CONFIG_HOME inside the tarball fixture: `init --agent` stores the seat in per-user
   // config now, and this suite must not write to the developer's real ~/.config/zettel.
-  run("node", [bin, "init", rec, "--agent", SEAT], tmp, { XDG_CONFIG_HOME: join(tmp, "xdg") });
+  run("node", [bin, "init", rec, "--agent", SEAT], tmp, XDG);
   assert.ok(existsSync(join(rec, "base.json")));
   const txnFiles = readdirSync(join(rec, "txns"), { recursive: true }) as string[];
   assert.ok(txnFiles.some((f) => String(f).endsWith(".json")), "init must write a birth txn");
@@ -81,92 +118,67 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // timeout with no message, which is the failure mode this pairing exists to catch.
   let refused = false;
   try {
-    run("node", [bin, "init", join(tmp, "rec2")], tmp, { ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(tmp, "xdg") });
+    run("node", [bin, "init", join(docs, "rec2.zettel")], tmp, { ...XDG, ZETTEL_AGENT: "" });
   } catch {
     refused = true;
   }
   assert.equal(refused, true, "a non-TTY init with no identity must refuse, not prompt");
 
-  // 5-6. edit, on ephemeral ports, browser suppressed.
-  const child = spawn("node", [bin, "edit", rec, "--agent", SEAT, "--no-browser", "--port", "0", "--butler-port", "0"], {
-    cwd: tmp,
-    env: { ...process.env, ZETTEL_NO_BROWSER: "1" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let out = "";
-  child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
-  child.stderr.on("data", (d: Buffer) => { out += d.toString(); });
+  // 5-6. edit: A DOOR, NOT A LAUNCHER. There are no ports to pass and no second process to wait
+  // for -- `zettel edit` ensures a server (starting one if none is running), works out this
+  // document's name on it, opens a URL and RETURNS. So this is a plain synchronous run with the
+  // browser suppressed, and the interesting output is the address it printed.
+  run("node", [bin, "roots", "add", docs], tmp, XDG);
+  const editOut = run("node", [bin, "edit", rec, "--agent", SEAT, "--no-browser"], tmp, XDG);
+  assert.match(
+    editOut, /server\s+: http:\/\/127\.0\.0\.1:\d+ \((?:spawned|discovered)\)/,
+    `edit must name the server AND how it found it:\n${editOut}`,
+  );
+  const opened = /^\s*open\s+:\s+(\S+)$/m.exec(editOut)?.[1];
+  assert.ok(opened, `edit printed no URL to open:\n${editOut}`);
+  const url = new URL(opened!);
+  // THE NAME IS THE PATH NOW. Every route lives under `/<name>/`, derived through `docName` -- the
+  // same call the server names itself through -- because the record directory is randomly named
+  // per run and a hard-coded name would be a second rule that could disagree with the server's.
+  assert.equal(url.pathname, `/${docName(rec)}/`, `the document's name is the path: ${url.href}`);
+  assert.deepEqual([...url.searchParams.keys()], ["as"], `?as= is the only query parameter: ${url.href}`);
+  assert.equal(url.searchParams.get("as"), SEAT);
 
-  const waitFor = async (re: RegExp, ms = 15000): Promise<RegExpMatchArray> => {
-    const deadline = Date.now() + ms;
-    for (;;) {
-      const m = out.match(re);
-      if (m) return m;
-      if (Date.now() > deadline) throw new Error(`timed out waiting for ${re}\n--- output ---\n${out}`);
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  };
-
-  try {
-    // THE NAME IS PART OF THE URL NOW, so it is part of what the banner has to print. Every
-    // butler route lives under `/<name>` (`one-window-many-documents`), and the URL a reader
-    // copies off this line is only usable if it carries that segment -- `${origin}/doc` is a 404.
-    // Captured from the banner rather than appended here: appending would assert this test's own
-    // construction, while capturing asserts the tool's. Derived through `docName`, the same call
-    // butler names itself through, because the record directory is randomly named per run.
-    const butlerM = await waitFor(
-      new RegExp(`butler serving .* on (http://127\\.0\\.0\\.1:(\\d+)/${docName(rec)})`),
+  // 7. The URL answers, and so does the page's WHOLE DEPENDENCY CLOSURE.
+  //
+  // `assert.match(html, /bundle\.js/)` used to stand here, and it is precisely why a page whose
+  // only script 404'd on every load shipped green: the broken reference `./dist/bundle.js`
+  // CONTAINS the substring `bundle.js`, so the page satisfied its own gate by naming a file the
+  // server would not serve. A reference is a promise; the only way to check a promise is to call
+  // it. Every relative src/href is fetched here, PARSED OUT OF THE HTML rather than listed, so an
+  // asset added tomorrow is covered the day it is added -- and resolved against the page's own URL,
+  // which is what makes `/<name>/` versus `/<name>` a thing this can still catch.
+  const index = await fetch(url);
+  assert.equal(index.status, 200, `${url.href} answered ${index.status}`);
+  const html = await index.text();
+  const served = relativeRefs(html);
+  assert.ok(served.length >= 2, `index.html must reference at least a script and a stylesheet, got: ${served.join(", ")}`);
+  for (const ref of served) {
+    const res = await fetch(new URL(ref, url));
+    assert.equal(
+      res.status, 200,
+      `index.html references '${ref}' and the packaged server answers ${res.status} — the page loads and does nothing`,
     );
-    const surfaceM = await waitFor(/newsprint surface on (http:\/\/127\.0\.0\.1:(\d+))/);
-    const butlerUrl = butlerM[1]!;
-    const surfaceUrl = surfaceM[1]!;
-    assert.notEqual(butlerM[2], "0", "butler must print the BOUND port, not the requested 0");
-    assert.notEqual(surfaceM[2], "0", "newsprint must print the BOUND port, not the requested 0");
-
-    // 7. Both servers answer, and the surface serves the bundle the page asks for.
-    const doc = await fetch(`${butlerUrl}/doc`);
-    assert.equal(doc.status, 200);
-    const index = await fetch(`${surfaceUrl}/`);
-    assert.equal(index.status, 200);
-    const html = await index.text();
-
-    // THE DEPENDENCY CLOSURE, not the front door.
-    //
-    // `assert.match(html, /bundle\.js/)` used to stand here, and it is precisely why a page
-    // whose only script 404'd on every load shipped green: the broken reference
-    // `./dist/bundle.js` CONTAINS the substring `bundle.js`, so the page satisfied its own
-    // gate by naming a file the server would not serve. A reference is a promise; the only
-    // way to check a promise is to call it. Every relative src/href the page makes is fetched
-    // here, PARSED OUT OF THE HTML rather than listed, so an asset added tomorrow is covered
-    // the day it is added.
-    const served = relativeRefs(html);
-    assert.ok(served.length >= 2, `index.html must reference at least a script and a stylesheet, got: ${served.join(", ")}`);
-    for (const ref of served) {
-      const res = await fetch(new URL(ref, `${surfaceUrl}/`));
-      assert.equal(
-        res.status, 200,
-        `index.html references '${ref}' and the packaged server answers ${res.status} — the page loads and does nothing`,
-      );
-      assert.ok((await res.text()).length > 0, `'${ref}' is served empty`);
-    }
-
-    // ...and the script among them is a real browser bundle, not an empty file with the right
-    // name served by a catch-all.
-    const scripts = [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*"([^"]+)"/g)].map((m) => m[1]!);
-    assert.equal(scripts.length, 1, `index.html must load exactly one script, got: ${scripts.join(", ")}`);
-    const bundle = await fetch(new URL(scripts[0]!, `${surfaceUrl}/`));
-    assert.equal(bundle.status, 200);
-    assert.match(bundle.headers.get("content-type") ?? "", /javascript/);
-    assert.ok((await bundle.text()).length > 1000, "the browser bundle must not be empty");
-  } finally {
-    // 10. SIGINT stops both children.
-    child.kill("SIGINT");
-    await new Promise<void>((r) => { child.on("exit", () => r()); setTimeout(() => r(), 2000); });
+    assert.ok((await res.text()).length > 0, `'${ref}' is served empty`);
   }
 
+  // ...and the script among them is a real browser bundle, not an empty file with the right name
+  // served by a catch-all.
+  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*"([^"]+)"/g)].map((m) => m[1]!);
+  assert.equal(scripts.length, 1, `index.html must load exactly one script, got: ${scripts.join(", ")}`);
+  const bundle = await fetch(new URL(scripts[0]!, url));
+  assert.equal(bundle.status, 200);
+  assert.match(bundle.headers.get("content-type") ?? "", /javascript/);
+  assert.ok((await bundle.text()).length > 1000, "the browser bundle must not be empty");
+
   // 8. append, then read it back.
-  run("node", [bin, "--agent", SEAT, "append", rec, "hello from the tarball"], tmp);
-  const reading = run("node", [bin, "read", rec], tmp);
+  run("node", [bin, "--agent", SEAT, "append", rec, "hello from the tarball"], tmp, XDG);
+  const reading = run("node", [bin, "read", rec], tmp, XDG);
   assert.match(reading, /hello from the tarball/);
 
   // 8b. THE DOOR, WALKED FROM THE TARBALL. `zettel comment` needs a block handle, and until this
@@ -176,7 +188,7 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // stranger's path was impassable: the front page's advice ("open threads in the editor") named a
   // surface the shipped editor does not have. It is deleted. The handle now comes out of `read
   // --handles`, parsed off the screen exactly as a reader lifts it, and pasted VERBATIM.
-  const handlesOut = run("node", [bin, "read", rec, "--handles"], tmp);
+  const handlesOut = run("node", [bin, "read", rec, "--handles"], tmp, XDG);
   const handleRows = handlesOut.split("\n")
     .map((l) => /^(\d+\.[A-Za-z0-9_-]+)\s+(\S.*)$/.exec(l))
     .filter((m): m is RegExpExecArray => m !== null);
@@ -189,13 +201,13 @@ test("the packed tarball installs into a bare directory and works end to end", a
   assert.equal(handleRows[0]![2], "hello from the tarball", "the handle must sit beside the block it names");
 
   // 9. comment opens a thread that is readable from the tarball.
-  const commented = run("node", [bin, "--agent", SEAT, "comment", rec, handle, "is this right?"], tmp);
+  const commented = run("node", [bin, "--agent", SEAT, "comment", rec, handle, "is this right?"], tmp, XDG);
   const thread = commented.match(/thread (\S+)/)?.[1];
   assert.ok(thread, `could not find a thread handle in: ${commented}`);
 
   // ...and the thread is really in the record, readable by the verb the front page names. Exit 0
   // is not proof; this is the step the milestone's acceptance walk turns on.
-  const threadsOut = run("node", [bin, "read", rec, "--comments"], tmp);
+  const threadsOut = run("node", [bin, "read", rec, "--comments"], tmp, XDG);
   assert.ok(
     threadsOut.includes(thread!) && threadsOut.includes("is this right?"),
     `the thread opened from a --handles handle is not in 'read --comments':\n${threadsOut}`,

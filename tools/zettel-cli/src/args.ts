@@ -226,6 +226,10 @@ export const CLI_OPTIONS: OptionSpec = {
   boolean: [
     "help", "authors", "handles", "comments", "unanswered", "show-deleted", "markdown", "marks", "off", "no-browser",
     "repo", "claude", "user", "check", "wake-on-agents", "next", "json", "global", "require-fresh",
+    // `zettel serve --stop` / `--status`: finding and ending the one long-lived process. Declared
+    // here rather than parsed inside the verb, because that is the whole point of this table --
+    // one extractor for every option means a second option cannot invent a second convention.
+    "stop", "status",
   ],
 };
 

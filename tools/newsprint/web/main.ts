@@ -101,33 +101,61 @@ const params = new URLSearchParams(location.search);
 // This replaces `?butler=<url>`, which existed only because the page used to be served by a
 // DIFFERENT process on a different port and had no way to know. A page that reads its own location
 // cannot be pointed at the wrong record by a stale bookmark or a mistyped parameter, and there is
-// nothing left to forget to pass. `?butler=` is still honoured so an operator can aim a page at
-// another server deliberately -- but it is now an override, not the mechanism.
+// nothing left to forget to pass. The override is GONE rather than deprecated: an override that
+// can aim this page at another origin is a way to have the record you are reading and the record
+// you are writing disagree, and with one server per person there is no longer a legitimate reason
+// to want one. `?as=` is the only parameter this page reads.
 const selfBase = (): string => {
   const path = location.pathname.replace(/\/+$/, "");
   return `${location.origin}${path}`;
 };
-const BUTLER = nonBlank(params.get("butler")) ?? selfBase();
+const BUTLER = selfBase();
 
-// The record's absolute directory is not sent any more -- `?doc=` went with the seat claim it used
-// to prove. The attention ledger keys off the document's URL instead, which is unique per document
-// on one server, which is exactly what that key needs to be.
-const DOC_DIR = nonBlank(params.get("doc"));
-const AGENT = nonBlank(params.get("agent"));
+const AGENT = nonBlank(params.get("as"));
 if (AGENT === null) {
-  renderStatusText(document.body, "newsprint: missing ?agent= parameter");
-  throw new Error("newsprint: missing ?agent= parameter");
+  renderStatusText(document.body, "newsprint: missing ?as= parameter — the URL must name the seat you are writing as");
+  throw new Error("newsprint: missing ?as= parameter");
 }
-// The absolute record directory is stable across ordinary `zettel edit` sessions. A surface
-// without `?doc=` is scoped to the butler's /doc endpoint instead; either way the reader-local
-// ledger cannot leak acknowledgements between two records served from the same browser origin.
-// `${BUTLER}/doc`, NOT `new URL("/doc", BUTLER)`. A leading slash makes the second form an
-// ABSOLUTE path, which discards everything after the origin: with BUTLER = ".../4321/margin" it
-// resolves to ".../4321/doc" and every document on one server collapses onto one ledger key --
-// precisely the leak the comment above says this key exists to prevent, arriving through the
-// helper that looks like the careful choice. Verified: new URL("/doc", "http://h/margin") is
-// "http://h/doc".
-const ATTENTION_RECORD = DOC_DIR ?? `${BUTLER}/doc`;
+// THE LEDGER KEYS ON THE DOCUMENT'S NAME, NOT ITS URL. `?doc=` is gone -- it went with the seat
+// claim it used to prove -- and the obvious replacement, this page's own base, carries the PORT.
+// The server binds an ephemeral port, so its origin changes every time it restarts, and a key
+// containing the port would silently hand every document a fresh ledger on each restart: read
+// marks quietly reappearing as unread, with nothing on screen to say why.
+//
+// The name is the stable part. It is derived from the roots rather than from the port, which is
+// exactly the property the shelf exists to give it, and it is unique per document on one server --
+// which is all this key has ever needed to be.
+//
+// (Reader-local storage is per browser ORIGIN, so an ephemeral port already costs this page its
+// localStorage across a restart. That is a separate consequence of the port ruling, noted where
+// someone will find it; keying on the name is still right, because it is the half of the problem
+// this file can actually fix.)
+const ATTENTION_RECORD = location.pathname.replace(/^\/+|\/+$/g, "");
+
+// WHERE THIS RECORD LIVES ON DISK -- ASKED, NOT PASSED.
+//
+// The record panel's commands are pasted into a terminal, so they need the absolute directory,
+// which is the one thing this page's own URL does not carry. `?doc=` used to supply it. A second
+// address in the query is a second thing that can be wrong: it can name a different record than
+// the path does, and nothing on screen would say which one the buttons are talking about.
+//
+// The shelf at `/` is the server's own answer, keyed by the same name this page is served under,
+// so the two cannot drift -- and a bookmarked URL works exactly as well as one `zettel edit`
+// printed, which `?doc=` never managed.
+//
+// Absence here is a REFUSAL, not a substitution: `null` is the value `recordCommands` already
+// treats as "record path unavailable", disabling the commands and saying so in the tooltip. It
+// must never fall back to a guess at the path.
+const fetchDocDir = async (): Promise<string | null> => {
+  try {
+    const res = await fetch(new URL("/", location.origin));
+    if (!res.ok) return null;
+    const shelf = (await res.json()) as readonly { name: string; path: string }[];
+    return shelf.find((d) => d.name === ATTENTION_RECORD)?.path ?? null;
+  } catch {
+    return null;
+  }
+};
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -1280,8 +1308,8 @@ const refresh = async (): Promise<void> => {
 // `?as=` is how this tab appears in the butler's presence roster.
 const connect = (): void => {
   const params = new URLSearchParams({ as: AGENT });
-  // `doc=` is not sent: the butler base already carries `/<name>`, so the record is chosen by the
-  // path before the seat claim is read. DOC_DIR survives only as the attention-ledger key.
+  // `doc=` is not sent, and no longer exists: the base already carries `/<name>`, so the record
+  // is chosen by the path before the seat claim is read. `?as=` is the only parameter left.
   const es = new EventSource(`${BUTLER}/events?${params}`);
 
   // The claimed time and the activity kind are read back off the integrated file rather than
@@ -1427,7 +1455,11 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
 const skips = skipCollector();
 
 const load = async (): Promise<void> => {
-  renderRecordTools($("record-tools"), { docDir: DOC_DIR, butler: BUTLER });
+  // Rendered twice on purpose: once immediately so the chrome is on screen while the record
+  // loads, and again when the server has said where the record is. The second render is what
+  // enables the copy-paste commands; before it they are visibly disabled rather than wrong.
+  renderRecordTools($("record-tools"), { docDir: null, butler: BUTLER });
+  void fetchDocDir().then((dir) => renderRecordTools($("record-tools"), { docDir: dir, butler: BUTLER }));
   paintAttention();
   installMastheadMeasure();
   syncCommentsSidebarVisibility();

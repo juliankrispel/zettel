@@ -72,11 +72,29 @@ const tsxLoader = (): string => fileURLToPath(import.meta.resolve("tsx"));
 export const butlerEntry = (): string =>
   BUNDLED ? join(HERE, "butler.js") : join(TOOLS_DIR, "butler", "src", "index.ts");
 
+// THIS CLI'S OWN ENTRY, for the one thing that starts a copy of itself: `ensureServer` spawns
+// `zettel serve` when no server is running. It cannot go through `cliInvocation()` -- that is a
+// STRING FOR A HUMAN TO PASTE (and in bundle mode deliberately says `npx zettel`, which resolves
+// through npm rather than through the filesystem). A spawn needs the file, argv-shaped, so it can
+// be handed to `spawnArgsFor` like every other entry here.
+export const cliEntry = (): string =>
+  BUNDLED ? join(HERE, "zettel.js") : join(HERE, "index.ts");
+
 export const newsprintServerEntry = (): string =>
   BUNDLED ? join(HERE, "newsprint-server.js") : join(TOOLS_DIR, "newsprint", "web", "serve.mjs");
 
 export const newsprintStaticDir = (): string =>
   BUNDLED ? join(HERE, "newsprint-static") : join(TOOLS_DIR, "newsprint", "web");
+
+// The newsprint PACKAGE, for the one thing that has to run INSIDE it: the source-mode build of the
+// browser surface (`web/build.mjs`, driven by serve-verb.ts).
+//
+// SOURCE MODE ONLY, and it is not defensive to say so -- in bundle mode the surface is already
+// built and shipped, there is no esbuild to build it with, and no `tools/newsprint` to build from.
+// A BUNDLED branch here would be a path that cannot exist, which is worse than no branch: it turns
+// a caller's mistake into a missing-file error naming a directory that was never supposed to be
+// consulted. The one caller asks `BUNDLED` first.
+export const newsprintPackageDir = (): string => join(TOOLS_DIR, "newsprint");
 
 // How to spawn one of the entries above.
 export const spawnArgsFor = (entry: string): string[] =>

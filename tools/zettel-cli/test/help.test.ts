@@ -299,11 +299,12 @@ test("every placeholder used in an example is in the vocabulary the gate substit
       // same reason: the gate replaces it with a real record.
       //
       // RECORDLESS VERBS ARE A CATEGORY, not a growing list of exceptions. `bootstrap` writes
-      // instructions into a repository and `roots` names the folders documents live in; neither
-      // takes a record, so requiring the spelling would force a fake one the gate would then have
-      // to special-case anyway. Naming the set here makes the next addition a decision rather than
-      // an `!==` someone slips in.
-      const RECORDLESS = new Set(["bootstrap", "roots"]);
+      // instructions into a repository, `roots` names the folders documents live in, and `serve`
+      // serves ALL of them (its whole point is that it is not per-document); none takes a record,
+      // so requiring the spelling would force a fake one the gate would then have to special-case
+      // anyway. Naming the set here makes the next addition a decision rather than an `!==`
+      // someone slips in.
+      const RECORDLESS = new Set(["bootstrap", "roots", "serve"]);
       if (!RECORDLESS.has(verb) && example !== "zettel seat --global julian-krispel") {
         assert.ok(
           example.includes("thesis.zettel"),
