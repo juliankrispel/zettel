@@ -50,7 +50,6 @@ const paint = (over: {
     onSelect: () => {},
     onToggleExpand: () => {},
     onClearScope: () => {},
-    onClose: () => {},
     ...handlers,
   });
   return host;
@@ -579,9 +578,13 @@ describe("the pane cannot acknowledge what it paints", () => {
       onSelect: () => {},
       onToggleExpand: () => {},
       onClearScope: () => {},
-      onClose: () => {},
     };
-    expect(Object.keys(handlers).sort()).toEqual(["onClearScope", "onClose", "onSelect", "onToggleExpand"]);
+    // THE WHOLE SURFACE, exhaustively -- an inventory, not a search for one absent name. A gate
+    // that only asserted "no acknowledge callback" would go quiet the day one arrives under a
+    // name it was not told to look for. `onClose` left when the pane stopped drawing its own
+    // header: closing is the stack's, at any depth and in any root.
+    expect(Object.keys(handlers).sort()).toEqual(["onClearScope", "onSelect", "onToggleExpand"]);
+    expect(Object.keys(handlers)).not.toContain("onClose");
   });
 
   test("painting an unread act leaves it unread", () => {

@@ -26,8 +26,22 @@
     <header id="masthead">
       <!-- The way back out. A plain anchor to the server root, not a scripted control: the shelf
            is at the origin whatever document this is, and a navigation affordance that stops
-           working when the bundle fails to load is the one you needed most at that moment. -->
-      <a id="shelf-link" href="/" title="every document on this server">documents</a>
+           working when the bundle fails to load is the one you needed most at that moment.
+
+           THE ICON IS INLINE SVG, AND THAT IS THE SAME ARGUMENT. Every other glyph on this page
+           is a lucide component rendered by the bundle; this one cannot be, because a picture
+           drawn by the script that failed to load leaves an empty box where the only escape
+           route was. Twelve lines of markup, and the link works on a page that booted nothing.
+
+           `aria-label` carries the name the word used to carry: the accessible name is
+           "documents" whether it is drawn as a word or as two pages. -->
+      <a id="shelf-link" href="/" aria-label="documents" title="every document on this server">
+        <svg class="shelf-link-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M9 3h5l4 4v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+          <path d="M14 3v4h4" />
+          <path d="M4.5 8v10.5A2.5 2.5 0 0 0 7 21h7" />
+        </svg>
+      </a>
       <!-- F6's home. The keyboard-help popover retired, and the rule that replaced it is that
            every shortcut is named by the control that performs its action -- which left F6, the
            region cycle, with nowhere to be named: regions are landmarks, not controls. Cutting
@@ -48,15 +62,19 @@
       >next region</button>
       <div class="masthead-inner">
         <div id="record-tools"></div>
-        <div id="attention"></div>
-        <div id="comment-controls"></div>
+        <!-- The three pane buttons -- Changes, Comments (only when the document has any), and
+             Notifications. This slot held `#attention`, the bell whose popover was a surface of
+             its own; the bell's LABEL survives on the Notifications button and its popover does
+             not. Three children here, three tracks in the sheet: see the warning on
+             `.masthead-inner`. -->
+        <div id="pane-buttons"></div>
       </div>
       <!-- Reader-local controls stay OUTSIDE `.masthead-inner`: that grid is fixed at three tracks
-           for its three registered tools. Theme is a browser preference, and changes is a reading
-           aid; neither belongs to the record toolbar or collaborative document. -->
+           for its three registered tools. Theme is a browser preference and does not belong to
+           the record toolbar. The Changes glyph used to sit here too; it is a pane button now,
+           beside the other two, because which pane is showing is one question with one answer. -->
       <div class="masthead-local-controls">
         <span id="theme-control-host"></span>
-        <span id="changes-control-host"></span>
       </div>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
@@ -91,15 +109,12 @@
            the editor at the same visual destination until the durable figure appears. -->
       <div id="image-uploads" aria-live="polite" hidden></div>
     </div>
-    <!-- The rail: indicators for open threads, and the group line for the rest. Outside
-         #editor by construction -- anything inside the mount host belongs to the model. -->
-    <aside id="rail" aria-label="conversation"></aside>
-    <!-- The Margin pane: where a thread opened from the rail is actually READ (Task 6), and
-         where a summoned agent's reply will land (Task 7's composer, an `#pane-composer`
-         child pane.ts's `renderPane` never rebuilds). Sibling of #rail, not nested inside it
-         -- the rail is the index, this is the complementary reading surface. It is deliberately
-         non-modal: on a wide desk the document remains visible and editable beside it. Starts
-         `hidden`; pane-shell.ts unhides the chrome only after it is wired. -->
+    <!-- THE RIGHT PANE. One surface, one stack, three roots: Changes, Comments, Notifications.
+         The right-gutter rail stood beside it until this slice -- an index in one column and the
+         thread it opened in another, which is a fourth surface under a three-pane law. The
+         Comments root IS that index, relocated, so the column is gone and its job is not.
+         Deliberately non-modal: on a wide desk the document remains visible and editable beside
+         it. Starts `hidden`; pane-shell.ts unhides the chrome only after it is wired. -->
     <aside id="pane" aria-label="thread" hidden></aside>
     <!-- Keep the resize edge outside the pane's scroll container so it always spans the
          viewport below the masthead, even when the conversation itself is scrolled. -->

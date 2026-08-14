@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { presenceWithWorking, recordDisplayName, renderRecordPresence, renderRecordTools, shellQuote } from "./record-tools.tsx";
+import { agentBrief, PLACEHOLDER_SEAT, presenceWithWorking, recordDisplayName, renderRecordPresence, renderRecordTools, shellQuote } from "./record-tools.tsx";
 
 describe("record tools", () => {
   test("shellQuote preserves spaces and single quotes", () => {
@@ -13,32 +13,92 @@ describe("record tools", () => {
     expect(recordDisplayName(null)).toBe("record path unavailable");
   });
 
-  // THE MASTHEAD CARRIES WHAT HAS AN ADDRESSEE, and nothing else.
+  // TWO DOORS, AND THEY ARE NOT THE SAME DOOR. The mention path carries a brief for a seat you
+  // have already named; this one is the cold-guest case, where you want an agent here and have
+  // not decided which. Chrome has no addressee, so its brief keeps `PLACEHOLDER_SEAT` -- which is
+  // the honest difference between the two, not a defect in this one.
   //
-  // Four tests stood here: the INVITE AGENT brief, its rendered button, its disabled form when
-  // the record path is unavailable, and the keyboard-help popover. None of them lapsed. The
-  // brief moved WITH ITS ASSERTIONS to `mention-brief.test.ts`, where it is generated per record
-  // AND per seat -- the placeholder `AGENT-SEAT` those tests checked for was the whole problem,
-  // because chrome has no addressee and a mention does. The keyboard list moved to
-  // `shortcuts.test.ts`, where GATE 8 checks something stronger than that a popover contains the
-  // strings: that each key is named by the control that performs its action.
-  //
-  // What is left here is the assertion those four cannot make once they have moved -- that the
-  // controls are actually GONE, rather than merely untested.
-  test("the record toolbar holds the record's name and its seats, and offers no commands", () => {
+  // The keyboard-help popover, by contrast, did NOT come back: its replacement is the rule that
+  // every shortcut is named by the control that performs its action, and `shortcuts.test.ts`
+  // checks something stronger than that a popover contains the strings.
+  test("the invite brief keeps the placeholder seat, because chrome has no addressee", () => {
+    const brief = agentBrief({
+      docDir: "/tmp/my rec.zettel",
+      butler: "http://127.0.0.1:4321",
+      seat: PLACEHOLDER_SEAT,
+    });
+
+    expect(brief).toContain("zettel --agent AGENT-SEAT watch '/tmp/my rec.zettel' --butler 'http://127.0.0.1:4321' --next --json");
+    expect(brief).toContain("Choose the assigned seat for this exact session");
+    expect(brief).toContain("agent/session-7f3a");
+    expect(brief).toContain("Reuse an existing seat only when explicitly resuming that same session");
+    expect(brief).toContain("Use the zettel CLI only");
+    expect(brief).toContain("answer --butler 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
+    expect(brief).toContain("Use the file field from the wake JSON as WAKE-FILE");
+    expect(brief).toContain("A wake is the start of a turn");
+    expect(brief).toContain("report progress and completion back on the same thread");
+    expect(brief).toContain("resume watch only when idle");
+    expect(brief).not.toMatch(/cc\/codex|advisor\/claude|claude/i);
+  });
+
+  test("the invite control is an icon beside the record's own name", () => {
     const host = document.createElement("div");
     document.body.append(host);
     renderRecordTools(host, { docDir: "/tmp/r.zettel", butler: "http://127.0.0.1:4321" });
 
-    expect(host.textContent).toContain("r.zettel");
-    expect(host.querySelector("[aria-label='Invite agent']")).toBeNull();
-    expect(host.querySelector("[aria-label='Keyboard shortcuts']")).toBeNull();
+    const summary = host.querySelector(".record-summary")!;
+    // BESIDE THE NAME, asserted structurally rather than by eye: the control acts on this record,
+    // so it sits with the thing it acts on rather than in a command strip of its own.
+    const invite = summary.querySelector<HTMLButtonElement>("[aria-label='Invite agent']");
+    expect(invite, "the invite control is not inside .record-summary").not.toBeNull();
+    expect(invite!.querySelector("svg"), "the invite control has no icon").not.toBeNull();
+    expect(invite!.textContent).toBe("");   // an icon, not a word
+    expect(host.querySelectorAll("[aria-label='Invite agent']")).toHaveLength(1);
+
+    // ...and the strip it used to live in, and the popover beside it, are still gone.
     expect(host.querySelector(".record-commands")).toBeNull();
+    expect(host.querySelector("[aria-label='Keyboard shortcuts']")).toBeNull();
     expect(host.querySelector(".keyboard-help")).toBeNull();
     expect(host.querySelector("[role=dialog]")).toBeNull();
-    // Cardinality, not absence-by-selector: a button that survived under a new name would slip
-    // past every `toBeNull` above.
-    expect(host.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  test("the copy receipt appears, and then stops being news", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const writeText = vi.fn(async (_text: string) => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      renderRecordTools(host, { docDir: "/tmp/r.zettel", butler: "http://127.0.0.1:4321" });
+
+      // An empty live region is not rendered at all: an always-present one announces nothing,
+      // and a never-cleared one announces something that stopped being true.
+      expect(host.querySelector("[role=status]")).toBeNull();
+
+      host.querySelector<HTMLButtonElement>("[aria-label='Invite agent']")!.click();
+      await vi.waitFor(() => expect(writeText)
+        .toHaveBeenCalledWith(expect.stringContaining("--agent AGENT-SEAT watch '/tmp/r.zettel'")));
+      await vi.waitFor(() => expect(host.querySelector("[role=status]")?.textContent)
+        .toBe("copied invite agent"));
+
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(host.querySelector("[role=status]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("an unavailable record path disables the control rather than copying a hole", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderRecordTools(host, { docDir: null, butler: "http://127.0.0.1:4321" });
+
+    const invite = host.querySelector<HTMLButtonElement>("[aria-label='Invite agent']")!;
+    expect(invite.disabled).toBe(true);
+    expect(agentBrief({ docDir: null, butler: "http://127.0.0.1:4321", seat: PLACEHOLDER_SEAT })).toBe("");
+    expect(host.textContent).not.toContain("RECORD-DIR");
+    expect(host.querySelector(`[id='${invite.getAttribute("aria-describedby")}']`)?.getAttribute("data-label"))
+      .toContain("reopen with zettel edit");
   });
 
   test("presence renders active seats as avatars", () => {

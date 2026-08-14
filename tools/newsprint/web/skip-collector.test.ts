@@ -78,7 +78,6 @@ test("mountConversation forwards its onSkip to the editor, so a peer's applyExte
     agent: "julian",
     doc: seed,
     editorHost,
-    railEl,
     onSkip: collector.sink,
   });
 
@@ -104,7 +103,7 @@ test("mountConversation highlights existing code blocks on first paint", () => {
   const editorHost = document.createElement("div");
   const railEl = document.createElement("div");
   document.body.append(editorHost, railEl);
-  const editor = mountConversation({ agent: "julian", doc: seed, editorHost, railEl });
+  const editor = mountConversation({ agent: "julian", doc: seed, editorHost });
 
   try {
     expect(editorHost.querySelector("pre .zcode-keyword")?.textContent).toBe("const");

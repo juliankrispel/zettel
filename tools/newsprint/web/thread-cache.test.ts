@@ -39,7 +39,7 @@ const mountDoc = (d: Parameters<typeof mountConversation>[0]["doc"]) => {
   const editorHost = document.createElement("div");
   const railEl = document.createElement("aside");
   document.body.append(editorHost, railEl);
-  const editor = mountConversation({ agent: "julian", doc: d, editorHost, railEl });
+  const editor = mountConversation({ agent: "julian", doc: d, editorHost });
   return { editor, editorHost, railEl };
 };
 
@@ -48,7 +48,7 @@ const mountThreaded = (n: number) => {
   const editorHost = document.createElement("div");
   const railEl = document.createElement("aside");
   document.body.append(editorHost, railEl);
-  const editor = mountConversation({ agent: "julian", doc: d, editorHost, railEl });
+  const editor = mountConversation({ agent: "julian", doc: d, editorHost });
   return { editor, editorHost, railEl };
 };
 

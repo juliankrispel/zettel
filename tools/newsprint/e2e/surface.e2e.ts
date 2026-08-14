@@ -280,18 +280,20 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
     await expect(page.locator("#booting")).toBeHidden();
     await expect(page.locator("#record-tools")).toContainText(basename(s.rec));
     await expect(page.locator(".record-path")).toHaveAttribute("title", s.rec);
-    // THE MASTHEAD CARRIES WHAT HAS AN ADDRESSEE. Invitation is a mention, not a control
-    // (docs/roadmap.zettel, 2026-08-12): the brief that button copied is generated per record AND
-    // per seat at the mention that wants it, which chrome could never do. The keyboard-help
-    // popover went with it, because every shortcut is now named by the control that performs its
-    // action (GATE 8, shortcuts.test.ts).
+    // TWO DOORS FOR TWO CASES. The invite control stays, as one glyph beside the record's own
+    // name: it is the COLD-GUEST door, for wanting an agent here without having decided which.
+    // The mention path (`mention-brief.tsx`) is the other one, for when you have typed a seat and
+    // the brief can name it. The command strip they used to share is gone, and so is the
+    // keyboard-help popover -- every shortcut is named by the control that performs its action
+    // now (GATE 8, shortcuts.test.ts).
     //
     // Asserted in a REAL browser as well as in jsdom because this is where a control that
     // survived under another name would still be visible.
     await expect(page.locator(".record-commands")).toHaveCount(0);
-    await expect(page.locator('[aria-label="Invite agent"]')).toHaveCount(0);
     await expect(page.locator('[aria-label="Keyboard shortcuts"]')).toHaveCount(0);
-    await expect(page.locator("#record-tools button")).toHaveCount(0);
+    await expect(page.locator('.record-summary [aria-label="Invite agent"]')).toHaveCount(1);
+    await expect(page.locator('[aria-label="Invite agent"] svg')).toHaveCount(1);
+    await expect(page.locator("#record-tools button")).toHaveCount(1);
   } finally {
     await s.stop();
   }

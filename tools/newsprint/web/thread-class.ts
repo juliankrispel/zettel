@@ -46,3 +46,28 @@ export const handleFromClassList = (list: DOMTokenList | readonly string[]): str
   for (const t of tokens) if (t.startsWith(PREFIX) && t.length > PREFIX.length) return t.slice(PREFIX.length);
   return null;
 };
+
+/**
+ * Mark the open thread's anchor in the prose, and unmark every other.
+ *
+ * THIS IS NOT THE RAIL, and it moved here when the rail was deleted. It lived inside
+ * `marginalia.ts` because that module painted the cards and decorated the anchors in one pass --
+ * but only the cards were the rail. The anchor is IN the document, it is where a thread actually
+ * lives, and the three-pane design keeps it precisely so a reader can still see which prose is
+ * being discussed once the column beside it is gone.
+ *
+ * Clearing first and marking second, over the whole host: a decoration that only ADDED would
+ * leave the previous thread lit, and two lit anchors is a lie about which one is open.
+ */
+export const decorateActiveAnchor = (
+  editorEl: HTMLElement,
+  activeHandle: string | null,
+): void => {
+  for (const element of editorEl.querySelectorAll(`.${THREAD_ACTIVE_CLASS}`)) {
+    element.classList.remove(THREAD_ACTIVE_CLASS);
+  }
+  if (activeHandle === null) return;
+  for (const element of editorEl.querySelectorAll(selectorFor(activeHandle))) {
+    element.classList.add(THREAD_ACTIVE_CLASS);
+  }
+};

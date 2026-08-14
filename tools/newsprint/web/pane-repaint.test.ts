@@ -32,9 +32,8 @@ test("a reply, applied externally, repaints an already-open pane through the one
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
 
   const editorHost = document.createElement("div");
-  const railEl = document.createElement("aside");
   const paneEl = document.createElement("aside");
-  document.body.append(editorHost, railEl, paneEl);
+  document.body.append(editorHost, paneEl);
 
   // `ed` starts `null` and is assigned only once `mountConversation` returns -- the SAME shape
   // main.ts's own module-scope `editor` variable has. This matters here, not just there:
@@ -50,17 +49,21 @@ test("a reply, applied externally, repaints an already-open pane through the one
     renderPane({ view, paneEl, onResolve: () => {}, onReopen: () => {}, onClose: () => { activeHandle = null; paintPane(); } });
   };
 
+  let openThread: ((handle: string) => void) | null = null;
   ed = mountConversation({
-    agent: "julian", doc: c.doc, editorHost, railEl,
+    agent: "julian", doc: c.doc, editorHost,
     onOpen: (h) => { activeHandle = h; },
+    registerOpenThread: (open) => { openThread = open; },
     onRepaint: paintPane,
   });
   try {
-    // Open the pane exactly as a reader would: click the rail's own indicator. This alone must
-    // paint the pane -- `onOpen` only sets `activeHandle`; `mountConversation`'s own `paint()`
-    // (fired right after, by its `onOpen` wrapper) is what calls `onRepaint`/`paintPane`.
-    (railEl.querySelector(":scope > .rail-card") as HTMLElement).click();
-    expect(paneEl.textContent, "the pane opened from a single rail click, no manual paintPane() call yet").toContain("Thread");
+    // Open the pane through the one door every opener uses. This used to be a click on the
+    // rail's own card; the rail is gone and `openThread` is the function that card was calling,
+    // so the seam under test is identical. This alone must paint the pane -- `onOpen` only sets
+    // `activeHandle`; `mountConversation`'s own `paint()` (fired right after, by its `onOpen`
+    // wrapper) is what calls `onRepaint`/`paintPane`.
+    openThread!(handle);
+    expect(paneEl.textContent, "the pane opened from a single open call, no manual paintPane() yet").toContain("Thread");
     expect(paneEl.textContent).not.toContain("a summoned agent's reply");
 
     // `c` is a second, independent replica of the same record -- its own `reply` is the "peer"
@@ -72,7 +75,7 @@ test("a reply, applied externally, repaints an already-open pane through the one
     expect(paneEl.textContent, "no manual paintPane() call anywhere in this test after the click above").toContain("a summoned agent's reply");
   } finally {
     ed.destroy();
-    editorHost.remove(); railEl.remove(); paneEl.remove();
+    editorHost.remove(); paneEl.remove();
   }
 });
 
