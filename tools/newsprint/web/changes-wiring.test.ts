@@ -185,6 +185,42 @@ test("an ordinary repaint cannot change what the dock is showing", () => {
   expect(driver).toMatch(/setOccupant\(root\)/);
 });
 
+// OPENING A THREAD HAS ONE DOOR, AND `showThread` IS NOT IT.
+//
+// `showThread` is the PANE's half: push the frame, paint it. The mount owns the other half -- its
+// own `activeHandle`, which is what decorates the anchor in the prose. `goToThread` calls the
+// mount's opener, which calls back into `showThread`, so both halves happen exactly once.
+//
+// Call `showThread` directly and you get a thread that is open in the pane and unmarked in the
+// document: `goToThread`'s own doc comment has named that failure ("a half-opened thread") since
+// before this slice, and the Comments root reproduced it anyway for two commits, because opening
+// from a row and opening from the prose are two paths and only one of them was going through the
+// door. Clicking the anchor worked. Clicking the row did not.
+//
+// So this counts the call sites rather than trusting the comment. Two are legitimate: the
+// pre-mount fallback inside `goToThread`, and `mountConversation`'s `onOpen`, which is the mount
+// telling main.ts a thread was opened. A third is a bypass.
+test("showThread is reached only through the mount's opener, never called as one", () => {
+  const main = codeOf(read("main.ts"));
+  // TWO, and the arrow definition is not one of them: `const showThread = (handle...` carries no
+  // `showThread(`, so this counts CALLS and nothing else. (Written as three first, on the
+  // assumption the definition would match; it does not, and running it said so.)
+  const calls = [...main.matchAll(/showThread\(/g)];
+  expect(calls, `showThread is called ${calls.length} times; exactly two call sites are legitimate`)
+    .toHaveLength(2);
+
+  const goTo = /const goToThread = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(goTo, "goToThread must be findable in main.ts").not.toBe("");
+  expect(goTo, "goToThread's pre-mount fallback must still open the pane").toMatch(/showThread\(handle\)/);
+  expect(goTo, "and its live path must go through the mount").toMatch(/openThreadInMount\(handle\)/);
+
+  // The Comments root's rows go through the door, not around it.
+  const comments = /const paintComments = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(comments, "paintComments must be findable in main.ts").not.toBe("");
+  expect(comments, "a Comments row must open through goToThread").toMatch(/onOpenThread: \(handle\) => goToThread\(handle\)/);
+  expect(comments, "a Comments row must not call the pane half directly").not.toMatch(/showThread/);
+});
+
 // The dock's Escape used to belong to whoever was sitting in it, and had to ASK: routing
 // `onClose` straight at `closeActiveThread` shut the frame while `changesOpen` stayed true -- a
 // pressed glyph over a closed pane and a mounted ledger nobody could see.

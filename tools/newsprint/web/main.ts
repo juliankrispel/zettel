@@ -383,7 +383,7 @@ const goToThread = (handle: string, scrollAnchor = true): void => {
   // `activeHandle` alone opens the pane but leaves the prose unmarked, which is a
   // half-opened thread.
   if (openThreadInMount !== null) openThreadInMount(handle);
-  else { activeHandle = handle; paintPane(); } // pre-mount safety; nothing to decorate yet
+  else showThread(handle); // pre-mount safety: nothing to decorate yet, but the pane still opens
   if (scrollAnchor) anchorEl?.scrollIntoView({ block: "center", behavior: "smooth" });
 };
 
@@ -673,7 +673,10 @@ const paintComments = (): void => {
     activeHandle,
   }, {
     onTab: (tab) => { commentsTab = tab; paintComments(); },
-    onOpenThread: showThread,
+    // THE DOOR, not the pane half. `goToThread` reaches the mount's opener, which marks the
+    // anchor in the prose and then calls back into `showThread`. Calling `showThread` from here
+    // is what left a row-opened thread undecorated for two commits.
+    onOpenThread: (handle) => goToThread(handle),
   });
 };
 
@@ -993,6 +996,21 @@ const closeTurnEditor = (): void => {
  * one MEANS: push it onto the Comments root, whatever root was showing before. That is what makes
  * `back` land on the list of threads rather than wherever the reader happened to come from, and
  * what makes "opened from the Comments list" and "opened from the prose" the same gesture.
+ */
+/**
+ * The PANE's half of opening a thread: push the frame and paint it.
+ *
+ * NOT AN OPENER. Callers must not reach this directly -- `goToThread` is the door, and it goes
+ * through the MOUNT's opener first so the prose anchor is decorated too. This runs from
+ * `mountConversation`'s `onOpen`, which is the mount telling us a thread was opened.
+ *
+ * THE BUG THIS SHAPE EXISTS TO PREVENT, and which it had for two commits: the Comments root
+ * called this directly, so a thread opened from the roster set main.ts's `activeHandle`, pushed
+ * the frame and painted the pane -- while the mount's own `activeHandle` stayed null and the
+ * anchor in the prose was never marked. `goToThread`'s doc comment names that exact failure ("a
+ * half-opened thread"), and routing around it reproduced it. Clicking the anchor worked; clicking
+ * the row did not. Found by a browser gate, because both paths open the pane and only one of them
+ * touches the document.
  */
 const showThread = (handle: string): void => {
   activeHandle = handle;
@@ -1926,7 +1944,9 @@ const load = async (): Promise<void> => {
     try {
       const handle = writer?.comment(from, to);
       if (handle) {
-        showThread(handle);
+        // A fresh thread, filed a moment ago: the same door, without the scroll -- the reader is
+        // already looking at the prose they just commented on.
+        goToThread(handle, false);
         // Both toolbar and keyboard comment paths consume the document selection immediately
         // after this callback returns. Focus on the next frame so the fresh reply editor receives
         // the real caret after that cleanup, not a focus ring with its selection removed.

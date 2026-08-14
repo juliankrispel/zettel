@@ -1947,6 +1947,17 @@ body.is-resizing-pane {
 #pane:not([data-frame="thread"]) > #pane-body,
 #pane:not([data-frame="thread"]) > #pane-composer { display: none; }
 
+/* AND THE OTHER DIRECTION, which is the half that was missing. A pushed frame covers the root it
+   was pushed FROM: the root's host is left mounted on purpose -- popping back must be instant and
+   must not re-derive a list the reader has scrolled -- so something has to stop it taking layout
+   underneath the thread.
+   Nothing did, for two commits. `#pane-comments` sat below `#pane-composer` at thread depth and
+   pushed the pinned reply editor 122px off the pane's bottom edge, measured in real Chromium.
+   The symmetry is the point: a frame hides what is under it, whichever way the stack is standing. */
+#pane[data-frame="thread"] > #pane-comments,
+#pane[data-frame="thread"] > #pane-changes,
+#pane[data-frame="thread"] > #pane-notifications { display: none; }
+
 /* Every root reads in the same measure the Margin does. Without this the rows run to the pane's
    own edge and clip against the window -- the constraint lived on `.pane-context`/`.pane-replies`
    (thread organs), so each new root arrived unmeasured. */

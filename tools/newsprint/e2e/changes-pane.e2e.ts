@@ -2,7 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { startSession, txnNames, typeInto, waitUntilReady, zettel, type Session } from "./harness.ts";
+import {
+  openThreadFromComments, startSession, txnNames, typeInto, waitUntilReady, zettel, type Session,
+} from "./harness.ts";
 
 const blockHandleFor = (s: Session, needle: string): string => {
   const out = zettel(["read", s.rec, "--handles"], s.home).stdout;
@@ -106,8 +108,18 @@ const peerComments = (s: Session, handle: string, body: string): void => {
 };
 
 // GATE 6, in a real layout. The unit test proves the shell's bookkeeping; this proves the
-// GEOMETRY: one reservation, one visible occupant, and the rail not buried in the dock/rail
-// breakpoint band -- the band whose buried-index bug is commented at length in newsprint.css.
+// GEOMETRY: one reservation, one visible occupant, and a reading column the dock does not bury.
+//
+// TOMBSTONE -- `heading-rail-layout.e2e.ts` STOOD BESIDE THIS FILE AND IS GONE. Its single test
+// ("headings stay inside the reading column beside the thread rail") swept 901/1024/1151/1440px
+// asserting `#editor h1`'s right edge never crossed `#rail > .rail-card`'s left edge. That is the
+// geometry of a FOURTH COLUMN, and the three-pane chrome deletes the column outright rather than
+// moving it: there is no always-present right-gutter surface for a heading to collide with any
+// more. What survives of it is the assertion below -- the reading measure ends where the dock
+// begins -- and its sibling in docked-margin.e2e.ts (`wide.measure.right <= wide.pane.left`).
+// The swept-widths half has no successor, and deliberately so: the pane is an OVERLAY below
+// 1152px by design (see docked-margin.e2e.ts's handset arm), so "never overlaps at 1024px" is a
+// sentence about the retired rail and would be false about the pane.
 test("the dock holds one occupant at a time and reserves its width once", async ({ page }) => {
   const s = await startSession();
   try {
@@ -123,7 +135,13 @@ test("the dock holds one occupant at a time and reserves its width once", async 
       "--agent", s.seat, "comment", s.rec, block, "Does this still read?",
     ], s.home);
     expect(filed.status, filed.stderr || filed.stdout).toBe(0);
-    await expect(page.locator("#rail > .rail-card").first()).toBeVisible({ timeout: 10_000 });
+    const thread = /thread (\S+)/.exec(filed.stdout)?.[1];
+    expect(thread, `no thread handle in: ${filed.stdout}`).toBeTruthy();
+    // GATE 4, and the fixture check that this test has a thread to displace Changes WITH. The
+    // Comments button is ABSENT until the document holds one, so its arrival is the live signal
+    // the rail card used to give -- and a click below on a button that never appeared would fail
+    // rather than quietly leave the pane where it was.
+    await expect(page.locator("[data-pane-button='comments']")).toBeVisible({ timeout: 10_000 });
 
     // Changes takes the dock.
     await page.locator("[data-pane-button='changes']").click();
@@ -138,7 +156,7 @@ test("the dock holds one occupant at a time and reserves its width once", async 
     // The occupant is `comments`, not `margin`: a thread is a FRAME pushed onto the Comments
     // root now, not an occupant in its own right. The pane names the root; the stack header
     // names the frame, which is the finer answer the old attribute could not give.
-    await page.locator("#rail > .rail-card").first().click();
+    await openThreadFromComments(page, thread!);
     await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "comments");
     await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Thread");
     // THE THREAD ORGANS FOLLOW THE FRAME, NOT THE ROOT, and this is a browser gate because jsdom
@@ -156,10 +174,16 @@ test("the dock holds one occupant at a time and reserves its width once", async 
     await expect(page.locator(".pane-stack-back")).toHaveAttribute("aria-label", "Back to Comments");
     expect(await page.evaluate(() => getComputedStyle(document.body).paddingRight)).toBe(reserved);
 
-    // The rail stays reachable: it must not sit under the dock.
-    const rail = await page.locator("#rail").boundingBox();
+    // THE RESERVATION IS SPENT ON THE READING COLUMN, and this is the geometry half of that claim.
+    // `paddingRight > 0` above says the page paid something; only a measurement says it paid
+    // ENOUGH. This is where the retired rail's "must not sit under the dock" assertion goes: the
+    // column that must stay clear of the dock is the document's own now, since it is the only
+    // thing left to the left of it. Fails the moment the 72rem reservation stops applying or is
+    // charged for a width the pane no longer has.
+    const measure = await page.locator(".measure").boundingBox();
     const pane = await page.locator("#pane").boundingBox();
-    expect(rail!.x + rail!.width).toBeLessThanOrEqual(pane!.x);
+    expect(measure!.x + measure!.width, "the docked pane covers the reading column")
+      .toBeLessThanOrEqual(pane!.x + 1);
   } finally {
     // Fix round 1, Important finding: the brief's own example (task-10-brief.md) omits this
     // wrapper, and this test carried that omission forward even though the other two tests in

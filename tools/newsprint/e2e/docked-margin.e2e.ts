@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startSession, txnNames, typeInto, waitUntilReady, zettel, type Session } from "./harness.ts";
+import {
+  openThreadFromComments, startSession, txnNames, typeInto, waitUntilReady, zettel, type Session,
+} from "./harness.ts";
 
 const blockHandleFor = (s: Session, needle: string): string => {
   const out = zettel(["read", s.rec, "--handles"], s.home).stdout;
@@ -27,10 +29,18 @@ const seedWrappingThread = async (page: Page, s: Session): Promise<string> => {
   ], s.home);
   expect(filed.status, filed.stderr || filed.stdout).toBe(0);
 
-  const card = page.locator("#rail > .rail-card").first();
-  await expect(card).toBeVisible({ timeout: 10_000 });
-  const thread = await card.getAttribute("data-thread");
-  expect(thread).toBeTruthy();
+  // THE HANDLE COMES FROM THE RECORD, NOT THE SCREEN, and that is a change of substance rather
+  // than of spelling. It used to be read off the rail card, which was on screen from the moment
+  // the thread existed. Its successor -- a row in the pane's Comments root -- is only on screen
+  // once somebody OPENS that root, and opening it docks the pane and rewraps the prose. Two of
+  // the three callers below measure the document's layout BEFORE the dock opens, so seeding
+  // through the roster would have quietly spent the very transition they assert.
+  const thread = /thread (\S+)/.exec(filed.stdout)?.[1];
+  expect(thread, `no thread handle in: ${filed.stdout}`).toBeTruthy();
+  // The pane's Comments button is absent until the document holds a thread, so its arrival is the
+  // live confirmation the rail card used to give: the browser has SEEN the comment, not merely
+  // the CLI. Without it the openers below would race the SSE delivery.
+  await expect(page.locator("[data-pane-button='comments']")).toBeVisible({ timeout: 10_000 });
   return thread!;
 };
 
@@ -41,16 +51,19 @@ const activeAnchorTop = (page: Page, thread: string): Promise<number> => page.ev
   return Math.min(...rects.map((rect) => rect.top));
 }, thread);
 
-const currentCardTop = async (page: Page, thread: string): Promise<number> => {
-  const box = await page.locator(`.rail-card[data-thread="${thread}"]`).boundingBox();
-  if (!box) throw new Error("active rail card has no rendered box");
-  return box.y;
-};
-
-const expectCardOnAnchor = async (page: Page, thread: string): Promise<void> => {
-  const [anchor, card] = await Promise.all([activeAnchorTop(page, thread), currentCardTop(page, thread)]);
-  expect(Math.abs(card - anchor), `rail card ${card}px vs live anchor ${anchor}px`).toBeLessThanOrEqual(2);
-};
+// TOMBSTONE -- `currentCardTop` / `expectCardOnAnchor` STOOD HERE AND ARE GONE.
+//
+// They asserted that the rail card for a thread sat within 2px of its anchor's measured top, and
+// that it stayed there through every relayout the dock caused (open, drag narrower, drag wider).
+// That property is not weakened, it is UNCONSTRUCTIBLE: the rail packed cards against measured
+// anchor positions (`rail.ts`'s `measureAnchors` + `placeCards`), and the Comments root that
+// replaced it is a list -- comments-root.tsx says it outright, "a list has no positions". Nothing
+// in the surface reads an anchor's rect any more.
+//
+// What the four deleted calls were WORTH is kept where they stood, in the fixture assertions
+// around them: the prose genuinely rewraps when the dock opens, and genuinely rewraps again when
+// the pane is dragged. Those were the preconditions that made a card-on-anchor check meaningful,
+// and they are still the preconditions for the caret and geometry gates that follow.
 
 const dragPane = async (page: Page, deltaX: number): Promise<void> => {
   const resize = await page.locator("#pane-resize").boundingBox();
@@ -75,18 +88,30 @@ const dragComposer = async (page: Page, deltaY: number): Promise<void> => {
   await page.waitForTimeout(220);
 };
 
-test("the wide Margin docks beside live prose, remeasures its rail, and becomes a handset overlay", async ({ page }) => {
+test("the wide Margin docks beside live prose, keeps the reading column clear, and becomes a handset overlay", async ({ page }) => {
   const s = await startSession({ prefix: "docked-margin-e2e-", seat: "agent" });
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
     const thread = await seedWrappingThread(page, s);
     const beforeOpen = await activeAnchorTop(page, thread);
 
-    await page.locator(`.rail-card[data-thread="${thread}"]`).click();
+    await openThreadFromComments(page, thread);
     await expect(page.locator("body")).toHaveClass(/is-dock-open/);
     await expect(page.locator("#pane")).toBeVisible();
-    await expect(page.locator("#pane-scrim")).toHaveCount(0);
-    await expect(page.locator(`.rail-card[data-thread="${thread}"]`)).toHaveClass(/is-active/);
+    // A `#pane-scrim` assertion stood here and was VACUOUS: no scrim has ever existed in
+    // production markup or CSS, so `toHaveCount(0)` could not fail whatever the pane did. The
+    // property is real -- the pane is non-modal, it lays no scrim over the document -- and it is
+    // honestly pinned at source, where the absence is checkable against the thing that would
+    // introduce it: `chrome-layering.test.ts` reads the shipped markup, `pane-shell.test.ts`
+    // asserts the shell sets no `role="dialog"`/`aria-modal`. A gate that cannot fail is worse
+    // than no gate, because the suite then reads as if it covers this.
+    await expect(page.locator("#pane")).not.toHaveAttribute("aria-modal", "true");
+    // WHICH THREAD IS OPEN IS SAID IN THE PROSE, and only there. The rail card wore `.is-active`;
+    // its successor row carries `aria-current`, but the Comments root is not repainted while a
+    // thread frame is on top of it (main.ts's `paintComments` returns at depth), so a row's
+    // current-ness is not observable from here -- asserting it would be a locator that matches
+    // nothing pretending to be a gate. The anchor's own `zthread-active` is the live signal, and
+    // it is the one a reader actually reads.
     await expect(page.locator(`[class~="zthread-${thread}"]`).first()).toHaveClass(/zthread-active/);
     await expect(page.locator("#pane-sticky-header > .pane-excerpt")).toBeVisible();
 
@@ -113,13 +138,11 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
       const pane = document.getElementById("pane")!.getBoundingClientRect();
       const measure = document.querySelector(".measure")!.getBoundingClientRect();
       const editor = document.getElementById("editor")!.getBoundingClientRect();
-      const rail = document.getElementById("rail")!.getBoundingClientRect();
       const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
       return {
         pane: { left: pane.left, right: pane.right, width: pane.width },
         measure: { left: measure.left, right: measure.right },
         editor: { left: editor.left, right: editor.right },
-        rail: { left: rail.left, right: rail.right, width: rail.width },
         root,
         paddingRight: Number.parseFloat(getComputedStyle(document.body).paddingRight),
       };
@@ -128,12 +151,18 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     expect(wide.pane.width).toBeLessThanOrEqual(wide.root * 28 + 1);
     expect(Math.abs(wide.paddingRight - wide.pane.width), "page reservation and pane width diverged").toBeLessThan(1);
     expect(wide.measure.right).toBeLessThanOrEqual(wide.pane.left + 1);
-    expect(wide.rail.right).toBeLessThanOrEqual(wide.editor.left + 1);
-    expect(wide.rail.width).toBeLessThan(wide.pane.width / 2);
+    // The two lines that stood here measured `#rail` -- that it sat left of the editor and took
+    // less than half the pane's width. There is no third column to measure. The reading column's
+    // own clearance (the line above) is what is left of the claim, and the ASSERTION BELOW is the
+    // part of the retired pair that had independent value: the dock takes width from the document
+    // rather than being painted over it, so real prose must remain to the LEFT of the pane and
+    // wide enough to read in.
+    expect(wide.editor.right).toBeLessThanOrEqual(wide.pane.left + 1);
+    expect(wide.editor.right - wide.editor.left, "the dock left the document no room to read in")
+      .toBeGreaterThan(wide.pane.width);
 
     const afterOpen = await activeAnchorTop(page, thread);
     expect(Math.abs(afterOpen - beforeOpen), "fixture: docking did not rewrap the prelude").toBeGreaterThan(10);
-    await expectCardOnAnchor(page, thread);
 
     const layoutSnapshot = (): Promise<{ pane: number; measure: number; prelude: number; anchor: number }> => page.evaluate((handle) => ({
       pane: document.getElementById("pane")!.getBoundingClientRect().width,
@@ -144,7 +173,6 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     }), thread);
     // Exercise the wider resize range so the fixture crosses a real line boundary.
     await dragPaneNarrower(page);
-    await expectCardOnAnchor(page, thread);
     const beforeDrag = await layoutSnapshot();
     await dragPaneWider(page);
     const afterDrag = await layoutSnapshot();
@@ -152,7 +180,6 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     expect(beforeDrag.measure - afterDrag.measure, "fixture: the document did not yield width to the pane").toBeGreaterThan(20);
     expect(Math.abs(afterDrag.prelude - beforeDrag.prelude), "fixture: the prelude did not gain a line").toBeGreaterThan(5);
     expect(Math.abs(afterDrag.anchor - beforeDrag.anchor), "fixture: pane drag did not move the wrapped anchor").toBeGreaterThan(5);
-    await expectCardOnAnchor(page, thread);
 
     // No scrim and no inert document: real input lands beside an open thread and leaves it open.
     await page.locator("#editor").click();
@@ -255,16 +282,23 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
       const active = document.activeElement;
       return {
         onBody: active === document.body || active === null,
-        thread: active instanceof HTMLElement ? active.dataset["thread"] ?? null : null,
+        id: active instanceof HTMLElement ? active.id : null,
       };
     });
     expect(restored.onBody, "closing the Margin stranded focus on <body>").toBe(false);
-    expect(restored.thread, "closing the Margin did not return focus to its rail opener").toBe(thread);
+    // THE CARET GOES BACK TO THE RECORD, not to the entry that opened the thread. It used to be
+    // handed to the rail card, which was a control OUTSIDE the pane and survived its dismissal.
+    // The Comments row is inside the surface that just shut, so returning focus there would put
+    // the caret on something aria-hidden; main.ts's `restoreFocus` names `#editor` for exactly
+    // that reason. Still the same gate against the same defect -- a shell that reads
+    // `document.activeElement` too late restores NOTHING, and this reads `null` rather than a
+    // different destination.
+    expect(restored.id, "closing the Margin did not return focus to the document").toBe("editor");
     await page.waitForTimeout(120);
     const afterClose = await activeAnchorTop(page, thread);
     expect(Math.abs(afterClose - afterDrag.anchor), "closing did not expand the document again").toBeGreaterThan(10);
 
-    await page.locator(`.rail-card[data-thread="${thread}"]`).click();
+    await openThreadFromComments(page, thread);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(350);
     const narrow = await page.evaluate(() => {
@@ -302,7 +336,7 @@ test("the reply editor stays pinned, expands on focus, resizes within bounds, an
       expect(reply.status, reply.stderr || reply.stdout).toBe(0);
     }
 
-    await page.locator(`.rail-card[data-thread="${thread}"]`).click();
+    await openThreadFromComments(page, thread);
     await expect(page.locator(".turn")).toHaveCount(12, { timeout: 10_000 });
     const resting = await page.evaluate(() => {
       const pane = document.getElementById("pane")!;
@@ -449,7 +483,7 @@ test("composer and in-turn editors survive drag and dock-overlay crossings witho
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     const thread = await seedWrappingThread(page, s);
-    await page.locator(`.rail-card[data-thread="${thread}"]`).click();
+    await openThreadFromComments(page, thread);
 
     const composer = page.locator(".composer-input");
     await composer.click();
@@ -522,20 +556,36 @@ test("composer and in-turn editors survive drag and dock-overlay crossings witho
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.waitForTimeout(120);
     await assertLiveEditors("after dock to overlay");
-    // 1000px sits in the band between the rail's own left-gutter breakpoint (900px) and the
-    // dock's (72rem = 1152px, because a media-query `rem` is the initial font size, not the
-    // fluid `html` rule). The rail kept its right-gutter position there -- exactly where the
-    // overlaying pane lands -- so the index the reader opened the thread from was buried under
-    // a surface that renders no scrim, and `restoreFocus` handed the caret to a card nobody
-    // could see. Below the dock the pane may cover the prose; it may not cover the index.
+    // TOMBSTONE -- "the open Margin must not cover the thread index" RETIRED HERE.
+    //
+    // 1000px sits in the band between the rail's old left-gutter breakpoint (900px) and the dock's
+    // (72rem = 1152px, because a media-query `rem` is the initial font size, not the fluid `html`
+    // rule). The rail kept its right-gutter position in that band -- exactly where the overlaying
+    // pane lands -- so the index the reader opened the thread from was buried under a surface that
+    // renders no scrim. The defect required two surfaces; there is one now. The index is a root of
+    // the very pane that used to cover it, so "the pane may cover the prose, it may not cover the
+    // index" is a sentence with no second subject left. Nothing replaces it, and nothing should:
+    // a gate re-aimed at `#pane` against itself would assert `paneLeft <= paneLeft`.
+    //
+    // The band ITSELF is still exercised -- that is what the two `assertLiveEditors` calls either
+    // side of this are for, and they are the reason this viewport step stays.
     const band = await page.evaluate(() => {
-      const rail = document.getElementById("rail")!.getBoundingClientRect();
       const pane = document.getElementById("pane")!.getBoundingClientRect();
-      return { railRight: rail.right, railWidth: rail.width, paneLeft: pane.left };
+      const measure = document.querySelector(".measure")!.getBoundingClientRect();
+      return {
+        paneLeft: pane.left,
+        measureRight: measure.right,
+        paddingRight: Number.parseFloat(getComputedStyle(document.body).paddingRight),
+      };
     });
-    expect(band.railWidth, "fixture: the rail must be laid out in the overlay band").toBeGreaterThan(0);
-    expect(band.railRight, "the open Margin covers the thread index between 901px and the dock")
-      .toBeLessThanOrEqual(band.paneLeft + 1);
+    // ...and the crossing genuinely HAPPENED, which is what makes "after dock to overlay" above a
+    // label rather than a wish. Below 72rem the reservation stops, so the pane takes no page width
+    // and lies OVER the reading column instead of beside it -- the exact opposite of the docked
+    // geometry this same test asserts at 1440px (`wide.measure.right <= wide.pane.left`). A
+    // viewport change that never actually left the docked layout reddens both of these.
+    expect(band.paddingRight, "fixture: an overlaying pane reserves no page width").toBe(0);
+    expect(band.measureRight, "fixture: at 1000px the pane must overlay the reading column")
+      .toBeGreaterThan(band.paneLeft);
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(120);

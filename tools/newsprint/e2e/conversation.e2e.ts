@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { mentionedSeats } from "@zettel/marginalia";
 import {
   CLI_ENTRY, TSX_LOADER,
+  openCommentsRoot, openThreadFromComments,
   startSession as start, txnNames, typeInto as typeIntoAt, waitUntilReady, zettel,
   type Session,
 } from "./harness.ts";
@@ -51,87 +52,24 @@ const seatsSummoned = (rec: string): string[] => {
   return [...out].sort();
 };
 
-// ---- G3: UNION GEOMETRY -----------------------------------------------------
+// ---- G3: UNION GEOMETRY -- RETIRED WITH THE RAIL ------------------------------
 //
-// render.ts's `captureInline` deliberately COALESCES a decoration span across a NESTED bold/
-// italic run ("a gloss decoration with bold over its middle stays ONE span rather than becoming
-// three adjacent .gloss elements" -- render.ts, captureInline's own doc comment) -- confirmed
-// empirically here before writing this gate: bolding the middle third of an anchored paragraph
-// produces exactly ONE `[class~="zthread-<handle>"]` element with a nested `<strong>`, not three.
-// A LINK mark, by contrast, DOES split it: `captureInline`'s coalescing loop force-closes (and
-// later reopens) the decoration's `<span class>` whenever the `link` value changes, even though
-// the decoration's own class never changes (render.ts ~L222-246). So THIS gate's fixture is a
-// long paragraph with a markdown link over its middle third, seeded via `zettel append` (no
-// keystrokes needed to build it) -- the mechanism `rail.ts`'s own doc comment describes as "other
-// marks split the run", measured for real rather than assumed.
-test("G3: an anchor split into >=3 spans positions the rail indicator at the union's minimum top, not any single fragment's", async ({ page }) => {
-  const s = await startSession();
-  try {
-    await page.goto(s.url);
-    await waitUntilReady(page);
-
-    // Long enough to wrap across several lines at the default viewport width, with a markdown
-    // link over words 10-12 -- strictly inside the anchor, touching neither edge.
-    const words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"];
-    const linked = "[juliet kilo lima](https://example.com/mid)";
-    const tail = ["mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango",
-      "uniform", "victor", "whiskey", "xray", "yankee", "zulu", "alphatwo", "bravotwo", "charlietwo", "deltatwo"];
-    const para = [...words, linked, ...tail].join(" ");
-    const before = txnNames(s.rec);
-    const appended = zettel(["--agent", s.seat, "append", s.rec, para], s.home);
-    expect(appended.status, appended.stderr || appended.stdout).toBe(0);
-
-    // The page was already booted BEFORE this txn landed -- the SSE `/events` connection
-    // (main.ts's `connect()`) delivers it live, so the paint this gate measures is a fresh
-    // post-boot repaint, never the stale one-time layout `#booting`'s own (soon-hidden) line
-    // leaves behind on the very first synchronous paint (measured separately; see this file's
-    // final report for the numbers -- staying clear of that timing pitfall is why every gate
-    // below keeps ONE page open across its whole test rather than reloading after each write).
-    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(before.length);
-    await expect(page.locator("#editor")).toContainText("juliet kilo lima", { timeout: 10_000 });
-
-    const handle = blockHandleFor(s.rec, s.home, "alpha bravo charlie");
-    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "note"], s.home);
-    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
-
-    await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
-    const threadHandle = await page.locator(".rail-card").first().getAttribute("data-thread");
-    expect(threadHandle).toBeTruthy();
-
-    // PROVE THE FIXTURE FIRST: the anchor really painted >=3 sibling spans before anything is
-    // asserted about their placement.
-    const rects = await page.evaluate((h) => {
-      const els = [...document.querySelectorAll(`[class~="zthread-${h}"]`)];
-      return els.map((e) => {
-        const r = e.getBoundingClientRect();
-        return { top: r.top, bottom: r.bottom, height: r.height };
-      });
-    }, threadHandle);
-    expect(rects.length, `only ${rects.length} span(s) painted -- this fixture must produce >=3: ${JSON.stringify(rects)}`).toBeGreaterThanOrEqual(3);
-
-    const realFragments = rects.filter((r) => r.height > 0);
-    const unionMinTop = Math.min(...realFragments.map((r) => r.top));
-
-    // THE VACUOUSNESS CHECK the brief demands: for ordinary left-to-right block/inline flow (no
-    // floats, no absolute positioning, no transforms -- everything this surface's CSS actually
-    // uses), the DOM-order-FIRST matched fragment of one contiguous anchor is ALWAYS visually
-    // topmost -- confirmed by measurement (both equalled 168.75px in the probe that shaped this
-    // fixture). So "first fragment's top" can never differ from the true union and comparing
-    // against it would make this gate pass on an implementation that only ever measured
-    // `els[0]`, i.e. exactly vacuous. The comparison that is NOT vacuous, and the one an
-    // `els[0]`-only implementation (or F1's original defect) actually gets wrong, is the LAST
-    // fragment's top -- on a wrapped, multi-line anchor its top is the BOTTOM line's top, which
-    // this fixture proves differs from the true (topmost) union by a real, non-trivial amount.
-    const lastFragmentTop = realFragments[realFragments.length - 1]!.top;
-    const naiveVsUnionDelta = Math.abs(lastFragmentTop - unionMinTop);
-    expect(naiveVsUnionDelta, "the fixture is vacuous: a single-fragment measurement already equals the true union").toBeGreaterThan(5);
-
-    const cardTopPx = await page.locator(".rail-card").first().evaluate((el) => parseFloat((el as HTMLElement).style.top));
-    expect(Math.abs(cardTopPx - unionMinTop), `card top ${cardTopPx} vs union min top ${unionMinTop}`).toBeLessThanOrEqual(2);
-  } finally {
-    await s.stop();
-  }
-});
+// TOMBSTONE. G3 ("an anchor split into >=3 spans positions the rail indicator at the union's
+// minimum top, not any single fragment's") stood here. Its fixture built a paragraph whose anchor
+// a link mark splits into three painted spans, then compared the rail card's inline `style.top`
+// against the union's topmost edge, with an explicit vacuousness check proving the last
+// fragment's top differs from the union by a real amount.
+//
+// NOTHING MEASURES AN ANCHOR'S RECT ANY MORE. The property was not weakened and it was not moved:
+// the rail packed cards against measured anchor positions (`rail.ts`'s `measureAnchors` +
+// `placeCards`) and the Comments root that replaced it is a list -- "a list has no positions"
+// (comments-root.tsx). `grep getBoundingClientRect tools/newsprint/web` finds the composer, the
+// floating toolbar, the pane shell and the lane mark; not one of them reads a `zthread-*` span.
+// A re-aimed version could only assert that a row exists, which is what four other gates in this
+// file already do -- and a gate whose subject is gone is worth less than the space it takes.
+//
+// What the anchor's SPLIT-NESS still buys is covered elsewhere: the anchor decoration itself is
+// pinned by the `zthread-active` assertions below, and by view-dom's own render tests.
 
 // ---- G5-ii: THE CARET AFTER SEND -------------------------------------------
 //
@@ -157,13 +95,16 @@ test("G5-ii: keystrokes land in the composer and never in the document -- before
     // never ran and the rail silently stopped updating. Fixed in view-dom (task-board.md row
     // 29): the restore now lands on the nearest offset the view can address. Leaving the caret
     // parked is therefore no longer a workaround to avoid -- it is the real-Chromium half of
-    // that fix's proof, and the `.rail-card` assertion below is what would go red without it.
+    // that fix's proof, and the Comments row below is what would go red without it: `hasComments`
+    // is recomputed on every repaint, so a surface that stopped repainting never grows the button
+    // this opener waits for.
     const handle = blockHandleFor(s.rec, s.home, "a paragraph a thread");
     const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
     expect(commented.status, commented.stderr || commented.stdout).toBe(0);
+    const threadHandle = /thread (\S+)/.exec(commented.stdout)?.[1];
+    expect(threadHandle, `no thread handle in: ${commented.stdout}`).toBeTruthy();
 
-    await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
-    await page.locator(".rail-card").first().click();
+    await openThreadFromComments(page, threadHandle!);
     await expect(page.locator("#pane")).toBeVisible();
 
     const editorTextBefore = await page.locator("#editor").evaluate((el) => el.textContent ?? "");
@@ -223,19 +164,24 @@ test("G5-ii: keystrokes land in the composer and never in the document -- before
   }
 });
 
-// The anchor click SELECTS; the rail card OPENS. That split is deliberate (boot.ts's
+// The anchor click SELECTS; the Comments row OPENS. That split is deliberate (boot.ts's
 // `selectThread`, carved out of `openThread` in 7f38d97: "they mark the text as active but do not
 // summon the pane just because a reader clicked commented prose") and is pinned in jsdom by
-// marginalia-visible.test.ts's "clicking the anchored text selects its thread without opening the
+// active-anchor.test.ts's "clicking the anchored text selects its thread without opening the
 // pane". This gate was written the day BEFORE that split and went on asserting the old contract —
 // it clicked the anchor and waited for `#pane` — which is a stale gate, not a defect: the surface
-// really does what its own tests say, and the pane really does hold the one quote.
+// really does what its own tests say, and the pane really does hold the quote.
 //
 // It is still worth asserting HERE, in real Chromium, and not only in jsdom: a real click on
 // commented prose also moves the caret, and `onAnchorClick` returns early on a non-collapsed
 // selection, so a jsdom `element.click()` (which moves no focus and leaves no selection) cannot
 // tell "deliberately declined to open the pane" from "the handler never ran at all".
-test("clicking a text anchor selects its thread, and the pane it opens from the rail holds the only quote", async ({ page }) => {
+//
+// THE THREAD HANDLE COMES FROM THE CLI, and that is load-bearing rather than incidental. It used
+// to be read off the rail card, which was on screen from the moment the thread existed. Its
+// successor is inside the pane, and looking at it means OPENING the pane -- which is the exact
+// thing the middle assertion here says must not have happened yet.
+test("clicking a text anchor selects its thread without summoning the pane, and the Comments row opens it onto its quote", async ({ page }) => {
   const s = await startSession();
   try {
     await page.goto(s.url);
@@ -248,23 +194,32 @@ test("clicking a text anchor selects its thread, and the pane it opens from the 
     const handle = blockHandleFor(s.rec, s.home, "anchored text should");
     const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
     expect(commented.status, commented.stderr || commented.stdout).toBe(0);
-
-    const card = page.locator(".rail-card").first();
-    await expect(card).toHaveCount(1, { timeout: 10_000 });
-    await expect(card, "the rail indicator is metadata, not a duplicate quote").not.toContainText("anchored text should");
-    const threadHandle = await card.getAttribute("data-thread");
-    expect(threadHandle).toBeTruthy();
+    const threadHandle = /thread (\S+)/.exec(commented.stdout)?.[1];
+    expect(threadHandle, `no thread handle in: ${commented.stdout}`).toBeTruthy();
 
     const anchor = page.locator(`[class~="zthread-${threadHandle}"]`).first();
+    await expect(anchor).toHaveCount(1, { timeout: 10_000 });
     await anchor.click();
     await expect(anchor, "the click did not reach the anchor's own thread").toHaveClass(/zthread-active/);
     await expect(page.locator("#pane"), "reading commented prose summoned the Margin uninvited")
       .toHaveAttribute("aria-hidden", "true");
 
-    // The quote lives in the pane, exactly once, and the rail card is what summons it.
-    await card.click();
+    // ...and the roster is what summons the quote.
+    //
+    // "THE ONLY QUOTE" WAS DROPPED FROM THE TITLE, deliberately. The rail card was metadata by
+    // design -- an assertion here said it must NOT contain the anchored text, so the pane held the
+    // sentence exactly once. The Comments row carries `anchorText` on purpose (comments-root.tsx's
+    // `Row`): a list with no positions has nothing but the words to say WHICH thread a row is. So
+    // that assertion is not re-aimed, it is contradicted, and keeping it would pin the opposite of
+    // the design. What survives -- the pane's excerpt is the quote, in full -- is below.
+    await openThreadFromComments(page, threadHandle!);
     await expect(page.locator("#pane")).toBeVisible();
     await expect(page.locator(".pane-excerpt")).toContainText(sentence);
+    // The row that summoned it says which thread it is, in the anchor's own words. This is the
+    // half of the retired "metadata, not a duplicate quote" claim that INVERTED, pinned in its new
+    // direction so a row that silently stopped naming its anchor is caught here.
+    await expect(page.locator(`.comments-row[data-thread="${threadHandle}"] .comments-row-anchor`))
+      .toHaveText(sentence);
   } finally {
     await s.stop();
   }
@@ -308,8 +263,9 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
     const handle = blockHandleFor(s.rec, s.home, "a paragraph that needs");
     const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
     expect(commented.status, commented.stderr || commented.stdout).toBe(0);
-    await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
-    await page.locator(".rail-card").first().click();
+    const threadHandle = /thread (\S+)/.exec(commented.stdout)?.[1];
+    expect(threadHandle, `no thread handle in: ${commented.stdout}`).toBeTruthy();
+    await openThreadFromComments(page, threadHandle!);
 
     const input = page.locator(".composer-input");
     await input.click();
@@ -359,10 +315,11 @@ test("mentions UX: a never-written agent stays mentionable while working after i
     const handle = blockHandleFor(s.rec, s.home, "a paragraph with follow-up");
     const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
     expect(commented.status, commented.stderr || commented.stdout).toBe(0);
-    const card = page.locator(".rail-card").first();
-    await expect(card).toHaveCount(1, { timeout: 10_000 });
-    const thread = await card.getAttribute("data-thread");
-    expect(thread).toBeTruthy();
+    const thread = /thread (\S+)/.exec(commented.stdout)?.[1];
+    expect(thread, `no thread handle in: ${commented.stdout}`).toBeTruthy();
+    // The browser has SEEN the thread -- the live confirmation the rail card used to give, and
+    // the precondition for the working claim below naming a thread this page knows about.
+    await expect(page.locator("[data-pane-button='comments']")).toBeVisible({ timeout: 10_000 });
 
     const claim = await fetch(`${s.butlerUrl}/working`, {
       method: "POST",
@@ -374,7 +331,7 @@ test("mentions UX: a never-written agent stays mentionable while working after i
     const roster = (await (await fetch(`${s.butlerUrl}/roster`)).json()) as { agent: string }[];
     expect(roster.map((seat) => seat.agent)).not.toContain(workingSeat);
 
-    await card.click();
+    await openThreadFromComments(page, thread!);
     const input = page.locator(".composer-input");
     await input.click();
     await page.keyboard.type("@newsprint-work", { delay: 10 });
@@ -458,108 +415,40 @@ test("G7: a mouse selection commented from the browser reads back, verbatim, fro
 
 // ---- CARRIED GATE (Task 5's review): the group <details> is never absolutely positioned ------
 //
-// Today this rests on code inspection alone -- a jsdom pin would pass VACUOUSLY (every rect is
-// zero, so the placement loop that sets `.style.position`/`.style.top` never has anything to
-// disagree with). This proves it in a real layout: a resolved thread's card, and the group
-// `<details>` itself, carry no `top` from the rail's own placement pass and sit in ordinary
-// document flow at the end of the rail.
-test("carried (Task 5 review): the resolved/orphaned group is never absolutely positioned", async ({ page }) => {
-  const s = await startSession();
-  try {
-    await page.goto(s.url);
-    await waitUntilReady(page);
-
-    await typeInto(page, "a paragraph whose thread will be resolved into the group");
-    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
-    const handle = blockHandleFor(s.rec, s.home, "a paragraph whose thread");
-    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "note"], s.home);
-    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
-    const threadHandle = /thread (\S+)/.exec(commented.stdout)?.[1];
-    expect(threadHandle).toBeTruthy();
-    const resolved = zettel(["--agent", s.seat, "resolve", s.rec, threadHandle!], s.home);
-    expect(resolved.status, resolved.stderr || resolved.stdout).toBe(0);
-
-    // THE GROUP IS OPENED FROM THE MASTHEAD, not from its own summary. 5ba9957 moved the count
-    // line into the fixed comment controls (`aria-controls="rail-resolved-group"`) and made the
-    // `<details>`'s native summary screen-reader-only (`.rail-group summary` is the 1px clip in
-    // newsprint.css). A collapsed group is therefore a real element with a ZERO-height box, which
-    // is what this line's original `toBeVisible()` has been reporting as "hidden" ever since —
-    // the group was always there, and the geometry below was always true; nothing ever expanded
-    // it. Drive the affordance a reader actually has, then measure.
-    await expect(page.locator(".rail-group")).toHaveCount(1, { timeout: 10_000 });
-    await page.getByRole("button", { name: /^Show resolved comments/ }).click();
-    await expect(page.locator(".rail-group")).toBeVisible();
-
-    // In normal flow, not absolutely positioned: neither the `<details>` nor its `.rail-card`
-    // children ever receive a `top`/`position:absolute` from the rail's placement pass (only the
-    // OPEN cards do -- marginalia.ts's own loop only ever writes those two properties onto an
-    // element found via `[data-thread="<open handle>"]`, never onto anything inside `.rail-group`).
-    const details = page.locator(".rail-group");
-    await expect(details).toHaveJSProperty("style.top", "");
-    expect(await details.evaluate((el) => getComputedStyle(el).position)).not.toBe("absolute");
-    const groupCard = details.locator(".rail-card").first();
-    await expect(groupCard).toHaveJSProperty("style.top", "");
-    expect(await groupCard.evaluate((el) => getComputedStyle(el).position)).not.toBe("absolute");
-
-    // At the END of the rail: the last child of #rail is the group, not an open card sorted
-    // past it.
-    const lastChildClass = await page.locator("#rail").evaluate((el) => el.lastElementChild?.className ?? "");
-    expect(lastChildClass).toContain("rail-group");
-  } finally {
-    await s.stop();
-  }
-});
+// TOMBSTONE. This test proved that a resolved thread's card, and the `<details>` grouping it,
+// carried no `top`/`position:absolute` from the rail's placement pass and sat at the end of the
+// rail in ordinary flow -- with the group opened from the masthead's comment controls, since its
+// own summary was a 1px screen-reader clip.
+//
+// EVERY NOUN IN IT IS GONE, and none of them was replaced by an equivalent: there is no
+// `.rail-group`, no `#comment-controls` toggle owning its open state from two regions away, no
+// placement pass to be exempt from, and no absolute positioning anywhere in the Comments root --
+// newsprint.css says so where the rail's CSS used to be ("Note what is NOT here and must never
+// come back: absolute positioning, measured `top` values, a `<details>` group").
+//
+// WHERE THE PROPERTY WENT: resolved threads are a TAB, not a collapsed group, and the surviving
+// question -- can a reader find a resolved thread, and is it kept apart from the open ones --
+// is asserted at the end of the whole-scene gate below (`.comments-tab` "Resolved" ->
+// `.comments-row.is-resolved`, plus both tab counts). That is a stronger form of the same
+// concern: the old gate could only say the group was laid out honestly, not that anything was
+// reachable through it.
 
 // ---- CARRIED GATE (Task 5's review): a long rail on a tall record --------------------------
 //
-// `#rail` is `position: absolute` in DOCUMENT space with no scroll region of its own (rail's own
-// CSS doc comment). A card anchored far down a tall record is reached by ordinary PAGE scroll,
-// not a second, independent scroll position -- this builds a record tall enough to need that and
-// checks a late card lands beside its own text once the reader scrolls there, rather than
-// clipped at an old viewport-relative position or stranded off top-left.
-test("carried (Task 5 review): a late anchor on a tall record is reached by page scroll, not clipped or stranded", async ({ page }) => {
-  const s = await startSession();
-  try {
-    await page.goto(s.url);
-    await waitUntilReady(page);
-
-    // 40 short, distinct paragraphs -- comfortably taller than any one viewport.
-    const paras = Array.from({ length: 40 }, (_, i) => `paragraph number ${i} of the tall record`);
-    const before = txnNames(s.rec);
-    const appended = zettel(["--agent", s.seat, "append", s.rec, paras.join("\n\n")], s.home);
-    expect(appended.status, appended.stderr || appended.stdout).toBe(0);
-    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(before.length);
-    await expect(page.locator("#editor")).toContainText("paragraph number 35 of the tall record", { timeout: 10_000 });
-
-    const handle = blockHandleFor(s.rec, s.home, "paragraph number 35 of the tall record");
-    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "note"], s.home);
-    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
-    await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
-
-    // Scroll the late anchor's own paragraph into view (ordinary page scroll -- there is no
-    // second scroll container to target).
-    await page.locator("#editor p", { hasText: "paragraph number 35" }).scrollIntoViewIfNeeded();
-    await page.waitForTimeout(300); // let the browser settle the scroll before measuring
-
-    const anchorRect = await page.locator("#editor p", { hasText: "paragraph number 35" }).boundingBox();
-    const cardRect = await page.locator(".rail-card").first().boundingBox();
-    expect(anchorRect).toBeTruthy();
-    expect(cardRect).toBeTruthy();
-
-    const viewport = page.viewportSize()!;
-    // NOT clipped: the card is inside the visible viewport...
-    expect(cardRect!.y, `card top ${cardRect!.y} is above the viewport`).toBeGreaterThanOrEqual(-2);
-    expect(cardRect!.y, `card bottom ${cardRect!.y + cardRect!.height} is below the viewport`)
-      .toBeLessThanOrEqual(viewport.height + 2);
-    // ...and NOT stranded at some stale top-left origin: its vertical center sits close to the
-    // anchor paragraph's own vertical center (both measured in the SAME, current viewport).
-    const cardCenter = cardRect!.y + cardRect!.height / 2;
-    const anchorCenter = anchorRect!.y + anchorRect!.height / 2;
-    expect(Math.abs(cardCenter - anchorCenter), `card center ${cardCenter} vs anchor center ${anchorCenter}`).toBeLessThan(200);
-  } finally {
-    await s.stop();
-  }
-});
+// TOMBSTONE. This test built a 40-paragraph record, commented on paragraph 35, scrolled there,
+// and checked the rail card was neither clipped outside the viewport nor stranded at a stale
+// top-left origin -- because `#rail` was `position: absolute` in DOCUMENT space with no scroll
+// region of its own.
+//
+// Its subject was a positioned surface in document space. The Comments root is a list inside a
+// `position: fixed` pane with its own scroll container, so "a card far down the record" is not a
+// state the surface can be in: every row is one scroll of the pane away regardless of where its
+// anchor sits. Nothing about record height reaches the roster any more.
+//
+// WHERE THE PROPERTY WENT: reaching a LATE anchor from an open thread is now the pane's own "Go
+// to quoted text" action, and it is gated in docked-margin.e2e.ts (`.pane-locate` -> a visible
+// `[data-passage-marker-line]`) -- a route the rail never had, because sitting beside the text
+// was how it answered "where is this".
 
 // ---- CARRIED GATE (Task 9's review): a genuine-but-zero rect ------------------------------
 //
@@ -646,9 +535,9 @@ test("carried (Task 9 review): could not reproduce a genuinely all-zero Range re
 
 // ---- CARRIED GATE: the whole scene, once -----------------------------------
 //
-// Open a thread from a mouse selection, reply to it, resolve it, and confirm the rail's group
-// line reads with the counts that follow -- one test, end to end, in a real browser.
-test("carried: the whole scene end to end -- select, comment, reply, resolve, the group line agrees", async ({ page }) => {
+// Open a thread from a mouse selection, reply to it, resolve it, and confirm the Comments root's
+// two tabs read with the counts that follow -- one test, end to end, in a real browser.
+test("carried: the whole scene end to end -- select, comment, reply, resolve, the Resolved tab agrees", async ({ page }) => {
   const s = await startSession();
   try {
     await page.goto(s.url);
@@ -724,12 +613,26 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
     await expect(page.locator("#pane")).toHaveClass(/is-open/);
     await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Comments");
     await expect(page.locator(".zthread-active")).toHaveCount(0);
+    // THE TABS READ WITH THE COUNTS THAT FOLLOW, which is where the rail's group line went. That
+    // line said "1 resolved · 0 orphaned" under a `<details>` whose open state a masthead button
+    // two regions away controlled. The Comments root cuts the same population by LIFECYCLE only
+    // (comments-root.tsx's `partitionThreads`): resolved is resolved, everything else is open, and
+    // an orphan is a live conversation rather than an archive entry -- so the "0 orphaned" half
+    // has no successor by design, not by omission.
+    //
+    // Both counts are read, not just the one that changed. `Open 0` is what catches a resolve that
+    // COPIED the thread into the archive instead of moving it, which a Resolved-only assertion
+    // would sail past.
+    await expect(page.locator(".comments-tab", { hasText: "Open" }).locator(".comments-tab-count"))
+      .toHaveText("0", { timeout: 10_000 });
+    await expect(page.locator(".comments-tab", { hasText: "Resolved" }).locator(".comments-tab-count"))
+      .toHaveText("1");
+    // The reader can still GET there: the archive is a tab press away, and it holds this thread.
+    await expect(page.locator(".comments-empty"), "the Open tab still lists something")
+      .toHaveText("no open threads");
     await page.locator(".comments-tab", { hasText: "Resolved" }).click();
     await expect(page.locator(".comments-row.is-resolved")).toHaveCount(1);
-
-    // The rail's group line reads with the counts that follow: one resolved, zero orphaned --
-    // this thread is the only one, and it was resolved, not orphaned.
-    await expect(page.locator(".rail-group summary")).toHaveText("1 resolved · 0 orphaned", { timeout: 10_000 });
+    await expect(page.locator(`.comments-row[data-thread]`)).toHaveCount(1);
 
     // The record itself agrees: resolved (not deleted), and the reply is there.
     const finalRead = zettel(["read", s.rec, "--comments"], s.home).stdout;
@@ -765,9 +668,10 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     const handle = blockHandleFor(s.rec, s.home, "a paragraph a thread");
     const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
     expect(commented.status, commented.stderr || commented.stdout).toBe(0);
+    const threadHandle = /thread (\S+)/.exec(commented.stdout)?.[1];
+    expect(threadHandle, `no thread handle in: ${commented.stdout}`).toBeTruthy();
 
-    await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
-    await page.locator(".rail-card").first().click();
+    await openThreadFromComments(page, threadHandle!);
     await expect(page.locator("#pane")).toBeVisible();
 
     // RED-FIRST PROOF (recorded in final-fix-report.md): against the pre-fix code, this same

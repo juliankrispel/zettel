@@ -384,3 +384,42 @@ export const waitUntilReady = async (page: Page): Promise<void> => {
     .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
     .toBe(true);
 };
+
+/**
+ * Open the pane's COMMENTS ROOT — where the right-gutter rail's job went.
+ *
+ * Every gate that used to reach for `#rail > .rail-card` comes through here, because reaching a
+ * thread is now two gestures rather than one: the roster is a root of the right pane, and it is
+ * not on screen until somebody asks for it.
+ *
+ * THE WAITS ARE THE POINT, not ceremony. The button exists only once the document holds a thread
+ * (pane-buttons.tsx's `hasComments`), so waiting for it is the fixture check that there is a
+ * roster to open at all — a click on a control that never rendered is a silent no-op, and every
+ * `.comments-row` assertion downstream would then be counting an empty set and passing. The
+ * button also TOGGLES, so the attributes below assert the pane ARRIVED at the list rather than
+ * assuming the press opened it.
+ */
+export const openCommentsRoot = async (page: Page): Promise<void> => {
+  const button = page.locator("[data-pane-button='comments']");
+  await expect(button, "the Comments pane button appears once the document has a thread")
+    .toBeVisible({ timeout: 10_000 });
+  await button.click();
+  const pane = page.locator("#pane");
+  await expect(pane).toHaveAttribute("data-occupant", "comments");
+  await expect(pane).toHaveAttribute("data-frame", "root");
+  await expect(page.locator(".comments-row").first()).toBeVisible({ timeout: 10_000 });
+};
+
+/**
+ * Open one thread THROUGH the Comments root — the gesture that replaced clicking a rail card.
+ *
+ * Opening PUSHES a frame onto the root rather than replacing it, and `data-frame` is what says a
+ * thread is on top. Asserting it here is what stops a caller whose row selector matched nothing
+ * from carrying on against a pane that never left the list: a click on a zero-match locator
+ * throws, but a click on the WRONG row would not, and this pins that a thread genuinely opened.
+ */
+export const openThreadFromComments = async (page: Page, thread: string): Promise<void> => {
+  await openCommentsRoot(page);
+  await page.locator(`.comments-row[data-thread="${thread}"]`).click();
+  await expect(page.locator("#pane")).toHaveAttribute("data-frame", "thread");
+};

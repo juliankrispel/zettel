@@ -115,6 +115,20 @@ describe("what replaced them", () => {
     }
   });
 
+  test("a pushed frame hides the root it was pushed from, both ways round", () => {
+    // The rules are a PAIR and were written one at a time, which is how the second one went
+    // missing: `#pane-body`/`#pane-composer` are thread organs and hide off a thread, and the
+    // root hosts are root organs and must hide ON one. Without the second, the Comments list sat
+    // under the thread taking layout, and pushed the pinned reply editor off the pane's bottom
+    // edge by 122px in real Chromium. jsdom does no layout; this reads the sheet instead.
+    expect(rules, "thread organs must hide off a thread frame")
+      .toMatch(/#pane:not\(\[data-frame="thread"\]\) > #pane-composer/);
+    for (const host of ["#pane-comments", "#pane-changes", "#pane-notifications"]) {
+      expect(rules, `${host} must hide under a pushed thread frame`)
+        .toMatch(new RegExp(`#pane\\[data-frame="thread"\\] > ${host}`));
+    }
+  });
+
   test("the Comments root is a list, with none of the rail's geometry", () => {
     expect(rules).toContain(".comments-row");
     const row = /\.comments-row \{[\s\S]*?\n\}/.exec(rules)?.[0] ?? "";
