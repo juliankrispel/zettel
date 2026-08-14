@@ -136,6 +136,31 @@ path→name lookup); it is not a door for `<dir>` arguments. Left alone, the CLI
 at birth that it refuses at open, and the first person to hit it would be someone following the
 new help sentence.
 
+### What the name space tolerates, and whether it agrees
+
+Closing the path side is only half the premise. If `resolve()`'s normalization accepted a name
+`recordDirName` refuses, birth and discovery would disagree on the other axis. Probed 2026-08-14
+against a shelf of `/r/Foo.zettel` and `/r/notes.zettel`:
+
+| query | result |
+| --- | --- |
+| `Foo`, `Foo.zettel`, `Foo.zettel/`, `notes/` | `one` |
+| `Foo.ZETTEL` | `unknown` |
+| `Notes` | `unknown` |
+| `./notes` | `unknown` |
+| `""` | `unknown` |
+
+**They agree.** The normalization tolerates trailing slashes and one exact `.zettel`
+(`shelf.ts:114`), and candidate names are built with `basename(seg, ".zettel")` — also exact
+(`shelf.ts:47`) — into a `Map`, which is case-sensitive. So a case variant is refused at birth and
+`unknown` at open; a dot-named or nested record is unshelvable and therefore `unknown`; an empty
+query is `unknown`. Every name `recordDirName` refuses is a name the shelf cannot resolve.
+
+One divergence exists and is unreachable: `resolve()` strips only **one** `.zettel`, so a
+directory named `Foo.zettel.zettel` would be shelved as `Foo.zettel`. `recordDirName` cannot mint
+that input — it appends only when the basename does not already end in the suffix — so the rule
+cannot construct the case that would expose it. Noted rather than fixed.
+
 **Fix: the refusal names the door.** At those three user-typed sites, when `<typed>.zettel` exists
 and holds a `base.json`, the message says so:
 
@@ -162,10 +187,21 @@ is satisfiable by a broken rule; the pair is what pins "birth and discovery are 
 Both arms compare `realpathSync`'d paths: `scan()` realpaths its roots, so a `mkdtemp` root under
 `/var` comes back as `/private/var` and a naive comparison false-reds on macOS.
 
-**The refusal table, asserted per case.** A table-driven unit test over `recordDirName` (pure, no
-filesystem) covering every refusal row and every correction. Asserted **per case, not
-aggregated**: an aggregating table keeps passing when one row goes dead, and would certify that
-most of the rule works.
+**The refusal table, asserted per case, on the reason string.** A table-driven unit test over
+`recordDirName` (pure, no filesystem) covering every refusal row and every correction. Asserted
+**per case, not aggregated**: an aggregating table keeps passing when one row goes dead, and would
+certify that most of the rule works. Each row asserts **which reason came back**, not merely that
+something was refused — otherwise the "one predicate can serve two causes" paragraph is ungated,
+and an implementation that answers `/` with the dot-directory message passes every test here.
+
+**The did-you-mean clause, per site and both ways.** The symmetry fix introduces new user-facing
+text at three sites, so it gets three cases plus the arm that keeps it contained:
+
+- **Positive, once per site** (`readDir` via `zettel read`, `cmdEdit`, `watch`): `<typed>` holds no
+  `base.json`, `<typed>.zettel` exists and holds one — the refusal names `<typed>.zettel`.
+- **Negative:** `<typed>.zettel` does not exist — the message is byte-identical to today's. This is
+  the arm that matters more: it stops the clause leaking into every ordinary "no base.json"
+  refusal, which is the failure a positive-only test would ship.
 
 **Refusal leaves the filesystem byte-identical**, asserted at the two layers that own the two
 halves of the claim. "Creates nothing" is `cmdInit`'s: for each refusal, `assert.throws`, then a
@@ -186,18 +222,34 @@ only it**:
 | delete the case-variant check | the case-variant row | every other row |
 | delete the nesting check | the nesting rows | every other row |
 | move `recordDirName` below `mkdirSync` | refusal-leaves-nothing | the refusal reasons |
+| collapse the empty-basename reason into the dot reason | the empty-basename row | every other row |
+| delete the did-you-mean clause | the three symmetry positives | the symmetry negative, and every other refusal |
 
 ## Blast radius
 
-Every `init` call site in the suite was enumerated, not sampled. All but three already type the
-suffix (`sibling-pointer.test.ts:27`, `mark-verb.test.ts:25`, `seat-doors.test.ts:56`,
-`revise.test.ts:202`, `remove.test.ts:15`, `read-since.test.ts:17`, `seat-verb.test.ts:129`,
-`roster-absence.test.ts:161`, and the rest). The three that do not share the same one-line `tmp()`
-helper, each fixed by appending `.zettel` there:
+**Method, so the claim can be re-run rather than believed.** The census is
 
-- `init.test.ts:11`
-- `init-reload-continue.test.ts:15`
-- `init-zero-run.test.ts:22`
+```
+grep -rnE '(cmdInit\(|\["init",|\["init"\])' tools/zettel-cli/test --include='*.ts'
+```
+
+which finds **86 `init` call sites across 35 files**. Resolving each site's `<dir>` expression back
+to its definition leaves **five files** whose target lacks the suffix; every other site already
+types it.
+
+A first pass over this — spot-checking variable definitions in the files a `head`-limited grep
+happened to show — reported *three*. It missed `read-markdown.test.ts:42` and
+`revise-adopts-children.test.ts:110`, both of which init `.../record`. That is the difference
+between a sample wearing an enumeration's clothes and an enumeration, and it is why the command is
+written down here.
+
+The five, each fixed by appending `.zettel` at the site or in its one-line helper:
+
+- `init.test.ts:11` (`tmp()`)
+- `init-reload-continue.test.ts:15` (`tmp()`)
+- `init-zero-run.test.ts:22` (`tmp()`)
+- `read-markdown.test.ts:42` (`freshRecord()`)
+- `revise-adopts-children.test.ts:110`
 
 **`init.test.ts:26-34` (G-B2) needs two tests, not one re-point.** It writes a sentinel into `dir`
 and asserts `cmdInit` throws `/not empty/`. Under correction, `dir.zettel` is a different, empty
@@ -236,3 +288,17 @@ directory's cwd, and drop a `thesis.zettel` into the repo — and the `EXAMPLE_P
 - **Migration.** See decision 4 above.
 - **Any change to how the open verbs resolve `<dir>`.** They take paths; they keep taking paths.
   The only change on that surface is the wording of a refusal that already exists.
+
+## Named follow-up, deliberately not in this slice
+
+**A one-line notice from `read`/`append` when the target is a `base.json` outside a `.zettel`
+directory.** This spec's problem statement opens with a failure discovered late — at the moment
+someone wants the editor — and decision 4 leaves that exactly as true for every record that
+already exists. The population stops growing and stays invisible. A single line at the moment
+someone touches such a record would close it at near-zero cost, and it is not a migration:
+nothing gets renamed, nothing gets refused.
+
+It is out of **this** slice because decision 3 buys the zero-blast-radius property that lets the
+rule land without touching the read path at all, and because a line printed on every invocation
+against an old record is a wording decision that deserves its own look. Named here so the silence
+is a decision rather than an omission.
