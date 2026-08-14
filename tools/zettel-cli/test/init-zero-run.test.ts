@@ -19,7 +19,7 @@ import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 // The meaningful pins here are: deserialize accepts the empty base, and loadDoc
 // replays the birth txn cleanly to yield one live paragraph marker.
 
-const tmp = () => `/tmp/zettel-init-zero-${Math.random().toString(36).slice(2)}`;
+const tmp = () => `/tmp/zettel-init-zero-${Math.random().toString(36).slice(2)}.zettel`;
 
 test("G-B4: empty base + birth txn loads via loadDoc and materializes to one empty paragraph", () => {
   const dir = tmp();

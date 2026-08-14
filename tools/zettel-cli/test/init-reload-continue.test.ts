@@ -12,7 +12,7 @@ import { readDir } from "../src/doc-io.ts";
 // wired only into `packages/*` (root vitest.config.ts's `include`). Written against
 // node:test/node:assert to match every other file in this directory (write-txn.test.ts, etc.).
 
-const tmp = () => `/tmp/zettel-init-reload-${Math.random().toString(36).slice(2)}`;
+const tmp = () => `/tmp/zettel-init-reload-${Math.random().toString(36).slice(2)}.zettel`;
 
 test("G-B5: reload-and-continue under the birthing seat mints ids above the range-token high-water", () => {
   const dir = tmp();
