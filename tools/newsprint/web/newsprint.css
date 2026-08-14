@@ -154,9 +154,21 @@ body {
   padding: 0.5rem var(--measure-xpad) 0;
 }
 
+/* THE LANE IS AS WIDE AS WHAT STANDS IN IT. Two things share this gutter -- the attribution lane
+   and the contents outline -- and the padding has to clear whichever is wider.
+   It only ever measured the attribution lane, which was fine while the outline was capped at
+   10rem and fitted inside it. The outline is DRAGGABLE now, so its width is the reader's, and an
+   outline wider than the lane is translated straight off the left edge of the window: readable
+   titles with their first characters cut away. Reserving for it is also what makes the drag mean
+   something -- the measure moves over as the outline grows, instead of the outline growing into
+   the page's margin. */
 @media (min-width: 760px) {
   .measure {
-    padding-left: max(var(--measure-xpad), calc(var(--zattrib-lane) + var(--zattrib-gap) + 1rem));
+    padding-left: max(
+      var(--measure-xpad),
+      calc(var(--zattrib-lane) + var(--zattrib-gap) + 1rem),
+      calc(var(--left-outline-width) + var(--zattrib-gap) + 1.4rem)
+    );
   }
 }
 
@@ -347,13 +359,18 @@ header#masthead {
    space promotes the SAME list into readable titles below -- no second widget, count, or heading. */
 #contents[hidden] { display: none; }
 #contents {
-  --contents-compact-width: 1.5rem;
   position: sticky;
   /* Sticky WITHIN the document's own scroller now: `body` reserves the masthead's height, so this
      offset is breathing room and no longer an obstacle clearance. */
   top: 0.45rem;
   z-index: 14;
-  width: var(--contents-compact-width);
+  /* WHAT THE OUTLINE OCCUPIES, in one place. This read `--contents-compact-width` directly, and
+     the wide block below overrode it with a `width` of its own -- two rules deciding one number.
+     When the wide block stopped setting a width (the outline is draggable now, so the number is
+     the reader's) this was left saying "compact" while the LABEL rules in that same block still
+     said "expanded": a 1.5rem column with full titles in it, one character per line. One variable,
+     two values, and the drag handle reads the same one so it cannot sit anywhere else. */
+  width: var(--left-outline-width);
   max-width: none;
   height: 0;
   margin: 0;
@@ -1644,10 +1661,12 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
    reserve while the measure would keep `--measure-floor`, and overlay below that, which is the
    one width where an overlay is the honest answer because there is nothing to re-centre into.
 
-   `min()` is what makes it continuous. At a width where the full pane would leave less than the
-   floor, the reservation tapers to whatever is available instead of snapping to zero at a
-   breakpoint -- so the measure narrows smoothly and never jumps under the pane. */
+   See the step-not-taper note on `--right-reserve` below for why this is not a `min()`. */
 body {
+  --contents-compact-width: 1.5rem;
+  /* Compact by default; the reader's own width once there is a lane for it and they have not
+     folded it away (the `@media (min-width: 72rem)` block). */
+  --left-outline-width: var(--contents-compact-width);
   --measure-floor: 26rem;
   --right-reserve: 0px;
   --left-reserve: 0px;
