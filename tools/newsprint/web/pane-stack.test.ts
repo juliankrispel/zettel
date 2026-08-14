@@ -12,12 +12,14 @@
 // If a root renders its own title or its own close control, this slice has failed. GATE 2 and
 // GATE 3 below are what say so out loud.
 import { afterEach, describe, expect, test } from "vitest";
+import { h } from "preact";
 import {
   CLOSED,
   close,
   openRoot,
   pop,
   push,
+  PANE_STACK_HOST_ID,
   renderPaneStackHeader,
   rootOf,
   showRoot,
@@ -133,7 +135,7 @@ describe("showRoot is not a toggle", () => {
 describe("the title", () => {
   test("names the root at depth 0 and the destination below it", () => {
     expect(titleOf(openRoot(CLOSED, "changes"))).toBe("Changes");
-    expect(titleOf(openRoot(CLOSED, "comments"))).toBe("Comments");
+    expect(titleOf(openRoot(CLOSED, "comments"))).toBe("Threads");
     expect(titleOf(openRoot(CLOSED, "notifications"))).toBe("Notifications");
     expect(titleOf(push(openRoot(CLOSED, "comments"), {
       kind: "block", root: "changes", handle: "b1", label: "the epoch-mismatch row",
@@ -168,7 +170,7 @@ describe("GATE 3: the header is [back] Title [close], once", () => {
   test("depth 0 offers no back control", () => {
     const host = header(openRoot(CLOSED, "comments"));
     expect(host.querySelectorAll("#pane-stack-header")).toHaveLength(1);
-    expect(host.querySelector(".pane-stack-title")?.textContent).toBe("Comments");
+    expect(host.querySelector(".pane-stack-title")?.textContent).toBe("Threads");
     expect(host.querySelector(".pane-stack-back")).toBeNull();
     expect(host.querySelector(".pane-stack-close")).not.toBeNull();
   });
@@ -178,19 +180,59 @@ describe("GATE 3: the header is [back] Title [close], once", () => {
       kind: "thread", root: "comments", handle: "c1",
     }));
     const back = host.querySelector(".pane-stack-back")!;
-    expect(back.getAttribute("aria-label")).toBe("Back to Comments");
+    expect(back.getAttribute("aria-label")).toBe("Back to Threads");
   });
 
-  test("the same header serves every root -- there is no per-root header logic", () => {
+  test("the same header CHROME serves every root -- there is no per-root header logic", () => {
     // The gate for the one structural idea. If a root ever grows its own header, two of these
     // shapes stop matching, and that is the failure this asserts rather than describes.
     const shapes = (["changes", "comments", "notifications"] as const).map((root) => {
       const host = header(openRoot(CLOSED, root));
-      return [...host.querySelectorAll("#pane-stack-header > *")].map((el) => el.className);
+      return [...host.querySelectorAll(".pane-stack-bar > *")].map((el) => el.className);
     });
     expect(shapes[0]).toEqual(shapes[1]);
     expect(shapes[1]).toEqual(shapes[2]);
     expect(shapes[0]).toEqual(["pane-stack-title", "pane-stack-close"]);
+  });
+
+  test("a frame's slots ADD to the header; they never replace its chrome", () => {
+    // Slots are how a thread contributes its resolve control and the Threads root its tabs,
+    // WITHOUT drawing a header of its own -- which is what it used to do, leaving the reader
+    // looking at two titles and two closes with the stack's own header stranded below the body.
+    const host = document.createElement("aside");
+    document.body.append(host);
+    renderPaneStackHeader(
+      host,
+      push(openRoot(CLOSED, "comments"), { kind: "thread", root: "comments", handle: "c1" }),
+      { onBack: () => {}, onClose: () => {} },
+      { actions: h("button", { className: "pane-action" }, "resolve"), tabs: h("span", { className: "t" }, "tabs") },
+    );
+
+    expect([...host.querySelectorAll(".pane-stack-bar > *")].map((el) => el.className))
+      .toEqual(["pane-stack-back", "pane-stack-title", "pane-stack-actions", "pane-stack-close"]);
+    expect(host.querySelectorAll(".pane-stack-tabs")).toHaveLength(1);
+    // ONE close and ONE title, whatever a frame hands in. A slot that could displace them would
+    // be a header a frame draws, wearing a different name.
+    expect(host.querySelectorAll(".pane-stack-close")).toHaveLength(1);
+    expect(host.querySelectorAll(".pane-stack-title")).toHaveLength(1);
+  });
+
+  test("the header sits FIRST in the pane, however many other hosts prepend themselves", () => {
+    // The defect, observed on the real page: `pane.ts`'s `bodyHost` also prepends, so whichever
+    // ran last won and the header rendered BELOW the thread body -- reading as a second footer
+    // above the composer. The host re-asserts its position instead of hoping about call order.
+    const pane = document.createElement("aside");
+    document.body.append(pane);
+    renderPaneStackHeader(pane, openRoot(CLOSED, "comments"), { onBack: () => {}, onClose: () => {} });
+    const body = document.createElement("div");
+    body.id = "pane-body";
+    pane.prepend(body);
+    expect(pane.firstElementChild?.id, "another caller prepended in front of it").toBe("pane-body");
+
+    renderPaneStackHeader(pane, openRoot(CLOSED, "comments"), { onBack: () => {}, onClose: () => {} });
+    expect(pane.firstElementChild?.id, "the next render must take the top back").toBe(PANE_STACK_HOST_ID);
+    expect(pane.querySelectorAll(`#${PANE_STACK_HOST_ID}`), "and not by minting a second host")
+      .toHaveLength(1);
   });
 
   test("its controls call back and close, and Escape is named on close", () => {
@@ -219,6 +261,6 @@ describe("GATE 3: the header is [back] Title [close], once", () => {
     const host = header(openRoot(CLOSED, "changes"));
     renderPaneStackHeader(host, openRoot(CLOSED, "comments"), { onBack: () => {}, onClose: () => {} });
     expect(host.querySelectorAll("#pane-stack-header")).toHaveLength(1);
-    expect(host.querySelector(".pane-stack-title")?.textContent).toBe("Comments");
+    expect(host.querySelector(".pane-stack-title")?.textContent).toBe("Threads");
   });
 });

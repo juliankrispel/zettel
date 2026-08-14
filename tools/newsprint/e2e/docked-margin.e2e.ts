@@ -264,11 +264,16 @@ test("the wide Margin docks beside live prose, keeps the reading column clear, a
     });
     await grayscale.evaluate((element) => element.remove());
 
-    // LEAVING A THREAD IS A POP, NOT A CLOSE. The thread was pushed onto the Comments root, so
-    // stepping out of it lands on the list it came from -- shutting the pane here would throw
-    // away the roster the reader is working through. The dock stays open, showing the list.
-    await page.locator(".pane-close").click();
-    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Comments");
+    // LEAVING A THREAD IS A POP, NOT A CLOSE, and there is now exactly ONE control that does it.
+    // `.pane-close` was the thread's own close, drawn by a header the thread drew for itself
+    // beside the stack's -- two closes on one surface, doing different things, one of them
+    // labelled for the frame and one for the pane. The thread's header is gone; `back` is how you
+    // leave a frame, and it lands on the list it came from rather than shutting the roster the
+    // reader is working through.
+    await expect(page.locator(".pane-close"), "the thread must draw no close of its own")
+      .toHaveCount(0);
+    await page.locator(".pane-stack-back").click();
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Threads");
     await expect(page.locator("body")).toHaveClass(/is-dock-open/);
 
     // ...and the stack's own close is what dismisses it, from any depth.

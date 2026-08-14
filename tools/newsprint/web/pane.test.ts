@@ -8,6 +8,9 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { classify, ORPHAN_SENTENCE } from "./threads.ts";
 import { renderPane } from "./pane.ts";
+import { h, render } from "preact";
+import { PaneThreadActions, type ThreadActionOpts } from "./pane-view.tsx";
+import type { ThreadView } from "./threads.ts";
 
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
@@ -54,16 +57,36 @@ test("an orphan's pane says what happened, and shows no location", () => {
   expect(el.querySelector(".pane-excerpt")!.textContent).toBe("");
 });
 
-test("thread lifecycle and close controls are accessible icon buttons", () => {
+// THE THREAD'S CONTROLS MOVED INTO THE PANE'S ONE HEADER, as a slot.
+//
+// They used to be drawn by `PaneStickyView` into a `.pane-header` of its own -- with its own
+// `<h2>Thread</h2>` and its own close -- beside the pane stack's `[back] Title [close]`. Two
+// titles and two closes on one surface, and because `pane.ts` prepends its hosts, the stack's
+// header rendered BELOW the thread body, reading as a footer above the composer.
+//
+// So these gates render `PaneThreadActions` directly. The controls, their labels, their icons and
+// what they call are unchanged; where they are mounted is not this component's business any more.
+// `Close thread` is gone entirely: leaving a thread is `back`, which the stack draws, and a
+// control labelled "close" beside one labelled "close the pane" was the confusion this ended.
+const actions = (view: ThreadView, opts: Partial<ThreadActionOpts> = {}) => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  render(h(PaneThreadActions, {
+    view,
+    opts: { onResolve: () => {}, onReopen: () => {}, ...opts },
+  }), host);
+  return host;
+};
+
+test("thread lifecycle controls are accessible icon buttons", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
   c.replyMarkdown(handle, "x", 1_785_000_000_001);
-  const openEl = paneEl();
+
   const resolved: string[] = [];
-  let closes = 0;
-  renderPane({ view: classify(c.doc).open[0]!, paneEl: openEl, onResolve: (thread) => resolved.push(thread), onReopen: () => {}, onClose: () => { closes += 1; } });
-  const resolve = openEl.querySelector<HTMLButtonElement>(".pane-action")!;
+  const openHost = actions(classify(c.doc).open[0]!, { onResolve: (t) => resolved.push(t) });
+  const resolve = openHost.querySelector<HTMLButtonElement>(".pane-action")!;
   expect(resolve.textContent).toBe("");
   expect(resolve.getAttribute("aria-label")).toBe("Resolve thread");
   expect(resolve.title).toBe("Resolve thread");
@@ -72,29 +95,32 @@ test("thread lifecycle and close controls are accessible icon buttons", () => {
   resolve.click();
   expect(resolved).toEqual([handle]);
 
-  const close = openEl.querySelector<HTMLButtonElement>(".pane-close")!;
-  expect(close.textContent).toBe("");
-  expect(close.getAttribute("aria-label")).toBe("Close thread");
-  expect(close.title).toBe("Close thread");
-  expect(close.querySelector("svg[aria-hidden='true']")).not.toBeNull();
-  expect(close.parentElement?.querySelector("[role='tooltip']")?.textContent).toBe("Close thread");
-  close.click();
-  expect(closes).toBe(1);
-
   c.resolve(handle, 1_785_000_000_002);
-  const resolvedEl = paneEl();
   const reopened: string[] = [];
-  renderPane({ view: classify(c.doc).group[0]!, paneEl: resolvedEl, onResolve: () => {}, onReopen: (thread) => reopened.push(thread), onClose: () => {} });
-  const reopen = resolvedEl.querySelector<HTMLButtonElement>(".pane-action")!;
-  expect(reopen.textContent).toBe("");
+  const resolvedHost = actions(classify(c.doc).group[0]!, { onReopen: (t) => reopened.push(t) });
+  const reopen = resolvedHost.querySelector<HTMLButtonElement>(".pane-action")!;
   expect(reopen.getAttribute("aria-label")).toBe("Reopen thread");
-  expect(reopen.title).toBe("Reopen thread");
   expect(reopen.querySelector("svg[aria-hidden='true']")).not.toBeNull();
   reopen.click();
   expect(reopened).toEqual([handle]);
 });
 
-test("the sticky header contains the quoted prose and collapses it once the pane scrolls", () => {
+test("the thread draws no header, and no close of its own", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  c.comment(1, 7, 1_785_000_000_000);
+  const el = paneEl();
+
+  renderPane({ view: classify(c.doc).open[0]!, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  expect(el.querySelector(".pane-header"), "a root drawing its own header is the defect").toBeNull();
+  expect(el.querySelector(".pane-title")).toBeNull();
+  expect(el.querySelector(".pane-close")).toBeNull();
+  // ...and the quote it DOES own is still there, in the sticky region.
+  expect(el.querySelector(":scope > #pane-sticky-header > .pane-excerpt")?.textContent).toBe("\u201cZettel\u201d");
+});
+
+test("the sticky region holds the quoted prose and collapses it once the pane scrolls", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   c.comment(1, 7, 1_785_000_000_000);
@@ -104,10 +130,8 @@ test("the sticky header contains the quoted prose and collapses it once the pane
 
   const sticky = el.querySelector<HTMLElement>(":scope > #pane-sticky-header");
   expect(sticky).not.toBeNull();
-  expect(sticky?.querySelector(":scope > .pane-header")).not.toBeNull();
-  expect(sticky?.querySelector(":scope > .pane-excerpt")?.textContent).toBe("“Zettel”");
+  expect(sticky?.querySelector(":scope > .pane-excerpt")?.textContent).toBe("\u201cZettel\u201d");
   expect(el.querySelector("#pane-body > .pane-context .pane-excerpt")).toBeNull();
-  expect(el.querySelector("#pane-body .pane-header")).toBeNull();
 
   el.scrollTop = 20;
   el.dispatchEvent(new Event("scroll"));
@@ -117,19 +141,14 @@ test("the sticky header contains the quoted prose and collapses it once the pane
   expect(sticky?.classList.contains("is-collapsed")).toBe(false);
 });
 
-test("the sticky header can reveal a live quote and revisit an orphan's collapse point", () => {
+test("the locate control reveals a live quote and revisits an orphan's collapse point", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  const el = paneEl();
   const located: string[] = [];
 
-  renderPane({
-    view: classify(c.doc).open[0]!, paneEl: el,
-    onGoToAnchor: (thread) => located.push(thread),
-    onResolve: () => {}, onReopen: () => {}, onClose: () => {},
-  });
-  const locate = el.querySelector<HTMLButtonElement>(".pane-locate")!;
+  const live = actions(classify(c.doc).open[0]!, { onGoToAnchor: (t) => located.push(t) });
+  const locate = live.querySelector<HTMLButtonElement>(".pane-locate")!;
   expect(locate.disabled).toBe(false);
   expect(locate.title).toBe("Go to quoted text");
   expect(locate.querySelector("svg[aria-hidden='true']")).not.toBeNull();
@@ -137,12 +156,11 @@ test("the sticky header can reveal a live quote and revisit an orphan's collapse
   expect(located).toEqual([handle]);
 
   c.deleteRange(1, 6, 1_785_000_000_001);
-  renderPane({
-    view: classify(c.doc).group.find((v) => v.thread.handle === handle)!, paneEl: el,
-    onGoToAnchor: (thread) => located.push(thread),
-    onResolve: () => {}, onReopen: () => {}, onClose: () => {},
-  });
-  const orphanLocate = el.querySelector<HTMLButtonElement>(".pane-locate")!;
+  const orphan = actions(
+    classify(c.doc).group.find((v) => v.thread.handle === handle)!,
+    { onGoToAnchor: (t) => located.push(t) },
+  );
+  const orphanLocate = orphan.querySelector<HTMLButtonElement>(".pane-locate")!;
   expect(orphanLocate.disabled).toBe(false);
   expect(orphanLocate.title).toBe("Go to where the quoted text was removed");
   orphanLocate.click();

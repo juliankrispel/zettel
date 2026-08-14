@@ -11,6 +11,7 @@ import {
   footprintOf,
 } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
+import { h } from "preact";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
@@ -20,7 +21,10 @@ import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";
 import { mountConversation, skipCollector } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
+import { clearDocumentsPane, documentsPaneHost, renderDocumentsPane } from "./documents-pane.tsx";
+import { currentDocumentName, fetchDocuments, type ShelfDocument } from "./documents.ts";
 import { renderPane } from "./pane.ts";
+import { PaneThreadActions } from "./pane-view.tsx";
 import { createComposer } from "./composer.ts";
 import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
@@ -45,7 +49,7 @@ import {
   notificationsRootHost,
   renderAttentionPanel,
 } from "./attention-panel.tsx";
-import { clearCommentsRoot, commentsRootHost, partitionThreads, renderCommentsRoot, type CommentsTab } from "./comments-root.tsx";
+import { clearCommentsRoot, CommentsTabs, commentsRootHost, partitionThreads, renderCommentsRoot, type CommentsTab } from "./comments-root.tsx";
 import { renderPaneButtons } from "./pane-buttons.tsx";
 import {
   CLOSED,
@@ -57,6 +61,7 @@ import {
   rootOf,
   showRoot,
   topOf,
+  type PaneHeaderSlots,
   type PaneRoot,
   type PaneStackState,
 } from "./pane-stack.tsx";
@@ -209,6 +214,61 @@ let documentSurface: SurfaceHandle | null = null;
 let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
+/**
+ * THE LEFT PANE: every document on this server, each a link.
+ *
+ * Reader-local and never recorded, like every other pane state. It is not on by default: the
+ * left lane already has a tenant -- the contents outline -- and a menu that is open before you
+ * asked for it is a menu you have to close before you can read.
+ *
+ * The list is re-read on every open rather than cached for the session. A server whose roots have
+ * gained a document since you last looked is the ordinary case, not the exception, and a stale
+ * roster in a menu is worse than a moment's wait: it is a list that quietly omits the thing you
+ * opened the menu to find.
+ */
+let documentsOpen = false;
+let shelfDocs: readonly ShelfDocument[] = [];
+let shelfError: string | undefined;
+let shelfLoading = false;
+
+const paintDocuments = (): void => {
+  const leftEl = document.getElementById("left-pane");
+  const trigger = document.getElementById("shelf-link");
+  trigger?.setAttribute("aria-expanded", documentsOpen ? "true" : "false");
+  document.body.classList.toggle("is-left-open", documentsOpen);
+  if (leftEl === null) return;
+  leftEl.hidden = !documentsOpen;
+  if (!documentsOpen) {
+    clearDocumentsPane(leftEl);
+    return;
+  }
+  renderDocumentsPane(documentsPaneHost(leftEl), {
+    docs: shelfDocs,
+    current: currentDocumentName(location.pathname),
+    // The seat travels with the link, or the row is a dead end -- this surface refuses a
+    // seatless URL outright. See `Row`'s own note.
+    search: location.search,
+    ...(shelfError === undefined ? {} : { error: shelfError }),
+    loading: shelfLoading,
+  });
+};
+
+const toggleDocuments = (): void => {
+  documentsOpen = !documentsOpen;
+  paintDocuments();
+  if (!documentsOpen) return;
+  shelfLoading = true;
+  paintDocuments();
+  void fetchDocuments(location.origin).then((answer) => {
+    shelfDocs = answer.docs;
+    shelfError = answer.error;
+    shelfLoading = false;
+    paintDocuments();
+  });
+};
+
+document.getElementById("shelf-link")?.addEventListener("click", toggleDocuments);
+
 installKeyboardNavigation();
 // F6's control does what F6 does, by calling the SAME function -- not a second walk of the
 // regions that could drift from it. It is in the static page so the tab order is right before
@@ -597,6 +657,54 @@ const goToAttentionItem = (item: AttentionItem): void => {
 // keep in step with the first.
 
 /**
+ * The thread lifecycle handlers, in one object.
+ *
+ * `renderPane` takes a large opts bag and the header slot needs three of its members; sharing the
+ * object is what stops the slot's Resolve and the pane's Resolve becoming two implementations of
+ * one write -- and only one of them remembering that a refused mint is reported, not thrown.
+ */
+const threadActionOpts = {
+  onGoToAnchor: (handle: string) => revealThreadAnchor(handle),
+  onResolve: (handle: string) => {
+    try {
+      if (writer === null) return;
+      writer.resolve(handle);
+      closeActiveThread();
+    } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+  },
+  onReopen: (handle: string) => {
+    try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+  },
+  onClose: () => closeActiveThread(),
+};
+
+/**
+ * The header's slots for whatever is on top: a thread's controls, or the Threads root's tabs.
+ *
+ * Built HERE rather than inside the stack, because the stack must not know what a root is -- it
+ * owns the frame chrome and nothing else. This is the seam that keeps "one header" true while
+ * still letting a thread offer a Resolve.
+ */
+const threadHeaderSlots = (): PaneHeaderSlots => {
+  const top = topOf(paneStack);
+  if (top === null) return {};
+  if (top.kind === "thread") {
+    const view = editor === null ? null : viewFor(editor.doc, top.handle);
+    // ONE SET OF HANDLERS, shared with `renderPane` below. Two copies of "resolve this thread"
+    // would be two chances to forget the `MintRefusedError` arm.
+    return view === null ? {} : { actions: h(PaneThreadActions, { view, opts: threadActionOpts }) };
+  }
+  if (rootOf(paneStack) !== "comments" || editor === null) return {};
+  const { open, resolved } = partitionThreads(classify(editor.doc));
+  return {
+    tabs: h(CommentsTabs, {
+      state: { open, resolved, tab: commentsTab },
+      onTab: (tab: CommentsTab) => { commentsTab = tab; paintComments(); },
+    }),
+  };
+};
+
+/**
  * THE ONE PLACE THE STACK MOVES.
  *
  * Every gesture that changes what the pane shows goes through here, and that is the point: the
@@ -611,6 +719,10 @@ const setPaneStack = (next: PaneStackState): void => {
 
   const paneEl = document.getElementById("pane");
   if (paneEl !== null) {
+    // WHAT THE FRAME ON TOP CONTRIBUTES to the one header. A thread hands in its own two controls
+    // (go to the quoted text, resolve/reopen); the Threads root hands in its open/resolved tabs.
+    // Neither draws a header -- see `PaneHeaderSlots`, and the two-headers defect it ended.
+    const paneSlots = threadHeaderSlots();
     // WHAT FRAME IS ON TOP, for the sheet. The Margin's organs -- `#pane-body` and the reply
     // composer -- belong to a THREAD, not to the Comments root: a composer offering to write into
     // a thread that is not open, sitting above the list of threads, is an offer with no
@@ -621,7 +733,7 @@ const setPaneStack = (next: PaneStackState): void => {
     renderPaneStackHeader(paneEl, paneStack, {
       onBack: () => setPaneStack(popStack(paneStack)),
       onClose: () => setPaneStack(closeStack()),
-    });
+    }, paneSlots);
     // A root that has left the screen gives up its DOM. A hidden pane still holding last week's
     // list is a screen-reader tree that disagrees with the screen.
     if (root !== "changes") clearChangesPane(paneEl);
@@ -1045,7 +1157,7 @@ const paintPane = (): void => {
     ),
     agent: AGENT,
     editingHandle,
-    onGoToAnchor: revealThreadAnchor,
+    onGoToAnchor: threadActionOpts.onGoToAnchor,
     onReact: (target, emoji, value) => {
       if (activeHandle === null) return;
       try { writer?.react(activeHandle, target, emoji, value); }
@@ -1084,16 +1196,8 @@ const paintPane = (): void => {
       const thread = activeHandle;
       if (thread !== null) requestAnimationFrame(() => { watchUnreadThread(thread); });
     },
-    onResolve: (handle) => {
-      try {
-        if (writer === null) return;
-        writer.resolve(handle);
-        closeActiveThread();
-      } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
-    },
-    onReopen: (handle) => {
-      try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
-    },
+    onResolve: threadActionOpts.onResolve,
+    onReopen: threadActionOpts.onReopen,
     onAgentWorkAction: (seat) => {
       if (activeHandle === null) return;
       // Never overwrite or splice an existing thought. An empty reply gets the durable mention

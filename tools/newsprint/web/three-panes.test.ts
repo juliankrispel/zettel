@@ -45,8 +45,14 @@ describe("the three panes are there", () => {
     expect(doc.getElementById("contents"), "the contents outline").not.toBeNull();
     expect(doc.getElementById("editor"), "the document").not.toBeNull();
     expect(doc.getElementById("pane"), "the right pane").not.toBeNull();
-    // ONE right pane. Two `<aside>`s beside the measure is what the rail was.
-    expect(doc.querySelectorAll("body > aside")).toHaveLength(1);
+    expect(doc.getElementById("left-pane"), "the left pane").not.toBeNull();
+
+    // EXACTLY TWO asides, and they are the two panes -- named, not counted blindly. The count
+    // rose from one when the documents menu arrived, and a bare number would have let anything
+    // through as long as the total matched. The rail was a THIRD, and that is what may not
+    // return.
+    expect([...doc.querySelectorAll("body > aside")].map((el) => el.id).sort())
+      .toEqual(["left-pane", "pane"]);
   });
 
   test("the right pane is driven by three buttons and nothing else", () => {
@@ -136,5 +142,64 @@ describe("what replaced them", () => {
     // THE RAIL'S DEFINING PROPERTY, asserted absent: its cards were positioned against measured
     // anchor rectangles. A list is a list.
     expect(row).not.toMatch(/position:\s*(absolute|fixed)/);
+  });
+});
+
+describe("each pane scrolls itself", () => {
+  test("the page does not scroll; the document is a scroll container of its own", () => {
+    // TWO SURFACES READ TOGETHER, ONE SCROLLBAR was the defect: scrolling a thread moved the
+    // prose, and reaching the bottom of a long thread meant the document had scrolled away
+    // underneath it. jsdom does no layout, so this reads the sheet -- the e2e suite drives the
+    // behaviour.
+    const bodyRule = /\nbody \{[\s\S]*?\n\}/.exec(rules)?.[0] ?? "";
+    expect(bodyRule, "body's rule must be findable").not.toBe("");
+    expect(bodyRule, "the page itself must not scroll").toMatch(/overflow:\s*hidden/);
+    // `100dvh`, not `100vh`: on a phone the URL bar's arrival must not push the pane's bottom
+    // edge, and its pinned composer, off the screen.
+    expect(bodyRule).toMatch(/height:\s*100dvh/);
+
+    const measure = /\.measure \{[\s\S]*?\n\}/.exec(rules)?.[0] ?? "";
+    expect(measure, ".measure's rule must be findable").not.toBe("");
+    expect(measure, "the document must scroll itself").toMatch(/overflow-y:\s*auto/);
+    expect(measure, "and keep its scroll to itself").toMatch(/overscroll-behavior:\s*contain/);
+  });
+
+  test("the right pane is still its own scroller, so the two are independent", () => {
+    expect(rules).toMatch(/#pane \{[\s\S]*?overflow-y:\s*auto/);
+  });
+});
+
+// A pair of CSS-text gates stood here for tooltip placement and BOTH were decorative -- one of
+// them provably: renaming `header#masthead .ui-tooltip` to `.ui-tooltip-DISABLED` left the
+// assertion passing, because the old selector is a PREFIX of the new one. The property moved to
+// `ui.test.ts`, where `placeTooltip` is a pure function handed rectangles and every edge, corner
+// and degenerate viewport is a named case. Position is a measurement; a stylesheet grep is not a
+// measurement.
+
+describe("the contents outline", () => {
+  test("keeps its titles when a pane opens", () => {
+    // `body:not(.is-dock-open)` was an available-space condition dressed as a state one: the rail
+    // moved into this lane when the dock opened, so the outline shrank out of its way. The rail
+    // is gone. An outline that folds into a column of dashes the moment a reader opens Threads
+    // is answering a question nobody is asking, and taking their place in the document with it.
+    const wide = /@media \(min-width: 72rem\) \{[\s\S]*?\n\}\n/.exec(rules)?.[0] ?? "";
+    expect(wide, "the wide-outline block must be findable").not.toBe("");
+    expect(wide, "the outline must not depend on whether a pane is open")
+      .not.toContain("is-dock-open");
+    expect(wide, "and it must still be the block that widens the outline")
+      .toMatch(/#contents \{[\s\S]{0,120}width:\s*clamp/);
+  });
+});
+
+describe("the menu and the left pane", () => {
+  test("the masthead's menu controls a left pane that exists", () => {
+    const doc = page();
+    const trigger = doc.getElementById("shelf-link")!;
+    expect(trigger.getAttribute("aria-controls")).toBe("left-pane");
+    const left = doc.getElementById("left-pane")!;
+    expect(left.hasAttribute("hidden"), "it starts closed -- the lane already has a tenant").toBe(true);
+    // It CLAIMS space rather than floating: the same rule the right pane follows, and the reason
+    // the reading column re-centres instead of sliding under an overlay.
+    expect(rules).toMatch(/body\.is-left-open \{[\s\S]{0,80}padding-left/);
   });
 });

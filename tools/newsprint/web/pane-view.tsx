@@ -80,38 +80,60 @@ export const PaneStickyView = ({
   }, [paneEl, stickyEl]);
 
   const liveWork = opts.agentWork?.state === "working" ? opts.agentWork : null;
-  const lifecycleLabel = view.resolved ? "Reopen thread" : "Resolve thread";
+  // NO HEADER HERE ANY MORE. A `.pane-header` stood at this spot with its own `<h2>Thread</h2>`
+  // and its own close, beside the pane stack's `[back] Title [close]` -- two titles and two
+  // closes on one surface, and because `pane.ts` prepends its hosts the stack's header ended up
+  // BELOW this one, above the composer, reading as a footer. The thread's CONTROLS are handed to
+  // the one header as a slot (`PaneThreadActions`); what stays here is the thread's content.
   return <>
-    <div className="pane-header">
-      <div className="pane-heading">
-        <h2 className="pane-title">Thread</h2>
-        {liveWork !== null && <div className="pane-header-work" data-state={liveWork.state}>
-          <span className="pane-header-work-dot" aria-hidden="true" />
-          <span className="pane-header-work-label">{liveWork.title}</span>
-        </div>}
-      </div>
-      <IconButton
-        className="pane-locate"
-        label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
-        icon="locate"
-        disabled={opts.onGoToAnchor === undefined}
-        onClick={opts.onGoToAnchor === undefined ? undefined : () => opts.onGoToAnchor?.(view.thread.handle)}
-      />
-      <IconButton
-        className="pane-action"
-        label={lifecycleLabel}
-        icon={view.resolved ? "reopen" : "resolve"}
-        onClick={() => view.resolved
-          ? opts.onReopen(view.thread.handle)
-          : opts.onResolve(view.thread.handle)}
-      />
-      <IconButton className="pane-close" label="Close thread" icon="close" onClick={opts.onClose} />
-    </div>
+    {liveWork !== null && <div className="pane-header-work" data-state={liveWork.state}>
+      <span className="pane-header-work-dot" aria-hidden="true" />
+      <span className="pane-header-work-label">{liveWork.title}</span>
+    </div>}
     <blockquote className="pane-excerpt">
       {view.orphaned ? "" : `“${view.thread.anchorText}”`}
     </blockquote>
   </>;
 };
+
+/**
+ * The thread's own controls, for the pane stack's header slot.
+ *
+ * Go to the quoted text, and resolve or reopen. These are the two things you can do to a THREAD
+ * as opposed to the pane showing it -- which is exactly why they belong in a slot rather than in
+ * a header of their own: the header is one component, and a frame contributes to it.
+ *
+ * `Close thread` is NOT here. Leaving a thread is `back` now, and the stack draws that: a control
+ * labelled "close" beside one labelled "close the pane", doing different things, is the two-closes
+ * confusion this slot exists to end.
+ */
+export interface ThreadActionOpts {
+  readonly onGoToAnchor?: (handle: string) => void;
+  readonly onResolve: (handle: string) => void;
+  readonly onReopen: (handle: string) => void;
+}
+
+export const PaneThreadActions = ({ view, opts }: {
+  readonly view: ThreadView;
+  /** NARROW on purpose: these controls need three handlers, not the pane's whole opts bag. */
+  readonly opts: ThreadActionOpts;
+}) => <>
+  <IconButton
+    className="pane-locate"
+    label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
+    icon="locate"
+    disabled={opts.onGoToAnchor === undefined}
+    onClick={opts.onGoToAnchor === undefined ? undefined : () => opts.onGoToAnchor?.(view.thread.handle)}
+  />
+  <IconButton
+    className="pane-action"
+    label={view.resolved ? "Reopen thread" : "Resolve thread"}
+    icon={view.resolved ? "reopen" : "resolve"}
+    onClick={() => view.resolved
+      ? opts.onReopen(view.thread.handle)
+      : opts.onResolve(view.thread.handle)}
+  />
+</>;
 
 const workLabel = (state: AgentWorkView["state"]): string => {
   switch (state) {

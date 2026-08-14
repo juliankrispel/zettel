@@ -611,7 +611,7 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
     // roster they were working through, with this thread moved into its Resolved tab. Shutting
     // the pane here would have been the old one-occupant behaviour, where a thread WAS the pane.
     await expect(page.locator("#pane")).toHaveClass(/is-open/);
-    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Comments");
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Threads");
     await expect(page.locator(".zthread-active")).toHaveCount(0);
     // THE TABS READ WITH THE COUNTS THAT FOLLOW, which is where the rail's group line went. That
     // line said "1 resolved · 0 orphaned" under a `<details>` whose open state a masthead button

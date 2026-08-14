@@ -34,17 +34,25 @@ test("wide contents is only the serif title list, with compact chrome removed", 
     /\.contents-list\s*\{[^}]*display:\s*block;[^}]*line-height:\s*1em;/s,
   );
   expect(wideRules).toMatch(/\.contents-link\s*\{[^}]*padding:\s*0\.24rem 0\.3rem;/s);
-  expect(wideRules).toMatch(/body:not\(\.is-dock-open\) \.contents-link-label\s*\{[^}]*position: static;[^}]*font-size:/s);
+  // NO LONGER SCOPED TO A CLOSED DOCK. The outline shrank into dashes when the pane opened,
+  // because the rail moved into this lane and it had to get out of the way; the rail is gone, so
+  // width is the only condition. The rule itself is unchanged -- what it is conditional ON is.
+  expect(wideRules).toMatch(/\.contents-link-label\s*\{[^}]*position: static;[^}]*font-size:/s);
+  // NARROW ON PURPOSE: `wideRules` runs to the end of the sheet, where `body.is-dock-open` is
+  // still the dock's own width reservation and must stay. What may not come back is an OUTLINE
+  // rule conditional on it -- so this looks at selectors naming `.contents`, not at the string.
+  const dockScopedOutline = [...wideRules.matchAll(/^[^{}\n]*\.contents[^{}\n]*\{/gm)]
+    .map((m) => m[0])
+    .filter((selector) => selector.includes("is-dock-open"));
+  expect(dockScopedOutline, "the outline must not depend on whether a pane is open").toEqual([]);
   expect(wideRules).toMatch(/\.contents-link-label\s*\{[^}]*font-size:\s*0\.62rem;[^}]*line-height:\s*1;/s);
-  expect(wideRules).toMatch(/body:not\(\.is-dock-open\) \.contents-link::before\s*\{ display: none; \}/);
+  expect(wideRules).toMatch(/\.contents-link::before\s*\{ display: none; \}/);
   expect(css).not.toMatch(/\.contents-(?:summary|count|sidebar-heading)/);
 });
 
 test("wide contents makes vertical overflow explicit", () => {
   const wideRules = css.slice(css.indexOf("@media (min-width: 72rem)"));
-  expect(wideRules).toMatch(
-    /body:not\(\.is-dock-open\) \.contents-scroll-cues\s*\{[^}]*display:\s*flex;/s,
-  );
+  expect(wideRules).toMatch(/\.contents-scroll-cues\s*\{[^}]*display:\s*flex;/s);
   expect(wideRules).toMatch(/\.contents-scroll-cue-later\s*\{[^}]*margin-left:\s*auto;/s);
   expect(wideRules).toMatch(/\.contents-scroll-cues\[hidden\][^}]*\{\s*display:\s*none;/s);
 });

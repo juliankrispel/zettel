@@ -74,12 +74,19 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     await expect(page.locator("#editor")).toBeFocused();
     // ...and forward again into the pane, whose local Tab order exposes its header actions,
     // keyboard separator, and composer; entering the composer reveals its Reply shortcut.
+    // THE HEADER IS ONE HEADER NOW, so the pane's local Tab order starts with the way BACK out of
+    // the frame, then the thread's own controls, then the one close. It used to begin at "Go to
+    // quoted text" because the thread drew a header of its own with its own close; both of those
+    // moved into the stack's single `[back] Title [actions] [close]`.
     await page.keyboard.press("F6");
+    await expect(page.getByRole("button", { name: "Back to Threads" })).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Go to quoted text" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Resolve thread" })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("button", { name: "Close thread" })).toBeFocused();
+    // ONE close, and it closes the PANE. A "Close thread" beside it was the two-closes confusion.
+    await expect(page.getByRole("button", { name: "Close the pane" })).toBeFocused();
     await page.keyboard.press("F6");
     const separator = page.getByRole("separator", { name: "Resize thread pane" });
     await expect(separator).toBeFocused();

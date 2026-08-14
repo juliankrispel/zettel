@@ -20,7 +20,7 @@
 // WHAT THIS MODULE DOES NOT KNOW: what any root renders. It owns the stack, the header, and
 // nothing else -- the roots are painted into `#pane-stack-body` by their own modules, exactly as
 // the Margin and the Changes ledger already paint into hosts of their own.
-import { render } from "preact";
+import { render, type ComponentChildren } from "preact";
 import { shortcutFor, shortcutTooltip } from "./shortcuts.ts";
 
 /** The three surfaces the right pane can be showing. Nothing else is a pane. */
@@ -48,7 +48,7 @@ export const CLOSED: PaneStackState = { frames: [] };
 
 const ROOT_TITLE: Record<PaneRoot, string> = {
   changes: "Changes",
-  comments: "Comments",
+  comments: "Threads",
   notifications: "Notifications",
 };
 
@@ -127,36 +127,64 @@ export interface PaneStackHandlers {
   readonly onClose: () => void;
 }
 
-const Header = ({ state, handlers }: {
+/**
+ * What the frame on top contributes to the ONE header.
+ *
+ * THE HEADER IS STILL WRITTEN ONCE. `back`, the title and `close` are this module's, identical
+ * for every root at every depth -- that is the structural idea, and `pane-stack.test.ts` still
+ * asserts the three roots produce an identical chrome. What a frame may add is CONTENT, handed in
+ * rather than drawn by a header of its own:
+ *
+ *   actions   controls that belong to the thing on screen -- go-to-anchor and resolve for a
+ *             thread, nothing for a list.
+ *   tabs      a second row: the Threads root's open/resolved split.
+ *
+ * WHY SLOTS RATHER THAN A SECOND HEADER, which is what this replaced: the thread frame drew its
+ * own `.pane-header` with its own title and its own close, so a reader looking at a thread saw
+ * two titles and two closes, and the stack's header ended up BELOW the thread body because
+ * `pane.ts` prepends its own hosts. Two headers is the failure the one-stack design exists to
+ * prevent, and it had grown back inside the pane while the gate watched the three roots.
+ */
+export interface PaneHeaderSlots {
+  readonly actions?: ComponentChildren;
+  readonly tabs?: ComponentChildren;
+}
+
+const Header = ({ state, handlers, slots }: {
   readonly state: PaneStackState;
   readonly handlers: PaneStackHandlers;
+  readonly slots: PaneHeaderSlots;
 }) => {
   const title = titleOf(state);
   if (title === null) return null;
   const below = state.frames.at(-2);
   return (
     <div id="pane-stack-header" data-root={rootOf(state) ?? undefined} data-depth={state.frames.length}>
-      {below !== undefined && (
-        <button
-          type="button"
-          className="pane-stack-back"
+      <div className="pane-stack-bar">
+        {below !== undefined && (
+          <button
+            type="button"
+            className="pane-stack-back"
           // NAMED, not an arrow with no destination. `Back` alone is the control that makes a
           // reader press it to find out where it goes.
-          aria-label={`Back to ${below.kind === "root" ? ROOT_TITLE[below.root] : below.kind === "thread" ? "Thread" : below.label}`}
-          title={`Back to ${below.kind === "root" ? ROOT_TITLE[below.root] : below.kind === "thread" ? "Thread" : below.label}`}
-          onClick={handlers.onBack}
-        >←</button>
-      )}
-      <h2 className="pane-stack-title">{title}</h2>
-      <button
-        type="button"
-        className="pane-stack-close"
-        aria-label="Close the pane"
-        aria-keyshortcuts={shortcutFor("close").ariaKeyShortcuts}
-        title={shortcutTooltip("close", "Close the pane")}
-        data-shortcut-home="close"
-        onClick={handlers.onClose}
-      >×</button>
+            aria-label={`Back to ${below.kind === "root" ? ROOT_TITLE[below.root] : below.kind === "thread" ? "Thread" : below.label}`}
+            title={`Back to ${below.kind === "root" ? ROOT_TITLE[below.root] : below.kind === "thread" ? "Thread" : below.label}`}
+            onClick={handlers.onBack}
+          >←</button>
+        )}
+        <h2 className="pane-stack-title">{title}</h2>
+        {slots.actions !== undefined && <div className="pane-stack-actions">{slots.actions}</div>}
+        <button
+          type="button"
+          className="pane-stack-close"
+          aria-label="Close the pane"
+          aria-keyshortcuts={shortcutFor("close").ariaKeyShortcuts}
+          title={shortcutTooltip("close", "Close the pane")}
+          data-shortcut-home="close"
+          onClick={handlers.onClose}
+        >×</button>
+      </div>
+      {slots.tabs !== undefined && <div className="pane-stack-tabs">{slots.tabs}</div>}
     </div>
   );
 };
@@ -174,10 +202,15 @@ export const PANE_STACK_HOST_ID = "pane-stack-header-host";
 
 const headerHost = (paneEl: HTMLElement): HTMLElement => {
   const existing = paneEl.querySelector<HTMLElement>(`:scope > #${PANE_STACK_HOST_ID}`);
-  if (existing !== null) return existing;
-  const host = paneEl.ownerDocument.createElement("div");
-  host.id = PANE_STACK_HOST_ID;
-  paneEl.prepend(host);
+  const host = existing ?? paneEl.ownerDocument.createElement("div");
+  if (existing === null) host.id = PANE_STACK_HOST_ID;
+  // FIRST, EVERY TIME, and re-asserted rather than assumed. `prepend` on creation is not enough:
+  // `pane.ts`'s `bodyHost` also prepends, so whichever runs LAST wins and the pane's own body
+  // jumped in front of this header. Observed on the real page -- the header rendered BELOW the
+  // thread, above the composer, which reads as a second footer rather than a header.
+  // Re-prepending is idempotent and costs a node comparison; hoping about order costs a bug that
+  // only appears once two callers both prepend.
+  if (paneEl.firstElementChild !== host) paneEl.prepend(host);
   return host;
 };
 
@@ -185,6 +218,7 @@ export const renderPaneStackHeader = (
   paneEl: HTMLElement,
   state: PaneStackState,
   handlers: PaneStackHandlers,
+  slots: PaneHeaderSlots = {},
 ): void => {
-  render(<Header state={state} handlers={handlers} />, headerHost(paneEl));
+  render(<Header state={state} handlers={handlers} slots={slots} />, headerHost(paneEl));
 };

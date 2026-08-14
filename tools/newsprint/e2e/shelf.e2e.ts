@@ -24,11 +24,29 @@ test("from a document you can reach the shelf, and from the shelf a document, by
     await page.goto(s.url);
     await waitUntilReady(page);
 
-    const shelfLink = page.locator("#shelf-link");
-    await expect(shelfLink).toBeVisible();
-    await shelfLink.click();
-    await page.waitForURL(`${s.origin}/`);
+    // THE MENU OPENS A PANE; IT NO LONGER NAVIGATES, and that is the trade this gate now records.
+    // It was `<a href="/">` to the shelf PAGE. The owner asked for a left pane listing every
+    // document instead, so one click gets the list without leaving the document you are reading --
+    // which is what a reader wanted the shelf for. What is genuinely lost is one-click access to
+    // the shelf page itself; `/` still serves it, and every row here is a real anchor.
+    const menu = page.locator("#shelf-link");
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
 
+    // THE DOCUMENT YOU ARE READING IS MARKED, NOT LINKED -- it is where you are, and a link to
+    // here would be a no-op wearing an affordance. This session's server serves exactly one
+    // record, so that is the only row there is.
+    const here = page.locator(".documents-row.is-current");
+    await expect(here).toHaveText("r");
+    await expect(here).toHaveAttribute("aria-current", "page");
+    await expect(page.locator("a.documents-row"), "nothing to navigate to but here").toHaveCount(0);
+
+    // ...and the shelf PAGE is still reachable, still hands out seated links, and is still how a
+    // reader gets between servers' documents. The menu did not replace it; it saved the trip for
+    // the common case.
+    await page.goto(`${s.origin}/`);
     const entry = page.locator("a.doc").first();
     await expect(entry).toBeVisible();
     await expect(entry).toContainText("r");

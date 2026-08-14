@@ -171,7 +171,7 @@ test("the dock holds one occupant at a time and reserves its width once", async 
     await expect(page.locator("#pane-body")).toBeHidden();
     await page.locator(".comments-row").first().click();
     await expect(page.locator("#pane-composer")).toBeVisible();
-    await expect(page.locator(".pane-stack-back")).toHaveAttribute("aria-label", "Back to Comments");
+    await expect(page.locator(".pane-stack-back")).toHaveAttribute("aria-label", "Back to Threads");
     expect(await page.evaluate(() => getComputedStyle(document.body).paddingRight)).toBe(reserved);
 
     // THE RESERVATION IS SPENT ON THE READING COLUMN, and this is the geometry half of that claim.
