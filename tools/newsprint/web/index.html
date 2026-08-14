@@ -24,9 +24,15 @@
   </head>
   <body>
     <header id="masthead">
-      <!-- The way back out. A plain anchor to the server root, not a scripted control: the shelf
-           is at the origin whatever document this is, and a navigation affordance that stops
-           working when the bundle fails to load is the one you needed most at that moment.
+      <!-- THE MENU. A list glyph, because it opens a list: the left pane's Documents root, every
+           document on this server, each a real anchor.
+
+           IT STOPPED BEING AN ANCHOR, and that is a real trade rather than an oversight. It was
+           `<a href="/">` precisely so the way out survived a page whose bundle 404'd. It is a
+           button now because what it does -- open a pane and render a fetched list -- cannot
+           happen without the bundle at all, and a link that says "documents" while doing
+           something else is worse than a control that is honestly inert. The escape hatch is not
+           lost: `/` is still the shelf, and the pane's own rows are still plain anchors.
 
            THE ICON IS INLINE SVG, AND THAT IS THE SAME ARGUMENT. Every other glyph on this page
            is a lucide component rendered by the bundle; this one cannot be, because a picture
@@ -35,13 +41,20 @@
 
            `aria-label` carries the name the word used to carry: the accessible name is
            "documents" whether it is drawn as a word or as two pages. -->
-      <a id="shelf-link" href="/" aria-label="documents" title="every document on this server">
+      <button
+        id="shelf-link"
+        type="button"
+        aria-label="documents"
+        aria-expanded="false"
+        aria-controls="left-pane"
+        title="every document on this server"
+      >
         <svg class="shelf-link-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M9 3h5l4 4v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
-          <path d="M14 3v4h4" />
-          <path d="M4.5 8v10.5A2.5 2.5 0 0 0 7 21h7" />
+          <path d="M4 6h16" />
+          <path d="M4 12h16" />
+          <path d="M4 18h16" />
         </svg>
-      </a>
+      </button>
       <!-- F6's home. The keyboard-help popover retired, and the rule that replaced it is that
            every shortcut is named by the control that performs its action -- which left F6, the
            region cycle, with nowhere to be named: regions are landmarks, not controls. Cutting
@@ -82,6 +95,11 @@
          reading measure, because a failure notice the writer has to scroll to is a log line
          with extra steps. role=alert so it is announced, not merely painted. -->
     <div id="alarm" role="alert" aria-live="assertive" hidden></div>
+    <!-- THE LEFT PANE. Closed by default and absent from the layout when closed; the menu glyph
+         in the masthead opens it. It is a sibling of `.measure`, not a child, because it claims
+         real space from the page rather than floating over the prose -- the same rule the right
+         pane follows, and the reason the reading column re-centres instead of sliding under. -->
+    <aside id="left-pane" aria-label="documents on this server" hidden></aside>
     <div class="measure">
       <div id="masthead-attribution"></div>
       <!-- Reader-local navigation, derived live from the rendered H1-H3 blocks. It stays

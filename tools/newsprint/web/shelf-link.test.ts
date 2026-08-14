@@ -12,15 +12,26 @@ const html = readFileSync(resolve(process.cwd(), "tools/newsprint/web/index.html
 // root. Without this link a reader who opened one document can only reach another by editing the
 // address bar — the navigation loop is open at exactly the point a person notices it.
 
-test("the masthead carries a plain anchor to the shelf at the server root", () => {
+test("the masthead carries the menu that opens the documents pane", () => {
   document.documentElement.innerHTML = html;
-  const link = document.querySelector<HTMLAnchorElement>("#shelf-link");
-  expect(link, "index.html must carry #shelf-link").not.toBeNull();
-  // A REAL HREF, not a scripted control. The shelf is at the origin whatever document this is, so
-  // the link needs no knowledge and no bundle: a navigation affordance that stops working when the
-  // bundle fails to load is the one you needed most at that moment.
-  expect(link!.getAttribute("href")).toBe("/");
-  expect(link!.closest("header#masthead"), "it belongs to the masthead").not.toBeNull();
+  const trigger = document.querySelector<HTMLElement>("#shelf-link");
+  expect(trigger, "index.html must carry #shelf-link").not.toBeNull();
+  expect(trigger!.closest("header#masthead"), "it belongs to the masthead").not.toBeNull();
+
+  // IT STOPPED BEING AN ANCHOR, and that is a trade rather than a regression, so it is written
+  // down here rather than quietly rewritten. It was `<a href="/">` precisely so the way out
+  // survived a page whose bundle 404'd -- "a navigation affordance that stops working when the
+  // bundle fails to load is the one you needed most at that moment". It opens a pane and renders
+  // a fetched list now, which cannot happen without the bundle at all, and a link promising
+  // navigation while doing something else is worse than a control that is honestly inert.
+  expect(trigger!.tagName).toBe("BUTTON");
+  expect(trigger!.getAttribute("aria-controls")).toBe("left-pane");
+  expect(trigger!.getAttribute("aria-expanded"), "it says whether the pane is open").toBe("false");
+
+  // WHAT SURVIVED THE TRADE, and the reason it is acceptable: `/` is still the shelf, and the
+  // rows the pane renders are still real anchors a browser can follow, middle-click and open in
+  // a new tab. The bundle-free escape route is the URL, not this control.
+  expect(document.getElementById("left-pane"), "the pane it controls must exist").not.toBeNull();
 });
 
 test("the way out is a glyph that keeps the word's accessible name", () => {

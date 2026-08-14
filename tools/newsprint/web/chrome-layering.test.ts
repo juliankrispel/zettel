@@ -32,20 +32,11 @@ test("the shipped pane markup has no pointer-blocking scrim or modal role", () =
   expect(html).not.toContain("aria-modal");
 });
 
-test("the leftmost record-path tooltip opens inward from the viewport edge", () => {
-  const style = document.createElement("style");
-  style.textContent = css;
-  const summary = document.createElement("div");
-  summary.className = "record-summary";
-  const root = document.createElement("span");
-  root.className = "ui-tooltip-root is-visible";
-  const tooltip = document.createElement("span");
-  tooltip.className = "ui-tooltip";
-  root.append(tooltip);
-  summary.append(root);
-  document.head.append(style);
-  document.body.append(summary);
+// A test stood here for the leftmost tooltip opening inward, against a
+// `.record-summary .ui-tooltip { left: 0 }` rule. Both retired into `ui.tsx`'s `placeTooltip`,
+// which measures the control against the window instead of naming the places where the default
+// is wrong -- see `ui.test.ts`, where the left edge, the right edge, the top edge, both corners
+// and a viewport shorter than the tooltip are each a named case. The old rule was not merely
+// redundant: it would have overridden the measurement, forcing a left alignment on a control that
+// stops being leftmost the moment the documents pane pushes it inward.
 
-  expect(getComputedStyle(tooltip).left).toBe("0px");
-  expect(getComputedStyle(tooltip).transform).toBe("translate(0, 0)");
-});

@@ -95,6 +95,37 @@ const Row = ({ view, unread, active, onOpen }: {
   );
 };
 
+/**
+ * The open/resolved split, for the pane stack's header slot.
+ *
+ * IN THE HEADER, not above the list. It sat inside the root's body, below the stack's header,
+ * which put a title bar and a tab strip in two separate bands with a rule between them -- and on
+ * a page where the header was already sticky, the tabs scrolled away from the title that named
+ * them. They are one control surface, so they live in one.
+ */
+export const CommentsTabs = ({ state, onTab }: {
+  readonly state: Pick<CommentsRootState, "open" | "resolved" | "tab">;
+  readonly onTab: (tab: CommentsTab) => void;
+}) => (
+  <div className="comments-tabs" role="tablist" aria-label="Threads">
+    {(["open", "resolved"] as const).map((tab) => (
+      <button
+        key={tab}
+        type="button"
+        role="tab"
+        className={`comments-tab${state.tab === tab ? " is-current" : ""}`}
+        aria-selected={state.tab === tab ? "true" : "false"}
+        onClick={() => onTab(tab)}
+      >
+        {tab === "open" ? "Open" : "Resolved"}{" "}
+        <span className="comments-tab-count">
+          {tab === "open" ? state.open.length : state.resolved.length}
+        </span>
+      </button>
+    ))}
+  </div>
+);
+
 const Root = ({ state, handlers }: {
   readonly state: CommentsRootState;
   readonly handlers: CommentsRootHandlers;
@@ -102,23 +133,6 @@ const Root = ({ state, handlers }: {
   const rows = state.tab === "open" ? state.open : state.resolved;
   return (
     <div className="comments-root">
-      <div className="comments-tabs" role="tablist" aria-label="Threads">
-        {(["open", "resolved"] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            className={`comments-tab${state.tab === tab ? " is-current" : ""}`}
-            aria-selected={state.tab === tab ? "true" : "false"}
-            onClick={() => handlers.onTab(tab)}
-          >
-            {tab === "open" ? "Open" : "Resolved"}{" "}
-            <span className="comments-tab-count">
-              {tab === "open" ? state.open.length : state.resolved.length}
-            </span>
-          </button>
-        ))}
-      </div>
       {rows.length === 0
         ? (
           <p className="comments-empty">

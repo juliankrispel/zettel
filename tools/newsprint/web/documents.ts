@@ -1,0 +1,122 @@
+// tools/newsprint/web/documents.ts
+//
+// WHAT IS ON THIS SERVER, AND WHICH ONE AM I READING. The two questions behind the left pane's
+// document list, kept DOM-free because both of their interesting answers are failures, and a
+// failure you can only observe by rendering it is a failure nobody writes a test for.
+//
+// The shelf is already served: the butler answers `GET /` with a JSON array of `{name, path}` to
+// any caller that does not explicitly ask for `text/html` (`tools/butler/src/serve.ts`, the
+// `pathname === "/"` branch). So this module invents no protocol. What it adds is the discipline
+// around the answer.
+//
+// ABSENCE REFUSES; IT NEVER SUBSTITUTES. `fetchDocuments` cannot throw -- a rejected poll must not
+// take the pane's render down with it -- and the cheap way to get that is `catch { return [] }`,
+// which is exactly the defect this file exists to prevent. An empty list is a CLAIM: it says the
+// server was reached and it is serving nothing. A failed read has no claim to make, so it carries
+// a sentence instead, and the view is obliged to print it. Every refusal below therefore returns
+// BOTH an empty list and a reason, and no path returns an empty list silently.
+
+/** One document on the shelf, exactly as the butler publishes it. */
+export interface ShelfDocument {
+  /** The shortest string that addresses this document on this server. Served at `/<name>/`. */
+  readonly name: string;
+  /** Absolute realpath of the `*.zettel` directory -- provenance, for the reader who has two. */
+  readonly path: string;
+}
+
+export interface DocumentsAnswer {
+  readonly docs: readonly ShelfDocument[];
+  readonly error?: string;
+}
+
+/**
+ * Every refusal ends the same way, and that is deliberate rather than a copied string.
+ *
+ * The reader's next action depends entirely on which of two things happened, and the two look
+ * identical on screen unless something says so out loud. This clause is the something.
+ */
+const UNKNOWN = "The list is unknown, not empty.";
+
+const isDocument = (value: unknown): value is ShelfDocument =>
+  typeof value === "object" && value !== null
+  && typeof (value as { name?: unknown }).name === "string"
+  && typeof (value as { path?: unknown }).path === "string";
+
+const messageOf = (thrown: unknown): string =>
+  thrown instanceof Error ? thrown.message : String(thrown);
+
+/**
+ * Fetch the shelf. Never throws.
+ *
+ * The origin is RESOLVED against `/`, not concatenated with it. This page's own URL is `/<name>/`,
+ * so a caller passing `location.origin` and a caller passing `location.href` must both end up
+ * asking for the server root -- concatenation would ask `/<name>//`, which is a path inside the
+ * document and would 404 into a refusal sentence blaming the server for the caller's arithmetic.
+ */
+export const fetchDocuments = async (
+  origin: string,
+  doFetch: typeof fetch = fetch,
+): Promise<DocumentsAnswer> => {
+  let url: string;
+  try {
+    url = new URL("/", origin).toString();
+  } catch {
+    // Refused BEFORE any request. A URL that cannot be built is not a network failure, and
+    // reporting it as one would send the reader to look at a server that was never asked.
+    return { docs: [], error: `Cannot work out a document-list URL from ${JSON.stringify(origin)}. ${UNKNOWN}` };
+  }
+
+  let response: Response;
+  try {
+    response = await doFetch(url);
+  } catch (thrown) {
+    // The underlying message is carried through rather than replaced. "Failed to fetch" and
+    // "ECONNREFUSED" send a reader to different places; a house sentence that swallows both
+    // sends them nowhere.
+    return { docs: [], error: `Could not reach ${url} for the document list (${messageOf(thrown)}). ${UNKNOWN}` };
+  }
+
+  if (!response.ok) {
+    // The status is IN the sentence: a 503 says the butler is up and refusing, a 404 says this
+    // build is talking to something that is not a butler at all.
+    return { docs: [], error: `${url} answered ${response.status} for the document list. ${UNKNOWN}` };
+  }
+
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (thrown) {
+    return { docs: [], error: `The document list from ${url} was not readable JSON (${messageOf(thrown)}). ${UNKNOWN}` };
+  }
+
+  // THE SHAPE IS CHECKED, NOT ASSERTED. `body as ShelfDocument[]` compiles for `{error: "..."}`
+  // and for a string, and both iterate to zero rows -- which is how a server's complaint becomes
+  // the pane calmly reporting that no documents exist.
+  if (!Array.isArray(body) || !body.every(isDocument)) {
+    return { docs: [], error: `The document list from ${url} was not a list of documents. ${UNKNOWN}` };
+  }
+
+  return { docs: body.map((doc) => ({ name: doc.name, path: doc.path })) };
+};
+
+/**
+ * The document this page is showing, read off its own pathname. Null when it cannot be told.
+ *
+ * ALL the segments, not the first. `shelve()` lengthens a name to `notes/margin` the moment two
+ * documents answer to `margin`, so a reader that took `segments[0]` would mark the wrong row as
+ * current on precisely the shelves where the distinction matters.
+ *
+ * Decoded, because `location.pathname` is percent-encoded and shelf names are not: comparing them
+ * raw silently fails to mark the current row for every document with a space in its name. A
+ * pathname that will not decode returns null rather than a guess -- there is no such thing as a
+ * partly-known name, and marking the wrong row is worse than marking none.
+ */
+export const currentDocumentName = (pathname: string): string | null => {
+  const segments = pathname.split("/").filter((segment) => segment !== "");
+  if (segments.length === 0) return null;
+  try {
+    return segments.map(decodeURIComponent).join("/");
+  } catch {
+    return null;
+  }
+};

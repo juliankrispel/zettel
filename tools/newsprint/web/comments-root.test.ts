@@ -8,7 +8,9 @@
 // What it stops doing is the part that made it a fourth surface: packing cards against their
 // anchors' measured positions, and shrinking into touch markers below 760px.
 import { describe, expect, test, afterEach } from "vitest";
+import { h, render } from "preact";
 import {
+  CommentsTabs,
   partitionThreads,
   renderCommentsRoot,
   type CommentsRootState,
@@ -130,14 +132,29 @@ describe("the list", () => {
   });
 
   test("the tab strip states which tab is current, and counts both", () => {
-    const host = paint({
-      open: [view("a"), view("b")],
-      resolved: [view("c", { resolved: true })],
-      tab: "open",
-    });
+    // THE TABS LIVE IN THE PANE'S ONE HEADER now, handed to it as a slot, so they are rendered
+    // here directly rather than found inside the root's body. They sat above the list, below the
+    // header, which put a title bar and a tab strip in two bands with a rule between them -- and
+    // with a sticky header the tabs scrolled away from the title that named them.
+    const host = document.createElement("div");
+    document.body.append(host);
+    const picked: string[] = [];
+    render(h(CommentsTabs, {
+      state: { open: [view("a"), view("b")], resolved: [view("c", { resolved: true })], tab: "open" },
+      onTab: (t: "open" | "resolved") => picked.push(t),
+    }), host);
+
     const tabs = [...host.querySelectorAll<HTMLElement>(".comments-tab")];
     expect(tabs.map((t) => t.textContent)).toEqual(["Open 2", "Resolved 1"]);
     expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    tabs[1]!.click();
+    expect(picked).toEqual(["resolved"]);
+  });
+
+  test("the root's body carries no tab strip of its own", () => {
+    // A second strip inside the list would be the same defect the two headers were: one control
+    // surface drawn twice, in two places, disagreeing the moment one of them is updated.
+    expect(paint({ open: [view("a")] }).querySelector(".comments-tabs")).toBeNull();
   });
 
   test("THE CARDS DO NOT FLOAT: no row is positioned against an anchor", () => {

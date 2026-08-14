@@ -107,7 +107,14 @@
 }
 
 /* the measure is tied to the window: a wide desk gets a larger page */
-html { font-size: clamp(16px, 0.81vw + 10.2px, 25px); }
+/* The page is exactly the viewport and never scrolls: the document and the right pane are each
+   their own scroll container. Without this on `html` too the root keeps a scroll range of its
+   own, and the window grows a second, useless scrollbar beside the document's. */
+html {
+  height: 100%;
+  overflow: hidden;
+  font-size: clamp(16px, 0.81vw + 10.2px, 25px);
+}
 
 body {
   --pane-width: 24rem;
@@ -117,6 +124,13 @@ body {
   --rail-gap: 1rem;
   box-sizing: border-box;
   margin: 0;
+  /* TWO PANES, TWO SCROLLBARS. Scrolling a thread used to move the prose, and reaching the bottom
+     of a long thread meant the document had scrolled away underneath it -- two surfaces read
+     together, tied to one scrollbar. `100dvh`, not `100vh`: on a phone the URL bar's arrival must
+     not push the pane's bottom edge, and its pinned composer, off the screen. */
+  height: 100dvh;
+  overflow: hidden;
+  padding-top: var(--masthead-height, 3.25rem);
   background: var(--paper);
   color: var(--ink);
   font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
@@ -132,7 +146,12 @@ body {
   --zattrib-lane: clamp(9.5rem, 14vw, 12rem);
   max-width: 62rem;
   margin: 0 auto;
-  padding: calc(var(--masthead-height, 3.25rem) + 0.5rem) var(--measure-xpad) 0;
+  /* THE DOCUMENT'S OWN SCROLLBAR. The top padding was `masthead + 0.5rem` because the fixed
+     masthead painted over the top of the page; `body` reserves that height now. */
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.5rem var(--measure-xpad) 0;
 }
 
 @media (min-width: 760px) {
@@ -145,14 +164,7 @@ body {
    Reserve that geometry in the page instead of relying on prose's incidental `52ch` cap:
    headings, figures, tables, and code are document content too, and otherwise continue beneath
    a nearby card. The rail moves to the left at 900px, where this reservation stops. */
-@media (min-width: 901px) {
-  .measure {
-    padding-right: max(
-      var(--measure-xpad),
-      calc(var(--rail-width) + var(--rail-edge) + var(--rail-gap))
-    );
-  }
-}
+/* The right-hand reservation retired with the rail it was reserving for. */
 
 /* masthead: quiet sticky chrome above the ink */
 header#masthead {
@@ -178,6 +190,10 @@ header#masthead {
      same offset. Flex needs no track count -- only `.masthead-inner` does, and GATE 9 counts it. */
   display: flex;
   align-items: center;
+  /* THE ONE GAP for the masthead's own children. Each used to bring its own margin or padding,
+     which is why the left end read as unevenly spaced: three rules, three answers. */
+  gap: 0.6rem;
+  padding-inline: max(0.9rem, 1.6vw);
 }
 /* The door back to the shelf. Sized and coloured like the masthead's other quiet text so it
    reads as chrome rather than as part of the document, and given a real focus ring because it
@@ -186,7 +202,14 @@ header#masthead {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  padding: 0.15rem max(0.6rem, 1vw) 0.15rem max(1rem, 2vw);
+  /* EVEN, both sides. This was a lopsided pad that put the menu hard against the window edge and
+     then left a gap before the record name, while the invite glyph was jammed against the name's
+     right. One gap value for the whole row, set on the header. */
+  padding: 0.15rem;
+  border: 1px solid transparent;
+  background: none;
+  font: inherit;
+  cursor: pointer;
   color: var(--ink-muted);
   text-decoration: none;
   border-radius: 2px;
@@ -237,7 +260,12 @@ header#masthead {
 }
 /* No underline on hover: there is no text to underline. Colour carries it, as it does for
    every other glyph in this masthead. */
-#shelf-link:hover { color: var(--ink); }
+#shelf-link:hover { color: var(--ink); background: rgb(var(--accent-rgb) / 0.06); }
+#shelf-link[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.25);
+  background: rgb(var(--accent-rgb) / 0.14);
+}
 #shelf-link:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 1px; }
 
 .masthead-inner {
@@ -259,7 +287,8 @@ header#masthead {
      with the local controls, so it takes the space they do not, not the whole row. */
   flex: 1;
   min-width: 0;
-  padding: 0 max(1rem, 2vw);
+  /* No padding of its own: the header's `gap` and `padding-inline` space every child equally. */
+  padding: 0;
 }
 
 /* Reader-local presentation controls are the masthead's second flex child, kept out of the
@@ -269,7 +298,6 @@ header#masthead {
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  margin-right: max(1rem, 2vw);
 }
 /* The theme toggle: the masthead's one remaining reader-local glyph.
 
@@ -321,7 +349,9 @@ header#masthead {
 #contents {
   --contents-compact-width: 1.5rem;
   position: sticky;
-  top: calc(var(--masthead-height, 3.25rem) + 0.45rem);
+  /* Sticky WITHIN the document's own scroller now: `body` reserves the masthead's height, so this
+     offset is breathing room and no longer an obstacle clearance. */
+  top: 0.45rem;
   z-index: 14;
   width: var(--contents-compact-width);
   max-width: none;
@@ -415,14 +445,17 @@ header#masthead {
 /* The initial-font-size `rem` used by media queries makes this a stable 1152px threshold even
    though Newsprint's document type scales fluidly. At that width the measure's attribution lane
    can hold full titles to the LEFT of its avatars. The Margin moves the conversation rail into
-   that lane, so `body:not(.is-dock-open)` is as much an available-space condition as the
-   viewport query: when either condition fails, the section-line outline remains in place. */
+   IT USED TO ALSO REQUIRE `body:not(.is-dock-open)`, because the rail moved into this lane when
+   the dock opened and the outline had to shrink out of its way. The rail is gone; nothing else
+   wants the lane. An outline that folded into a column of dashes the moment a reader opened
+   Threads was answering a question nobody was asking, and taking the reader's place in the
+   document with it. Width is the only condition now. */
 @media (min-width: 72rem) {
-  body:not(.is-dock-open) #contents {
+  #contents {
     width: clamp(7.5rem, 9vw, 10rem);
     transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
   }
-  body:not(.is-dock-open) .contents-list {
+  .contents-list {
     display: block;
     max-height: calc(100dvh - var(--masthead-height, 3.25rem) - 4rem);
     overflow-y: auto;
@@ -434,7 +467,7 @@ header#masthead {
   /* A long outline has its own scroll region. Persistent paging controls make that fact visible
      even on overlay-scrollbar platforms, where a half-title otherwise reads as accidental
      clipping. The max-height above already reserves the small strip these controls occupy. */
-  body:not(.is-dock-open) .contents-scroll-cues {
+  .contents-scroll-cues {
     display: flex;
     align-items: center;
     gap: 0.35rem;
@@ -443,9 +476,9 @@ header#masthead {
     min-height: 1.35rem;
     padding: 0.2rem 0.3rem 0;
   }
-  body:not(.is-dock-open) .contents-scroll-cues[hidden],
-  body:not(.is-dock-open) .contents-scroll-cue[hidden] { display: none; }
-  body:not(.is-dock-open) .contents-scroll-cue {
+  .contents-scroll-cues[hidden],
+  .contents-scroll-cue[hidden] { display: none; }
+  .contents-scroll-cue {
     border: 0;
     border-bottom: 1px solid rgb(var(--accent-rgb) / 0.28);
     background: transparent;
@@ -458,23 +491,23 @@ header#masthead {
     text-transform: uppercase;
     cursor: pointer;
   }
-  body:not(.is-dock-open) .contents-scroll-cue-later { margin-left: auto; }
-  body:not(.is-dock-open) .contents-scroll-cue:hover,
-  body:not(.is-dock-open) .contents-scroll-cue:focus-visible {
+  .contents-scroll-cue-later { margin-left: auto; }
+  .contents-scroll-cue:hover,
+  .contents-scroll-cue:focus-visible {
     border-bottom-color: var(--accent);
     color: var(--accent);
     outline: none;
   }
-  body:not(.is-dock-open) .contents-item[data-level="2"] { padding-left: 0.55rem; }
-  body:not(.is-dock-open) .contents-item[data-level="3"] { padding-left: 1.1rem; }
-  body:not(.is-dock-open) .contents-link {
+  .contents-item[data-level="2"] { padding-left: 0.55rem; }
+  .contents-item[data-level="3"] { padding-left: 1.1rem; }
+  .contents-link {
     height: auto;
     border-left: 1px solid transparent;
     padding: 0.24rem 0.3rem;
     text-align: left;
   }
-  body:not(.is-dock-open) .contents-link::before { display: none; }
-  body:not(.is-dock-open) .contents-link-label {
+  .contents-link::before { display: none; }
+  .contents-link-label {
     position: static;
     width: auto;
     max-width: none;
@@ -494,16 +527,16 @@ header#masthead {
     transform: none;
     transition: color 120ms ease;
   }
-  body:not(.is-dock-open) .contents-item[data-level="1"] .contents-link-label {
+  .contents-item[data-level="1"] .contents-link-label {
     color: var(--ink-soft);
     font-weight: 600;
   }
-  body:not(.is-dock-open) .contents-link:hover,
-  body:not(.is-dock-open) .contents-link:focus-visible {
+  .contents-link:hover,
+  .contents-link:focus-visible {
     border-left-color: rgb(var(--accent-rgb) / 0.52);
   }
-  body:not(.is-dock-open) .contents-link:hover .contents-link-label,
-  body:not(.is-dock-open) .contents-link:focus-visible .contents-link-label {
+  .contents-link:hover .contents-link-label,
+  .contents-link:focus-visible .contents-link-label {
     color: var(--ink);
     transform: none;
   }
@@ -617,6 +650,7 @@ header#masthead {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  margin-left: 0.15rem;
   letter-spacing: 0;
   text-transform: none;
 }
@@ -695,16 +729,35 @@ header#masthead {
   transform: translate(-50%, 0);
 }
 
+/* A TOOLTIP OPENS AWAY FROM THE EDGE IT IS AGAINST, and the component works out which edge:
+   `ui.tsx`'s `placeTooltip` measures the control and the label against the window and stamps
+   `data-tooltip-side` / `data-tooltip-align`. These are only the four resulting positions.
+
+   A LIST OF PLACES STOOD HERE FIRST -- the masthead, the pane buttons, the pane's sticky header,
+   the local controls -- and it was the same mistake as a fix that only covers the control you
+   happened to hover: every new control somewhere new needs another line, and the line nobody
+   writes is the one a reader points at. Position is a measurement, not a location. */
+.ui-tooltip-root[data-tooltip-side="below"] .ui-tooltip {
+  bottom: auto;
+  top: calc(100% + 0.35rem);
+  transform: translate(-50%, -0.12rem);
+}
+.ui-tooltip-root[data-tooltip-side="below"].is-visible .ui-tooltip { transform: translate(-50%, 0); }
+.ui-tooltip-root[data-tooltip-align="start"] .ui-tooltip { left: 0; transform: translate(0, 0.12rem); }
+.ui-tooltip-root[data-tooltip-align="end"] .ui-tooltip { left: auto; right: 0; transform: translate(0, 0.12rem); }
+.ui-tooltip-root[data-tooltip-align="start"][data-tooltip-side="below"] .ui-tooltip,
+.ui-tooltip-root[data-tooltip-align="end"][data-tooltip-side="below"] .ui-tooltip { transform: translate(0, -0.12rem); }
+.ui-tooltip-root[data-tooltip-align="start"].is-visible .ui-tooltip,
+.ui-tooltip-root[data-tooltip-align="end"].is-visible .ui-tooltip { transform: translate(0, 0); }
+
 /* The record path sits against the viewport's left edge. Centering its potentially long,
    absolute-path tooltip around that narrow label sends half the tooltip off-screen; open this
    one inward while leaving compact masthead controls centered on their triggers. */
-.record-summary .ui-tooltip {
-  left: 0;
-  transform: translate(0, 0.12rem);
-}
-.record-summary .ui-tooltip-root.is-visible .ui-tooltip {
-  transform: translate(0, 0);
-}
+/* A `.record-summary .ui-tooltip { left: 0 }` rule stood here, pinning the leftmost tooltip
+   inward so it did not open off the left edge. It was one entry in the list of PLACES that
+   `placeTooltip` replaced -- and worse than redundant now: it is a location rule that would
+   override the measurement, forcing a left alignment on a control that is no longer at the left
+   edge once the documents pane pushes it inward. */
 
 @media (max-width: 640px) {
   .masthead-inner {
@@ -756,7 +809,8 @@ header#masthead {
 #editor h1,
 #editor h2,
 #editor h3 {
-  scroll-margin-top: calc(var(--masthead-height, 3.25rem) + 3rem);
+  /* Room above a heading scrolled to inside `.measure`; the masthead's height is `body`'s now. */
+  scroll-margin-top: 3rem;
 }
 #editor h1:first-child,
 #editor h2:first-child,
@@ -1947,6 +2001,15 @@ body.is-resizing-pane {
 #pane:not([data-frame="thread"]) > #pane-body,
 #pane:not([data-frame="thread"]) > #pane-composer { display: none; }
 
+/* AND THE OTHER DIRECTION, the half that was missing. A pushed frame covers the root it came
+   from: the root's host stays mounted on purpose -- popping back must be instant and must not
+   re-derive a list the reader has scrolled -- so something has to stop it taking layout under the
+   thread. Nothing did, and `#pane-comments` sat below `#pane-composer` and pushed the pinned reply
+   editor 122px off the pane's bottom edge, measured in real Chromium. */
+#pane[data-frame="thread"] > #pane-comments,
+#pane[data-frame="thread"] > #pane-changes,
+#pane[data-frame="thread"] > #pane-notifications { display: none; }
+
 /* AND THE OTHER DIRECTION, which is the half that was missing. A pushed frame covers the root it
    was pushed FROM: the root's host is left mounted on purpose -- popping back must be instant and
    must not re-derive a list the reader has scrolled -- so something has to stop it taking layout
@@ -1967,6 +2030,64 @@ body.is-resizing-pane {
   margin-inline: auto;
 }
 
+/* ---- the left pane: documents on this server ----------------------------------------
+   Symmetric with the right pane, deliberately: it CLAIMS space rather than floating over the
+   prose, so `.measure` re-centres in what is left instead of sliding under an overlay. Below the
+   dock breakpoint it overlays, because at that width there is nothing to re-centre into. */
+#left-pane[hidden] { display: none; }
+#left-pane {
+  position: fixed;
+  top: var(--masthead-height, 3.25rem);
+  bottom: 0;
+  left: 0;
+  z-index: 22;
+  box-sizing: border-box;
+  width: var(--left-pane-width, 16rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.9rem 0.9rem 1.2rem;
+  border-right: 1px solid rgb(var(--accent-rgb) / 0.14);
+  background: var(--paper-soft);
+}
+@media (min-width: 72rem) {
+  body.is-left-open { padding-left: var(--left-pane-width, 16rem); }
+}
+.documents-pane { display: flex; flex-direction: column; }
+.documents-row {
+  display: block;
+  border-radius: 2px;
+  padding: 0.34rem 0.4rem;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.documents-row:hover { background: rgb(var(--accent-rgb) / 0.08); color: var(--ink); }
+a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -1px; }
+/* The document you are already reading is NOT a link to itself -- it is where you are. Marked
+   rather than clickable, so the menu answers "which one is this" without offering a no-op. */
+.documents-row.is-current {
+  color: var(--ink);
+  font-weight: 600;
+  background: rgb(var(--paper-passage-rgb) / 0.4);
+  cursor: default;
+}
+.documents-error,
+.documents-empty,
+.documents-loading {
+  margin: 0.3rem 0.4rem;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+/* THREE DIFFERENT SENTENCES, deliberately not one. "I could not look", "there is nothing here"
+   and "I am still looking" are three different facts, and collapsing any two is how a menu
+   reports an empty shelf for a server it never reached. */
+.documents-error { color: var(--danger); }
+.documents-empty { color: var(--ink-caption); font-style: italic; }
+.documents-loading { color: var(--ink-caption); }
+
 /* ---- the pane stack ---------------------------------------------------------------
    ONE header for every root and every depth: [back] Title [close]. If you find yourself adding
    a rule that selects on which root is showing, stop -- that is the per-root header logic the
@@ -1980,13 +2101,26 @@ body.is-resizing-pane {
   top: 0;
   z-index: 4;
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.35rem;
   box-sizing: border-box;
-  padding: 0.7rem 0.2rem 0.5rem;
+  padding: 0.7rem 0.2rem 0;
   background: var(--paper-soft);
   border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
 }
+/* [back] Title [actions] [close] -- the row that is identical for every root at every depth. */
+.pane-stack-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-bottom: 0.15rem;
+}
+/* What the frame on top contributes: a thread's locate/resolve controls. Between the title and
+   the close, so the close stays where the eye expects it whatever else the header carries. */
+.pane-stack-actions { display: flex; align-items: center; gap: 0.15rem; }
+/* The Threads root's open/resolved split, INSIDE the header rather than above the list, so it
+   stays put when the list scrolls -- beside the title that names it. */
+.pane-stack-tabs { margin: 0 -0.2rem; }
 .pane-stack-title {
   flex: 1;
   min-width: 0;
@@ -2033,7 +2167,7 @@ body.is-resizing-pane {
 .comments-tabs {
   display: flex;
   gap: 0.15rem;
-  padding: 0.5rem 0.2rem 0.35rem;
+  padding: 0 0.2rem;
 }
 .comments-tab {
   flex: 1;
