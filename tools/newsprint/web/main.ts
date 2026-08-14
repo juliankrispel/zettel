@@ -1184,6 +1184,17 @@ changesControl.onToggle(() => { if (changesOpen) closeChanges(); else openChange
 
 // Clicking a lane mark scopes the pane to that block. Exactly how the Margin already behaves:
 // you do not choose "thread mode", you click a comment. Clicking the same block again unscopes.
+//
+// A MARK IS NOW CONDITIONAL, and this selector is why nothing else here had to change. Since
+// amendment 1 the lane is empty unless the block changed since this reader's anchor, and
+// `applyBlockCaptions` expresses that by not emitting `data-lane-mark` at all -- so an unchanged
+// block falls out at the `closest()` below rather than at a second condition this handler would
+// have to remember. It also makes the pill honest: the initials only ever appear where this
+// click has somewhere to go, which is the whole reason the amendment ties the two together.
+//
+// The consequence worth naming: a mark can vanish under the reader, because the visible-read
+// tracker clears the block's ink once it has genuinely been read. Click-again-to-unscope is
+// therefore not the only way out, and never was -- the pane's own scoped line carries "show all".
 $("editor").addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : null;
   const block = target?.closest<HTMLElement>("[data-lane-mark][data-z][id]") ?? null;

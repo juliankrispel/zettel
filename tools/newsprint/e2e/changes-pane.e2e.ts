@@ -53,8 +53,8 @@ const recordFingerprint = (rec: string): { readonly names: readonly string[]; re
 };
 
 /**
- * The lane mark's own click point, in viewport coordinates -- derived from the live layout,
- * never hard-coded.
+ * The lane mark's own box, in viewport coordinates -- derived from the live layout, never
+ * hard-coded, and never from a number this file wrote down.
  *
  * The mark is drawn by a pseudo-element (`::after`), so it has no `getBoundingClientRect` of its
  * own. The CSSOM resolved-value rule for a positioned box's offset properties (`top`/`right`/
@@ -63,14 +63,18 @@ const recordFingerprint = (rec: string): { readonly names: readonly string[]; re
  * the LEFT of the block above 759px (an explicit `right`, `left: auto`) and ABOVE the block below
  * it (an explicit `left`, `right: auto`). Reading both axes off the computed style, rather than
  * hand-measuring either geometry, is what lets one helper drive both the wide-viewport scope
- * click (GATE 9, below) and the narrow-viewport one without knowing in advance which layout it is
- * looking at.
+ * click and the narrow-viewport one without knowing in advance which layout it is looking at.
  *
- * `transform: translateY(-50%)` in the sheet needs no separate arithmetic: a box translated by
- * half its own height is centred exactly on its un-translated `top`, so the resolved `top` value
- * already IS the click point on that axis.
+ * `height` IS READ, NOT ASSUMED, and that is the amendment's doing. The mark used to be a fixed
+ * 1px dash centred on its own `top` by `transform: translateY(-50%)`, so the resolved `top` was
+ * the click point outright. It is now a vertical rule pinned `top: 0; bottom: 0` -- the extent is
+ * information -- so `top` is the mark's UPPER EDGE and a click there lands on the boundary. The
+ * centre is the honest point at either breakpoint, and reading the height is also what GATE 2
+ * below measures, so the two uses keep each other honest.
  */
-const laneMarkPoint = (page: Page, blockId: string): Promise<{ x: number; y: number }> =>
+const laneMarkBox = (page: Page, blockId: string): Promise<{
+  readonly x: number; readonly y: number; readonly height: number; readonly blockHeight: number;
+}> =>
   page.evaluate((id) => {
     const el = document.getElementById(id);
     if (el === null) throw new Error(`no rendered block has id ${id}`);
@@ -86,8 +90,20 @@ const laneMarkPoint = (page: Page, blockId: string): Promise<{ x: number; y: num
       left = rect.width - right - width;
     }
     const top = Number.parseFloat(cs.top);
-    return { x: rect.left + left + width / 2, y: rect.top + top };
+    const height = Number.parseFloat(cs.height);
+    return {
+      x: rect.left + left + width / 2,
+      y: rect.top + top + height / 2,
+      height,
+      blockHeight: rect.height,
+    };
   }, blockId);
+
+/** A peer's ink on `handle` -- the only thing that can light a lane mark for THIS reader. */
+const peerComments = (s: Session, handle: string, body: string): void => {
+  const filed = zettel(["--agent", "agent/peer", "comment", s.rec, handle, body], s.home);
+  expect(filed.status, filed.stderr || filed.stdout).toBe(0);
+};
 
 // GATE 6, in a real layout. The unit test proves the shell's bookkeeping; this proves the
 // GEOMETRY: one reservation, one visible occupant, and the rail not buried in the dock/rail
@@ -199,7 +215,7 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
 
     // SCOPE. A real click on the lane mark's own computed position -- not a call into
     // application code -- so this exercises the exact hit test Task 9 fixed.
-    const point = await laneMarkPoint(page, block);
+    const point = await laneMarkBox(page, block);
     await page.mouse.click(point.x, point.y);
     await expect(page.locator(".changes-scope")).toHaveAttribute("data-handle", block);
     await expect.poll(() => page.locator(".changes-act").count()).toBeGreaterThan(0);
@@ -262,6 +278,12 @@ test("below 759px, a real click on the lane mark still scopes the pane (Task 9's
     await typeInto(page, "a narrow viewport paragraph for the lane mark click test", 5);
 
     const block = await waitForBlockHandle(s, "a narrow viewport paragraph for the lane mark");
+    // A PEER HAS TO WRITE FOR THERE TO BE A MARK AT ALL. Since amendment 1 the lane is absent by
+    // default and present only where the block changed since this reader's anchor -- and a
+    // reader's own writes are never unread. This paragraph was typed in this browser, so without
+    // somebody else's ink there is nothing here to click, and the fixture would be testing the
+    // hit test against a mark that does not exist.
+    peerComments(s, block, "does this still read at this width?");
     await expect(page.locator(`#editor [id="${block}"]`))
       .toHaveAttribute("data-lane-mark", /.+/, { timeout: 10_000 });
 
@@ -277,11 +299,105 @@ test("below 759px, a real click on the lane mark still scopes the pane (Task 9's
     expect(geometry.markTop, "fixture: below 759px the mark must sit ABOVE the block, not beside it")
       .toBeLessThan(geometry.blockTop);
 
-    const point = await laneMarkPoint(page, block);
+    const point = await laneMarkBox(page, block);
+    // The mark STAYS above the block, AND IT IS THERE AT ALL. In the gutter the rule is pinned
+    // `top: 0; bottom: 0` and spans its block on purpose; up here `top` is negative, so that same
+    // bottom edge would run the box down through the middle of the prose -- a strikethrough, not
+    // a mark. The narrow band's explicit height is what prevents that, and these are its two
+    // failure directions: delete the height and the box either stretches into the block or
+    // collapses to nothing, depending on what is left beside it. Every other assertion in this
+    // file passes straight over both.
+    expect(point.height, "the narrow-band mark must be visible at all").toBeGreaterThan(0);
+    expect(geometry.markTop + point.height, "the narrow-band mark must not reach into the block")
+      .toBeLessThanOrEqual(geometry.blockTop);
     await page.mouse.click(point.x, point.y);
 
     await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "changes", { timeout: 10_000 });
     await expect(page.locator(".changes-scope")).toHaveAttribute("data-handle", block);
+  } finally {
+    await s.stop();
+  }
+});
+
+// GATE 1 and GATE 2, in a real layout with the real sheet -- the two claims the amendment turns
+// on, neither of which a unit test can finish. GATE 1's unit form (attribution.test.ts) proves
+// the painter emits nothing; this proves the PAGE shows nothing, through the live lit set. GATE
+// 2 has no unit form at all: "the mark spans its block" is a used height, and only a browser
+// with this stylesheet loaded computes one.
+//
+// Both are asserted on the rendered result. The lit set is the input; a version of either gate
+// that read `view.lit` would stay green while the page was covered in marks.
+test("GATE 1 & 2 -- a read document shows no marks, and a mark spans the block it marks", async ({ page }) => {
+  const s = await startSession({ prefix: "changes-lane-extent-e2e-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 }); // wide: the gutter lane exists
+    await page.goto(s.url);
+    await waitUntilReady(page);
+
+    await typeInto(page, "one short line", 5);
+    await page.keyboard.press("Enter");
+    // Long enough to wrap several times inside the measure, so its block box is multiples of the
+    // short one's. The assertion below compares MEASURED heights rather than trusting this text
+    // to wrap a particular number of times.
+    await typeInto(page, [
+      "this paragraph is deliberately long enough to wrap across several lines of the measure,",
+      "because the claim under test is that the lane mark is as tall as the block it marks and",
+      "not a dash of some fixed size parked beside it, which means the only way to see the",
+      "difference is to put a tall block and a short block on the same page and measure both.",
+    ].join(" "), 2);
+
+    const shortBlock = await waitForBlockHandle(s, "one short line");
+    const tallBlock = await waitForBlockHandle(s, "deliberately long enough to wrap");
+
+    // ---- GATE 1. Every word on this page was typed by this reader, and a reader's own writes
+    // are never unread. So the lane is EMPTY -- even though both blocks have a recorded hand,
+    // which is precisely what the retired resting state used to mark.
+    await expect(page.locator("#editor [data-lane-mark]")).toHaveCount(0);
+    // Proved against the same page a moment later carrying marks, so "zero" here is a fact about
+    // the ledger and not about a painter that never ran.
+    await expect(page.locator(`#editor [id="${shortBlock}"]`)).toHaveAttribute("data-attribution-caption", /.+/);
+
+    // ---- GATE 1, negative arm. A peer writes on each block; the page grows exactly two marks.
+    peerComments(s, shortBlock, "a peer touches the short block");
+    peerComments(s, tallBlock, "a peer touches the tall block");
+    await expect(page.locator(`#editor [id="${shortBlock}"]`))
+      .toHaveAttribute("data-lane-mark", /.+/, { timeout: 10_000 });
+    await expect(page.locator(`#editor [id="${tallBlock}"]`))
+      .toHaveAttribute("data-lane-mark", /.+/, { timeout: 10_000 });
+    await expect(page.locator("#editor [data-lane-mark]")).toHaveCount(2);
+
+    // ---- GATE 2. THIS IS THE GATE THAT FAILS IF ANYONE REINSTATES A FIXED-HEIGHT DASH.
+    const short = await laneMarkBox(page, shortBlock);
+    const tall = await laneMarkBox(page, tallBlock);
+
+    // The fixture has to be worth measuring: if both blocks were the same height, "taller" would
+    // pass on two dashes of equal size.
+    expect(tall.blockHeight, "fixture: the tall block must genuinely wrap to several lines")
+      .toBeGreaterThan(short.blockHeight * 2.5);
+
+    expect(tall.height, "a mark on a tall block must be taller than one on a short block")
+      .toBeGreaterThan(short.height);
+    // And the strong form, which "taller" alone does not give: each mark is its OWN block's
+    // height. A rule that scaled with the block by any other rule -- half of it, a fixed
+    // multiple, the first N lines -- would satisfy "taller" and still not say *this much of it*.
+    expect(short.height).toBeCloseTo(short.blockHeight, 1);
+    expect(tall.height).toBeCloseTo(tall.blockHeight, 1);
+
+    // ---- AND THE MARK SURVIVES BEING ASKED ABOUT. Hover puts the initials pill in the gutter,
+    // and the sheet used to hide the mark while it showed -- correct when both were the same
+    // 1rem slot, wrong now that the mark is a rule as tall as its block. Hover resolves for the
+    // WHOLE block, so that rule blanked the lane whenever the pointer crossed the prose: the one
+    // thing in the gutter carrying information, gone at the moment the reader asked who. Nothing
+    // else in this file would notice, because every other measurement here is taken with the
+    // pointer parked outside the editor.
+    await page.locator(`#editor [id="${tallBlock}"]`).hover();
+    await expect(page.locator(`#editor [id="${tallBlock}"].zattrib-hover`)).toHaveCount(1);
+    const hovered = await page.evaluate((id) => {
+      const cs = getComputedStyle(document.getElementById(id)!, "::after");
+      return { opacity: Number.parseFloat(cs.opacity), height: Number.parseFloat(cs.height) };
+    }, tallBlock);
+    expect(hovered.opacity, "hovering a changed block must not blank its mark").toBeGreaterThan(0);
+    expect(hovered.height, "and must not shrink it either").toBeCloseTo(tall.blockHeight, 1);
   } finally {
     await s.stop();
   }

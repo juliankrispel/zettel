@@ -1120,25 +1120,35 @@ a.floating-link-target:focus-visible {
 }
 #editor:focus { outline: none; }
 
-/* The lane mark: one mark, three depths. Resting is a hairline rule saying "this block has a
-   recorded hand"; lit is the same rule in amber, meaning "changed since you last read"; hover
-   swaps in the seat's initials. The pill's geometry is the retired L1 avatar's, absorbed here
-   rather than lapsing -- including the blockquote offset and the narrow-viewport fallback. */
+/* The lane mark: ABSENT BY DEFAULT, present only when the block changed since the reader's
+   anchor. There is one state and it is amber -- a VERTICAL rule spanning the block's height,
+   with the seat's initials on hover and a click that scopes the changes pane (main.ts).
+
+   THE RESTING HAIRLINE IS GONE, not restyled. "This block has a recorded hand" is true of every
+   block, so it was a mark beside everything, always -- furniture between the contents outline and
+   the prose, competing with the one piece of gutter furniture that earns its place. See amendment
+   1 to the changes-pane spec.
+
+   THE RULE IS VERTICAL AND SPANS ITS BLOCK, and nothing may pin its height in the gutter: the
+   extent is information ("this block, this much of it"), and it is what stops a mark in the left
+   margin reading as a bullet in a document full of lists. `top: 0; bottom: 0` rather than a
+   height, so the box IS the block's box. lane-mark-style.test.ts and the e2e height gate both
+   fail if a fixed height comes back. (The one place a height is legal, and required, is the
+   collapsed-lane band at the bottom of this section.)
+
+   The pill's geometry is the retired L1 avatar's, absorbed here rather than lapsing -- including
+   the blockquote offset and the narrow-viewport fallback, which now answer for the amber state
+   alone because it is the only state there is. */
 #editor [data-lane-mark] { position: relative; }
-#editor [data-lane-mark]::after {
+#editor [data-lane-mark][data-lane-lit]::after {
   content: "";
   position: absolute;
   right: calc(100% + var(--zattrib-gap));
-  top: 0.5lh;
-  width: 0.9rem;
-  height: 1px;
-  background: rgb(var(--ink-muted-rgb) / 0.32);
-  transform: translateY(-50%);
-  transition: background 140ms ease, opacity 140ms ease;
-}
-#editor [data-lane-mark][data-lane-lit]::after {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 1px;
   background: rgb(var(--accent-rgb) / 0.85);
-  height: 2px;
 }
 #editor [data-lane-mark]::before {
   content: attr(data-lane-mark);
@@ -1169,14 +1179,35 @@ a.floating-link-target:focus-visible {
   transition: opacity 140ms ease 100ms;
 }
 #editor [data-lane-mark].zattrib-hover::before { opacity: 0.82; }
-#editor [data-lane-mark].zattrib-hover::after { opacity: 0; }
-/* A pill beside an indented block needs the indent's own offset, or it collides with the rule. */
+/* THE MARK DOES NOT MOVE OVER FOR THE PILL, and that changed with the amendment. There was a
+   `.zattrib-hover::after { opacity: 0 }` here, and it was right for what the mark used to be:
+   a 0.9rem dash and a 1.08rem pill fighting over one slot, so the pill took it. The mark is now
+   a rule as tall as its block, hover is resolved for the WHOLE block (`syncHoverCaption` walks
+   `closest` from wherever the pointer is, including the prose), and that rule therefore blanked
+   the lane whenever a reader moved the mouse across a changed paragraph -- hiding the one thing
+   in the gutter that carries information, at the exact moment the reader asked about it. The
+   pill is a chip ON the rule now; they no longer compete: it is wider than the 2px it crosses,
+   so the rule shows as a tint at its right edge, which ties the two together rather than
+   obscuring either. The pill itself is untouched. */
+/* A pill beside an indented block needs the indent's own offset, or it collides with the rule.
+   The rule's own selector must carry `[data-lane-lit]` too: the base rule above now has two
+   attribute selectors, so a `blockquote[data-lane-mark]::after` would LOSE to it on specificity
+   and the indent offset would silently stop applying. */
 #editor blockquote[data-lane-mark]::before { right: calc(100% + var(--zattrib-gap) + 0.65rem); }
-#editor blockquote[data-lane-mark]::after { right: calc(100% + var(--zattrib-gap) + 0.65rem); }
+#editor blockquote[data-lane-mark][data-lane-lit]::after { right: calc(100% + var(--zattrib-gap) + 0.65rem); }
 
-/* Below the dock's narrow breakpoint the lane has collapsed: there is no gutter to sit in, so
-   both the resting rule and the lit state move ABOVE the block. The lit state needs this answer
-   as much as the pill does -- that is why the geometry travelled with the merge. */
+/* Below the dock's narrow breakpoint the lane has collapsed: there is no gutter for a vertical
+   rule to stand in, so the mark moves ABOVE the block.
+
+   THE EXPLICIT HEIGHT IS LOAD-BEARING HERE AND ONLY HERE, and it is the one thing in this band
+   that must not be deleted for tidiness. The wide rule spans its block with `top: 0; bottom: 0`
+   and no height; up here `top` is negative, so an inherited `bottom: 0` would run the box from
+   above the block all the way down to the block's own bottom -- a rule drawn through the middle
+   of the prose, reading as a strikethrough. A pinned height resolves that over-constraint in the
+   height's favour (CSS 2.1 10.6.4: with top, height and bottom all set, `bottom` is ignored), so
+   the height is what holds the box up here AND what keeps it from collapsing to nothing. An
+   explicit `bottom: auto` alongside it would be inert -- it was written and then removed once a
+   mutation proved it could not fail. */
 @media (max-width: 759px) {
   #editor [data-lane-mark]::before {
     left: 0;
@@ -1185,15 +1216,12 @@ a.floating-link-target:focus-visible {
     width: auto;
     text-align: left;
   }
-  #editor [data-lane-mark]::after {
+  #editor [data-lane-mark][data-lane-lit]::after {
     left: 0;
     right: auto;
     top: -0.55em;
     width: 1.6rem;
-  }
-  #editor [data-lane-mark][data-lane-lit]::after {
-    left: 0;
-    right: auto;
+    height: 2px;
   }
 }
 
