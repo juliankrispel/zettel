@@ -114,6 +114,71 @@ export interface ActBlock {
 /** The answer for an act with no canonical log position. Shared, so it allocates nothing. */
 const NO_BLOCKS: readonly ActBlock[] = Object.freeze([]);
 
+// ---------------------------------------------------------------------------------------------
+// THE WHERE-LIST IS GROUPED, NOT ENUMERATED (amendment 2 to the changes-pane spec)
+//
+// The original spec said an act names "the blocks the transaction touched … named by their
+// nearest heading and handle". Taken literally that is one breadcrumb per block, comma-joined
+// into prose, and on `hosted-workspace.zettel` it rendered ONE section title eight times in a
+// single paragraph -- each copy truncated at the same character count, roughly four hundred
+// characters spent to say *four revisions, mostly in the Architecture section*.
+//
+// A card says WHERE THE WORK HAPPENED, which is a section and a count. Block paths belong in the
+// expansion, where each one gets its own line and its own ink.
+// ---------------------------------------------------------------------------------------------
+
+/** How much of a section heading is enough to recognise the section. */
+const SECTION_LABEL_CHARS = 40;
+
+/** A block standing under no heading is not nameless. It is somewhere else. */
+const NO_SECTION = "elsewhere";
+
+/**
+ * A heading, reduced to the name of its section.
+ *
+ * Headings in these records are overwhelmingly `Topic: elaboration`, so the colon (or the dash
+ * doing the same job) is where the name ends: *"Architecture: the easiest thing that is also the
+ * right thing"* is the **Architecture** section. Past that, a word boundary -- never a character
+ * count. `the right t…` is worse than omitting the item, because a label cut mid-word cannot be
+ * recognised OR searched for, and the shipped card produced eight of them in a row.
+ *
+ * A word longer than the budget is kept whole rather than split: the rule is "never mid-word",
+ * and one long label is a smaller cost than an unrecognisable one.
+ */
+export const sectionLabel = (heading: string | undefined): string => {
+  const full = heading?.replace(/\s+/g, " ").trim() ?? "";
+  if (full === "") return NO_SECTION;
+  const cut = /^(.*?)(?:\s*[:–—]|\s+-\s+)/.exec(full);
+  const named = (cut?.[1] ?? full).trim();
+  if (named === "") return NO_SECTION;
+  if (named.length <= SECTION_LABEL_CHARS) return named;
+  const boundary = named.slice(0, SECTION_LABEL_CHARS + 1).lastIndexOf(" ");
+  return boundary <= 0 ? named : `${named.slice(0, boundary).trimEnd()}…`;
+};
+
+export interface SectionCount {
+  readonly label: string;
+  readonly count: number;
+}
+
+/**
+ * The sections a run of blocks touched, with how many blocks each holds.
+ *
+ * ORDERED BY COUNT, DESCENDING. Where the work happened is the signal; document order is not --
+ * a card whose loudest section is third tells you the wrong thing first. Ties break on the label
+ * so a repaint cannot reshuffle a card that did not change.
+ */
+export const sectionCounts = (blocks: readonly ActBlock[]): readonly SectionCount[] => {
+  const counts = new Map<string, number>();
+  for (const block of blocks) {
+    const label = sectionLabel(block.heading);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+};
+
 /** One block's text on either side of one act. Built on demand -- see `actInk`. */
 export interface ActInk {
   readonly key: string;
@@ -388,11 +453,14 @@ export interface ChangesView {
   /**
    * What has arrived since this reader was last here, for the pane's own summary line.
    *
-   * `rows` counts GROUPS holding at least one unread member, because a row is what the reader
-   * will see marked -- a summary that promised six and marked two would be describing the
-   * transactions rather than the ledger. `hands` counts the distinct seats behind them.
+   * `acts` counts unread TRANSACTIONS, which is the same unit every card counts. It used to
+   * count groups, on the reasoning that a row is what the reader will see marked -- and that put
+   * *"Nothing new since you were last here — 1 act in all"* directly above a card reading *"4
+   * revisions"*, two true numbers that read as a contradiction because they measured different
+   * things without saying so (amendment 2). One unit, said the same way in both places, and the
+   * cards now sum to the header. `hands` counts the distinct seats behind them.
    */
-  readonly since: { readonly rows: number; readonly hands: number };
+  readonly since: { readonly acts: number; readonly hands: number };
 }
 
 /**
@@ -412,10 +480,11 @@ export const changesView = (
   }
   const groups = groupActs(scoped);
   const hands = new Set<string>();
-  let rows = 0;
+  let unreadActs = 0;
   for (const group of groups) {
-    if (!group.acts.some((act) => !readFiles.has(act.file))) continue;
-    rows++;
+    const unread = group.acts.filter((act) => !readFiles.has(act.file)).length;
+    if (unread === 0) continue;
+    unreadActs += unread;
     hands.add(group.seat);
   }
   return {
@@ -423,7 +492,7 @@ export const changesView = (
     groups,
     lit,
     unseen: acts.some((act) => !readFiles.has(act.file)),
-    since: { rows, hands: hands.size },
+    since: { acts: unreadActs, hands: hands.size },
   };
 };
 

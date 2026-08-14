@@ -2237,15 +2237,34 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
   font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; }
 
 .changes-act { border-top: 1px solid rgb(var(--accent-rgb) / 0.14); padding-bottom: 0.2rem; }
-.changes-act-go { display: flex; gap: 0.5rem; align-items: baseline; justify-content: space-between;
+/* THREE LINES COLLAPSED, and the card is laid out as lines rather than as a row with things in
+   it, because that is the constraint amendment 2 imposes: two lines inside the button, the
+   expand control below it. `.changes-act-line` is a BLOCK, so a where-list that grows cannot
+   push a second column out of the card -- it wraps within its own line and clips. */
+.changes-act-go { display: flex; flex-direction: column; gap: 0.15rem; align-items: stretch;
   width: 100%; border: 0; background: none; font: inherit; text-align: left;
   padding: 0.45rem 0.2rem 0.2rem; cursor: pointer; color: inherit; }
 .changes-act-go:hover { background: rgb(var(--accent-rgb) / 0.04); }
 .changes-act-go:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -2px; }
-.changes-act-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem; min-width: 0; }
+.changes-act-line { display: block; min-width: 0; }
+.changes-act-head { display: flex; gap: 0.5rem; align-items: baseline; justify-content: space-between; }
 /* The verb is what differs between rows, so it is what carries the weight. */
 .changes-act-verb { font-size: 0.76rem; font-weight: 600; color: var(--ink); }
-.changes-act-places { font-size: 0.68rem; color: var(--ink-subtle); min-width: 0; }
+/* ONE LINE, ALWAYS. `Architecture 8 · Presence 1` is short by construction -- three sections at
+   most, each label cut at its first colon -- and the ellipsis is the backstop for the heading
+   long enough to survive that cut. Never `flex-wrap`: a second row here is the fourth line the
+   card is not allowed to have. */
+.changes-act-places { display: block; font-size: 0.68rem; color: var(--ink-subtle);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changes-act-section { color: var(--ink-soft); }
+.changes-act-section-count { color: var(--ink-caption); font-variant-numeric: tabular-nums; }
+.changes-act-more { color: var(--ink-caption); font-style: italic; }
+/* The detail: one line per changed block, each with its own excerpt. This is where the block
+   paths the collapsed card stopped enumerating actually live. */
+.changes-detail { padding-left: 0.2rem; }
+.changes-blocks { list-style: none; margin: 0; padding: 0; }
+.changes-block { padding: 0.2rem 0 0.1rem; }
+.changes-block .changes-act-where { display: block; font-size: 0.66rem; margin-bottom: 0.1rem; }
 /* The address, visually distinct from the verb: the section quiet, the block itself in the
    document's own voice, so two rows under one heading cannot look alike. */
 .changes-act-where { display: inline; }

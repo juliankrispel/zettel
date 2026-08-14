@@ -1083,17 +1083,22 @@ const paintChanges = (): void => {
   changesControl.setState({ open: changesOpen, unseen: view.unseen });
   if (!changesOpen) return;
   const source = client;
-  // THE INK IS THE ROW, so every row is handed its own -- which is what makes this the one place
-  // the replays are counted. `groupInk` costs two `docAt` reads per ROW regardless of how many
-  // transactions the run holds, and `changesInk` memoizes on the span the ink was read from, so a
-  // repaint that changed nothing replays nothing.
+  // THE INK IS THE OPENED ROW, and this is the one place the replays are counted. `groupInk`
+  // costs two `docAt` reads per row regardless of how many transactions the run holds, and
+  // `changesInk` memoizes on the span the ink was read from, so a repaint that changed nothing
+  // replays nothing.
+  //
+  // ONLY OPENED ROWS PAY, since amendment 2. The collapsed card is three lines -- what happened,
+  // where, and the door -- so a pane showing forty closed rows now replays the document ZERO
+  // times where it used to replay it eighty. That is not an optimisation bolted on: it is what
+  // taking the ink off the collapsed card means, and putting the read back on every row would
+  // quietly restore the cost with nothing on screen to show for it.
   const ink = new Map<string, readonly ActInk[]>();
   const memberInk = new Map<string, readonly ActInk[]>();
   if (source !== null) {
     for (const group of view.groups) {
-      ink.set(group.key, changesInk(group, source));
-      // Only an OPENED run pays per-transaction. A closed one is a single row and reads as one.
       if (!expandedRows.has(group.key)) continue;
+      ink.set(group.key, changesInk(group, source));
       for (const act of group.acts) memberInk.set(act.file, actInk(act, source));
     }
   }
