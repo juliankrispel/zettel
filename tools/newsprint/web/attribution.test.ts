@@ -250,7 +250,7 @@ test("DOM: masthead italicizes agent-shaped seats and block captions skip empty 
   const empty = document.createElement("p");
   empty.dataset["z"] = "m:1";
   editorEl.append(p, empty);
-  applyBlockCaptions(editorEl, [{ blockId: "m:0", seat: "julian", others: 0 }]);
+  applyBlockCaptions(editorEl, [{ blockId: "m:0", seat: "julian", others: 0 }], undefined, new Set(["m:0"]));
   expect(p.getAttribute("data-attribution-caption")).toContain("julian");
   expect(p.getAttribute("data-lane-mark")).toBe("J");
   expect(p.style.getPropertyValue("--zattrib-color")).not.toBe("");
@@ -350,6 +350,11 @@ test("a paint scheduled before the editor was torn down skips rather than throwi
 });
 
 describe("the lane mark", () => {
+  // ABSENT BY DEFAULT (amendment 1). The mark is not three depths of an always-present object:
+  // it exists only where the block changed since this reader's anchor. Every gate below reads
+  // the RENDERED RESULT -- what is in the editor -- rather than the lit set it was handed. A
+  // version of gate 1 that counted `lit` instead would stay green while the page was covered in
+  // marks, because the lit set is the input, not the outcome.
   const litFixture = () => {
     const editorEl = document.createElement("div");
     const p = document.createElement("p");
@@ -363,43 +368,110 @@ describe("the lane mark", () => {
     { blockId: "seed:0", seat: "julian", others: 0 },
     { blockId: "seed:10", seat: "cc/review", others: 1 },
   ];
+  const marks = (editorEl: HTMLElement): readonly HTMLElement[] =>
+    [...editorEl.querySelectorAll<HTMLElement>("[data-lane-mark]")];
 
-  // RESTING: every block with a recorded hand carries the mark. That is the hairline rule;
-  // the initials only appear on hover, which is CSS, not this function's business.
-  test("a block with a recorded hand carries the lane mark and its seat colour", () => {
-    const { editorEl, p } = litFixture();
-    applyBlockCaptions(editorEl, captions);
+  // GATE 1. Over a document this reader has seen in full, the editor contains ZERO lane marks --
+  // even though both blocks have a recorded hand, which is exactly what the retired resting state
+  // used to mark. The lane is empty and the contents outline has the gutter to itself.
+  test("GATE 1 -- an unchanged block has no mark: a fully-read document renders none at all", () => {
+    const { editorEl, p, quote } = litFixture();
+    applyBlockCaptions(editorEl, captions, undefined, new Set());
 
-    expect(p.getAttribute("data-lane-mark")).toBe("J");
-    expect(p.style.getPropertyValue("--zattrib-color")).not.toBe("");
+    expect(marks(editorEl)).toHaveLength(0);
+    expect(p.hasAttribute("data-lane-mark")).toBe(false);
+    expect(quote.hasAttribute("data-lane-mark")).toBe(false);
+    // The caption itself is NOT lane furniture -- it is the block's aria label and title -- so it
+    // survives. This is the line that keeps gate 1 about the mark rather than about attribution.
+    expect(p.getAttribute("data-attribution-caption")).toContain("julian");
   });
 
-  // LIT: reader-local, and the ONLY input is the passed set. There is no clock and no seq here.
-  test("only the blocks named as changed-since-read are lit", () => {
+  // GATE 1, negative arm. A gate that only ever asserts zero passes on a painter that draws
+  // nothing at all, which is the same page from the reader's side and a different bug.
+  test("GATE 1 negative arm -- a document with fresh ink has exactly as many marks as changed blocks", () => {
+    const { editorEl, p, quote } = litFixture();
+
+    applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
+    expect(marks(editorEl)).toHaveLength(1);
+    expect(marks(editorEl)[0]).toBe(quote);
+
+    applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:0", "seed:10"]));
+    expect(marks(editorEl)).toHaveLength(2);
+    expect(marks(editorEl)).toEqual([p, quote]);
+  });
+
+  // The mark and the paint condition are set TOGETHER or not at all. A block carrying one without
+  // the other is either an unpaintable hit target or an unfindable painted rule.
+  test("a present mark always carries the sheet's paint condition, and an absent one carries neither", () => {
     const { editorEl, p, quote } = litFixture();
     applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
 
+    expect(quote.getAttribute("data-lane-mark")).toBe("R+1"); // `initialOf` takes the LAST path
+    expect(quote.hasAttribute("data-lane-lit")).toBe(true);   // segment: "cc/review" is R, not C.
+    expect(p.hasAttribute("data-lane-mark")).toBe(false);
     expect(p.hasAttribute("data-lane-lit")).toBe(false);
-    expect(quote.hasAttribute("data-lane-lit")).toBe(true);
   });
 
-  test("a repaint with an empty lit set clears every lit mark rather than leaving it burning", () => {
+  // GATE 6. Reading is what clears a mark, and a repaint carrying a stale lit set is the way one
+  // would come back from the dead. The painter clears every mark it is not told about -- the
+  // ledger seam the amendment explicitly leaves alone.
+  test("GATE 6 -- a repaint whose lit set no longer names a block removes its mark entirely", () => {
     const { editorEl, quote } = litFixture();
     applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
+    expect(marks(editorEl)).toHaveLength(1);
+
     applyBlockCaptions(editorEl, captions, undefined, new Set());
 
+    expect(marks(editorEl)).toHaveLength(0);
     expect(quote.hasAttribute("data-lane-lit")).toBe(false);
-    // Resting, and still a recorded hand. `initialOf` takes the LAST path segment's first
-    // letter, so "cc/review" is R, not C -- check `mention-menu.ts` before changing this.
-    expect(quote.getAttribute("data-lane-mark")).toBe("R+1");
+    // Not merely un-lit: the whole mark is gone, so there is nothing left to hover or click.
+    expect(quote.hasAttribute("data-lane-mark")).toBe(false);
   });
 
-  test("hover resolves to the deepest marked block, as the avatar did", () => {
+  // GATE 4. Hover is a preview of the click, so it may only exist where the click does. The
+  // resolver finds its subject with `closest("[data-lane-mark]")`, which is why an unchanged
+  // block is unhoverable by construction rather than by a second condition.
+  test("GATE 4 -- hover reaches a changed block and never an unchanged one", () => {
+    const { editorEl, p, quote } = litFixture();
+    document.body.append(editorEl);
+    try {
+      p.append(document.createTextNode("an unchanged paragraph"));
+      const inQuote = document.createElement("span");
+      inQuote.textContent = "fresh ink";
+      quote.append(inQuote);
+      applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
+      syncHoverCaption(editorEl);
+
+      inQuote.dispatchEvent(new Event("pointermove", { bubbles: true }));
+      expect(quote.classList.contains("zattrib-hover")).toBe(true);
+
+      p.dispatchEvent(new Event("pointermove", { bubbles: true }));
+      expect(p.classList.contains("zattrib-hover")).toBe(false);
+      // And the hover it had leaves with the pointer, rather than the last marked block staying
+      // lit up while the reader is somewhere else entirely.
+      expect(quote.classList.contains("zattrib-hover")).toBe(false);
+    } finally {
+      editorEl.remove();
+    }
+  });
+
+  test("hover resolves to the deepest MARKED block, as the avatar did", () => {
     const { editorEl, p } = litFixture();
     const nested = document.createElement("span");
+    nested.dataset["z"] = "seed:5";
+    const leaf = document.createElement("em");
+    nested.append(leaf);
     p.append(nested);
-    applyBlockCaptions(editorEl, captions);
+    applyBlockCaptions(
+      editorEl,
+      [...captions, { blockId: "seed:5", seat: "advisor/claude", others: 0 }],
+      undefined,
+      new Set(["seed:0", "seed:5"]),
+    );
 
-    expect(nested.closest("[data-lane-mark]")).toBe(p);
+    // Both ancestors are marked; the inner one wins, which is the behaviour the retired avatar
+    // had and the reason the resolver uses `closest` rather than a top-level scan.
+    expect(leaf.closest("[data-lane-mark]")).toBe(nested);
+    expect(p.hasAttribute("data-lane-mark")).toBe(true);
   });
 });

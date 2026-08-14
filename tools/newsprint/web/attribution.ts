@@ -206,21 +206,38 @@ export const renderMastheadAttribution = (host: HTMLElement, masthead: MastheadA
 };
 
 /**
- * The lane mark: one mark, three depths.
+ * The lane mark: ABSENT BY DEFAULT, present only when it has something to say.
  *
- *   resting  a hairline rule           -- this block has a recorded hand
- *   lit      the same rule, in amber   -- changed since you last read (reader-local)
- *   hover    the seat's initials       -- who (CSS; the text rides on `data-lane-mark`)
+ *   default            nothing                                   --
+ *   changed            a VERTICAL rule in amber, spanning        changed since you last read
+ *                      the block's height                        (reader-local)
+ *   hover, on a mark   the seat's initials, today's pill          who
+ *   click, on a mark   scopes the changes pane to this block      why       (main.ts)
  *
- * This ABSORBS the standalone L1 avatar rather than sitting beside it: the avatar's geometry
- * claims -- the blockquote offset, and the sub-760px fallback where the lane collapses and the
- * mark moves above its block -- travel to the merged mark, because the amber state needs that
- * narrow-viewport answer too and today's tick does not have one.
+ * This replaces "one mark, three depths" (amendment 1 to the changes-pane spec). The resting
+ * hairline said "this block has a recorded hand", which is true of every block in the document
+ * -- a mark beside everything, always, which a reader learns within a day to stop looking at.
+ * The lane is where the amber has to work, so the lane is kept empty until there is amber.
+ *
+ * Hover is CONDITIONAL ON CLICK, and that is a delivery rule, not a taste: initials on hover are
+ * a preview of a destination. `main.ts` wires the click to `openChanges(block.id, ...)`, and if
+ * that wiring ever leaves, the pill leaves with it rather than telling a reader a name and
+ * offering nothing to do about it.
+ *
+ * The vertical rule SPANS THE BLOCK because the extent is information -- it says *this block,
+ * this much of it* -- and because a short horizontal dash in the left margin reads as list
+ * furniture in a document full of lists. In the gutter the height is the block's and the sheet
+ * may not pin it; the one exception is below 760px, where the lane has collapsed, there is no
+ * gutter to stand in, and the mark falls back to sitting above its block.
+ *
+ * The retired L1 avatar's geometry claims still travel -- the blockquote offset, and the
+ * sub-760px fallback where the lane collapses and the mark moves above its block -- and they now
+ * apply to the amber state alone, since it is the only state there is.
  *
  * `lit` is a set of `agent:counter` block keys, supplied by the caller from the reader-local
  * read ledger. It is not derived here and it is not persisted here: this function paints what
  * it is told, and clears every mark it is not told about, so a stale lit block cannot survive
- * a repaint.
+ * a repaint. That seam is unchanged by the amendment; only what an unlit block gets is.
  */
 export const applyBlockCaptions = (
   editorEl: HTMLElement,
@@ -246,11 +263,21 @@ export const applyBlockCaptions = (
     if (caption === undefined || key === undefined) continue;
     const time = formatClaimedTime(caption.time, now);
     el.setAttribute("data-attribution-caption", captionText(caption, now));
-    el.setAttribute("data-lane-mark", laneMarkText(caption));
-    if (lit.has(key)) el.setAttribute("data-lane-lit", "");
     el.setAttribute("data-attribution-time", time.text);
     el.setAttribute("aria-label", `${captionText(caption, now)}; ${time.exact}`);
     el.style.setProperty("--zattrib-color", agentColor(caption.seat));
+    // ABSENT BY DEFAULT. A block with a recorded hand and nothing new to say gets its caption
+    // (which is aria and title, not lane furniture) and no mark at all. `data-lane-mark` is the
+    // selector everything downstream keys on -- the sheet's rule, the hover resolver below, and
+    // main.ts's click-to-scope -- so an unchanged block is untouchable and unhoverable by
+    // construction rather than by a second condition each of those three has to remember.
+    if (!lit.has(key)) continue;
+    // Set TOGETHER, always. `data-lane-mark` carries the pill's text and is what the hit tests
+    // find; `data-lane-lit` is what the sheet paints under. Two attributes for one state is
+    // deliberate belt-and-braces after the amendment: a future edit that reinstates a resting
+    // mark by emitting `data-lane-mark` for every block still paints nothing.
+    el.setAttribute("data-lane-mark", laneMarkText(caption));
+    el.setAttribute("data-lane-lit", "");
   }
 };
 
