@@ -23,6 +23,28 @@ test("the masthead carries a plain anchor to the shelf at the server root", () =
   expect(link!.closest("header#masthead"), "it belongs to the masthead").not.toBeNull();
 });
 
+test("the way out is a glyph that keeps the word's accessible name", () => {
+  document.documentElement.innerHTML = html;
+  const link = document.querySelector<HTMLAnchorElement>("#shelf-link")!;
+
+  // AN ICON LOSES ITS NAME SILENTLY. Replacing the word "documents" with a picture removes the
+  // only thing a screen reader had to read, and nothing about the page looks wrong afterwards --
+  // it is the swap's whole failure mode, and it is why the spec's instruction is "becomes an
+  // icon, KEEPING its accessible name" rather than just "becomes an icon".
+  expect(link.getAttribute("aria-label")).toBe("documents");
+  expect(link.textContent?.trim(), "an icon, not a word").toBe("");
+
+  // THE ICON IS INLINE, and that is the same argument as the anchor's real `href`. Every other
+  // glyph in this masthead is a lucide component the bundle renders; this one cannot be, because
+  // a picture drawn by the script that failed to load leaves an empty box exactly where the only
+  // escape route was. Asserted against the shipped MARKUP, because that is what makes it true on
+  // a page that booted nothing.
+  const icon = link.querySelector("svg");
+  expect(icon, "the glyph must be in the markup, not rendered by the bundle").not.toBeNull();
+  expect(icon!.getAttribute("aria-hidden"), "the svg must not compete with the label").toBe("true");
+  expect(html).toContain("<svg class=\"shelf-link-icon\"");
+});
+
 test("the shelf link is a sibling of the masthead grid, not a cell inside it", () => {
   document.documentElement.innerHTML = html;
   const inner = document.querySelector(".masthead-inner")!;

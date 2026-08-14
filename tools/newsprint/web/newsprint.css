@@ -184,13 +184,25 @@ header#masthead {
    is the first thing in the tab order on every page. */
 #shelf-link {
   flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
   padding: 0.15rem max(0.6rem, 1vw) 0.15rem max(1rem, 2vw);
   color: var(--ink-muted);
   text-decoration: none;
-  letter-spacing: 0.08em;
-  text-transform: lowercase;
-  white-space: nowrap;
   border-radius: 2px;
+  /* The `letter-spacing`, `text-transform: lowercase` and `white-space: nowrap` that stood here
+     were typography for the word "documents". A glyph needs none of it, and lowercasing a picture
+     is a no-op that only confuses the next reader -- the same note `#theme-toggle` carries about
+     `text-transform` on an arrow. */
+}
+.shelf-link-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 /* F6's control: INVISIBLE UNTIL FOCUSED, so a shortcut gains a home without the chrome gaining
    a surface. Not `display: none` and not `visibility: hidden` -- either would take it out of the
@@ -223,7 +235,9 @@ header#masthead {
   outline: 2px solid rgb(var(--accent-rgb) / 0.7);
   outline-offset: 1px;
 }
-#shelf-link:hover { color: var(--ink); text-decoration: underline; }
+/* No underline on hover: there is no text to underline. Colour carries it, as it does for
+   every other glyph in this masthead. */
+#shelf-link:hover { color: var(--ink); }
 #shelf-link:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 1px; }
 
 .masthead-inner {

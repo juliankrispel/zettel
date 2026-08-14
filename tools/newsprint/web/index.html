@@ -26,8 +26,22 @@
     <header id="masthead">
       <!-- The way back out. A plain anchor to the server root, not a scripted control: the shelf
            is at the origin whatever document this is, and a navigation affordance that stops
-           working when the bundle fails to load is the one you needed most at that moment. -->
-      <a id="shelf-link" href="/" title="every document on this server">documents</a>
+           working when the bundle fails to load is the one you needed most at that moment.
+
+           THE ICON IS INLINE SVG, AND THAT IS THE SAME ARGUMENT. Every other glyph on this page
+           is a lucide component rendered by the bundle; this one cannot be, because a picture
+           drawn by the script that failed to load leaves an empty box where the only escape
+           route was. Twelve lines of markup, and the link works on a page that booted nothing.
+
+           `aria-label` carries the name the word used to carry: the accessible name is
+           "documents" whether it is drawn as a word or as two pages. -->
+      <a id="shelf-link" href="/" aria-label="documents" title="every document on this server">
+        <svg class="shelf-link-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M9 3h5l4 4v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+          <path d="M14 3v4h4" />
+          <path d="M4.5 8v10.5A2.5 2.5 0 0 0 7 21h7" />
+        </svg>
+      </a>
       <!-- F6's home. The keyboard-help popover retired, and the rule that replaced it is that
            every shortcut is named by the control that performs its action -- which left F6, the
            region cycle, with nowhere to be named: regions are landmarks, not controls. Cutting
