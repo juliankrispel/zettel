@@ -272,6 +272,22 @@ export const recordDirName = (typed: string): RecordName => {
   return { kind: "ok", path: join(dirname(trimmed), corrected), corrected: corrected !== base };
 };
 
+/**
+ * The clause that names the door, for a path that is not a record while `<path>.zettel` is.
+ *
+ * `init` corrects an omitted suffix, so a person can be taught `plainbox` at birth; every open
+ * verb takes a filesystem path and would then refuse it. Rather than teach the open verbs a second
+ * opinion about names -- a fallback that opens a record the caller did not name is exactly the
+ * substitution this codebase refuses -- the refusal NAMES the record it can see. The verb still
+ * refuses; the caller still types the real path.
+ *
+ * Returns "" when there is nothing to point at, so callers concatenate unconditionally.
+ */
+export const suffixHint = (dir: string): string => {
+  const candidate = `${dir.replace(/\/+$/u, "")}${RECORD_SUFFIX}`;
+  return existsSync(join(candidate, "base.json")) ? ` — did you mean ${candidate}?` : "";
+};
+
 export interface Scan {
   /** Absolute realpaths of every record found, deduplicated. */
   readonly docs: readonly string[];
