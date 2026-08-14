@@ -106,7 +106,10 @@ export const VERBS: Record<string, VerbHelp> = {
       "global human default. A name from ZETTEL_AGENT, a worktree, or an agent-shaped\n" +
       "--agent signs the record but is NOT remembered.\n" +
       "If a record ever misbehaves, KEEP the directory — records are cheap, and a\n" +
-      "deleted misbehaving one is a diagnosis you can never re-run.",
+      "deleted misbehaving one is a diagnosis you can never re-run.\n" +
+      "A record directory is named '*.zettel' — that is how a server finds it. If\n" +
+      "you leave the suffix off, init adds it and says so; a name it cannot correct\n" +
+      "into a servable one (a dot-name, or a record inside a record) is refused.",
   },
   bootstrap: {
     usage: "zettel bootstrap [--repo] [--claude] [--user] [--check]",
