@@ -48,15 +48,20 @@
       >next region</button>
       <div class="masthead-inner">
         <div id="record-tools"></div>
-        <div id="attention"></div>
+        <!-- The three pane buttons -- Changes, Comments (only when the document has any), and
+             Notifications. This slot held `#attention`, the bell whose popover was a surface of
+             its own; the bell's LABEL survives on the Notifications button and its popover does
+             not. Three children here, three tracks in the sheet: see the warning on
+             `.masthead-inner`. -->
+        <div id="pane-buttons"></div>
         <div id="comment-controls"></div>
       </div>
       <!-- Reader-local controls stay OUTSIDE `.masthead-inner`: that grid is fixed at three tracks
-           for its three registered tools. Theme is a browser preference, and changes is a reading
-           aid; neither belongs to the record toolbar or collaborative document. -->
+           for its three registered tools. Theme is a browser preference and does not belong to
+           the record toolbar. The Changes glyph used to sit here too; it is a pane button now,
+           beside the other two, because which pane is showing is one question with one answer. -->
       <div class="masthead-local-controls">
         <span id="theme-control-host"></span>
-        <span id="changes-control-host"></span>
       </div>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record

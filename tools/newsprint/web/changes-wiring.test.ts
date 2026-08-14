@@ -20,7 +20,6 @@ import {
   CHANGES_HOST_ID,
   type ChangesPaneState,
 } from "./changes-pane.tsx";
-import { createChangesControl } from "./changes-control.tsx";
 
 const act = (file: string, handles: readonly string[], key = handles[0] ?? "k"): ChangeAct => ({
   file,
@@ -94,7 +93,7 @@ const codeOf = (source: string): string =>
 // STRUCTURAL gate because the property is structural: the ledger writer must not be reachable
 // from the pane's render path at all.
 test("neither the changes pane nor its model can reach the read ledger", () => {
-  for (const f of ["changes.ts", "changes-pane.tsx", "changes-control.tsx"]) {
+  for (const f of ["changes.ts", "changes-pane.tsx", "pane-buttons.tsx"]) {
     const code = codeOf(read(f));
     expect(code, `${f} must not import the ledger`).not.toMatch(/attention-persistence|attention-read/);
     expect(code, `${f} must not acknowledge anything`).not.toMatch(/markRead|markAttentionRead|markOwnArrivalRead/);
@@ -162,25 +161,44 @@ test("mark-mentions-read narrows to mentioning items, never the whole arrival lo
 // no dock" unconditionally. With Changes in the seat that is a lie the reader watches happen:
 // the pane opens and the very next repaint closes it. The occupant is only surrendered when
 // NOBODY is sitting in it.
-test("an ordinary repaint with no thread does not evict the changes occupant", () => {
+// The defect: an ordinary repaint -- a peer's arrival, a keypress -- surrendering the dock
+// because it happened to find no thread, evicting a Changes ledger the reader was reading.
+//
+// THE PIN GOT STRONGER WHEN THE STACK LANDED. It used to say "the eviction is conditional on
+// Changes not holding the seat", which is a rule a paint has to remember. Now a paint cannot
+// reach `setOccupant` AT ALL -- occupancy moves in exactly one function -- so the property is
+// structural rather than remembered, and that is what this asserts.
+test("an ordinary repaint cannot change what the dock is showing", () => {
   const main = codeOf(read("main.ts"));
   const paintPane = /const paintPane = [\s\S]*?\n};/.exec(main)?.[0] ?? "";
 
   expect(paintPane, "paintPane must be findable in main.ts").not.toBe("");
-  expect(paintPane).not.toMatch(/setOccupant\(view === null \? null : "margin"\)/);
-  // Giving up the seat is conditional on Changes not holding it.
-  expect(paintPane).toMatch(/!changesOpen[\s\S]{0,80}setOccupant\(null\)/);
+  expect(paintPane, "a repaint must not touch dock occupancy").not.toMatch(/setOccupant/);
+  expect(paintPane, "a repaint must not move the stack either").not.toMatch(/setPaneStack/);
+
+  // ...and the one place it DOES move is one place: `setPaneStack` is the only caller of
+  // `setOccupant` in the whole module. A second caller is the two-owners defect returning.
+  const occupantCalls = [...main.matchAll(/setOccupant\(/g)];
+  expect(occupantCalls, "setOccupant must have exactly one call site").toHaveLength(1);
+  const driver = /const setPaneStack = [\s\S]*?\n};/.exec(main)?.[0] ?? "";
+  expect(driver, "setPaneStack must be findable in main.ts").not.toBe("");
+  expect(driver).toMatch(/setOccupant\(root\)/);
 });
 
-// The dock's Escape belongs to whoever is sitting in it. Routing the shell's `onClose` straight
-// at `closeActiveThread` would shut the frame while `changesOpen` stayed true: a pressed glyph
-// over a closed pane, and a mounted ledger nobody can see.
-test("the shell's close asks which occupant is sitting before closing it", () => {
+// The dock's Escape used to belong to whoever was sitting in it, and had to ASK: routing
+// `onClose` straight at `closeActiveThread` shut the frame while `changesOpen` stayed true -- a
+// pressed glyph over a closed pane and a mounted ledger nobody could see.
+//
+// There is one thing to close now, at any depth and in any root, so the question disappears
+// rather than being answered more carefully. This pins the absence of the branch as well as the
+// presence of the close: a reinstated `occupant() === ...` fork here is the old defect's shape.
+test("the shell's close closes the pane, without asking what is in it", () => {
   const main = codeOf(read("main.ts"));
   const shell = /createPaneShell\(\{[\s\S]*?\n  \}\);/.exec(main)?.[0] ?? "";
 
   expect(shell, "createPaneShell must be findable in main.ts").not.toBe("");
-  expect(shell).toMatch(/onClose:[\s\S]{0,240}occupant\(\) === "changes"[\s\S]{0,80}closeChanges\(\)/);
+  expect(shell).toMatch(/onClose: \(\) => setPaneStack\(closeStack\(\)\)/);
+  expect(shell, "closing must not branch on which root is showing").not.toMatch(/onClose:[\s\S]{0,240}occupant\(\)/);
 });
 
 // The pane renders into its OWN host, not into `#pane`. See `changesPaneHost`'s doc comment:
@@ -555,32 +573,15 @@ describe("the masthead dot answers on boot, before anything arrives", () => {
     expect(seeded([]).unseen).toBe(true);
   });
 
-  // The control is SILENT until it is told, which is exactly why the missing call was invisible:
-  // its resting paint is indistinguishable from an honest "nothing new".
-  test("the control shows no dot until someone paints the state into it", () => {
-    const host = document.createElement("span");
-    document.body.replaceChildren(host);
-    const control = createChangesControl(host);
-
-    expect(host.querySelector("#changes-open")?.hasAttribute("data-unseen")).toBe(false);
-
-    control.setState({ open: false, unseen: seeded([]).unseen });
-    const button = host.querySelector("#changes-open");
-    expect(button?.hasAttribute("data-unseen")).toBe(true);
-    // The fact rides in the LABEL too, not only in a CSS dot: a pseudo-element is invisible to
-    // assistive technology, so a reader who cannot see it would otherwise never be told.
-    expect(button?.getAttribute("aria-label")).toContain("unseen changes");
-  });
-
-  test("history the reader has already read paints no dot", () => {
-    const host = document.createElement("span");
-    document.body.replaceChildren(host);
-    const control = createChangesControl(host);
-
-    control.setState({ open: false, unseen: seeded(["old.json", "older.json"]).unseen });
-
-    expect(host.querySelector("#changes-open")?.hasAttribute("data-unseen")).toBe(false);
-  });
+  // THE UNSEEN DOT MOVED, WITH ITS TWO TESTS. `changes-control.tsx` is deleted: the Changes
+  // glyph is a pane button now, beside the other two, because which pane is showing is one
+  // question with one answer. Both properties those tests pinned travelled to
+  // `pane-buttons.test.ts` rather than lapsing -- that a dot appears only when someone paints
+  // the state in, and that the fact rides in the accessible LABEL and not only in a CSS
+  // pseudo-element, which is invisible to assistive technology.
+  //
+  // What stays here is the pin those two cannot make from over there: that boot actually calls
+  // the painter. See below.
 
   // `main.ts` cannot be imported (fetch/EventSource/location.search run at its module top level),
   // so the CALL is pinned structurally: boot must paint the control after the ledger hydrates and
@@ -674,11 +675,19 @@ test("openChanges takes its scope from nowhere but its own parameter -- gate 5, 
     .toBe("changesScope = scope;");
 
   // And the other half of the pin: closing the pane clears the scope back to null, so there is
-  // nowhere for a mode to survive between an open and the next one.
+  // nowhere for a mode to survive between an open and the next one. The clearing moved into
+  // `resetChangesScope` when the stack landed -- the scope has to be dropped wherever the Changes
+  // root stops being what it was, not only where `closeChanges` is called -- so the pin follows
+  // it there and additionally requires `closeChanges` to go through it.
   const closeBody = /const closeChanges = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
   expect(closeBody, "closeChanges must be findable in main.ts").not.toBe("");
-  const closeAssignments = [...closeBody.matchAll(/changesScope\s*=[^;]*;/g)].map((m) => m[0]);
-  expect(closeAssignments, "changesScope must be written exactly once in closeChanges").toHaveLength(1);
+  expect(closeBody, "closeChanges must clear the scope, not merely shut the pane")
+    .toMatch(/resetChangesScope\(\);/);
+
+  const resetBody = /const resetChangesScope = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(resetBody, "resetChangesScope must be findable in main.ts").not.toBe("");
+  const closeAssignments = [...resetBody.matchAll(/changesScope\s*=[^;]*;/g)].map((m) => m[0]);
+  expect(closeAssignments, "changesScope must be written exactly once in resetChangesScope").toHaveLength(1);
   expect(closeAssignments[0]).toBe("changesScope = null;");
 });
 
@@ -762,9 +771,9 @@ test("paneShell claims the changes seat immediately if a pre-load click already 
   expect(boot, "paneShell's construction must be findable in main.ts").not.toBe("");
   expect(
     boot,
-    "the seat must be claimed immediately after paneShell exists, in case a click before " +
-    "load() already set changesOpen while paneShell was still null",
-  ).toMatch(/if \(changesOpen\) paneShell\.setOccupant\("changes"\);/);
+    "the seat must be claimed immediately after paneShell exists, in case a gesture before " +
+    "load() already moved the stack while paneShell was still null",
+  ).toMatch(/setPaneStack\(paneStack\);/);
 });
 
 // FINDING L3 (final whole-branch review). Cosmetic but real: `openChanges` resets

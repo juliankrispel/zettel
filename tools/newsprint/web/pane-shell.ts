@@ -1,5 +1,6 @@
 import { h, render } from "preact";
 import { PaneResizeView } from "./pane-resize-view.tsx";
+import type { PaneRoot } from "./pane-stack.tsx";
 import { matchShortcut } from "./shortcuts.ts";
 
 const STORAGE_KEY = "newsprint:pane-width";
@@ -12,22 +13,30 @@ interface PaneStorage {
 }
 
 /**
- * WHICH SURFACE IS IN THE DOCK.
+ * WHICH ROOT IS IN THE DOCK.
  *
- * The Margin is people talking about the document; Changes is the record talking about it.
- * They share one frame because that frame -- the fixed geometry, the `--pane-effective-width`,
- * the 72rem reservation and the rail displacement band -- is the most incident-prone code in
- * this chrome, and a second dock would double it. Only the CONTENTS fork.
+ * One frame, and only the CONTENTS fork. That frame -- the fixed geometry, the
+ * `--pane-effective-width`, the 72rem reservation and the rail displacement band -- is the most
+ * incident-prone code in this chrome, and a second dock would double it.
+ *
+ * This was `DockOccupant = "margin" | "changes"`, two surfaces sharing a seat. It is the pane
+ * stack's `PaneRoot` now, which is the same idea taken one step further: a THREAD is no longer an
+ * occupant of its own but a frame pushed onto the Comments root, so "which surface is up" and
+ * "how deep am I in it" stopped being two questions answered by two different pieces of state.
  */
-export type DockOccupant = "margin" | "changes";
+export type DockOccupant = PaneRoot;
 
 export interface PaneShell {
-  /** Show one occupant, or none. The dock has ONE seat: setting one displaces the other. */
+  /** Show one root, or none. The dock has ONE seat: setting one displaces the other. */
   setOccupant(next: DockOccupant | null): void;
   occupant(): DockOccupant | null;
 }
 
-const OCCUPANT_LABEL: Record<DockOccupant, string> = { margin: "thread", changes: "changes" };
+const OCCUPANT_LABEL: Record<DockOccupant, string> = {
+  changes: "changes",
+  comments: "comments",
+  notifications: "notifications",
+};
 
 const safeStorage = (): PaneStorage | null => {
   try {

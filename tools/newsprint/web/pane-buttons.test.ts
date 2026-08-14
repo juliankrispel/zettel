@@ -90,12 +90,18 @@ describe("two badges, two meanings", () => {
     const changes = host.querySelector<HTMLElement>("[data-pane-button='changes']")!;
     expect(changes.dataset["unseen"]).toBe("");
     expect(changes.textContent).not.toMatch(/\d/);
+    // CARRIED from the glyph this button replaced, where it was learned the hard way: the fact
+    // rides in the LABEL as well as in the CSS dot, because a pseudo-element is invisible to
+    // assistive technology and a reader who cannot see it would never be told.
+    expect(changes.getAttribute("aria-label")).toBe("Changes — unseen changes");
   });
 
   test("nothing owed and nothing unseen shows neither badge", () => {
     const host = paint({ unreadMentions: 0, unseenChanges: false });
-    expect(host.querySelector<HTMLElement>("[data-pane-button='changes']")?.dataset["unseen"])
-      .toBeUndefined();
+    const changes = host.querySelector<HTMLElement>("[data-pane-button='changes']")!;
+    expect(changes.dataset["unseen"]).toBeUndefined();
+    // ...and the label says nothing either. History the reader has already read paints no dot.
+    expect(changes.getAttribute("aria-label")).toBe("Changes");
     expect(host.querySelector(".pane-button-badge")).toBeNull();
     expect(host.querySelector("[data-pane-button='notifications']")?.getAttribute("aria-label"))
       .toBe("attention: nothing for you");

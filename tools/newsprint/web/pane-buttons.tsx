@@ -53,7 +53,11 @@ const Buttons = ({ state, handlers }: {
       className="pane-button"
       data-pane-button="changes"
       data-unseen={state.unseenChanges ? "" : undefined}
-      aria-label="Changes"
+      // THE DOT RIDES IN THE LABEL TOO. `[data-unseen]::after` is a pseudo-element, and a
+      // pseudo-element is invisible to assistive technology -- a reader who cannot see it would
+      // otherwise never be told there is anything new. Carried from the glyph this button
+      // replaced, where the same sentence was learned the same way.
+      aria-label={state.unseenChanges ? "Changes — unseen changes" : "Changes"}
       aria-pressed={state.root === "changes" ? "true" : "false"}
       tooltip="What happened to this document"
       onClick={() => handlers.onOpenRoot("changes")}
