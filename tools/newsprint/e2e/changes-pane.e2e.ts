@@ -2,7 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { startSession, txnNames, typeInto, waitUntilReady, zettel, type Session } from "./harness.ts";
+import {
+  openThreadFromComments, startSession, txnNames, typeInto, waitUntilReady, zettel, type Session,
+} from "./harness.ts";
 
 const blockHandleFor = (s: Session, needle: string): string => {
   const out = zettel(["read", s.rec, "--handles"], s.home).stdout;
@@ -106,8 +108,18 @@ const peerComments = (s: Session, handle: string, body: string): void => {
 };
 
 // GATE 6, in a real layout. The unit test proves the shell's bookkeeping; this proves the
-// GEOMETRY: one reservation, one visible occupant, and the rail not buried in the dock/rail
-// breakpoint band -- the band whose buried-index bug is commented at length in newsprint.css.
+// GEOMETRY: one reservation, one visible occupant, and a reading column the dock does not bury.
+//
+// TOMBSTONE -- `heading-rail-layout.e2e.ts` STOOD BESIDE THIS FILE AND IS GONE. Its single test
+// ("headings stay inside the reading column beside the thread rail") swept 901/1024/1151/1440px
+// asserting `#editor h1`'s right edge never crossed `#rail > .rail-card`'s left edge. That is the
+// geometry of a FOURTH COLUMN, and the three-pane chrome deletes the column outright rather than
+// moving it: there is no always-present right-gutter surface for a heading to collide with any
+// more. What survives of it is the assertion below -- the reading measure ends where the dock
+// begins -- and its sibling in docked-margin.e2e.ts (`wide.measure.right <= wide.pane.left`).
+// The swept-widths half has no successor, and deliberately so: the pane is an OVERLAY below
+// 1152px by design (see docked-margin.e2e.ts's handset arm), so "never overlaps at 1024px" is a
+// sentence about the retired rail and would be false about the pane.
 test("the dock holds one occupant at a time and reserves its width once", async ({ page }) => {
   const s = await startSession();
   try {
@@ -123,10 +135,16 @@ test("the dock holds one occupant at a time and reserves its width once", async 
       "--agent", s.seat, "comment", s.rec, block, "Does this still read?",
     ], s.home);
     expect(filed.status, filed.stderr || filed.stdout).toBe(0);
-    await expect(page.locator("#rail > .rail-card").first()).toBeVisible({ timeout: 10_000 });
+    const thread = /thread (\S+)/.exec(filed.stdout)?.[1];
+    expect(thread, `no thread handle in: ${filed.stdout}`).toBeTruthy();
+    // GATE 4, and the fixture check that this test has a thread to displace Changes WITH. The
+    // Comments button is ABSENT until the document holds one, so its arrival is the live signal
+    // the rail card used to give -- and a click below on a button that never appeared would fail
+    // rather than quietly leave the pane where it was.
+    await expect(page.locator("[data-pane-button='comments']")).toBeVisible({ timeout: 10_000 });
 
     // Changes takes the dock.
-    await page.locator("#changes-open").click();
+    await page.locator("[data-pane-button='changes']").click();
     await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "changes");
     await expect(page.locator("body")).toHaveClass(/is-dock-open/);
     const reserved = await page.evaluate(() => getComputedStyle(document.body).paddingRight);
@@ -134,14 +152,38 @@ test("the dock holds one occupant at a time and reserves its width once", async 
 
     // Opening a thread DISPLACES Changes rather than stacking beside it -- and the reservation is
     // the same one number, because it is the same one class.
-    await page.locator("#rail > .rail-card").first().click();
-    await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "margin");
+    //
+    // The occupant is `comments`, not `margin`: a thread is a FRAME pushed onto the Comments
+    // root now, not an occupant in its own right. The pane names the root; the stack header
+    // names the frame, which is the finer answer the old attribute could not give.
+    await openThreadFromComments(page, thread!);
+    await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "comments");
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Thread");
+    // THE THREAD ORGANS FOLLOW THE FRAME, NOT THE ROOT, and this is a browser gate because jsdom
+    // does no layout and could not see it. `#pane-body` and the reply composer belong to a
+    // THREAD; while the Comments LIST is showing, the root is still `comments`, so a rule keyed
+    // on the occupant left a composer offering to write into nothing sitting above the roster.
+    await expect(page.locator("#pane")).toHaveAttribute("data-frame", "thread");
+    await expect(page.locator("#pane-composer")).toBeVisible();
+    await page.locator(".pane-stack-back").click();
+    await expect(page.locator("#pane")).toHaveAttribute("data-frame", "root");
+    await expect(page.locator("#pane-composer")).toBeHidden();
+    await expect(page.locator("#pane-body")).toBeHidden();
+    await page.locator(".comments-row").first().click();
+    await expect(page.locator("#pane-composer")).toBeVisible();
+    await expect(page.locator(".pane-stack-back")).toHaveAttribute("aria-label", "Back to Comments");
     expect(await page.evaluate(() => getComputedStyle(document.body).paddingRight)).toBe(reserved);
 
-    // The rail stays reachable: it must not sit under the dock.
-    const rail = await page.locator("#rail").boundingBox();
+    // THE RESERVATION IS SPENT ON THE READING COLUMN, and this is the geometry half of that claim.
+    // `paddingRight > 0` above says the page paid something; only a measurement says it paid
+    // ENOUGH. This is where the retired rail's "must not sit under the dock" assertion goes: the
+    // column that must stay clear of the dock is the document's own now, since it is the only
+    // thing left to the left of it. Fails the moment the 72rem reservation stops applying or is
+    // charged for a width the pane no longer has.
+    const measure = await page.locator(".measure").boundingBox();
     const pane = await page.locator("#pane").boundingBox();
-    expect(rail!.x + rail!.width).toBeLessThanOrEqual(pane!.x);
+    expect(measure!.x + measure!.width, "the docked pane covers the reading column")
+      .toBeLessThanOrEqual(pane!.x + 1);
   } finally {
     // Fix round 1, Important finding: the brief's own example (task-10-brief.md) omits this
     // wrapper, and this test carried that omission forward even though the other two tests in
@@ -188,7 +230,10 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
       `@${s.seat} does this still read well?`,
     ], s.home);
     expect(filed.status, filed.stderr || filed.stdout).toBe(0);
-    await expect(page.locator(".attention-badge-mention")).toBeVisible({ timeout: 10_000 });
+    // The count moved from the bell's badge onto the Notifications pane button when the popover
+    // became a root. Same number, same meaning -- obligations, and only obligations.
+    await expect(page.locator("[data-pane-button='notifications'] .pane-button-badge"))
+      .toBeVisible({ timeout: 10_000 });
 
     // The lane mark needs a caption before it has a click point at all.
     await expect(page.locator(`#editor [id="${block}"]`))
@@ -201,9 +246,9 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
 
     // OPEN. Changes takes the dock, unscoped, and the ledger genuinely rendered rows -- a gate
     // that passed because the pane never opened would prove nothing.
-    await page.locator("#changes-open").click();
+    await page.locator("[data-pane-button='changes']").click();
     await expect(page.locator("#pane")).toHaveAttribute("data-occupant", "changes");
-    await expect(page.locator(".changes-title")).toHaveText("Changes");
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Changes");
     await expect.poll(() => page.locator(".changes-act").count(), { timeout: 10_000 })
       .toBeGreaterThanOrEqual(2);
     const unscopedCount = await page.locator(".changes-act").count();
@@ -248,17 +293,25 @@ test("GATE 9 -- a full open/scroll/scope/select/mark-read cycle leaves the recor
     await expect(page.locator(".changes-act.is-selected")).toHaveCount(1);
     await expect(page.locator(".changes-revert")).toBeVisible();
 
-    // MARK-READ. The bell's own control -- a different ledger's UI from the Changes pane's,
-    // sharing only the one read set (GATE 1) -- narrowed to mentions (Task 6 / Important 1).
-    await page.locator(".attention-bell").click();
+    // MARK-READ, from the NOTIFICATIONS ROOT. This was the bell's popover; the popover retired
+    // and its content became a root of the same pane, so opening it now DISPLACES the Changes
+    // ledger instead of floating over it. The property under test is untouched: two consumers of
+    // ONE read set (GATE 1), and a mark-read narrowed to mentions.
+    await page.locator("[data-pane-button='notifications']").click();
+    await expect(page.locator("#pane-stack-header .pane-stack-title")).toHaveText("Notifications");
     const markRead = page.locator(".attention-mark-read");
     await expect(markRead).toBeVisible({ timeout: 10_000 });
     await markRead.click();
-    await expect(page.locator(".attention-badge-mention")).toHaveCount(0);
+    // The count moved onto the button with the label that carries it.
+    await expect(page.locator("[data-pane-button='notifications']"))
+      .toHaveAttribute("aria-label", "attention: nothing for you");
+    await expect(page.locator(".pane-button-badge")).toHaveCount(0);
 
-    // CLOSE, so nothing stale is mounted behind the next occupant.
-    await page.locator(".changes-close").click();
+    // CLOSE, so nothing stale is mounted behind the next root. ONE close now, in the stack's
+    // header, whatever is showing and however deep -- there is no per-root close to pick.
+    await page.locator(".pane-stack-close").click();
     await expect(page.locator("body")).not.toHaveClass(/is-dock-open/);
+    await expect(page.locator("#pane-stack-header")).toHaveCount(0);
 
     // ---- THE ASSERTION. Same files, same order, same bytes.
     const after = recordFingerprint(s.rec);

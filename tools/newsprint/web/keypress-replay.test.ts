@@ -70,9 +70,8 @@ const mountLikeMain = (docSeed: Doc, files: readonly { name: string; json: strin
   });
 
   const editorHost = document.createElement("div");
-  const railEl = document.createElement("aside");
   const paneEl = document.createElement("aside");
-  document.body.append(editorHost, railEl, paneEl, composer.el);
+  document.body.append(editorHost, paneEl, composer.el);
 
   let ed: Editor | null = null;
   let activeHandle: string | null = null;
@@ -96,7 +95,6 @@ const mountLikeMain = (docSeed: Doc, files: readonly { name: string; json: strin
     agent: "julian",
     doc: client.doc,
     editorHost,
-    railEl,
     onOpen: (handle) => {
       activeHandle = handle;
       recomputeMentionSeats();
@@ -109,7 +107,6 @@ const mountLikeMain = (docSeed: Doc, files: readonly { name: string; json: strin
     client,
     composer,
     editorHost,
-    railEl,
     paneEl,
     setActiveHandle: (h: string | null) => { activeHandle = h; },
     repaint: paintPane,
@@ -128,7 +125,7 @@ test("the paint seam replays zero history ops when the open thread is unchanged,
   const seed = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE));
   void base;
 
-  const { ed, editorHost, railEl, paneEl, composer, setActiveHandle, repaint, getReplayOpsDuringPaint, resetReplayCounter } = mountLikeMain(
+  const { ed, editorHost, paneEl, composer, setActiveHandle, repaint, getReplayOpsDuringPaint, resetReplayCounter } = mountLikeMain(
     seed,
     files,
   );
@@ -155,7 +152,6 @@ test("the paint seam replays zero history ops when the open thread is unchanged,
   } finally {
     ed.destroy();
     editorHost.remove();
-    railEl.remove();
     paneEl.remove();
     composer.el.remove();
   }

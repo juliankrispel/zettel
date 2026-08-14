@@ -37,7 +37,6 @@ import { activityNoun } from "./activity.ts";
 import { formatClaimedTime } from "./attribution.ts";
 import { inkSegments, sectionCounts, type ActBlock, type ActGroup, type ActInk, type ChangeAct } from "./changes.ts";
 import { initialOf } from "./mention-menu.ts";
-import { shortcutFor, shortcutTooltip } from "./shortcuts.ts";
 
 export interface ChangesPaneState {
   /** The rows, newest first, already run together by `groupActs`. */
@@ -78,7 +77,6 @@ export interface ChangesPaneHandlers {
   readonly onSelect: (key: string) => void;
   readonly onToggleExpand: (key: string) => void;
   readonly onClearScope: () => void;
-  readonly onClose: () => void;
 }
 
 /** How much of a block's own text is enough to recognise it in a row. */
@@ -391,20 +389,10 @@ const Pane = ({ state, handlers }: {
   const boundary = boundaryAfter(state.groups, state.readFiles);
   return (
     <div className="changes">
-      <div className="changes-header">
-        <h2 className="changes-title">Changes</h2>
-        {/* ESCAPE'S HOME. The key closes this pane and always has; until GATE 8 went looking,
-            nothing on screen said so. */}
-        <button
-          type="button"
-          className="changes-close"
-          aria-label="Close changes"
-          aria-keyshortcuts={shortcutFor("close").ariaKeyShortcuts}
-          title={shortcutTooltip("close", "Close changes")}
-          data-shortcut-home="close"
-          onClick={handlers.onClose}
-        >×</button>
-      </div>
+      {/* NO HEADER HERE. The title and the close control moved to `pane-stack.tsx`, which draws
+          `[back] Title [close]` once for every root and every depth. A root that draws its own is
+          the per-root header logic the three-pane design exists to delete, and
+          `pane-stack.test.ts` reddens when the three roots stop producing an identical shape. */}
       {/* ACTS, not rows. The cards below count acts ("4 revisions"); a header counting groups
           above them made two true numbers read as a contradiction -- see `ChangesView.since`. */}
       <Summary

@@ -28,7 +28,7 @@ test("the complementary pane has no scrim or modal semantics", () => {
   expect(paneEl.getAttribute("aria-modal")).toBeNull();
   expect(document.querySelector("#pane-scrim")).toBeNull();
 
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
   expect(paneEl.classList.contains("is-open")).toBe(true);
   expect(paneEl.getAttribute("aria-hidden")).toBe("false");
 
@@ -49,7 +49,7 @@ test("opening the non-modal pane preserves outside focus and marks the page as d
   let closes = 0;
   const shell = createPaneShell({ paneEl, onClose: () => { closes += 1; } });
 
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
   expect(document.activeElement).toBe(opener);
   expect(document.body.classList.contains("is-dock-open")).toBe(true);
   expect(opener.hasAttribute("inert")).toBe(false);
@@ -79,7 +79,7 @@ test("the persistent masthead, write alarm, and editor remain live while the pan
   const { paneEl } = shellEls();
 
   const shell = createPaneShell({ paneEl, onClose: () => {} });
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
 
   expect(masthead.hasAttribute("inert")).toBe(false);
   expect(alarm.hasAttribute("inert")).toBe(false);
@@ -97,7 +97,7 @@ test("a rebuilt opener can be resolved when the pane closes", () => {
   const inside = document.createElement("button");
   paneEl.append(inside);
   const shell = createPaneShell({ paneEl, onClose: () => {}, restoreFocus: () => replacement });
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
   oldOpener.replaceWith(replacement);
   inside.focus();
 
@@ -122,7 +122,7 @@ test("a close that rebuilt the node holding focus still restores the opener", ()
   paneEl.append(head);
   const shell = createPaneShell({ paneEl, onClose: () => {}, restoreFocus: () => opener });
 
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
   close.focus();
   expect(document.activeElement).toBe(close);
 
@@ -151,7 +151,7 @@ test("a close that rebuilt the pane does not steal focus from outside it", () =>
     restoreFocus: () => { restores += 1; return document.body.firstElementChild as HTMLElement; },
   });
 
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
   close.focus();
   outside.focus(); // the reader left the pane before it closed
 
@@ -167,7 +167,7 @@ test("the non-modal pane does not trap Tab", () => {
   const last = document.createElement("button");
   paneEl.append(first, last);
   const shell = createPaneShell({ paneEl, onClose: () => {} });
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
 
   first.focus();
   const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
@@ -180,7 +180,7 @@ test("a nested control can consume Escape without closing the pane", () => {
   const { paneEl } = shellEls();
   let closes = 0;
   const shell = createPaneShell({ paneEl, onClose: () => { closes += 1; } });
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
 
   const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   escape.preventDefault(); // mention menu / link editor consumed it first
@@ -288,8 +288,8 @@ test("open, close, and drag announce layout changes exactly when geometry change
     storage: null,
   });
 
-  shell.setOccupant("margin");
-  shell.setOccupant("margin");
+  shell.setOccupant("comments");
+  shell.setOccupant("comments");
   expect(changes).toBe(1);
 
   document.getElementById("pane-resize")!
@@ -318,9 +318,9 @@ describe("one dock, two occupants", () => {
   test("opening Changes closes the Margin, and vice versa", () => {
     const { shell, paneEl } = shellFixture();
 
-    shell.setOccupant("margin");
-    expect(shell.occupant()).toBe("margin");
-    expect(paneEl.dataset["occupant"]).toBe("margin");
+    shell.setOccupant("comments");
+    expect(shell.occupant()).toBe("comments");
+    expect(paneEl.dataset["occupant"]).toBe("comments");
 
     shell.setOccupant("changes");
     expect(shell.occupant()).toBe("changes");
@@ -333,7 +333,7 @@ describe("one dock, two occupants", () => {
   test("the layout reservation is one class, applied for either occupant", () => {
     const { shell } = shellFixture();
 
-    shell.setOccupant("margin");
+    shell.setOccupant("comments");
     expect(document.body.classList.contains("is-dock-open")).toBe(true);
     const withMargin = [...document.body.classList].filter((c) => c.endsWith("-open"));
 
@@ -355,14 +355,20 @@ describe("one dock, two occupants", () => {
 
   // The pane announces WHICH surface it is. Two occupants under one unchanged label is how a
   // reader ends up reading the record's history believing it is a conversation.
-  test("the dock's accessible name names its occupant", () => {
+  test("the dock's accessible name names the root it is showing", () => {
     const { shell, paneEl } = shellFixture();
 
-    shell.setOccupant("margin");
-    expect(paneEl.getAttribute("aria-label")).toBe("thread");
+    // "thread" was this label when the Margin was an occupant in its own right. A thread is a
+    // FRAME pushed onto the Comments root now, so the pane's name is the root's -- and the frame
+    // the reader is actually looking at is named by the stack header inside it.
+    shell.setOccupant("comments");
+    expect(paneEl.getAttribute("aria-label")).toBe("comments");
 
     shell.setOccupant("changes");
     expect(paneEl.getAttribute("aria-label")).toBe("changes");
+
+    shell.setOccupant("notifications");
+    expect(paneEl.getAttribute("aria-label")).toBe("notifications");
   });
 
   // Switching occupant is not a close: the focus-restore path must not fire between the two,
@@ -371,7 +377,7 @@ describe("one dock, two occupants", () => {
     let restored = 0;
     const { shell } = shellFixture({ restoreFocus: () => { restored += 1; return null; } });
 
-    shell.setOccupant("margin");
+    shell.setOccupant("comments");
     shell.setOccupant("changes");
     expect(restored).toBe(0);
   });

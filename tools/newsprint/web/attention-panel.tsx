@@ -1,12 +1,27 @@
 /** @jsxImportSource preact */
 // tools/newsprint/web/attention-panel.tsx
 //
-// The attention panel: what you are OWED (direct mentions) and who is here right now. It used
-// to also carry a "Still unread" ledger of everything that merely happened -- that history moved
-// to the Changes pane (which carries its own unseen-activity dot), so this panel narrowed to two
-// things: obligations and presence. The bell counts mentions and nothing else; opening the panel
-// or seeing plain activity elsewhere is not a debt against your name. The model lives in
-// `attention.ts`; this file only paints it.
+// THE NOTIFICATIONS ROOT of the right pane: what you are OWED (direct mentions), who is claiming
+// work right now, and who is here. It used to also carry a "Still unread" ledger of everything
+// that merely happened -- that history moved to the Changes root (which carries its own
+// unseen-activity dot), so this narrowed to two things: obligations and presence. The count is
+// mentions and nothing else; seeing plain activity elsewhere is not a debt against your name. The
+// model lives in `attention.ts`; this file only paints it.
+//
+// THE BELL AND ITS POPOVER RETIRED HERE (2026-08-13, the three-pane chrome). What is left is the
+// three sections, painted into a host the caller hands over. That subtraction is the point, not a
+// side effect of moving house:
+//
+//   * The popover decided its own openness (`state.open`, `onToggle`, `onDismiss`). The pane
+//     stack decides openness now, and depth IS openness -- an empty stack is the only closed
+//     (pane-stack.tsx). Keeping `open` here would leave two things both believing they decide
+//     whether this surface is on screen, and they drift: the pane can be standing while this
+//     module thinks it is shut, or the reverse.
+//   * The popover installed document-level `pointerdown` and `Escape` listeners to dismiss
+//     itself. Escape is a REGISTERED SHORTCUT owned by the stack (`shortcuts.ts`, id "close"),
+//     and the stack's header draws the control that says so. A second Escape handler here would
+//     close the pane from two places, which is the same duplicate-authority defect one level
+//     down. There is no `useLayoutEffect` in this file for exactly that reason; do not add one.
 //
 // The distinction the roster draws is the load-bearing one. A seat in the butler's presence
 // roster is connected right now. A seat that merely appears in the record wrote here once and
@@ -16,12 +31,11 @@
 // different words, never one list with different opacity.
 //
 // Presence is an unauthenticated self-claim: the butler stores whatever `?as=` said, with no
-// proof behind it (tools/butler/src/server.ts says so at the broadcast). This panel inherits
+// proof behind it (tools/butler/src/server.ts says so at the broadcast). This root inherits
 // that and must not be read as identity evidence.
 
 import { agentColor } from "@zettel/marginalia";
 import { render } from "preact";
-import { useLayoutEffect, useRef } from "preact/hooks";
 import { formatClaimedTime } from "./attribution.ts";
 import {
   attentionItemSummary,
@@ -38,7 +52,6 @@ export interface AttentionPanelState {
   readonly present: readonly string[];
   /** Seats that have written into this record. Historical, not proof of presence. */
   readonly known: readonly string[];
-  readonly open: boolean;
   readonly reader: string | null;
   /** Working claims are ephemeral butler state, grouped here by durable thread address. */
   readonly working: readonly WorkingThread[];
@@ -107,11 +120,13 @@ export const groupWorkingClaims = (
   return [...byThread.values()].sort((a, b) => a.since - b.since || a.thread.localeCompare(b.thread));
 };
 
+/**
+ * WHAT THIS ROOT CAN BE ASKED TO DO. There is deliberately no `onDismiss` and no `onToggle`:
+ * closing is the pane stack's, written once for all three roots, and a handler here would be a
+ * second answer to a question that already has one.
+ */
 export interface AttentionPanelHandlers {
-  readonly onToggle: () => void;
-  /** Dismiss without toggling -- outside click, Escape. Separate so it stays idempotent. */
-  readonly onDismiss: () => void;
-  /** Explicit acknowledgement for the mentions currently owed. Opening alone is not a read. */
+  /** Explicit acknowledgement for the mentions currently owed. Showing them is not a read. */
   readonly onMarkAllRead: () => void;
   /** Take the reader to every concrete unread target represented by this grouped item. */
   readonly onSelect: (item: AttentionItem) => void;
@@ -128,10 +143,15 @@ export const dormantSeats = (present: readonly string[], known: readonly string[
 /**
  * What the bell says out loud.
  *
- * The bell counts OBLIGATIONS -- mentions of this reader's seat -- and nothing else. It used to
- * sum two unlike things behind a parenthetical ("2 unread, including 1 mention of you"), which
- * made both numbers unreadable: neither could be acted on without first decomposing the other.
- * What merely HAPPENED lives in the Changes pane, which carries its own dot. Two badges, two
+ * WHERE IT IS USED NOW: the masthead's **Notifications pane button**. The bell this module used
+ * to draw is gone, but the button that opens this root is still a bell in every sense that
+ * matters -- it is the thing that tells you, without opening anything, whether something is owed
+ * to you. This function is that sentence, and it keeps its name because it keeps its meaning.
+ *
+ * It counts OBLIGATIONS -- mentions of this reader's seat -- and nothing else. It used to sum two
+ * unlike things behind a parenthetical ("2 unread, including 1 mention of you"), which made both
+ * numbers unreadable: neither could be acted on without first decomposing the other. What merely
+ * HAPPENED lives in the Changes root, which shows the ink rather than a count. Two numbers, two
  * meanings.
  */
 export const bellLabel = (model: AttentionModel): string => {
@@ -141,8 +161,8 @@ export const bellLabel = (model: AttentionModel): string => {
     : `attention: ${model.unreadMentions} mentions of you`;
 };
 
-// A bare initial in a circle. Inside the popover it is paired with the seat's full name in
-// text; the hover-only form is for the cramped masthead, not for here.
+// A bare initial in a circle. Here it is always paired with the seat's full name in text; the
+// hover-only form is for the cramped masthead, not for a pane with room to say the name.
 const SeatChip = ({ seat }: { readonly seat: string }) => {
   const color = agentColor(seat);
   return (
@@ -152,22 +172,16 @@ const SeatChip = ({ seat }: { readonly seat: string }) => {
   );
 };
 
-const AttentionIcon = () => (
-  <svg className="attention-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
-    <path d="M10 21h4" />
-  </svg>
-);
-
 /**
  * A roster row: avatar, full seat name, and its status as TEXT.
  *
  * These were initial-only circles with the seat name in a hover tooltip, and the tooltip was
- * clipped -- the popover scrolls, and a scroll container cannot show an absolutely positioned
+ * clipped -- the surface scrolls, and a scroll container cannot show an absolutely positioned
  * child that escapes its box. The fix is not to fight the clipping with fixed positioning and
- * JS measurement; it is to notice that a 21rem popover has room to simply SAY the name. That
- * removes the whole class of bug rather than relocating it, and it is better anyway: reading
- * the roster no longer requires hovering eight circles one at a time.
+ * JS measurement; it is to notice that the surface has room to simply SAY the name. That removes
+ * the whole class of bug rather than relocating it, and it is better anyway: reading the roster
+ * no longer requires hovering eight circles one at a time. The pane is wider than the popover
+ * was, so nothing about the move brings the tooltip back.
  */
 const SeatRow = ({ seat, status }: { readonly seat: string; readonly status: string }) => (
   <li className="attention-seat-row">
@@ -208,9 +222,9 @@ const Entry = ({ item, now, onSelect }: {
 }) => {
   // The claimed time is rendered as a LABEL and never as the ordering. `formatClaimedTime`
   // already says "time unclaimed" when a writer claimed none, which is the honest string. The
-  // exact ISO stamp rides on a native `title`: inside a scrolling popover a styled tooltip
-  // gets clipped by the scroll box, and a native one is drawn by the browser outside the
-  // document flow, so it cannot be.
+  // exact ISO stamp rides on a native `title`: inside a scrolling pane a styled tooltip gets
+  // clipped by the scroll box, and a native one is drawn by the browser outside the document
+  // flow, so it cannot be.
   const claimed = formatClaimedTime(item.claimedLast, now);
   const body = (
     <>
@@ -301,83 +315,95 @@ const WorkingNow = ({ working, onSelect }: {
   </section>
 );
 
-const Panel = ({ state, handlers, now }: {
+/**
+ * THE THREE SECTIONS, AND NOTHING AROUND THEM.
+ *
+ * No header, no title, no close control: the pane stack draws all three, once, for whichever
+ * root is standing (`pane-stack.tsx`'s `Header`). A root that drew its own would give the reader
+ * two ways out of one surface and the stack two places to be told about them.
+ *
+ * The wrapper exists so the sections have one styling handle and one thing to count -- a repaint
+ * that left two of these behind would be invisible to `querySelector`, which is why the gate for
+ * it counts rather than looks.
+ */
+const Root = ({ state, handlers, now }: {
   readonly state: AttentionPanelState;
   readonly handlers: AttentionPanelHandlers;
   readonly now?: number;
 }) => {
-  const { model } = state;
-  const triage = triageAttention(model);
-  const root = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!state.open || root.current === null) return;
-    const doc = root.current.ownerDocument;
-    const onPointerDown = (event: Event): void => {
-      const target = event.target;
-      if (target instanceof Node && root.current?.contains(target)) return;
-      handlers.onDismiss();
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") handlers.onDismiss();
-    };
-    doc.addEventListener("pointerdown", onPointerDown, true);
-    doc.addEventListener("keydown", onKeyDown);
-    return () => {
-      doc.removeEventListener("pointerdown", onPointerDown, true);
-      doc.removeEventListener("keydown", onKeyDown);
-    };
-  }, [state.open, handlers.onDismiss]);
+  const triage = triageAttention(state.model);
   return (
-    <div
-      className="attention"
-      ref={root}
-      onFocusOut={(event) => {
-        const next = event.relatedTarget;
-        if (state.open && (!(next instanceof Node) || !event.currentTarget.contains(next))) handlers.onDismiss();
-      }}
-    >
-      <Button
-        className="attention-bell"
-        aria-expanded={state.open}
-        aria-label={bellLabel(model)}
-        tooltip={bellLabel(model)}
-        onClick={handlers.onToggle}
-      >
-        <AttentionIcon />
-        {model.unreadMentions > 0 && (
-          <span className="attention-badge attention-badge-mention">
-            {model.unreadMentions}
-          </span>
-        )}
-      </Button>
-      {state.open && (
-        <div className="attention-popover" role="group" aria-label="attention triage">
-          <TriageSection
-            heading="Needs you"
-            empty="no direct mentions"
-            items={triage.needsYou}
-            now={now}
-            onSelect={handlers.onSelect}
-          />
-          <WorkingNow working={state.working} onSelect={handlers.onSelectThread} />
-          <Roster present={state.present} known={state.known} />
-          {triage.needsYou.length > 0 && (
-            <Button className="attention-mark-read" onClick={handlers.onMarkAllRead}>
-              Mark mentions read
-            </Button>
-          )}
-          <p className="attention-footnote">Grouped by thread and ordered by arrival. Times are the writer's own claim.</p>
-        </div>
+    <div className="attention-root">
+      <TriageSection
+        heading="Needs you"
+        empty="no direct mentions"
+        items={triage.needsYou}
+        now={now}
+        onSelect={handlers.onSelect}
+      />
+      <WorkingNow working={state.working} onSelect={handlers.onSelectThread} />
+      <Roster present={state.present} known={state.known} />
+      {/* ACKNOWLEDGEMENT IS THIS ROOT'S ACT, not the stack's: the stack knows nothing about what
+          any root shows, so it cannot know what marking it read would mean. */}
+      {triage.needsYou.length > 0 && (
+        <Button className="attention-mark-read" onClick={handlers.onMarkAllRead}>
+          Mark mentions read
+        </Button>
       )}
+      <p className="attention-footnote">Grouped by thread and ordered by arrival. Times are the writer's own claim.</p>
     </div>
   );
 };
 
+/**
+ * Paint the Notifications root into the host it is HANDED.
+ *
+ * It does not look the host up. A module that found its own container would be a second opinion
+ * about where this root lives, and the wiring already has one -- `notificationsRootHost` below,
+ * called by whoever owns the pane. The same reason `renderChangesPane` takes a host.
+ */
 export const renderAttentionPanel = (
   host: HTMLElement,
   state: AttentionPanelState,
   handlers: AttentionPanelHandlers,
   now?: number,
 ): void => {
-  render(<Panel state={state} handlers={handlers} now={now} />, host);
+  render(<Root state={state} handlers={handlers} now={now} />, host);
+};
+
+/**
+ * The root's OWN host inside the pane, created once and reused.
+ *
+ * WHY THIS EXISTS, and why rendering into `#pane` directly is not the same thing. Preact's
+ * `render(vnode, parent)` treats a container it has not rendered into before as fair game: it
+ * claims the parent's existing children as "excess DOM" and reuses one of them for the new tree.
+ * Measured against this exact dock (preact 10.29): rendering `<div class="changes">` into `#pane`
+ * REBRANDED `#pane-body` -- id stripped, class overwritten -- because it is a `div` in the right
+ * position. The Margin's host would have been eaten by the Changes pane.
+ *
+ * Three roots now share one frame, so the rule is three times as load-bearing as when
+ * `changes-pane.tsx` first wrote it down: two callers must never append into one parent and hope.
+ * This is that answer for the third occupant, and it is deliberately the same shape as
+ * `CHANGES_HOST_ID` / `changesPaneHost` and `COMMENTS_HOST_ID` / `commentsRootHost` so that a
+ * reader who has seen one has seen all three.
+ */
+export const NOTIFICATIONS_HOST_ID = "pane-notifications";
+
+export const notificationsRootHost = (paneEl: HTMLElement): HTMLElement => {
+  const existing = paneEl.querySelector<HTMLElement>(`#${NOTIFICATIONS_HOST_ID}`);
+  if (existing !== null) return existing;
+  const host = paneEl.ownerDocument.createElement("div");
+  host.id = NOTIFICATIONS_HOST_ID;
+  paneEl.append(host);
+  return host;
+};
+
+/**
+ * Unmount the root. Leaving a root behind means a hidden surface holding last week's roster --
+ * a screen-reader tree that disagrees with the screen, and a presence list nobody is refreshing
+ * still claiming seats are connected. The host element stays; only the tree inside it goes.
+ */
+export const clearNotificationsRoot = (paneEl: HTMLElement): void => {
+  const host = paneEl.querySelector<HTMLElement>(`#${NOTIFICATIONS_HOST_ID}`);
+  if (host !== null) render(null, host);
 };

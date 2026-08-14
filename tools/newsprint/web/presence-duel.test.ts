@@ -79,8 +79,7 @@ const firstTextNode = (el: Element): Text => {
 test("clairvoyant cursor: with the render deferred mid-composition, a peer's post-insert caret must resolve against the BOUNDARY SNAPSHOT, not the Store head (fixture: 2 seats, 1-char insert at end of block 1)", () => {
   const aHost = document.createElement("div");
   const bHost = document.createElement("div");
-  const bRail = document.createElement("aside");
-  document.body.append(aHost, bHost, bRail);
+  document.body.append(aHost, bHost);
 
   const d0 = threeBlocks();
   const a: MountHandle = mount(aHost, d0, { agent: "seat-a" });
@@ -88,7 +87,7 @@ test("clairvoyant cursor: with the render deferred mid-composition, a peer's pos
   let selections: readonly RemoteSelection[] = [];
 
   const b = mountConversation({
-    agent: "seat-b", doc: d0, editorHost: bHost, railEl: bRail,
+    agent: "seat-b", doc: d0, editorHost: bHost,
     extraDecorations: (dd) => remoteSelectionDecorations(dd, selections, "seat-b"),
   });
 
@@ -152,7 +151,7 @@ test("clairvoyant cursor: with the render deferred mid-composition, a peer's pos
     expect(after[0]!.from, "the caret now names the boundary after the '!' it belongs to").toBe(7);
   } finally {
     a.destroy(); b.destroy();
-    aHost.remove(); bHost.remove(); bRail.remove();
+    aHost.remove(); bHost.remove();
   }
 });
 
@@ -178,14 +177,13 @@ test("clairvoyant cursor: with the render deferred mid-composition, a peer's pos
 // the seat that owns it had "charlie" selected the whole time and never said otherwise.
 test("ghost selection: after the reader's own three-block backspace and undo, each seat's decoration is exactly what its LATEST frame names -- no revived highlight (fixture: 1 idle peer frame, a 3-char insert ahead of it, then delete+undo)", () => {
   const bHost = document.createElement("div");
-  const bRail = document.createElement("aside");
-  document.body.append(bHost, bRail);
+  document.body.append(bHost);
 
   const d0 = threeBlocks();
   const wire = channel();
   let selections: readonly RemoteSelection[] = [];
   const b = mountConversation({
-    agent: "seat-b", doc: d0, editorHost: bHost, railEl: bRail,
+    agent: "seat-b", doc: d0, editorHost: bHost,
     extraDecorations: (dd) => remoteSelectionDecorations(dd, selections, "seat-b"),
   });
 
@@ -249,7 +247,7 @@ test("ghost selection: after the reader's own three-block backspace and undo, ea
     expect(caretAt(bHost)).toBe(0);
   } finally {
     b.destroy();
-    bHost.remove(); bRail.remove();
+    bHost.remove();
   }
 });
 
@@ -273,8 +271,7 @@ test("ghost selection: after the reader's own three-block backspace and undo, ea
 test("row 36: a presence frame arriving mid-composition defers to the boundary, drains at compositionend, and mints no duplicate id", () => {
   const aHost = document.createElement("div");
   const bHost = document.createElement("div");
-  const bRail = document.createElement("aside");
-  document.body.append(aHost, bHost, bRail);
+  document.body.append(aHost, bHost);
 
   const d0 = threeBlocks();
   const a: MountHandle = mount(aHost, d0, { agent: "seat-a" });
@@ -284,7 +281,7 @@ test("row 36: a presence frame arriving mid-composition defers to the boundary, 
   let storeDoc = d0;
 
   const b = mountConversation({
-    agent: "seat-b", doc: d0, editorHost: bHost, railEl: bRail,
+    agent: "seat-b", doc: d0, editorHost: bHost,
     extraDecorations: (dd) => remoteSelectionDecorations(dd, selections, "seat-b"),
   });
 
@@ -427,6 +424,6 @@ test("row 36: a presence frame arriving mid-composition defers to the boundary, 
     expect(new Set(ids(a.getDoc())).size, "no duplicate PositionId in the peer seat either").toBe(ids(a.getDoc()).length);
   } finally {
     a.destroy(); b.destroy();
-    aHost.remove(); bHost.remove(); bRail.remove();
+    aHost.remove(); bHost.remove();
   }
 });

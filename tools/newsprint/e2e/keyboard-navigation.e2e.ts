@@ -64,16 +64,16 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     // document) until the day that changed.
     await expect(page.locator(".composer-input")).toBeFocused();
 
-    // F6 reaches the thread index and then the pane. Local Tab order exposes its header actions,
-    // keyboard separator, and composer; entering the composer reveals its Reply shortcut.
-    //
-    // Shift+F6, because the caret is already inside the pane: the regions run masthead → document
-    // → rail → pane → separator (keyboard-navigation.ts's `keyboardRegions`), so ONE step back
-    // from the pane is the thread index. Plain F6 from here would walk forward to the separator
-    // and take three more presses to arrive at the same card — the same journey, spelled as if
-    // nobody knew where they were standing.
+    // ONE STOP FEWER IN THE CYCLE, and that is the assertion rather than an aside. The regions ran
+    // masthead → document → rail → pane → separator; the rail was a REGION because it was a column
+    // of its own, and the thread index lives inside the pane now (keyboard-navigation.ts's
+    // `keyboardRegions`, which says so where the stop used to be added). So ONE step back from the
+    // pane is the DOCUMENT — and a re-added index region, or a Comments root that grew a keyboard
+    // door of its own, reddens here rather than being discovered by a reader who pressed F6 twice.
     await page.keyboard.press("Shift+F6");
-    await expect(page.locator(".rail-card").first()).toBeFocused();
+    await expect(page.locator("#editor")).toBeFocused();
+    // ...and forward again into the pane, whose local Tab order exposes its header actions,
+    // keyboard separator, and composer; entering the composer reveals its Reply shortcut.
     await page.keyboard.press("F6");
     await expect(page.getByRole("button", { name: "Go to quoted text" })).toBeFocused();
     await page.keyboard.press("Tab");
@@ -94,8 +94,11 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(page.locator(".pane-replies")).toContainText("reply without a pointer");
 
-    // Escape closes the thread and restores the document that opened it through the comment
-    // shortcut (a rail-opened thread analogously restores its rail card).
+    // Escape dismisses the pane — whatever root is showing and however deep — and restores the
+    // document. There is one closer now (pane-shell.ts's `onClose` → the stack's `close`), where
+    // there used to be one per occupant; and the caret comes back to the record rather than to an
+    // index entry, because the index is inside the surface that just shut (main.ts's
+    // `restoreFocus`).
     await page.keyboard.press("Escape");
     await expect(page.locator("#pane")).not.toHaveClass(/is-open/);
     await expect(page.locator("#editor")).toBeFocused();

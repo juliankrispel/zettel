@@ -39,13 +39,31 @@ import {
   type AttentionItem,
   type FeedEntry,
 } from "./attention.ts";
-import { groupWorkingClaims, renderAttentionPanel } from "./attention-panel.tsx";
+import {
+  clearNotificationsRoot,
+  groupWorkingClaims,
+  notificationsRootHost,
+  renderAttentionPanel,
+} from "./attention-panel.tsx";
+import { clearCommentsRoot, commentsRootHost, partitionThreads, renderCommentsRoot, type CommentsTab } from "./comments-root.tsx";
+import { renderPaneButtons } from "./pane-buttons.tsx";
+import {
+  CLOSED,
+  close as closeStack,
+  openRoot,
+  pop as popStack,
+  push as pushStack,
+  renderPaneStackHeader,
+  rootOf,
+  showRoot,
+  topOf,
+  type PaneRoot,
+  type PaneStackState,
+} from "./pane-stack.tsx";
 import { createVisibleReadTracker, markOwnArrivalRead, observeReadableVisibility } from "./attention-read.ts";
 import { openAttentionReadLedger, type AttentionReadLedger } from "./attention-persistence.ts";
 import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
-import { renderThreadUnread } from "./marginalia.ts";
-import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { installImageIngest } from "./image-ingest.ts";
@@ -80,7 +98,6 @@ import { installThemeControl } from "./theme.ts";
 import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
 import { actInk, createChangesLedger, createChangesView, createInkCache, type ActInk, type ChangeAct } from "./changes.ts";
 import { changesPaneHost, clearChangesPane, renderChangesPane } from "./changes-pane.tsx";
-import { createChangesControl } from "./changes-control.tsx";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -239,7 +256,19 @@ const arrivals = createArrivalLog();
 // The mount's own thread opener, handed over by `mountConversation` once it exists.
 let openThreadInMount: ((handle: string) => void) | null = null;
 let closeThreadInMount: (() => void) | null = null;
-let attentionOpen = false;
+/**
+ * WHAT THE RIGHT PANE IS SHOWING. One value, and there is no second one.
+ *
+ * This replaced three: `attentionOpen` (a popover), `changesOpen` (a dock occupant) and the
+ * `activeHandle`-implies-Margin rule. Each of those decided independently whether its own surface
+ * was up, so "only one at a time" was a property every one of them had to remember -- and the
+ * dock's own comment records what that cost when they disagreed. Depth is openness; closed is the
+ * empty stack.
+ */
+let paneStack: PaneStackState = CLOSED;
+
+/** Which half of the Comments root the reader is looking at. Reader-local, never the record. */
+let commentsTab: CommentsTab = "open";
 // THE READ SET, AND THE ONE HAND THAT CAN WRITE IT.
 //
 // `attentionReadFiles` is typed `ReadonlySet<string>` and that type is the ENFORCEMENT, not a
@@ -267,7 +296,6 @@ let attentionReadLedger: AttentionReadLedger | null = null;
 // SCOPE IS A STATE, NOT A MODE. `changesScope` starts null on every open and is written nowhere
 // durable, so there is no place for a mode to be remembered and no question to answer about
 // whether it sticks per record or per browser. The pane opens showing the whole record, always.
-let changesOpen = false;
 let changesScope: string | null = null;
 let changesScopeLabel: string | undefined;
 /** The selected ROW's group key -- the newest transaction in that run. */
@@ -280,7 +308,6 @@ let selectedAct: string | null = null;
  * on the next open once new arrivals extend it.
  */
 let expandedRows = new Set<string>();
-const changesControl = createChangesControl($("changes-control-host"));
 // Updated only when the Attention model changes, then cheaply re-applied when editor paints
 // rebuild the rail. This keeps the keypress repaint seam O(rendered thread cards), not O(history).
 let cachedUnreadThreadMessages: ReadonlyMap<string, number> = new Map();
@@ -356,7 +383,7 @@ const goToThread = (handle: string, scrollAnchor = true): void => {
   // `activeHandle` alone opens the pane but leaves the prose unmarked, which is a
   // half-opened thread.
   if (openThreadInMount !== null) openThreadInMount(handle);
-  else { activeHandle = handle; paintPane(); } // pre-mount safety; nothing to decorate yet
+  else showThread(handle); // pre-mount safety: nothing to decorate yet, but the pane still opens
   if (scrollAnchor) anchorEl?.scrollIntoView({ block: "center", behavior: "smooth" });
 };
 
@@ -564,14 +591,97 @@ const goToAttentionItem = (item: AttentionItem): void => {
   });
 };
 
-const paintThreadUnread = (): void => {
-  const rail = document.getElementById("rail");
-  if (rail !== null) renderThreadUnread(rail, cachedUnreadThreadMessages);
+// `paintThreadUnread` retired with the rail: it repainted per-thread unread counts into the
+// rail's cards. `cachedUnreadThreadMessages` is still kept and still one derivation -- the
+// Comments root reads it straight off state on every paint, so there is no second render path to
+// keep in step with the first.
+
+/**
+ * THE ONE PLACE THE STACK MOVES.
+ *
+ * Every gesture that changes what the pane shows goes through here, and that is the point: the
+ * dock's incident history is a history of two callers each doing half a transition in a different
+ * order. One function sets the state, paints the header, paints the root, and then -- last -- asks
+ * the shell to open or shut, so a frame that shows the frame before its contents cannot exist.
+ */
+const setPaneStack = (next: PaneStackState): void => {
+  const wasRoot = rootOf(paneStack);
+  paneStack = next;
+  const root = rootOf(paneStack);
+
+  const paneEl = document.getElementById("pane");
+  if (paneEl !== null) {
+    // WHAT FRAME IS ON TOP, for the sheet. The Margin's organs -- `#pane-body` and the reply
+    // composer -- belong to a THREAD, not to the Comments root: a composer offering to write into
+    // a thread that is not open, sitting above the list of threads, is an offer with no
+    // addressee. `data-occupant` cannot answer this, because the root is `comments` either way.
+    const frame = topOf(paneStack);
+    if (frame === null) delete paneEl.dataset["frame"];
+    else paneEl.dataset["frame"] = frame.kind;
+    renderPaneStackHeader(paneEl, paneStack, {
+      onBack: () => setPaneStack(popStack(paneStack)),
+      onClose: () => setPaneStack(closeStack()),
+    });
+    // A root that has left the screen gives up its DOM. A hidden pane still holding last week's
+    // list is a screen-reader tree that disagrees with the screen.
+    if (root !== "changes") clearChangesPane(paneEl);
+    if (root !== "comments") clearCommentsRoot(paneEl);
+    if (root !== "notifications") clearNotificationsRoot(paneEl);
+  }
+
+  if (root === "changes") paintChanges();
+  if (root === "comments" || wasRoot === "comments") paintComments();
+  if (root === "notifications" || wasRoot === "notifications") paintAttention();
+  paintPaneButtons();
+  paneShell?.setOccupant(root);
+  scheduleAttribution(); // the lane's lit set is pane-scoped
+};
+
+const paintPaneButtons = (): void => {
+  const host = document.getElementById("pane-buttons");
+  if (host === null) return;
+  const doc = editor?.doc ?? null;
+  renderPaneButtons(host, {
+    root: rootOf(paneStack),
+    // GATE 4's input. A document with no thread at all offers no Comments button; the moment the
+    // first one arrives this recomputes and the button appears, with no reload.
+    hasComments: doc === null ? false : classify(doc).open.length + classify(doc).group.length > 0,
+    unreadMentions: attentionModel().unreadMentions,
+    unseenChanges: changesViewNow().unseen,
+  }, {
+    onOpenRoot: (root: PaneRoot) => setPaneStack(openRoot(paneStack, root)),
+  });
+};
+
+const paintComments = (): void => {
+  const paneEl = document.getElementById("pane");
+  const doc = editor?.doc ?? null;
+  if (paneEl === null || doc === null) return;
+  if (rootOf(paneStack) !== "comments") return;
+  const top = topOf(paneStack);
+  // At depth the THREAD is what is showing, painted by `paintPane` into the Margin's own host.
+  // The list is only the root frame, and clearing it at depth is what makes back cheap: the
+  // reader's scroll position is restored by re-rendering the same list, not by leaving a second
+  // copy of it standing behind the thread.
+  if (top !== null && top.kind !== "root") return;
+  const { open, resolved } = partitionThreads(classify(doc));
+  renderCommentsRoot(commentsRootHost(paneEl), {
+    open,
+    resolved,
+    tab: commentsTab,
+    unreadByThread: cachedUnreadThreadMessages,
+    activeHandle,
+  }, {
+    onTab: (tab) => { commentsTab = tab; paintComments(); },
+    // THE DOOR, not the pane half. `goToThread` reaches the mount's opener, which marks the
+    // anchor in the prose and then calls back into `showThread`. Calling `showThread` from here
+    // is what left a row-opened thread undecorated for two commits.
+    onOpenThread: (handle) => goToThread(handle),
+  });
 };
 
 const paintAttention = (): void => {
-  const host = document.getElementById("attention");
-  if (host === null) return;
+  const paneEl = document.getElementById("pane");
   const model = attentionModel();
   // Pending means "the target has not rendered yet", not "this thread was once unread".
   // Prune at the cold attention-model seam so a completed dwell can never leave a history
@@ -582,30 +692,35 @@ const paintAttention = (): void => {
     if (!unreadThreads.has(thread)) pendingAttentionThreads.delete(thread);
   }
   cachedUnreadThreadMessages = unreadThreadMessageCounts(model);
+  // The buttons carry what is OWED even when the root is not showing -- that is what a badge is
+  // for. The root itself paints only while it is the one on screen.
+  paintPaneButtons();
+  if (paneEl === null) return;
+  // The unread-per-thread map was just recomputed, and the Comments rows wear it. This is where
+  // `paintThreadUnread` stood: it repainted those counts into the rail's cards. Same seam, same
+  // reason, one fewer render path -- the root reads the map off state rather than being told.
+  if (rootOf(paneStack) !== "notifications") {
+    clearNotificationsRoot(paneEl);
+    paintComments();
+    return;
+  }
   renderAttentionPanel(
-    host,
+    notificationsRootHost(paneEl),
     {
       model,
       present: rosterSeats,
       known: [...seatsFromEnvelopes(seatsInRecord)].sort(),
-      open: attentionOpen,
       reader: AGENT,
       // The anchor text a working row needs to say WHICH thread it is. `classify` is
       // lineage-cached, so this costs nothing on a re-render that did not change the doc.
       working: groupWorkingClaims(enrichedWorkingClaims(), workingThreadSummary),
     },
     {
-      onToggle: () => {
-        attentionOpen = !attentionOpen;
-        // Opening is triage, not evidence of reading. Concrete targets acknowledge themselves
-        // only through `visibleReadTracker` after they have stayed readable in the viewport.
-        paintAttention();
-      },
-      onDismiss: () => {
-        if (!attentionOpen) return;
-        attentionOpen = false;
-        paintAttention();
-      },
+      // NO `onToggle`, NO `onDismiss`. Openness is the stack's, and Escape is the stack's
+      // registered `close` shortcut -- two owners of one question is how a surface ends up shut
+      // on screen and open in state. Opening remains triage rather than evidence of reading:
+      // concrete targets acknowledge themselves only through `visibleReadTracker`.
+      //
       // "MARK MENTIONS READ", AND ONLY MENTIONS.
       //
       // The bell counts OBLIGATIONS -- things addressed to this reader. What merely happened to
@@ -637,20 +752,18 @@ const paintAttention = (): void => {
         scheduleAttribution();
       },
       onSelect: (item) => {
-        // Going somewhere closes the panel: it is a popover covering the text the reader just
-        // asked to be taken to, so leaving it open would hide the destination.
-        attentionOpen = false;
-        paintAttention();
+        // The pane STAYS OPEN now, and that is the change the stack makes here rather than an
+        // oversight. The popover was an overlay covering the text the reader had just asked to be
+        // taken to, so it had to dismiss itself; a docked pane sits beside the prose and closing
+        // it would throw away the list they are working through.
         goToAttentionItem(item);
       },
       onSelectThread: (thread) => {
-        attentionOpen = false;
-        paintAttention();
         goToThread(thread);
       },
     },
   );
-  paintThreadUnread();
+  paintComments();
 };
 
 const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =>
@@ -700,14 +813,12 @@ const paintMastheadPresence = (): void => {
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
-let conversationLayoutRefresh: (() => void) | null = null;
 const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
-  // Rail geometry and body-mounted floating tools share one frame-coalesced, presentation-only
-  // seam. The toolbar remeasures its live DOM range; neither path touches Store or editor state.
-  conversationLayoutRefresh?.();
+  // Body-mounted floating tools remeasure behind one frame-coalesced, presentation-only seam.
+  // The toolbar remeasures its live DOM range; this path touches no Store or editor state. The
+  // rail shared this seam until it retired -- it was the only MEASURED thing in the assembly.
   window.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
 });
-let commentsSidebarVisible = true;
 let lastPaneHandle: string | null = null;
 
 // The commented prose behind a thread handle, for the attention panel's "working now" rows.
@@ -778,41 +889,17 @@ const installMastheadMeasure = (): void => {
   addEventListener("resize", scheduleConversationLayoutRefresh);
 };
 
-const syncCommentsSidebarVisibility = (): void => {
-  document.body.dataset["commentsSidebar"] = commentsSidebarVisible ? "visible" : "hidden";
-  $("rail").setAttribute("aria-hidden", commentsSidebarVisible ? "false" : "true");
-};
-
-const resolvedGroup = (): HTMLDetailsElement | null =>
-  $("rail").querySelector<HTMLDetailsElement>("details.rail-group");
-
-const paintCommentControls = (): void => {
-  if (!editor) return;
-  const { group, counts } = classify(editor.doc);
-  const details = resolvedGroup();
-  renderCommentControls($("comment-controls"), {
-    sidebarVisible: commentsSidebarVisible,
-    resolvedOpen: details?.open ?? false,
-    resolvedCount: counts.resolved,
-    orphanedCount: counts.orphaned,
-    hasResolvedGroup: group.length > 0,
-    onToggleSidebar: () => {
-      commentsSidebarVisible = !commentsSidebarVisible;
-      syncCommentsSidebarVisibility();
-      paintCommentControls();
-    },
-    onToggleResolved: () => {
-      const groupEl = resolvedGroup();
-      if (!groupEl) return;
-      groupEl.open = !groupEl.open;
-      if (groupEl.open && !commentsSidebarVisible) {
-        commentsSidebarVisible = true;
-        syncCommentsSidebarVisibility();
-      }
-      paintCommentControls();
-    },
-  });
-};
+// THE COMMENT CONTROLS RETIRED WITH THE RAIL, and both of them were rail controls.
+//
+// "Show/hide comments sidebar" toggled a column that no longer exists; the Comments pane button
+// is the whole of that question now, and it toggles like the other two. "Show resolved comments"
+// reached across two regions to open a `<details>` inside the rail -- a control in the masthead
+// operating a disclosure widget in the gutter, which is why it needed `aria-controls` pointing at
+// an id in another subtree. The Comments root has an OPEN and a RESOLVED tab, so the resolved set
+// is a place you go rather than a state you toggle from elsewhere.
+//
+// `commentsSidebarVisible` went with them. It was reader-local and never recorded, and nothing
+// inherits it: a pane that is closed is closed, and the stack already says so.
 
 // Task 7: the composer -- created EXACTLY ONCE, here, at module scope, and never again. Its own
 // doc comment (composer.ts) carries the full "why": the subtree it owns must never be rebuilt,
@@ -901,12 +988,47 @@ const closeTurnEditor = (): void => {
   turnEditor = null;
 };
 
+/**
+ * A THREAD IS A FRAME, NOT AN OCCUPANT.
+ *
+ * Every path that opens a thread -- a click on an inline anchor, a row in the Comments list, a
+ * Notifications row, a presence chip -- comes through here, so all of them agree on what opening
+ * one MEANS: push it onto the Comments root, whatever root was showing before. That is what makes
+ * `back` land on the list of threads rather than wherever the reader happened to come from, and
+ * what makes "opened from the Comments list" and "opened from the prose" the same gesture.
+ */
+/**
+ * The PANE's half of opening a thread: push the frame and paint it.
+ *
+ * NOT AN OPENER. Callers must not reach this directly -- `goToThread` is the door, and it goes
+ * through the MOUNT's opener first so the prose anchor is decorated too. This runs from
+ * `mountConversation`'s `onOpen`, which is the mount telling us a thread was opened.
+ *
+ * THE BUG THIS SHAPE EXISTS TO PREVENT, and which it had for two commits: the Comments root
+ * called this directly, so a thread opened from the roster set main.ts's `activeHandle`, pushed
+ * the frame and painted the pane -- while the mount's own `activeHandle` stayed null and the
+ * anchor in the prose was never marked. `goToThread`'s doc comment names that exact failure ("a
+ * half-opened thread"), and routing around it reproduced it. Clicking the anchor worked; clicking
+ * the row did not. Found by a browser gate, because both paths open the pane and only one of them
+ * touches the document.
+ */
+const showThread = (handle: string): void => {
+  activeHandle = handle;
+  setPaneStack(pushStack(showRoot(paneStack, "comments"), { kind: "thread", root: "comments", handle }));
+  paintPane();
+};
+
 const closeActiveThread = (): void => {
   closeTurnEditor();
   editingHandle = null;
   activeHandle = null;
   if (closeThreadInMount !== null) closeThreadInMount();
   else paintPane();
+  // POP, NOT CLOSE. Leaving a thread returns to the list it was pushed from -- that is the whole
+  // meaning of a stack, and shutting the pane here would throw away the reader's place in the
+  // roster they are working through. `pop` at depth 0 is a no-op, so a close arriving when no
+  // thread is showing cannot dismiss the pane behind it.
+  if (topOf(paneStack)?.kind === "thread") setPaneStack(popStack(paneStack));
 };
 
 const paintPane = (): void => {
@@ -982,26 +1104,19 @@ const paintPane = (): void => {
     },
     onClose: closeActiveThread,
   });
-  // ONE DOCK, TWO OCCUPANTS -- the other direction. Opening a thread displaces Changes, and it
-  // displaces it BEFORE the shell is told who the occupant is, so the seat changes hands once.
-  // Note what is NOT done here: the read ledger is untouched. Closing the pane is not reading.
-  if (view !== null && changesOpen) {
-    changesOpen = false;
-    changesScope = null;
-    changesScopeLabel = undefined;
-    selectedAct = null;
-    expandedRows = new Set();
-    clearChangesPane($("pane"));
-    paintChanges(); // the masthead glyph un-presses and keeps its unseen dot
-  }
+  // THE DISPLACEMENT IS THE STACK'S. This used to reach across and evict Changes by hand --
+  // clearing its scope, its selection and its opened runs -- because two surfaces each owned
+  // their own openness and one of them had to yield. `openRoot` replaces the stack, so there is
+  // nothing here to evict, and `resetChangesScope` is called from the one place a root changes.
+  // Note what was NOT done here and still is not: the read ledger is untouched. Closing a pane
+  // is not reading.
   // Focus can only enter the pane after renderPane has created its controls. Keeping the shell
   // transition after the render also lets it restore the opener on close without a timer.
   //
-  // `view === null` does NOT mean "close the dock" any more: with Changes in the seat there is
-  // no thread and never will be one, and handing `null` in would evict the occupant on every
-  // ordinary repaint (a peer's arrival, a keypress). The Margin only ever speaks for itself.
-  if (view !== null) paneShell?.setOccupant("margin");
-  else if (!changesOpen) paneShell?.setOccupant(null);
+  // THE SHELL IS THE STACK'S NOW. `setPaneStack` is the one place the dock opens and shuts, so
+  // this paint no longer decides occupancy at all -- it draws a thread when the stack says one is
+  // on top. What this guard used to prevent (an ordinary repaint evicting Changes because there
+  // was no thread) is prevented structurally instead: a repaint cannot reach `setOccupant`.
 
   // The in-turn editor is mounted AFTER `renderPane`, into the empty host it just drew, and
   // only when one is owed and none is live. Both halves matter:
@@ -1094,8 +1209,11 @@ const changesInk = createInkCache();
  */
 const paintChanges = (): void => {
   const view = changesViewNow();
-  changesControl.setState({ open: changesOpen, unseen: view.unseen });
-  if (!changesOpen) return;
+  // The DOT lives on the Changes pane button and is painted from the same view, whether or not
+  // the root is showing -- an unseen-changes dot that only appeared once you opened the pane
+  // would answer a question you had already answered by opening it.
+  paintPaneButtons();
+  if (rootOf(paneStack) !== "changes") return;
   const source = client;
   // THE INK IS THE OPENED ROW, and this is the one place the replays are counted. `groupInk`
   // costs two `docAt` reads per row regardless of how many transactions the run holds, and
@@ -1148,21 +1266,16 @@ const paintChanges = (): void => {
         paintChanges();
       },
       onClearScope: () => { changesScope = null; changesScopeLabel = undefined; paintChanges(); },
-      onClose: () => { closeChanges(); },
     },
   );
 };
 
 const openChanges = (scope: string | null = null, label?: string): void => {
-  // ONE DOCK, TWO OCCUPANTS. Opening Changes closes the Margin, through the same shell, so the
-  // layout reservation is applied once and by one owner.
-  //
-  // The flag is raised BEFORE the thread is closed, and that ordering is load-bearing: closing a
-  // thread repaints the pane, and `paintPane` surrenders the dock when nobody is sitting in it.
-  // Raising the flag afterwards would let the seat go empty for one paint -- the shell would run
-  // a full close (focus restore, layout change, the 280ms slide) and then a full open, for a
-  // handover that is meant to be one transition.
-  changesOpen = true;
+  // THE ORDERING PROBLEM THIS BLOCK USED TO SOLVE IS GONE. It raised `changesOpen` before
+  // closing the thread, because closing a thread repainted the pane and the paint surrendered
+  // the dock when nobody was sitting in it -- so raising the flag afterwards let the seat go
+  // empty for one frame and cost a full close-then-open for what is meant to be one handover.
+  // A repaint can no longer reach `setOccupant` at all; the stack is set once, below.
   closeActiveThread();
   changesScope = scope;
   changesScopeLabel = label;
@@ -1178,28 +1291,27 @@ const openChanges = (scope: string | null = null, label?: string): void => {
   // Same lockstep, same reason: an opened run left standing across a re-scope would show its
   // members under a list that no longer contains them.
   expandedRows = new Set();
-  // Paint BEFORE the shell opens: `setOccupant` transitions the dock in, and a frame that shows
-  // the frame before its contents is the flash this ordering exists to avoid.
-  paintChanges();
-  paneShell?.setOccupant("changes");
-  scheduleAttribution(); // repaint the lane in its new, pane-scoped lit set
+  // `setPaneStack` paints the root before it asks the shell to open, so a frame showing the
+  // frame before its contents cannot exist. The scope is set above because the paint reads it.
+  setPaneStack(showRoot(paneStack, "changes"));
 };
 
 const closeChanges = (): void => {
-  changesOpen = false;
+  resetChangesScope();
+  // NO "only if Changes still holds the seat" guard any more, and its absence is the point: that
+  // guard existed because a close could fire after the Margin had taken the dock, and shut a pane
+  // it did not own. `openRoot`/`close` operate on one value, so a stale closer cannot outrank the
+  // current root -- it can only ask for a transition the stack has already made.
+  if (rootOf(paneStack) === "changes") setPaneStack(closeStack());
+};
+
+/** The scoped view's state, cleared wherever the Changes root stops being what it was. */
+const resetChangesScope = (): void => {
   changesScope = null;
   changesScopeLabel = undefined;
   selectedAct = null;
   expandedRows = new Set();
-  clearChangesPane($("pane"));
-  // Only give up the dock if Changes is still the occupant. A close that fires after the Margin
-  // has already taken the seat would otherwise shut a pane it does not own.
-  if (paneShell !== null && paneShell.occupant() === "changes") paneShell.setOccupant(null);
-  paintChanges();
-  scheduleAttribution();
 };
-
-changesControl.onToggle(() => { if (changesOpen) closeChanges(); else openChanges(); });
 
 // Clicking a lane mark scopes the pane to that block. Exactly how the Margin already behaves:
 // you do not choose "thread mode", you click a comment. Clicking the same block again unscopes.
@@ -1235,7 +1347,7 @@ $("editor").addEventListener("click", (event) => {
   // block and scopes the pane, which is the behaviour it always had.
   const box = block.getBoundingClientRect();
   if (event.clientX > box.left && event.clientY >= box.top) return;
-  if (changesOpen && changesScope === block.id) { closeChanges(); return; }
+  if (rootOf(paneStack) === "changes" && changesScope === block.id) { closeChanges(); return; }
   // An empty block has no words to name it. `""` is a defined string, so it would sail past the
   // `scopeLabel === undefined` spread and render as "Showing  — 1 act"; absence must refuse, not
   // substitute a blank.
@@ -1252,8 +1364,8 @@ $("editor").addEventListener("click", (event) => {
 const paintSurface = (): void => {
   paintPane();
   scheduleAttribution();
-  paintCommentControls();
-  paintThreadUnread();
+  paintPaneButtons();
+  paintComments();
   // Derived navigation is deliberately off the synchronous editor repaint seam: refresh()
   // only queues a frame-coalesced DOM derivation, so a keypress never walks the record here.
   tableOfContents?.refresh();
@@ -1539,7 +1651,6 @@ const load = async (): Promise<void> => {
   });
   paintAttention();
   installMastheadMeasure();
-  syncCommentsSidebarVisibility();
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
   attentionReadLedger = await openAttentionReadLedger({
@@ -1555,14 +1666,13 @@ const load = async (): Promise<void> => {
   seedAttentionFromRecord(files);
   recomputeMentionSeats();
   paintAttention();
-  // ONE LEDGER MEANS ONE FIRST PAINT. `changesControl` was painted once at construction with
-  // `{ open: false, unseen: false }`, and every writer of that state is a `paintChanges()` call.
-  // Without this line a reader returning to a record after being away sees the LANE light amber
-  // (`paintAttribution()` runs the lit accessor the moment the painter exists) while the Changes
-  // glyph shows no dot -- until some unrelated frame arrives or a dwell completes. Two consumers
-  // of one set, disagreeing, arrived at by a forgotten repaint: the exact failure this slice is
-  // about. Safe here: `client` is assigned above and the pane is closed, so this only sets the
-  // control's state.
+  // ONE LEDGER MEANS ONE FIRST PAINT. Every writer of the Changes button's dot is a
+  // `paintChanges()` call. Without this line a reader returning to a record after being away sees
+  // the LANE light amber (`paintAttribution()` runs the lit accessor the moment the painter
+  // exists) while the Changes button shows no dot -- until some unrelated frame arrives or a
+  // dwell completes. Two consumers of one set, disagreeing, arrived at by a forgotten repaint:
+  // the exact failure this slice is about. Safe here: `client` is assigned above and the pane is
+  // closed, so this only paints the button.
   paintChanges();
 
   // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
@@ -1575,35 +1685,33 @@ const load = async (): Promise<void> => {
   // nothing after this line ever re-appends or replaces it.
   paneShell = createPaneShell({
     paneEl: $("pane"),
-    // The shell owns Escape, and the dock now has two occupants -- so the shell must ask WHO is
-    // sitting in it rather than assume the Margin. Routing this to `closeActiveThread` alone
-    // would leave `changesOpen` true with the dock shut: the glyph would read pressed, the
-    // ledger would still be mounted, and the next repaint would disagree with the screen.
-    onClose: () => {
-      if (paneShell !== null && paneShell.occupant() === "changes") closeChanges();
-      else closeActiveThread();
-    },
+    // ESCAPE CLOSES THE PANE, whatever is in it and however deep. The shell used to have to ask
+    // WHO was sitting in the dock and route to that surface's own closer, because each surface
+    // owned its own openness -- and routing wrongly left one of them believing it was still up
+    // while the dock was shut. There is one thing to close now.
+    onClose: () => setPaneStack(closeStack()),
     onLayoutChange: scheduleConversationLayoutRefresh,
     restoreFocus: () => {
-      if (lastPaneHandle !== null && commentsSidebarVisible) {
-        const card = [...$("rail").querySelectorAll<HTMLElement>(".rail-card")]
-          .find((candidate) => candidate.dataset["thread"] === lastPaneHandle && !candidate.hidden);
-        if (card) return card;
-      }
+      // WHERE THE CARET GOES WHEN THE PANE SHUTS. This used to hunt the rail for the card the
+      // reader opened, so focus landed back on the index entry. The rail is gone and the Comments
+      // list is INSIDE the pane being closed, so there is nothing there to return to -- the
+      // document is where the reader was, and it is where they go back to.
       return $("editor");
     },
   });
-  // FINDING L2 (final whole-branch review). `createChangesControl`'s button is rendered at
-  // module scope and `onToggle` is armed at module scope too, both before `load()` ever awaits
-  // `/doc` -- so a click in that window sets `changesOpen = true` and paints the ledger, but
-  // `paneShell` does not exist yet: `openChanges`'s own `paneShell?.setOccupant("changes")`
-  // silently no-ops. The glyph is left reading "Close changes" / `aria-pressed=true` over a
-  // closed dock until a second click. Rather than deferring when the toggle is armed (which
-  // would just move the window instead of closing it -- a click could still land between that
-  // and `load()` finishing), catch up the SEAT the moment it comes into being: if a pre-load
-  // click already flipped `changesOpen`, claim it right here, once, so the state the button
-  // announces and the state the shell shows can never diverge for longer than this one line.
-  if (changesOpen) paneShell.setOccupant("changes");
+  // FINDING L2 (carried, and deliberately not reasoned away). The old Changes glyph was rendered
+  // and armed at module scope, before `load()` awaited `/doc`, so a click in that window flipped
+  // the flag and painted the ledger while `paneShell` did not yet exist -- `setOccupant` silently
+  // no-opped and the glyph read pressed over a closed dock until a second click.
+  //
+  // The pane buttons are painted by `paintPaneButtons`, which nothing calls before `load()`, so
+  // that window looks closed by construction. THAT IS AN ARGUMENT, NOT A GUARANTEE: it depends on
+  // no future caller painting the buttons earlier, which is exactly the kind of thing a later
+  // slice changes without noticing. So the seat is still claimed the moment the shell comes into
+  // being. `setPaneStack` is idempotent -- re-applying the current stack repaints the header,
+  // the root and the buttons and re-asserts occupancy -- so this costs one transition and cannot
+  // diverge, whether or not the window it guards still exists.
+  setPaneStack(paneStack);
   $("pane").append(composer.el);
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
@@ -1664,7 +1772,7 @@ const load = async (): Promise<void> => {
   const mountEditor = (): void => {
     editor = mountConversation({
       agent: AGENT, doc: client!.doc, alloc,
-      editorHost: $("editor"), railEl: $("rail"),
+      editorHost: $("editor"),
       // The SAME collector `client` was constructed with, above -- one place, not two, per
       // the doc comment on `skips` (round-1 review: two collectors would just be two black
       // holes instead of one).
@@ -1677,9 +1785,11 @@ const load = async (): Promise<void> => {
       // second `editor.subscribe` matters (round-1 review, Important).
       registerOpenThread: (open) => { openThreadInMount = open; },
       registerCloseThread: (close) => { closeThreadInMount = close; },
-      registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
       onOpen: (handle) => {
-        activeHandle = handle;
+        // `mountConversation` has already set its own active handle; this pushes the frame that
+        // makes the pane show it. Without it the thread is decorated in the prose and the dock
+        // never opens -- the state says "a thread is active" and the screen says nothing.
+        showThread(handle);
         lastPaneHandle = handle;
         recomputeMentionSeats(); // composer opened: refresh @ from current roster ∪ working ∪ authors
         // The mount paints immediately after this callback. Observe on the next frame so a rail
@@ -1787,7 +1897,7 @@ const load = async (): Promise<void> => {
     lit: () => changesViewNow().lit,
   });
   paintAttribution();
-  paintCommentControls();
+  paintPaneButtons();
 
   // The document surface joins the registry. `editor: () => editor` is a GETTER over this
   // module's own `editor` variable, not the value it holds right now -- the same discipline
@@ -1834,8 +1944,9 @@ const load = async (): Promise<void> => {
     try {
       const handle = writer?.comment(from, to);
       if (handle) {
-        activeHandle = handle;
-        paintPane();
+        // A fresh thread, filed a moment ago: the same door, without the scroll -- the reader is
+        // already looking at the prose they just commented on.
+        goToThread(handle, false);
         // Both toolbar and keyboard comment paths consume the document selection immediately
         // after this callback returns. Focus on the next frame so the fresh reply editor receives
         // the real caret after that cleanup, not a focus ring with its selection removed.

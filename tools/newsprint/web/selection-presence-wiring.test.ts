@@ -14,7 +14,6 @@ test("mountConversation repaints remote selection decorations on editor.refresh 
     agent: "julian",
     doc: d,
     editorHost,
-    railEl,
     extraDecorations: (doc) => remoteSelectionDecorations(doc, selections, "julian"),
   });
 

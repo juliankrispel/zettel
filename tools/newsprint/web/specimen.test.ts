@@ -12,7 +12,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { classify, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
-import { renderMarginalia } from "./marginalia.ts";
+import { partitionThreads, renderCommentsRoot } from "./comments-root.tsx";
 import { renderPane } from "./pane.ts";
 
 // Same registration every other reader in this suite performs (threads.test.ts, pane.test.ts,
@@ -39,18 +39,27 @@ test("the specimen is a resolved orphan — prove the fixture before the propert
 
 test("it is reachable from the expanded group, and reads end to end", () => {
   const c = new Client("cc/m2-reader", JSON.stringify(specimen.base), specimen.txns);
-  const railEl = document.createElement("aside");
+  const listEl = document.createElement("div");
   const paneEl = document.createElement("div");
-  document.body.append(railEl, paneEl);
+  document.body.append(listEl, paneEl);
   const r = classify(c.doc);
 
   // It is counted in BOTH numbers, and listed once.
   expect(groupLine(r.counts)).toMatch(/ 1 orphaned$/);
   expect(r.group.filter((v) => v.thread.handle === HANDLE).length).toBe(1);
 
-  renderMarginalia({ doc: c.doc, railEl, editorEl: document.createElement("div"), activeHandle: null, onOpen: () => {} });
-  const entry = railEl.querySelector<HTMLElement>(`details.rail-group [data-thread="${HANDLE}"]`);
-  expect(entry, "the orphan is IN the expanded group, not merely counted").not.toBe(null);
+  // REACHABLE FROM THE RESOLVED TAB, which is where the rail's expandable group went. This
+  // specimen is a resolved orphan, and the two facts land it in different places under the two
+  // partitions: the rail grouped it for being unanchored, the Comments root files it for being
+  // RESOLVED. Either way the point is unchanged and is why this test exists -- an orphan must be
+  // reachable and readable, not merely counted in a summary line.
+  const { resolved } = partitionThreads(r);
+  renderCommentsRoot(listEl, {
+    open: [], resolved, tab: "resolved", unreadByThread: new Map(), activeHandle: null,
+  }, { onTab: () => {}, onOpenThread: () => {} });
+  const entry = listEl.querySelector<HTMLElement>(`.comments-row[data-thread="${HANDLE}"]`);
+  expect(entry, "the orphan is IN the resolved tab, not merely counted").not.toBe(null);
+  expect(entry?.textContent, "and it says what happened to its anchor").toContain(ORPHAN_SENTENCE);
 
   const view = r.group.find((v) => v.thread.handle === HANDLE)!;
   renderPane({ view, paneEl, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });

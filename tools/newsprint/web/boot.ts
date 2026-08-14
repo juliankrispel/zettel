@@ -35,8 +35,7 @@ import { isBodyBlock } from "@zettel/marginalia";
 import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { decorationsFor } from "./threads.ts";
-import { renderMarginalia } from "./marginalia.ts";
-import { handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
+import { decorateActiveAnchor, handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
 import { tokenizeCode } from "./code-highlighting.ts";
 
 // THE COLLECTION POINT (ADR 021 §5). Row 27's scenario was a human reading a resolved thread as
@@ -100,15 +99,14 @@ export const skipCollector = (): SkipCollector => {
 // The one assembly every consumer of this surface (the shipped page, this module's own
 // tests) mounts: an @zettel/editor over `opts.doc` with the comment region hidden
 // (`showBlock: isBodyBlock`) but its anchored threads painted (`decorations: decorationsFor`
-// -- Task 3's seam), plus a rail that paints on mount and repaints on every subsequent doc
-// change (`editor.subscribe`, which fires after local edits AND after `setDoc` -- the Store's
-// materialization of a peer's txn reaching the screen; ADR 023).
+// -- Task 3's seam), repainting on every subsequent doc change (`editor.subscribe`, which fires
+// after local edits AND after `setDoc` -- the Store's materialization of a peer's txn reaching
+// the screen; ADR 023).
 export const mountConversation = (opts: {
   readonly agent: string;
   readonly doc: Doc;
   readonly alloc?: Allocator;
   readonly editorHost: HTMLElement;
-  readonly railEl: HTMLElement;
   // Forwarded to `createEditor`'s own `onSkip` (Task 5b), which threads it to view-dom
   // `mount`'s `onSkip` -> `createTxnLoop`'s `onSkip` -- covering this editor's LOCAL edits and
   // its presentation hooks. Peer transactions are NOT reported here any more: since ADR 023
@@ -119,31 +117,24 @@ export const mountConversation = (opts: {
   readonly onSkip?: SkipSink;
   readonly extraDecorations?: (doc: Doc) => readonly Decoration[];
   readonly onOpen?: (handle: string) => void;
-  // Hands the caller the SAME `openThread` a rail card uses, so a surface outside this mount
+  // Hands the caller the SAME `openThread` a Comments row uses, so a surface outside this mount
   // (the attention panel) opens a thread by the one path instead of growing a second one.
   // It exists because `activeHandle` lives inside this closure: a caller that sets only its
   // OWN idea of the open thread gets the Study pane but not the active-anchor decoration --
   // a half-opened thread, which reads as a bug. Registration, rather than a changed return
   // type, keeps `mountConversation`'s contract (it returns an `Editor`) intact.
   readonly registerOpenThread?: (open: (handle: string) => void) => void;
-  /** Hands the caller the matching path that clears active document + rail thread state. */
+  /** Hands the caller the matching path that clears the active thread. */
   readonly registerCloseThread?: (close: () => void) => void;
-  // A CSS-only layout change (opening/resizing the dock, or crossing its breakpoint) moves
-  // anchor rectangles without changing `Doc`. Hand the caller THIS assembly's rail render
-  // rather than growing a second subscription or a second rail-render path.
-  //
-  // It is deliberately the rail render ALONE, not the full `paint()`. `onRepaint` redraws
-  // doc-derived DOM -- for main.ts that reaches `renderPane`, which rebuilds `.pane-head`
-  // wholesale -- and a layout change is triggered by a window resize, a zoom, and every frame
-  // of a pane-resize drag. Routing those through `onRepaint` replaces whatever pane control
-  // the reader has focused, once per frame, and drops the caret to `<body>` mid-interaction.
-  // Nothing behind `onRepaint` is measured: the rail is the only thing here a CSS-only change
-  // can invalidate.
-  readonly registerLayoutRefresh?: (refresh: () => void) => void;
+  // NOTE: `registerLayoutRefresh` retired with the rail. It existed because a CSS-only change
+  // (opening the dock, crossing its breakpoint, every frame of a resize drag) moved anchor
+  // RECTANGLES without changing `Doc`, and the rail was the only thing here those rectangles
+  // could invalidate. Nothing in this assembly is measured now. The floating toolbar still
+  // repositions on `LAYOUT_CHANGE_EVENT`, which main.ts dispatches directly.
   // THE ONE REPAINT SEAM for anything else this surface needs redrawn when the doc changes --
   // Task 6's Study pane, today; whatever Task 7's composer needs repainted around it,
   // tomorrow. `paint()` below is already the surface's single "the doc changed, redraw"
-  // signal (mount, every `editor.subscribe` firing, and every rail-card open); `onRepaint` is
+  // signal (mount, every `editor.subscribe` firing, and every thread open); `onRepaint` is
   // called from INSIDE that same `paint()`, once per paint, rather than a caller adding its
   // own independent `editor.subscribe(...)`. Two independent subscriptions repainting
   // overlapping DOM is how a surface starts double-firing and how one of them quietly loses --
@@ -166,7 +157,7 @@ export const mountConversation = (opts: {
   editor.mount(opts.editorHost);
   opts.editorHost.setAttribute("aria-label", "Record body");
 
-  // Task 6 gives rail cards an `onOpen` path into the Study pane. Inline anchors use the
+  // Task 6 gives a thread row an `onOpen` path into the pane. Inline anchors use the
   // lighter `selectThread` path below: they mark the text as active but do not summon the pane
   // just because a reader clicked commented prose.
   let activeHandle: string | null = null;
@@ -185,20 +176,14 @@ export const mountConversation = (opts: {
     paint();
   };
   opts.registerCloseThread?.(closeThread);
-  const paintRail = (): void => {
-    renderMarginalia({
-      doc: editor.doc,
-      railEl: opts.railEl,
-      editorEl: opts.editorHost,
-      activeHandle,
-      onOpen: openThread,
-    });
-  };
+  // WHAT A PAINT IS, NOW THAT THE RAIL IS GONE: mark the open thread's anchor in the prose, and
+  // tell the caller the doc changed. The rail's own render -- measuring every anchor's rect and
+  // packing cards against them -- went with the column it was for. The Comments root is a list;
+  // it needs no geometry, so nothing here is measured any more.
   const paint = (): void => {
-    paintRail();
+    decorateActiveAnchor(opts.editorHost, activeHandle);
     opts.onRepaint?.();
   };
-  opts.registerLayoutRefresh?.(paintRail);
   const onAnchorClick = (event: MouseEvent): void => {
     const selected = window.getSelection();
     if (selected && !selected.isCollapsed) return;
