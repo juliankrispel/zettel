@@ -150,6 +150,12 @@ const RECORD_SUFFIX = ".zettel";
  * copies keep inventing new hiding places, and every one of them so far has hidden. An explicitly
  * configured root is exempt — the prune applies to what is found BELOW a root, so `zettel roots
  * add ~/.notes` still works.
+ *
+ * `node_modules` is the same mechanism with the same escape hatch, named separately because the
+ * reason is different: not a copy-hiding place but a subtree `scan()` should never walk for its
+ * own sake (`zettel init node_modules/plainbox` is accepted and births a record no root above
+ * `node_modules` can see — the prune, not `recordDirName`, is what makes it unservable). An
+ * explicitly configured root still walks into it, exactly as it does for a dot-directory root.
  */
 const prunes = (name: string): boolean => name.startsWith(".") || name === "node_modules";
 
@@ -216,6 +222,28 @@ export const recordDirName = (typed: string): RecordName => {
         `init: a record directory ends in '${RECORD_SUFFIX}' exactly, and ${JSON.stringify(base)} ` +
         `does not — nothing was created. Did you mean ${JSON.stringify(meant)}?`,
     };
+  }
+
+  // A SECOND CHECK ON THE TYPED INPUT, beside the case-variant one above, for the same reason:
+  // a basename that already ends in the suffix is accepted VERBATIM below (the pass-through half
+  // of "append only when it doesn't already end in it"), and one that already ends in it TWICE
+  // passes that unchanged. Result validation cannot catch it either -- non-empty, no leading dot,
+  // ends in exactly `.zettel` are all true of `Foo.zettel.zettel`. The shelf would find the
+  // record and then be unable to name it: `candidatesFor` (`:47`) and `resolve()` (`:114`) each
+  // strip exactly ONE `.zettel`, so its shelf name comes out one suffix shorter than its
+  // directory name, and no query built from the directory name reaches it. Refusing never
+  // constructs the ambiguity.
+  if (base.endsWith(RECORD_SUFFIX)) {
+    const onceStripped = base.slice(0, base.length - RECORD_SUFFIX.length);
+    if (onceStripped.endsWith(RECORD_SUFFIX)) {
+      return {
+        kind: "refused",
+        reason:
+          `init: a record directory ends in '${RECORD_SUFFIX}' once, and ${JSON.stringify(base)} ` +
+          `ends in it twice — nothing was created. The shelf would find this record and be unable ` +
+          `to name it. Did you mean ${JSON.stringify(onceStripped)}?`,
+      };
+    }
   }
 
   const corrected = base.endsWith(RECORD_SUFFIX) ? base : `${base}${RECORD_SUFFIX}`;

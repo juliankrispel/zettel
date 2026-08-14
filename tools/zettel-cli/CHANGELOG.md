@@ -17,14 +17,17 @@ now does what its help already said — visible bug fixes included. When in doub
   produced a record every CLI verb could reach and `zettel edit` could never open. It now creates
   `plainbox.zettel` and tells you it did, on a new `named :` receipt line that appears only when
   the name actually moved.
-- **Four refusals, none of which create anything.** A name with no record in it (`zettel init /`),
+- **Five refusals, none of which create anything.** A name with no record in it (`zettel init /`),
   a dot-name (`.`, `..`, `.notes` — the shelf skips dot-directories), a case-variant suffix
   (`Foo.ZETTEL`, which on a case-insensitive filesystem is the same directory as `Foo.zettel`
-  while being a different string to the shelf), and a record inside another record (never
-  discoverable, because the shelf does not look inside a record).
-- **A refusal now names the record beside the path you typed.** `read`, `edit` and `watch` still
-  refuse a directory that holds no `base.json`, but when `<path>.zettel` is a real record they say
-  so instead of leaving you to guess.
+  while being a different string to the shelf), a double suffix (`Foo.zettel.zettel` — the shelf
+  would find it and then be unable to name it, because it strips only one `.zettel`), and a record
+  inside another record (never discoverable, because the shelf does not look inside a record).
+- **A refusal now names the record beside the path you typed.** Every verb that opens a record —
+  `append`, `comment`, `reply`, `resolve`, `react`, `mark`, `retract`, `revise`, `stat`, `read` and
+  its variants, all through the same `readDir` choke point — still refuses a directory that holds
+  no `base.json`, but when `<path>.zettel` is a real record it says so instead of leaving you to
+  guess. `edit` and `watch` carry the same hint, checked before they ever reach `readDir`.
 - Existing records without the suffix are untouched and keep working exactly as before. Nothing is
   renamed and nothing is migrated.
 

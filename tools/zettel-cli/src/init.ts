@@ -57,7 +57,7 @@ export const cmdInit = (typed: string, seat: string, message: string | null = nu
   // Only when the name actually moved. Saying it every time would train people to skim the one
   // line that reports a surprise.
   if (named.corrected) {
-    console.log(`  named        : you typed '${typed}' — records are '*.zettel', so this is '${basename(dir)}'`);
+    console.log(`  named       : you typed '${typed}' — records are '*.zettel', so this is '${basename(dir)}'`);
   }
   console.log(`  txns=1 · positions=${positionCount(doc)} · digest=${digestOf(serialize(doc))}`);
   // Records-are-cheap rule: if THIS record misbehaves later (undo does the wrong thing, the

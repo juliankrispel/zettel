@@ -69,6 +69,7 @@ gets created.
 | empty basename (`/`, `""`) | *"that names no record — `zettel init <name>`"* | there is no name to correct |
 | begins with `.` (`.`, `..`, `.notes`) | *"`scan()` skips dot-named directories, so this record could never be served"* | `prunes` (`shelf.ts:154`) |
 | case-variant suffix (`Foo.ZETTEL`) | *"records end in `.zettel` exactly — did you mean `Foo.zettel`?"* | `scan()` matches `endsWith(".zettel")`, case-sensitively |
+| double suffix (`Foo.zettel.zettel`) | *"a record directory ends in `.zettel` once, and this ends in it twice — did you mean `Foo.zettel`?"* | `candidatesFor`/`resolve()` each strip exactly one `.zettel` (`shelf.ts:47`, `:114`) |
 | a `.zettel` ancestor (`docs.zettel/notes`) | *"a record cannot live inside another record — `scan()` never descends into one"* | `shelf.ts:204-209` |
 
 **One predicate can serve two causes; the message is chosen by cause.** The empty basename and
@@ -85,6 +86,17 @@ filesystem, not taste: macOS is case-insensitive by default, so `Foo.ZETTEL` and
 **one directory on disk** while being two different strings to `scan()`'s `endsWith`. Appending
 would mint a name the filesystem equates with a servable record and `scan()` does not match.
 Refusing never constructs the ambiguity.
+
+**The double-suffix check is a second check on the typed input, for the same reason as the
+case-variant one beside it.** A basename that already ends in `.zettel` is accepted **verbatim**
+below — that is the pass-through half of "append only when it doesn't already end in the
+suffix" — and one that already ends in it *twice* passes that unchanged. Result validation cannot
+catch it either: non-empty, no leading dot, ends in exactly `.zettel` are all true of
+`Foo.zettel.zettel`. Left unrefused, the record would be born, `scan()` would find it, and the
+shelf could never name it — `candidatesFor` (`shelf.ts:47`) and `resolve()` (`shelf.ts:114`) each
+strip exactly **one** `.zettel`, so the shelf name comes out one suffix shorter than the directory
+name, and no query built from the directory name reaches it. Refusing never constructs the
+ambiguity.
 
 **Nesting is checked against real paths, because `scan()` uses real paths.** `resolve()` is
 lexical and never touches the filesystem; `scan()` realpaths its roots (`shelf.ts:184`). A cwd
@@ -156,10 +168,19 @@ against a shelf of `/r/Foo.zettel` and `/r/notes.zettel`:
 `unknown` at open; a dot-named or nested record is unshelvable and therefore `unknown`; an empty
 query is `unknown`. Every name `recordDirName` refuses is a name the shelf cannot resolve.
 
-One divergence exists and is unreachable: `resolve()` strips only **one** `.zettel`, so a
-directory named `Foo.zettel.zettel` would be shelved as `Foo.zettel`. `recordDirName` cannot mint
-that input — it appends only when the basename does not already end in the suffix — so the rule
-cannot construct the case that would expose it. Noted rather than fixed.
+One divergence exists, and it **was** reachable: `resolve()` strips only **one** `.zettel`
+(`shelf.ts:114`), so a directory named `Foo.zettel.zettel` shelves as `Foo.zettel`. The reasoning
+above — "`recordDirName` cannot mint that input, it appends only when the basename does not
+already end in the suffix" — covers the *append* path and forgets the *pass-through* one: a
+basename that already ends in `.zettel` is accepted verbatim, including one ending in
+`.zettel.zettel`. Reproduced 2026-08-14: the record is born, `scan()` finds it, and
+`candidatesFor` strips one `.zettel` while `resolve()` strips another when normalizing a query —
+the document's shelf name `Foo.zettel` resolves to `unknown`, butler 404s on `/Foo.zettel/`, and
+`zettel edit` misdirects the caller to start a server that is already running. **Closed, not
+noted:** `recordDirName` now refuses a basename whose corrected form, with one `.zettel` stripped,
+still ends in `.zettel` (the double-suffix row above). Birth and discovery agree on this axis for
+the same reason they agree on every other row in the table: every name `recordDirName` refuses is
+a name the shelf cannot resolve.
 
 **Fix: the refusal names the door.** At those three user-typed sites, when `<typed>.zettel` exists
 and holds a `base.json`, the message says so:
@@ -220,6 +241,7 @@ only it**:
 | delete the append in `recordDirName` | positive arm | negative arm |
 | broaden `scan()` to match any directory | negative arm | positive arm |
 | delete the case-variant check | the case-variant row | every other row |
+| delete the double-suffix check | the double-suffix rows | every other row |
 | delete the nesting check | the nesting rows | every other row |
 | move `recordDirName` below `mkdirSync` | refusal-leaves-nothing | the refusal reasons |
 | collapse the empty-basename reason into the dot reason | the empty-basename row | every other row |
@@ -267,7 +289,7 @@ Re-pointing alone moves the only witness out of the way of the change. So:
 
 **`0.14.1` → `0.15.0`, minor, with a `CHANGELOG.md` entry in the same commit.** By the novelty
 test in `AGENTS.md` this is not a close call: `zettel init plainbox` now means something different
-from what it meant last week, there is a new `named :` receipt line, and there are four refusals
+from what it meant last week, there is a new `named :` receipt line, and there are five refusals
 that did not exist. A reader of the help text has something to unlearn. `test/version.test.ts`
 fails if the newest entry is not the manifest's version, or has no bullets.
 

@@ -63,6 +63,19 @@ test("a case-variant suffix is refused with the name the caller meant", () => {
   assert.match(why, /"Foo\.zettel"/);
 });
 
+test("a double suffix is refused, naming the mechanism and the fix", () => {
+  const why = refusal("Foo.zettel.zettel");
+  assert.match(why, /ends in '\.zettel' once/);
+  assert.match(why, /"Foo\.zettel\.zettel"/);
+  assert.match(why, /"Foo\.zettel"/);
+});
+
+test("a double suffix is still refused with a trailing slash stripped first", () => {
+  const why = refusal("Foo.zettel.zettel/");
+  assert.match(why, /ends in '\.zettel' once/);
+  assert.match(why, /"Foo\.zettel\.zettel"/);
+});
+
 // ---- nesting (touches the filesystem, because `scan()` does) ----------------
 
 test("a record inside a record is refused, naming the enclosing record", () => {

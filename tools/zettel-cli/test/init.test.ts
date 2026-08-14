@@ -49,7 +49,7 @@ test("G-B2b: a populated NON-record directory does not block the corrected name"
     // the typed directory is left exactly as it was
     assert.deepEqual(readdirSync(dir), ["sentinel.txt"]);
     // and the receipt says the name changed
-    assert.ok(lines.some((l) => /^ {2}named {8}: /.test(l)), `no 'named' line in receipt:\n${lines.join("\n")}`);
+    assert.ok(lines.some((l) => /^ {2}named {7}: /.test(l)), `no 'named' line in receipt:\n${lines.join("\n")}`);
   } finally {
     console.log = log;
     rmSync(dir, { recursive: true, force: true });
@@ -64,7 +64,7 @@ test("G-B2c: a record born with the suffix typed gets NO 'named' line", () => {
   console.log = (line: string) => { lines.push(line); };
   try {
     cmdInit(dir, "cc/test");
-    assert.ok(!lines.some((l) => /^ {2}named {8}: /.test(l)), `unexpected 'named' line:\n${lines.join("\n")}`);
+    assert.ok(!lines.some((l) => /^ {2}named {7}: /.test(l)), `unexpected 'named' line:\n${lines.join("\n")}`);
   } finally {
     console.log = log;
     rmSync(dir, { recursive: true, force: true });
@@ -84,6 +84,7 @@ test("G-B4: every refusal leaves the filesystem byte-identical", () => {
       [".", /dot-named/],
       [join(root, ".notes"), /dot-named/],
       [join(root, "Foo.ZETTEL"), /ends in '\.zettel' exactly/],
+      [join(root, "Foo.zettel.zettel"), /ends in '\.zettel' once/],
       [join(root, "outer.zettel", "notes"), /cannot live inside another record/],
     ] as Array<[string, RegExp]>) {
       assert.throws(() => cmdInit(typed, "cc/test"), why, `wrong or missing refusal for ${typed}`);
