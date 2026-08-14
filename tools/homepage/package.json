@@ -19,6 +19,7 @@
     "@zettel/island-figure": "workspace:*",
     "@zettel/island-table": "workspace:*",
     "@zettel/island-comment": "workspace:*",
+    "@zettel/island-gloss": "workspace:*",
     "@zettel/marginalia": "workspace:*"
   },
   "engines": {
