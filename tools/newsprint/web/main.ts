@@ -21,7 +21,9 @@ import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";
 import { mountConversation, skipCollector } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
+import { anchorPreviewHost, attachAnchorPreview, type AnchorPreviewState } from "./anchor-preview.tsx";
 import { clearDocumentsPane, documentsPaneHost, renderDocumentsPane } from "./documents-pane.tsx";
+import { createLeftPaneShell } from "./left-pane-shell.ts";
 import { currentDocumentName, fetchDocuments, type ShelfDocument } from "./documents.ts";
 import { renderPane } from "./pane.ts";
 import { PaneThreadActions } from "./pane-view.tsx";
@@ -268,6 +270,43 @@ const toggleDocuments = (): void => {
 };
 
 document.getElementById("shelf-link")?.addEventListener("click", toggleDocuments);
+
+/**
+ * THE ANCHOR PREVIEW: what the rail's cards did, done by the document itself.
+ *
+ * The rail knew which paragraph a thread belonged to because its card sat beside it. A list
+ * cannot say that, so the association moved into the prose, where the anchor already is: hover it
+ * and the thread previews; the pane still reads it. On touch there is no hover, so the anchor
+ * opens the thread directly -- named here because it is the sort of thing discovered on a phone
+ * after merge.
+ *
+ * `previewFor` DERIVES NOTHING it is not told. `liveness` is `"removed"` for an orphan and
+ * `"live"` otherwise: `"partially-removed"` has no producer in this codebase yet -- telling it
+ * apart needs the resolved anchor extent compared against the recorded anchor text -- and
+ * inventing a guess here would be a third state the record cannot back.
+ */
+const previewFor = (handle: string): AnchorPreviewState | null => {
+  if (editor === null) return null;
+  const view = viewFor(editor.doc, handle);
+  if (view === null) return null;
+  const first = view.thread.replies.find((reply) => !reply.deleted);
+  if (first === undefined) return null;
+  // THE TIME COMES FROM THE ARRIVAL LEDGER, not from the reply. A `Reply` carries no clock at all
+  // -- the record keeps claimed times on the transaction envelope, and `buildAttention` is what
+  // already reads them per thread. Deriving it from there rather than adding a second reader keeps
+  // one answer to "when did this thread last move", and keeps the honesty that comes with it: an
+  // envelope whose writer claimed no time stays UNCLAIMED here, which the preview renders as such
+  // rather than borrowing the reader's own clock.
+  const claimed = attentionModel().items
+    .find((item) => item.thread === handle)?.claimedLast;
+  return {
+    handle,
+    author: first.author,
+    claimedTime: claimed,
+    firstLine: first.text,
+    liveness: view.orphaned ? "removed" : "live",
+  };
+};
 
 installKeyboardNavigation();
 // F6's control does what F6 does, by calling the SAME function -- not a second walk of the
@@ -925,12 +964,35 @@ const paintMastheadPresence = (): void => {
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
+/** The live anchor-preview teardown, one per editor mount. */
+let detachAnchorPreview: (() => void) | null = null;
 const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
   // Body-mounted floating tools remeasure behind one frame-coalesced, presentation-only seam.
   // The toolbar remeasures its live DOM range; this path touches no Store or editor state. The
   // rail shared this seam until it retired -- it was the only MEASURED thing in the assembly.
   window.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
 });
+/**
+ * THE LEFT PANE'S EDGE AND FOLD.
+ *
+ * Its collapsed form is the compact outline that already existed -- one rule per heading,
+ * revealing its title on hover -- so `collapsed` and `expanded` are two states of one component
+ * rather than a new one. Reader-local, never recorded.
+ *
+ * CONSTRUCTED HERE, AFTER `scheduleConversationLayoutRefresh`, and that is load-bearing rather
+ * than tidy. `createLeftPaneShell` publishes its metrics SYNCHRONOUSLY on construction -- it has
+ * to, or the first paint has no widths -- and that first publish calls `onLayoutChange`. Built
+ * above the scheduler, the arrow closed over a `const` in its temporal dead zone and the whole
+ * bundle died on load with `scheduleConversationLayoutRefresh is not a function`: a blank page,
+ * from an ordering mistake no unit test could see, caught by the boot assertion in the e2e.
+ */
+const leftPaneShell = createLeftPaneShell({
+  paneEl: $("contents"),
+  handleEl: $("contents-resize"),
+  toggleEl: document.getElementById("contents-toggle"),
+  onLayoutChange: () => scheduleConversationLayoutRefresh(),
+});
+
 let lastPaneHandle: string | null = null;
 
 // The commented prose behind a thread handle, for the attention panel's "working now" rows.
@@ -1912,6 +1974,19 @@ const load = async (): Promise<void> => {
       // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
       // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
       onRepaint: paintSurface,
+    });
+    // THE PREVIEW IS ATTACHED PER MOUNT, and torn down with it. It listens on the editor host, so
+    // a detach that outlived its editor would keep a dead node's listeners alive and hand the next
+    // mount a second set. `detachAnchorPreview` holds exactly one teardown at a time.
+    detachAnchorPreview?.();
+    detachAnchorPreview = attachAnchorPreview({
+      editorEl: $("editor"),
+      hostEl: anchorPreviewHost($("anchor-preview-host")),
+      previewFor,
+      // The SAME door every other opener uses -- the mount's, so the anchor is decorated too. A
+      // preview that opened the pane without marking the prose would be the half-opened thread
+      // `goToThread` has warned about since before this slice.
+      onOpen: (handle) => goToThread(handle, false),
     });
     editor.onCommit((txn, meta) => {
       passageArrival?.clearIfAffected(footprintOf(editor!.doc, [txn]));

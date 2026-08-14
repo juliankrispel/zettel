@@ -186,8 +186,13 @@ describe("the contents outline", () => {
     expect(wide, "the wide-outline block must be findable").not.toBe("");
     expect(wide, "the outline must not depend on whether a pane is open")
       .not.toContain("is-dock-open");
+    // WIDENED BY THE READER'S OWN METRIC now, not a fixed `clamp`: the outline is draggable, so
+    // its width is a stored number, and this block is where the lane exists for it to use.
     expect(wide, "and it must still be the block that widens the outline")
-      .toMatch(/#contents \{[\s\S]{0,120}width:\s*clamp/);
+      .toMatch(/--left-outline-width:\s*var\(--left-pane-width/);
+    // The reader's OWN fold is a different thing from the dock's, and is allowed here: what the
+    // owner asked to be rid of was the outline folding itself when a pane opened.
+    expect(wide).toContain("is-left-collapsed");
   });
 });
 
@@ -198,8 +203,11 @@ describe("the menu and the left pane", () => {
     expect(trigger.getAttribute("aria-controls")).toBe("left-pane");
     const left = doc.getElementById("left-pane")!;
     expect(left.hasAttribute("hidden"), "it starts closed -- the lane already has a tenant").toBe(true);
-    // It CLAIMS space rather than floating: the same rule the right pane follows, and the reason
-    // the reading column re-centres instead of sliding under an overlay.
-    expect(rules).toMatch(/body\.is-left-open \{[\s\S]{0,80}padding-left/);
+    // IT CLAIMS SPACE RATHER THAN FLOATING -- the same rule the right pane follows, and the
+    // reason the reading column re-centres instead of sliding under an overlay. The reservation
+    // is a custom property both panes contribute to, not a `padding-left` of its own: one piece
+    // of arithmetic rather than two rules that have to agree about what is left.
+    expect(rules).toMatch(/body\.is-left-open \{[\s\S]{0,200}--left-reserve/);
+    expect(rules).toMatch(/padding-left:\s*var\(--left-reserve\)/);
   });
 });
