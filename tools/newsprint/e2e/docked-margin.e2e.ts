@@ -558,7 +558,12 @@ test("composer and in-turn editors survive drag and dock-overlay crossings witho
       for (const [claim, held] of Object.entries(state)) expect.soft(held, `${claim} ${label}`).toBe(true);
     };
 
-    await page.setViewportSize({ width: 1000, height: 900 });
+    // 640px, not 1000px. THE OVERLAY MOVED, and this fixture had to move with it: the
+    // reservation used to stop at a 72rem BREAKPOINT, so 1000px was an overlay. It is arithmetic
+    // now -- reserve while the measure keeps `--measure-floor`, overlay below that -- which is
+    // the fix for the band this very file's neighbour recorded a buried-index bug in. 1000px is
+    // squarely docked today; an overlay needs a window too narrow to re-centre into.
+    await page.setViewportSize({ width: 640, height: 900 });
     await page.waitForTimeout(120);
     await assertLiveEditors("after dock to overlay");
     // TOMBSTONE -- "the open Margin must not cover the thread index" RETIRED HERE.
@@ -584,12 +589,13 @@ test("composer and in-turn editors survive drag and dock-overlay crossings witho
       };
     });
     // ...and the crossing genuinely HAPPENED, which is what makes "after dock to overlay" above a
-    // label rather than a wish. Below 72rem the reservation stops, so the pane takes no page width
-    // and lies OVER the reading column instead of beside it -- the exact opposite of the docked
-    // geometry this same test asserts at 1440px (`wide.measure.right <= wide.pane.left`). A
-    // viewport change that never actually left the docked layout reddens both of these.
+    // label rather than a wish. Below the width where a reserved measure would still be readable,
+    // the reservation stops, so the pane takes no page width and lies OVER the reading column
+    // instead of beside it -- the exact opposite of the docked geometry this same test asserts at
+    // 1440px (`wide.measure.right <= wide.pane.left`). A viewport change that never actually left
+    // the docked layout reddens both of these.
     expect(band.paddingRight, "fixture: an overlaying pane reserves no page width").toBe(0);
-    expect(band.measureRight, "fixture: at 1000px the pane must overlay the reading column")
+    expect(band.measureRight, "fixture: at this width the pane must overlay the reading column")
       .toBeGreaterThan(band.paneLeft);
 
     await page.setViewportSize({ width: 1440, height: 900 });

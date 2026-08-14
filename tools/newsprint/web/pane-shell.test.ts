@@ -190,6 +190,17 @@ test("a nested control can consume Escape without closing the pane", () => {
   shell.setOccupant(null);
 });
 
+/**
+ * The right pane's width as PERSISTED. It lives inside `newsprint:pane-metrics` now, with the
+ * left pane's width and collapse state, because three keys is three chances for one of them to
+ * survive a write the others did not -- a state no reader was ever in. The property these gates
+ * pin is unchanged: a drag is remembered and a reload restores it.
+ */
+const savedRightWidth = (values: Map<string, string>): number | undefined => {
+  const raw = values.get("newsprint:pane-metrics");
+  return raw === undefined ? undefined : (JSON.parse(raw) as { rightWidth?: number }).rightWidth;
+};
+
 test("dragging the pane edge resizes it and remembers the width", () => {
   const { paneEl } = shellEls();
   const values = new Map<string, string>();
@@ -205,7 +216,7 @@ test("dragging the pane edge resizes it and remembers the width", () => {
   document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
 
   expect(document.body.style.getPropertyValue("--pane-width")).toBe("380px");
-  expect(values.get("newsprint:pane-width")).toBe("380px");
+  expect(savedRightWidth(values)).toBe(380);
 
   const again = shellEls();
   createPaneShell({ paneEl: again.paneEl, onClose: () => {}, storage });
@@ -235,7 +246,7 @@ test("the pane edge is a real keyboard separator with persisted Arrow and Home/E
   resize.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
   expect(document.body.style.getPropertyValue("--pane-width")).toBe("368px");
   expect(resize.getAttribute("aria-valuenow")).toBe("368");
-  expect(values.get("newsprint:pane-width")).toBe("368px");
+  expect(savedRightWidth(values)).toBe(368);
 
   resize.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }));
   expect(document.body.style.getPropertyValue("--pane-width")).toBe("320px");
@@ -246,6 +257,10 @@ test("the pane edge is a real keyboard separator with persisted Arrow and Home/E
   expect(changes).toBe(4);
 });
 
+// THE LEGACY KEY IS CARRIED, ONCE. These two fixtures seed `newsprint:pane-width` -- the key this
+// shell used to own alone -- and prove both that it is still honoured and that it is re-judged
+// against the live window rather than trusted. Dropping it outright would silently reset the
+// width of every reader who had ever dragged the pane.
 test("an oversized saved width is clamped to 28rem at the live root size", () => {
   const { paneEl } = shellEls();
   document.documentElement.style.fontSize = "16px";

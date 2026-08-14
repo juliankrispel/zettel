@@ -23,6 +23,7 @@ import { mountConversation, skipCollector } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { anchorPreviewHost, attachAnchorPreview, type AnchorPreviewState } from "./anchor-preview.tsx";
 import { clearDocumentsPane, documentsPaneHost, renderDocumentsPane } from "./documents-pane.tsx";
+import { createLeftPaneShell } from "./left-pane-shell.ts";
 import { currentDocumentName, fetchDocuments, type ShelfDocument } from "./documents.ts";
 import { renderPane } from "./pane.ts";
 import { PaneThreadActions } from "./pane-view.tsx";
@@ -971,6 +972,27 @@ const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
   // rail shared this seam until it retired -- it was the only MEASURED thing in the assembly.
   window.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
 });
+/**
+ * THE LEFT PANE'S EDGE AND FOLD.
+ *
+ * Its collapsed form is the compact outline that already existed -- one rule per heading,
+ * revealing its title on hover -- so `collapsed` and `expanded` are two states of one component
+ * rather than a new one. Reader-local, never recorded.
+ *
+ * CONSTRUCTED HERE, AFTER `scheduleConversationLayoutRefresh`, and that is load-bearing rather
+ * than tidy. `createLeftPaneShell` publishes its metrics SYNCHRONOUSLY on construction -- it has
+ * to, or the first paint has no widths -- and that first publish calls `onLayoutChange`. Built
+ * above the scheduler, the arrow closed over a `const` in its temporal dead zone and the whole
+ * bundle died on load with `scheduleConversationLayoutRefresh is not a function`: a blank page,
+ * from an ordering mistake no unit test could see, caught by the boot assertion in the e2e.
+ */
+const leftPaneShell = createLeftPaneShell({
+  paneEl: $("contents"),
+  handleEl: $("contents-resize"),
+  toggleEl: document.getElementById("contents-toggle"),
+  onLayoutChange: () => scheduleConversationLayoutRefresh(),
+});
+
 let lastPaneHandle: string | null = null;
 
 // The commented prose behind a thread handle, for the attention panel's "working now" rows.

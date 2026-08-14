@@ -1,11 +1,27 @@
 import { h, render } from "preact";
 import { PaneResizeView } from "./pane-resize-view.tsx";
 import type { PaneRoot } from "./pane-stack.tsx";
+import {
+  boundsFor,
+  clampWidth as clampToBounds,
+  cssVariablesFor,
+  loadMetrics,
+  saveMetrics,
+  type PaneMetrics,
+} from "./pane-reserve.ts";
 import { matchShortcut } from "./shortcuts.ts";
 
-const STORAGE_KEY = "newsprint:pane-width";
-const MIN_WIDTH_REM = 20;
-const MAX_WIDTH_REM = 28;
+/**
+ * The key this shell used to own alone, kept for ONE reason: to seed the new one.
+ *
+ * `pane-reserve.ts` holds both panes' widths and the left one's collapse state under a single
+ * `newsprint:pane-metrics`, because three keys is three chances for a reader's saved width to
+ * survive while their collapse state does not -- a state that never existed. Dropping this one
+ * outright would silently reset the width of every reader who had ever dragged the pane, which is
+ * a small loss and an unnecessary one: the old value is a bare `"352px"`, and reading it once
+ * costs four lines.
+ */
+const LEGACY_WIDTH_KEY = "newsprint:pane-width";
 
 interface PaneStorage {
   getItem(key: string): string | null;
@@ -46,17 +62,17 @@ const safeStorage = (): PaneStorage | null => {
   }
 };
 
-const clampWidth = (width: number): number => {
-  const { min, max } = widthBounds();
-  return Math.round(Math.min(max, Math.max(min, width)));
-};
+const rootFontSize = (): number =>
+  Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
-const widthBounds = (): { readonly min: number; readonly max: number } => {
-  const rootSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const max = Math.min(window.innerWidth, rootSize * MAX_WIDTH_REM);
-  const min = Math.min(max, rootSize * MIN_WIDTH_REM);
-  return { min: Math.round(min), max: Math.round(max) };
-};
+/**
+ * BOUNDS ARE NEVER CACHED. They depend on the window, so a width that was legal on a wide desk has
+ * to be re-judged on a laptop -- which is the whole reason `pane-reserve` computes them and stores
+ * only the widths.
+ */
+const widthBounds = () => boundsFor("right", window.innerWidth, rootFontSize());
+
+const clampWidth = (width: number): number => clampToBounds(width, widthBounds());
 
 const applyWidth = (width: number): number => {
   const next = clampWidth(width);
@@ -64,19 +80,29 @@ const applyWidth = (width: number): number => {
   return next;
 };
 
-const readSavedWidth = (storage: PaneStorage | null): string | null => {
-  try {
-    return storage?.getItem(STORAGE_KEY) ?? null;
-  } catch {
-    return null;
+/**
+ * Publish every metric the sheet reads, from one object.
+ *
+ * `cssVariablesFor` names them; this writes them. The split is the module's own rule -- it
+ * computes and stores, and touches no DOM -- and it is what lets the whole of GATE 6 be a
+ * localStorage assertion rather than a hunt through style properties.
+ */
+const applyMetrics = (metrics: PaneMetrics): void => {
+  for (const [name, value] of Object.entries(cssVariablesFor(metrics))) {
+    document.body.style.setProperty(name, value);
   }
+  document.body.classList.toggle("is-left-collapsed", metrics.leftCollapsed);
 };
 
-const rememberWidth = (storage: PaneStorage | null, width: number): void => {
+/** The one-time seed from the retired key. `null` when there was nothing usable to carry. */
+const legacyWidth = (storage: PaneStorage | null): number | null => {
   try {
-    storage?.setItem(STORAGE_KEY, `${width}px`);
+    const raw = storage?.getItem(LEGACY_WIDTH_KEY) ?? null;
+    if (raw === null || !/^\d+px$/.test(raw)) return null;
+    const value = Number.parseInt(raw, 10);
+    return Number.isFinite(value) ? value : null;
   } catch {
-    // Resizing is still useful when storage is unavailable; only persistence is best-effort.
+    return null;
   }
 };
 
@@ -89,10 +115,18 @@ export const createPaneShell = (opts: {
 }): PaneShell => {
   const { paneEl } = opts;
   const storage = opts.storage === undefined ? safeStorage() : opts.storage;
-  const saved = readSavedWidth(storage);
-  if (saved !== undefined && saved !== null && /^\d+px$/.test(saved)) {
-    applyWidth(Number.parseInt(saved, 10));
+  // BOTH PANES' STATE IN ONE OBJECT, re-clamped against the CURRENT window. A width saved on a
+  // wide desk is not a width on a laptop, and `loadMetrics` is where that judgement lives.
+  let metrics: PaneMetrics = loadMetrics(storage as Storage | null, window.innerWidth, rootFontSize());
+  const carried = legacyWidth(storage);
+  if (carried !== null) {
+    metrics = { ...metrics, rightWidth: clampWidth(carried) };
+    // Written through immediately, so the carry happens exactly once: the next boot reads the new
+    // key and finds it populated. Leaving the legacy value to be re-read every time would make a
+    // reader's later resize silently revert on reload.
+    saveMetrics(storage as Storage | null, metrics);
   }
+  applyMetrics(metrics);
 
   paneEl.hidden = false;
   paneEl.setAttribute("aria-hidden", "true");
@@ -134,7 +168,8 @@ export const createPaneShell = (opts: {
   };
   const setWidth = (width: number): number => {
     const next = applyWidth(width);
-    rememberWidth(storage, next);
+    metrics = { ...metrics, rightWidth: next };
+    saveMetrics(storage as Storage | null, metrics);
     describeWidth(next);
     opts.onLayoutChange?.();
     return next;

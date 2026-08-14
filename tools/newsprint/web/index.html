@@ -100,6 +100,13 @@
          real space from the page rather than floating over the prose -- the same rule the right
          pane follows, and the reason the reading column re-centres instead of sliding under. -->
     <aside id="left-pane" aria-label="documents on this server" hidden></aside>
+    <!-- The contents pane's own edge and its fold. The handle sits OUTSIDE the outline so it can
+         span the viewport below the masthead whatever the outline's own height is -- the same
+         reason `#pane-resize` sits outside the right pane's scroll box. -->
+    <div id="contents-resize"></div>
+    <button id="contents-toggle" type="button" aria-controls="contents" aria-expanded="true">
+      <span aria-hidden="true">‹</span>
+    </button>
     <div class="measure">
       <div id="masthead-attribution"></div>
       <!-- Reader-local navigation, derived live from the rendered H1-H3 blocks. It stays
