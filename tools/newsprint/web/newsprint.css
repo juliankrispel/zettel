@@ -2166,6 +2166,188 @@ body.is-resizing-pane {
 #pane[data-occupant="changes"] > #pane-body,
 #pane[data-occupant="changes"] > #pane-composer { display: none; }
 
+/* ---- the pane stack ---------------------------------------------------------------
+   ONE header for every root and every depth: [back] Title [close]. If you find yourself adding
+   a rule that selects on which root is showing, stop -- that is the per-root header logic the
+   whole design exists to delete, and `pane-stack.test.ts` reddens for it.
+
+   It is `sticky` rather than `fixed` because the pane is the scroll container: a fixed header
+   would be positioned against the viewport and would sit still while the pane moved under it at
+   the one width where the pane is an overlay. */
+#pane-stack-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  padding: 0.7rem 0.2rem 0.5rem;
+  background: var(--paper-soft);
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
+}
+.pane-stack-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-stack-back,
+.pane-stack-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  font: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  color: var(--ink-caption);
+  cursor: pointer;
+}
+.pane-stack-back:hover,
+.pane-stack-close:hover { background: rgb(var(--accent-rgb) / 0.08); color: var(--ink); }
+.pane-stack-back:focus-visible,
+.pane-stack-close:focus-visible {
+  outline: 1px solid rgb(var(--accent-rgb) / 0.45);
+  outline-offset: 2px;
+}
+
+/* ---- the Comments root -------------------------------------------------------------
+   The rail's contents, in a list. Note what is NOT here and must never come back: absolute
+   positioning, measured `top` values, a `<details>` group, and the 2.75rem touch markers the
+   rail collapsed into below 760px. A list needs none of them, and each was a symptom of a
+   surface pretending to be an index. */
+.comments-tabs {
+  display: flex;
+  gap: 0.15rem;
+  padding: 0.5rem 0.2rem 0.35rem;
+}
+.comments-tab {
+  flex: 1;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 0.28rem 0.35rem;
+  font: inherit;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-caption);
+  cursor: pointer;
+}
+.comments-tab.is-current { color: var(--ink); border-bottom-color: var(--accent); }
+.comments-tab:hover { color: var(--ink); }
+.comments-tab:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -2px; }
+.comments-tab-count { color: var(--ink-caption); font-variant-numeric: tabular-nums; }
+.comments-list { display: flex; flex-direction: column; }
+.comments-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid rgb(var(--accent-rgb) / 0.14);
+  background: none;
+  padding: 0.5rem 0.2rem;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.comments-row:hover { background: rgb(var(--accent-rgb) / 0.04); }
+.comments-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -2px; }
+.comments-row[aria-current="true"] { background: rgb(var(--paper-passage-rgb) / 0.35); }
+.comments-row.is-unread { border-left: 2px solid rgb(var(--accent-rgb) / 0.5); padding-left: 0.3rem; }
+.comments-row.is-resolved { opacity: 0.78; }
+.comments-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-size: 0.68rem;
+}
+.comments-row-author { font-weight: 600; color: var(--ink); }
+.comments-row-size { color: var(--ink-caption); }
+.comments-row-unread {
+  margin-left: auto;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.comments-row-anchor {
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--ink-subtle);
+  /* Two lines of the anchored prose is enough to recognise a thread; more turns an index into a
+     transcript, which is what the pane below it is for. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+/* An orphan's anchor is a STATEMENT, not a quotation, so it is not set in the document's voice. */
+.comments-row-anchor.is-orphaned { font-style: italic; color: var(--ink-caption); }
+.comments-empty {
+  margin: 0;
+  padding: 0.8rem 0.2rem;
+  font-size: 0.72rem;
+  font-style: italic;
+  color: var(--ink-caption);
+}
+
+/* ---- the pane buttons --------------------------------------------------------------- */
+.pane-buttons { display: flex; align-items: center; gap: 0.35rem; }
+.pane-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.25);
+  border-radius: 2px;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+.pane-button:hover { background: rgb(var(--accent-rgb) / 0.06); }
+.pane-button[aria-pressed="true"] { background: rgb(var(--accent-rgb) / 0.14); }
+.pane-button:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
+/* THE DOT, not a number -- see `pane-buttons.tsx` on why Changes may never carry a count. */
+.pane-button[data-unseen]::after {
+  content: "";
+  position: absolute;
+  top: 0.18rem;
+  right: 0.18rem;
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.pane-button-badge {
+  position: absolute;
+  top: -0.3rem;
+  right: -0.3rem;
+  min-width: 0.95rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--paper);
+  font-size: 0.58rem;
+  line-height: 0.95rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- the Changes pane ------------------------------------------------------------
    The record talking about the document. Second occupant of the SAME dock as the Margin --
    the frame, the reservation and the resize edge are `#pane`'s and are not duplicated here.
