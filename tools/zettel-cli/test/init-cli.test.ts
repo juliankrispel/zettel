@@ -15,7 +15,7 @@ const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 test("init refuses with no seat (unset ZETTEL_AGENT, no --agent, no derivable worktree)", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-init-noseat-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-init-noseat-")), "record.zettel");
   const env = { ...process.env };
   delete env["ZETTEL_AGENT"];
   // cwd is a fresh temp dir with no .git anywhere above it (os.tmpdir() is not inside this
@@ -39,7 +39,7 @@ test("init refuses with no seat (unset ZETTEL_AGENT, no --agent, no derivable wo
 });
 
 test("init succeeds with --agent explicit", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-init-explicit-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-init-explicit-")), "record.zettel");
   const env = { ...process.env };
   delete env["ZETTEL_AGENT"];
   try {

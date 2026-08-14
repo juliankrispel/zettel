@@ -18,7 +18,7 @@ const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const seat = (s: string) => ({ ...process.env, ZETTEL_AGENT: s });
 
 test("G-G1: init then append 'hello' produces readable text", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-g1-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-g1-")), "record.zettel");
   try {
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
       env: seat("julian"),
@@ -40,7 +40,7 @@ test("G-G1: init then append 'hello' produces readable text", () => {
 });
 
 test("append prints every block handle created by a multi-block call", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handles-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handles-")), "record.zettel");
   try {
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
       env: seat("julian"),
@@ -74,7 +74,7 @@ test("append prints every block handle created by a multi-block call", () => {
 });
 
 test("append visibly caps handle output for a forty-block call", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-many-handles-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-many-handles-")), "record.zettel");
   try {
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
       env: seat("julian"),
@@ -97,7 +97,7 @@ test("append visibly caps handle output for a forty-block call", () => {
 });
 
 test("append still writes and reports success when block-handle derivation fails", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handle-fallback-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handle-fallback-")), "record.zettel");
   try {
     mkdirSync(join(dir, "txns"), { recursive: true });
     // A lone surrogate is faithful record data but has no canonical PositionId serialization.
@@ -124,7 +124,7 @@ test("append still writes and reports success when block-handle derivation fails
 });
 
 test("append keeps placement on the summary line and prints the placed block handle", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handle-placement-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handle-placement-")), "record.zettel");
   try {
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
       env: seat("julian"),
@@ -161,7 +161,7 @@ test("append keeps placement on the summary line and prints the placed block han
 // record than which construct is refused; so it now fires at the construct M2.5 actually
 // refuses, a table, and keeps every other assertion exactly as it was.
 test("G-G4: append with a TABLE exits non-zero and writes no txn", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-g4-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-g4-")), "record.zettel");
   try {
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
       env: seat("julian"),
@@ -189,8 +189,8 @@ test("G-G4: append with a TABLE exits non-zero and writes no txn", () => {
 });
 
 test("G-G3 (shape-stability): append('hello') produces identical output across two dirs", () => {
-  const dirA = join(mkdtempSync(join(tmpdir(), "zettel-append-g3a-")), "record");
-  const dirB = join(mkdtempSync(join(tmpdir(), "zettel-append-g3b-")), "record");
+  const dirA = join(mkdtempSync(join(tmpdir(), "zettel-append-g3a-")), "record.zettel");
+  const dirB = join(mkdtempSync(join(tmpdir(), "zettel-append-g3b-")), "record.zettel");
   try {
     // Path A: init + append
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dirA], {
