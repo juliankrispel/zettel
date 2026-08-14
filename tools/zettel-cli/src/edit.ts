@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { ensureServer, type Ensured } from "./ensure-server.ts";
 import { displayRoot } from "./roots.ts";
-import { resolve as resolveOnShelf, shelfFor } from "./shelf.ts";
+import { resolve as resolveOnShelf, shelfFor, suffixHint } from "./shelf.ts";
 
 // `zettel edit <dir>` — A DOOR, NOT A LAUNCHER.
 //
@@ -123,7 +123,10 @@ export const cmdEdit = async (dir: string, seat: string, opts: EditOpts = {}): P
 
   const named = resolvePath(dir);
   if (!existsSync(join(named, "base.json"))) {
-    throw new Error(`edit: no base.json in ${named}. Run 'zettel init ${named}' first.`);
+    const hint = suffixHint(named);
+    throw new Error(hint === ""
+      ? `edit: no base.json in ${named}. Run 'zettel init ${named}' first.`
+      : `edit: no base.json in ${named}${hint}`);
   }
   // REALPATHED, because the shelf is. `shelf.ts` realpaths every root it walks, so on macOS a
   // record reached through /var/... would not match its own entry under /private/var/... and this

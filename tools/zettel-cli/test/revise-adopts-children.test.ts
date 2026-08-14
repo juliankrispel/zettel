@@ -107,7 +107,7 @@ const seedList = (root: string, dir: string): void => {
 
 test("revising an ordered-list container adopts its items — zero orphans in the record", () => {
   const root = mkdtempSync(join(tmpdir(), "zettel-revise-adopt-"));
-  const dir = join(root, "record");
+  const dir = join(root, "record.zettel");
   try {
     seedList(root, dir);
 
@@ -150,7 +150,7 @@ test("revising an ordered-list container adopts its items — zero orphans in th
 
 test("revising a plain block with no children says nothing about adoption", () => {
   const root = mkdtempSync(join(tmpdir(), "zettel-revise-noadopt-"));
-  const dir = join(root, "record");
+  const dir = join(root, "record.zettel");
   try {
     zettel(root, ["init", dir]);
     zettel(root, ["append", dir, "just a paragraph"]);
@@ -169,7 +169,7 @@ test("when the replacement cannot hold them, children go to their nearest valid 
   // list-item cannot hold a list-item either, but the outer LIST can. That is an explicit
   // write to a real place, not a strand left for read repair to paper over.
   const root = mkdtempSync(join(tmpdir(), "zettel-revise-ancestor-"));
-  const dir = join(root, "record");
+  const dir = join(root, "record.zettel");
   try {
     zettel(root, ["init", dir]);
     zettel(root, ["append", dir, ["- outer item", "  - inner one", "  - inner two"].join("\n")]);
@@ -201,7 +201,7 @@ test("a top-level container with no valid ancestor re-homes its children to root
   // which is not a position at all. Root cannot CONTAIN a list-item, so ADR 025's shadow
   // container is what makes this read correctly: belt and braces, each doing its own job.
   const root = mkdtempSync(join(tmpdir(), "zettel-revise-root-"));
-  const dir = join(root, "record");
+  const dir = join(root, "record.zettel");
   try {
     seedList(root, dir);
     const container = liveMarkers(dir).find((m) => m.blockType === "ordered-list")!;

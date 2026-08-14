@@ -1,9 +1,10 @@
 import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, marker, tx, spliceAt, serialize, positionCount, type Doc, type Allocator } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { withTxnMessage, writeTxn } from "./doc-io.ts";
+import { recordDirName } from "./shelf.ts";
 
 // Built via serialize(), not hand-written JSON: the persistence envelope (`v: FORMAT_VERSION`
 // in serialize.ts) is @zettel/model's to own, and an empty base is exactly `serialize(doc())`
@@ -22,9 +23,18 @@ const digestOf = (json: string): string => "sha256:" + createHash("sha256").upda
 // The seat owns the birth transaction (row 14's identity rule). A caller
 // that reaches here with an empty seat is a caller bug, not user input; we
 // throw loudly so the dispatch layer (index.ts) can decide how to surface it.
-export const cmdInit = (dir: string, seat: string, message: string | null = null): void => {
+export const cmdInit = (typed: string, seat: string, message: string | null = null): string => {
+  // THE NAME IS SETTLED BEFORE ANYTHING TOUCHES THE DISK. `recordDirName` is this function's first
+  // act and `mkdirSync` is downstream of it, which is what makes "a refusal creates nothing"
+  // structural rather than a promise -- see G-B4, which keeps it true after someone reorders this.
+  const named = recordDirName(typed);
+  if (named.kind === "refused") throw new Error(named.reason);
+  const dir = named.path;
+
   if (!seat) throw new Error("zettel init: no agent identity for the birth transaction");
   if (existsSync(dir) && readdirSync(dir).length > 0) {
+    // NAMED BY ITS REAL PATH: the caller may have typed `plainbox`, and the directory that is not
+    // empty is `plainbox.zettel`.
     throw new Error(`zettel init: ${dir} is not empty`);
   }
   mkdirSync(dir, { recursive: true });
@@ -44,10 +54,16 @@ export const cmdInit = (dir: string, seat: string, message: string | null = null
   const doc = client.doc;
   console.log(`zettel init ${dir}`);
   console.log(`  seat        : ${seat}`);
+  // Only when the name actually moved. Saying it every time would train people to skim the one
+  // line that reports a surprise.
+  if (named.corrected) {
+    console.log(`  named       : you typed '${typed}' — records are '*.zettel', so this is '${basename(dir)}'`);
+  }
   console.log(`  txns=1 · positions=${positionCount(doc)} · digest=${digestOf(serialize(doc))}`);
   // Records-are-cheap rule: if THIS record misbehaves later (undo does the wrong thing, the
   // doc won't converge, anything that looks like a birth-time defect), don't `rm -rf` it to
   // try again -- preserve the directory. A deleted misbehaving record is a diagnosis you can
   // never re-run; a fresh `zettel init` costs nothing, but the evidence in a bad one does not.
   console.log("  note        : if this record misbehaves, keep the directory -- it's evidence, and records are cheap");
+  return dir;
 };

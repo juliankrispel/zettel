@@ -5,6 +5,7 @@ import { listTxnFiles, startFeed, type Feed } from "./seen.ts";
 import { createQueue } from "./queue.ts";
 import { fetchRoster, routeWake, type RosterRead } from "./dispatch.ts";
 import { isMintableSeat } from "../../../collab-proto/src/seat-grammar.ts";
+import { suffixHint } from "../shelf.ts";
 
 // DESCOPED 2026-07-28, Julian's merge ruling for `claude/gate-practice`, superseding "spawn behind
 // an opt-in flag": the spawn path is gone — `defaultSpawn`, the tool allowlist, the seatbelt
@@ -474,7 +475,12 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   // cheerfully watches a path that does not exist — `listTxnFiles` swallows the readdir error and
   // returns [] — and sits there forever looking healthy. A doorbell wired to no door is exactly
   // the failure this whole slice exists to abolish, so it must be loud and immediate.
-  if (!existsSync(join(dir, "base.json"))) throw new Error(`no base.json in ${dir} — not a record directory`);
+  if (!existsSync(join(dir, "base.json"))) {
+    const hint = suffixHint(dir);
+    throw new Error(hint === ""
+      ? `no base.json in ${dir} — not a record directory`
+      : `no base.json in ${dir}${hint}`);
+  }
   if (!existsSync(txnsDir)) throw new Error(`no txns/ in ${dir} — not a record directory`);
   // In JSON mode stdout is a PAYLOAD, so it carries nothing but the event stream: every prose
   // line -- startup, skips, presence chatter -- moves to stderr. Same discipline as the staleness

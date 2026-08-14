@@ -39,7 +39,7 @@ const runBoth = (args: readonly string[], agent = "advisor/cli"): { stdout: stri
 };
 
 const freshRecord = (label: string): string => {
-  const dir = join(mkdtempSync(join(tmpdir(), `zettel-${label}-`)), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), `zettel-${label}-`)), "record.zettel");
   run(["init", dir], "julian");
   return dir;
 };

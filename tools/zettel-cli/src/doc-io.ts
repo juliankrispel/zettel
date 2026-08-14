@@ -3,6 +3,7 @@ import { join, dirname, resolve, sep } from "node:path";
 import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { isMintableTxnName, seatOfTxnName, seatRefusal } from "../../collab-proto/src/seat-grammar.ts";
 import { txnFromJson, txnToJson } from "../../collab-proto/src/txn-io.ts";
+import { suffixHint } from "./shelf.ts";
 
 // Doc-directory I/O, extracted from index.ts so it can be unit-tested: index.ts runs a CLI
 // dispatch at import time, so nothing defined there is safely importable from a test.
@@ -11,7 +12,7 @@ import { txnFromJson, txnToJson } from "../../collab-proto/src/txn-io.ts";
 
 export const readDir = (dir: string): { baseJson: string; txns: TxnFile[] } => {
   const basePath = join(dir, "base.json");
-  if (!existsSync(basePath)) throw new Error(`zettel: no base.json in ${dir}`);
+  if (!existsSync(basePath)) throw new Error(`zettel: no base.json in ${dir}${suffixHint(dir)}`);
   const txnsDir = join(dir, "txns");
   const txns: TxnFile[] = [];
   const walk = (d: string, prefix: string): void => {

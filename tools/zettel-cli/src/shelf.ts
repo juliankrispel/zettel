@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { basename, join, sep } from "node:path";
+import { basename, dirname, join, resolve as resolvePath, sep } from "node:path";
 
 // WHAT DO YOU CALL A DOCUMENT? — the naming half of one-window-many-documents.
 //
@@ -150,8 +150,171 @@ const RECORD_SUFFIX = ".zettel";
  * copies keep inventing new hiding places, and every one of them so far has hidden. An explicitly
  * configured root is exempt — the prune applies to what is found BELOW a root, so `zettel roots
  * add ~/.notes` still works.
+ *
+ * `node_modules` is the same mechanism with the same escape hatch, named separately because the
+ * reason is different: not a copy-hiding place but a subtree `scan()` should never walk for its
+ * own sake (`zettel init node_modules/plainbox` is accepted and births a record no root above
+ * `node_modules` can see — the prune, not `recordDirName`, is what makes it unservable). An
+ * explicitly configured root still walks into it, exactly as it does for a dot-directory root.
  */
 const prunes = (name: string): boolean => name.startsWith(".") || name === "node_modules";
+
+/**
+ * THE NAME A RECORD DIRECTORY MUST HAVE, or the reason it cannot have one.
+ *
+ * `scan()` below finds a record when it is named `*.zettel` AND holds a base.json. Nothing at
+ * birth enforced the first half, so `zettel init plainbox` produced a record every CLI verb could
+ * reach and no server could ever serve. This is that half, and it lives HERE -- beside
+ * RECORD_SUFFIX and `prunes`, the two mechanisms every clause of it derives from -- so birth and
+ * discovery are ONE RULE rather than two that agree today and drift tomorrow.
+ *
+ * CORRECT FIRST, THEN VALIDATE THE CORRECTED NAME. Every check runs against the name that will be
+ * CREATED, not the one that was typed; `typed` survives only so a refusal can quote it back. That
+ * closes a class instead of enumerating members: `zettel init /` has an empty basename, which
+ * corrects to `.zettel`, and is refused without needing a case of its own.
+ *
+ * Correction NEVER runs on a resolved path. `resolve(".")` is the cwd, so appending to that would
+ * create a record BESIDE the cwd while looking like it created one inside it -- a silent
+ * reinterpretation of the argument. Resolution appears here exactly once, to feed the nesting
+ * CHECK, and never to build the path that gets created.
+ */
+export type RecordName =
+  | { readonly kind: "ok"; readonly path: string; readonly corrected: boolean }
+  | { readonly kind: "refused"; readonly reason: string };
+
+/**
+ * The segments of a would-be parent directory, REALPATHED as far as the disk allows.
+ *
+ * `resolve` is lexical and never touches the filesystem; `scan()` realpaths its roots (below). A
+ * cwd reached through a symlink into a record directory would pass a lexical nesting check while
+ * being inside a record from `scan()`'s point of view -- the two-rules-disagree failure this
+ * module exists to close, rebuilt inside the rule. The target does not exist yet, so the nearest
+ * EXISTING ancestor is realpathed and the not-yet-existing tail is appended lexically.
+ */
+const parentSegments = (parent: string): readonly string[] => {
+  const pending: string[] = [];
+  let cur = resolvePath(parent);
+  while (!existsSync(cur)) {
+    const up = dirname(cur);
+    if (up === cur) break;
+    pending.unshift(basename(cur));
+    cur = up;
+  }
+  const real = existsSync(cur) ? realpathSync(cur) : cur;
+  return [...real.split(sep).filter((segment) => segment !== ""), ...pending];
+};
+
+export const recordDirName = (typed: string): RecordName => {
+  const trimmed = typed.replace(/\/+$/u, "");
+  const base = basename(trimmed);
+
+  // THE ONE CHECK ON THE TYPED INPUT, deliberately. `Foo.ZETTEL` corrects to `Foo.ZETTEL.zettel`,
+  // which passes every result check below -- non-empty, no leading dot, exact suffix -- and would
+  // be created and served, so result validation genuinely cannot catch it. Refusing rather than
+  // accepting the double suffix is about the FILESYSTEM, not taste: macOS is case-insensitive by
+  // default, so `Foo.ZETTEL` and `Foo.zettel` are ONE directory on disk while being two different
+  // strings to the case-sensitive `endsWith` in `scan()`. Refusing never constructs the ambiguity.
+  if (!base.endsWith(RECORD_SUFFIX) && base.toLowerCase().endsWith(RECORD_SUFFIX)) {
+    const meant = `${base.slice(0, base.length - RECORD_SUFFIX.length)}${RECORD_SUFFIX}`;
+    return {
+      kind: "refused",
+      reason:
+        `init: a record directory ends in '${RECORD_SUFFIX}' exactly, and ${JSON.stringify(base)} ` +
+        `does not — nothing was created. Did you mean ${JSON.stringify(meant)}?`,
+    };
+  }
+
+  // A SECOND CHECK ON THE TYPED INPUT, beside the case-variant one above, for the same reason:
+  // a basename that already ends in the suffix is accepted VERBATIM below (the pass-through half
+  // of "append only when it doesn't already end in it"), and one that already ends in it TWICE
+  // passes that unchanged. Result validation cannot catch it either -- non-empty, no leading dot,
+  // ends in exactly `.zettel` are all true of `Foo.zettel.zettel`. The shelf would find the
+  // record and then be unable to name it: `candidatesFor` (`:47`) and `resolve()` (`:114`) each
+  // strip exactly ONE `.zettel`, so its shelf name comes out one suffix shorter than its
+  // directory name, and no query built from the directory name reaches it. Refusing never
+  // constructs the ambiguity.
+  if (base.endsWith(RECORD_SUFFIX)) {
+    const onceStripped = base.slice(0, base.length - RECORD_SUFFIX.length);
+    if (onceStripped.endsWith(RECORD_SUFFIX)) {
+      return {
+        kind: "refused",
+        reason:
+          `init: a record directory ends in '${RECORD_SUFFIX}' once, and ${JSON.stringify(base)} ` +
+          `ends in it twice — nothing was created. The shelf would find this record and be unable ` +
+          `to name it. Did you mean ${JSON.stringify(onceStripped)}?`,
+      };
+    }
+  }
+
+  const corrected = base.endsWith(RECORD_SUFFIX) ? base : `${base}${RECORD_SUFFIX}`;
+
+  // ONE PREDICATE, TWO CAUSES -- and the message is chosen by CAUSE, not by predicate. An empty
+  // basename corrects to exactly RECORD_SUFFIX, which the dot check below would also catch; but a
+  // caller who typed `/` did not type a dot, and a sentence about pruned dot-directories would be
+  // true of the corrected name and baffling about theirs.
+  if (corrected === RECORD_SUFFIX) {
+    return {
+      kind: "refused",
+      reason: `init: ${JSON.stringify(typed)} names no record — run 'zettel init <name>'. Nothing was created.`,
+    };
+  }
+
+  // `prunes` (above) skips ANY dot-named directory, so `.`, `..` and `.notes` fail here for one
+  // reason: the record could never be served.
+  //
+  // SCOPE, DELIBERATE: this is the BASENAME only. A dot-named ANCESTOR is fine, because the prune
+  // applies to what is found BELOW a root and an explicitly configured root is exempt -- `zettel
+  // roots add ~/.notes` is a supported configuration, and init has no business overruling it.
+  // Contrast the nesting check below, which IS ancestor-wide. The two scopes look inconsistent and
+  // are not: one configuration is sane, the other is pathological. Do not unify them.
+  if (corrected.startsWith(".")) {
+    return {
+      kind: "refused",
+      reason:
+        `init: a record directory named ${JSON.stringify(corrected)} could never be served — the ` +
+        "shelf skips dot-named directories. Nothing was created; run 'zettel init <name>'.",
+    };
+  }
+
+  // The third clause of "validate the corrected name" -- ends in exactly RECORD_SUFFIX -- is true
+  // by construction here, which is why no check for it exists. A guard would be dead code wearing
+  // a gate's clothes.
+
+  // NESTING, ancestor-wide. `scan()` never descends into a matched record (see the walk below), so
+  // a record inside a record is invisible to every server.
+  //
+  // SCOPE, DELIBERATE, and it differs from the dot rule above: a record directory handed to `roots
+  // add` IS walked into, so nesting is not absolutely invisible. But a dot-directory as a root is
+  // sane and a record directory as a root is pathological -- a judgement about which
+  // configurations deserve support, not a claim about mechanism.
+  const nested = parentSegments(dirname(trimmed)).find((segment) => segment.endsWith(RECORD_SUFFIX));
+  if (nested !== undefined) {
+    return {
+      kind: "refused",
+      reason:
+        `init: a record cannot live inside another record, and ${JSON.stringify(nested)} is one — ` +
+        "nothing was created. The shelf never looks inside a record, so this one could never be served.",
+    };
+  }
+
+  return { kind: "ok", path: join(dirname(trimmed), corrected), corrected: corrected !== base };
+};
+
+/**
+ * The clause that names the door, for a path that is not a record while `<path>.zettel` is.
+ *
+ * `init` corrects an omitted suffix, so a person can be taught `plainbox` at birth; every open
+ * verb takes a filesystem path and would then refuse it. Rather than teach the open verbs a second
+ * opinion about names -- a fallback that opens a record the caller did not name is exactly the
+ * substitution this codebase refuses -- the refusal NAMES the record it can see. The verb still
+ * refuses; the caller still types the real path.
+ *
+ * Returns "" when there is nothing to point at, so callers concatenate unconditionally.
+ */
+export const suffixHint = (dir: string): string => {
+  const candidate = `${dir.replace(/\/+$/u, "")}${RECORD_SUFFIX}`;
+  return existsSync(join(candidate, "base.json")) ? ` — did you mean ${candidate}?` : "";
+};
 
 export interface Scan {
   /** Absolute realpaths of every record found, deduplicated. */

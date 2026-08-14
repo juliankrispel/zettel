@@ -15,7 +15,7 @@ const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 test("init refuses with no seat (unset ZETTEL_AGENT, no --agent, no derivable worktree)", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-init-noseat-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-init-noseat-")), "record.zettel");
   const env = { ...process.env };
   delete env["ZETTEL_AGENT"];
   // cwd is a fresh temp dir with no .git anywhere above it (os.tmpdir() is not inside this
@@ -38,8 +38,33 @@ test("init refuses with no seat (unset ZETTEL_AGENT, no --agent, no derivable wo
   assert.strictEqual(existsSync(dir), false);
 });
 
+test("init refuses a dot-name end to end: non-zero exit, reason on stderr", () => {
+  // Spawned rather than in-process, unlike every other refusal case in record-dir-name.test.ts and
+  // init.test.ts: the spec requires one case that proves the CLI's OWN exit contract (index.ts's
+  // main().catch -> process.exit(1)), not just that recordDirName/cmdInit throw. `.` is refused as
+  // dot-named regardless of cwd, so no fixture directory needs to exist first.
+  const root = mkdtempSync(join(tmpdir(), "zettel-init-refuse-cli-"));
+  try {
+    let status: number | null = null;
+    let stderr = "";
+    try {
+      execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/cli-test", "init", "."], {
+        env: { ...process.env, XDG_CONFIG_HOME: join(root, "xdg") }, stdio: "pipe", cwd: root,
+      });
+    } catch (e) {
+      status = (e as { status: number | null }).status;
+      stderr = (e as { stderr?: Buffer }).stderr?.toString() ?? "";
+    }
+    assert.notStrictEqual(status, 0, `expected a non-zero exit, stderr was:\n${stderr}`);
+    assert.match(stderr, /dot-named/);
+    assert.strictEqual(existsSync(join(root, "..zettel")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("init succeeds with --agent explicit", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-init-explicit-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-init-explicit-")), "record.zettel");
   const env = { ...process.env };
   delete env["ZETTEL_AGENT"];
   try {

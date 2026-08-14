@@ -18,7 +18,7 @@ const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const seat = (s: string) => ({ ...process.env, ZETTEL_AGENT: s });
 
 test("G-G5: append after reload mints ids above the range-token high-water for its seat", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-reload-")), "record");
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-reload-")), "record.zettel");
   const advisor = "cc/append-reload";
   try {
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {

@@ -1425,8 +1425,8 @@ const main = async (): Promise<void> => {
     // ATTRIBUTION is unconditional: this session really did perform the birth, whatever its
     // name came from, and the birth transaction is signed by whoever wrote it. Persisting is a
     // separate act with a stricter test, below. (Do not merge these two.)
-    cmdInit(dir, read.seat, message);
-    persistSeat(dir, read);
+    const created = cmdInit(dir, read.seat, message);
+    persistSeat(created, read);
   }
   else if (verb === "append") {
     warnIfUnbootstrapped(verb, dir);
