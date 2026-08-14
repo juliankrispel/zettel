@@ -201,8 +201,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       throw new Error(
         `serve: a zettel server is already running at ${origin} (pid ${shake.facts.pid}), ` +
         `serving ${shake.facts.documents.length} document${shake.facts.documents.length === 1 ? "" : "s"}. ` +
-        "Nothing was started. Open a document there, or stop that server " +
-        `— \`kill ${shake.facts.pid}\` — and run this again.`,
+        "Nothing was started. `zettel serve --status` lists every document and its URL. " +
+        "To run this one instead, stop that server with `zettel serve --stop` — which asks it " +
+        "over HTTP, the same way everything else here does.",
       );
     }
     // A FAILED HANDSHAKE REWRITES THE FILE. It NEVER kills the pid: a process signals only what it
@@ -254,8 +255,16 @@ const banner = (origin: string, roots: readonly string[]): string[] => {
       "a folder named <something>.zettel appears here as soon as it exists",
     );
   } else {
+    // THE URL, NOT JUST THE NAME. A name plus an origin is a puzzle whose answer is `/<name>/`,
+    // and the person who just started a server should not have to solve it -- nor discover that
+    // `serve --status`, which they had no reason to run, is where the doors are written down.
+    // The path stays: it is what tells you the shelf found the document you meant.
     const width = Math.max(...docs.map((doc) => doc.name.length));
-    for (const doc of docs) lines.push(`  ${doc.name.padEnd(width)}  ${displayRoot(doc.path)}`);
+    const urls = docs.map((doc) => `${origin}/${doc.name}/`);
+    const urlWidth = Math.max(...urls.map((u) => u.length));
+    for (const [i, doc] of docs.entries()) {
+      lines.push(`  ${doc.name.padEnd(width)}  ${urls[i]!.padEnd(urlWidth)}  ${displayRoot(doc.path)}`);
+    }
   }
   // Both doors, because they are not the same door. Ctrl-C is for the terminal you are looking at;
   // `zettel serve --stop` is for the server somebody started three days ago from a shell that is

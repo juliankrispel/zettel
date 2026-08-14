@@ -162,6 +162,13 @@ test("a second serve refuses while a live one holds the note, names the running 
         `the refusal must name the process to act on, got: ${scrubbed}`,
       );
       assert.match(scrubbed, /Nothing was started/, `it must say what did NOT happen, got: ${scrubbed}`);
+      // A HEALTHY SERVER IS STOPPED OVER HTTP, NEVER SIGNALLED. This branch fires only when the
+      // handshake SUCCEEDED, so `serve --stop` reaches it -- and the comment directly below this
+      // refusal in serve-verb.ts already promises the pid is never killed. Suggesting `kill` here
+      // contradicted the one rule the whole discovery design is built on.
+      assert.doesNotMatch(scrubbed, /\bkill\b/, `a live server must not be killed by suggestion, got: ${scrubbed}`);
+      assert.match(scrubbed, /serve --stop/, `it must name the command that stops it, got: ${scrubbed}`);
+      assert.match(scrubbed, /serve --status/, `and the one that shows the way in, got: ${scrubbed}`);
       return true;
     },
   );
@@ -230,6 +237,15 @@ test("the banner names the origin and every document, and says an empty shelf ou
   assert.ok(banner.includes(served.origin), `the banner must say where it is, got:\n${banner}`);
   for (const name of ["margin", "roadmap"]) {
     assert.match(banner, new RegExp(String.raw`\b${name}\b`), `the banner must list ${name}, got:\n${banner}`);
+  }
+  // THE DOOR, NOT A PUZZLE. Listing a name beside an origin leaves the reader to infer `/<name>/`;
+  // this gate exists because the banner shipped without it, and the first question asked of the
+  // running server was "how do I get to the app".
+  for (const name of ["margin", "roadmap"]) {
+    assert.ok(
+      banner.includes(`${served.origin}/${name}/`),
+      `the banner must give the URL for ${name} and not merely its name, got:\n${banner}`,
+    );
   }
   assert.ok(banner.includes(join(root, "margin.zettel")), `and where each document lives, got:\n${banner}`);
   assert.match(banner, /Ctrl-C/, `the banner must say how to stop it, got:\n${banner}`);

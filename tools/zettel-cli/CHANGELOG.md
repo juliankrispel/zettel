@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.13.0
+
+- **`zettel serve` prints each document's URL**, not just its name beside an origin. The name
+  and the origin were both there and the door was neither: reaching a document meant knowing to
+  write `/<name>/` yourself, or knowing that `serve --status` — which you have no reason to run
+  when you have just started a server — is where the URLs were written down.
+- **Refusing to start a second server no longer tells you to `kill` the first.** That refusal
+  fires only when the handshake succeeded, so `zettel serve --stop` reaches it; the help text
+  already promised the process a note names is never signalled. It now points at `--stop` to
+  stop it and `--status` to see what it is serving.
+
 ## 0.12.0
 
 - **One server, many documents.** `zettel serve` serves every `*.zettel` under your configured
