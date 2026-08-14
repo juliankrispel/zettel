@@ -171,11 +171,11 @@ header#masthead {
   backdrop-filter: blur(8px);
   font-size: 0.72rem;
   color: var(--ink-muted);
-  /* `header#masthead` has THREE children: the #shelf-link back out, `.masthead-inner`'s
-     three-track grid, and the reader-local controls beside it. Flex, not absolute positioning,
-     so they claim real space from the header's own box instead of floating over whatever
-     `.masthead-inner`'s own right-aligned children (#comment-controls) happen to be occupying
-     at that same offset. */
+  /* `header#masthead` has FOUR children: the #shelf-link back out, F6's #region-skip (clipped
+     until focused), `.masthead-inner`'s grid, and the reader-local controls beside it. Flex, not
+     absolute positioning, so they claim real space from the header's own box instead of floating
+     over whatever `.masthead-inner`'s own right-aligned children happen to be occupying at that
+     same offset. Flex needs no track count -- only `.masthead-inner` does, and GATE 9 counts it. */
   display: flex;
   align-items: center;
 }
@@ -228,12 +228,16 @@ header#masthead {
 
 .masthead-inner {
   display: grid;
-  /* THREE children -- #record-tools, #attention, #comment-controls -- so three tracks. This
-     was two tracks while the masthead had two children, and adding the attention bell without
-     widening the template silently wrapped #comment-controls onto an implicit second row.
-     jsdom does no layout, so the entire test suite is blind to this class of mistake: if you
-     add a fourth child here, add a fourth track and then look at the actual page. */
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  /* TWO children -- #record-tools and #pane-buttons -- so two tracks.
+     It has been two before and three before: two while the masthead had two children, three when
+     the attention bell arrived, and two again now that #comment-controls has retired with the
+     rail and the bell has become one of the three pane buttons.
+     THE TRAP, EVERY TIME: adding a child without widening the template does not overflow, it
+     silently WRAPS onto an implicit second row, and jsdom does no layout so the unit suite is
+     blind to it. GATE 9 (shelf-link.test.ts) counts the tracks against the children by parsing
+     this very declaration, so the two can no longer drift -- but a gate is not a substitute for
+     opening the actual page and looking at it, which is the other half of that gate. */
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.7rem;
   box-sizing: border-box;
@@ -253,14 +257,17 @@ header#masthead {
   gap: 0.35rem;
   margin-right: max(1rem, 2vw);
 }
-#theme-toggle,
-#changes-open {
+/* The theme toggle: the masthead's one remaining reader-local glyph.
+
+   `#changes-open` shared this rule and is gone -- the Changes glyph is a pane button now, beside
+   Comments and Notifications, because which pane is showing is one question with one answer. Its
+   unseen DOT went with it, and the reason for the dot travelled intact: a count here would invite
+   the reader to compare it with the Notifications badge, which measures a different thing. See
+   `.pane-button[data-unseen]`, and `pane-buttons.tsx` on why that fact also rides in the
+   accessible label rather than only in a pseudo-element. */
+#theme-toggle {
   display: inline-grid;
   place-items: center;
-  /* Square, and sized like `.keyboard-help-trigger` -- the masthead's other glyph button -- so the
-     two read as one family rather than as a tool and an afterthought. The uppercase/letter-spacing
-     rules that used to live here were typography for the word "Time machine"; a glyph needs none
-     of it, and `text-transform` on an arrow is a no-op that only confuses the next reader. */
   min-width: 1.75rem;
   min-height: 1.75rem;
   border: 1px solid rgb(var(--accent-rgb) / 0.25);
@@ -272,25 +279,8 @@ header#masthead {
   color: var(--accent);
   cursor: pointer;
 }
-#theme-toggle:hover,
-#changes-open:hover { background: rgb(var(--accent-rgb) / 0.06); }
-#theme-toggle:focus-visible,
-#changes-open:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
-
-/* A dot on the glyph for unseen changes. The bell counts obligations; this counts what
-   happened. Two badges, two meanings -- so this one is a DOT, not a number: a count here would
-   invite the reader to compare it with the bell's, which measures a different thing. */
-#changes-open { position: relative; }
-#changes-open[data-unseen]::after {
-  content: "";
-  position: absolute;
-  top: 0.18rem;
-  right: 0.18rem;
-  width: 0.35rem;
-  height: 0.35rem;
-  border-radius: 999px;
-  background: var(--accent);
-}
+#theme-toggle:hover { background: rgb(var(--accent-rgb) / 0.06); }
+#theme-toggle:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
 
 #masthead-attribution {
   padding: 0.75rem 0 1rem;
@@ -649,54 +639,9 @@ header#masthead {
   color: var(--success);
   white-space: nowrap;
 }
-.comment-controls {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-.comment-control-button {
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: 1px solid rgb(var(--accent-rgb) / 0.24);
-  border-radius: 3px;
-  background: rgb(var(--paper-raised-rgb) / 0.5);
-  color: var(--accent);
-  padding: 0;
-  cursor: pointer;
-}
-.comment-control-button:hover,
-.comment-control-button:focus-visible {
-  background: rgb(var(--accent-rgb) / 0.08);
-}
-.comment-control-button:focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.42);
-  outline-offset: 2px;
-}
-.comment-control-button[aria-pressed="true"] {
-  border-color: rgb(var(--accent-rgb) / 0.45);
-  background: rgb(var(--accent-rgb) / 0.11);
-  color: var(--ink-soft);
-}
-.comment-control-button:disabled {
-  opacity: 0.42;
-  cursor: default;
-}
-.comment-control-icon {
-  width: 1rem;
-  height: 1rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-header#masthead .ui-tooltip {
-  top: calc(100% + 0.35rem);
-  bottom: auto;
-}
+/* `.comment-controls` retired with the rail: both of its buttons were rail controls. The sidebar
+   toggle showed and hid a column that no longer exists, and the resolved toggle reached across
+   two regions to open a `<details>` inside it. The Comments pane button and the Resolved tab. */
 
 .ui-tooltip-root {
   position: relative;
@@ -763,9 +708,10 @@ header#masthead .ui-tooltip {
        turned the compact masthead into a three-row mobile stack. */
     display: none;
   }
-  header#masthead .attention-bell,
-  .record-invite-button,
-  .comment-control-button {
+  /* Touch targets. `.attention-bell` and `.comment-control-button` retired with the popover and
+     the rail; `.pane-button` is what carries all three of their jobs now. */
+  .pane-button,
+  .record-invite-button {
     min-width: 2.75rem;
     height: 2.75rem;
   }
@@ -1546,218 +1492,41 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   box-shadow: 0 0 0 0.08em rgb(var(--accent-strong-rgb) / 0.08);
 }
 
-/* ---- the rail --------------------------------------------------------------
-   A column beside the measure, not inside it (index.html: a sibling of `.measure`, which is
-   itself a sibling of `#editor`'s mount host).
-   `rail.ts`'s `measureAnchors` produces DOCUMENT-space coordinates (`rect.top + scrollY` --
-   distance from the top of the WHOLE page, not the viewport), and `marginalia.ts` writes them
-   straight onto each card as `position: absolute; top: ${p.y}px`. For that number to land in
-   the right place, `#rail` itself -- the containing block those `top` values are resolved
-   against -- must anchor its OWN origin at document Y=0, not float at a fixed viewport offset.
-   `position: fixed` (the placeholder this used to be) breaks that: a fixed ancestor's box
-   stays pinned to the viewport as the page scrolls, so a document-space `top` measured this
-   paint would be visibly wrong the instant the reader scrolls -- forcing a scroll listener
-   that re-projects viewport <-> document coordinates on every frame just to keep cards from
-   drifting off their anchors. `position: absolute` with `top: 0` instead anchors `#rail` to
-   the document's own initial containing block: it moves with the page exactly like the prose
-   beside it, so a card's document-space `top` IS its position, this paint and every one after,
-   with no listener required. `max-height`/`overflow-y: auto` are gone for the same reason:
-   a thread can anchor anywhere in a document far taller than one screen, and clipping/
-   scrolling the rail's OWN box would reintroduce a second, independent scroll position the
-   placed `top`s are never aware of. `display: flex` is gone too -- it had nothing left to
-   arrange: every anchored card is now taken out of flow by its own `position: absolute`
-   (per spec, absolutely-positioned children are not flex items and flex has no say over
-   them), and the one element still in normal flow -- `.rail-group`, the resolved/orphaned
-   line, which has no anchor and is deliberately never given a `position` of its own -- lays
-   out as an ordinary block without needing a flex container to do it. */
-#rail {
-  position: absolute;
-  top: 0;
-  right: var(--rail-edge);
-  width: var(--rail-width);
-  transition: opacity 180ms ease, transform 180ms ease;
-}
-/* Below the desktop measure there is no right-hand margin to spend. The left
-   gutter still exists on tablet widths, so move the compact thread index there
-   rather than laying it over the prose it annotates. */
-@media (max-width: 900px) {
-  #rail {
-    left: clamp(0.75rem, 2vw, 1.25rem);
-    right: auto;
-    width: 6rem;
-  }
-  #rail .rail-card {
-    gap: 0.08rem;
-    padding: 0.32rem 0.38rem;
-  }
-  .rail-kind { font-size: 0.62rem; }
-  .rail-meta { font-size: 0.52rem; }
-}
 @media (max-width: 759px) {
-  /* Spend the right margin on touch-sized thread markers and reserve a slim left strip for the
-     compact outline. Both stay beside the prose rather than covering its first characters. */
+  /* A slim left strip for the compact outline, beside the prose rather than over its first
+     characters.
+
+     THE RIGHT MARGIN CAME BACK. This block used to also spend `padding-right: 4.5rem` on the
+     rail's touch-sized thread markers -- a column of 2.75rem pills in the right margin of a
+     phone. The rail is gone and the Comments root is a pane, so the prose gets that margin back:
+     on the narrowest screen, where it was most expensive, the document is wider than it was. */
   .measure {
     --measure-xpad: 1rem;
     padding-left: 3.25rem;
-    padding-right: 4.5rem;
   }
   #contents {
     transform: translateX(calc(-100% - 0.55rem));
   }
-  #rail {
-    left: auto;
-    right: 0.75rem;
-    width: 2.75rem;
-  }
-  #rail .rail-card {
-    display: grid;
-    place-items: center;
-    box-sizing: border-box;
-    width: 2.75rem;
-    min-height: 2.75rem;
-    padding: 0;
-    border: 1px solid rgb(var(--accent-rgb) / 0.28);
-    border-left: 2px solid rgb(var(--accent-rgb) / 0.5);
-    border-radius: 999px;
-    background: rgb(var(--paper-raised-rgb) / 0.78);
-  }
-  #rail .rail-card::after {
-    content: attr(data-reply-count);
-    font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-    font-size: 0.68rem;
-    line-height: 1;
-    color: var(--ink-soft);
-  }
-  #rail .rail-kind,
-  #rail .rail-meta {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-body[data-comments-sidebar="hidden"] #rail {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(calc(100% + 1rem));
 }
 
-.rail-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.15rem;
-  width: 100%;
-  padding: 0.5rem 0.6rem;
-  border: none;
-  border-left: 2px solid rgb(var(--accent-rgb) / 0.4);
-  background: rgb(var(--accent-rgb) / 0.06);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.rail-card:hover,
-.rail-card:focus-visible { background: rgb(var(--accent-rgb) / 0.12); }
-.rail-card:focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.42);
-  outline-offset: 2px;
-}
-.rail-card.is-active {
-  border-left-color: var(--accent);
-  background: rgb(var(--accent-rgb) / 0.16);
-  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.16);
-}
-.rail-card.is-active .rail-kind { font-weight: 650; }
-.rail-kind {
-  font-size: 0.82rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ink);
-}
-.rail-meta {
-  font-size: 0.68rem;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-}
-.rail-card.is-unread {
-  border-left-color: rgb(var(--accent-strong-rgb) / 0.9);
-  background: rgb(var(--accent-strong-rgb) / 0.11);
-}
-.rail-unread {
-  position: absolute;
-  top: 0.52rem;
-  right: 0.55rem;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-  font-size: 0.56rem;
-  line-height: 1;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--warning);
-}
-.rail-unread[hidden] { display: none; }
+/* ---- the rail: DELETED --------------------------------------------------------------
+   Roughly two hundred lines stood here: `#rail` as a `position: absolute` column whose cards
+   were given measured `top` values in DOCUMENT space, a `rail-fade-in` animation for the
+   resolved group, and a `@media (max-width: 759px)` block that turned the whole thing into
+   2.75rem touch markers in the right margin.
 
-@media (max-width: 900px) {
-  #rail .rail-unread {
-    top: 0.38rem;
-    right: 0.34rem;
-    width: 0.45rem;
-    height: 0.45rem;
-    overflow: hidden;
-    border-radius: 999px;
-    background: var(--accent-strong);
-    color: transparent;
-    text-indent: -999px;
-  }
-}
+   All of it was geometry in service of ONE idea -- that the index of threads should sit beside
+   the prose it indexes -- and that idea is what a three-pane law cannot afford: it is a fourth
+   column. The Comments root does the rail's job (see every thread, jump to one) as a list, which
+   needs no measurement at all. What the rail gave that a list cannot -- knowing WHICH paragraph a
+   thread belongs to by where its card sat -- moved into the document, where the anchor already
+   is: the inline anchor keeps its active decoration, and hovering it previews the thread.
 
-@media (max-width: 759px) {
-  #rail .rail-unread {
-    top: 0.1rem;
-    right: 0.08rem;
-    box-shadow: 0 0 0 2px rgb(var(--paper-raised-rgb) / 0.94);
-  }
-}
+   Also deleted with it: the `body.is-dock-open #rail` displacement band. Its comment carried the
+   war story -- at 1000px the rail occupied x 729-985 and an open pane x 597-1000, burying the
+   thread the reader had just clicked. There is no second column to displace now, so the band and
+   the bug it was patching are both gone. */
 
-/* the group: resolved + orphaned threads, collapsed behind their own count line. Expands on
-   click -- never a state the surface admits exists and still will not show. */
-.rail-group summary {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
-  font-size: 0.72rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-  cursor: pointer;
-  padding: 0.3rem 0;
-}
-.rail-group .rail-card { opacity: 0.7; }
-.rail-group[open] .rail-card {
-  animation: rail-fade-in 0.18s ease-out both;
-}
-.rail-card.is-resolved { border-left-color: rgb(var(--accent-rgb) / 0.25); }
-.rail-card.is-orphaned { border-left-style: dashed; }
-
-@keyframes rail-fade-in {
-  from { opacity: 0; transform: translateY(-2px); }
-  to { opacity: 0.7; transform: translateY(0); }
-}
-
-/* ---- the Margin pane --------------------------------------------------------------
-   Where a thread opened from the rail is actually READ (Task 6), and where a summoned
-   agent's reply lands (Task 7's composer). The pane stays fixed below the masthead while the
-   wide page reserves the SAME effective width beside it. Below the dock breakpoint it overlays
-   instead. There is no scrim: this is a complementary reading surface, not a modal dialog. */
 #pane[hidden] { display: none; }
 #pane {
   position: fixed;
@@ -1803,28 +1572,20 @@ body[data-comments-sidebar="hidden"] #rail {
   body.is-dock-open .measure { padding-right: var(--measure-xpad); }
 }
 
-/* The rail moves to the left gutter for the WHOLE span an open Margin can reach it -- not only
-   inside the dock. The rail's own left-gutter rule stops at `900px`; the dock starts at `72rem`
-   (1152px, since a media-query `rem` is the initial font size, not the fluid `html` rule). In
-   the band between them the rail sat in the right gutter, which is exactly where an open pane
-   lands: at 1000px the rail occupied x 729-985 and the pane x 597-1000, burying the thread
-   index the reader opened from under a surface that renders no scrim. `restoreFocus` (main.ts)
-   then resolved a card nobody could see and handed it the caret on close. Below the dock the
-   pane still overlays the prose -- that is the declared overlay behaviour -- but the index it
-   was summoned from stays reachable, which is what "non-modal" claims. */
-@media (min-width: 901px) {
-  body.is-dock-open #rail {
-    left: clamp(0.75rem, 2vw, 1.25rem);
-    right: auto;
-    width: 6rem;
-  }
-  body.is-dock-open #rail .rail-card {
-    gap: 0.08rem;
-    padding: 0.32rem 0.38rem;
-  }
-  body.is-dock-open #rail .rail-kind { font-size: 0.62rem; }
-  body.is-dock-open #rail .rail-meta { font-size: 0.52rem; }
-}
+/* THE DISPLACEMENT BAND, DELETED. A `@media (min-width: 901px)` block stood here moving the rail
+   into the LEFT gutter whenever the dock was open, and its comment carried the war story: the
+   rail's own left-gutter rule stopped at 900px while the dock started at 72rem (1152px, since a
+   media-query `rem` is the initial font size, not the fluid `html` rule), and in the band between
+   them the rail sat in the right gutter -- exactly where an open pane lands. Measured at 1000px:
+   the rail occupied x 729-985 and the pane x 597-1000, burying the thread index the reader had
+   just opened from, under a surface that renders no scrim. `restoreFocus` then resolved a card
+   nobody could see and handed it the caret on close.
+
+   There is no second column to displace, so the band goes and so does the class of bug it was
+   patching. Worth keeping the story: it is the strongest argument the three-pane law has. A
+   fourth surface does not merely cost screen space -- it costs a breakpoint band where two
+   surfaces claim the same pixels, and that band is invisible until someone opens a pane at
+   exactly the wrong width. */
 
 @media (max-width: 759px) {
   #pane {
@@ -3006,61 +2767,15 @@ body.is-resizing-composer {
    "wrote here before" are different claims, and a reader who mistakes the
    second for the first mentions a seat that is not listening. Styling must
    not be the only thing carrying that difference. */
-.attention { position: relative; display: flex; align-items: center; }
-.attention-bell {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.6rem;
-  height: 1.6rem;
-  line-height: 1;
-}
-.attention-icon {
-  width: 1rem;
-  height: 1rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.attention-bell:focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.42);
-  outline-offset: 2px;
-}
-.attention-badge {
-  position: absolute;
-  top: -0.14rem;
-  right: -0.2rem;
-  min-width: 0.86rem;
-  padding: 0 0.16rem;
-  box-sizing: border-box;
-  border-radius: 999px;
-  background: var(--ink-soft);
-  color: var(--paper-raised);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-  font-size: 0.5rem;
-  line-height: 0.9rem;
-  text-align: center;
-  letter-spacing: 0;
-}
-/* A mention of you is the one entry the bell exists for; it gets the ink. */
-.attention-badge-mention { background: var(--danger); }
-.attention-popover {
-  position: absolute;
-  top: calc(100% + 0.4rem);
-  right: 0;
-  z-index: 40;
-  width: min(23rem, calc(100vw - 1rem));
-  max-height: 60vh;
-  overflow-y: auto;
-  padding: 0.7rem 0.8rem 0.55rem;
-  box-sizing: border-box;
-  background: var(--paper-raised);
-  border: 1px solid rgb(var(--ink-soft-rgb) / 0.22);
-  border-radius: 2px;
-  box-shadow: 0 6px 22px rgb(var(--shadow-rgb) / 0.14);
-}
+/* THE BELL AND ITS POPOVER, DELETED. `.attention`, `.attention-bell`, `.attention-icon`,
+   `.attention-badge`, `.attention-badge-mention` and `.attention-popover` all stood here.
+   The popover became a ROOT of the right pane, so it needs no absolute position, no `z-index:
+   40` above the dock, and no `max-height` fighting the viewport -- it is simply a pane body. The
+   bell became one of three pane buttons, and its badge is `.pane-button-badge`.
+   `bellLabel()` survives unchanged as that button's accessible name: the sentence a reader hears
+   is the same one, which is the point of keeping the function rather than rewording it. */
+.attention-root { display: flex; flex-direction: column; gap: 0.2rem; padding-bottom: 0.6rem; }
+
 .attention-heading {
   margin: 0.5rem 0 0.3rem;
   font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
@@ -3220,11 +2935,6 @@ body.is-resizing-composer {
 .attention-entry-go:hover { background: rgb(var(--accent-rgb) / 0.06); }
 .attention-entry-go:focus-visible { outline: none; border-color: rgb(var(--accent-rgb) / 0.45); }
 
-@media (max-width: 759px) {
-  .attention-popover {
-    position: fixed;
-    top: var(--masthead-height, 66px);
-    right: 0.5rem;
-    max-height: calc(100dvh - var(--masthead-height, 66px) - 0.5rem);
-  }
-}
+/* No narrow-viewport rule for the Notifications root: `#pane` already becomes a full-width
+   overlay below 759px, and the root is inside it. That is one of the quieter wins of folding a
+   popover into the pane -- a floating layer needs its own answer at every width. */

@@ -37,14 +37,6 @@ const scene = () => {
   tool.textContent = "tool";
   toolbar.append(tool);
 
-  const rail = document.createElement("aside");
-  rail.id = "rail";
-  rail.setAttribute("aria-hidden", "false");
-  const thread = document.createElement("button");
-  thread.className = "rail-card";
-  thread.textContent = "thread";
-  rail.append(thread);
-
   const pane = document.createElement("aside");
   pane.id = "pane";
   pane.className = "is-open";
@@ -57,8 +49,8 @@ const scene = () => {
   separator.tabIndex = 0;
   separator.setAttribute("role", "separator");
 
-  document.body.append(masthead, editor, toolbar, rail, pane, separator);
-  return { chrome, editor, toolbar, tool, rail, thread, pane, paneAction, separator };
+  document.body.append(masthead, editor, toolbar, pane, separator);
+  return { chrome, editor, toolbar, tool, pane, paneAction, separator };
 };
 
 test("F6 and Shift+F6 cycle every available major region while Tab remains the editor's", () => {
@@ -68,8 +60,9 @@ test("F6 and Shift+F6 cycle every available major region while Tab remains the e
 
   expect(key("F6").defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(s.tool);
-  key("F6");
-  expect(document.activeElement).toBe(s.thread);
+  // THE RAIL WAS A STOP HERE and is not one any more. Its cards are rows in the Comments root,
+  // which lives inside `#pane` -- so they are reached by the pane's own stop rather than by a
+  // region of their own. One column fewer in the cycle, and the cycle is shorter by one.
   key("F6");
   expect(document.activeElement).toBe(s.paneAction);
   key("F6");
@@ -85,33 +78,21 @@ test("F6 and Shift+F6 cycle every available major region while Tab remains the e
 test("closed, hidden, and actionless regions are absent rather than focus traps", () => {
   const s = scene();
   s.toolbar.classList.remove("is-open");
-  s.rail.setAttribute("aria-hidden", "true");
   s.pane.classList.remove("is-open");
 
   expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
 });
 
-test("a rail with only a collapsed resolved group is skipped until its cards are visible", () => {
-  const s = scene();
-  s.toolbar.classList.remove("is-open");
-  s.pane.classList.remove("is-open");
-  s.thread.remove();
-  const group = document.createElement("details");
-  const summary = document.createElement("summary");
-  const resolved = document.createElement("button");
-  resolved.className = "rail-card";
-  group.append(summary, resolved);
-  s.rail.append(group);
-
-  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
-  group.open = true;
-  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor", "rail"]);
-});
+// A test stood here for the rail's collapsed resolved group: a `<details>` whose one-pixel native
+// summary was deliberately NOT a major-region destination, so the rail was skipped entirely until
+// the group was opened from a masthead button two regions away. All three of those things retired
+// together -- the group, the button that operated it, and the special case they needed here. The
+// Comments root has an OPEN and a RESOLVED tab, both of them ordinary controls inside the pane's
+// own region, so there is nothing left to skip.
 
 test("F6 reaches interactive content embedded behind the editor's Tab contract", () => {
   const s = scene();
   s.toolbar.classList.remove("is-open");
-  s.rail.setAttribute("aria-hidden", "true");
   s.pane.classList.remove("is-open");
   const task = document.createElement("input");
   task.type = "checkbox";

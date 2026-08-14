@@ -54,7 +54,6 @@
              not. Three children here, three tracks in the sheet: see the warning on
              `.masthead-inner`. -->
         <div id="pane-buttons"></div>
-        <div id="comment-controls"></div>
       </div>
       <!-- Reader-local controls stay OUTSIDE `.masthead-inner`: that grid is fixed at three tracks
            for its three registered tools. Theme is a browser preference and does not belong to
@@ -96,15 +95,12 @@
            the editor at the same visual destination until the durable figure appears. -->
       <div id="image-uploads" aria-live="polite" hidden></div>
     </div>
-    <!-- The rail: indicators for open threads, and the group line for the rest. Outside
-         #editor by construction -- anything inside the mount host belongs to the model. -->
-    <aside id="rail" aria-label="conversation"></aside>
-    <!-- The Margin pane: where a thread opened from the rail is actually READ (Task 6), and
-         where a summoned agent's reply will land (Task 7's composer, an `#pane-composer`
-         child pane.ts's `renderPane` never rebuilds). Sibling of #rail, not nested inside it
-         -- the rail is the index, this is the complementary reading surface. It is deliberately
-         non-modal: on a wide desk the document remains visible and editable beside it. Starts
-         `hidden`; pane-shell.ts unhides the chrome only after it is wired. -->
+    <!-- THE RIGHT PANE. One surface, one stack, three roots: Changes, Comments, Notifications.
+         The right-gutter rail stood beside it until this slice -- an index in one column and the
+         thread it opened in another, which is a fourth surface under a three-pane law. The
+         Comments root IS that index, relocated, so the column is gone and its job is not.
+         Deliberately non-modal: on a wide desk the document remains visible and editable beside
+         it. Starts `hidden`; pane-shell.ts unhides the chrome only after it is wired. -->
     <aside id="pane" aria-label="thread" hidden></aside>
     <!-- Keep the resize edge outside the pane's scroll container so it always spans the
          viewport below the masthead, even when the conversation itself is scrolled. -->

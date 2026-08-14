@@ -64,8 +64,6 @@ import { createVisibleReadTracker, markOwnArrivalRead, observeReadableVisibility
 import { openAttentionReadLedger, type AttentionReadLedger } from "./attention-persistence.ts";
 import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
-import { renderThreadUnread } from "./marginalia.ts";
-import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { installImageIngest } from "./image-ingest.ts";
@@ -593,10 +591,10 @@ const goToAttentionItem = (item: AttentionItem): void => {
   });
 };
 
-const paintThreadUnread = (): void => {
-  const rail = document.getElementById("rail");
-  if (rail !== null) renderThreadUnread(rail, cachedUnreadThreadMessages);
-};
+// `paintThreadUnread` retired with the rail: it repainted per-thread unread counts into the
+// rail's cards. `cachedUnreadThreadMessages` is still kept and still one derivation -- the
+// Comments root reads it straight off state on every paint, so there is no second render path to
+// keep in step with the first.
 
 /**
  * THE ONE PLACE THE STACK MOVES.
@@ -695,9 +693,12 @@ const paintAttention = (): void => {
   // for. The root itself paints only while it is the one on screen.
   paintPaneButtons();
   if (paneEl === null) return;
+  // The unread-per-thread map was just recomputed, and the Comments rows wear it. This is where
+  // `paintThreadUnread` stood: it repainted those counts into the rail's cards. Same seam, same
+  // reason, one fewer render path -- the root reads the map off state rather than being told.
   if (rootOf(paneStack) !== "notifications") {
     clearNotificationsRoot(paneEl);
-    paintThreadUnread();
+    paintComments();
     return;
   }
   renderAttentionPanel(
@@ -759,7 +760,7 @@ const paintAttention = (): void => {
       },
     },
   );
-  paintThreadUnread();
+  paintComments();
 };
 
 const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =>
@@ -809,14 +810,12 @@ const paintMastheadPresence = (): void => {
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
-let conversationLayoutRefresh: (() => void) | null = null;
 const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
-  // Rail geometry and body-mounted floating tools share one frame-coalesced, presentation-only
-  // seam. The toolbar remeasures its live DOM range; neither path touches Store or editor state.
-  conversationLayoutRefresh?.();
+  // Body-mounted floating tools remeasure behind one frame-coalesced, presentation-only seam.
+  // The toolbar remeasures its live DOM range; this path touches no Store or editor state. The
+  // rail shared this seam until it retired -- it was the only MEASURED thing in the assembly.
   window.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
 });
-let commentsSidebarVisible = true;
 let lastPaneHandle: string | null = null;
 
 // The commented prose behind a thread handle, for the attention panel's "working now" rows.
@@ -887,41 +886,17 @@ const installMastheadMeasure = (): void => {
   addEventListener("resize", scheduleConversationLayoutRefresh);
 };
 
-const syncCommentsSidebarVisibility = (): void => {
-  document.body.dataset["commentsSidebar"] = commentsSidebarVisible ? "visible" : "hidden";
-  $("rail").setAttribute("aria-hidden", commentsSidebarVisible ? "false" : "true");
-};
-
-const resolvedGroup = (): HTMLDetailsElement | null =>
-  $("rail").querySelector<HTMLDetailsElement>("details.rail-group");
-
-const paintCommentControls = (): void => {
-  if (!editor) return;
-  const { group, counts } = classify(editor.doc);
-  const details = resolvedGroup();
-  renderCommentControls($("comment-controls"), {
-    sidebarVisible: commentsSidebarVisible,
-    resolvedOpen: details?.open ?? false,
-    resolvedCount: counts.resolved,
-    orphanedCount: counts.orphaned,
-    hasResolvedGroup: group.length > 0,
-    onToggleSidebar: () => {
-      commentsSidebarVisible = !commentsSidebarVisible;
-      syncCommentsSidebarVisibility();
-      paintCommentControls();
-    },
-    onToggleResolved: () => {
-      const groupEl = resolvedGroup();
-      if (!groupEl) return;
-      groupEl.open = !groupEl.open;
-      if (groupEl.open && !commentsSidebarVisible) {
-        commentsSidebarVisible = true;
-        syncCommentsSidebarVisibility();
-      }
-      paintCommentControls();
-    },
-  });
-};
+// THE COMMENT CONTROLS RETIRED WITH THE RAIL, and both of them were rail controls.
+//
+// "Show/hide comments sidebar" toggled a column that no longer exists; the Comments pane button
+// is the whole of that question now, and it toggles like the other two. "Show resolved comments"
+// reached across two regions to open a `<details>` inside the rail -- a control in the masthead
+// operating a disclosure widget in the gutter, which is why it needed `aria-controls` pointing at
+// an id in another subtree. The Comments root has an OPEN and a RESOLVED tab, so the resolved set
+// is a place you go rather than a state you toggle from elsewhere.
+//
+// `commentsSidebarVisible` went with them. It was reader-local and never recorded, and nothing
+// inherits it: a pane that is closed is closed, and the stack already says so.
 
 // Task 7: the composer -- created EXACTLY ONCE, here, at module scope, and never again. Its own
 // doc comment (composer.ts) carries the full "why": the subtree it owns must never be rebuilt,
@@ -1371,8 +1346,8 @@ $("editor").addEventListener("click", (event) => {
 const paintSurface = (): void => {
   paintPane();
   scheduleAttribution();
-  paintCommentControls();
-  paintThreadUnread();
+  paintPaneButtons();
+  paintComments();
   // Derived navigation is deliberately off the synchronous editor repaint seam: refresh()
   // only queues a frame-coalesced DOM derivation, so a keypress never walks the record here.
   tableOfContents?.refresh();
@@ -1658,7 +1633,6 @@ const load = async (): Promise<void> => {
   });
   paintAttention();
   installMastheadMeasure();
-  syncCommentsSidebarVisibility();
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
   attentionReadLedger = await openAttentionReadLedger({
@@ -1700,11 +1674,10 @@ const load = async (): Promise<void> => {
     onClose: () => setPaneStack(closeStack()),
     onLayoutChange: scheduleConversationLayoutRefresh,
     restoreFocus: () => {
-      if (lastPaneHandle !== null && commentsSidebarVisible) {
-        const card = [...$("rail").querySelectorAll<HTMLElement>(".rail-card")]
-          .find((candidate) => candidate.dataset["thread"] === lastPaneHandle && !candidate.hidden);
-        if (card) return card;
-      }
+      // WHERE THE CARET GOES WHEN THE PANE SHUTS. This used to hunt the rail for the card the
+      // reader opened, so focus landed back on the index entry. The rail is gone and the Comments
+      // list is INSIDE the pane being closed, so there is nothing there to return to -- the
+      // document is where the reader was, and it is where they go back to.
       return $("editor");
     },
   });
@@ -1781,7 +1754,7 @@ const load = async (): Promise<void> => {
   const mountEditor = (): void => {
     editor = mountConversation({
       agent: AGENT, doc: client!.doc, alloc,
-      editorHost: $("editor"), railEl: $("rail"),
+      editorHost: $("editor"),
       // The SAME collector `client` was constructed with, above -- one place, not two, per
       // the doc comment on `skips` (round-1 review: two collectors would just be two black
       // holes instead of one).
@@ -1794,7 +1767,6 @@ const load = async (): Promise<void> => {
       // second `editor.subscribe` matters (round-1 review, Important).
       registerOpenThread: (open) => { openThreadInMount = open; },
       registerCloseThread: (close) => { closeThreadInMount = close; },
-      registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
       onOpen: (handle) => {
         // `mountConversation` has already set its own active handle; this pushes the frame that
         // makes the pane show it. Without it the thread is decorated in the prose and the dock
@@ -1907,7 +1879,7 @@ const load = async (): Promise<void> => {
     lit: () => changesViewNow().lit,
   });
   paintAttribution();
-  paintCommentControls();
+  paintPaneButtons();
 
   // The document surface joins the registry. `editor: () => editor` is a GETTER over this
   // module's own `editor` variable, not the value it holds right now -- the same discipline

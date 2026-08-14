@@ -68,17 +68,10 @@ export const keyboardRegions = (doc: Document): readonly KeyboardRegion[] => {
   }
   for (const toolbar of doc.querySelectorAll<HTMLElement>(".floating-toolbar.is-open")) add(toolbar);
 
-  const rail = doc.getElementById("rail");
-  if (rail !== null && rail.getAttribute("aria-hidden") !== "true") {
-    const card = [...rail.querySelectorAll<HTMLElement>(".rail-card")].find((candidate) => {
-      const group = candidate.closest("details");
-      return isRendered(candidate) && (group === null || group.open);
-    }) ?? null;
-    // A collapsed resolved group is controlled from the masthead. Its one-pixel native summary
-    // is intentionally not a major-region destination; once the group is opened, its real cards
-    // enter this cycle.
-    if (card !== null) add(rail, card);
-  }
+  // THE RAIL WAS A REGION AND IS NOT ONE ANY MORE. Its cards are rows in the Comments root now,
+  // which lives INSIDE `#pane` -- so they are reached by the pane's own stop below rather than by
+  // a stop of their own. One column fewer in the cycle, and the special case that came with it
+  // (a collapsed resolved group whose one-pixel summary had to be skipped) goes with it.
 
   const pane = doc.getElementById("pane");
   if (pane?.classList.contains("is-open") && pane.getAttribute("aria-hidden") !== "true") {
