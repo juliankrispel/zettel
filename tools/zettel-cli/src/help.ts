@@ -384,7 +384,9 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Serves every document under your configured folders, from one process.\n" +
       "The shelf is at /, and each document is at /<name>/ — the same names\n" +
-      "'zettel roots' explains. It binds a port the operating system chooses, on\n" +
+      "'zettel roots' explains. It prints each document's URL as it starts, so\n" +
+      "the way in is on screen rather than inferred from a name and an origin.\n" +
+      "It binds a port the operating system chooses, on\n" +
       "127.0.0.1 and nothing else: holding a seat is an unauthenticated self-claim,\n" +
       "so the loopback bind is the whole of the access control, not a default.\n" +
       "Where it landed is written down in your state directory, so every other\n" +
