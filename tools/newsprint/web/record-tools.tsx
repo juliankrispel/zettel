@@ -1,6 +1,8 @@
 /** @jsxImportSource preact */
 import { agentColor } from "@zettel/marginalia";
+import { Bot } from "lucide-preact";
 import { render } from "preact";
+import { useEffect, useState } from "preact/hooks";
 import { initialOf } from "./mention-menu.ts";
 import { Button, Tooltip } from "./ui.tsx";
 
@@ -64,6 +66,16 @@ export const recordDisplayName = (docDir: string | null): string => {
  * `seat` is deliberately required rather than defaulted to the old placeholder. A brief with a
  * hole in it is the thing being replaced, and a default would let one back in silently.
  */
+/**
+ * The seat an INVITATION FROM CHROME has to leave blank.
+ *
+ * The masthead button has no addressee -- it cannot know who you meant -- so its brief carries a
+ * placeholder for the reader to substitute. That is the one thing a brief minted at a MENTION
+ * never needs, because you typed the seat; the two callers differ in exactly this, and the
+ * difference is why both doors exist rather than one.
+ */
+export const PLACEHOLDER_SEAT = "AGENT-SEAT";
+
 export const agentBrief = (opts: RecordToolsOptions & { readonly seat: string }): string => {
   const cli = opts.cli ?? "zettel";
   const dir = opts.docDir;
@@ -71,10 +83,15 @@ export const agentBrief = (opts: RecordToolsOptions & { readonly seat: string })
   const qdir = shellQuote(dir);
   const qbutler = shellQuote(opts.butler || "BUTLER-URL");
   const seat = opts.seat;
+  const named = seat !== PLACEHOLDER_SEAT;
   const watch = command([cli, "--agent", seat, "watch", qdir, "--butler", qbutler, "--next", "--json"]);
   return [
-    `Invite a Zettel agent session into ${qdir} as ${seat}.`,
-    `Hold that seat and wait for the next mention: ${watch}`,
+    named
+      ? `Invite a Zettel agent session into ${qdir} as ${seat}.`
+      : `Invite a Zettel agent session into ${qdir}.`,
+    named
+      ? `Hold that seat and wait for the next mention: ${watch}`
+      : `Choose the assigned seat for this exact session, or mint a fresh one under the agent's namespace such as agent/session-7f3a. Replace ${seat} with that seat and wait for the next mention: ${watch}`,
     `Reuse an existing seat only when explicitly resuming that same session; a live seat cannot be claimed twice.`,
     `Use the zettel CLI only. Do not edit, move, or delete files under ${qdir} directly.`,
     `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${seat} answer --butler ${qbutler} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
@@ -189,6 +206,7 @@ const RecordPresence = ({ seats, now }: PresenceProps) => (
 
 interface RecordToolsProps {
   readonly opts: RecordToolsOptions;
+  readonly win: Window;
 }
 
 // THE KEYBOARD-HELP POPOVER RETIRED HERE, and with it the hand-kept list of seven key strings
@@ -200,7 +218,62 @@ interface RecordToolsProps {
 // The list is not simply gone. Two of its seven lines named keystrokes with NO control anywhere
 // on the page (Cmd/Ctrl+B and Cmd/Ctrl+I), which is what a popover can hide and a rule cannot.
 
-const RecordTools = ({ opts }: RecordToolsProps) => (
+/** How long a copy receipt stays on screen before it stops being news. */
+const RECEIPT_MS = 2400;
+
+/**
+ * Invite an agent into this record: the cold-guest door, beside the record's own name.
+ *
+ * TWO DOORS, AND THEY ARE NOT THE SAME DOOR. The mention path
+ * (`mention-brief.tsx`) covers the case where you already know WHO -- you typed a seat, so the
+ * brief it hands over names that seat and needs no substitution. This one covers the case where
+ * you do not: you want an agent here and have not decided which. Chrome has no addressee, so its
+ * brief carries `PLACEHOLDER_SEAT` for the reader to replace, and that is the honest difference
+ * between them rather than a defect in this one.
+ *
+ * It is an ICON beside the record name rather than a word in the command strip it used to sit in.
+ * The strip is gone; what is left is one glyph next to the thing it acts on.
+ *
+ * THE RECEIPT IS TRANSIENT. "copied invite agent" used to sit in the masthead until the next
+ * copy -- a `role="status"` announcing a fact that stopped being true seconds after it was
+ * announced, and taking up a slot in the toolbar to do it. It says so, then it goes.
+ */
+const InviteAgent = ({ opts, win }: { readonly opts: RecordToolsOptions; readonly win: Window }) => {
+  const [receipt, setReceipt] = useState("");
+  useEffect(() => {
+    if (receipt === "") return;
+    const timer = win.setTimeout(() => setReceipt(""), RECEIPT_MS);
+    return () => win.clearTimeout(timer);
+  }, [receipt, win]);
+
+  const brief = agentBrief({ ...opts, seat: PLACEHOLDER_SEAT });
+  const unavailable = brief === "";
+  return (
+    <span className="record-invite">
+      <Button
+        className="record-invite-button"
+        aria-label="Invite agent"
+        disabled={unavailable}
+        tooltip={unavailable
+          ? "Record path unavailable; reopen with zettel edit to create a path-specific agent brief."
+          : `Copy a terminal-ready brief for starting an agent watcher on this record.\n\n${brief.split("\n")[1] ?? ""}`}
+        onClick={() => {
+          void copyText(brief, win).then(
+            () => setReceipt("copied invite agent"),
+            () => setReceipt("clipboard unavailable"),
+          );
+        }}
+      >
+        <Bot size={16} strokeWidth={1.9} aria-hidden="true" />
+      </Button>
+      {/* Rendered only while it is true. An empty live region that is always present announces
+          nothing, and an occupied one that is never cleared announces something stale. */}
+      {receipt !== "" && <span className="record-copy-status" role="status">{receipt}</span>}
+    </span>
+  );
+};
+
+const RecordTools = ({ opts, win }: RecordToolsProps) => (
   <div className="record-toolbar">
     <div className="record-summary">
       <Tooltip label={opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`}>
@@ -210,6 +283,7 @@ const RecordTools = ({ opts }: RecordToolsProps) => (
           </code>
         )}
       </Tooltip>
+      <InviteAgent opts={opts} win={win} />
     </div>
     <RecordPresence seats={[]} />
   </div>
@@ -228,5 +302,5 @@ export const renderRecordPresence = (
 };
 
 export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): void => {
-  render(<RecordTools opts={opts} />, host);
+  render(<RecordTools opts={opts} win={host.ownerDocument.defaultView ?? window} />, host);
 };

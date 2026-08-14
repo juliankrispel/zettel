@@ -602,10 +602,53 @@ header#masthead {
   color: rgb(var(--ink-muted-rgb) / 0.72);
   white-space: nowrap;
 }
-/* THE RECORD COMMANDS AND THE KEYBOARD-HELP POPOVER retired here, together with the two things
-   they were: a button that could not know who you meant, and an index of keys nobody could find.
-   The brief they generated lives at the mention that wants it (`.composer-mention-refusal`); the
-   keys live on the controls that perform them. */
+/* THE COMMAND STRIP AND THE KEYBOARD-HELP POPOVER retired here. What replaced the strip is one
+   glyph beside the thing it acts on; what replaced the popover is the rule that a shortcut is
+   named by the control that performs it.
+
+   The invite control sits INSIDE `.record-summary`, next to the record's own name, because that
+   is what it acts on -- a command strip at the other end of the toolbar made the reader carry
+   the association themselves. */
+.record-invite {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.record-invite-button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.6rem;
+  min-height: 1.6rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.25);
+  border-radius: 2px;
+  background: none;
+  color: var(--accent);
+  padding: 0;
+  cursor: pointer;
+}
+.record-invite-button:hover { background: rgb(var(--accent-rgb) / 0.08); }
+.record-invite-button:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.42);
+  outline-offset: 2px;
+}
+.record-invite-button:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+  border-color: rgb(var(--ink-muted-rgb) / 0.25);
+  color: var(--ink-muted);
+}
+/* The receipt. It is rendered only while it is true (see `InviteAgent`), so this needs no empty
+   state and must claim no width when absent -- the masthead is a fixed row and a reserved slot
+   for a message that is usually not there is a permanent gap. */
+.record-copy-status {
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--success);
+  white-space: nowrap;
+}
 .comment-controls {
   display: flex;
   align-items: center;
@@ -721,6 +764,7 @@ header#masthead .ui-tooltip {
     display: none;
   }
   header#masthead .attention-bell,
+  .record-invite-button,
   .comment-control-button {
     min-width: 2.75rem;
     height: 2.75rem;
