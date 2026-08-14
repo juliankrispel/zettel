@@ -192,6 +192,37 @@ header#masthead {
   white-space: nowrap;
   border-radius: 2px;
 }
+/* F6's control: INVISIBLE UNTIL FOCUSED, so a shortcut gains a home without the chrome gaining
+   a surface. Not `display: none` and not `visibility: hidden` -- either would take it out of the
+   tab order, which is the one thing it exists to be in. It clips to a point and paints itself
+   into the masthead only when the keyboard arrives at it. */
+#region-skip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+#region-skip:focus-visible {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.45);
+  border-radius: 2px;
+  background: var(--paper-raised);
+  color: var(--accent);
+  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline-offset: 1px;
+}
 #shelf-link:hover { color: var(--ink); text-decoration: underline; }
 #shelf-link:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 1px; }
 

@@ -16,6 +16,7 @@ import {
   menuPlacement,
   type MentionableSeat,
 } from "./mention-menu.ts";
+import { matchShortcut } from "./shortcuts.ts";
 import { replyBlocksAreEmpty, replyBlocksFromDoc, replyBlocksText } from "./reply-doc.ts";
 import { createReplyEditor } from "./reply-editor.ts";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
@@ -319,7 +320,7 @@ export const createComposer = (opts: {
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (handleMenuKey(event)) return;
-    if (event.key !== "Enter" || (!event.metaKey && !event.ctrlKey)) return;
+    if (!matchShortcut("send", event)) return;
     event.preventDefault();
     doSend();
   };

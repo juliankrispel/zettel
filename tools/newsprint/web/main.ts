@@ -47,7 +47,7 @@ import { selectorFor } from "./thread-class.ts";
 import { renderThreadUnread } from "./marginalia.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
-import { installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
+import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { installImageZoom } from "./image-zoom.ts";
@@ -193,6 +193,13 @@ let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
 installKeyboardNavigation();
+// F6's control does what F6 does, by calling the SAME function -- not a second walk of the
+// regions that could drift from it. It is in the static page so the tab order is right before
+// the bundle lands; this is the moment it starts working. See `shortcuts.ts` on why F6 has a
+// control at all.
+document.getElementById("region-skip")?.addEventListener("click", (event) => {
+  focusNextRegion(document, (event as MouseEvent).shiftKey);
+});
 // ADR 023 amendment: the peer-render boundary rule (boundary-render.ts). Created in `load()`
 // alongside the commit scheduler it wraps; `refresh()` (module scope, called from `connect()`
 // only after `load()` has fully resolved) reaches it through this variable rather than a

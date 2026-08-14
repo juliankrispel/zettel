@@ -1,3 +1,4 @@
+import { matchShortcut } from "./shortcuts.ts";
 import { surfaceAt } from "./surfaces.ts";
 
 const FOCUSABLE = [
@@ -119,10 +120,7 @@ const toolbarForActiveSurface = (doc: Document): HTMLElement | null => {
 };
 
 export const isCommentSelectionShortcut = (event: KeyboardEvent): boolean =>
-  (event.metaKey || event.ctrlKey)
-  && event.shiftKey
-  && !event.altKey
-  && event.key.toLowerCase() === "m";
+  matchShortcut("comment", event);
 
 /** Install the page-level keyboard doors. Returns their teardown for tests and future remounts. */
 export const installKeyboardNavigation = (doc: Document = document): (() => void) => {
@@ -130,7 +128,7 @@ export const installKeyboardNavigation = (doc: Document = document): (() => void
     if (event.defaultPrevented) return;
 
     // Alt+F10 is the ARIA authoring convention for moving from an editor to its toolbar.
-    if (event.key === "F10" && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    if (matchShortcut("selection-tools", event)) {
       const toolbar = toolbarForActiveSurface(doc);
       if (toolbar === null) return;
       const target = firstFocusable(toolbar);
@@ -140,25 +138,38 @@ export const installKeyboardNavigation = (doc: Document = document): (() => void
       return;
     }
 
-    if (event.key !== "F6" || event.altKey || event.ctrlKey || event.metaKey) return;
-    const regions = keyboardRegions(doc);
-    if (regions.length === 0) return;
-
+    // F6 and Shift+F6 are ONE registered shortcut with two directions (`shiftEither`), so the
+    // match ignores Shift and the direction is read off the same event.
+    if (!matchShortcut("region-next", event)) return;
     event.preventDefault();
-    const active = doc.activeElement;
-    // Prefer the explicit destination first: a focused figure contains its caption region, but
-    // is itself the current stop. Fall back to the deepest/latest owner for focus moved locally
-    // with Tab (for example from Resolve to Close inside the thread pane).
-    let current = regions.findIndex(({ target }) => target === active);
-    if (current < 0 && active instanceof Node) regions.forEach(({ root }, index) => {
-      if (root.contains(active)) current = index;
-    });
-    const next = current < 0
-      ? (event.shiftKey ? regions.length - 1 : 0)
-      : (current + (event.shiftKey ? -1 : 1) + regions.length) % regions.length;
-    focusRegion(regions[next]!);
+    focusNextRegion(doc, event.shiftKey);
   };
 
   doc.addEventListener("keydown", onKeyDown);
   return () => doc.removeEventListener("keydown", onKeyDown);
+};
+
+/**
+ * Move focus to the next region, or the previous one.
+ *
+ * EXPORTED because F6 has a control now (`#region-skip`), and a control that performs "the same
+ * thing the key does" has to call the same function -- not a second implementation that drifts.
+ * See `shortcuts.ts` on why that control exists at all.
+ */
+export const focusNextRegion = (doc: Document, backwards = false): void => {
+  const regions = keyboardRegions(doc);
+  if (regions.length === 0) return;
+
+  const active = doc.activeElement;
+  // Prefer the explicit destination first: a focused figure contains its caption region, but
+  // is itself the current stop. Fall back to the deepest/latest owner for focus moved locally
+  // with Tab (for example from Resolve to Close inside the thread pane).
+  let current = regions.findIndex(({ target }) => target === active);
+  if (current < 0 && active instanceof Node) regions.forEach(({ root }, index) => {
+    if (root.contains(active)) current = index;
+  });
+  const next = current < 0
+    ? (backwards ? regions.length - 1 : 0)
+    : (current + (backwards ? -1 : 1) + regions.length) % regions.length;
+  focusRegion(regions[next]!);
 };

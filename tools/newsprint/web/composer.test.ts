@@ -139,8 +139,13 @@ test("Reply exposes its Cmd/Ctrl+Enter shortcut", () => {
   const send = c.el.querySelector<HTMLButtonElement>(".composer-send")!;
 
   expect(send.textContent).toBe("Reply \u2318\u21b5");
-  expect(send.getAttribute("aria-label")).toBe("Reply (Cmd or Ctrl+Enter)");
-  expect(send.title).toBe("Reply (Cmd or Ctrl+Enter)");
+  // The name is the ACTION and the key rides on `aria-keyshortcuts` and the description, which
+  // is where GATE 8 reads it and where assistive technology reads it. It was spelled into the
+  // accessible NAME here -- "Reply (Cmd or Ctrl+Enter)" -- which announces a keystroke every
+  // time the button is reached, including on a touch device that has no such key.
+  expect(send.getAttribute("aria-label")).toBe("Reply");
+  expect(send.getAttribute("aria-keyshortcuts")).toBe("Meta+Enter Control+Enter");
+  expect(send.title).toBe("Reply\nCmd/Ctrl+Enter");
 });
 
 test("a refused send keeps the draft for button and Cmd/Ctrl+Enter retry", () => {

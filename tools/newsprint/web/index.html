@@ -28,6 +28,24 @@
            is at the origin whatever document this is, and a navigation affordance that stops
            working when the bundle fails to load is the one you needed most at that moment. -->
       <a id="shelf-link" href="/" title="every document on this server">documents</a>
+      <!-- F6's home. The keyboard-help popover retired, and the rule that replaced it is that
+           every shortcut is named by the control that performs its action -- which left F6, the
+           region cycle, with nowhere to be named: regions are landmarks, not controls. Cutting
+           it was not honest either, because the document's Tab is an EDIT gesture (list depth),
+           so F6 is the only keyboard route to several regions.
+
+           So it gained a control. Invisible until focused, first in the tab order after the way
+           back out, and it does exactly what the key does. A page that has not booted still gets
+           an inert button rather than a broken promise: main.ts wires the click, and the
+           `aria-keyshortcuts` above it is true whether or not the bundle loaded. -->
+      <button
+        id="region-skip"
+        type="button"
+        aria-keyshortcuts="F6 Shift+F6"
+        aria-label="Move to the next region"
+        title="Move to the next region — F6 (Shift+F6 for the previous)"
+        data-shortcut-home="region-next"
+      >next region</button>
       <div class="masthead-inner">
         <div id="record-tools"></div>
         <div id="attention"></div>

@@ -37,6 +37,7 @@ import { activityNoun } from "./activity.ts";
 import { formatClaimedTime } from "./attribution.ts";
 import { inkSegments, sectionCounts, type ActBlock, type ActGroup, type ActInk, type ChangeAct } from "./changes.ts";
 import { initialOf } from "./mention-menu.ts";
+import { shortcutFor, shortcutTooltip } from "./shortcuts.ts";
 
 export interface ChangesPaneState {
   /** The rows, newest first, already run together by `groupActs`. */
@@ -392,7 +393,17 @@ const Pane = ({ state, handlers }: {
     <div className="changes">
       <div className="changes-header">
         <h2 className="changes-title">Changes</h2>
-        <button type="button" className="changes-close" aria-label="Close changes" title="Close changes" onClick={handlers.onClose}>×</button>
+        {/* ESCAPE'S HOME. The key closes this pane and always has; until GATE 8 went looking,
+            nothing on screen said so. */}
+        <button
+          type="button"
+          className="changes-close"
+          aria-label="Close changes"
+          aria-keyshortcuts={shortcutFor("close").ariaKeyShortcuts}
+          title={shortcutTooltip("close", "Close changes")}
+          data-shortcut-home="close"
+          onClick={handlers.onClose}
+        >×</button>
       </div>
       {/* ACTS, not rows. The cards below count acts ("4 revisions"); a header counting groups
           above them made two true numbers read as a contradiction -- see `ChangesView.since`. */}

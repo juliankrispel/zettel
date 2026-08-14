@@ -2,11 +2,13 @@
 import { type Editor } from "@zettel/editor";
 import { attributesAt } from "@zettel/model";
 import {
+  Bold as BoldIcon,
   Check,
   Code,
   Heading1,
   Heading2,
   Heading3,
+  Italic as ItalicIcon,
   Link,
   Link2Off,
   List,
@@ -21,6 +23,7 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Button } from "./ui.tsx";
 import { SURFACE_ATTR, type SurfaceFeatures } from "./surfaces.ts";
+import { shortcutFor, type ShortcutId } from "./shortcuts.ts";
 import { LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 
 export interface FloatingToolbarOpts {
@@ -130,29 +133,46 @@ export const placeToolbar = (anchor: DOMRect, toolbar: DOMRect, viewport: {
 interface IconButtonProps {
   readonly label: string;
   readonly children: ComponentChildren;
-  readonly keyShortcuts?: string;
-  readonly shortcut?: string;
+  /**
+   * The registered shortcut this button performs, when one exists.
+   *
+   * SOURCED, not typed out beside the button. Every `aria-keyshortcuts` and every tooltip key
+   * here used to be a hand-written string pair, and a button whose two strings disagreed -- or
+   * whose keystroke had quietly changed -- was indistinguishable from one that did not. GATE 8
+   * resolves `Shortcut.home` to this button and asserts its description names the key, so the
+   * registry and the control cannot drift apart in either direction.
+   */
+  readonly shortcut?: ShortcutId;
+  /** A key sequence that is NOT a registered shortcut: an input rule, like "- " + Space. */
+  readonly hint?: string;
   onClick(): void;
 }
 
-const IconButton = ({ label, children, keyShortcuts, shortcut, onClick }: IconButtonProps) => (
-  <Button
-    className="floating-toolbar-btn"
-    aria-label={label}
-    aria-keyshortcuts={keyShortcuts}
-    tooltip={shortcut === undefined ? label : `${label}\n${shortcut}`}
-    onMouseDown={(event) => event.preventDefault()}
-    onClick={onClick}
-  >
-    {children}
-  </Button>
-);
+const IconButton = ({ label, children, shortcut, hint, onClick }: IconButtonProps) => {
+  const registered = shortcut === undefined ? null : shortcutFor(shortcut);
+  const keys = registered?.keys ?? hint;
+  return (
+    <Button
+      className="floating-toolbar-btn"
+      aria-label={label}
+      aria-keyshortcuts={registered?.ariaKeyShortcuts}
+      data-shortcut-home={shortcut}
+      tooltip={keys === undefined ? label : `${label}\n${keys}`}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  );
+};
 
 interface ToolbarProps extends ToolbarState {
   readonly features: SurfaceFeatures;
   onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code" | "blockquote"): void;
   onTodoList(): void;
   onList(): void;
+  onBold(): void;
+  onItalic(): void;
   onInlineCode(): void;
   onComment(): void;
   onOpenLink(): void;
@@ -204,41 +224,53 @@ const FloatingToolbar = (props: ToolbarProps) => {
           {/* Paragraph is not gated on a feature of its own: it is the ground state, and how a
               block gets turned BACK into prose. Offered wherever ANY block feature is. */}
           {props.features.blocks.size > 0 ? (
-            <IconButton label="Paragraph" keyShortcuts="Meta+Alt+0 Control+Alt+0" shortcut="Cmd/Ctrl+Alt+0" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
+            <IconButton label="Paragraph" shortcut="paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading") ? (
-            <IconButton label="Heading 1" keyShortcuts="Meta+Alt+1 Control+Alt+1" shortcut="Cmd/Ctrl+Alt+1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
+            <IconButton label="Heading 1" shortcut="heading-1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading-2") ? (
-            <IconButton label="Heading 2" keyShortcuts="Meta+Alt+2 Control+Alt+2" shortcut="Cmd/Ctrl+Alt+2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
+            <IconButton label="Heading 2" shortcut="heading-2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading-3") ? (
-            <IconButton label="Heading 3" keyShortcuts="Meta+Alt+3 Control+Alt+3" shortcut="Cmd/Ctrl+Alt+3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
+            <IconButton label="Heading 3" shortcut="heading-3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("code-block") ? (
-            <IconButton label="Code block" shortcut="``` + Enter" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
+            <IconButton label="Code block" hint="``` + Enter" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("list") ? (
-            <IconButton label="Bulleted list" shortcut="- + Space" onClick={props.onList}><List {...iconProps} /></IconButton>
+            <IconButton label="Bulleted list" hint="- + Space" onClick={props.onList}><List {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("todo-list") ? (
-            <IconButton label="Todo list" shortcut="[ ] + Space" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
+            <IconButton label="Todo list" hint="[ ] + Space" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("blockquote") ? (
-            <IconButton label="Blockquote" shortcut="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
+            <IconButton label="Blockquote" hint="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
+          ) : null}
+          {/* BOLD AND ITALIC HAD NO CONTROL AT ALL until GATE 8 went looking for one. Cmd/Ctrl+B
+              and Cmd/Ctrl+I have worked since the editor could hold a mark; this toolbar offered
+              paragraph, three heading levels, a code block, two list kinds, a blockquote, inline
+              code, a link and a comment -- and no way to embolden a word with a mouse or a
+              touchscreen. They sit at the head of the marks, before inline code, because that is
+              the order every other editor puts them in and an unfamiliar toolbar is read by
+              shape. */}
+          {props.features.marks.has("bold") ? (
+            <IconButton label="Bold" shortcut="bold" onClick={props.onBold}><BoldIcon {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.marks.has("italic") ? (
+            <IconButton label="Italic" shortcut="italic" onClick={props.onItalic}><ItalicIcon {...iconProps} /></IconButton>
           ) : null}
           {props.features.marks.has("code") ? (
-            <IconButton label="Inline code" keyShortcuts="Meta+E Control+E" shortcut="Cmd/Ctrl+E" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
+            <IconButton label="Inline code" shortcut="inline-code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
           ) : null}
           <span className="floating-toolbar-separator" aria-hidden="true" />
           {props.features.marks.has("link") ? (
-            <IconButton label="Edit link" keyShortcuts="Meta+K Control+K" shortcut="Cmd/Ctrl+K" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
+            <IconButton label="Edit link" shortcut="link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
           ) : null}
           {props.features.comment ? (
             <IconButton
               label="Comment on selection"
-              keyShortcuts="Meta+Shift+M Control+Shift+M"
-              shortcut="Cmd/Ctrl+Shift+M"
+              shortcut="comment"
               onClick={props.onComment}
             ><MessageSquarePlus {...iconProps} /></IconButton>
           ) : null}
@@ -348,6 +380,12 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
         }}
         onList={() => {
           runEditorCommand((editor) => editor.toggleList());
+        }}
+        onBold={() => {
+          runEditorCommand((editor) => editor.bold());
+        }}
+        onItalic={() => {
+          runEditorCommand((editor) => editor.italic());
         }}
         onInlineCode={() => {
           runEditorCommand((editor) => editor.code());

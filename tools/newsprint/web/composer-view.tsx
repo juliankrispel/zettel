@@ -1,4 +1,5 @@
 import { agentColor } from "@zettel/marginalia";
+import { shortcutFor, shortcutTooltip } from "./shortcuts.ts";
 import { initialOf, type MentionableSeat } from "./mention-menu.ts";
 
 export interface MentionToken {
@@ -100,8 +101,10 @@ export const ComposerView = ({ tokens, menu, onPickMention, onSend }: ComposerVi
   <button
     type="button"
     className="composer-send"
-    aria-label="Reply (Cmd or Ctrl+Enter)"
-    title="Reply (Cmd or Ctrl+Enter)"
+    aria-label="Reply"
+    aria-keyshortcuts={shortcutFor("send").ariaKeyShortcuts}
+    title={shortcutTooltip("send", "Reply")}
+    data-shortcut-home="send"
     onMouseDown={(event) => event.preventDefault()}
     onClick={onSend}
   >Reply ⌘↵</button>
