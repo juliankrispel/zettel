@@ -74,36 +74,126 @@ const rootOf = (path: string, roots: readonly string[]): string | null => {
   return best;
 };
 
+// NEWSPRINT'S PALETTE, BY VALUE — and pinned to it by `the shelf is painted in newsprint's own
+// palette, not an approximation of it` in shelf-page.test.ts, which fails if these drift from
+// newsprint.css. A copy rather than a `<link>` because the editor's chrome is served per document
+// (`/<name>/newsprint.css`): linking it would make the shelf depend on a document existing and on
+// the surface having been built, and the shelf is most needed exactly when the surface is broken.
+// The gate is what makes the copy safe; without it this would rot into a lookalike.
 const STYLE = `
-  :root { color-scheme: light dark; --ink: #1a1a1a; --dim: #6b6b6b; --rule: #e0ddd6; --paper: #fdfcf9; --link: #1a4f8a; }
-  @media (prefers-color-scheme: dark) {
-    :root { --ink: #e8e6e1; --dim: #96938c; --rule: #33312c; --paper: #16150f; --link: #8ab4e8; }
+  :root {
+    color-scheme: light;
+    --paper-rgb: 239 235 224;
+    --paper-chrome-rgb: 244 240 230;
+    --paper-raised-rgb: 255 253 248;
+    --ink-rgb: 26 23 18;
+    --ink-soft-rgb: 74 65 55;
+    --ink-muted-rgb: 141 134 122;
+    --accent-rgb: 122 74 31;
+    --accent-strong-rgb: 166 94 34;
+  }
+  :root[data-color-scheme="dark"] {
+    color-scheme: dark;
+    --paper-rgb: 24 22 19;
+    --paper-chrome-rgb: 31 28 24;
+    --paper-raised-rgb: 43 39 33;
+    --ink-rgb: 238 232 220;
+    --ink-soft-rgb: 207 197 183;
+    --ink-muted-rgb: 155 147 136;
+    --accent-rgb: 213 160 107;
+    --accent-strong-rgb: 229 163 94;
   }
   * { box-sizing: border-box; }
+  /* The measure is tied to the window, exactly as newsprint does it: a wide desk gets a larger page. */
+  html { font-size: clamp(16px, 0.81vw + 10.2px, 25px); }
   body {
-    margin: 0; padding: 3rem 1.5rem 4rem; background: var(--paper); color: var(--ink);
-    font: 16px/1.55 ui-serif, Georgia, "Times New Roman", serif;
+    margin: 0;
+    background: rgb(var(--paper-rgb));
+    color: rgb(var(--ink-rgb));
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+    line-height: 1.72;
+    font-variant-numeric: oldstyle-nums;
   }
-  main { max-width: 42rem; margin: 0 auto; }
-  h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 0.25rem; letter-spacing: 0.01em; }
-  .count { color: var(--dim); font-size: 0.9rem; margin: 0 0 2rem; }
+  /* The same chrome strip the editor wears, so arriving here does not feel like leaving the app. */
+  header.masthead {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 1rem;
+    padding: 0.65rem max(1rem, 2vw);
+    background: rgb(var(--paper-chrome-rgb));
+    border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
+    box-shadow: inset 0 -0.3rem 0 rgb(var(--ink-rgb) / 0.05);
+    font-size: 0.72rem;
+    color: rgb(var(--ink-muted-rgb));
+    letter-spacing: 0.08em;
+    text-transform: lowercase;
+  }
+  main { max-width: 44rem; margin: 0 auto; padding: 2.5rem max(1rem, 2vw) 4rem; }
+  h1 {
+    font-size: 1.5rem; font-weight: 600; margin: 0 0 0.2rem;
+    color: rgb(var(--ink-rgb)); letter-spacing: 0.01em;
+  }
+  .count { color: rgb(var(--ink-muted-rgb)); font-size: 0.85rem; margin: 0 0 2.25rem; }
   h2 {
-    font: 500 0.78rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: var(--dim); margin: 2rem 0 0.6rem; text-transform: none; letter-spacing: 0.02em;
+    font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    font-size: 0.7rem; font-weight: 500; line-height: 1.4; letter-spacing: 0.06em;
+    color: rgb(var(--ink-muted-rgb));
+    margin: 2.25rem 0 0.5rem;
   }
-  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
-  li { border-bottom: 1px solid var(--rule); }
+  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.14); }
+  li { border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14); }
   a.doc {
     display: flex; gap: 1rem; align-items: baseline; justify-content: space-between;
-    padding: 0.7rem 0.4rem; text-decoration: none; color: var(--link);
+    padding: 0.65rem 0.5rem;
+    text-decoration: none;
+    color: rgb(var(--ink-rgb));
+    transition: background 90ms ease-out;
   }
-  a.doc:hover, a.doc:focus { background: color-mix(in srgb, var(--link) 8%, transparent); outline: none; }
-  a.doc:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
-  .name { font-weight: 500; }
-  .where { color: var(--dim); font: 0.8rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
-  .empty { color: var(--dim); border: 1px dashed var(--rule); padding: 1.25rem; border-radius: 3px; }
-  .notice { color: var(--ink); background: color-mix(in srgb, var(--link) 7%, transparent); border-left: 3px solid var(--link); padding: 0.8rem 1rem; margin: 0 0 1.5rem; font-size: 0.92rem; }
-  code { font: 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--rule); padding: 0.1em 0.35em; border-radius: 3px; }
+  a.doc:hover { background: rgb(var(--paper-raised-rgb)); }
+  a.doc:hover .name { color: rgb(var(--accent-strong-rgb)); }
+  a.doc:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: -2px; }
+  .name { font-size: 1.05rem; }
+  .where {
+    color: rgb(var(--ink-muted-rgb)); text-align: right; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+    font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    font-size: 0.72rem; line-height: 1.4;
+  }
+  .empty, .notice {
+    color: rgb(var(--ink-soft-rgb));
+    background: rgb(var(--paper-raised-rgb));
+    border-left: 2px solid rgb(var(--accent-rgb) / 0.55);
+    padding: 1rem 1.15rem;
+    font-size: 0.92rem;
+  }
+  .empty { margin: 0; }
+  .notice { margin: 0 0 1.75rem; }
+  code {
+    font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    font-size: 0.85em;
+    background: rgb(var(--accent-rgb) / 0.1);
+    padding: 0.1em 0.35em; border-radius: 2px;
+  }
+  @media (max-width: 34rem) {
+    a.doc { flex-direction: column; gap: 0.15rem; }
+    .where { text-align: left; }
+  }
+`;
+
+// Resolved BEFORE the page paints, from the same key and onto the same attributes the editor's own
+// preflight uses (see newsprint/web/index.html). localStorage is per ORIGIN and every document on
+// this server shares one, so a reader who chose dark inside a document gets a dark shelf — without
+// this, the one page with no bundle would be the one page that ignored their choice.
+const PREFLIGHT = `
+(() => {
+  let preference = "system";
+  try {
+    const saved = localStorage.getItem("newsprint:theme");
+    if (saved === "system" || saved === "light" || saved === "dark") preference = saved;
+  } catch {}
+  const dark = preference === "dark"
+    || (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = preference;
+  document.documentElement.dataset.colorScheme = dark ? "dark" : "light";
+})();
 `;
 
 /**
@@ -165,10 +255,12 @@ export const shelfPage = (docs: readonly ShelfDoc[], roots: readonly string[]): 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>your documents</title>
+<title>documents — zettel</title>
+<script>${PREFLIGHT}</script>
 <style>${STYLE}</style>
 </head>
 <body>
+  <header class="masthead"><span>zettel</span><span>${docs.length === 0 ? "empty shelf" : count}</span></header>
   <main>
     <h1>your documents</h1>
     <p class="count">${docs.length === 0 ? "nothing on this shelf yet" : `${count} on this server`}</p>

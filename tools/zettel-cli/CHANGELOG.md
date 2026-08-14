@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.14.1
+
+- **The shelf page speaks newsprint.** It was a generic listing wearing its own colours; it now
+  uses the editor's palette, its Iowan Old Style setting, its chrome strip and its responsive
+  measure, so arriving at the shelf does not feel like leaving the application. It also resolves
+  your light/dark choice from the same key the editor writes, before it paints — one origin
+  serves every document and the shelf, so the choice you made inside a document is already
+  yours here.
+- The palette is still carried by value rather than by a stylesheet link, because the editor's
+  chrome is served per document and the shelf has to survive a surface that is broken or was
+  never built. What is new is that a test now fails if that copy drifts from `newsprint.css`,
+  which is what makes it a copy rather than a lookalike.
+
 ## 0.14.0
 
 - **The shelf has a page.** Opened in a browser, `/` now lists every document this server holds,
