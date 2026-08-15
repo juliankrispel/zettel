@@ -248,7 +248,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // BEFORE THE LITERAL, DELIBERATELY. `refreshed()` is what re-reads the roots, and object
     // properties evaluate top-to-bottom -- spreading `cachedRoots` above a `refreshed()` call
     // publishes the OLD roots beside the NEW documents, and `edit.ts` builds a shelf out of
-    // exactly that pair.
+    // exactly that pair. `built.unreachable` and `rootsProblem` are the SAME story: `refreshed()`
+    // is what updates them too, so they are read after it runs for the same reason `documents` is.
     const documents = refreshed().docs.map((doc) => doc.name);
     return JSON.stringify({
       protocol: PROTOCOL_VERSION,
@@ -256,6 +257,12 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       pid: process.pid,
       roots: [...cachedRoots],
       documents,
+      // TWO DIFFERENT PROBLEMS WITH TWO DIFFERENT REMEDIES, so two fields rather than one list.
+      // A folder that cannot be walked is fixed by fixing the folder; a config that cannot be read
+      // is fixed by fixing the file. Folding them together would make the shelf page say one
+      // sentence about two situations.
+      unreachableRoots: built.unreachable.map((t) => ({ root: t.root, reason: t.reason })),
+      rootsProblem,
     });
   };
 
@@ -368,7 +375,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
           seat: seatFor === undefined ? null : seatFor(doc.path),
         }));
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        return void res.end(shelfPage(docs, cachedRoots));
+        return void res.end(shelfPage(docs, cachedRoots, {
+          unreachable: built.unreachable,
+          rootsProblem,
+        }));
       }
       return sendJson(res, 200, shelfJson());
     }

@@ -256,6 +256,7 @@ const deafServer = async (record: { pid: number; epoch: string; documents: strin
     res.end(JSON.stringify({
       protocol: PROTOCOL_VERSION, epoch: record.epoch, pid: record.pid,
       roots: [], documents: record.documents,
+      unreachableRoots: [], rootsProblem: null,
     }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));

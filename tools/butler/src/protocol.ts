@@ -17,4 +17,8 @@
 // There is exactly one definition, imported by both sides. Two copies would drift, and drift is
 // precisely what the handshake exists to catch — a handshake comparing a number against itself
 // proves nothing.
-export const PROTOCOL_VERSION = 1;
+//
+// v2 (2026-08-14): `/.well-known/zettel` gained `unreachableRoots` and `rootsProblem`. An addition
+// rather than a removal, so this bump is the "when it is arguable, bump" rule rather than a forced
+// one -- the new client insists on both fields, which a v1 server cannot supply.
+export const PROTOCOL_VERSION = 2;

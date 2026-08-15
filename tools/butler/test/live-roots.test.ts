@@ -155,3 +155,40 @@ test("GATE 9: a throw from the roots reader answers 503 and leaves the process a
     assert.equal(second.status, 503, "the process is still here to answer a second time");
   } finally { await stop(); }
 });
+
+test("GATE 6+7: an unreachable root is NAMED by the handshake while the others keep serving", async () => {
+  const good = bootRoot("live-j-", "margin");
+  const gone = join(realpathSync(mkdtempSync(join(tmpdir(), "live-k-"))), "vanished");
+  mkdirSync(gone, { recursive: true });
+  record(join(gone, "ghost.zettel"));
+  const roots = [good, gone];
+  const { base, stop } = await serving(() => ({ kind: "ok", roots }));
+  try {
+    assert.deepEqual((await names(base)).sort(), ["ghost", "margin"], "both, while both are there");
+    rmSync(gone, { recursive: true, force: true });          // the volume goes away
+    assert.deepEqual(await names(base), ["margin"], "the reachable root keeps serving");
+    const facts = (await (await fetch(`${base}/.well-known/zettel`)).json()) as {
+      unreachableRoots: { root: string; reason: string }[];
+      rootsProblem: string | null;
+    };
+    assert.equal(facts.unreachableRoots.length, 1, "an absence must never be unexplained");
+    assert.equal(facts.unreachableRoots[0]!.root, gone);
+    assert.match(facts.unreachableRoots[0]!.reason, /ENOENT|does not exist/u);
+    assert.equal(facts.rootsProblem, null, "the CONFIG is fine; a FOLDER is not -- different lines");
+  } finally { await stop(); }
+});
+
+test("an unreadable roots.json is reported as rootsProblem, distinct from an unreachable root", async () => {
+  const root = bootRoot("live-l-", "margin");
+  let read: RootsRead = { kind: "ok", roots: [root] };
+  const { base, stop } = await serving(() => read);
+  try {
+    read = { kind: "unreadable", reason: "roots.json is not valid JSON: Unexpected end of input" };
+    const facts = (await (await fetch(`${base}/.well-known/zettel`)).json()) as {
+      unreachableRoots: unknown[]; rootsProblem: string | null; documents: string[];
+    };
+    assert.deepEqual(facts.documents, ["margin"], "still serving from last good");
+    assert.equal(facts.unreachableRoots.length, 0, "no FOLDER is unreachable");
+    assert.match(facts.rootsProblem ?? "", /not valid JSON/u, "the CONFIG is what is wrong");
+  } finally { await stop(); }
+});

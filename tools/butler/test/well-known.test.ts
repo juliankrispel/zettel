@@ -49,6 +49,8 @@ interface WellKnown {
   pid: number;
   roots: string[];
   documents: string[];
+  unreachableRoots: { root: string; reason: string }[];
+  rootsProblem: string | null;
 }
 
 test("GET /.well-known/zettel names the protocol this build speaks and the documents on the shelf", async () => {

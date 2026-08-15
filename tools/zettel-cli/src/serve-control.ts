@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { discoveryPath, originOfRecord, readServer, type DiscoveryOpts } from "./discovery.ts";
 import { handshake, mismatchMessage, type Handshake, type ServerFacts } from "./handshake.ts";
+import { displayRoot } from "./roots.ts";
 
 // FINDING THE SERVER, AND ENDING IT — the two questions a long-lived detached process forces.
 //
@@ -218,6 +219,16 @@ export const cmdServeStatus = async (opts: ServeControlOpts = {}): Promise<Statu
     log(`  no documents yet under ${facts.roots.join(", ")}`);
   } else {
     for (const name of facts.documents) log(`  ${name}  ${origin}/${name}/`);
+  }
+  // SAID OUT LOUD, in the one command whose job is "what is this server doing". A shelf that is
+  // short for a reason must say the reason here, or the person is left comparing a list against
+  // their memory.
+  if (facts.rootsProblem !== null) {
+    log(`  ! your roots file could not be read — ${facts.rootsProblem}`);
+    log("    the documents above are the last ones this server could see");
+  }
+  for (const t of facts.unreachableRoots) {
+    log(`  ! ${displayRoot(t.root)} could not be read — ${t.reason}`);
   }
   log("Stop it with `zettel serve --stop`.");
   return { kind: "running", origin, facts };
