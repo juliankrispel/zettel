@@ -11,8 +11,8 @@ import {
   claimServer, originOfRecord, releaseServer, replaceServer,
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
-import { displayRoot, readRoots, type RootsOpts } from "./roots.ts";
-import { shelfFor } from "./shelf.ts";
+import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
+import { scan, shelfFor } from "./shelf.ts";
 import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
@@ -129,18 +129,43 @@ const buildSurface = async (log: (line: string) => void): Promise<void> => {
 export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> => {
   const log = opts.log ?? ((line: string) => console.log(line));
 
-  const roots = readRoots(opts);
+  // THE STRICT READ, AND WHY IT IS HERE RATHER THAN IN THE BUTLER.
+  //
+  // `serveRoots` is TOLERANT by design: a running server must not die because a volume went away.
+  // That tolerance must not reach startup, or a typo in `roots.json` becomes a server that quietly
+  // serves less than the person asked for -- and boot is the one moment they are watching a
+  // terminal and can fix it. `serveRoots` refuses an unreadable config too (there is no last good
+  // at construction); this exists so the sentence names the file instead of arriving as a stack
+  // from inside the relay.
+  const read = readRootsChecked(opts);
+  if (read.kind === "unreadable") {
+    // NO `zettel: ` PREFIX -- the top-level handler in index.ts adds one.
+    throw new Error(`serve: ${read.reason} Nothing was started.`);
+  }
+  const roots = read.roots;
   // A REFUSAL WITH NO DOOR IS A WALL. "No roots" is not an error state so much as an unfinished
   // setup, and the one command that finishes it is the only useful thing this can say.
+  //
+  // NO `zettel: ` PREFIX. The top-level handler in index.ts adds one, and a second produced
+  // `zettel: zettel: serve: ...` the first time this fired for real -- the same defect
+  // server-address.ts records at its own `refuse`.
   if (roots.length === 0) {
-    // NO `zettel: ` PREFIX. The top-level handler in index.ts adds one, and a second produced
-    // `zettel: zettel serve: ...` the first time this fired for real -- the same defect
-    // server-address.ts records at its own `refuse`.
     throw new Error(
       "serve: no folders are configured, so there is nothing to serve. " +
       "Run 'zettel roots add <dir>' to name a folder your documents live in — " +
       "the server then serves every *.zettel under it.",
     );
+  }
+  // STRICT: the walk that refuses a root this server could never serve. WRAPPED, because
+  // `scan` throws a message that already begins `zettel: ` for its other callers, and the
+  // top-level handler in index.ts adds one of its own -- unguarded, this printed
+  // `zettel: zettel: root "..." does not exist`. Same defect server-address.ts records at
+  // its own `refuse`, and the reason that cross-reference is restored above.
+  try {
+    scan(roots);
+  } catch (err) {
+    const said = (err as Error).message.replace(/^zettel:\s*/u, "");
+    throw new Error(`serve: ${said} Nothing was started.`);
   }
 
   // ONE EPOCH, ONE DEFINITION. It is minted here because here is where it is WRITTEN DOWN: the
@@ -160,7 +185,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   let announceStopped: () => void = () => {};
   const whenStopped = new Promise<void>((resolve) => { announceStopped = resolve; });
 
-  const server = serveRoots(roots, {
+  const server = serveRoots(() => readRootsChecked(opts), {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name

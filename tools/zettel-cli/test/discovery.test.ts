@@ -10,6 +10,7 @@ import {
 } from "../src/discovery.ts";
 import { defaultConfigDir } from "../src/seat.ts";
 import { addRoot, readRoots } from "../src/roots.ts";
+import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 
 // Every test injects its own stateDir (or a synthetic env), so no run can touch the developer's
 // real ~/.local/state/zettel. Realpathed because mkdtemp hands back /var/... on macOS, which is a
@@ -111,7 +112,9 @@ test("a corrupt discovery file reads as null rather than throwing", () => {
 });
 
 test("a record missing any required field reads as null -- a half-record is a lie, not a hint", () => {
-  const fields = ["protocol", "port", "pid", "epoch", "roots", "startedAt"] as const;
+  // "roots" is deliberately excluded: it is a compatibility field now (see discovery.ts), and its
+  // absence is covered separately below rather than by this loop.
+  const fields = ["protocol", "port", "pid", "epoch", "startedAt"] as const;
   for (const field of fields) {
     const opts = sandbox();
     const partial: Record<string, unknown> = { ...record() };
@@ -122,9 +125,10 @@ test("a record missing any required field reads as null -- a half-record is a li
 });
 
 test("a record with a field of the wrong type reads as null", () => {
+  // "roots" is deliberately excluded: it is a compatibility field now (see discovery.ts), and a
+  // malformed value there no longer poisons the whole record -- covered separately below.
   const bad: ReadonlyArray<readonly [string, unknown]> = [
-    ["protocol", "1"], ["port", "51713"], ["pid", null], ["epoch", 7],
-    ["roots", "/Users/someone/notes"], ["roots", ["/ok", 7]], ["startedAt", 0],
+    ["protocol", "1"], ["port", "51713"], ["pid", null], ["epoch", 7], ["startedAt", 0],
   ];
   for (const [field, value] of bad) {
     const opts = sandbox();
@@ -181,4 +185,35 @@ test("releasing when there is no file at all is false, not a throw", () => {
 
 test("originOfRecord addresses loopback and nothing else", () => {
   assert.equal(originOfRecord(record({ port: 51713 })), "http://127.0.0.1:51713");
+});
+
+test("GATE 10: a record with no 'roots' field is still a usable hint", () => {
+  const opts = sandbox();
+  writeFileSync(discoveryPath(opts), JSON.stringify({
+    protocol: PROTOCOL_VERSION, port: 4321, pid: 99, epoch: "e", startedAt: "2026-08-14T00:00:00Z",
+  }));
+  const note = readServer(opts);
+  // A future build stops writing this field. If absence poisoned the whole record, THIS build
+  // would read "no server", spawn a second one, and `replaceServer` would overwrite a live
+  // server's note -- two servers on one shelf, which is the defect this shape exists to abolish.
+  assert.notEqual(note, null, "an absent compatibility field must not poison the record");
+  assert.equal(note?.port, 4321);
+  assert.deepEqual([...(note?.roots ?? ["!"])], []);
+});
+
+test("a malformed 'roots' is treated as absent, not as a reason to discard the address", () => {
+  const opts = sandbox();
+  writeFileSync(discoveryPath(opts), JSON.stringify({
+    protocol: PROTOCOL_VERSION, port: 4321, pid: 99, epoch: "e",
+    startedAt: "2026-08-14T00:00:00Z", roots: "not-an-array",
+  }));
+  assert.notEqual(readServer(opts), null);
+});
+
+test("a half-record with no PORT is still a lie, and still refused", () => {
+  const opts = sandbox();
+  writeFileSync(discoveryPath(opts), JSON.stringify({
+    protocol: PROTOCOL_VERSION, pid: 99, epoch: "e", startedAt: "2026-08-14T00:00:00Z", roots: [],
+  }));
+  assert.equal(readServer(opts), null, "relaxing ONE compatibility field is not relaxing the rule");
 });

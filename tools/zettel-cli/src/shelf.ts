@@ -321,7 +321,29 @@ export interface Scan {
   readonly docs: readonly string[];
   /** `*.zettel` directories with no `base.json`. Named, not swallowed. */
   readonly malformed: readonly string[];
+  /** Roots that could not be walked. Empty unless `onUnreachableRoot: "report"`. */
+  readonly unreachable: readonly RootTrouble[];
 }
+
+/** A root the walk could not use, and why. Named rather than dropped. */
+export interface RootTrouble {
+  readonly root: string;
+  /** The errno where there is one, else the message -- so a report can say WHICH failure. */
+  readonly reason: string;
+}
+
+export interface ScanOpts {
+  /**
+   * What an unusable root does. `"throw"` (the default) is for STARTUP, where a configuration
+   * mistake must stop the person rather than quietly shorten their shelf. `"report"` is for a
+   * RUNNING server, where one dead volume must not take the other roots' documents down with it
+   * -- and where a throw is an uncaught exception in an http listener, which ends the process.
+   */
+  readonly onUnreachableRoot?: "throw" | "report";
+}
+
+const why = (err: unknown): string =>
+  (err as NodeJS.ErrnoException)?.code ?? (err as Error)?.message ?? "unknown error";
 
 /**
  * Walk the roots.
@@ -337,25 +359,44 @@ export interface Scan {
  * skipped. The asymmetry is the point: a bad root is a configuration mistake the person must be
  * told about, and a shelf that silently omitted it would look like an empty shelf. An unreadable
  * subdirectory is ordinary filesystem noise on a machine with other people's files on it.
+ *
+ * `onUnreachableRoot` decides whether a bad root throws or is reported -- see `ScanOpts`.
  */
-export const scan = (roots: readonly string[]): Scan => {
+export const scan = (roots: readonly string[], opts: ScanOpts = {}): Scan => {
   const docs = new Set<string>();
   const malformed = new Set<string>();
+  const unreachable: RootTrouble[] = [];
+  const tolerant = opts.onUnreachableRoot === "report";
+
+  const trouble = (root: string, reason: string): void => {
+    if (!tolerant) throw new Error(`zettel: root ${JSON.stringify(root)} ${reason}`);
+    unreachable.push({ root, reason });
+  };
+
   for (const root of roots) {
     let real: string;
     try {
       real = realpathSync(root);
-    } catch {
-      throw new Error(`zettel: root ${JSON.stringify(root)} does not exist or cannot be read.`);
+    } catch (err) {
+      trouble(root, `does not exist or cannot be read (${why(err)}).`);
+      continue;
     }
-    const stack: string[] = [real];
+    // ROOT-NESS TRAVELS WITH THE DIRECTORY. It used to be implicit in "the first pop", which is
+    // true and unsayable at the catch site -- which is exactly how the root's own readdir failure
+    // ended up wearing the comment written for subdirectories.
+    const stack: { dir: string; isRoot: boolean }[] = [{ dir: real, isRoot: true }];
     while (stack.length > 0) {
-      const dir = stack.pop()!;
+      const { dir, isRoot } = stack.pop()!;
       let entries;
       try {
         entries = readdirSync(dir, { withFileTypes: true });
-      } catch {
-        continue; // unreadable subdirectory -- noise, not a mistake
+      } catch (err) {
+        // A SUBDIRECTORY is ordinary filesystem noise on a machine with other people's files on
+        // it. THE ROOT IS NOT: a mount point that still resolves while its volume is gone fails
+        // HERE rather than at `realpathSync` above, and swallowing it is how a shelf goes quietly
+        // short -- the exact silent-skip this module's `malformed` set exists to refuse.
+        if (isRoot) trouble(root, `could not be listed (${why(err)}).`);
+        continue;
       }
       for (const entry of entries) {
         // `isDirectory()` is lstat-based, so it is FALSE for a symlink to a directory -- which is
@@ -371,11 +412,11 @@ export const scan = (roots: readonly string[]): Scan => {
           else malformed.add(path);
           continue;
         }
-        stack.push(path);
+        stack.push({ dir: path, isRoot: false });
       }
     }
   }
-  return { docs: [...docs].sort(), malformed: [...malformed].sort() };
+  return { docs: [...docs].sort(), malformed: [...malformed].sort(), unreachable };
 };
 
 /** Roots in, shelf out — the whole of item one in one call. */

@@ -26,6 +26,8 @@ export interface ServerFacts {
   readonly pid: number;
   readonly roots: readonly string[];
   readonly documents: readonly string[];
+  readonly unreachableRoots: readonly { readonly root: string; readonly reason: string }[];
+  readonly rootsProblem: string | null;
 }
 
 export type Handshake =
@@ -63,6 +65,14 @@ const nothingThere = (detail: string): Handshake => ({ ok: false, reason: "unrea
 
 const isStringArray = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
+
+const isTroubleArray = (
+  v: unknown,
+): v is { root: string; reason: string }[] =>
+  Array.isArray(v) && v.every((t) =>
+    typeof t === "object" && t !== null &&
+    typeof (t as { root?: unknown }).root === "string" &&
+    typeof (t as { reason?: unknown }).reason === "string");
 
 /**
  * Ask a server who it is.
@@ -129,13 +139,19 @@ export const handshake = async (
   // Same protocol: now the shape is ours to insist on, field by field, each named in its own
   // refusal. Absence refuses; it never substitutes -- a missing `documents` must not become an
   // empty shelf, which would report "your document is not here" about a server that never said so.
-  const { epoch, pid, roots, documents } = said;
+  const { epoch, pid, roots, documents, unreachableRoots, rootsProblem } = said;
   if (typeof epoch !== "string" || epoch === "") return notUs(`${origin} answered without an "epoch"`);
   if (typeof pid !== "number" || !Number.isInteger(pid)) return notUs(`${origin} answered without a numeric "pid"`);
   if (!isStringArray(roots)) return notUs(`${origin} answered without a "roots" array of strings`);
   if (!isStringArray(documents)) return notUs(`${origin} answered without a "documents" array of strings`);
+  if (!isTroubleArray(unreachableRoots)) {
+    return notUs(`${origin} answered without an "unreachableRoots" array of {root, reason}`);
+  }
+  if (rootsProblem !== null && typeof rootsProblem !== "string") {
+    return notUs(`${origin} answered with a "rootsProblem" that is neither a string nor null`);
+  }
 
-  return { ok: true, facts: { protocol: theirs, epoch, pid, roots, documents } };
+  return { ok: true, facts: { protocol: theirs, epoch, pid, roots, documents, unreachableRoots, rootsProblem } };
 };
 
 /**

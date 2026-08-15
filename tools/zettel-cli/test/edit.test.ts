@@ -2,7 +2,7 @@ import { test, type TestContext } from "node:test";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -101,7 +101,7 @@ interface Standing {
  */
 const standingServer = async (box: Sandbox, roots: readonly string[]): Promise<Standing> => {
   const epoch = `standing-${randomUUID()}`;
-  const server: Server = serveRoots(roots, { staticDir: newsprintStaticDir(), epoch });
+  const server: Server = serveRoots(() => ({ kind: "ok", roots }), { staticDir: newsprintStaticDir(), epoch });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   const record: ServerRecord = {
@@ -516,6 +516,14 @@ test("a record outside the server's roots refuses, names the remedy, and opens n
     both.includes(`zettel roots add ${dirname(stranger.rec)}`),
     `a refusal with no door is a wall — it must name the command that fixes it:\n${both}`,
   );
+  // ROOTS ARE LIVE, so the door no longer has a restart behind it. This asserts on the SAME
+  // captured output as the door assertion above -- a second fixture for one sentence would cost
+  // another two minutes of spawned CLI for nothing.
+  assert.doesNotMatch(
+    both,
+    /restart/iu,
+    `roots take effect immediately; the refusal must not teach a restart:\n${both}`,
+  );
   assert.doesNotMatch(both, /^\s*open\s+:/m, `no success banner may print:\n${both}`);
   assert.strictEqual(existsSync(log), false, "nothing may be opened for a document with no address");
 
@@ -536,6 +544,44 @@ test("a directory with no base.json refuses and names init", { timeout: 60_000 }
   assert.match(both, /zettel init/, `the refusal must name the remedy:\n${both}`);
   assert.strictEqual(existsSync(discoveryPath({ stateDir: box.stateDir })), false, "and must refuse before it looks for a server");
 });
+
+// ---- ONE DEAD VOLUME MUST NOT CLOSE THE DOOR ON THE OTHER ROOTS' DOCUMENTS -------------------
+//
+// THE HEADLINE PROMISE OF LIVE ROOTS, ASKED OF THE VERB PEOPLE ACTUALLY TYPE. The server is
+// deliberately tolerant of an unreachable root -- it keeps serving what it can reach and names what
+// it cannot. `edit` re-derives the document's NAME from the server's own roots, and doing that with
+// the STRICT walk made this verb the one place that still died of a dead volume: a record under a
+// perfectly healthy root refused, with `scan`'s own `zettel: ` prefix doubled by index.ts, naming
+// no door and no verb.
+//
+// The root is removed AFTER the server is standing, because that is the state this branch newly
+// made durable: before it, such a root refused at boot or ended the process.
+test(
+  "a root that has gone away does not stop `zettel edit` opening a record under a healthy one",
+  { timeout: 120_000 },
+  async (t: TestContext) => {
+    const box = sandbox();
+    const alive = rootWithRecord("still-here");
+    const doomed = rootWithRecord("on-a-dead-volume");
+    const server = await standingServer(box, [alive.root, doomed.root]);
+    t.after(() => server.stop());
+
+    // The volume goes away while the server runs. It stays in the roots list -- that is what makes
+    // it UNREACHABLE rather than removed, and it is the list `edit` will walk.
+    rmSync(doomed.root, { recursive: true, force: true });
+
+    const r = await runCli(["edit", alive.rec, "--no-browser"], box.env, 40_000);
+    const both = r.out;
+    assert.doesNotMatch(
+      both,
+      /does not exist or cannot be read|could not be listed/u,
+      `a dead root must not be walked strictly by the door verb:\n${both}`,
+    );
+    assert.strictEqual(r.status, 0, `a record under a healthy root must still open:\n${both}`);
+    assert.strictEqual(bannerValue(both, "document"), "still-here", `and be named:\n${both}`);
+    assert.match(both, /^\s*open\s+:/m, `and get an address:\n${both}`);
+  },
+);
 
 // ---- THE TEMPORAL LAW, IN THE NEW SHAPE -----------------------------------------------------
 //

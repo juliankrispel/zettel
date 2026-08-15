@@ -36,7 +36,7 @@ const bootRoot = (...names: readonly string[]): string => {
 };
 
 const serving = async (root: string): Promise<{ base: string; stop: () => Promise<void> }> => {
-  const server = serveRoots([root], { staticDir: STATIC });
+  const server = serveRoots(() => ({ kind: "ok", roots: [root] }), { staticDir: STATIC });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };

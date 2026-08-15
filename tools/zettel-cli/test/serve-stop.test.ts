@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "../src/serve-control.ts";
 import { discoveryPath, readServer } from "../src/discovery.ts";
-import { addRoot } from "../src/roots.ts";
+import { addRoot, rootsPath } from "../src/roots.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 
 // `zettel serve --stop` AND `--status` -- finding a detached server, and ending it without a signal.
@@ -219,6 +219,45 @@ test("--status with no server says so and names `zettel serve` as the remedy", a
   assert.match(report, /`zettel serve`/, `and the remedy named, got:\n${report}`);
 });
 
+// THE THIRD OF THE THREE PLACES TROUBLE IS REPORTED. The handshake carries `unreachableRoots` and
+// `rootsProblem` (gated in butler's live-roots.test.ts); the shelf page renders them (gated in
+// butler's shelf-page.test.ts); this is the one a person reaches from a terminal, and it is the one
+// whose whole job is "what is this server doing". A shelf that is short for a reason must say the
+// reason HERE, or the person is left comparing a list against their memory.
+//
+// END TO END, THROUGH A REAL SERVER, because both fields are produced by machinery this command
+// only reads: a hand-made handshake body would assert this file's own strings. The volume goes away
+// AFTER boot and the config is corrupted AFTER boot for the same reason -- `zettel serve` is
+// deliberately STRICT at startup, so neither state is constructible before it.
+test("--status names an unreachable root and an unreadable roots file, so no absence is unexplained", async (t: TestContext) => {
+  const opts = sandbox();
+  rootWith(opts, "margin");
+  const doomed = rootWith(opts, "on-a-dead-volume");
+  const handle = await cmdServe(opts);
+  t.after(() => handle.stop());
+
+  rmSync(doomed, { recursive: true, force: true });     // the volume goes away
+  writeFileSync(rootsPath(opts), "[ not json");          // and a text editor is mid-save
+  opts.lines.length = 0;                                 // the banner is another test's subject
+
+  const outcome = await cmdServeStatus(opts);
+  assert.equal(outcome.kind, "running", `got ${JSON.stringify(outcome)}`);
+
+  const report = withoutOrigin(opts.lines.join("\n"), handle.origin);
+  assert.match(report, /\bmargin\b/, `the reachable root must keep being served, got:\n${report}`);
+  assert.ok(report.includes(doomed), `the root that went away must be NAMED, got:\n${report}`);
+  assert.match(report, /could not be read/, `and the reason given, got:\n${report}`);
+  assert.match(report, /ENOENT|does not exist/, `and it must say WHICH failure, got:\n${report}`);
+  assert.match(
+    report, /your roots file could not be read/,
+    `a config that cannot be read is a different problem with a different remedy, got:\n${report}`,
+  );
+  assert.match(
+    report, /last ones this server could see/,
+    `and the list above it must be explained rather than trusted, got:\n${report}`,
+  );
+});
+
 test("--status on a note nothing answers reports the pid too, and signals nothing", async (t: TestContext) => {
   const opts = sandbox();
   const root = rootWith(opts, "margin");
@@ -256,6 +295,7 @@ const deafServer = async (record: { pid: number; epoch: string; documents: strin
     res.end(JSON.stringify({
       protocol: PROTOCOL_VERSION, epoch: record.epoch, pid: record.pid,
       roots: [], documents: record.documents,
+      unreachableRoots: [], rootsProblem: null,
     }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));

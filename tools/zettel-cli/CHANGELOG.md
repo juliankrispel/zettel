@@ -10,6 +10,30 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.16.0
+
+- `zettel roots add` and `zettel roots remove` now take effect **immediately** on a running
+  server. Previously the server read `roots.json` once at startup, so a new folder was invisible
+  until somebody restarted it — and `zettel edit` said so, in a help string that has now gone.
+- `zettel serve --status` and the shelf page now name a root the server **could not read**, with
+  the reason, instead of leaving the shelf silently short. A root that has gone away no longer
+  takes the whole server down with it.
+- A `roots.json` that cannot be read no longer empties a running server's shelf. It keeps serving
+  the last roots it read successfully and says what is wrong with the file.
+- `zettel serve` still **refuses at startup** for an unreadable `roots.json` or an unreachable
+  root. Tolerance is for a server already running, not for a mistake you can still see.
+- A server that cannot work out its shelf now answers **503 and stays up**, instead of dying in an
+  http listener. One unreadable shelf no longer takes every other document on the server down
+  with it.
+- Wire protocol 1 → 2: `/.well-known/zettel` gained `unreachableRoots` and `rootsProblem`.
+  **Stop your server before upgrading — `zettel serve --stop`.** A `zettel` that speaks a
+  different protocol does not refuse: a protocol mismatch reads as "no server", exactly like a
+  note pointing at nothing. So a 0.15 server left running across the upgrade is **orphaned** —
+  0.16 shakes hands with it, decides nothing is there, starts a second server, and overwrites the
+  discovery note. The old process is still alive and still bound to its port, and `zettel serve
+  --stop` can no longer reach it, because the note that named it is gone. Finding it then means
+  `ps` (`ps ax | grep 'zettel.*serve'`) and killing it by hand.
+
 ## 0.15.0
 
 - **`zettel init` names the record.** A record directory is `*.zettel` — that is what makes it
