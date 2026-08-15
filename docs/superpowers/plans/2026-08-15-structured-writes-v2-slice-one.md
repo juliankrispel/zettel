@@ -917,6 +917,15 @@ post-hoc stampers.
 
 ## Task 7: Meta tolerance, so version skew stays boring
 
+**Amended mid-slice (2026-08-15).** Task 6b deleted `web/doors.ts` and with it the only test asserting
+that stamping a door is **additive** — collab-proto's count went 144→143 and no reviewer caught it until a
+cardinality check did. That property now lives in `envelopeOf`'s `meta: {...txn.meta, door}`
+(`tools/collab-proto/src/txn-io.ts:104`) and is verified only by reading. Task 7 must assert it, because
+Task 7 is where meta composition lives. Three specific mutations must be caught:
+- `meta: { door }` — drops `origin`/`agent`/`message` entirely
+- `meta: { door, ...txn.meta }` — spread order reversed, so a STALE door wins over the fresh one
+- mutating the input transaction's `meta` in place rather than building a new object
+
 **Files:**
 - Test: `tools/zettel-cli/test/meta-tolerance.test.ts`
 
