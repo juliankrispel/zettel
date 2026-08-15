@@ -20,7 +20,12 @@
 - **Never `git add -A` or `git add .`.** Stage explicit paths. Record files may appear from other live seats at any moment.
 - **Refusals are whole-write.** Validation completes before the first id is allocated. In an append-only record a half-written refusal is permanent.
 - **Cite tests by name, never by line.** A wrong name is detectable; a wrong line is not.
-- **Version:** new flags are new surface → **minor** bump of `tools/zettel-cli/package.json` (0.15.0 → 0.16.0) with a `CHANGELOG.md` entry, in the same commit as the surface (Task 11).
+- **Help text lands with the flag that needs it** (owner ruling, 2026-08-15). A working flag that
+  `--help` denies exists is wrong the moment it is committed, so every task adding surface updates
+  `help.ts` in its own commit. **The version bump and `CHANGELOG.md` entry are deferred to Task 10**
+  — one bump for the whole slice, because a version number names a RELEASE and 0.16→0.17→0.18
+  inside one unmerged branch would be three numbers nobody can install. This departs from AGENTS.md's
+  "same commit" wording deliberately and with the owner's ruling; do not ‘correct’ it back per task.
 - **No apply-to-all flag, ever.** Two edits means two batch entries, never a wildcard.
 
 ---
