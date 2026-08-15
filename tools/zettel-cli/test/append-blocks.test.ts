@@ -106,3 +106,29 @@ test("--blocks composes with --after: placement sets the offset, parent sets con
     assert.ok(text.indexOf("inserted") < text.indexOf("last"), "placed after the heading, before the tail");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("--after a NON-ROOT live handle resolves that handle's real container through the CLI's own wiring, not a stub", () => {
+  const dir = init();
+  try {
+    // "first"/"second" both live inside ONE ordered-list -- neither is root-level. Placing
+    // --after "first" means the placement PARENT append.ts must resolve is the list itself,
+    // never root: this is the one branch synthetic block-input.test.ts stubs cannot exercise,
+    // because only a real Doc has a real block whose OWN parent is another real block.
+    cli(dir, ["append", dir, "1. first\n2. second"]);
+    const before = cli(dir, ["read", dir, "--handles", "--json"]).toString().trim().split("\n").map((l) => JSON.parse(l));
+    const first = before.find((h) => h.blockType === "list-item" && h.text === "first");
+    assert.ok(first, "the markdown append minted a first list-item");
+
+    cli(dir, ["append", "--after", first.handle, "--blocks", "-", dir], {
+      input: JSON.stringify([{ kind: "list-item", text: "middle" }]),
+    });
+
+    const after = cli(dir, ["read", dir, "--handles", "--json"]).toString().trim().split("\n").map((l) => JSON.parse(l));
+    // ONE ordered-list, three items -- if the placement parent had resolved to root (the stub's
+    // wrong answer) this would either refuse (root cannot contain list-item) or strand "middle"
+    // outside the list, and the ordinal below would not read 1/2/3 in one container.
+    assert.equal(after.filter((h) => h.blockType === "ordered-list").length, 1);
+    assert.equal(after.filter((h) => h.blockType === "list-item").length, 3);
+    assert.match(cli(dir, ["read", dir]).toString(), /1\.\s+first[\s\S]*2\.\s+middle[\s\S]*3\.\s+second/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

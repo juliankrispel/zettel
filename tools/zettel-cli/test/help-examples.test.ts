@@ -43,6 +43,9 @@ const SEAT = "julian";
 // changes the machine it runs on.
 const ROOT = mkdtempSync(join(tmpdir(), "zettel-help-examples-"));
 writeFileSync(join(ROOT, "diagram.png"), Buffer.from("89504e470d0a1a0a", "hex"));
+// `append`'s '--blocks blocks.json' additionalExample needs a real file to read, same reason
+// diagram.png exists above: a copyable example that references a path must find that path.
+writeFileSync(join(ROOT, "blocks.json"), JSON.stringify([{ kind: "paragraph", text: "A block written as JSON." }]));
 execFileSync("git", ["init", "-q", "-b", "main"], { cwd: ROOT, stdio: "pipe" });
 const ENV = {
   ...process.env,

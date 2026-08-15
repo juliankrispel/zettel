@@ -145,8 +145,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "platform's opener).",
   },
   append: {
-    usage: "zettel append [--before <handle>] [--after <handle>] [--message <text>] <dir> <markdown>",
+    usage: "zettel append [--before <handle>] [--after <handle>] [--blocks (- | PATH)] [--message <text>] <dir> <markdown>",
     example: `zettel append thesis.zettel "The argument begins **here**."`,
+    additionalExamples: ["zettel append --blocks blocks.json thesis.zettel"],
     prose:
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
       "Success prints up to ten new block handles and visibly counts any omitted handles.\n" +
@@ -154,6 +155,17 @@ export const VERBS: Record<string, VerbHelp> = {
       "The inherited parent must accept every inserted block; incompatible placement refuses.\n" +
       "Beside a list item, matching list markdown (- item or 1. item) adds item siblings.\n" +
       APPEND_MARKDOWN_HELP +
+      "--blocks is a second door onto this same write, for a block a markdown grammar cannot\n" +
+      "spell precisely: '-' reads stdin, or give a file path -- either way a JSON array of\n" +
+      "blocks, e.g. [{\"kind\":\"paragraph\",\"text\":\"...\"}]. Pass --blocks or markdown text,\n" +
+      "never both. A block's 'kind' defaults to 'paragraph'; its 'parent' names either an\n" +
+      "earlier block's own 'id' from the SAME write or a live block handle from 'read\n" +
+      "--handles --json' -- either way, containment is checked against that parent (or, with\n" +
+      "no 'parent', against --before/--after's placement, which composes with --blocks the\n" +
+      "same way it composes with markdown text) before anything is written. --blocks must\n" +
+      "come before <dir> -- structured options in this CLI always do (see 'revise' and\n" +
+      "'image'). Typed after <dir> it would be read as markdown text instead, so it refuses\n" +
+      "by name there rather than silently writing '--blocks' into the record as prose.\n" +
       "Everything after <dir> is your text, verbatim — a word that looks like a flag,\n" +
       "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
       "own name starts with a dash.)",
