@@ -247,7 +247,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "after it is your text, verbatim.",
   },
   revise: {
-    usage: "zettel revise [--reading <token>] [--old <text>] [--new <text>] [--at <span>] [--expect <text>] [--require-fresh] [--message <text>] <dir> [block-handle] [legacy-new-text]",
+    usage: "zettel revise [--reading <token>] [--old <text>] [--new <text>] [--at <span>] [--expect <text>] [--batch (- | PATH)] [--require-fresh] [--message <text>] <dir> [block-handle] [legacy-new-text]",
     example: `zettel revise thesis.zettel BLOCK-HANDLE "The argument begins here, revised."`,
     prose:
       "For a surgical edit, take the reading token and block handle from 'read\n" +
@@ -259,6 +259,19 @@ export const VERBS: Record<string, VerbHelp> = {
       "and writes nothing even for an identical peer edit. --expect optionally checks\n" +
       "a span's frozen text. Successful merges report the bytes live inside the named\n" +
       "boundaries immediately before writing.\n" +
+      "--batch lands N surgical edits as ONE attributed act: give a file path, or\n" +
+      "'-' to read stdin, either way a JSON array of entries. Each entry is either\n" +
+      "{block, old, new} (matched against the one shared --reading, same as\n" +
+      "--old/--new above) or {at, new, expect?} (a span token, self-addressing).\n" +
+      "Entries carry no per-entry reading and no 'op' -- one --reading covers the\n" +
+      "whole call, and every entry is the same act. Merge stays the default and\n" +
+      "--require-fresh applies to the whole call, exactly as above: a batch is a\n" +
+      "second door onto the same write, not a second policy. One refusing entry\n" +
+      "refuses the WHOLE act and writes nothing, prefixed 'entry N'. An entry whose\n" +
+      "old text no longer occurs because its intended end state already holds is\n" +
+      "DROPPED rather than refused, and the receipt names which entries by position --\n" +
+      "'entry 2 already applied', never a bare count -- so a resuming agent can tell\n" +
+      "which of its intentions an earlier act already satisfied.\n" +
       "The legacy positional form remains for whole-block/structural replacement.\n" +
       "The new text is parsed through the same markdown grammar as append. Compatible\n" +
       "single-block revisions preserve the block marker; structural revisions say their\n" +

@@ -6,7 +6,9 @@ import {
   serialize, serializePositionId,
   materialize, type Doc, type PositionId, type Skip,
   allRuns, allMarkOps,
+  spliceAt, text as textRun, tx,
 } from "@zettel/model";
+import { textDiffHunks } from "@zettel/text-diff";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
@@ -53,8 +55,10 @@ import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
-  validateMessage,
+  validateMessage, type EditTarget,
 } from "./structured-writes.ts";
+import { readStructuredInput } from "./structured-input.ts";
+import { parseBatch, type BatchEntry } from "./batch-input.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -588,6 +592,132 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
   );
 };
 
+interface BatchReviseOptions {
+  readonly reading: string;
+  readonly requireFresh: boolean;
+  readonly message: string | null;
+  readonly json: string;
+}
+
+// A position-labelled list, never a bare count -- "entries 2 and 4" tells a resuming agent
+// WHICH of its intentions an earlier act satisfied; "2 already applied" tells it nothing it
+// didn't already know.
+const formatEntryList = (nums: readonly number[]): string =>
+  nums.length === 1
+    ? `${nums[0]}`
+    : nums.length === 2
+      ? `${nums[0]} and ${nums[1]}`
+      : `${nums.slice(0, -1).join(", ")}, and ${nums[nums.length - 1]}`;
+
+const droppedClause = (nums: readonly number[]): string =>
+  nums.length === 1 ? `entry ${nums[0]} already applied` : `entries ${formatEntryList(nums)} already applied`;
+
+interface LiveEntry {
+  readonly index: number;
+  readonly target: EditTarget;
+  readonly newText: string;
+}
+
+// N surgical edits landing as ONE attributed act. A door does syntax conversion and never sets
+// policy, so refusal CONDITIONS are v1's, unchanged (a fully-deleted span always refuses; a
+// touched-but-live span refuses only under --require-fresh) -- what a batch adds is that ONE
+// refusal stops the WHOLE act, and that an already-satisfied entry is DROPPED rather than
+// refused, because reality already agreeing with part of the plan is convergence, not failure.
+const cmdBatchRevise = (dir: string, opts: BatchReviseOptions): void => {
+  const seat = requireAgent(dir);
+  const { baseJson, txns } = readDir(dir);
+  // ONE reading for the whole call: every entry resolves against this SAME frozen `reading.doc`,
+  // so `bodyReadings`'s memo (keyed on doc.store + doc.markOps) is hit once, not once per entry --
+  // the shape that once cost minutes on a 77-block section (see cmdRemove, above).
+  const reading = resolveReading(baseJson, txns, opts.reading);
+  const entries = parseBatch(opts.json);
+
+  const live: LiveEntry[] = [];
+  const dropped: number[] = [];
+
+  entries.forEach((entry: BatchEntry, i: number) => {
+    const n = i + 1;
+    try {
+      let target: EditTarget;
+      if (entry.at !== undefined) {
+        target = tokenTarget(baseJson, txns, entry.at, entry.expect ?? null);
+      } else {
+        const block = requireBodyBlock(reading.doc, dir, entry.block!, "revise");
+        // ALREADY-APPLIED, NOT REFUSED: the batch's one shared reading is often taken AFTER an
+        // earlier, separate write already turned `old` into `new` for this very entry -- at that
+        // point `old` genuinely does not occur any more. Before treating that as a mistake, check
+        // whether the intended END STATE already holds (`new` is there instead): if so this entry
+        // has nothing left to do, and it is dropped rather than refused. `new` must be non-empty
+        // here, or every never-matched deletion entry would trivially "already apply" (`"".includes
+        // ("")` is always true).
+        if (!block.text.includes(entry.old!) && entry.new.length > 0 && block.text.includes(entry.new)) {
+          dropped.push(n);
+          return;
+        }
+        target = quotedTarget(reading, block, entry.old!);
+      }
+      // Unchanged (old === new) and "the exact same diff already landed in a later transaction"
+      // (alreadyApplied's own txn-history check, e.g. an identical batch re-run) are both, for a
+      // batch, the same outcome as the text-presence check above: nothing left to write.
+      if (target.oldText === entry.new || alreadyApplied(txns, target, entry.new)) {
+        dropped.push(n);
+        return;
+      }
+      live.push({ index: n, target, newText: entry.new });
+    } catch (e) {
+      throw new Error(`entry ${n} ${(e as Error).message}`);
+    }
+  });
+
+  const client = new Client(seat, baseJson, txns);
+  // MIRRORS v1's OWN ORDER (cmdSurgicalRevise, above): --require-fresh is checked BEFORE
+  // fully-deleted, not after. A same-shape replace (e.g. "middle" -> "MIDDLE") tombstones every
+  // position in the old span, so a peer's edit routinely leaves a span BOTH touched AND fully
+  // deleted at once -- checking fully-deleted first would report "no longer live" and never name
+  // the peer, which is a strictly worse diagnosis of the exact same conflict.
+  for (const entry of live) {
+    if (opts.requireFresh) {
+      const agents = touchingAgents(txns, entry.target, client.doc);
+      if (agents.length > 0) {
+        throw new Error(
+          `entry ${entry.index} target span was touched since ${entry.target.reading.token} by ${agents.join(", ")}. ` +
+          `Re-read or omit --require-fresh to merge as peers. Nothing was written.`,
+        );
+      }
+    }
+    if (targetFullyDeleted(client.doc, entry.target)) {
+      throw new Error(
+        `entry ${entry.index} named span ${entry.target.span} is no longer live; every position it named ` +
+        `was deleted after ${entry.target.reading.token}. Re-read before writing. Nothing was written.`,
+      );
+    }
+  }
+
+  if (live.length === 0) {
+    // v1's own idempotent no-op, generalised: nothing left to write, so nothing is written.
+    console.log(`${droppedClause(dropped)}${actingSuffix()}`);
+    return;
+  }
+
+  // EVERY live entry's ops land in ONE transaction: build them all against this call's frozen
+  // snapshots (each entry's OWN `target.reading.doc` -- ordinarily the one shared reading above,
+  // or a span token's self-carried reading for the --at form) before any of it reaches the Store.
+  const raw = client.edit((_current, alloc) => {
+    const ops = live.flatMap(({ target, newText }) =>
+      textDiffHunks(target.oldText, newText).map((h) => {
+        const content = h.insertText ? [textRun(alloc.alloc(h.insertText.length)[0]!, h.insertText)] : undefined;
+        const livenessId = h.deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
+        return spliceAt(target.reading.doc, target.from + h.oldStart, h.deleteCount, content, undefined, undefined, livenessId);
+      }),
+    );
+    return tx({ origin: "revise", agent: client.agent }, ...ops);
+  }, "revise/batch", Date.now());
+  writeTxn(dir, withTxnMessage(raw, opts.message));
+
+  const droppedSuffix = dropped.length > 0 ? ` · ${droppedClause(dropped)}` : "";
+  console.log(`${live.length} written${droppedSuffix}${actingSuffix()}`);
+};
+
 // ONE READING FOR THE WHOLE CALL.
 //
 // A reading is the expensive thing here, and by a margin nothing about the code suggests:
@@ -1018,6 +1148,7 @@ const REVISE_OLD = PARSED.options["old"] ?? null;
 const REVISE_NEW = PARSED.options["new"] ?? null;
 const REVISE_AT = PARSED.options["at"] ?? null;
 const REVISE_EXPECT = PARSED.options["expect"] ?? null;
+const REVISE_BATCH = PARSED.options["batch"] ?? null;
 const MESSAGE_ARG = PARSED.options["message"] ?? null;
 const RESUME_ARG = PARSED.options["resume"] ?? null;
 const argv = PARSED.positionals;
@@ -1301,6 +1432,9 @@ const main = async (): Promise<void> => {
   if (APPEND_BLOCKS !== null && verb !== "append") {
     throw new Error(`zettel: --blocks belongs to append, not ${verb ?? "this command"}`);
   }
+  if (REVISE_BATCH !== null && verb !== "revise") {
+    throw new Error(`zettel: --batch belongs to revise, not ${verb ?? "this command"}`);
+  }
   const hasSurgicalOption = REVISE_READING !== null || REVISE_OLD !== null || REVISE_NEW !== null ||
     REVISE_AT !== null || REVISE_EXPECT !== null || flags.has("require-fresh");
   if (hasSurgicalOption && verb !== "revise") {
@@ -1398,7 +1532,24 @@ const main = async (): Promise<void> => {
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "revise") {
     warnIfUnbootstrapped(verb, dir);
-    if (hasSurgicalOption) {
+    if (REVISE_BATCH !== null) {
+      if (REVISE_READING === null) {
+        throw new Error("zettel revise --batch: needs --reading. Nothing was written.");
+      }
+      if (REVISE_OLD !== null || REVISE_NEW !== null || REVISE_AT !== null || REVISE_EXPECT !== null) {
+        throw new Error(
+          "zettel revise --batch: entries carry their own old/new/at/expect; --old/--new/--at/--expect " +
+          "are not accepted alongside --batch. Nothing was written.",
+        );
+      }
+      if (rest.length > 0) usage();
+      cmdBatchRevise(dir, {
+        reading: REVISE_READING,
+        requireFresh: flags.has("require-fresh"),
+        message,
+        json: readStructuredInput(REVISE_BATCH, "batch"),
+      });
+    } else if (hasSurgicalOption) {
       const newText: string = REVISE_NEW ?? usage();
       if (rest.length > 1) usage();
       cmdSurgicalRevise(dir, {
