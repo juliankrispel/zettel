@@ -1,0 +1,123 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseBlocks, validateBlocks, LEGAL_KINDS, WRITABLE_KINDS, RESERVED_KINDS } from "../src/block-input.ts";
+
+const live = (h: string) => (h === "julian:1204" ? "list" : null);   // RULING B: returns a TYPE
+const ok = (blocks: unknown) => validateBlocks(blocks as never, live, null);
+
+test("a parent label defined earlier resolves", () => {
+  ok(parseBlocks('[{"id":"a","kind":"list-item","text":"x"},{"text":"y","parent":"a"}]'));
+});
+
+test("a forward parent reference refuses, naming the label", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"text":"y","parent":"a"},{"id":"a","kind":"list-item","text":"x"}]')),
+    /block 1 names parent 'a', which is not defined above it/,
+  );
+});
+
+test("a refusal names a labelled block by label, not by index", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"id":"detail","kind":"nonsense","text":"x"}]')),
+    /block 'detail' has unsupported kind 'nonsense'/,
+  );
+});
+
+test("a containment violation speaks canContain's terms", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"id":"l","kind":"list","text":""},{"kind":"heading-2","text":"x","parent":"l"}]')),
+    /list cannot contain heading-2/,
+  );
+});
+
+test("a label shaped like a handle refuses", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"id":"julian:9","kind":"paragraph","text":"x"}]')),
+    /block 1 has label 'julian:9', which is shaped like a block handle/,
+  );
+});
+
+test("a duplicate label refuses", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"id":"a","text":"x"},{"id":"a","text":"y"}]')),
+    /block 2 reuses label 'a'/,
+  );
+});
+
+test("a parent handle that is not live refuses", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"text":"x","parent":"julian:9999"}]')),
+    /block 1 names parent 'julian:9999', which is not a live block/,
+  );
+});
+
+test("checked on a non-list-item, and lang on a non-code, each refuse", () => {
+  assert.throws(() => ok(parseBlocks('[{"text":"x","checked":true}]')), /block 1 has 'checked'/);
+  assert.throws(() => ok(parseBlocks('[{"text":"x","lang":"ts"}]')), /block 1 has 'lang'/);
+});
+
+test("an out-of-range span and an unknown mark each refuse", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"text":"ab","spans":[{"type":"bold","from":0,"to":9}]}]')),
+    /block 1 has an invalid 'bold' mark range/,
+  );
+  assert.throws(
+    () => ok(parseBlocks('[{"text":"ab","spans":[{"type":"sparkle","from":0,"to":1}]}]')),
+    /block 1 has unsupported mark 'sparkle'/,
+  );
+});
+
+test("a link without a destination refuses", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"text":"ab","spans":[{"type":"link","from":0,"to":1}]}]')),
+    /block 1 has a link without a destination/,
+  );
+});
+
+test("malformed JSON refuses as a schema error, not a parser guess", () => {
+  assert.throws(() => parseBlocks("not json"), /--blocks: could not parse JSON/);
+  assert.throws(() => parseBlocks('{"kind":"paragraph"}'), /--blocks: expected a JSON array of blocks/);
+});
+
+test("the legal kind set is derived from CONTAINMENT, not hand-kept", async () => {
+  const { CONTAINMENT } = await import("@zettel/projection");
+  const derived = new Set([...Object.keys(CONTAINMENT), ...Object.values(CONTAINMENT).flat()]);
+  derived.delete("root");
+  for (const kind of derived) {
+    const json = JSON.stringify([{ kind, text: "x", ...(kind === "list-item" ? { parent: "julian:1204" } : {}) }]);
+    // RULING A: marginalia is a derived kind but RESERVED, not writable — every other
+    // derived kind is expected to validate; marginalia is expected to refuse. Both branches
+    // still prove the set comes from CONTAINMENT: a kind absent from CONTAINMENT would hit
+    // neither, and this loop iterates CONTAINMENT's own derivation, not a hand-kept list.
+    if (RESERVED_KINDS.has(kind)) {
+      assert.throws(() => ok(parseBlocks(json)));
+    } else {
+      ok(parseBlocks(json));
+    }
+  }
+});
+
+// --- Ruling A: marginalia is RESERVED, not writable. ---
+
+test("every derived kind is either writable or reserved, and nothing is both", () => {
+  for (const kind of LEGAL_KINDS) {
+    assert.equal(
+      WRITABLE_KINDS.has(kind) !== RESERVED_KINDS.has(kind), true,
+      `${kind} is neither writable nor reserved — classify it before it ships`,
+    );
+  }
+});
+
+test("marginalia refuses, naming it as a region the record mints for itself", () => {
+  assert.throws(() => ok(parseBlocks('[{"kind":"marginalia","text":""}]')), /marginalia/);
+});
+
+// --- Ruling B: containment is checked for EVERY parent, including a live handle. ---
+
+test("a live handle parent is containment-checked like any other parent", () => {
+  const typeOf = (h: string) => (h === "julian:1204" ? "list" : null);
+  assert.throws(
+    () => validateBlocks(parseBlocks('[{"kind":"heading-2","text":"x","parent":"julian:1204"}]'), typeOf, null),
+    /list cannot contain heading-2/,
+  );
+});
