@@ -147,6 +147,15 @@ const SRC_DIR = join(CLI_DIR, "src");
 // resolve against — block-input.ts is deliberately door-agnostic, reusable by any structured
 // write, per task-3-brief.md), so requireHandle's grain-aware refusal shape does not fit it.
 const PARSE_POSITION_ID_ALLOWLIST = new Set(["structured-writes.ts", "block-input.ts"]);
+// FIX ROUND 3 (structured-writes-v2, nesting-ceiling depth): append.ts briefly reached the
+// symbol this allowlist bans directly -- a nesting-depth helper re-derived a PositionId from a
+// live handle string to feed `listDepthOf` (client-core.ts), unguarded (no try/catch), which is
+// exactly what this gate exists to catch on a CLI VERB: a parse failure would have surfaced the
+// model's own error to a user. Fixed by not re-parsing at all: `blockReading`'s row already
+// carries the PositionId as `markerId` (reading.ts: "carry this and nothing re-parses it"),
+// which append.ts was already calling for `typeOfHandle` — the same lookup answers both
+// questions. append.ts stays OFF the allowlist above: the fix is that the reach genuinely isn't
+// there anymore, not that it was excused.
 
 const walkSrcFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
