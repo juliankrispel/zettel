@@ -1007,6 +1007,18 @@ test("GATE 5: reading never writes — a full links reading leaves every txn dir
   run(["links", TARGET, "--json"]);
   assert.equal(digest(), before, "a links reading wrote to a record");
 });
+
+// Carried from Task 4's review: backlinksTo excludes non-resolved names by construction, and
+// nothing exercised that. A dangling name points at nothing and an ambiguous one points at
+// several; neither is a citation of this record.
+test("only a RESOLVED link is a backlink — dangling and ambiguous names cite nothing", () => {
+  const rows = run(["links", TARGET, "--json"]).trim().split("\n").map((l) => JSON.parse(l));
+  const inbound = rows.filter((r) => r.direction === "inbound");
+  // SOURCE contains a dangling [[no-such-record]] alongside its resolving [[target]]. If
+  // exclusion were broken, the dangling name would surface as an inbound row here too.
+  assert.equal(inbound.length, 1, "exactly the one resolving citation, not the dangling one");
+  assert.equal(inbound[0].record, "source");
+});
 ```
 
 **First create the shared helper**, `tools/zettel-cli/test/txn-digest.ts`. Tasks 6 and 9 both assert byte-identity too, and three copies of this would be three chances to hash a different set of files and call it the same evidence:
@@ -1053,6 +1065,7 @@ Expected: FAIL — unknown verb `links` (the CLI prints usage and exits non-zero
 // tools/zettel-cli/src/links-verb.ts (appended)
 import { resolve as resolvePath } from "node:path";
 import { shelfFor } from "./shelf.ts";
+import { readRoots } from "./roots.ts";
 
 /**
  * The links reading: outbound and inbound, in one verb.
@@ -1063,7 +1076,7 @@ import { shelfFor } from "./shelf.ts";
  */
 export const cmdLinks = (dir: string, json: boolean): void => {
   const target = resolvePath(dir);
-  const shelf = shelfFor(rootsForReading());
+  const shelf = shelfFor(readRoots());
   const self = shelf.docs.find((doc) => doc.path === target);
   const sweep = createSweep(diskIo);
 
@@ -1108,7 +1121,7 @@ export const cmdLinks = (dir: string, json: boolean): void => {
 };
 ```
 
-> **Implementer note:** `rootsForReading()` is a placeholder for whatever `tools/zettel-cli/src/roots.ts` already exports to read the configured roots — find it and call it. Do not add a second roots-reading path.
+> **Implementer note:** `readRoots()` (`tools/zettel-cli/src/roots.ts:30`) is the configured-roots accessor, called bare exactly as `index.ts:850` does. It honours `XDG_CONFIG_HOME`, which is what lets the tests point it at a fixture. Do not add a second roots-reading path.
 
 - [ ] **Step 4: Dispatch the verb**
 
