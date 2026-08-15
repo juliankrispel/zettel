@@ -145,6 +145,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const roots = read.roots;
   // A REFUSAL WITH NO DOOR IS A WALL. "No roots" is not an error state so much as an unfinished
   // setup, and the one command that finishes it is the only useful thing this can say.
+  //
+  // NO `zettel: ` PREFIX. The top-level handler in index.ts adds one, and a second produced
+  // `zettel: zettel: serve: ...` the first time this fired for real -- the same defect
+  // server-address.ts records at its own `refuse`.
   if (roots.length === 0) {
     throw new Error(
       "serve: no folders are configured, so there is nothing to serve. " +
@@ -152,9 +156,17 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       "the server then serves every *.zettel under it.",
     );
   }
-  // STRICT: throws naming the root that cannot be walked. The walk it costs is the same one the
-  // banner does below, on a shelf this size (10ms for a chosen root), and it buys the refusal.
-  scan(roots);
+  // STRICT: the walk that refuses a root this server could never serve. WRAPPED, because
+  // `scan` throws a message that already begins `zettel: ` for its other callers, and the
+  // top-level handler in index.ts adds one of its own -- unguarded, this printed
+  // `zettel: zettel: root "..." does not exist`. Same defect server-address.ts records at
+  // its own `refuse`, and the reason that cross-reference is restored above.
+  try {
+    scan(roots);
+  } catch (err) {
+    const said = (err as Error).message.replace(/^zettel:\s*/u, "");
+    throw new Error(`serve: ${said} Nothing was started.`);
+  }
 
   // ONE EPOCH, ONE DEFINITION. It is minted here because here is where it is WRITTEN DOWN: the
   // discovery file carries it and the server reports it at /.well-known/zettel, and a client
