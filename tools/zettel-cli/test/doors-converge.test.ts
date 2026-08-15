@@ -85,6 +85,51 @@ const CASES: readonly (readonly [string, string, unknown[]])[] = [
   ["a link", "see [here](http://x)", [
     { kind: "paragraph", text: "see here", spans: [{ type: "link", from: 4, to: 8, value: "http://x" }] },
   ]],
+
+  // FIX ROUND 1: every case above writes exactly one top-level thing, so cross-block ordering
+  // and id assignment within a SINGLE write was entirely untested. Added first, per the
+  // reviewer's note that it is the most valuable addition.
+  ["multiple independent top-level blocks in one call", "hello\n\nworld", [
+    { kind: "paragraph", text: "hello" },
+    { kind: "paragraph", text: "world" },
+  ]],
+
+  // Combined features in one block.
+  ["a heading with inline spans", "## Two **bold** three", [
+    { kind: "heading-2", text: "Two bold three", spans: [{ type: "bold", from: 4, to: 8 }] },
+  ]],
+  ["a list item with two spans", "- **a** and *b*", [
+    { id: "l", kind: "list", text: "" },
+    { kind: "list-item", text: "a and b", parent: "l", spans: [
+      { type: "bold", from: 0, to: 1 },
+      { type: "italic", from: 6, to: 7 },
+    ] },
+  ]],
+  ["bold and link together", "**bold** and [link](http://x)", [
+    { kind: "paragraph", text: "bold and link", spans: [
+      { type: "bold", from: 0, to: 4 },
+      { type: "link", from: 9, to: 13, value: "http://x" },
+    ] },
+  ]],
+
+  // Heading levels 1 and 3 -- only heading-2 was covered, and level 1 takes a different path
+  // (bare "heading", not "heading-N").
+  ["heading level 1", "# One", [{ kind: "heading", text: "One" }]],
+  ["heading level 3", "### Three", [{ kind: "heading-3", text: "Three" }]],
+
+  // Italic and inline-code spans -- both are in APPEND_ALLOWED_MARKS, neither was tested.
+  ["an italic span", "*only italic*", [
+    { kind: "paragraph", text: "only italic", spans: [{ type: "italic", from: 0, to: 11 }] },
+  ]],
+  ["an inline code span", "a `code` b", [
+    { kind: "paragraph", text: "a code b", spans: [{ type: "code", from: 2, to: 6 }] },
+  ]],
+
+  // A checklist item -- GFM task-list syntax on the markdown side, `checked` on the blocks side.
+  ["a checklist item", "- [ ] todo", [
+    { id: "l", kind: "list", text: "" },
+    { kind: "list-item", text: "todo", parent: "l", checked: false },
+  ]],
 ];
 
 for (const [name, markdown, blocks] of CASES) {
