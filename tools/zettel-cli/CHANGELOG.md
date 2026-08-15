@@ -10,6 +10,23 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.17.0
+
+- New verb: `zettel links <dir> [--json]` reads the `[[name]]` links in a record, both
+  directions. Outbound rows are labelled `resolved`, `dangling`, or `ambiguous`; inbound rows
+  name the records that cite this one, with the handle and the surrounding sentence. Reading a
+  record outside your configured roots still reads its own outbound links; inbound is a question
+  about the whole shelf, so `--json` marks it `{"direction": "inbound", "unknown": true, ...}`
+  rather than reporting zero rows a script could mistake for "genuinely has no backlinks".
+- `[[name]]` links are ordinary text and always have been. Nothing in a record changes, and no
+  record written before this release needs migrating — the links already written now read as
+  links.
+- `zettel serve` answers "what links here" from a HELPER PROCESS, spawned the first time any
+  document's backlinks are asked for and killed with the server. A cold sweep loads and replays
+  every record on the shelf — 9.1s on this repository's own — and node is single-threaded, so
+  swept in the server it would stop every live seat's events and writes for that whole time. You
+  will see one extra short-lived process per running server in `ps`, and none once it stops.
+
 ## 0.16.0
 
 - `zettel roots add` and `zettel roots remove` now take effect **immediately** on a running

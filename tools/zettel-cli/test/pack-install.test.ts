@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { linksSweeperEntry } from "../src/paths.ts";
 import { readServer } from "../src/discovery.ts";
 import { docName } from "./stub-routes.ts";
 
@@ -84,6 +85,16 @@ test("the packed tarball installs into a bare directory and works end to end", a
   run("npm", ["install", tarball, "--no-audit", "--no-fund"], install);
   const bin = join(install, "node_modules", "zettel", "dist", "zettel.js");
   assert.ok(existsSync(bin), "the tarball must contain dist/zettel.js");
+
+  // The link sweeper, which `zettel serve` spawns by path. Its NAME is derived from the accessor
+  // that resolves it rather than typed here, for the reason the manifest check below spells out:
+  // a hand-copied name is a second definition, and the copy is what drifts. In this process
+  // BUNDLED is false, so the accessor names the source file; the tarball ships its built sibling.
+  const sweeperInTarball = join(
+    install, "node_modules", "zettel", "dist",
+    basename(linksSweeperEntry()).replace(/\.ts$/, ".js"),
+  );
+  assert.ok(existsSync(sweeperInTarball), `zettel serve spawns ${basename(sweeperInTarball)}; the tarball ships none`);
 
   // The manifest, DERIVED FROM THE PAGE rather than hand-listed: every relative reference the
   // packaged index.html makes must exist as a file at the path it names, resolved inside the

@@ -51,6 +51,7 @@ import { serverBaseFor } from "./server-address.ts";
 import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots.ts";
 import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
+import { cmdLinks } from "./links-verb.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -1363,6 +1364,11 @@ const main = async (): Promise<void> => {
     warnIfUnbootstrapped(verb, dir);
     if (rest.length !== 1) usage();
     else cmdFind(dir, rest[0]!, flags.has("json"));
+  }
+  else if (verb === "links") {
+    warnIfUnbootstrapped(verb, dir);
+    if (rest.length !== 0) usage();
+    else cmdLinks(dir, flags.has("json"));
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "revise") {

@@ -43,7 +43,7 @@ export interface DocumentsPaneState {
  *     per SEGMENT because names carry real slashes (`notes/margin`) that are path structure and
  *     must survive as such -- the butler decodes the whole pathname and then splits on `/`.
  */
-const hrefFor = (name: string, search: string): string => {
+export const hrefFor = (name: string, search: string): string => {
   const segments = name.split("/").filter((segment) => segment !== "");
   const path = segments.length === 0 ? "/" : `/${segments.map(encodeURIComponent).join("/")}/`;
   return `${path}${search}`;

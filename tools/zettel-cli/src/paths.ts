@@ -80,6 +80,14 @@ export const butlerEntry = (): string =>
 export const cliEntry = (): string =>
   BUNDLED ? join(HERE, "zettel.js") : join(HERE, "index.ts");
 
+// The LINK SWEEPER, the one thing a server starts that is not a server: `links-sweeper.ts` spawns
+// it so that "what links here" -- seconds of CRDT replay, not I/O -- never runs on the thread
+// holding everybody's seats. It sits in `src/` beside its client in source mode and beside
+// `zettel.js` in a tarball, exactly like `butlerEntry` above, and is started through the same
+// `spawnArgsFor`, so there is one story about how this package starts a copy of itself.
+export const linksSweeperEntry = (): string =>
+  BUNDLED ? join(HERE, "links-sweeper-child.js") : join(HERE, "links-sweeper-child.ts");
+
 // THERE IS NO `newsprintServerEntry`, AND THAT IS THE POINT. A second process used to serve the
 // page — `web/serve.mjs` from source, `newsprint-server.js` from a tarball — and `zettel edit`
 // spawned it per document. It held no connection, so it could never tell that nobody was there:

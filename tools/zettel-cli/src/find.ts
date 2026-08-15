@@ -28,7 +28,7 @@ export type FindResult =
 
 const foldWhitespace = (value: string): string => value.replace(/\s+/gu, " ").trim();
 
-const snippetAround = (value: string, query: string, limit = 160): string => {
+export const snippetAround = (value: string, query: string, limit = 160): string => {
   const text = foldWhitespace(value);
   if (text.length <= limit) return text;
   const at = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());

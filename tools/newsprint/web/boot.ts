@@ -37,6 +37,8 @@ import type { Decoration } from "@zettel/projection";
 import { decorationsFor } from "./threads.ts";
 import { decorateActiveAnchor, handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
 import { tokenizeCode } from "./code-highlighting.ts";
+import { recordLinkDecorations } from "./record-links.ts";
+import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
 
 // THE COLLECTION POINT (ADR 021 §5). Row 27's scenario was a human reading a resolved thread as
 // unresolved; a skip that only reaches a devtools console makes that diagnosable, not answered.
@@ -115,6 +117,10 @@ export const mountConversation = (opts: {
   // at one collector, so the surface has a single answer to "what could I not do?" rather than
   // two half-instrumented ones.
   readonly onSkip?: SkipSink;
+  // The shelf record-link decorations resolve names against — `GET /` roots, shaped by
+  // `shelfFromEntries`. Defaults to `null`, which `recordLinkDecorations` treats as
+  // UNCONSTRUCTIBLE rather than "no links": see that module's doc comment. Never guessed here.
+  readonly shelf?: Shelf | null;
   readonly extraDecorations?: (doc: Doc) => readonly Decoration[];
   readonly onOpen?: (handle: string) => void;
   // Hands the caller the SAME `openThread` a Comments row uses, so a surface outside this mount
@@ -151,7 +157,11 @@ export const mountConversation = (opts: {
     ...(opts.alloc !== undefined ? { alloc: opts.alloc } : {}),
     ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
     showBlock: isBodyBlock,
-    decorations: (doc) => [...decorationsFor(doc), ...(opts.extraDecorations?.(doc) ?? [])],
+    decorations: (doc) => [
+      ...decorationsFor(doc),
+      ...recordLinkDecorations(doc, opts.shelf ?? null),
+      ...(opts.extraDecorations?.(doc) ?? []),
+    ],
   });
   editor.decorate("code", tokenizeCode);
   editor.mount(opts.editorHost);

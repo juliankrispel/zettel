@@ -8,6 +8,7 @@ import {
   refusalFor, resolve as resolveName, scan, shelve, type RootTrouble, type Shelf,
 } from "../../zettel-cli/src/shelf.ts";
 import type { RootsRead } from "../../zettel-cli/src/roots.ts";
+import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, shelfPage } from "./shelf-page.ts";
 
@@ -158,6 +159,11 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   let cachedRoots: readonly string[] = boot.roots;
   let built = build(cachedRoots);
   let rootsProblem: string | null = null;
+
+  // Hoisted beside the shelf, at serveRoots scope — one sweeper per process, so a second request
+  // for a record nothing has touched costs nothing (the cache it keeps warm lives in the sweeper;
+  // see createSweep, keyed by txn count). Nothing is spawned until the first backlinks question.
+  const linkSweeper = createLinkSweeper();
 
   /**
    * The shelf, against the roots as they are NOW.
@@ -405,6 +411,36 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     }
     const doc = hit.found.doc;
 
+    // BACKLINKS ARE A READING, SERVED WHERE THE FILESYSTEM IS. The browser resolves names
+    // itself (shelf-names.ts bundles), but "what links here" needs every record on the shelf,
+    // which only this process can read. Nothing is written.
+    //
+    // AND IT IS SWEPT SOMEWHERE ELSE. A cold sweep is seconds of CRDT replay (9.1s measured on
+    // this repository's own shelf), and node is single-threaded: swept here, this route would
+    // stop every SSE frame and every txn POST for every seat on this server while one reader's
+    // page loaded its foot. `linkSweeper` answers from a process of its own; see
+    // links-sweeper-child.ts. A FAILED SWEEP IS A 503 WITH A SENTENCE, never `{backlinks: []}` --
+    // "nobody cites this" and "I could not look" are different answers, and newsprint's
+    // `fetchBacklinks` is built to tell them apart.
+    //
+    // THE SHELF IT SWEEPS IS THE ONE THAT NAMED `doc`. `split` reached here through `lookUp`, which
+    // is what re-reads the roots and re-walks, so `built.shelf` is already current -- and it is the
+    // very shelf `doc` was resolved from. Calling `currentShelf()` again would buy nothing but a
+    // second roots read, and could hand the sweeper a shelf that no longer contains `doc`.
+    if (req.method === "GET" && hit.rest === "/backlinks") {
+      void linkSweeper.backlinksTo(built.shelf, doc).then(
+        (all) => sendJson(res, 200, JSON.stringify({
+          backlinks: all
+            // A record citing itself is not news, and the sweeper carries `path` so this stays a
+            // comparison of paths rather than of names.
+            .filter((back) => back.path !== doc.path)
+            .map((back) => ({ record: back.record, handle: back.handle, snippet: back.snippet })),
+        })),
+        (err: Error) => sendJson(res, 503, JSON.stringify({ error: `the link sweep could not be read: ${err.message}` })),
+      );
+      return;
+    }
+
     // THE PAGE, AND WHY THE TRAILING SLASH IS LOAD-BEARING. `index.html` references its stylesheet
     // and bundle RELATIVELY (`./newsprint.css`). A browser resolves those against the directory of
     // the current URL: at `/margin/` that is `/margin/newsprint.css`, and at `/margin` it is
@@ -468,6 +504,9 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     for (const record of records.values()) record.close();
     records.clear();
     idle.stop();
+    // The sweeper exists for this server and dies with it. It also watches its own channel (see
+    // links-sweeper-child.ts) for the case where this line never runs.
+    linkSweeper.close();
   });
   return server;
 };
