@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { basename } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { candidatesFor } from "../src/shelf-names.ts";
 
 // candidatesFor drops node:path, replacing `basename(x, ".zettel")` with an inline strip of the
@@ -28,4 +30,20 @@ test("candidatesFor's final-segment strip matches node's basename(x, '.zettel') 
 // "stripped to empty string" -- so this is a smaller, separate, honest assertion instead.
 test("candidatesFor(\"\") has no segments to strip, so it returns no candidates at all", () => {
   assert.deepEqual(candidatesFor(""), []);
+});
+
+const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// links.ts is bundled into the browser surface. A node:* import anywhere in its transitive graph
+// breaks the newsprint build — and would break it at BUILD time in a different package, which is
+// a long way from the edit that caused it. Fail here instead.
+test("links.ts and shelf-names.ts bundle for the browser", () => {
+  const bundle = (entry: string): void => {
+    execFileSync("npx", [
+      "esbuild", join(CLI_DIR, "src", entry),
+      "--bundle", "--format=esm", "--platform=browser", "--outfile=/dev/null",
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  };
+  assert.doesNotThrow(() => bundle("links.ts"), "links.ts must not reach any node: builtin");
+  assert.doesNotThrow(() => bundle("shelf-names.ts"), "shelf-names.ts must not reach any node: builtin");
 });
