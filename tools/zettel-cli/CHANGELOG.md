@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.16.0
+
+- New verb: `zettel links <dir> [--json]` reads the `[[name]]` links in a record, both
+  directions. Outbound rows are labelled `resolved`, `dangling`, or `ambiguous`; inbound rows
+  name the records that cite this one, with the handle and the surrounding sentence.
+- `[[name]]` links are ordinary text and always have been. Nothing in a record changes, and no
+  record written before this release needs migrating — the links already written now read as
+  links.
+
 ## 0.15.0
 
 - **`zettel init` names the record.** A record directory is `*.zettel` — that is what makes it

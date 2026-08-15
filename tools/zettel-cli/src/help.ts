@@ -222,6 +222,20 @@ export const VERBS: Record<string, VerbHelp> = {
       "result object per line; kind is block or reply — a thread kind remains in\n" +
       "the type for compatibility, but nothing emits it any more.",
   },
+  links: {
+    usage: "zettel links <dir> [--json]",
+    example: `zettel links thesis.zettel`,
+    additionalExamples: [`zettel links thesis.zettel --json`],
+    prose:
+      "Reads the [[name]] links in a record, both directions. Outbound rows are\n" +
+      "labelled resolved, dangling, or ambiguous: a dangling name is one no record\n" +
+      "on your shelf answers to — an invitation, not an error — and an ambiguous one\n" +
+      "names several, which you resolve by lengthening the name. Inbound rows are\n" +
+      "the records that link here, each with the handle and the sentence around the\n" +
+      "citation. Nothing is written: links are ordinary text, and this is a reading.\n" +
+      "--json prints one object per line, with a direction field; that is the surface\n" +
+      "to read before revising a claim other records cite.",
+  },
   comment: {
     usage: "zettel comment [--server <origin>] [-m <message>] <dir> <block-handle> <text>",
     example: `zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"`,

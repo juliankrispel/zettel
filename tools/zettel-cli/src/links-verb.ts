@@ -2,13 +2,15 @@
 //
 // The filesystem half of the links reading. Kept OUT of links.ts, which is bundled into the
 // browser and must never reach a node: builtin.
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, realpathSync } from "node:fs";
+import { join, resolve as resolvePath } from "node:path";
 import type { Doc } from "@zettel/model";
 import { loadDoc as loadFromDir } from "../../collab-proto/src/doc-dir.ts";
 import { readDir } from "./doc-io.ts";
 import { linksIn, outcomeFor, type LinkOccurrence, type LinkSite } from "./links.ts";
 import type { Shelf, Shelved } from "./shelf-names.ts";
+import { shelfFor } from "./shelf.ts";
+import { readRoots } from "./roots.ts";
 
 export interface Sweep {
   outboundFor(shelved: Shelved): readonly LinkOccurrence[];
@@ -97,4 +99,62 @@ export const backlinksTo = (shelf: Shelf, target: Shelved, sweep: Sweep): readon
     }
   }
   return out;
+};
+
+/**
+ * The links reading: outbound and inbound, in one verb.
+ *
+ * `--json` is the agent surface, and it is the point — an agent asked to revise a claim reads
+ * its backlinks first and discovers who cites the thing it is about to change. One object per
+ * line, matching `find`'s shape.
+ */
+export const cmdLinks = (dir: string, json: boolean): void => {
+  // Realpathed, not merely resolved: `shelf.ts` stores every discovered document's path
+  // realpathed (roots.ts does the same for a configured root), so a lexically-resolved `dir`
+  // that reaches the same record through a symlink (macOS's tmpdir is one — /var -> /private/var)
+  // would never match `self` below, and `zettel links` would wrongly report the record as off
+  // the shelf.
+  const target = realpathSync(resolvePath(dir));
+  const shelf = shelfFor(readRoots());
+  const self = shelf.docs.find((doc) => doc.path === target);
+  const sweep = createSweep(diskIo);
+
+  // The record's own outbound links come from the record itself, whether or not the shelf can
+  // see it — `zettel links` on a record outside the configured roots still reads its own links.
+  const outbound = self === undefined
+    ? linksIn(diskIo.loadDoc(target))
+    : sweep.outboundFor(self);
+
+  const rows: string[] = [];
+  for (const link of outbound) {
+    const outcome = outcomeFor(shelf, link.name);
+    if (json) {
+      rows.push(JSON.stringify({
+        direction: "outbound",
+        name: link.name,
+        outcome: outcome.kind,
+        handle: link.site.handle,
+        snippet: link.snippet,
+        ...(outcome.kind === "ambiguous" ? { candidates: outcome.candidates.map((c) => c.name) } : {}),
+      }));
+    } else {
+      rows.push(`${outcome.kind}\t${link.name}\t${link.site.handle}\t${link.snippet}`);
+    }
+  }
+
+  // Inbound needs this record to be ON the shelf: "what links here" is a question about the
+  // corpus, and a record the shelf cannot see is not in anyone's corpus. Say so rather than
+  // printing an empty section that reads like "nothing links here".
+  if (self === undefined) {
+    if (!json) rows.push(`\n(this record is not under your configured roots, so inbound links cannot be read — 'zettel roots add' to include it)`);
+  } else {
+    for (const back of backlinksTo(shelf, self, sweep)) {
+      if (back.from.path === self.path && back.site.kind === "block") continue; // a record citing itself is not news
+      rows.push(json
+        ? JSON.stringify({ direction: "inbound", record: back.from.name, handle: back.site.handle, snippet: back.snippet })
+        : `inbound\t${back.from.name}\t${back.site.handle}\t${back.snippet}`);
+    }
+  }
+
+  console.log(rows.join("\n"));
 };

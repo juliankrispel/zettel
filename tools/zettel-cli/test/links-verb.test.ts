@@ -9,6 +9,7 @@ import { doc, marker, text, pid, type Doc } from "@zettel/model";
 import { createSweep, backlinksTo, diskIo } from "../src/links-verb.ts";
 import { shelve } from "../src/shelf-names.ts";
 import { shelfFor } from "../src/shelf.ts";
+import { digestOf } from "./txn-digest.ts";
 
 const docWithLink = (name: string): Doc =>
   doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), `points at [[${name}]] here`));
@@ -80,20 +81,29 @@ const REPLY_ENV = {
 const zettel = (args: string[]): string =>
   execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args],
     { cwd: REPLY_ROOT, env: REPLY_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+// Alias for the `zettel links` verb tests below — `run` is what a reader of the CLI's own
+// output would call it, and it is exactly the same harness `find.test.ts` already uses.
+const run = zettel;
 
-const SOURCE_DIR = join(REPLY_ROOT, "source.zettel");
-const TARGET_DIR = join(REPLY_ROOT, "target.zettel");
-zettel(["init", SOURCE_DIR]);
-zettel(["init", TARGET_DIR]);
+const SOURCE = join(REPLY_ROOT, "source.zettel");
+const TARGET = join(REPLY_ROOT, "target.zettel");
+zettel(["init", SOURCE]);
+zettel(["init", TARGET]);
+// `zettel links` reads through the configured roots, not the `shelfFor([REPLY_ROOT])` GATE 7
+// builds by hand below — so the CLI itself needs REPLY_ROOT on its shelf.
+zettel(["roots", "add", REPLY_ROOT]);
 // The BODY carries no link — only the reply does, so a body-only sweep finds nothing.
-zettel(["append", SOURCE_DIR, "The argument begins here."]);
+zettel(["append", SOURCE, "The argument begins here."]);
 // `zettel init` leaves one deliberately-empty birth block that --handles prints FIRST, so a bare
 // handle regex grabs the empty one. Requiring a space + non-space after the handle selects the
 // row that actually has text. (Lifted from find-replies.test.ts, where it is load-bearing.)
-const BLOCK = /^(\d+\.[A-Za-z0-9_-]+) \S/m.exec(zettel(["read", SOURCE_DIR, "--handles"]))![1]!;
-zettel(["comment", SOURCE_DIR, BLOCK, "Opening remark."]);
-const THREAD = /thread=(\S+)/.exec(zettel(["read", SOURCE_DIR, "--comments"]))![1]!;
-zettel(["reply", SOURCE_DIR, THREAD, "This bears on [[target]] directly."]);
+const BLOCK = /^(\d+\.[A-Za-z0-9_-]+) \S/m.exec(zettel(["read", SOURCE, "--handles"]))![1]!;
+zettel(["comment", SOURCE, BLOCK, "Opening remark."]);
+const THREAD = /thread=(\S+)/.exec(zettel(["read", SOURCE, "--comments"]))![1]!;
+zettel(["reply", SOURCE, THREAD, "This bears on [[target]] directly."]);
+// A dangling name alongside the resolving one: task 5's exclusion test needs SOURCE to carry
+// both, or "only a RESOLVED link is a backlink" would pass without proving anything.
+zettel(["append", SOURCE, "It also gestures at [[no-such-record]], which nothing answers to."]);
 
 test("GATE 7: a [[name]] in a margin reply appears in the target's backlinks with its thread handle", () => {
   const shelf = shelfFor([REPLY_ROOT]);
@@ -105,4 +115,47 @@ test("GATE 7: a [[name]] in a margin reply appears in the target's backlinks wit
   assert.equal(found[0]!.site.kind, "reply");
   assert.ok(found[0]!.site.kind === "reply" && found[0]!.site.thread.length > 0, "carries its thread handle");
   assert.match(found[0]!.snippet, /\[\[target\]\]/, "the sentence around the citation");
+});
+
+// ---- Task 5: `zettel links <dir> [--json]`, the verb itself -----------------
+
+test("links prints outbound occurrences, each labelled with its outcome", () => {
+  const out = run(["links", SOURCE]);
+  assert.match(out, /resolved\s+target/);
+  assert.match(out, /dangling\s+no-such-record/);
+});
+
+test("links --json emits one object per line, both directions", () => {
+  const rows = run(["links", SOURCE, "--json"]).trim().split("\n").map((l) => JSON.parse(l));
+  const outbound = rows.filter((r) => r.direction === "outbound");
+  assert.ok(outbound.some((r) => r.name === "target" && r.outcome === "resolved"));
+  assert.ok(outbound.some((r) => r.outcome === "dangling"));
+});
+
+test("links on the target shows the source as inbound", () => {
+  const rows = run(["links", TARGET, "--json"]).trim().split("\n").map((l) => JSON.parse(l));
+  const inbound = rows.filter((r) => r.direction === "inbound");
+  assert.equal(inbound.length, 1);
+  assert.equal(inbound[0].record, "source");
+  assert.ok(inbound[0].snippet.includes("[[target]]"));
+});
+
+test("GATE 5: reading never writes — a full links reading leaves every txn directory byte-identical", () => {
+  const digest = (): string => digestOf(SOURCE) + digestOf(TARGET);
+  const before = digest();
+  run(["links", SOURCE]);
+  run(["links", TARGET, "--json"]);
+  assert.equal(digest(), before, "a links reading wrote to a record");
+});
+
+// Carried from Task 4's review: backlinksTo excludes non-resolved names by construction, and
+// nothing exercised that. A dangling name points at nothing and an ambiguous one points at
+// several; neither is a citation of this record.
+test("only a RESOLVED link is a backlink — dangling and ambiguous names cite nothing", () => {
+  const rows = run(["links", TARGET, "--json"]).trim().split("\n").map((l) => JSON.parse(l));
+  const inbound = rows.filter((r) => r.direction === "inbound");
+  // SOURCE contains a dangling [[no-such-record]] alongside its resolving [[target]]. If
+  // exclusion were broken, the dangling name would surface as an inbound row here too.
+  assert.equal(inbound.length, 1, "exactly the one resolving citation, not the dangling one");
+  assert.equal(inbound[0].record, "source");
 });
