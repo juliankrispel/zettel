@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { ensureServer, type Ensured } from "./ensure-server.ts";
 import { displayRoot } from "./roots.ts";
-import { resolve as resolveOnShelf, shelfFor, suffixHint } from "./shelf.ts";
+import { resolve as resolveOnShelf, scan, shelve, suffixHint } from "./shelf.ts";
 
 // `zettel edit <dir>` — A DOOR, NOT A LAUNCHER.
 //
@@ -140,7 +140,13 @@ export const cmdEdit = async (dir: string, seat: string, opts: EditOpts = {}): P
   // THE NAME, AS THE SERVER SEES IT — derived from the server's OWN roots, through the same module
   // the server names documents with. Not guessed from the directory's basename: a name is only
   // unique against a shelf, and the shelf is the server's, not ours.
-  const found = resolveOnShelf(shelfFor(facts.roots), docDir);
+  //
+  // TOLERANTLY, BECAUSE THE SERVER IS TOLERANT. `shelfFor` is the STRICT walk, and this line is
+  // reached only when a server is already running and answering -- a server that, by design, keeps
+  // serving its reachable roots while one is unreachable. Walking strictly here made `zettel edit`
+  // the one place that still died of a dead volume, on a document under a healthy root, and it
+  // died with `scan`'s own `zettel: ` prefix doubled by index.ts and no door named.
+  const found = resolveOnShelf(shelve(scan(facts.roots, { onUnreachableRoot: "report" }).docs), docDir);
   if (found.kind !== "one") {
     // A URL FOR A DOCUMENT THE SERVER CANNOT SERVE IS A LINK THAT 404s. This is the refusal that
     // did not exist while `edit` started its own butler for whatever directory it was pointed at:
