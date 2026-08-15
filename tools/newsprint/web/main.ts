@@ -24,7 +24,11 @@ import { shelfFromEntries } from "./record-links.ts";
 import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { anchorPreviewHost, attachAnchorPreview, type AnchorPreviewState } from "./anchor-preview.tsx";
-import { clearDocumentsPane, documentsPaneHost, renderDocumentsPane } from "./documents-pane.tsx";
+import { clearDocumentsPane, documentsPaneHost, hrefFor, renderDocumentsPane } from "./documents-pane.tsx";
+import { installRecordLinks } from "./record-links-adapter.ts";
+import { createRecordLinkOfferPresenter } from "./record-links-offer.tsx";
+import { type BacklinkRow } from "./backlinks-view.tsx";
+import { createBacklinksFootPresenter } from "./backlinks-foot.ts";
 import { createLeftPaneShell } from "./left-pane-shell.ts";
 import { currentDocumentName, fetchDocuments, type ShelfDocument } from "./documents.ts";
 import { renderPane } from "./pane.ts";
@@ -186,6 +190,26 @@ const fetchShelfEntries = async (): Promise<readonly { name: string; path: strin
     const res = await fetch(new URL("/", location.origin));
     if (!res.ok) return null;
     return (await res.json()) as readonly { name: string; path: string }[];
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * "Referenced by": every other record on this shelf that cites this one (Task 6's route).
+ *
+ * `null` on any failure -- non-2xx, network error, or a malformed body -- and NEVER `[]`.
+ * `[]` means "asked, and the answer is zero"; `null` means "could not ask". Absence refuses; it
+ * never substitutes, which here means a failed fetch must not paint the same empty foot a
+ * genuinely uncited record does -- see `createBacklinksFootPresenter` (backlinks-foot.ts) for
+ * the DOM-visible half of that distinction.
+ */
+const fetchBacklinks = async (): Promise<readonly BacklinkRow[] | null> => {
+  try {
+    const res = await fetch(`${BUTLER}/backlinks`);
+    if (!res.ok) return null;
+    const body = (await res.json()) as { backlinks: readonly BacklinkRow[] };
+    return body.backlinks;
   } catch {
     return null;
   }
@@ -999,6 +1023,13 @@ let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
 /** The live anchor-preview teardown, one per editor mount. */
 let detachAnchorPreview: (() => void) | null = null;
+/**
+ * The live record-links hover/click teardown, one per editor mount (Task 10, closing Task 8's
+ * gap: `installRecordLinks` existed and was tested but had no call site). Torn down and
+ * reinstalled alongside `detachAnchorPreview` for the same reason -- a listener installed twice
+ * on a remount is how a click starts double-firing.
+ */
+let detachRecordLinks: (() => void) | null = null;
 const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
   // Body-mounted floating tools remeasure behind one frame-coalesced, presentation-only seam.
   // The toolbar remeasures its live DOM range; this path touches no Store or editor state. The
@@ -1937,6 +1968,11 @@ const load = async (): Promise<void> => {
   $("pane").append(composer.el);
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
+  // Task 10: the create-offer surface. Built once, here -- one banner, retargeted per click,
+  // not one built per mount (there is only ever one mount today, but this stays correct if a
+  // future remount ever exists, the same discipline `paneShell` above already follows).
+  const recordLinkOffer = createRecordLinkOfferPresenter($("record-link-offer"));
+  const backlinksFoot = createBacklinksFootPresenter($("backlinks-foot-host"));
   tableOfContents = createTableOfContents({
     editorHost: $("editor"),
     host: $("contents"),
@@ -2049,6 +2085,24 @@ const load = async (): Promise<void> => {
       // preview that opened the pane without marking the prose would be the half-opened thread
       // `goToThread` has warned about since before this slice.
       onOpen: (handle) => goToThread(handle, false),
+    });
+    // TASK 10: closes Task 8's gap -- `installRecordLinks` existed, was correct, and had no call
+    // site. Same discipline as the anchor preview just above: torn down and rebuilt per mount, so
+    // a remount cannot leave a dead listener behind a live second one.
+    detachRecordLinks?.();
+    detachRecordLinks = installRecordLinks($("editor"), {
+      // A GETTER, not the value captured at this call: `shelf` (module scope) is resolved once,
+      // before `load()`'s first `mountEditor()` call, but reading it live rather than by value
+      // costs nothing and matches every other accessor this mount closure hands downstream
+      // (`editor: () => editor`, `doc: () => editor?.doc ?? null`, etc.).
+      shelf: () => shelf,
+      // THE ROUTE THE BUTLER ALREADY SERVES. A full navigation, not a client-side route change --
+      // this page has none, and `/<name>/` is a real page load. `hrefFor` is the SAME path-
+      // builder the Documents pane's own rows use (documents-pane.tsx), so a record-link and a
+      // shelf row agree on what a name's URL is; carrying `location.search` is what keeps `?as=`
+      // (this reader's seat) on the page the click lands on.
+      navigate: (name) => { location.href = hrefFor(name, location.search); },
+      offerCreate: (offer) => recordLinkOffer.show(offer),
     });
     editor.onCommit((txn, meta) => {
       passageArrival?.clearIfAffected(footprintOf(editor!.doc, [txn]));
@@ -2177,6 +2231,13 @@ const load = async (): Promise<void> => {
     onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
   });
   installImageZoom($("editor"));
+
+  // Task 10: "Referenced by" -- the corpus's own citations to this record (Task 6's route).
+  // Fired once, here, after the first mount; nothing about the foot depends on the editor
+  // being live (it reads OTHER records, never this one), so it does not block boot the way the
+  // shelf/doc fetch above does. `backlinksFoot.render` (backlinks-foot.ts) is what keeps a
+  // failed fetch from rendering the same empty foot a genuinely uncited record does.
+  void fetchBacklinks().then((rows) => backlinksFoot.render(rows));
 
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open

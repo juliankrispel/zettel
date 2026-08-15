@@ -1581,6 +1581,138 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   box-shadow: 0 0 0 0.08em rgb(var(--accent-strong-rgb) / 0.08);
 }
 
+/* ---- record links: [[name]] -----------------------------------------------
+   Three outcomes, one syntax (record-links.ts's CLASS_FOR). The distinction cannot rest on
+   colour alone -- a reader who cannot separate the accent hue from body ink still has to tell
+   the three apart -- so each state carries its own underline STYLE as well as its own ink:
+   solid reads as a link, dotted reads as a question, dashed reads as unresolved. `.zthread`,
+   just above, is the same idea for a comment anchor; these are its record-scoped siblings. */
+.record-link {
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--accent-rgb) / 0.55);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+  cursor: pointer;
+}
+.record-link:hover,
+.record-link:focus-visible {
+  text-decoration-color: rgb(var(--accent-strong-rgb) / 0.92);
+  color: var(--accent-strong);
+  outline: none;
+}
+
+/* Dangling: an invitation, not an error -- the unwritten note is the point of a zettelkasten.
+   No red, no strikethrough; a dotted underline in ordinary ink reads "not yet" rather than
+   "broken", and it still takes a pointer cursor because it is clickable (it opens the
+   create-offer, record-links-offer.tsx). */
+.record-link-dangling {
+  text-decoration: underline dotted;
+  text-decoration-color: rgb(var(--ink-soft-rgb) / 0.65);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+  cursor: pointer;
+}
+.record-link-dangling:hover,
+.record-link-dangling:focus-visible {
+  text-decoration-color: var(--ink);
+  outline: none;
+}
+
+/* Ambiguous: several records answer to this name, so nothing is picked -- a dashed underline in
+   muted ink, and the default cursor, so the affordance matches the behaviour Task 8 built (a
+   click does nothing; the hover names the candidates). */
+.record-link-ambiguous {
+  text-decoration: underline dashed;
+  text-decoration-color: rgb(var(--ink-muted-rgb) / 0.75);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+  cursor: default;
+}
+
+/* ---- the create-offer surface ---------------------------------------------
+   A dangling link's invitation, sticky like #alarm just above so a click anywhere in the
+   document surfaces it without a scroll -- but role="status", not role="alert": nothing failed,
+   and clicking it never creates anything on its own (record-links-offer.tsx). */
+#record-link-offer[hidden] { display: none; }
+#record-link-offer {
+  position: sticky;
+  top: var(--masthead-height, 3.25rem);
+  z-index: 10;
+  background: var(--paper-raised);
+  color: var(--ink);
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.35);
+  padding: 0.7rem 7vw;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+.record-link-offer-text { margin: 0; }
+.record-link-offer-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.record-link-offer-actions button {
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--ink);
+  background: rgb(var(--paper-chrome-rgb));
+  border: 1px solid rgb(var(--accent-rgb) / 0.4);
+  border-radius: 4px;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+.record-link-offer-actions button:hover,
+.record-link-offer-actions button:focus-visible {
+  border-color: rgb(var(--accent-rgb) / 0.8);
+}
+.record-link-offer-command code {
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  background: rgb(var(--ink-rgb) / 0.07);
+  padding: 0.12rem 0.4rem;
+  border-radius: 3px;
+}
+
+/* ---- "Referenced by": the corpus's own citations to this record -----------
+   Reading furniture, not a fourth pane (backlinks-view.tsx's doc comment) -- quiet enough that
+   an unlinked document looks no different from one nobody has read yet. */
+.backlinks-foot {
+  margin: 2.5rem 0 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid rgb(var(--accent-rgb) / 0.14);
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+.backlinks-foot-title {
+  margin: 0 0 0.6rem;
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.backlinks-foot ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.backlinks-foot li {
+  margin: 0.4rem 0;
+}
+.backlinks-foot a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.backlinks-foot a:hover,
+.backlinks-foot a:focus-visible {
+  text-decoration: underline;
+}
+.backlinks-foot-snippet {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+}
+
 @media (max-width: 759px) {
   /* A slim left strip for the compact outline, beside the prose rather than over its first
      characters.
