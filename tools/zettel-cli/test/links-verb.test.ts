@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,6 +41,27 @@ test("GATE 6: the cache does not load a doc it is not going to scan", () => {
   sweep.outboundFor(source);
   sweep.outboundFor(source);
   assert.equal(loads, 1, "the expensive load is what the cache is for — a hit must not pay it");
+});
+
+test("GATE 6: countTxns refuses a real error instead of reading it as zero", () => {
+  // A REAL EACCES, not a mock: an unreadable `txns` directory (mode 0o000) is a genuine failure
+  // distinct from "no txns directory yet" (ENOENT/ENOTDIR, which legitimately reads as zero for a
+  // freshly-born record). If this had been swallowed the way the bare `catch { return 0 }` used
+  // to, the cache would key on a false zero, cache {txns: 0, links: []}, and hit forever — a
+  // record with real content permanently and silently reporting no links.
+  const root = mkdtempSync(join(tmpdir(), "zettel-links-eacces-"));
+  const dir = join(root, "locked.zettel");
+  mkdirSync(join(dir, "txns"), { recursive: true });
+  chmodSync(join(dir, "txns"), 0o000);
+  try {
+    assert.throws(
+      () => diskIo.countTxns(dir),
+      (err: unknown) => err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "EACCES",
+      "an unreadable txns directory must throw, not read as zero",
+    );
+  } finally {
+    chmodSync(join(dir, "txns"), 0o755); // restore so temp-dir cleanup can remove it
+  }
 });
 
 // GATE 7's fixture, built with the CLI on disk — not hand-assembled. A comment thread is an

@@ -48,14 +48,28 @@ export const createSweep = (io: {
   };
 };
 
+/**
+ * `ENOENT` and `ENOTDIR` are the same fact under two codes: there is no `txns` directory at this
+ * path, which is true and unremarkable for a freshly-born record. Anything else — `EACCES`, a
+ * transient I/O error, a half-mounted volume — is a real failure, and READING IT AS ZERO WOULD BE
+ * WORSE THAN THROWING: the count is the cache's key, so a zero that is actually "I couldn't tell"
+ * caches as `{txns: 0, links: []}` and every later call reads the same failing zero, matches the
+ * cached zero, and hits FOREVER — a record with real content permanently and silently reporting
+ * no links. Absence refuses; it never substitutes. Narrow before reading `.code` because the
+ * caught value is `unknown`, not `NodeJS.ErrnoException`, until proven otherwise.
+ */
+const isMissingDir = (err: unknown): boolean =>
+  err instanceof Error && "code" in err && (err.code === "ENOENT" || err.code === "ENOTDIR");
+
 /** The real filesystem. Separated from createSweep so the cache is testable without a disk. */
 export const diskIo = {
   countTxns: (path: string): number => {
     try {
       return (readdirSync(join(path, "txns"), { recursive: true }) as string[])
         .filter((name) => name.endsWith(".json")).length;
-    } catch {
-      return 0; // no txns directory yet — a freshly born record. Not an error.
+    } catch (err) {
+      if (isMissingDir(err)) return 0; // no txns directory yet — a freshly born record.
+      throw err; // a real failure (EACCES, I/O, ...) — surface it, never read it as zero.
     }
   },
   loadDoc: (path: string): Doc => {
