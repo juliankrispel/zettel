@@ -1484,13 +1484,24 @@ offsets are right."
 
 ---
 
-## Task 8: Hover, the create-offer, and the "Referenced by" foot
+## Task 8: Hover, the create-offer, the "Referenced by" foot — and the live shelf
 
 **Files:**
 - Create: `tools/newsprint/web/record-links-adapter.ts`
 - Create: `tools/newsprint/web/record-links-adapter.test.ts`
 - Create: `tools/newsprint/web/backlinks-view.tsx`
 - Create: `tools/newsprint/web/backlinks-view.test.ts`
+- Modify: `tools/newsprint/web/main.ts` — thread the live shelf into `mountConversation`
+
+### Step 0: close Task 7's gap — the feature is currently dark
+
+Task 7 built the decoration seam and left it unwired: `main.ts` passes no shelf, `opts.shelf ?? null` resolves to `null`, and `recordLinkDecorations` correctly returns `[]`. So **in the running application no `[[name]]` renders as anything at all today.** The seam was reviewed as correct and needing no redesign; what is missing is the wiring, and it belongs here because this task is already threading live data (the backlinks fetch) through the same file.
+
+**Reuse the fetch that already exists.** `fetchDocDir()` (`tools/newsprint/web/main.ts:177`) already does `GET /` and parses `readonly {name: string; path: string}[]` — exactly the shape `shelfFromEntries` consumes. Do not add a second `GET /`. Widen that existing call so its parsed array is available to build the shelf, keeping its current `null`-on-failure behaviour: a failed fetch must leave the shelf `null` (no decorations), never a partial or guessed shelf.
+
+Mount ordering is the one real decision. `mountEditor` is a named, re-callable function and its own comment (`main.ts:1959-1961`) anticipates remounting. Either await the shelf before the first mount, or mount with `null` and repaint once it lands — **pick one, state which in your report, and say what a reader sees in the gap.** A reader who sees plain `[[name]]` for a moment and then styled links is acceptable; a reader who sees links flicker to plain text is not.
+
+**Prove it end to end.** Add a test that a shelf reaching `mountConversation` produces decorated links in the mounted DOM — the assertion Task 7 could not make, because nothing supplied a shelf. Without it, "wired" is a claim rather than a fact.
 
 **Interfaces:**
 - Consumes: `outcomeFor`, `CLASS_FOR` from `../../zettel-cli/src/links.ts`; `refusalFor` from `../../zettel-cli/src/shelf-names.ts`; the `/backlinks` route from Task 6.
