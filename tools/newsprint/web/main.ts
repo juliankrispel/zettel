@@ -1972,7 +1972,10 @@ const load = async (): Promise<void> => {
   // not one built per mount (there is only ever one mount today, but this stays correct if a
   // future remount ever exists, the same discipline `paneShell` above already follows).
   const recordLinkOffer = createRecordLinkOfferPresenter($("record-link-offer"));
-  const backlinksFoot = createBacklinksFootPresenter($("backlinks-foot-host"));
+  // `location.search` rides onto every row, exactly as it does for the Documents pane and for
+  // record-link navigation below: this page refuses a URL with no `?as=`, so a backlink that
+  // dropped it would be a link to a refusal.
+  const backlinksFoot = createBacklinksFootPresenter($("backlinks-foot-host"), location.search);
   tableOfContents = createTableOfContents({
     editorHost: $("editor"),
     host: $("contents"),

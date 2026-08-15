@@ -21,6 +21,11 @@ now does what its help already said — visible bug fixes included. When in doub
 - `[[name]]` links are ordinary text and always have been. Nothing in a record changes, and no
   record written before this release needs migrating — the links already written now read as
   links.
+- `zettel serve` answers "what links here" from a HELPER PROCESS, spawned the first time any
+  document's backlinks are asked for and killed with the server. A cold sweep loads and replays
+  every record on the shelf — 9.1s on this repository's own — and node is single-threaded, so
+  swept in the server it would stop every live seat's events and writes for that whole time. You
+  will see one extra short-lived process per running server in `ps`, and none once it stops.
 
 ## 0.15.0
 

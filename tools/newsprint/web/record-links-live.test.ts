@@ -29,6 +29,9 @@ const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.c
 // every other test in this slice means by them.
 const shelf = shelve(["/r/margin.zettel", "/r/left/dup.zettel", "/r/right/dup.zettel"]);
 
+// The seat this page is opened with, carried onto every backlink row (see backlinks-view.tsx).
+const SEAT = "?as=julian";
+
 const mountFixture = () => {
   const seed = doc(
     marker(pid("julian", 0), "paragraph"),
@@ -120,23 +123,80 @@ test("GATE 4: clicking a mounted ambiguous link does nothing", () => {
   }
 });
 
+// ---- The coalesced span: two links, one element ------------------------------------------
+//
+// NOT A HYPOTHETICAL, AND NOT A RENDERER BUG. `buildClassAt`/`mergeInline` merge adjacent runs
+// that share a class string, and render-decoration.test.ts pins that as CORRECT. So two adjacent
+// links with the same outcome are one `<span>` by design, and any consumer that assumes one span
+// holds one link is wrong on a document a person can type in one keystroke run.
+//
+// The adapter's private `/^\[\[(.*)\]\]$/su` matched that whole span greedily and produced the
+// name `margin]][[other` -- a hover reading "no record by this name" about two names that BOTH
+// resolve, and a click offering to create a record nobody typed.
+const mountAdjacent = () => {
+  const seed = doc(
+    marker(pid("julian", 0), "paragraph"),
+    text(pid("julian", 1), "run them together: [[margin]][[margin]] like that"),
+  );
+  const editorHost = document.createElement("div");
+  document.body.append(editorHost);
+  const editor = mountConversation({ agent: "julian", doc: seed, editorHost, shelf });
+  const navigate = vi.fn();
+  const offerCreate = vi.fn();
+  const detach = installRecordLinks(editorHost, { shelf: () => shelf, navigate, offerCreate });
+  return { editorHost, navigate, offerCreate, teardown: () => { detach(); editor.destroy(); editorHost.remove(); } };
+};
+
+test("two adjacent links really do render as ONE span — the premise of the gate below", () => {
+  const { editorHost, teardown } = mountAdjacent();
+  try {
+    const spans = editorHost.querySelectorAll<HTMLElement>(".record-link");
+    // If this ever becomes 2, the renderer stopped coalescing and the gate below is guarding a
+    // corpse. Assert the premise so that discovery is a failure here, not a silent pass there.
+    expect(spans.length).toBe(1);
+    expect(spans[0]!.textContent).toBe("[[margin]][[margin]]");
+  } finally { teardown(); }
+});
+
+test("a coalesced span INVENTS NO NAME: no click offers to create a name nobody typed", () => {
+  const { editorHost, navigate, offerCreate, teardown } = mountAdjacent();
+  try {
+    editorHost.querySelector<HTMLElement>(".record-link")!.click();
+    // The old code called offerCreate({name: "margin]][[margin", ...}) here. Refusing is the
+    // whole fix: absence refuses, it never substitutes.
+    expect(offerCreate).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  } finally { teardown(); }
+});
+
+test("a coalesced span SAYS SO on hover, rather than lying about one name or saying nothing", () => {
+  const { editorHost, teardown } = mountAdjacent();
+  try {
+    const span = editorHost.querySelector<HTMLElement>(".record-link")!;
+    span.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    expect(span.title).toMatch(/2 record links/);
+    // The specific lie the old code told: a name that resolves, reported as unknown.
+    expect(span.title).not.toMatch(/no record by this name/i);
+  } finally { teardown(); }
+});
+
 test("GATE 5: backlinks arriving render the foot; zero backlinks render nothing", () => {
   const arrived = document.createElement("div");
-  createBacklinksFootPresenter(arrived).render([{ record: "source", handle: "h1", snippet: "cites [[target]] here" }]);
+  createBacklinksFootPresenter(arrived, SEAT).render([{ record: "source", handle: "h1", snippet: "cites [[target]] here" }]);
   expect(arrived.textContent).toContain("Referenced by");
   expect(arrived.textContent).toContain("source");
 
   const zero = document.createElement("div");
-  createBacklinksFootPresenter(zero).render([]);
+  createBacklinksFootPresenter(zero, SEAT).render([]);
   expect(zero.textContent).toBe("");
 });
 
 test("GATE 5 negative arm: a failed fetch renders nothing AND is distinguishable from zero", () => {
   const zero = document.createElement("div");
-  createBacklinksFootPresenter(zero).render([]);
+  createBacklinksFootPresenter(zero, SEAT).render([]);
 
   const failed = document.createElement("div");
-  createBacklinksFootPresenter(failed).render(null);
+  createBacklinksFootPresenter(failed, SEAT).render(null);
 
   // Both are visually empty -- that is the whole reason this arm exists to be checked.
   expect(failed.textContent).toBe("");

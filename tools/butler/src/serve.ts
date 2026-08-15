@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { idleWatch, type IdleExit } from "./idle.ts";
 import { createRecord, type RecordOptions, type ServedRecord } from "./server.ts";
 import { refusalFor, resolve as resolveName, shelfFor, type Shelf } from "../../zettel-cli/src/shelf.ts";
-import { backlinksTo, createSweep, diskIo } from "../../zettel-cli/src/links-verb.ts";
+import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, shelfPage } from "./shelf-page.ts";
 
@@ -145,9 +145,10 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
   // refreshed -- hits pay nothing.
   let shelf: Shelf = shelfFor(roots);
 
-  // Hoisted beside the shelf, at serveRoots scope — one cache per process, so a second request
-  // for a record nothing has touched costs nothing. See createSweep: keyed by txn count.
-  const linkSweep = createSweep(diskIo);
+  // Hoisted beside the shelf, at serveRoots scope — one sweeper per process, so a second request
+  // for a record nothing has touched costs nothing (the cache it keeps warm lives in the sweeper;
+  // see createSweep, keyed by txn count). Nothing is spawned until the first backlinks question.
+  const linkSweeper = createLinkSweeper();
 
   const lookUp = (name: string): ReturnType<typeof resolveName> => {
     const first = resolveName(shelf, name);
@@ -337,15 +338,26 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
     // BACKLINKS ARE A READING, SERVED WHERE THE FILESYSTEM IS. The browser resolves names
     // itself (shelf-names.ts bundles), but "what links here" needs every record on the shelf,
     // which only this process can read. Nothing is written.
+    //
+    // AND IT IS SWEPT SOMEWHERE ELSE. A cold sweep is seconds of CRDT replay (9.1s measured on
+    // this repository's own shelf), and node is single-threaded: swept here, this route would
+    // stop every SSE frame and every txn POST for every seat on this server while one reader's
+    // page loaded its foot. `linkSweeper` answers from a process of its own; see
+    // links-sweeper-child.ts. A FAILED SWEEP IS A 503 WITH A SENTENCE, never `{backlinks: []}` --
+    // "nobody cites this" and "I could not look" are different answers, and newsprint's
+    // `fetchBacklinks` is built to tell them apart.
     if (req.method === "GET" && hit.rest === "/backlinks") {
-      const found = backlinksTo(shelf, doc, linkSweep).filter((back) => back.from.path !== doc.path);
-      return sendJson(res, 200, JSON.stringify({
-        backlinks: found.map((back) => ({
-          record: back.from.name,
-          handle: back.site.handle,
-          snippet: back.snippet,
+      void linkSweeper.backlinksTo(shelf, doc).then(
+        (all) => sendJson(res, 200, JSON.stringify({
+          backlinks: all
+            // A record citing itself is not news, and the sweeper carries `path` so this stays a
+            // comparison of paths rather than of names.
+            .filter((back) => back.path !== doc.path)
+            .map((back) => ({ record: back.record, handle: back.handle, snippet: back.snippet })),
         })),
-      }));
+        (err: Error) => sendJson(res, 503, JSON.stringify({ error: `the link sweep could not be read: ${err.message}` })),
+      );
+      return;
     }
 
     // THE PAGE, AND WHY THE TRAILING SLASH IS LOAD-BEARING. `index.html` references its stylesheet
@@ -379,6 +391,9 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
     for (const record of records.values()) record.close();
     records.clear();
     idle.stop();
+    // The sweeper exists for this server and dies with it. It also watches its own channel (see
+    // links-sweeper-child.ts) for the case where this line never runs.
+    linkSweeper.close();
   });
   return server;
 };

@@ -27,13 +27,22 @@ export interface BacklinksFootPresenter {
   render(rows: readonly BacklinkRow[] | null): void;
 }
 
-export const createBacklinksFootPresenter = (host: HTMLElement): BacklinksFootPresenter => ({
+/**
+ * @param search this page's own `location.search`, carried onto every row's href.
+ *
+ * THE SEAT TRAVELS OR THE LINK IS A DEAD END — the same sentence documents-pane.tsx's `Row`
+ * carries, and for the same reason: this surface refuses a seatless URL outright, so a backlink
+ * that drops `?as=` hands the reader a page that looks like navigation and then declines to be an
+ * editor. Taken as a parameter rather than read from `location` here so this module stays
+ * importable by a test (main.ts is not, which is why this file exists at all).
+ */
+export const createBacklinksFootPresenter = (host: HTMLElement, search: string): BacklinksFootPresenter => ({
   render(rows) {
     if (rows === null) {
       host.dataset["backlinks"] = "error";
       return;
     }
     host.dataset["backlinks"] = "ok";
-    render(h(BacklinksFoot, { backlinks: rows }), host);
+    render(h(BacklinksFoot, { backlinks: rows, search }), host);
   },
 });

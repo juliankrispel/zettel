@@ -86,7 +86,17 @@ export interface Backlink {
   readonly snippet: string;
 }
 
-/** Every occurrence, anywhere on the shelf, whose name resolves to `target`. */
+/**
+ * Every occurrence, anywhere on the shelf, whose name resolves to `target`.
+ *
+ * SYNCHRONOUS, WHICH IS RIGHT HERE AND WRONG IN A SERVER. A cold sweep loads and replays every
+ * record on the shelf: measured on this repository's own shelf (20 records) it is 9.1 SECONDS,
+ * 4.5s of which is one record — and none of that time is I/O it could await, it is CRDT replay
+ * burning a core. `zettel links` owns its process and has nothing else to serve, so blocking
+ * blocks only the person who asked. A process holding other people's seats must never call this
+ * on its own thread; `links-sweeper.ts` is the door that keeps that structural rather than
+ * remembered.
+ */
 export const backlinksTo = (shelf: Shelf, target: Shelved, sweep: Sweep): readonly Backlink[] => {
   const out: Backlink[] = [];
   for (const source of shelf.docs) {
