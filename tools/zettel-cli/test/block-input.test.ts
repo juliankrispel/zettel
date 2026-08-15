@@ -6,7 +6,12 @@ const live = (h: string) => (h === "julian:1204" ? "list" : null);   // RULING B
 const ok = (blocks: unknown) => validateBlocks(blocks as never, live, null);
 
 test("a parent label defined earlier resolves", () => {
-  ok(parseBlocks('[{"id":"a","kind":"list-item","text":"x"},{"text":"y","parent":"a"}]'));
+  // FIX ROUND 1: this fixture used to put a parentless "list-item" at root, which the
+  // Critical fix now correctly refuses (root cannot contain list-item) -- it was passing
+  // only because the null-parent-skips-containment bug swallowed the violation before this
+  // test's actual property (label resolution) was ever exercised. "list" containing
+  // "list-item" exercises the same label-resolution path without relying on the bug.
+  ok(parseBlocks('[{"id":"a","kind":"list","text":""},{"kind":"list-item","text":"y","parent":"a"}]'));
 });
 
 test("a forward parent reference refuses, naming the label", () => {
@@ -119,5 +124,39 @@ test("a live handle parent is containment-checked like any other parent", () => 
   assert.throws(
     () => validateBlocks(parseBlocks('[{"kind":"heading-2","text":"x","parent":"julian:1204"}]'), typeOf, null),
     /list cannot contain heading-2/,
+  );
+});
+
+// --- Fix round 1 (2026-08-15): a null parent means "check against root", never "skip the
+// check". Ruling B said "there is no branch that skips containment" -- this closes the one
+// branch the ruling didn't name: no `parent`, and no placement parent either. ---
+
+test("a parentless list-item refuses, naming root", () => {
+  assert.throws(
+    () => ok(parseBlocks('[{"kind":"list-item","text":"orphan"}]')),
+    /root cannot contain list-item/,
+  );
+});
+
+test("a parentless paragraph still passes", () => {
+  ok(parseBlocks('[{"kind":"paragraph","text":"x"}]'));
+});
+
+// --- Fix round 1 (2026-08-15): "absence refuses; it never substitutes" (house law). A
+// present-but-wrong-typed field is a caller who meant something and typed it wrong -- refuse
+// by naming the field and the block, rather than silently falling back to a default that
+// writes something they did not ask for. ---
+
+test("a non-string 'kind' refuses, naming the block and the field", () => {
+  assert.throws(
+    () => parseBlocks('[{"kind":123,"text":"x"}]'),
+    /block 1 has a non-string 'kind'/,
+  );
+});
+
+test("a non-boolean 'checked' refuses, naming the block and the field", () => {
+  assert.throws(
+    () => parseBlocks('[{"text":"x","checked":"true"}]'),
+    /block 1 has a non-boolean 'checked'/,
   );
 });

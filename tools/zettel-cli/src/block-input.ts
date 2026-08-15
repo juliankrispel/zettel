@@ -39,16 +39,50 @@ export const parseBlocks = (json: string): readonly InputBlock[] => {
   if (!Array.isArray(parsed)) {
     throw new Error("zettel append --blocks: expected a JSON array of blocks. Nothing was written.");
   }
-  return parsed.map((raw) => {
+  return parsed.map((raw, index) => {
     const o = (raw ?? {}) as Record<string, unknown>;
+    // FIX ROUND 1 (Critical, from the shipped-code review): absence refuses; it never
+    // substitutes. A field that is genuinely ABSENT keeps its documented default (`kind` ->
+    // "paragraph", `spans` -> []) -- that is the one case where filling in a value is not a
+    // substitution, because nothing was said. A field that IS present but the wrong type is a
+    // caller who meant something and typed it wrong; defaulting it past that would write
+    // something they did not ask for into an append-only record, so it refuses instead,
+    // naming the field and the block.
+    const name = typeof o["id"] === "string" ? `block '${o["id"]}'` : `block ${index + 1}`;
+    const wrongType = (field: string, expected: string): never => {
+      throw new Error(`zettel append --blocks: ${name} has a non-${expected} '${field}'. Nothing was written.`);
+    };
+    const str = (field: string): string | undefined => {
+      const v = o[field];
+      if (v === undefined) return undefined;
+      if (typeof v !== "string") wrongType(field, "string");
+      return v as string;
+    };
+    const bool = (field: string): boolean | undefined => {
+      const v = o[field];
+      if (v === undefined) return undefined;
+      if (typeof v !== "boolean") wrongType(field, "boolean");
+      return v as boolean;
+    };
+
+    const kind = str("kind") ?? "paragraph";           // documented default: absence, not substitution
+    const text = str("text") ?? "";                     // documented default: absence, not substitution
+    const spansRaw = o["spans"];
+    if (spansRaw !== undefined && !Array.isArray(spansRaw)) wrongType("spans", "array");
+    const spans = (spansRaw as InputBlock["spans"] | undefined) ?? [];  // documented default: absence
+    const id = str("id");
+    const parent = str("parent");
+    const checked = bool("checked");
+    const lang = str("lang");
+
     return {
-      kind: typeof o["kind"] === "string" ? o["kind"] : "paragraph",
-      text: typeof o["text"] === "string" ? o["text"] : "",
-      spans: Array.isArray(o["spans"]) ? (o["spans"] as InputBlock["spans"]) : [],
-      ...(typeof o["id"] === "string" ? { id: o["id"] } : {}),
-      ...(typeof o["parent"] === "string" ? { parent: o["parent"] } : {}),
-      ...(typeof o["checked"] === "boolean" ? { checked: o["checked"] } : {}),
-      ...(typeof o["lang"] === "string" ? { lang: o["lang"] } : {}),
+      kind,
+      text,
+      spans,
+      ...(id !== undefined ? { id } : {}),
+      ...(parent !== undefined ? { parent } : {}),
+      ...(checked !== undefined ? { checked } : {}),
+      ...(lang !== undefined ? { lang } : {}),
     };
   });
 };
@@ -84,8 +118,15 @@ export const validateBlocks = (
       if (seen.has(block.id)) fail(`block ${index + 1} reuses label '${block.id}'`);
     }
 
-    const parentType = ((): string | null => {
-      if (block.parent === undefined) return placementParentType;
+    // FIX ROUND 1 (Critical, from the shipped-code review): a null parent means "no declared
+    // parent", never "no containment check". `shadowTypeFor` in corrections.ts already treats
+    // an undeclared parent as ROOT, not as an exemption -- this matches that convention, and
+    // it keeps containment enforced in exactly one place (the `canContain` call below) rather
+    // than making every future caller of `validateBlocks` responsible for remembering to pass
+    // `"root"` instead of `null`. There is now no branch that returns anything but a real
+    // parent TYPE, so there is no branch left that can skip the check that follows.
+    const parentType = ((): string => {
+      if (block.parent === undefined) return placementParentType ?? "root";
       const local = seen.get(block.parent);
       if (local !== undefined) return local;
       if (HANDLE_SHAPED.test(block.parent)) {
@@ -95,14 +136,14 @@ export const validateBlocks = (
         // the writer has the least idea what it is parenting into.
         const type = typeOfHandle(block.parent);
         if (type === null) {
-          fail(`${name} names parent '${block.parent}', which is not a live block in this record`);
+          return fail(`${name} names parent '${block.parent}', which is not a live block in this record`);
         }
         return type;
       }
       return fail(`${name} names parent '${block.parent}', which is not defined above it`);
     })();
 
-    if (parentType !== null && !canContain(parentType, block.kind)) {
+    if (!canContain(parentType, block.kind)) {
       fail(`${parentType} cannot contain ${block.kind}, so ${name} is not a valid child`);
     }
 
