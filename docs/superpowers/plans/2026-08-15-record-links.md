@@ -931,6 +931,7 @@ from a stable answer."
 - Modify: `tools/zettel-cli/src/help.ts:211` (VERBS entry)
 - Modify: `tools/zettel-cli/package.json` (`0.15.0` → `0.16.0`)
 - Modify: `tools/zettel-cli/CHANGELOG.md`
+- Create: `tools/zettel-cli/test/txn-digest.ts` (shared byte-identity helper, reused by Tasks 6 and 9)
 - Modify: `tools/zettel-cli/test/links-verb.test.ts` (verb output + gate 5)
 
 **Interfaces:**
@@ -965,24 +966,42 @@ test("links on the target shows the source as inbound", () => {
 });
 
 test("GATE 5: reading never writes — a full links reading leaves every txn directory byte-identical", () => {
-  const digest = (): string => {
-    const parts: string[] = [];
-    for (const record of [SOURCE, TARGET]) {
-      const txns = join(record, "txns");
-      for (const name of (readdirSync(txns, { recursive: true }) as string[]).sort()) {
-        const full = join(txns, name);
-        if (statSync(full).isDirectory()) continue;
-        parts.push(`${name}:${createHash("sha256").update(readFileSync(full)).digest("hex")}`);
-      }
-    }
-    return createHash("sha256").update(parts.join("\n")).digest("hex");
-  };
-
+  const digest = (): string => digestOf(SOURCE) + digestOf(TARGET);
   const before = digest();
   run(["links", SOURCE]);
   run(["links", TARGET, "--json"]);
   assert.equal(digest(), before, "a links reading wrote to a record");
 });
+```
+
+**First create the shared helper**, `tools/zettel-cli/test/txn-digest.ts`. Tasks 6 and 9 both assert byte-identity too, and three copies of this would be three chances to hash a different set of files and call it the same evidence:
+
+```ts
+// tools/zettel-cli/test/txn-digest.ts
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * A record's bytes, as one digest: base.json plus every transaction file, name-sorted.
+ *
+ * Shared by every "reading never writes" gate. Names ride into the hash alongside contents, so
+ * a file that appears or vanishes changes the digest even if the remaining bytes are identical.
+ */
+export const digestOf = (record: string): string => {
+  const parts: string[] = [];
+  const txns = join(record, "txns");
+  for (const name of (readdirSync(txns, { recursive: true }) as string[]).sort()) {
+    const full = join(txns, name);
+    if (statSync(full).isDirectory()) continue;
+    parts.push(`${name}:${createHash("sha256").update(readFileSync(full)).digest("hex")}`);
+  }
+  parts.push(`base.json:${createHash("sha256").update(readFileSync(join(record, "base.json"))).digest("hex")}`);
+  return createHash("sha256").update(parts.join("\n")).digest("hex");
+};
+```
+
+`txn-digest.ts` is not a `*.test.ts` file, so it is a helper rather than a suite and the reachability gate does not demand it run on its own — the same shape as the existing `test/shell-words.ts` and `test/stub-routes.ts` helpers.
 ```
 
 - [ ] **Step 2: Run to verify they fail**
@@ -1145,6 +1164,7 @@ Newsprint's "Referenced by" foot needs inbound links, which requires sweeping th
 **Files:**
 - Modify: `tools/butler/src/serve.ts:328` (the route, after `const doc = hit.found.doc;`)
 - Test: `tools/zettel-cli/test/links-resolve.test.ts` (extend — it already stands a `serveRoots` up)
+- Consumes the shared `digestOf` helper from `tools/zettel-cli/test/txn-digest.ts` (created in Task 5) — import it, do not redefine it
 
 **Interfaces:**
 - Consumes: `createSweep`, `diskIo`, `backlinksTo` from `../../zettel-cli/src/links-verb.ts`.
@@ -1708,27 +1728,15 @@ Expected: the directory exists, 45 transaction files, and four distinct names (`
 // tools/zettel-cli/test/links-round-trip.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { shelfFor } from "../src/shelf.ts";
 import { linksIn, outcomeFor } from "../src/links.ts";
 import { createSweep, diskIo } from "../src/links-verb.ts";
+import { digestOf } from "./txn-digest.ts"; // created in Task 5 — do not redefine it here
 
 const SPECIMEN = join(homedir(), "projects/games/Terradon/docs/zettel/weird-machines-thesis.zettel");
-
-const digestOf = (record: string): string => {
-  const txns = join(record, "txns");
-  const parts: string[] = [];
-  for (const name of (readdirSync(txns, { recursive: true }) as string[]).sort()) {
-    const full = join(txns, name);
-    if (statSync(full).isDirectory()) continue;
-    parts.push(`${name}:${createHash("sha256").update(readFileSync(full)).digest("hex")}`);
-  }
-  parts.push(`base.json:${createHash("sha256").update(readFileSync(join(record, "base.json"))).digest("hex")}`);
-  return createHash("sha256").update(parts.join("\n")).digest("hex");
-};
 
 test("GATE 4: the corpus that exists today reads as linked, with zero record bytes changed", { skip: !existsSync(SPECIMEN) && "specimen not present on this machine" }, () => {
   // A COPY. The specimen is a real record in another repo and this test must not be able to
