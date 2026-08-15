@@ -455,7 +455,10 @@ export const VERBS: Record<string, VerbHelp> = {
   stat: {
     usage: "zettel stat <dir>",
     example: "zettel stat thesis.zettel",
-    prose: "Prints growth statistics as one line of JSON.",
+    prose: "Prints growth statistics as one line of JSON, including a 'doors' object " +
+      "counting live transactions by the surface that wrote them (append/markdown, " +
+      "append/blocks, image, comment, init, ...) -- a txn with no door is pre-instrument, " +
+      "and a derived transaction (invert/compose) is excluded rather than counted.",
   },
 };
 

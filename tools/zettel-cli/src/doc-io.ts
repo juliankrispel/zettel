@@ -78,3 +78,12 @@ export const withTxnMessage = (file: TxnFile, message: string | null): TxnFile =
     json: txnToJson({ ...env, meta: { ...env.meta, message } }),
   };
 };
+
+// The DOOR is which surface wrote; `meta.origin` is which builder built. One fact per field,
+// and additive: a txn with no `door` is PRE-INSTRUMENT, structurally, with no ambiguity for a
+// count to inherit. Spreads `...env.meta` first so it composes with `withTxnMessage` in either
+// order rather than clobbering whichever ran first.
+export const withTxnDoor = (file: TxnFile, door: string): TxnFile => {
+  const env = txnFromJson(file.json);
+  return { name: file.name, json: txnToJson({ ...env, meta: { ...env.meta, door } }) };
+};

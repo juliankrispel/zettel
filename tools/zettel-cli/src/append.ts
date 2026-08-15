@@ -2,7 +2,7 @@ import { Client, listDepthOf } from "../../collab-proto/src/client-core.ts";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
 import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { serializePositionId, type Doc } from "@zettel/model";
-import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
+import { readDir, withTxnDoor, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { bodyReadings, blockReading } from "./reading.ts";
 import { appendPlacement } from "./structured-writes.ts";
 import { readStructuredInput } from "./structured-input.ts";
@@ -21,6 +21,14 @@ export interface AppendOptions {
   readonly blocks?: string | null;
   /** The user-facing verb whose placement flag is being resolved. */
   readonly placementDoor?: "append" | "image";
+  /**
+   * `meta.door` for the write this call mints — a PARAMETER of the call, never a constant read
+   * off `cmdAppend` itself: `cmdImage` reaches the record THROUGH this function, and a door
+   * stamped as a constant in here would label every image write append/markdown, silently
+   * swallowing a door from the count. Defaults to `append/blocks` or `append/markdown` based on
+   * which input this call actually used.
+   */
+  readonly door?: string;
   /** Runs after parsing/placement validation but before the transaction becomes durable. */
   readonly prepareWrite?: () => void;
 }
@@ -123,7 +131,8 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
       ? client.append(markdown, Date.now())
       : client.appendAt(markdown, placement.at, placement.parent, Date.now());
   }
-  const file = withTxnMessage(minted, opts.message ?? null);
+  const door = opts.door ?? (blocksInput !== null ? "append/blocks" : "append/markdown");
+  const file = withTxnDoor(withTxnMessage(minted, opts.message ?? null), door);
   // Echo the seat: a seat you cannot see is a seat you cannot notice is wrong, and in an
   // append-only record noticing late is noticing too late.
   const placed = placement.target === null ? "" : ` ${opts.before !== null && opts.before !== undefined ? "before" : "after"} ${placement.target}`;

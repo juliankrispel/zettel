@@ -18,7 +18,7 @@ import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
 import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
-import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
+import { readDir, withTxnDoor, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdImage } from "./image.ts";
@@ -397,12 +397,16 @@ const beatCount = (n: number): string => (n > 1 ? ` · ${n} beats` : "");
 // writes NOTHING. Every file is built first -- and building is what commits each beat to the
 // in-memory doc and allocates its counters -- so a throw on beat 3 cannot leave beats 1 and 2
 // on disk as a half-delivered answer. The disk writes happen only once all of them exist.
+// `door` is a PARAMETER, not a constant read off this function: `buildBeats` is shared by
+// `cmdReply` and `cmdAnswer`, and a door stamped as a constant in here would label every
+// answer a reply (or vice versa), silently swallowing a door from `stat`'s count.
 const buildBeats = (
   c: Client,
   thread: string,
   markdown: string,
   seats: readonly string[],
   message: string | null,
+  door: string,
 ): TxnFile[] => {
   const beats = splitBeats(markdown);
   if (beats.length === 0) {
@@ -410,7 +414,7 @@ const buildBeats = (
       "the reply has no text -- only `---` separators. Nothing was written.",
     );
   }
-  return beats.map((beat) => withTxnMessage(c.replyMarkdown(thread, beat, Date.now(), seats), message));
+  return beats.map((beat) => withTxnDoor(withTxnMessage(c.replyMarkdown(thread, beat, Date.now(), seats), message), door));
 };
 
 const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
@@ -448,8 +452,8 @@ const cmdComment = async (
   const rawReply = textArg
     ? c.replyMarkdown(thread, textArg, Date.now(), await mintableSeats(c.doc, butler))
     : null;
-  const file = withTxnMessage(rawFile, message);
-  const reply = rawReply === null ? null : withTxnMessage(rawReply, message);
+  const file = withTxnDoor(withTxnMessage(rawFile, message), "comment");
+  const reply = rawReply === null ? null : withTxnDoor(withTxnMessage(rawReply, message), "comment");
   writeTxn(dir, file);
   if (reply) writeTxn(dir, reply);
   console.log(`commented ${handle} → thread ${thread}${reply ? summoned(reply) : ""}${actingSuffix()}`);
@@ -488,7 +492,7 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
     Date.now(),
   );
   const anchorImpacts = revisionAnchorImpacts(beforeDoc, c.doc);
-  writeTxn(dir, withTxnMessage(result.file, message));
+  writeTxn(dir, withTxnDoor(withTxnMessage(result.file, message), "revise"));
   console.log(`revised ${handle}${actingSuffix()}`);
   if (!result.preservedMarker || result.insertedBlocks !== 1) {
     // A RECEIPT MUST NAME THE PROPERTY AT RISK, not the easy one. This line used to read
@@ -576,7 +580,7 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
   const beforeDoc = client.doc;
   const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, Date.now());
   const anchorImpacts = revisionAnchorImpacts(beforeDoc, client.doc);
-  writeTxn(dir, withTxnMessage(raw, opts.message));
+  writeTxn(dir, withTxnDoor(withTxnMessage(raw, opts.message), "revise"));
   const impactReceipt = anchorImpacts.length === 0 ? "" : `\n${renderRevisionAnchorImpacts(anchorImpacts)}`;
   process.stdout.write(
     `revised span ${target.span}${actingSuffix()}${impactReceipt}\nreplaced bytes follow:\n${replacedText}`,
@@ -629,7 +633,7 @@ const cmdRemove = (dir: string, handles: readonly string[], message: string | nu
 
   for (const { block } of removals) {
     const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, Date.now());
-    writeTxn(dir, withTxnMessage(file, message));
+    writeTxn(dir, withTxnDoor(withTxnMessage(file, message), "remove"));
   }
 
   // The payload owns EOF. console.log would append a newline the record did not contain and turn
@@ -666,7 +670,7 @@ const cmdReply = async (
   if (target.kind !== "thread" && target.kind !== "reply") {
     throw new Error(`reply: unreachable — requireHandle's accept guarantees the grain`);
   }
-  const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message);
+  const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message, "reply");
   for (const file of files) writeTxn(dir, file);
   console.log(`replied to ${target.thread.handle}${target.kind === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
 };
@@ -718,7 +722,7 @@ const cmdAnswer = async (
       console.error(`zettel: could not acknowledge presence lease for ${targetArg}: ${(err as Error).message}`);
     }
   }
-  const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message);
+  const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message, "answer");
   for (const file of files) writeTxn(dir, file);
   await postWorking(butler, { seat: self, thread, file: wakeContext.thread === null ? null : targetArg }, true);
   console.log(`answered ${targetArg} in ${thread}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
@@ -734,7 +738,7 @@ const cmdResolve = (dir: string, handle: string, message: string | null): void =
   // The courtesy is announced — an unannounced grain change is the defect the law forbids.
   const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve" });
   const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-  writeTxn(dir, withTxnMessage(c.resolve(thread, Date.now()), message));
+  writeTxn(dir, withTxnDoor(withTxnMessage(c.resolve(thread, Date.now()), message), "resolve"));
   console.log(`resolved ${thread}${target.kind === "reply" ? ` via reply=${target.handle}` : ""}${actingSuffix()}`);
 };
 
@@ -770,7 +774,7 @@ const cmdReact = (
       );
     }
     const thread = first.kind === "reply" ? first.thread.handle : first.handle;
-    writeTxn(dir, withTxnMessage(c.react(thread, first.handle, emoji, !off, Date.now()), message));
+    writeTxn(dir, withTxnDoor(withTxnMessage(c.react(thread, first.handle, emoji, !off, Date.now()), message), "react"));
     console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${first.handle}${actingSuffix()}`);
     return;
   }
@@ -797,7 +801,7 @@ const cmdReact = (
       `Pass 'zettel react ${dir} ${inner.handle} ${emoji}' to react to it where it lives.`,
     );
   }
-  writeTxn(dir, withTxnMessage(c.react(first.handle, inner.handle, emoji, !off, Date.now()), message));
+  writeTxn(dir, withTxnDoor(withTxnMessage(c.react(first.handle, inner.handle, emoji, !off, Date.now()), message), "react"));
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${inner.handle}${actingSuffix()}`);
 };
 
@@ -822,7 +826,7 @@ const cmdRetract = (dir: string, first: string, second: string | undefined, mess
         `Pass 'zettel retract ${dir} ${reply.handle}' to retract it where it lives.`,
       );
     }
-    writeTxn(dir, withTxnMessage(c.retractReply(thread.handle, reply.handle, Date.now()), message));
+    writeTxn(dir, withTxnDoor(withTxnMessage(c.retractReply(thread.handle, reply.handle, Date.now()), message), "retract"));
     console.log(`retracted reply ${reply.handle} in ${thread.handle}${actingSuffix()}`);
     return;
   }
@@ -832,11 +836,11 @@ const cmdRetract = (dir: string, first: string, second: string | undefined, mess
   // order to retract that reply, and report success — see the spec's Law section.
   const target = requireHandle(c.doc, dir, first, { accept: ["thread", "reply"], door: "retract" });
   if (target.kind === "reply") {
-    writeTxn(dir, withTxnMessage(c.retractReply(target.thread.handle, target.handle, Date.now()), message));
+    writeTxn(dir, withTxnDoor(withTxnMessage(c.retractReply(target.thread.handle, target.handle, Date.now()), message), "retract"));
     console.log(`retracted reply ${target.handle} in ${target.thread.handle}${actingSuffix()}`);
     return;
   }
-  writeTxn(dir, withTxnMessage(c.retractThread(target.handle, Date.now()), message));
+  writeTxn(dir, withTxnDoor(withTxnMessage(c.retractThread(target.handle, Date.now()), message), "retract"));
   console.log(`retracted thread ${target.handle}${actingSuffix()}`);
 };
 
@@ -912,6 +916,20 @@ const cmdStat = (dir: string): void => {
   const bytes = serialize(doc).length;
   const runs = [...allRuns(doc)];
   const atoms = runs.reduce((n, r) => n + (r.kind === "text" ? r.text.length : 1), 0);
+  // Bucket by `meta.door` — the SURFACE that wrote, not `meta.origin` (the builder that built).
+  // A derived transaction (`invert(...)`, `compose(...)`) copies `...meta` from the act it
+  // derives from, so it carries a door too, but it is not itself a door WRITE — someone typed
+  // one command, and it would double-count that command's door to also count its inverse.
+  // Excluded, not folded into `(pre-instrument)`: absence of `door` means pre-instrument, a
+  // derived origin means something else entirely, and the two must never be conflated.
+  const doors: Record<string, number> = {};
+  for (const t of txns) {
+    const env = JSON.parse(t.json) as { meta?: { origin?: string; door?: string } };
+    const origin = env.meta?.origin ?? "";
+    if (origin.startsWith("invert(") || origin.startsWith("compose(")) continue;
+    const door = env.meta?.door ?? "(pre-instrument)";
+    doors[door] = (doors[door] ?? 0) + 1;
+  }
   const stat = {
     docBytes: bytes,
     runs: runs.length,
@@ -919,6 +937,7 @@ const cmdStat = (dir: string): void => {
     runsPer1000Atoms: atoms ? +((runs.length * 1000) / atoms).toFixed(2) : 0,
     markOps: allMarkOps(doc).length,
     txnFiles: txns.length,
+    doors,
     loadMs,
   };
   console.log(JSON.stringify(stat));
@@ -1220,7 +1239,7 @@ const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: s
     // agent NAME, so a lower-sorting seat could never change an incumbent's mark -- while this
     // line printed success. Retirement does not compete, so it does not need to outrank.
     const { file, retired } = c.replaceMarkerMark(range.markerOffset, name, value, Date.now());
-    writeTxn(dir, withTxnMessage(file, message));
+    writeTxn(dir, withTxnDoor(withTxnMessage(file, message), "mark"));
     const folds = FOLDED_BY[name] ?? "no known reader folds this mark";
     console.log(`set ${name} = ${JSON.stringify(value)} on ${target}${actingSuffix()} — ${folds}`);
     if (retired.length > 0) {
@@ -1262,7 +1281,7 @@ const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: s
   }
   const op = c.doc.markOps.find((o) => serializePositionId(o.id) === chosen!.mark);
   if (op === undefined) throw new Error(`zettel mark: ${chosen.mark} is not a mark in this record`);
-  writeTxn(dir, withTxnMessage(c.unsetMarkerMark(op, Date.now()), message));
+  writeTxn(dir, withTxnDoor(withTxnMessage(c.unsetMarkerMark(op, Date.now()), message), "mark"));
   console.log(`unset ${chosen.type} on ${target}${actingSuffix()} — retired ${chosen.mark} by name`);
 };
 
