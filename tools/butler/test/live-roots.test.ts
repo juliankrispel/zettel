@@ -108,11 +108,24 @@ test("GATE 4: a colliding root lengthens the name, and the OLD short name stops 
   let roots = [first];
   const { base, stop } = await serving(() => ({ kind: "ok", roots }));
   try {
-    assert.equal((await fetch(`${base}/margin/doc`)).status, 200, "unique, so it resolves");
+    // ONE SEGMENT, AND THAT IS THE WHOLE REASON THIS GATE WORKS. `split()` walks the path
+    // longest-first, so `/margin/doc` asks for `margin/doc` FIRST -- a miss -- and the miss path
+    // re-walks the roots, leaving the shelf already fresh by the time `margin` is tried. A
+    // two-segment request therefore passes under miss-only invalidation, which is exactly the
+    // implementation this gate exists to fail. `/margin/` consults the shelf ONCE, on a hit, and
+    // nothing refreshes it on the way.
+    //
+    // 404 IS THE PASS HERE, and it is a 404 with a body: no static dir is mounted in this fixture,
+    // so a resolved name with no record route left to answer it says `no route for GET /`. That is
+    // what distinguishes it from `no document named ...`, which is what a name that did NOT
+    // resolve would say -- without checking the body, the before-leg would pass on a broken shelf.
+    const before = await fetch(`${base}/margin/`);
+    assert.equal(before.status, 404, "unique, so it resolves -- and then finds no route");
+    assert.match(JSON.stringify(await before.json()), /no route for/u, "resolved, not unknown");
     roots = [first, second];
     // Miss-only invalidation passes every other gate here and fails this one: `margin` still HITS
     // the stale shelf, and would be served as though it named one document.
-    assert.equal((await fetch(`${base}/margin/doc`)).status, 409, "ambiguity refuses, never guesses");
+    assert.equal((await fetch(`${base}/margin/`)).status, 409, "ambiguity refuses, never guesses");
   } finally { await stop(); }
 });
 

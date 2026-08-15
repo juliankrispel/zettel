@@ -181,6 +181,61 @@ test("when the seats are known the page does not nag about seats", () => {
   assert.doesNotMatch(html, /no seat is stored/i, `got:\n${html}`);
 });
 
+// ── AN ABSENCE MUST NEVER BE UNEXPLAINED, AND THE EXPLANATION IS UNTRUSTED TEXT ────────────────
+//
+// The trouble is reported in three places -- the handshake, this page, and `zettel serve --status`
+// -- so a shelf that is short for a reason says the reason wherever a person is looking. `shelfPage`
+// is a PURE FUNCTION, so these need no server: roots and reasons in, markup out.
+//
+// The second gate is the one nobody was watching. A root's path and a walk's failure reason both
+// come from the FILESYSTEM and from `node:fs`'s error text, neither of which is a trusted
+// vocabulary -- a folder may legitimately be called `a&b<c` -- and a branch whose whole subject is
+// unexplained absences must not answer one with broken markup.
+
+test("an unreachable root is named on the page, with its reason and what it costs the list", () => {
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel", seat: "julian" }],
+    ["/notes", "/Volumes/usb"],
+    {
+      unreachable: [{ root: "/Volumes/usb", reason: "does not exist or cannot be read (ENOENT)." }],
+      rootsProblem: null,
+    },
+  );
+  assert.ok(html.includes("/Volumes/usb"), `the root that went away must be NAMED, got:\n${html}`);
+  assert.match(html, /does not exist or cannot be read \(ENOENT\)/, `and the reason given, got:\n${html}`);
+  assert.match(html, /missing from this list/i, `and what it costs the list said, got:\n${html}`);
+  assert.ok(html.includes(">margin<"), `while the reachable root keeps its documents, got:\n${html}`);
+});
+
+test("an unreadable roots file is a DIFFERENT sentence from an unreachable root", () => {
+  // Two problems with two remedies: a folder is fixed by fixing the folder, a config by fixing the
+  // file. One sentence about both would leave the reader guessing which they have.
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel" }], ["/notes"],
+    { unreachable: [], rootsProblem: "/c/zettel/roots.json is not valid JSON: Unexpected end of input" },
+  );
+  assert.match(html, /your roots file could not be read/i, `the config must be named, got:\n${html}`);
+  assert.match(html, /not valid JSON/, `with the reason, got:\n${html}`);
+  assert.match(html, /last ones this server could see/i, `and the list explained, got:\n${html}`);
+  assert.doesNotMatch(html, /missing from this list/i, `no FOLDER is unreachable here, got:\n${html}`);
+});
+
+test("a root path and a failure reason are escaped, exactly as a document name is", () => {
+  const html = shelfPage(
+    [], ["/notes"],
+    {
+      unreachable: [{ root: "/vol/<script>alert(1)</script>&x", reason: "gone <b>&</b> unreadable" }],
+      rootsProblem: "roots.json holds <script>bad()</script> & is not valid JSON",
+    },
+  );
+  assert.ok(!html.includes("<script>alert(1)</script>"), `a root path is text, not markup, got:\n${html}`);
+  assert.ok(!html.includes("<script>bad()</script>"), `and so is a config reason, got:\n${html}`);
+  assert.ok(!html.includes("<b>&</b>"), `and so is a walk's reason, got:\n${html}`);
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;&amp;x"), `escaped, not dropped, got:\n${html}`);
+  assert.ok(html.includes("&lt;script&gt;bad()&lt;/script&gt; &amp; is not valid JSON"), `got:\n${html}`);
+  assert.ok(html.includes("gone &lt;b&gt;&amp;&lt;/b&gt; unreadable"), `got:\n${html}`);
+});
+
 // ── The shelf wears newsprint's clothes, and these two gates are why that is safe ──────────────
 //
 // The page carries its palette and its theme preflight BY VALUE rather than linking the editor's
