@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { idleWatch, type IdleExit } from "./idle.ts";
 import { createRecord, type RecordOptions, type ServedRecord } from "./server.ts";
 import { refusalFor, resolve as resolveName, shelfFor, type Shelf } from "../../zettel-cli/src/shelf.ts";
+import { backlinksTo, createSweep, diskIo } from "../../zettel-cli/src/links-verb.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, shelfPage } from "./shelf-page.ts";
 
@@ -143,6 +144,11 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
   // promise broken. A miss is exactly the moment the cache might be wrong, so that is when it is
   // refreshed -- hits pay nothing.
   let shelf: Shelf = shelfFor(roots);
+
+  // Hoisted beside the shelf, at serveRoots scope — one cache per process, so a second request
+  // for a record nothing has touched costs nothing. See createSweep: keyed by txn count.
+  const linkSweep = createSweep(diskIo);
+
   const lookUp = (name: string): ReturnType<typeof resolveName> => {
     const first = resolveName(shelf, name);
     if (first.kind !== "unknown") return first;
@@ -327,6 +333,20 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
       return sendJson(res, 409, JSON.stringify({ error: refusalFor(hit.found) }));
     }
     const doc = hit.found.doc;
+
+    // BACKLINKS ARE A READING, SERVED WHERE THE FILESYSTEM IS. The browser resolves names
+    // itself (shelf-names.ts bundles), but "what links here" needs every record on the shelf,
+    // which only this process can read. Nothing is written.
+    if (req.method === "GET" && hit.rest === "/backlinks") {
+      const found = backlinksTo(shelf, doc, linkSweep).filter((back) => back.from.path !== doc.path);
+      return sendJson(res, 200, JSON.stringify({
+        backlinks: found.map((back) => ({
+          record: back.from.name,
+          handle: back.site.handle,
+          snippet: back.snippet,
+        })),
+      }));
+    }
 
     // THE PAGE, AND WHY THE TRAILING SLASH IS LOAD-BEARING. `index.html` references its stylesheet
     // and bundle RELATIVELY (`./newsprint.css`). A browser resolves those against the directory of

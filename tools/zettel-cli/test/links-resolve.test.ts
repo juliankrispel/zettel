@@ -4,9 +4,11 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
+import { doc, marker, pid, serialize, text } from "@zettel/model";
 import { serveRoots } from "../../butler/src/serve.ts";
 import { shelfFor } from "../src/shelf.ts";
 import { outcomeFor } from "../src/links.ts";
+import { digestOf } from "./txn-digest.ts";
 
 // REALPATH THE FIXTURE ROOT. mkdtemp says /var, the shelf says /private/var, and a comparison
 // of the two fails on the shelf being right. Every server fixture in this package does this —
@@ -19,10 +21,24 @@ const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "zettel-links-resolve-")));
  * No CLI spawn: `execFileSync` would park the event loop that hosts the in-process server, and
  * the symptom of that is a clean timeout that looks like a server bug. Nothing here needs the
  * CLI's birth logic — `scan()` finds a directory named `*.zettel` holding a `base.json`.
+ *
+ * `base.json` is a real (empty) `serialize(doc())`, not a bare placeholder object: the backlinks
+ * route sweeps EVERY record on the shelf, including these, so every fixture in this file must be
+ * something `diskIo.loadDoc` can actually parse — `deserialize` throws on anything missing the
+ * format envelope's `v` field, which a hand-rolled `{blocks: []}` never had.
  */
 const record = (path: string): string => {
   mkdirSync(join(path, "txns"), { recursive: true });
-  writeFileSync(join(path, "base.json"), JSON.stringify({ blocks: [] }));
+  writeFileSync(join(path, "base.json"), serialize(doc()));
+  return path;
+};
+
+/** A record whose body cites `target` by name, for the backlinks route below. */
+const recordCiting = (path: string, target: string): string => {
+  mkdirSync(join(path, "txns"), { recursive: true });
+  writeFileSync(join(path, "base.json"), serialize(
+    doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), `cites [[${target}]] here`)),
+  ));
   return path;
 };
 
@@ -94,4 +110,37 @@ test("GATE 1: the lengthening case — a colliding root makes both names grow, i
 test("a name no record answers to is dangling, and names nothing", () => {
   const shelf = shelfFor([ROOT]);
   assert.deepEqual(outcomeFor(shelf, "no-such-record"), { kind: "dangling" });
+});
+
+// ---- Task 6: GET /<name>/backlinks -------------------------------------------------------
+
+// Directly under ROOT, so they resolve to the plain names "target" and "source" — nothing else
+// on this shelf answers to either.
+record(join(ROOT, "target.zettel"));
+recordCiting(join(ROOT, "source.zettel"), "target");
+
+/**
+ * Every record currently on the shelf, digested and joined. The backlinks route sweeps the
+ * WHOLE shelf (that is what makes "what links here" possible at all), so "reading never writes"
+ * has to mean every record stays byte-identical — not just the two named in the URL.
+ */
+const digestAll = (): string => shelfFor([ROOT]).docs.map((d) => digestOf(d.path)).join("|");
+
+test("GET /<name>/backlinks lists the records that cite this one", async () => {
+  const server = await listen([ROOT]);
+  try {
+    const res = await fetch(`${server.origin}/target/backlinks`);
+    assert.equal(res.status, 200);
+    const body = await res.json() as { backlinks: { record: string; snippet: string }[] };
+    assert.equal(body.backlinks.length, 1);
+    assert.equal(body.backlinks[0]!.record, "source");
+    assert.ok(body.backlinks[0]!.snippet.includes("[[target]]"));
+  } finally { await server.close(); }
+});
+
+test("the backlinks route does not write", async () => {
+  const before = digestAll();
+  const server = await listen([ROOT]);
+  try { await fetch(`${server.origin}/target/backlinks`); } finally { await server.close(); }
+  assert.equal(digestAll(), before, "serving backlinks wrote to a record");
 });
