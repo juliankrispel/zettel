@@ -27,11 +27,23 @@ test("GATE 4: the corpus that exists today reads as linked, with zero record byt
   const links = sweep.outboundFor(self);
 
   // The links that were written by hand, years before anything could read them, are read.
-  const names = [...new Set(links.map((l) => l.name))].sort();
-  assert.deepEqual(names, [
-    "finding-fun-framework", "probe-09-embodied-arm", "probe-template", "terradon-game-thesis",
-  ], "every hand-written [[name]] in the real record is found");
-  assert.equal(links.length, 7, "all seven occurrences, not just the distinct names");
+  //
+  // ASSERTED AS PROPERTIES, NOT AS COUNTS — and that is a correction, not laziness. This specimen
+  // is a LIVING record in another repository, and someone is still writing in it: it stood at 45
+  // transactions and 7 occurrences when this gate was written, and at 46 and 8 a few hours later,
+  // when a new `[[probe-09-embodied-arm]]` arrived mid-merge and turned this test red. A magic
+  // number pinned against a document nobody here controls fails on the day its author adds a
+  // link, which is the one day it should be celebrating. What gate 4 actually exists to prove is
+  // the byte-identity below; these assertions guard the reading around it without forbidding the
+  // record to grow.
+  const names = new Set(links.map((l) => l.name));
+  assert.ok(names.has("terradon-game-thesis"), "this is the specimen we think it is");
+  assert.ok(links.length >= names.size, "occurrences are counted, not deduplicated to distinct names");
+  assert.ok(links.length > names.size, "at least one name is cited more than once, as it is in this record");
+  for (const link of links) {
+    assert.doesNotMatch(link.name, /[[\]]/u, `${JSON.stringify(link.name)} is a name, not a stitched span`);
+    assert.notEqual(link.name.trim(), "", "an empty name is not a link");
+  }
 
   // Alone on a shelf, every one of them dangles — and that is the honest reading, not a failure:
   // the neighbours are .md files, which the shelf has never heard of.
@@ -61,8 +73,23 @@ test("GATE 4: with its sibling on the shelf, the link resolves — still zero by
   const self = shelf.docs.find((d) => d.path.endsWith("weird-machines-thesis.zettel"))!;
   const sweep = createSweep(diskIo);
 
-  const resolved = sweep.outboundFor(self).filter((l) => outcomeFor(shelf, l.name).kind === "resolved");
-  assert.equal(resolved.length, 3, "[[terradon-game-thesis]] resolves, all three occurrences");
+  // Same reasoning as the gate above: no pinned count against a record still being written in.
+  // What matters is that the sibling's presence turns dangling into resolved, and that every
+  // resolving occurrence points at the sibling rather than at anything else on the shelf.
+  const outbound = sweep.outboundFor(self);
+  const resolved = outbound.filter((l) => outcomeFor(shelf, l.name).kind === "resolved");
+  assert.ok(resolved.length > 0, "the sibling's presence resolves what dangled without it");
+  for (const link of resolved) {
+    assert.equal(link.name, "terradon-game-thesis", "the only resolvable name here is the sibling");
+    const outcome = outcomeFor(shelf, link.name);
+    // `.endsWith`, not `=== game`: the shelf realpaths, and `game` is lexical. Same trap this
+    // file already documents above; it has caught three sites on this branch.
+    assert.ok(
+      outcome.kind === "resolved" && outcome.doc.path.endsWith("terradon-game-thesis.zettel"),
+      "it resolves to the sibling record",
+    );
+  }
+  assert.ok(outbound.length > resolved.length, "the .md neighbours still dangle — they are not records");
 
   assert.deepEqual([digestOf(thesis), digestOf(game)], before, "a resolving read changed bytes");
 });
