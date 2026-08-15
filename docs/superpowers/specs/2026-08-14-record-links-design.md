@@ -113,6 +113,55 @@ The scan runs over the **displayed text of each block**, which is what `bodyRead
 block boundary is not a link; a link interrupted by an island is not a link, because the island
 occupies a position and breaks the character run.
 
+### THE SPACE: the scan matches in display coordinates and must emit record coordinates
+
+This is the pin the whole rendering hangs on, and it is a knife this codebase has already been
+cut by (board row 46: `block.from + matchIndex`, "a refusal standing in for arithmetic nobody had
+written"). **Display offsets and record offsets are not the same number.**
+
+An inline object — a mention, a comment island, any island — displays as a one-or-two-code-unit
+placeholder and occupies exactly **one** record position (`reading.ts:30-31`, `:54-69`). A text
+node occupies its own length in both. So the two spaces coincide only in a block that contains no
+objects, and they diverge by (placeholder width − 1) for every object crossed.
+
+**The consequence, concretely:** the moment a `[[link]]` sits after a mention in the same block, a
+decoration built from the match index lands one position to the right of the brackets — per object
+crossed — and highlights the wrong characters. Every downstream reading inherits the error.
+
+**The rule:**
+
+- The scan **matches** in display space, over `BlockReading.text`.
+- Everything it **emits** — decoration ranges, CLI handles, backlink positions — is in record
+  space.
+- The translation is **`recordRangeIn(block, displayFrom, displayTo)`**
+  (`tools/zettel-cli/src/reading.ts:83`). It is the existing fix for exactly this defect; the two
+  new reads in this design do not inherit it by osmosis, they must call it.
+- Its output is record offsets **relative to `block.from`**, and `block.from = markerOffset + 1`
+  (`reading.ts:148`). That is *precisely* `BlockDecoration`'s coordinate system, which
+  `resolveDecorations` turns absolute as `markerOffset + 1 + decoration.from`
+  (`packages/projection/src/segment.ts:57-64`). **So the translation's output is the decoration's
+  input with no arithmetic in between** — and any arithmetic appearing between them is the bug.
+
+**The null arm, which must not be papered over.** `recordRangeIn` returns `null` when the range
+touches an inline object (`reading.ts:89-90`). A genuine link never does — an island breaks the
+character run, so a matched `[[name]]` is pure text by construction. If it returns `null` anyway,
+that is a scan that disagrees with the syntax rule: **emit no decoration and no link.** Never fall
+back to display offsets, and never `?? block.from + matchIndex`. Absence refuses; it never
+substitutes.
+
+**One scanner, by construction — the same move as one resolver.** The CLI sweep and the newsprint
+provider are two new reads of the same thing, and two scanners would drift in exactly the way two
+resolvers would. There is **one** scan function returning record-space ranges, and both consume
+it; neither re-derives an offset. `reading.ts` and its transitive imports are pure `@zettel/*`
+with no `node:` builtins, so one module can serve both the CLI and the browser bundle.
+
+**Why the fixtures must force it.** `BlockReading.textOnly` (`reading.ts:130`) is true exactly when
+"every displayed code unit maps directly to a record text position" — i.e. when the two spaces
+coincide and the bug **cannot** fire. A fixture corpus of ordinary prose is entirely `textOnly`,
+so every gate passes on the case that cannot fail while the case that can goes untested. Hence
+the mandatory axis in gates 2 and 4 below: **a link preceded by an inline object in the same
+block.**
+
 **Marks do not break a link.** `[[na**me**]]` — where bold covers part of the name — is still the
 link `name`, because the scan reads the block's text, not its runs. The decoration then spans the
 marked region, which the renderer already handles: `render-decoration.test.ts` pins that a
@@ -186,6 +235,18 @@ a deliberate act**, and a click that silently mints a record turns a typo into a
 directory. Gate 2's negative arm is what holds this: a resolving link never shows the dangling
 treatment, and (the arm worth adding) the dangling affordance never produces a record without a
 confirmation step.
+
+**The offer names a same-named file when one exists.** When the create-offer fires and a file of
+the same stem sits beside the target — `probe-template.md` next to a would-be
+`probe-template.zettel` — the confirmation says so:
+
+> `probe-template.md` exists here; creating `probe-template.zettel` is a new record, not an
+> import.
+
+This is a sentence in a dialog, **not a change to resolution** — the link still reads dangling,
+because the shelf knows records and the reading is honest about what it can *see*, not helpful
+about what it *suspects*. What the sentence prevents is the one genuinely bad outcome available
+here: someone minting an empty record while believing they imported their notes.
 
 **Ambiguous picks nothing.** `resolve()` already refuses ambiguity rather than choosing
 (`shelf.ts:107-110` states why: a name that resolves differently depending on where you stand is
@@ -276,6 +337,42 @@ A new verb and a new rendering. Under the AGENTS.md novelty test a reader of the
 something new to learn, so this is a **minor** bump on `tools/zettel-cli` — `0.15.0` → `0.16.0` —
 with a `CHANGELOG.md` entry in the same commit.
 
+## Open for the plan: what a shelf-less process renders
+
+**Named here so it is decided rather than inherited from whichever branch the code falls into.**
+This spec does not answer it; the plan must, before any rendering code is written.
+
+A resolution needs a shelf, and not every process that renders has one:
+
+- `resolve()` and `shelve()` are **pure over strings** — they take paths and never touch the
+  filesystem. Only `scan()`/`shelfFor()` (`shelf.ts:341`, `:382`) read the disk. So "one resolver"
+  survives into the browser intact: newsprint calls the *same* `resolve()` over a `shelve()` built
+  from paths supplied to it, and the butler already serves exactly that — `GET /` returns
+  `[{name, path}]` per document (`serve.ts:184-187`), and the handshake carries roots and
+  documents besides.
+- But `createButler()` (`server.ts:970`) — the single-record server, correctly excluded from gate
+  1 — holds **no shelf at all**. In that process `[[terradon-game-thesis]]` may name a record
+  living three directories away, and the process cannot see any shelf to say so.
+
+**Rendering that dangling would be a lie.** "No record by this name" asserts something the process
+did not check; there may well be one, and this server simply cannot see it. That is the
+substitution this design forbids everywhere else, and it must not reappear here by default.
+
+The honest treatments are a **fourth state** — "this reader cannot see a shelf", rendered as
+neither link nor question — or **no decoration at all** in shelf-less contexts, leaving the
+brackets as the plain text they are. Both are defensible; they differ in whether a reader learns
+that the link is unresolvable-here versus unrecognised.
+
+Two facts the plan must establish before choosing:
+
+1. Whether the single-record server survives the live-roots consolidation at all. If it does not,
+   the question dissolves and no fourth state is needed.
+2. If it survives, whether it can cheaply obtain a shelf (it knows its own directory and could be
+   given roots), which would collapse the case back into ordinary resolution.
+
+**Do not let this be answered by a `?? "dangling"` fallback.** That is the exact shape of the
+house-law violation this codebase has already paid for — absence refuses; it never substitutes.
+
 ## Out of scope — stated so omission reads as decision
 
 - **`[[` completion in the editor.** An affordance, not a semantics change. It can land any time
@@ -290,20 +387,36 @@ with a `CHANGELOG.md` entry in the same commit.
 Red-first, at gate granularity, each with its mutation named. Measure redness per gate, not per
 suite: a neighbour absorbing the failure is how a decorative gate ships.
 
+**The mandatory fixture axis.** Gates 2 and 4 must each be exercised on a block where **a link is
+preceded by an inline object** (a mention or comment island) in the same block, in addition to
+the plain-prose case. This is not thoroughness, it is the difference between testing the case
+that can fail and the case that cannot: an object-free block is `textOnly`, display and record
+space coincide, and a decoration built from the raw match index is accidentally correct. Without
+this axis every gate below is green on arithmetic nobody verified.
+
 1. **One resolver.** For every record on a fixture shelf, the name that routes is the name that
    links — including the shortest-unique lengthening case when a colliding root joins.
    *Mutation:* fork `resolve()` into a link-local copy with one divergent case → this gate red,
    nothing else.
 2. **Dangling renders as dangling.** Visibly distinct; never a bare 404, never plain text.
+   **Object axis required:** assert the decoration covers exactly the `[[name]]` characters in a
+   block where a mention precedes the link.
    *Negative arm:* a resolving link never shows the dangling treatment. *Second negative arm:* the
    dangling click affordance produces no record without confirmation.
-   *Mutation:* render dangling as plain text → red.
+   *Mutation A:* render dangling as plain text → red.
+   *Mutation B:* replace the `recordRangeIn` call with `block.from + matchIndex` → **red on the
+   object-axis fixture, green on the prose one.** That split is the proof the axis is load-bearing;
+   if Mutation B leaves the whole gate green, the fixture has no object in it and the gate is
+   decorative.
 3. **Ambiguous names the candidates and picks nothing.**
    *Mutation:* resolve-to-first → red.
 4. **Round trip, on a real record.** Markdown export carries `[[name]]` byte-literally and import
    does not mangle it. Asserted against a **copy** of `weird-machines-thesis.zettel`: it renders
    linked after this lands with **zero record bytes changed** — diff the copied transaction
    directory before and after a full render.
+   **Object axis required:** the specimen is hand-written prose and may be entirely `textOnly`
+   (check before relying on it). If it is, extend the fixture with one record carrying a mention
+   before a link, so the round trip covers a block where the two spaces diverge.
    *Mutation:* have any writer normalize `[[` → red.
 5. **Reading never writes.** A full render-plus-backlinks sweep leaves every transaction directory
    byte-identical. Assert over the whole fixture shelf, not one record.
