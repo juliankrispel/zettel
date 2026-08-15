@@ -762,26 +762,59 @@ test("GATE 6: the cache does not load a doc it is not going to scan", () => {
 
 - [ ] **Step 2: Write the failing replies gate**
 
-Gate 7. Build a doc carrying a reply containing a link; assert it reaches backlinks with its thread handle.
+Gate 7. A reply containing a link must reach backlinks with its thread handle.
+
+**Build this fixture with the CLI, on disk** — not by hand. A comment thread is an island plus reply blocks plus marks, and hand-assembling one produces a shape that only resembles what `readThreads` reads. `tools/zettel-cli/test/find-replies.test.ts` already proves the CLI route works; mirror it. No server runs in this file, so `execFileSync` is safe here.
 
 ```ts
-test("GATE 7: a [[name]] in a margin reply appears in the target's backlinks with its thread handle", () => {
-  const shelf = shelve(["/r/source.zettel", "/r/target.zettel"]);
-  const source = shelf.docs.find((d) => d.name === "source")!;
-  const target = shelf.docs.find((d) => d.name === "target")!;
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { shelfFor } from "../src/shelf.ts";
+import { diskIo } from "../src/links-verb.ts";
 
-  // A doc whose BODY has no link and whose REPLY does — so a body-only sweep finds nothing.
-  const sweep = createSweep({ countTxns: () => 1, loadDoc: () => docWithReplyLink("target") });
-  const found = backlinksTo(shelf, target, sweep);
+const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+const REPLY_ROOT = mkdtempSync(join(tmpdir(), "zettel-links-reply-"));
+const REPLY_ENV = {
+  ...process.env, ZETTEL_AGENT: "julian",
+  XDG_CONFIG_HOME: join(REPLY_ROOT, "config"), ZETTEL_NO_BROWSER: "1",
+};
+const zettel = (args: string[]): string =>
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args],
+    { cwd: REPLY_ROOT, env: REPLY_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+const SOURCE_DIR = join(REPLY_ROOT, "source.zettel");
+const TARGET_DIR = join(REPLY_ROOT, "target.zettel");
+zettel(["init", SOURCE_DIR]);
+zettel(["init", TARGET_DIR]);
+// The BODY carries no link — only the reply does, so a body-only sweep finds nothing.
+zettel(["append", SOURCE_DIR, "The argument begins here."]);
+// `zettel init` leaves one deliberately-empty birth block that --handles prints FIRST, so a bare
+// handle regex grabs the empty one. Requiring a space + non-space after the handle selects the
+// row that actually has text. (Lifted from find-replies.test.ts, where it is load-bearing.)
+const BLOCK = /^(\d+\.[A-Za-z0-9_-]+) \S/m.exec(zettel(["read", SOURCE_DIR, "--handles"]))![1]!;
+zettel(["comment", SOURCE_DIR, BLOCK, "Opening remark."]);
+const THREAD = /thread=(\S+)/.exec(zettel(["read", SOURCE_DIR, "--comments"]))![1]!;
+zettel(["reply", SOURCE_DIR, THREAD, "This bears on [[target]] directly."]);
+
+test("GATE 7: a [[name]] in a margin reply appears in the target's backlinks with its thread handle", () => {
+  const shelf = shelfFor([REPLY_ROOT]);
+  const target = shelf.docs.find((d) => d.name === "target")!;
+  const found = backlinksTo(shelf, target, createSweep(diskIo));
 
   assert.equal(found.length, 1, "the reply is a link source");
   assert.equal(found[0]!.from.name, "source");
   assert.equal(found[0]!.site.kind, "reply");
   assert.ok(found[0]!.site.kind === "reply" && found[0]!.site.thread.length > 0, "carries its thread handle");
+  assert.match(found[0]!.snippet, /\[\[target\]\]/, "the sentence around the citation");
 });
 ```
 
-> **Implementer note:** `docWithReplyLink` must build a real comment thread with a reply, because `linksIn` reads replies through `readThreads`. Do not hand-assemble marks — build it the way `tools/zettel-cli/test/find-replies.test.ts` builds its fixture (that file already proves a reply is reachable from a doc in memory) and put the link text in the reply body.
+This gate is also what first exercises `linksIn`'s reply arm end to end — Task 2 built it but only tested the block arm.
 
 - [ ] **Step 3: Run to verify both fail**
 
