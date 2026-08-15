@@ -100,7 +100,7 @@ A block's `kind` is a **record marker type** — the same spelling `read --handl
 [
   {"id": "pt1", "kind": "list-item", "text": "the first point", "spans": []},
   {"kind": "paragraph", "text": "elaboration", "parent": "pt1"},
-  {"kind": "paragraph", "text": "a note", "parent": "julian:1204"}
+  {"kind": "paragraph", "text": "a note", "parent": "1204.anVsaWFu"}
 ]
 ```
 
@@ -160,7 +160,7 @@ zettel revise --reading TOKEN --batch (- | PATH) [-m MSG] <dir>
 ```
 
 ```json
-[ {"block": "julian:1204", "old": "teh", "new": "the"},
+[ {"block": "1204.anVsaWFu", "old": "teh", "new": "the"},
   {"at": "span:…", "new": "the", "expect": "teh"} ]
 ```
 
