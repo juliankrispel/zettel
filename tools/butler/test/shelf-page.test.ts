@@ -28,7 +28,7 @@ const bootRoot = (...names: readonly string[]): string => {
 };
 
 const serving = async (roots: readonly string[]): Promise<{ base: string; stop: () => Promise<void> }> => {
-  const server = serveRoots(roots);
+  const server = serveRoots(() => ({ kind: "ok", roots }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
@@ -138,7 +138,7 @@ test("with no seat resolvable the document is still listed, rather than hidden",
 
 test("the server puts the resolver's seat into the links it serves", async () => {
   const root = bootRoot("margin");
-  const server = serveRoots([root], { seatFor: (p) => (p.endsWith("margin.zettel") ? "julian-krispel" : null) });
+  const server = serveRoots(() => ({ kind: "ok", roots: [root] }), { seatFor: (p) => (p.endsWith("margin.zettel") ? "julian-krispel" : null) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   try {

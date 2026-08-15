@@ -4,7 +4,10 @@ import { extname, join, resolve as resolvePath, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { idleWatch, type IdleExit } from "./idle.ts";
 import { createRecord, type RecordOptions, type ServedRecord } from "./server.ts";
-import { refusalFor, resolve as resolveName, shelfFor, type Shelf } from "../../zettel-cli/src/shelf.ts";
+import {
+  refusalFor, resolve as resolveName, scan, shelve, type RootTrouble, type Shelf,
+} from "../../zettel-cli/src/shelf.ts";
+import type { RootsRead } from "../../zettel-cli/src/roots.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, shelfPage } from "./shelf-page.ts";
 
@@ -127,7 +130,7 @@ const STOP = `${WELL_KNOWN}/stop`;
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry { readonly name: string; readonly path: string }
 
-export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): Server => {
+export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): Server => {
   const idle = idleWatch(opts.idleExit);
   const { idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor, ...recordOpts } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
@@ -137,17 +140,67 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
   const records = new Map<string, ServedRecord>();
   const staticRoot = opts.staticDir === undefined ? null : resolvePath(opts.staticDir);
 
-  // The shelf is CACHED and re-read on a miss, rather than re-scanned per request or read once at
-  // boot. Re-scanning every request costs a directory walk on the hot path; reading once means a
-  // document created after boot is invisible until a restart, which is the "nothing to restart"
-  // promise broken. A miss is exactly the moment the cache might be wrong, so that is when it is
-  // refreshed -- hits pay nothing.
-  let shelf: Shelf = shelfFor(roots);
+  /** Everything one walk produces: the names, and the roots that could not be walked. */
+  const build = (roots: readonly string[]): { shelf: Shelf; unreachable: readonly RootTrouble[] } => {
+    const scanned = scan(roots, { onUnreachableRoot: "report" });
+    return { shelf: shelve(scanned.docs), unreachable: scanned.unreachable };
+  };
+
+  const sameRoots = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && a.every((root, i) => root === b[i]);
+
+  // AT CONSTRUCTION THERE IS NO LAST GOOD, SO CONSTRUCTION IS STRICT. An empty shelf built from
+  // an unreadable config is precisely the silent degradation the last-good rule below exists to
+  // prevent, and at boot there is no previous state to hold. This throws BEFORE `listen`, so
+  // nothing is ever bound behind it.
+  const boot = rootsNow();
+  if (boot.kind === "unreadable") throw new Error(`serve: ${boot.reason}`);
+  let cachedRoots: readonly string[] = boot.roots;
+  let built = build(cachedRoots);
+  let rootsProblem: string | null = null;
+
+  /**
+   * The shelf, against the roots as they are NOW.
+   *
+   * THE READ IS CHEAP AND THE WALK IS NOT, which is what makes it affordable to check on every
+   * consultation including hits -- a `stat` plus ~200 bytes, against a 10ms directory walk that
+   * only runs when the list actually differs.
+   *
+   * INVALIDATING ON HITS IS LOAD-BEARING. Adding a root can LENGTHEN an existing document's name
+   * (see shelf.ts), so a request for `/margin/` can still HIT a stale shelf while `margin` has
+   * already become ambiguous -- and would be answered confidently with a document the shelf no
+   * longer names.
+   *
+   * AN UNREADABLE CONFIG HOLDS THE LAST GOOD ROOTS. Reading once made this server immune to
+   * everything `roots.json` can do wrong; live reads spend that immunity, so it is bought back
+   * here. A server that was serving correctly a second ago must not serve LESS because a text
+   * editor is mid-save. The problem is reported (see `rootsProblem`), never silent.
+   */
+  const currentShelf = (): Shelf => {
+    const read = rootsNow();
+    if (read.kind === "unreadable") { rootsProblem = read.reason; return built.shelf; }
+    rootsProblem = null;
+    if (!sameRoots(read.roots, cachedRoots)) {
+      cachedRoots = read.roots;
+      built = build(read.roots);
+    }
+    return built.shelf;
+  };
+
   const lookUp = (name: string): ReturnType<typeof resolveName> => {
-    const first = resolveName(shelf, name);
+    const first = resolveName(currentShelf(), name);
     if (first.kind !== "unknown") return first;
-    shelf = shelfFor(roots);
-    return resolveName(shelf, name);
+    // A miss is exactly the moment the cache might be wrong about DOCUMENTS -- a record created
+    // under a root that has not itself changed. Hits pay nothing for this.
+    built = build(cachedRoots);
+    return resolveName(built.shelf, name);
+  };
+
+  /** Re-read the roots and re-walk. Every answer that LISTS documents is worked out from disk. */
+  const refreshed = (): Shelf => {
+    currentShelf();
+    built = build(cachedRoots);
+    return built.shelf;
   };
 
   /**
@@ -178,9 +231,6 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
     return made;
   };
 
-  /** Re-read the shelf and keep it. Every answer that LISTS documents is worked out from disk. */
-  const refreshed = (): Shelf => (shelf = shelfFor(roots));
-
   const shelfJson = (): string => {
     const entries: ShelfEntry[] = refreshed().docs.map((doc) => ({ name: doc.name, path: doc.path }));
     return JSON.stringify(entries);
@@ -198,7 +248,7 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
     protocol: PROTOCOL_VERSION,
     epoch,
     pid: process.pid,
-    roots: [...roots],
+    roots: [...cachedRoots],
     documents: refreshed().docs.map((doc) => doc.name),
   });
 
@@ -311,7 +361,7 @@ export const serveRoots = (roots: readonly string[], opts: ServeOptions = {}): S
           seat: seatFor === undefined ? null : seatFor(doc.path),
         }));
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        return void res.end(shelfPage(docs, roots));
+        return void res.end(shelfPage(docs, cachedRoots));
       }
       return sendJson(res, 200, shelfJson());
     }

@@ -54,7 +54,7 @@ const realServer = async (): Promise<{ origin: string; root: string; stop: () =>
     mkdirSync(join(root, `${name}.zettel`, "txns"), { recursive: true });
     writeFileSync(join(root, `${name}.zettel`, "base.json"), JSON.stringify({ blocks: [] }));
   }
-  const server = serveRoots([root]);
+  const server = serveRoots(() => ({ kind: "ok", roots: [root] }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return { origin: `http://127.0.0.1:${port}`, root, stop: () => new Promise<void>((r) => server.close(() => r())) };

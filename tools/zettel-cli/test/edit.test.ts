@@ -101,7 +101,7 @@ interface Standing {
  */
 const standingServer = async (box: Sandbox, roots: readonly string[]): Promise<Standing> => {
   const epoch = `standing-${randomUUID()}`;
-  const server: Server = serveRoots(roots, { staticDir: newsprintStaticDir(), epoch });
+  const server: Server = serveRoots(() => ({ kind: "ok", roots }), { staticDir: newsprintStaticDir(), epoch });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   const record: ServerRecord = {

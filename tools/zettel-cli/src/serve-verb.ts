@@ -11,7 +11,7 @@ import {
   claimServer, originOfRecord, releaseServer, replaceServer,
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
-import { displayRoot, readRoots, type RootsOpts } from "./roots.ts";
+import { displayRoot, readRoots, readRootsChecked, type RootsOpts } from "./roots.ts";
 import { shelfFor } from "./shelf.ts";
 import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 
@@ -160,7 +160,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   let announceStopped: () => void = () => {};
   const whenStopped = new Promise<void>((resolve) => { announceStopped = resolve; });
 
-  const server = serveRoots(roots, {
+  const server = serveRoots(() => readRootsChecked(opts), {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
