@@ -9,6 +9,7 @@ import {
   buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, buildReact, readThreads, type Thread,
   layoutRail, type Card, timesFromEnvelopes, blocksToHtml,
 } from "@zettel/marginalia";
+import { nextDoor, withDoor, SEAM_DEMO_DOORS, type DoorState } from "./seam-demo-doors.ts";
 
 // THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
 // surface: a bespoke projection rendered over the headless `Client`/client-core). Two
@@ -90,6 +91,14 @@ let clock = 0;
 // reply's time is `replyTimes.get(replyKey(reply.handle))`, where `reply.handle` is the
 // `serializePositionId`-format id the "reply" marker op minted (comments.ts's `Reply.handle`).
 let replyTimes = new Map<string, number>();
+
+// meta.door (Task 6 fix round 2): this page is a THIRD live browser surface (newsprint and
+// web/main.ts each stamp their own doors already). See seam-demo-doors.ts's own header
+// comment for the full reasoning; short version: every local commit -- native prose edits
+// AND all six programmatic `editor.dispatch(...)` calls below alike -- broadcasts through
+// this one `doorState`/`nextDoor` mechanism, because `CommitOrigin` itself cannot tell the
+// six dispatch call sites apart from each other, only from a native edit.
+const doorState: DoorState = { current: null };
 const replyKey = (handle: string): string => {
   const id = parsePositionId(handle);
   return `${id.agent}:${id.counter}`;
@@ -164,7 +173,12 @@ const broadcastLocal = async (txn: Transaction): Promise<void> => {
   const rangeTok = rangeToken(range.from, range.to);
   const name = `${AGENT}.${rangeTok}.json`;
   const seq = ++clock;
-  const json = txnToJson(envelopeOf(txn, rangeTok, { seq, time: Date.now() }));
+  // Read-and-clear the staged door (see `doorState`'s own doc comment, above) FIRST,
+  // synchronously, before anything async -- a native edit/undo/redo leaves it unset, which is
+  // exactly the "no call site instrumented this commit" signal that falls back to
+  // `editor/seam-demo/edit`.
+  const door = nextDoor(doorState, SEAM_DEMO_DOORS.edit);
+  const json = txnToJson(envelopeOf(withDoor(txn, door), rangeTok, { seq, time: Date.now() }));
   seen.add(name); // so a later `refresh()` echo of our own txn (butler broadcasts everything) is skipped
   await post({ name, json });
 };
@@ -307,6 +321,7 @@ const reactionRow = (target: string, summaries: readonly ReactionSummary[]): HTM
 
 const toggleReaction = (target: string, emoji: string, value: boolean): void => {
   if (!editor || !panelHandle) return;
+  doorState.current = SEAM_DEMO_DOORS.react;
   editor.dispatch(buildReact(editor.doc, AGENT, freshAlloc(), panelHandle, target, emoji, value).ops);
 };
 
@@ -433,7 +448,10 @@ const buildCard = (t: Thread): HTMLElement => {
       rm.textContent = "Retract";
       rm.onclick = (e) => {
         e.stopPropagation();
-        if (editor) editor.dispatch(buildRetractReply(editor.doc, AGENT, freshAlloc(), t.handle, r.handle).ops);
+        if (editor) {
+          doorState.current = SEAM_DEMO_DOORS.retractReply;
+          editor.dispatch(buildRetractReply(editor.doc, AGENT, freshAlloc(), t.handle, r.handle).ops);
+        }
       };
       d.appendChild(rm);
     }
@@ -463,6 +481,7 @@ const buildCard = (t: Thread): HTMLElement => {
   input.onkeydown = (e) => {
     if (e.key === "Enter" && input.value.trim() && editor) {
       const txn = buildReply(editor.doc, AGENT, freshAlloc(), t.handle, input.value.trim());
+      doorState.current = SEAM_DEMO_DOORS.reply;
       editor.dispatch(txn.ops);
       input.value = "";
     }
@@ -478,6 +497,7 @@ const buildCard = (t: Thread): HTMLElement => {
       e.stopPropagation(); // don't also trigger card.onclick's activeHandle toggle
       if (!editor) return;
       const txn = buildResolve(editor.doc, AGENT, freshAlloc(), t.handle);
+      doorState.current = SEAM_DEMO_DOORS.resolve;
       editor.dispatch(txn.ops);
     };
     row.appendChild(resolveBtn);
@@ -488,6 +508,7 @@ const buildCard = (t: Thread): HTMLElement => {
       e.stopPropagation();
       if (!editor) return;
       const txn = buildRetractThread(editor.doc, AGENT, freshAlloc(), t.handle);
+      doorState.current = SEAM_DEMO_DOORS.retractThread;
       editor.dispatch(txn.ops);
     };
     row.appendChild(retractBtn);
@@ -531,6 +552,7 @@ const wireCommentCreation = (): void => {
     if (!editor || !range || range.from >= range.to) return;
     const { txn, handle } = buildComment(editor.doc, AGENT, freshAlloc(), range.from, range.to);
     activeHandle = handle;
+    doorState.current = SEAM_DEMO_DOORS.comment;
     editor.dispatch(txn.ops);
     commentBtn.style.display = "none";
   };
