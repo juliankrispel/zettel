@@ -6,6 +6,7 @@ import { project } from "@zettel/projection";
 import { render } from "@zettel/view-dom";
 import { shelve } from "../../zettel-cli/src/shelf-names.ts";
 import { recordLinkDecorations } from "./record-links.ts";
+import { mountConversation } from "./boot.ts";
 
 const shelf = shelve(["/r/margin.zettel", "/r/left/dup.zettel", "/r/right/dup.zettel"]);
 const bodyOf = (d: ReturnType<typeof doc>) => {
@@ -66,4 +67,44 @@ test("GATE 2 (object axis): a link after an inline object is decorated on the br
   const span = (root.children[0] as HTMLElement).querySelector(".record-link");
   expect(span).not.toBeNull();
   expect(span!.textContent).toBe("[[margin]]");
+});
+
+// THE WIRING GATE (Task 8, closing Task 7's carried gap -- distinct from Task 9's own "GATE 4",
+// which proves this against the real record; this one proves the seam in isolation). Everything
+// above proves `recordLinkDecorations` composed with `project`/`render` directly. Neither proves
+// the seam `main.ts` actually uses -- `boot.ts`'s `mountConversation`, which folds
+// `recordLinkDecorations` into `createEditor`'s own `decorations` option (boot.ts:160-164) and
+// mounts through `@zettel/editor` + view-dom, not through a bare `render()` call. Before this
+// task nothing supplied `mountConversation` a shelf at all, so this is the first assertion that
+// a shelf REACHING the real mount produces decorated links in the resulting DOM.
+test("the wiring: a shelf reaching mountConversation produces decorated links in the mounted DOM", () => {
+  const seed = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "see [[margin]]"));
+  const editorHost = document.createElement("div");
+  document.body.append(editorHost);
+  const editor = mountConversation({ agent: "julian", doc: seed, editorHost, shelf });
+  try {
+    const span = editorHost.querySelector(".record-link");
+    expect(span).not.toBeNull();
+    expect(span!.textContent).toBe("[[margin]]");
+  } finally {
+    editor.destroy();
+    editorHost.remove();
+  }
+});
+
+// The negative arm that makes the positive one mean something: omitting `shelf` (main.ts's
+// state before this task, and its state today whenever `GET /` has failed) must mount PLAIN
+// `[[margin]]` text -- no decoration guessed, no dangling treatment assumed.
+test("the wiring negative: mountConversation with no shelf mounts plain [[name]] text, undecorated", () => {
+  const seed = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "see [[margin]]"));
+  const editorHost = document.createElement("div");
+  document.body.append(editorHost);
+  const editor = mountConversation({ agent: "julian", doc: seed, editorHost });
+  try {
+    expect(editorHost.querySelector(".record-link")).toBeNull();
+    expect(editorHost.textContent).toContain("[[margin]]");
+  } finally {
+    editor.destroy();
+    editorHost.remove();
+  }
 });
