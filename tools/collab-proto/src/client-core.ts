@@ -1,5 +1,5 @@
 import {
-  doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId,
+  doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId, parsePositionId,
   blockTypeAt,
   indent, attributesAt, pidEquals,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId, type MarkOp,
@@ -166,6 +166,66 @@ const nearestValidAncestor = (d: Doc, from: PositionId | undefined, childType: s
 
 export interface Adoption { readonly count: number; readonly hostType: string }
 
+interface MarkSpec { readonly from: number; readonly to: number; readonly type: string; readonly value: unknown }
+
+// THE shared run-emitting loop. `buildAppendOps` (markdown door) and `buildBlocksOps` (structured
+// door, below) build the identical shape -- a marker plus optional text, inline spans recorded as
+// marks over their final offsets, `lang`/`checked` attrs riding as marks over the marker's own
+// position -- and differed only in how the CALLER walks its own input tree to decide block order
+// and parenting. Two copies of this loop is exactly the duplication the structured-writes slice
+// exists to end (task-3-brief.md): one emitter, two doors.
+interface RunEmitter {
+  readonly content: Run[];
+  readonly markSpecs: MarkSpec[];
+  /** The offset the NEXT emitted run will start at. */
+  offset(): number;
+  /** Advance the running offset without emitting a run -- the image door pushes an island
+   *  directly onto `content` (an island is not a marker) and must keep `off` in step. */
+  advance(n: number): void;
+  /** A marker plus (optionally) its text, recording inline spans against their final offsets.
+   *  Returns the marker's id so a container can parent its children to it. */
+  emit(
+    markerType: string,
+    inline: { readonly text: string; readonly spans: readonly { readonly type: string; readonly from: number; readonly to: number; readonly value?: string }[] },
+    attrs: Record<string, unknown>,
+    parent?: PositionId,
+  ): PositionId;
+}
+
+const createRunEmitter = (alloc: Allocator, base: number): RunEmitter => {
+  const content: Run[] = [];
+  const markSpecs: MarkSpec[] = [];
+  let off = base;
+  return {
+    content,
+    markSpecs,
+    offset: () => off,
+    advance: (n) => { off += n; },
+    emit(markerType, inline, attrs, parent) {
+      const id = alloc.alloc(1)[0]!;
+      content.push(parent === undefined ? marker(id, markerType, attrs) : marker(id, markerType, attrs, parent));
+      const markerOffset = off;
+      off += 1;
+      for (const sp of inline.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
+      if (inline.text.length > 0) {
+        content.push(text(alloc.alloc(inline.text.length)[0]!, inline.text));
+        off += inline.text.length;
+      }
+      // A fence's language rides as a MARK over the marker's own position, the same mechanism
+      // `blockType` and `parent` use -- marker ATTRS are fields on the run, but nothing reads
+      // them for `lang` (BlockNode carries no attrs), whereas `attributesAt` is what both the
+      // editor's turnInto path and `fromDoc`'s langOf already consult. One spelling, not two.
+      if (typeof attrs["lang"] === "string") {
+        markSpecs.push({ from: markerOffset, to: markerOffset + 1, type: "lang", value: attrs["lang"] });
+      }
+      if (typeof attrs["checked"] === "boolean") {
+        markSpecs.push({ from: markerOffset, to: markerOffset + 1, type: "checked", value: attrs["checked"] });
+      }
+      return id;
+    },
+  };
+};
+
 const buildAppendOps = (
   doc: Doc,
   agent: string,
@@ -182,39 +242,7 @@ const buildAppendOps = (
 ): { ops: Op[]; adopted: Adoption | undefined } => {
   const base = opts.at ?? positionCount(doc);
   const deleteCount = opts.deleteCount ?? 0;
-  const content: Run[] = [];
-  const markSpecs: { from: number; to: number; type: string; value: unknown }[] = [];
-  let off = base;
-
-  // A marker plus (optionally) its text, recording any inline spans against their final
-  // offsets. Returns the marker's id so a container can parent its children to it.
-  const emit = (
-    markerType: string,
-    inline: { text: string; spans: readonly { type: string; from: number; to: number; value?: string }[] },
-    attrs: Record<string, unknown>,
-    parent?: ReturnType<Allocator["alloc"]>[number],
-  ): ReturnType<Allocator["alloc"]>[number] => {
-    const id = alloc.alloc(1)[0]!;
-    content.push(parent === undefined ? marker(id, markerType, attrs) : marker(id, markerType, attrs, parent));
-    const markerOffset = off;
-    off += 1;
-    for (const sp of inline.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
-    if (inline.text.length > 0) {
-      content.push(text(alloc.alloc(inline.text.length)[0]!, inline.text));
-      off += inline.text.length;
-    }
-    // A fence's language rides as a MARK over the marker's own position, the same mechanism
-    // `blockType` and `parent` use -- marker ATTRS are fields on the run, but nothing reads
-    // them for `lang` (BlockNode carries no attrs), whereas `attributesAt` is what both the
-    // editor's turnInto path and `fromDoc`'s langOf already consult. One spelling, not two.
-    if (typeof attrs["lang"] === "string") {
-      markSpecs.push({ from: markerOffset, to: markerOffset + 1, type: "lang", value: attrs["lang"] });
-    }
-    if (typeof attrs["checked"] === "boolean") {
-      markSpecs.push({ from: markerOffset, to: markerOffset + 1, type: "checked", value: attrs["checked"] });
-    }
-    return id;
-  };
+  const emitter = createRunEmitter(alloc, base);
 
   // Returns the marker it minted plus that marker's type, so the caller can offer the
   // TOP-LEVEL ones as adoption hosts. (Nested markers are never offered: adopting into
@@ -224,7 +252,7 @@ const buildAppendOps = (
     parent: PositionId | undefined,
   ): { id: PositionId; markerType: string } {
     const attrs = item.checked === undefined ? {} : { checked: item.checked };
-    const itemId = emit("list-item", item.inline, attrs, parent);
+    const itemId = emitter.emit("list-item", item.inline, attrs, parent);
     for (const child of item.children) emitBlock(child, itemId);
     return { id: itemId, markerType: "list-item" };
   }
@@ -233,25 +261,25 @@ const buildAppendOps = (
     switch (b.kind) {
       case "heading": {
         const t = b.level === 3 ? "heading-3" : b.level === 2 ? "heading-2" : "heading";
-        return { id: emit(t, b.inline, {}, parent), markerType: t };
+        return { id: emitter.emit(t, b.inline, {}, parent), markerType: t };
       }
-      case "paragraph": return { id: emit("paragraph", b.inline, {}, parent), markerType: "paragraph" };
-      case "blockquote": return { id: emit("blockquote", b.inline, {}, parent), markerType: "blockquote" };
+      case "paragraph": return { id: emitter.emit("paragraph", b.inline, {}, parent), markerType: "paragraph" };
+      case "blockquote": return { id: emitter.emit("blockquote", b.inline, {}, parent), markerType: "blockquote" };
       case "code":
-        return { id: emit("code", { text: b.text, spans: [] }, b.lang === undefined ? {} : { lang: b.lang }, parent), markerType: "code" };
+        return { id: emitter.emit("code", { text: b.text, spans: [] }, b.lang === undefined ? {} : { lang: b.lang }, parent), markerType: "code" };
       case "image": {
         // A record holds a compact, durable reference; the bytes live beside it under assets/.
         // The surrounding paragraph gives the opaque figure one block position in the editor.
-        const paraId = emit("paragraph", { text: "", spans: [] }, {}, parent);
+        const paraId = emitter.emit("paragraph", { text: "", spans: [] }, {}, parent);
         const figureId = alloc.alloc(1)[0]!;
         const caption = makeDoc(marker(alloc.alloc(1)[0]!, "paragraph"));
-        content.push(island(figureId, "figure", { asset: b.src, alt: b.alt }, { caption }));
-        off += 1;
+        emitter.content.push(island(figureId, "figure", { asset: b.src, alt: b.alt }, { caption }));
+        emitter.advance(1);
         return { id: paraId, markerType: "paragraph" };
       }
       case "list": {
         const listType = b.ordered ? "ordered-list" : "list";
-        const listId = emit(listType, { text: "", spans: [] }, {}, parent);
+        const listId = emitter.emit(listType, { text: "", spans: [] }, {}, parent);
         for (const item of b.items) emitListItem(item, listId);
         return { id: listId, markerType: listType };
       }
@@ -267,12 +295,12 @@ const buildAppendOps = (
     : blocks.map((b) => emitBlock(b, opts.parent));
 
   const livenessId = deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
-  const splice = spliceAt(doc, base, deleteCount, content, undefined, undefined, livenessId);
+  const splice = spliceAt(doc, base, deleteCount, emitter.content, undefined, undefined, livenessId);
   // Marks anchor against the POST-splice doc (anchorAt can only resolve offsets that already
   // exist) -- same two-step buildReplyRich uses (build the splice, apply it locally to derive
   // the anchoring doc, then addMark against that), just without a slot path.
   const postDoc = apply(doc, tx({ origin: "append", agent }, splice));
-  const markOps: Op[] = markSpecs.map((m) => addMark(postDoc, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value));
+  const markOps: Op[] = emitter.markSpecs.map((m) => addMark(postDoc, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value));
 
   // ADOPTION. The children survived the splice (only the old container's own position was
   // deleted), so each gets an explicit `indent` onto a real, live host: the first top-level
@@ -292,6 +320,59 @@ const buildAppendOps = (
     };
   }
   return { ops: [splice, ...markOps, ...adoptOps], adopted };
+};
+
+// The structured door's own input shape -- structurally identical to `InputBlock`
+// (tools/zettel-cli/src/block-input.ts), restated here rather than imported so that
+// collab-proto (the lower layer) never depends on zettel-cli (the layer built on top of it).
+// `parseBlocks`'s output satisfies this by structure; that is the whole contract.
+export interface InputBlockSpec {
+  readonly kind: string;
+  readonly text: string;
+  readonly spans: readonly { readonly type: string; readonly from: number; readonly to: number; readonly value?: string }[];
+  /** A label naming this block for a LATER block in the same write's `parent`. Never stored. */
+  readonly id?: string;
+  /** An earlier label in this same write, or a live block handle (`serializePositionId` form). */
+  readonly parent?: string;
+  readonly checked?: boolean;
+  readonly lang?: string;
+}
+
+// `buildAppendOps`'s sibling: same emitter, same single contiguous content run, same mark
+// accumulation -- it differs only in taking already-VALIDATED `InputBlockSpec`s (flat, each
+// carrying its own optional `parent`) instead of a nested `MdBlock[]` tree to walk. Vocabulary,
+// containment, and parent liveness are `validateBlocks`'s job (block-input.ts) and are assumed
+// already checked by the time this runs -- this function only resolves a label or handle STRING
+// into the actual `PositionId` it names, which validation could not do (it never mints ids).
+const buildBlocksOps = (
+  doc: Doc,
+  agent: string,
+  alloc: Allocator,
+  blocks: readonly InputBlockSpec[],
+  opts: { readonly at?: number; readonly parent?: PositionId } = {},
+): { ops: Op[] } => {
+  const base = opts.at ?? positionCount(doc);
+  const emitter = createRunEmitter(alloc, base);
+  // Local label -> minted id, built incrementally as blocks are emitted. A block's `parent` may
+  // name a label defined earlier in THIS write (resolved here) or a live handle from BEFORE this
+  // write (resolved via parsePositionId — the doc already contains it, so no local lookup applies).
+  const labelIds = new Map<string, PositionId>();
+
+  for (const block of blocks) {
+    const parent = block.parent === undefined
+      ? opts.parent
+      : labelIds.get(block.parent) ?? parsePositionId(block.parent);
+    const attrs: Record<string, unknown> = {};
+    if (block.checked !== undefined) attrs["checked"] = block.checked;
+    if (block.lang !== undefined) attrs["lang"] = block.lang;
+    const id = emitter.emit(block.kind, { text: block.text, spans: block.spans }, attrs, parent);
+    if (block.id !== undefined) labelIds.set(block.id, id);
+  }
+
+  const splice = spliceAt(doc, base, 0, emitter.content);
+  const postDoc = apply(doc, tx({ origin: "append", agent }, splice));
+  const markOps: Op[] = emitter.markSpecs.map((m) => addMark(postDoc, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value));
+  return { ops: [splice, ...markOps] };
 };
 
 const markerTypeFor = (b: MdBlock): string | null => {
@@ -611,6 +692,28 @@ export class Client {
         extra: null,
       };
     }, time).file;
+  }
+
+  // The structured door's write. `blocks` are already validated (block-input.ts's
+  // `validateBlocks`, called by the CLI before this is ever reached) -- this method mints ops
+  // and nothing else, sharing `buildAppendOps`'s emitter (`buildBlocksOps`, above) so the two
+  // doors cannot drift on how a marker, its text, and its marks land in the record.
+  appendBlocks(
+    blocks: readonly InputBlockSpec[],
+    at: number | undefined,
+    parent: PositionId | undefined,
+    time?: number,
+  ): TxnFile {
+    return this.commit((doc, alloc) => ({
+      txn: tx(
+        { origin: "append", agent: this.agent },
+        ...buildBlocksOps(doc, this.agent, alloc, blocks, {
+          ...(at === undefined ? {} : { at }),
+          ...(parent === undefined ? {} : { parent }),
+        }).ops,
+      ),
+      extra: null,
+    }), time).file;
   }
 
   appendImage(src: string, alt: string, time?: number): TxnFile {

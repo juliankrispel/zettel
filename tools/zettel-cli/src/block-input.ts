@@ -1,4 +1,5 @@
 import { CONTAINMENT, canContain } from "@zettel/projection";
+import { parsePositionId } from "@zettel/model";
 import { APPEND_ALLOWED_MARKS } from "../../collab-proto/src/client-core.ts";
 
 export interface InputBlock {
@@ -25,9 +26,16 @@ export const LEGAL_KINDS: ReadonlySet<string> = new Set(
 export const RESERVED_KINDS: ReadonlySet<string> = new Set(["marginalia"]);
 export const WRITABLE_KINDS: ReadonlySet<string> = new Set([...LEGAL_KINDS].filter((k) => !RESERVED_KINDS.has(k)));
 
-// A handle is `<seat>:<counter>`. A label that could be mistaken for one is refused rather than
-// resolved by precedence: one namespace, no shadowing, nothing to remember.
-const HANDLE_SHAPED = /^[^\s:]+:\d+$/;
+// A handle is `<counter>.<base64url(agent)>` (ADR 014 / serializePositionId) -- the SAME grammar
+// the model's own parser owns, read through it rather than restated as a second regex: a
+// hand-rolled shape check here previously matched `agent:counter` (colon-separated), which no
+// real handle this CLI ever prints is shaped like (found integrating this validator end-to-end
+// in `zettel append --blocks`: a real `read --handles --json` handle fell through to "not defined
+// above it" instead of reaching `typeOfHandle`). A label that parses as a position id is refused
+// rather than resolved by precedence: one namespace, no shadowing, nothing to remember.
+const isHandleShaped = (token: string): boolean => {
+  try { parsePositionId(token); return true; } catch { return false; }
+};
 
 export const parseBlocks = (json: string): readonly InputBlock[] => {
   let parsed: unknown;
@@ -112,7 +120,7 @@ export const validateBlocks = (
       fail(`${name} has unsupported kind '${block.kind}'. Legal kinds: ${[...WRITABLE_KINDS].sort().join(", ")}`);
     }
     if (block.id !== undefined) {
-      if (HANDLE_SHAPED.test(block.id)) {
+      if (isHandleShaped(block.id)) {
         fail(`block ${index + 1} has label '${block.id}', which is shaped like a block handle`);
       }
       if (seen.has(block.id)) fail(`block ${index + 1} reuses label '${block.id}'`);
@@ -129,7 +137,7 @@ export const validateBlocks = (
       if (block.parent === undefined) return placementParentType ?? "root";
       const local = seen.get(block.parent);
       if (local !== undefined) return local;
-      if (HANDLE_SHAPED.test(block.parent)) {
+      if (isHandleShaped(block.parent)) {
         // RULING B: the handle's ACTUAL type, so it reaches the same canContain check every
         // other parent reaches. Returning null here would skip containment for exactly the
         // parent kind that points at a block this write did not create -- the one case where

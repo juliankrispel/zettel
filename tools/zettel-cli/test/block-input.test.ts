@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseBlocks, validateBlocks, LEGAL_KINDS, WRITABLE_KINDS, RESERVED_KINDS } from "../src/block-input.ts";
 
-const live = (h: string) => (h === "julian:1204" ? "list" : null);   // RULING B: returns a TYPE
+const live = (h: string) => (h === "1204.anVsaWFu" ? "list" : null);   // RULING B: returns a TYPE
 const ok = (blocks: unknown) => validateBlocks(blocks as never, live, null);
 
 test("a parent label defined earlier resolves", () => {
@@ -37,8 +37,8 @@ test("a containment violation speaks canContain's terms", () => {
 
 test("a label shaped like a handle refuses", () => {
   assert.throws(
-    () => ok(parseBlocks('[{"id":"julian:9","kind":"paragraph","text":"x"}]')),
-    /block 1 has label 'julian:9', which is shaped like a block handle/,
+    () => ok(parseBlocks('[{"id":"9.anVsaWFu","kind":"paragraph","text":"x"}]')),
+    /block 1 has label '9.anVsaWFu', which is shaped like a block handle/,
   );
 });
 
@@ -51,8 +51,8 @@ test("a duplicate label refuses", () => {
 
 test("a parent handle that is not live refuses", () => {
   assert.throws(
-    () => ok(parseBlocks('[{"text":"x","parent":"julian:9999"}]')),
-    /block 1 names parent 'julian:9999', which is not a live block/,
+    () => ok(parseBlocks('[{"text":"x","parent":"9999.anVsaWFu"}]')),
+    /block 1 names parent '9999.anVsaWFu', which is not a live block/,
   );
 });
 
@@ -89,7 +89,7 @@ test("the legal kind set is derived from CONTAINMENT, not hand-kept", async () =
   const derived = new Set([...Object.keys(CONTAINMENT), ...Object.values(CONTAINMENT).flat()]);
   derived.delete("root");
   for (const kind of derived) {
-    const json = JSON.stringify([{ kind, text: "x", ...(kind === "list-item" ? { parent: "julian:1204" } : {}) }]);
+    const json = JSON.stringify([{ kind, text: "x", ...(kind === "list-item" ? { parent: "1204.anVsaWFu" } : {}) }]);
     // RULING A: marginalia is a derived kind but RESERVED, not writable — every other
     // derived kind is expected to validate; marginalia is expected to refuse. Both branches
     // still prove the set comes from CONTAINMENT: a kind absent from CONTAINMENT would hit
@@ -120,9 +120,9 @@ test("marginalia refuses, naming it as a region the record mints for itself", ()
 // --- Ruling B: containment is checked for EVERY parent, including a live handle. ---
 
 test("a live handle parent is containment-checked like any other parent", () => {
-  const typeOf = (h: string) => (h === "julian:1204" ? "list" : null);
+  const typeOf = (h: string) => (h === "1204.anVsaWFu" ? "list" : null);
   assert.throws(
-    () => validateBlocks(parseBlocks('[{"kind":"heading-2","text":"x","parent":"julian:1204"}]'), typeOf, null),
+    () => validateBlocks(parseBlocks('[{"kind":"heading-2","text":"x","parent":"1204.anVsaWFu"}]'), typeOf, null),
     /list cannot contain heading-2/,
   );
 });

@@ -992,6 +992,7 @@ const READ_CONTEXT = PARSED.options["context"] ?? null;
 const READ_SINCE = PARSED.options["since"] ?? null;
 const APPEND_BEFORE = PARSED.options["before"] ?? null;
 const APPEND_AFTER = PARSED.options["after"] ?? null;
+const APPEND_BLOCKS = PARSED.options["blocks"] ?? null;
 const REVISE_READING = PARSED.options["reading"] ?? null;
 const REVISE_OLD = PARSED.options["old"] ?? null;
 const REVISE_NEW = PARSED.options["new"] ?? null;
@@ -1008,6 +1009,13 @@ const isMisplacedSurgicalReviseOption = (value: string): boolean =>
 const IMAGE_PLACEMENT_OPTIONS = ["--before", "--after"] as const;
 const isMisplacedImagePlacementOption = (value: string): boolean =>
   IMAGE_PLACEMENT_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
+
+// TEXT_AFTER.append = 2 (verb, dir), so `--blocks` typed AFTER <dir> is never option-scanned --
+// it reaches here as an ordinary positional, indistinguishable from prose except by spelling.
+// Caught by NAME, same shape as the revise/image siblings above, so the refusal can name the
+// fix (move it before <dir>) instead of trying to write "--blocks" as markdown text.
+const isMisplacedAppendBlocksOption = (value: string): boolean =>
+  value === "--blocks" || value.startsWith("--blocks=");
 
 // The seat the current command actually acted as, recorded by requireAgent so the verbs can
 // echo it without each re-deriving it.
@@ -1270,6 +1278,9 @@ const main = async (): Promise<void> => {
   if ((APPEND_BEFORE !== null || APPEND_AFTER !== null) && verb !== "append" && verb !== "image") {
     throw new Error(`zettel: --before/--after belong to append or image, not ${verb ?? "this command"}`);
   }
+  if (APPEND_BLOCKS !== null && verb !== "append") {
+    throw new Error(`zettel: --blocks belongs to append, not ${verb ?? "this command"}`);
+  }
   const hasSurgicalOption = REVISE_READING !== null || REVISE_OLD !== null || REVISE_NEW !== null ||
     REVISE_AT !== null || REVISE_EXPECT !== null || flags.has("require-fresh");
   if (hasSurgicalOption && verb !== "revise") {
@@ -1430,8 +1441,22 @@ const main = async (): Promise<void> => {
   }
   else if (verb === "append") {
     warnIfUnbootstrapped(verb, dir);
-    if (rest.length === 0) usage();
-    else cmdAppend(dir, text(0), requireAgent(dir), { before: APPEND_BEFORE, after: APPEND_AFTER, message });
+    // `--blocks` is consumed at option-parse time, so a legitimate `--blocks` call can leave
+    // `rest` empty (no markdown tail) -- the empty-tail usage() below must not fire for it.
+    if (rest.length === 0 && APPEND_BLOCKS === null) usage();
+    else if (rest[0] !== undefined && isMisplacedAppendBlocksOption(rest[0])) {
+      throw new Error(
+        "zettel append: --blocks must come before <dir>; move it and its value before the record " +
+        "path. Nothing was written.",
+      );
+    } else {
+      cmdAppend(dir, text(0), requireAgent(dir), {
+        before: APPEND_BEFORE,
+        after: APPEND_AFTER,
+        blocks: APPEND_BLOCKS,
+        message,
+      });
+    }
   }
   else if (verb === "image") {
     warnIfUnbootstrapped(verb, dir);
