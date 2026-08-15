@@ -15,9 +15,10 @@ import { withTxnDoor, withTxnMessage } from "../src/doc-io.ts";
 
 const EMPTY_BASE = serialize(emptyDocOf());
 
-// A minted, valid TxnFile to stamp a door onto after the fact -- mirrors the one caller
-// `withTxnDoor` still exists for: something that builds a TxnFile some other way and genuinely
-// cannot name a door until after the fact.
+// A minted, valid TxnFile to stamp a door onto after the fact. `withTxnDoor` has zero production
+// callers (newsprint deleted its own identical `withDoor` in Task 6b for the same reason: every
+// real write path now stamps its door at birth) -- it survives purely as this file's test seam
+// for `door`/`message` composition, exercised below.
 const someTxnFile = (): TxnFile => {
   const client = new Client("agent/fixture", EMPTY_BASE);
   return client.append("hello", "test/fixture");
@@ -59,7 +60,7 @@ test("envelopeOf preserves existing meta fields (origin/agent/message) alongside
   const env = envelopeOf(t, "1", "append/blocks");
   assert.equal(env.meta.origin, "test");
   assert.equal(env.meta.agent, "agent/fixture");
-  assert.equal((env.meta as Record<string, unknown>)["message"], "the intent");
+  assert.equal(env.meta.message, "the intent");
   assert.equal(env.meta.door, "append/blocks");
 });
 
