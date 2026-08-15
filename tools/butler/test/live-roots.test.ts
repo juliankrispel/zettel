@@ -166,11 +166,17 @@ test("GATE 6+7: an unreachable root is NAMED by the handshake while the others k
   try {
     assert.deepEqual((await names(base)).sort(), ["ghost", "margin"], "both, while both are there");
     rmSync(gone, { recursive: true, force: true });          // the volume goes away
-    assert.deepEqual(await names(base), ["margin"], "the reachable root keeps serving");
+
+    // THE FIRST REQUEST AFTER THE CHANGE, and it must be the handshake. `names()` is a GET /,
+    // which calls refreshed() itself -- asking it first would hand the handshake an already-fresh
+    // `built.unreachable` and the gate would pass even if helloJson never refreshed. Same trap
+    // GATE 1b exists for, one field over.
     const facts = (await (await fetch(`${base}/.well-known/zettel`)).json()) as {
+      documents: string[];
       unreachableRoots: { root: string; reason: string }[];
       rootsProblem: string | null;
     };
+    assert.deepEqual(facts.documents, ["margin"], "the reachable root keeps serving");
     assert.equal(facts.unreachableRoots.length, 1, "an absence must never be unexplained");
     assert.equal(facts.unreachableRoots[0]!.root, gone);
     assert.match(facts.unreachableRoots[0]!.reason, /ENOENT|does not exist/u);
