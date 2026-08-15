@@ -51,7 +51,20 @@ export interface ServerRecord {
   readonly pid: number;
   /** Names THIS process's memory -- a fresh value per start, never derived from the pid. */
   readonly epoch: string;
-  /** The roots this server owns, so a caller can tell whether it serves the document at hand. */
+  /**
+   * The roots this server was STARTED with. **Compatibility field — do not read it for a decision.**
+   *
+   * It was once "so a caller can tell whether it serves the document at hand", and that is no
+   * longer true: roots are live, so this is a snapshot that goes stale the moment somebody runs
+   * `zettel roots add`. THE LIVE ANSWER IS THE HANDSHAKE (`/.well-known/zettel`), which is what
+   * `serve-control.ts` already insists on -- "every fact from the handshake, none from the note".
+   *
+   * It is still WRITTEN because deleting the write is the breaking act: an already-installed
+   * older `zettel` requires this field, and a record without it reads to that build as "no
+   * server" -- it spawns one, `claimServer` says taken, `readServer` says null, and
+   * `replaceServer` overwrites a live server's note. Two servers on one shelf. The reader below
+   * no longer requires it; the write goes a version later, once such readers are gone.
+   */
   readonly roots: readonly string[];
   readonly startedAt: string;
 }
@@ -68,15 +81,15 @@ const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInt
 /**
  * A hint, or null.
  *
- * Absent, unreadable, corrupt, or carrying a missing or mistyped field all read as null. Two
- * separate reasons, both load-bearing:
+ * Absent, unreadable, corrupt, or carrying a missing or mistyped field all read as null -- with
+ * one deliberate exception, `roots` (see its field comment), which degrades to `[]` instead of
+ * poisoning the whole record. Two separate reasons, both load-bearing:
  *
  * - A corrupt file degrades the way `readRoots` degrades on a corrupt `roots.json`: one bad byte
  *   must not make every verb refuse. "No server" is visible and self-healing -- the next
  *   invocation starts one and rewrites the file. A throw on startup is neither.
  * - A HALF-RECORD IS NOT A HINT, IT IS A LIE. A record with a port and no protocol would send a
- *   caller to shake hands in a language it never agreed on; one with roots of the wrong shape
- *   would answer "do you serve this document?" with nonsense. Partial trust is worse than none,
+ *   caller to shake hands in a language it never agreed on. Partial trust is worse than none,
  *   because none is handled and partial is not.
  */
 export const readServer = (opts?: DiscoveryOpts): ServerRecord | null => {
@@ -97,11 +110,15 @@ export const readServer = (opts?: DiscoveryOpts): ServerRecord | null => {
   const r = parsed as Record<string, unknown>;
   if (!isInt(r["protocol"]) || !isInt(r["port"]) || !isInt(r["pid"])) return null;
   if (!isString(r["epoch"]) || !isString(r["startedAt"])) return null;
+  // NOT REQUIRED -- see the field's comment. Absent or malformed reads as "the writer did not say",
+  // which is a true statement about a compatibility field and not grounds to discard a perfectly
+  // good address. Every OTHER field stays required: a half-record is still a lie, and relaxing one
+  // deliberately-deprecated field is not relaxing the rule.
   const roots = r["roots"];
-  if (!Array.isArray(roots) || !roots.every(isString)) return null;
+  const known = Array.isArray(roots) && roots.every(isString) ? [...roots] : [];
   return {
     protocol: r["protocol"], port: r["port"], pid: r["pid"],
-    epoch: r["epoch"], startedAt: r["startedAt"], roots: [...roots],
+    epoch: r["epoch"], startedAt: r["startedAt"], roots: known,
   };
 };
 
