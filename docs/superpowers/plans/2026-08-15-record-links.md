@@ -1907,3 +1907,102 @@ byte-identical."
 **Deviation from the spec, flagged rather than absorbed.** The spec says the browser resolves against a shipped shelf. That turned out to require extracting the pure half of `shelf.ts`, because it imports `node:fs`/`node:path` and cannot bundle — verified with esbuild. Task 1 is that extraction, chosen over the alternative (a butler resolve route) because it keeps decorations synchronous and keeps resolution literally one function. The spec's § *Open for the plan* is thereby answered: **no fourth state is needed.** `zettel edit` spawns `zettel serve` → `serveRoots`, which always holds a shelf; `createButler` — the shelf-less single-record server — is reached only by running `tools/butler/src/index.ts` directly and is documented in its own source (`serve.ts:21-27`) as scheduled to die with the two-process shape. The null-shelf arm in Task 7 exists to make that case *unconstructible*, not to render it.
 
 **Known v1 boundary.** Links inside replies are counted as backlink *sources* (gate 7) but are not decorated in the margin — the decoration provider paints the body only, and a reply site carries no record range by construction. So a `[[name]]` typed into a reply reads as plain text in the pane while counting as a citation. This is a deliberate v1 line, not an oversight; decorating reply text is a follow-up that needs the pane's own rendering path. **Worth confirming before Task 7 lands** — if it should be in v1, it is a task of its own, not a widening of Task 7.
+
+---
+
+## Task 10: Make the links visible and reachable
+
+Tasks 7 and 8 built every piece of the newsprint surface and wired exactly one of them. After Task 8, `recordLinkDecorations` runs against a live shelf and emits real classes — but **there is no CSS for those classes, and nothing mounts the adapter or the foot.** So a reader on the newsprint surface sees `[[margin]]` as plain unstyled text, hovering says nothing, clicking does nothing, and no "Referenced by" appears.
+
+This task closes that. It is the difference between the feature existing and the feature being *delivered*.
+
+**Files:**
+- Modify: `tools/newsprint/web/newsprint.css` — the three link states
+- Modify: `tools/newsprint/web/index.html` — a host for the foot
+- Modify: `tools/newsprint/web/main.ts` — mount the adapter, fetch backlinks, render the foot
+- Create: `tools/newsprint/web/record-links-offer.tsx` — the create-offer surface
+- Create: `tools/newsprint/web/record-links-offer.test.ts`
+- Create: `tools/newsprint/web/record-links-live.test.ts` — the end-to-end assertions
+
+**Interfaces consumed** (all built and tested already; none needs redesign):
+- `installRecordLinks(host, {shelf, navigate, offerCreate}): () => void` — `tools/newsprint/web/record-links-adapter.ts`
+- `BacklinksFoot({backlinks: readonly {record, handle, snippet}[]})` — `tools/newsprint/web/backlinks-view.tsx`
+- `GET /<name>/backlinks` → `{"backlinks":[{"record","handle","snippet"}]}` — Task 6
+- `CLASS_FOR` — `resolved`→`record-link`, `dangling`→`record-link-dangling`, `ambiguous`→`record-link-ambiguous`
+
+### Step 1: the three link states, in both palettes
+
+`newsprint.css` reads from a semantic palette and `theme-css.test.ts` **fails if any surface is defined in only one of light and dark** (`:root` and `:root[data-color-scheme="dark"]`). Use the existing tokens (`--ink`, `--ink-soft`, `--ink-muted`, `--accent`, `--accent-strong`); do not introduce raw hex.
+
+The three states must be **distinguishable from each other and from ordinary prose**, and the distinction must not rest on colour alone — a reader who cannot separate the accent hue from body ink still has to see which is which:
+
+- `.record-link` — reads as a link. `a.floating-link-target` (`newsprint.css:937`) is the established precedent; match its restraint.
+- `.record-link-dangling` — reads as *a question*, not an error. Not red, not a strikethrough: the unwritten note is the point of a zettelkasten, and this is an invitation. A dotted or dashed underline carries "not yet" better than a colour does.
+- `.record-link-ambiguous` — reads as unresolved, and visibly not clickable.
+
+Give the resolved and dangling states a pointer cursor and the ambiguous state a default one, so the affordance matches the behaviour Task 8 built.
+
+### Step 2: the create-offer surface
+
+`offerCreate` receives `{name, sameNamedFile}`. A native `confirm()` is forbidden — it blocks every subsequent event and cannot be asserted on. Build a small non-modal surface (a banner or toast) as a declarative `*-view.tsx` module: `tools/newsprint/ARCHITECTURE.md` forbids `createElement` / `innerHTML` / `replaceChildren` / `textContent` in view modules, and `ui-ownership.test.ts` enforces it by scanning `*-view.tsx`.
+
+It must:
+
+- name the record that would be created,
+- **offer, never create** — birth is a deliberate act, so the record appears only after the reader confirms, and dismissing must leave nothing behind,
+- when `sameNamedFile` is non-null, say so in the words the spec fixes: *"`<file>` exists here; creating `<name>.zettel` is a new record, not an import."* This prevents the one genuinely bad outcome available here — someone minting an empty record while believing they imported their notes.
+
+**`sameNamedFile` has no source yet.** The browser cannot stat the filesystem, and no route reports it. Pass `null` and render the offer without that sentence, rather than inventing a value. If you judge a route worth adding, say so in your report and leave it for a follow-up — a wrong sentence here is worse than an absent one, because the sentence exists to correct a wrong belief.
+
+Confirming should route to the same place `zettel init` would: creating the record is **out of scope for this task** unless a write path already exists. If none does, the confirm action may surface the exact command to run. State plainly in your report what confirming does.
+
+### Step 3: mount the adapter
+
+Call `installRecordLinks` against the editor host once the editor is mounted and the shelf has settled. Keep its teardown — it returns one, and a surface that installs listeners twice is how double-firing starts.
+
+- `shelf` is a getter (`() => Shelf | null`) so the adapter always reads the current value rather than one captured at mount.
+- `navigate` goes to `/<name>/`, the route the butler already serves.
+- `offerCreate` opens the Step 2 surface.
+
+### Step 4: the foot
+
+`index.html` has no host for it. `#image-uploads` (`index.html:133`) is the precedent: a sibling immediately after `#editor`, at the same visual destination, deliberately outside the collaborative editor DOM. Add the foot's host the same way — **never inside `#editor`**, which `@zettel/editor` owns and reconciles.
+
+Fetch `GET <butler>/<name>/backlinks` after mount and render `BacklinksFoot` into that host. With zero backlinks it renders nothing at all — an empty "Referenced by" heading claims the question was asked and answered emptily.
+
+**A failed fetch must not render an empty foot.** "I could not ask" and "nothing links here" are different facts and must not share a rendering. Absence refuses; it never substitutes.
+
+### Step 5: prove it end to end
+
+`record-links-live.test.ts` must assert the things no existing test can, because every prior test stopped at a seam:
+
+1. A mounted document containing a resolving, a dangling, and an ambiguous link produces all three classes in the DOM **and** the stylesheet defines a rule for each — a class nothing styles is invisible, which is exactly the state this task exists to fix.
+2. Hovering a mounted resolved link sets a title; hovering a dangling one says no record by that name.
+3. Clicking a mounted dangling link opens the offer and **creates nothing**.
+4. Clicking a mounted ambiguous link does nothing.
+5. Backlinks arriving render the foot; **zero backlinks render nothing**; a **failed fetch renders nothing and is distinguishable from zero**.
+
+For (1), read the CSS rather than trusting it exists — `theme-css.test.ts` already shows the pattern for asserting against the stylesheet's text.
+
+### Step 6: mutations
+
+- Delete the `.record-link-dangling` rule from the CSS → assertion (1) must fail. This is the gate that a class without a style is a bug.
+- Make `offerCreate` create instead of offer → assertion (3) must fail.
+
+Report which tests went red for each, then revert both and confirm with `git diff`.
+
+### Step 7: commit
+
+```bash
+git add tools/newsprint/web/newsprint.css tools/newsprint/web/index.html tools/newsprint/web/main.ts \
+        tools/newsprint/web/record-links-offer.tsx tools/newsprint/web/record-links-offer.test.ts \
+        tools/newsprint/web/record-links-live.test.ts
+git commit -m "newsprint: links you can see, hover, follow, and be offered
+
+Tasks 7 and 8 built the surface and wired one piece of it: decorations ran
+against a live shelf and emitted classes nothing styled, into a page that
+mounted neither the adapter nor the foot. A reader saw plain text. This
+styles the three states in both palettes, mounts the adapter with its
+teardown, adds the foot's host outside the editor's DOM, and offers to
+create a dangling record without ever creating one."
+```
