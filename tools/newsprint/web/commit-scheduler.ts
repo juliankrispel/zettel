@@ -87,12 +87,22 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
   // its callers. NEVER flushes while composing (gate 4): a flush attempted mid-composition
   // (e.g. the idle timer firing) is a no-op here and is NOT rescheduled -- `setComposing(false)`
   // (compositionend) is the guaranteed next trigger that drains it.
+  // meta.door: this is the ONE place a coalesced typing burst turns into a wire file, so it is
+  // the only place that can label it "a coalesced edit burst" rather than "a single dispatched
+  // gesture" (the onCommit branch below). Stamped on the MERGED Transaction's meta, before
+  // `commitLocal` builds the file -- there is a real `Transaction` in hand here (unlike
+  // writes.ts's verbs, which never see one), so there is no reason to decode-patch-reencode a
+  // file that hasn't been built yet. Assigned to an intermediate `meta` binding, not inlined
+  // into the `tx(...)` call: `door` is additive to `TxMeta`, and TS's excess-property check only
+  // fires on a literal used DIRECTLY at a typed parameter position, not on a variable reference
+  // (see doc-io.ts's `withTxnDoor`, which spreads a door onto TxnMeta the same way).
   const flush = (): void => {
     clearPendingTimer();
     if (pending.length === 0 || composing) return;
     const batch = pending;
     pending = [];
-    const merged = tx(batch[0]!.meta, ...batch.flatMap((t) => t.ops));
+    const meta = { ...batch[0]!.meta, door: "editor/commit" };
+    const merged = tx(meta, ...batch.flatMap((t) => t.ops));
     const file = opts.commitLocal(merged);
     opts.post(file);
   };
@@ -103,7 +113,8 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
     // it FIRST so wire order matches local commit order, then send this one immediately.
     if (meta.origin !== "edit") {
       flush();
-      const file = opts.commitLocal(txn);
+      const stampedMeta = { ...txn.meta, door: "editor/dispatch" };
+      const file = opts.commitLocal({ ...txn, meta: stampedMeta });
       opts.post(file);
       return;
     }

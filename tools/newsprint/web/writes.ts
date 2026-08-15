@@ -45,7 +45,7 @@ import type { Doc, Transaction } from "@zettel/model";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import type { PeerRenderBoundary } from "./boundary-render.ts";
-import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
+import { txnFromJson, txnOf, txnToJson } from "../../collab-proto/src/txn-io.ts";
 
 // Thrown by `ensureFlushed`'s guard, below. A DEDICATED type (not a bare `Error`) so a caller
 // (main.ts) can catch exactly THIS refusal and show it, without mistaking some other,
@@ -161,6 +161,23 @@ export const createWriter = (deps: WriteDeps): Writer => {
   // local mint reuses a counter the record already spent. Naming the Store's doc makes the
   // clock walk independent of render state, which is the whole point of "learning is decoupled
   // from rendering".
+  // meta.door, per verb. Unlike commit-scheduler.ts (which holds a bare `Transaction` before
+  // `commitLocal` ever builds a file), every verb here reaches this module already as a fully
+  // built `{name, json}` -- `client.<verb>()` mints AND serializes in one call, inside
+  // client-core.ts, which this task does not touch. So there is no pre-file `Transaction` to
+  // stamp; the earliest point writes.ts can act is right here, decoding the json, patching
+  // `meta.door`, and re-encoding -- the same operation `zettel-cli`'s own `withTxnDoor` performs
+  // on an already-built `TxnFile` (doc-io.ts), just inlined rather than imported (collab-proto,
+  // the lower layer, must not depend on zettel-cli, the layer built on top of it -- see this
+  // file's own header comment). Called on every verb's file BEFORE `postAndApply`, so the door
+  // is present on the very first bytes that reach `post()` and the very `Transaction`
+  // `observeIds`/`onApplied` see -- never patched in after the fact.
+  const withDoor = (file: { name: string; json: string }, door: string): { name: string; json: string } => {
+    const env = txnFromJson(file.json);
+    const meta = { ...env.meta, door };
+    return { name: file.name, json: txnToJson({ ...env, meta }) };
+  };
+
   const postAndApply = (file: { name: string; json: string }): void => {
     post(file);
     const txn = txnOf(txnFromJson(file.json));
@@ -173,43 +190,43 @@ export const createWriter = (deps: WriteDeps): Writer => {
     comment(from, to) {
       ensureFlushed();
       const { file, handle } = client.comment(from, to);
-      postAndApply(file);
+      postAndApply(withDoor(file, "editor/comment"));
       return handle;
     },
     replyBlocks(handle, blocks) {
       ensureFlushed();
       const file = client.replyBlocks(handle, parseMentions(blocks, deps.mentionableSeats?.() ?? []));
-      postAndApply(file);
+      postAndApply(withDoor(file, "editor/replyBlocks"));
     },
     resolve(handle) {
       ensureFlushed();
       const file = client.resolve(handle);
-      postAndApply(file);
+      postAndApply(withDoor(file, "editor/resolve"));
     },
     reopen(handle) {
       ensureFlushed();
       const file = client.reopen(handle);
-      postAndApply(file);
+      postAndApply(withDoor(file, "editor/reopen"));
     },
     react(thread, target, emoji, value) {
       ensureFlushed();
-      postAndApply(client.react(thread, target, emoji, value));
+      postAndApply(withDoor(client.react(thread, target, emoji, value), "editor/react"));
     },
     retractReply(thread, replyHandle) {
       ensureFlushed();
-      postAndApply(client.retractReply(thread, replyHandle));
+      postAndApply(withDoor(client.retractReply(thread, replyHandle), "editor/retractReply"));
     },
     editReplyBlocks(thread, replyHandle, blocks) {
       ensureFlushed();
-      postAndApply(client.editReplyBlocks(
+      postAndApply(withDoor(client.editReplyBlocks(
         thread, replyHandle, parseMentions(blocks, deps.mentionableSeats?.() ?? []),
-      ));
+      ), "editor/editReplyBlocks"));
     },
     image(src, alt, afterBlock) {
       ensureFlushed();
       const at = afterBlock === undefined ? undefined : boundaryAfterBlock(client.doc, afterBlock) ?? undefined;
       const inserted = client.insertImage(src, alt, at);
-      postAndApply(inserted.file);
+      postAndApply(withDoor(inserted.file, "editor/image"));
       return inserted.block;
     },
   };
