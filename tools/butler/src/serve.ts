@@ -181,8 +181,18 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     if (read.kind === "unreadable") { rootsProblem = read.reason; return built.shelf; }
     rootsProblem = null;
     if (!sameRoots(read.roots, cachedRoots)) {
-      cachedRoots = read.roots;
-      built = build(read.roots);
+      // WALK FIRST, PUBLISH SECOND, and take a copy of the list. Assigning `cachedRoots` before
+      // `build` returns would, on a throw from `build`, leave the NEW roots cached beside the OLD
+      // shelf -- and `sameRoots` would then answer "same" forever, so the walk would never run
+      // again and the handshake would publish new roots beside old documents permanently. That is
+      // GATE 1b's exact defect, reached through a throw path rather than an ordering one; doing it
+      // in this order makes the invariant unconditional instead of contingent on `build` not
+      // throwing. The copy is the same argument one level down: a reader that ever handed back an
+      // array it later mutated in place could otherwise defeat `sameRoots` by making the cached
+      // list change underneath it.
+      const next = build(read.roots);
+      cachedRoots = [...read.roots];
+      built = next;
     }
     return built.shelf;
   };
@@ -429,6 +439,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
    * document with it. Tasks 1-3 close every known path to that. This closes the CLASS: whatever
    * the next person adds under `currentShelf()`, a server that cannot work out its shelf answers
    * "unavailable" and stays up.
+   *
+   * IT IS SYNCHRONOUS-ONLY, AND THAT IS THE LIMIT OF THE CLASS IT CLOSES. A `try`/`catch` around a
+   * call catches what that call THROWS, never what a promise it started later REJECTS -- and
+   * `sendFile` is async and called fire-and-forget at three sites in `route`, so a rejection from
+   * one of those would be an unhandled rejection and would still end the process. Nothing in
+   * `sendFile` can presently reject (it catches its own read), so there is no live hole; the point
+   * is that this backstop does not make the listener throw-proof and must not be read as though it
+   * does. Any async work added to the router carries its OWN `.catch()` -- the `void handleX(req,
+   * res).catch(() => sendError(res, 500, "..."))` pattern already used throughout `server.ts`.
    *
    * `headersSent` matters: a throw halfway through a response cannot be re-headed, so the only
    * honest move is to end the socket rather than write a second status line into it.

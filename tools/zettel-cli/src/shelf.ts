@@ -400,9 +400,10 @@ export const scan = (roots: readonly string[], opts: ScanOpts = {}): Scan => {
       }
       for (const entry of entries) {
         // `isDirectory()` is lstat-based, so it is FALSE for a symlink to a directory -- which is
-        // what stops the walk following links, and is the whole guard. Symlinks staying unfollowed
-        // matters twice over -- they make the walk cyclic, and a link into a worktree reintroduces
-        // exactly the copies `prunes` removes.
+        // what stops the walk following links, and is the whole guard. An explicit
+        // `isSymbolicLink()` check beside it looks like the protection and is dead code: removing
+        // it changed no test. Symlinks staying unfollowed matters twice over -- they make the walk
+        // cyclic, and a link into a worktree reintroduces exactly the copies `prunes` removes.
         if (!entry.isDirectory() || prunes(entry.name)) continue;
         const path = join(dir, entry.name);
         if (entry.name.endsWith(RECORD_SUFFIX)) {

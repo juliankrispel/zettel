@@ -22,8 +22,17 @@ now does what its help already said — visible bug fixes included. When in doub
   the last roots it read successfully and says what is wrong with the file.
 - `zettel serve` still **refuses at startup** for an unreadable `roots.json` or an unreachable
   root. Tolerance is for a server already running, not for a mistake you can still see.
-- Wire protocol 1 → 2: `/.well-known/zettel` gained `unreachableRoots` and `rootsProblem`. A
-  `zettel` of a different version will refuse to talk to this server rather than degrade quietly.
+- A server that cannot work out its shelf now answers **503 and stays up**, instead of dying in an
+  http listener. One unreadable shelf no longer takes every other document on the server down
+  with it.
+- Wire protocol 1 → 2: `/.well-known/zettel` gained `unreachableRoots` and `rootsProblem`.
+  **Stop your server before upgrading — `zettel serve --stop`.** A `zettel` that speaks a
+  different protocol does not refuse: a protocol mismatch reads as "no server", exactly like a
+  note pointing at nothing. So a 0.15 server left running across the upgrade is **orphaned** —
+  0.16 shakes hands with it, decides nothing is there, starts a second server, and overwrites the
+  discovery note. The old process is still alive and still bound to its port, and `zettel serve
+  --stop` can no longer reach it, because the note that named it is gone. Finding it then means
+  `ps` (`ps ax | grep 'zettel.*serve'`) and killing it by hand.
 
 ## 0.15.0
 
