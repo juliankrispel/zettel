@@ -10,6 +10,21 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.16.0
+
+- `zettel roots add` and `zettel roots remove` now take effect **immediately** on a running
+  server. Previously the server read `roots.json` once at startup, so a new folder was invisible
+  until somebody restarted it — and `zettel edit` said so, in a help string that has now gone.
+- `zettel serve --status` and the shelf page now name a root the server **could not read**, with
+  the reason, instead of leaving the shelf silently short. A root that has gone away no longer
+  takes the whole server down with it.
+- A `roots.json` that cannot be read no longer empties a running server's shelf. It keeps serving
+  the last roots it read successfully and says what is wrong with the file.
+- `zettel serve` still **refuses at startup** for an unreadable `roots.json` or an unreachable
+  root. Tolerance is for a server already running, not for a mistake you can still see.
+- Wire protocol 1 → 2: `/.well-known/zettel` gained `unreachableRoots` and `rootsProblem`. A
+  `zettel` of a different version will refuse to talk to this server rather than degrade quietly.
+
 ## 0.15.0
 
 - **`zettel init` names the record.** A record directory is `*.zettel` — that is what makes it

@@ -516,6 +516,14 @@ test("a record outside the server's roots refuses, names the remedy, and opens n
     both.includes(`zettel roots add ${dirname(stranger.rec)}`),
     `a refusal with no door is a wall — it must name the command that fixes it:\n${both}`,
   );
+  // ROOTS ARE LIVE, so the door no longer has a restart behind it. This asserts on the SAME
+  // captured output as the door assertion above -- a second fixture for one sentence would cost
+  // another two minutes of spawned CLI for nothing.
+  assert.doesNotMatch(
+    both,
+    /restart/iu,
+    `roots take effect immediately; the refusal must not teach a restart:\n${both}`,
+  );
   assert.doesNotMatch(both, /^\s*open\s+:/m, `no success banner may print:\n${both}`);
   assert.strictEqual(existsSync(log), false, "nothing may be opened for a document with no address");
 

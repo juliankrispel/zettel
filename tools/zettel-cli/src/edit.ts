@@ -153,8 +153,8 @@ export const cmdEdit = async (dir: string, seat: string, opts: EditOpts = {}): P
     throw new Error(
       `edit: the server at ${origin} does not serve ${docDir}, so there is no address to open. ` +
       `${serving} under ${facts.roots.map(displayRoot).join(", ")}. Nothing was opened. ` +
-      `Run 'zettel roots add ${dirname(docDir)}' to put this record on the shelf, then restart the ` +
-      "server so it picks the new root up.",
+      `Run 'zettel roots add ${dirname(docDir)}' to put this record on the shelf — the running ` +
+      "server picks it up immediately.",
     );
   }
   const name = found.doc.name;
