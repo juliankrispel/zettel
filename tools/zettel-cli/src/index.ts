@@ -492,7 +492,7 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
     Date.now(),
   );
   const anchorImpacts = revisionAnchorImpacts(beforeDoc, c.doc);
-  writeTxn(dir, withTxnDoor(withTxnMessage(result.file, message), "revise"));
+  writeTxn(dir, withTxnDoor(withTxnMessage(result.file, message), "revise/legacy"));
   console.log(`revised ${handle}${actingSuffix()}`);
   if (!result.preservedMarker || result.insertedBlocks !== 1) {
     // A RECEIPT MUST NAME THE PROPERTY AT RISK, not the easy one. This line used to read
@@ -580,7 +580,7 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
   const beforeDoc = client.doc;
   const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, Date.now());
   const anchorImpacts = revisionAnchorImpacts(beforeDoc, client.doc);
-  writeTxn(dir, withTxnDoor(withTxnMessage(raw, opts.message), "revise"));
+  writeTxn(dir, withTxnDoor(withTxnMessage(raw, opts.message), "revise/flags"));
   const impactReceipt = anchorImpacts.length === 0 ? "" : `\n${renderRevisionAnchorImpacts(anchorImpacts)}`;
   process.stdout.write(
     `revised span ${target.span}${actingSuffix()}${impactReceipt}\nreplaced bytes follow:\n${replacedText}`,

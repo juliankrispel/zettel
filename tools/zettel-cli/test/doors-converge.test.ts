@@ -50,15 +50,32 @@ const lastTxn = (dir: string): string => {
 // two `append`s are three separate process spawns with real elapsed milliseconds between
 // them. Comparing raw txn text without stripping it means the gate fails on every case,
 // every run, for a reason that is not a divergence between the doors at all.
+//
+// TASK 5 FIX ROUND 1: `meta.door` is stripped here too, for the opposite reason `meta.time` is
+// -- not because it is noise, but because it is PROVENANCE. `door` names the SURFACE that wrote
+// (append/markdown vs append/blocks), and the whole point of Task 5 is that those two surfaces
+// are now distinguishable in the record. This gate compares WHAT WAS WRITTEN (ops, content,
+// structure), not HOW IT WAS WRITTEN -- so a stamp that differs *by design* between the two
+// doors under test must not fail a content-convergence assertion. Stripping alone would also
+// silently hide a REAL bug (both doors stamping the same door, or neither stamping one at all),
+// so the positive half lives beside this: doorsOf() below, asserted separately in each case.
 const normalizeOps = (txnJson: string): string => {
   const seen = new Map<string, string>();
   return txnJson
     .replace(/"time":\d+/, '"time":0')
+    .replace(/,?"door":"[^"]*"/, "")
     .replace(/\{"agent":"[^"]+","counter":\d+\}/g, (raw) => {
       if (!seen.has(raw)) seen.set(raw, `"#${seen.size}"`);
       return seen.get(raw)!;
     });
 };
+
+// The positive half the strip above would otherwise lose: the two doors must carry DIFFERENT,
+// SPECIFIC doors -- not just "different from each other" (which a bug that stamps both `""`
+// would vacuously satisfy) but the exact values Task 5 defines. A bug that stamped both writes
+// with the same door (or dropped the field entirely) would pass every `normalizeOps` comparison
+// above and corrupt `stat`'s count silently; this is what catches that class.
+const doorOf = (txnJson: string): string | undefined => (JSON.parse(txnJson) as { meta?: { door?: string } }).meta?.door;
 
 const readingOf = (dir: string) =>
   cli(dir, ["read", dir, "--handles", "--json"]).toString().trim().split("\n").map((l) => {
@@ -148,8 +165,13 @@ for (const [name, markdown, blocks] of CASES) {
     try {
       cli(a, ["append", a, markdown]);
       cli(b, ["append", "--blocks", "-", b], { input: JSON.stringify(blocks) });
+      const [txnA, txnB] = [lastTxn(a), lastTxn(b)];
       assert.deepEqual(readingOf(b), readingOf(a), "readings after apply must be identical");
-      assert.equal(normalizeOps(lastTxn(b)), normalizeOps(lastTxn(a)), "ops modulo minted ids must be identical");
+      assert.equal(normalizeOps(txnB), normalizeOps(txnA), "ops modulo minted ids and door must be identical");
+      // The provenance half `normalizeOps` strips above: the two doors must be DISTINCT and
+      // NAMED, not merely absent from the content comparison.
+      assert.equal(doorOf(txnA), "append/markdown", "the markdown door must stamp append/markdown");
+      assert.equal(doorOf(txnB), "append/blocks", "the blocks door must stamp append/blocks");
     } finally { rmSync(a, { recursive: true, force: true }); rmSync(b, { recursive: true, force: true }); }
   });
 }

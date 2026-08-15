@@ -65,6 +65,41 @@ test("the image door is not absorbed into append's", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("the two revise mechanisms stamp distinct doors, and stat counts them separately", () => {
+  // FIX ROUND 1 (review finding): the legacy whole-block `cmdRevise` (index.ts) and the surgical
+  // `cmdSurgicalRevise` (--reading/--old/--new) are two different functions at two different
+  // call sites -- exactly the "the mechanism itself distinguishes" bar the design sets for a
+  // split door, and Task 9 depends on a `revise/flags` bucket existing. Unrecoverable if wrong:
+  // a too-coarse stamp can never be split apart after the fact, because the information naming
+  // which mechanism wrote was never captured.
+  const dir = init();
+  try {
+    cli(dir, ["append", dir, "alpha"]);
+    const rows1 = cli(dir, ["read", dir, "--handles", "--json"]).toString().trim().split("\n").map((l) => JSON.parse(l));
+    const alpha = rows1.find((r) => r.text === "alpha");
+    assert.ok(alpha, "expected the appended 'alpha' block to be readable back");
+    cli(dir, ["revise", dir, alpha.handle, "ALPHA"]); // legacy whole-block form
+
+    cli(dir, ["append", dir, "beta gamma"]);
+    const rows2 = cli(dir, ["read", dir, "--handles", "--json"]).toString().trim().split("\n").map((l) => JSON.parse(l));
+    const betaGamma = rows2.find((r) => r.text === "beta gamma");
+    assert.ok(betaGamma, "expected the appended 'beta gamma' block to be readable back");
+    // Structured revise options must precede <dir>; the handle follows dir, same as
+    // structured-writes.test.ts's surgical-form calls.
+    cli(dir, ["revise", "--reading", betaGamma.reading, "--old", "beta", "--new", "BETA", dir, betaGamma.handle]);
+
+    const doors = readdirSync(join(dir, "txns"))
+      .map((f) => JSON.parse(readFileSync(join(dir, "txns", f), "utf8")).meta.door);
+    assert.ok(doors.includes("revise/legacy"), `expected revise/legacy, got ${JSON.stringify(doors)}`);
+    assert.ok(doors.includes("revise/flags"), `expected revise/flags, got ${JSON.stringify(doors)}`);
+    assert.ok(!doors.includes("revise"), "the unsplit 'revise' door must not appear once split");
+
+    const stat = JSON.parse(cli(dir, ["stat", dir]).toString());
+    assert.equal(stat.doors["revise/legacy"], 1);
+    assert.equal(stat.doors["revise/flags"], 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("stat counts doors, excludes derived origins, and reports pre-instrument separately", () => {
   const dir = init();
   try {
