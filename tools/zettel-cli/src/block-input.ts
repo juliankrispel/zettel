@@ -1,6 +1,8 @@
 import { CONTAINMENT, canContain } from "@zettel/projection";
 import { parsePositionId } from "@zettel/model";
-import { APPEND_ALLOWED_MARKS } from "../../collab-proto/src/client-core.ts";
+import { APPEND_ALLOWED_MARKS, APPEND_MAX_LIST_NESTING } from "../../collab-proto/src/client-core.ts";
+
+const isListKind = (kind: string): boolean => kind === "list" || kind === "ordered-list";
 
 export interface InputBlock {
   readonly kind: string;          // record marker type; defaults to "paragraph"
@@ -99,13 +101,26 @@ export const validateBlocks = (
   blocks: readonly InputBlock[],
   typeOfHandle: (handle: string) => string | null,   // RULING B: the TYPE, not just liveness
   placementParentType: string | null,
+  // FIX ROUND 2: the record-aware twin of `typeOfHandle` -- the list-nesting depth a NEW block
+  // parented directly to this LIVE handle would inherit, per `listDepthOf` (client-core.ts).
+  // Defaults to a no-op (every handle depth 0) so the existing unit-test call sites, which
+  // never exercise nesting, are unaffected.
+  listDepthOfHandle: (handle: string) => number = () => 0,
+  // The nesting depth a block whose `parent` is UNDECLARED inherits -- 0 for a fresh top-level
+  // write, or the placement parent's own `listDepthOfHandle` value when `--after`/`--before`
+  // targets a live block that is itself already nested.
+  placementParentDepth = 0,
 ): void => {
   if (blocks.length === 0) {
     throw new Error("zettel append --blocks: no blocks. Nothing was written.");
   }
-  // label -> kind, for blocks seen SO FAR. Built as we go, which is what makes a forward
-  // reference structurally impossible rather than merely detected.
-  const seen = new Map<string, string>();
+  // label -> kind and childDepth, for blocks seen SO FAR. Built as we go, which is what makes a
+  // forward reference structurally impossible rather than merely detected. `childDepth` is the
+  // list-nesting depth a NEW block parented to this label would inherit -- this label's own
+  // depth, plus one more if the label is itself a list/ordered-list container. Mirrors
+  // `listDepthOf`'s definition exactly, so a same-write label and a live handle compose without
+  // the write ever needing to know which kind of parent it got.
+  const seen = new Map<string, { kind: string; childDepth: number }>();
 
   blocks.forEach((block, index) => {
     const name = block.id === undefined ? `block ${index + 1}` : `block '${block.id}'`;
@@ -136,7 +151,7 @@ export const validateBlocks = (
     const parentType = ((): string => {
       if (block.parent === undefined) return placementParentType ?? "root";
       const local = seen.get(block.parent);
-      if (local !== undefined) return local;
+      if (local !== undefined) return local.kind;
       if (isHandleShaped(block.parent)) {
         // RULING B: the handle's ACTUAL type, so it reaches the same canContain check every
         // other parent reaches. Returning null here would skip containment for exactly the
@@ -154,6 +169,27 @@ export const validateBlocks = (
     if (!canContain(parentType, block.kind)) {
       fail(`${parentType} cannot contain ${block.kind}, so ${name} is not a valid child`);
     }
+
+    // FIX ROUND 2: M2.5 § 4 drew the nesting line as "not yet supported", not "the model
+    // cannot hold it" -- CONTAINMENT permits list-item to contain list arbitrarily deep, so
+    // without this check `--blocks` would accept nesting the markdown door refuses, and the
+    // two doors would disagree about what is WRITABLE (exactly the divergence the convergence
+    // gate exists to catch). `parentDepth` mirrors `parentType`'s resolution -- same-write
+    // label, then live handle -- so it is record-aware the same way: a live handle that is
+    // ALREADY nested (from an earlier append) contributes its real depth, not zero, which is
+    // what stops two successive one-level appends from stacking depth the ceiling forbids one
+    // append at a time.
+    const parentDepth = block.parent === undefined
+      ? placementParentDepth
+      : (seen.get(block.parent)?.childDepth ?? listDepthOfHandle(block.parent));
+
+    if (isListKind(block.kind) && parentDepth > APPEND_MAX_LIST_NESTING) {
+      fail(
+        `${name} would nest a list ${parentDepth} levels deep, past the limit of ` +
+        `${APPEND_MAX_LIST_NESTING} level(s) of nesting (M2.5 § 4 -- deeper is not yet supported)`,
+      );
+    }
+    const childDepth = parentDepth + (isListKind(block.kind) ? 1 : 0);
 
     if (block.checked !== undefined && block.kind !== "list-item") {
       fail(`${name} has 'checked', which only a list-item may carry`);
@@ -175,6 +211,6 @@ export const validateBlocks = (
       }
     }
 
-    if (block.id !== undefined) seen.set(block.id, block.kind);
+    if (block.id !== undefined) seen.set(block.id, { kind: block.kind, childDepth });
   });
 };

@@ -132,3 +132,33 @@ test("--after a NON-ROOT live handle resolves that handle's real container throu
     assert.match(cli(dir, ["read", dir]).toString(), /1\.\s+first[\s\S]*2\.\s+middle[\s\S]*3\.\s+second/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("FIX ROUND 2: the nesting ceiling is record-aware, not write-scoped -- two one-level appends cannot stack into two", () => {
+  const dir = init();
+  try {
+    // First append builds a list nested ONE level deep -- the ordinary, allowed case. Its own
+    // list-item is now live in the record at depth 1 (one ancestor list container above it).
+    cli(dir, ["append", "--blocks", "-", dir], {
+      input: JSON.stringify([
+        { id: "l0", kind: "list", text: "" },
+        { id: "i0", kind: "list-item", text: "top", parent: "l0" },
+        { id: "l1", kind: "list", parent: "i0" },
+        { id: "i1", kind: "list-item", text: "nested", parent: "l1" },
+      ]),
+    });
+    const rows = cli(dir, ["read", dir, "--handles", "--json"]).toString().trim().split("\n").map((l) => JSON.parse(l));
+    const nested = rows.find((r) => r.blockType === "list-item" && r.text === "nested");
+    assert.ok(nested, "the first append minted the nested list-item live");
+
+    // A SECOND append, in isolation, is also "one level deep" -- but its parent is a LIVE
+    // handle that the record already knows is nested. If the ceiling only counted labels
+    // within the current write (write-scoped), this would wrongly pass, stacking depth 2 one
+    // append at a time. It must refuse the same way a single write nesting two levels does.
+    assert.throws(
+      () => cli(dir, ["append", "--blocks", "-", dir], {
+        input: JSON.stringify([{ kind: "list", text: "", parent: nested.handle }]),
+      }),
+      /would nest a list 2 levels deep, past the limit of 1 level\(s\)/,
+    );
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

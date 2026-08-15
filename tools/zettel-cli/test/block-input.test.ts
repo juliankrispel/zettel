@@ -160,3 +160,75 @@ test("a non-boolean 'checked' refuses, naming the block and the field", () => {
     /block 1 has a non-boolean 'checked'/,
   );
 });
+
+// --- Fix round 2 (2026-08-15): nesting-depth ceiling. Owner's ruling: the blocks door matches
+// markdown's APPEND_MAX_LIST_NESTING, imported (never restated) from client-core.ts, so the two
+// doors AGREE about what is writable -- CONTAINMENT permitting arbitrary list-in-list depth
+// means the model can hold it, not that the vocabulary admits it. ---
+
+test("a list nested one level deep still passes (the ordinary case must not regress)", () => {
+  ok(parseBlocks(JSON.stringify([
+    { id: "l0", kind: "list", text: "" },
+    { id: "i0", kind: "list-item", text: "top", parent: "l0" },
+    { id: "l1", kind: "list", parent: "i0" },
+    { kind: "list-item", text: "nested", parent: "l1" },
+  ])));
+});
+
+test("a list nested two levels deep refuses, naming the block and the limit", () => {
+  assert.throws(
+    () => ok(parseBlocks(JSON.stringify([
+      { id: "l0", kind: "list", text: "" },
+      { id: "i0", kind: "list-item", text: "top", parent: "l0" },
+      { id: "l1", kind: "list", parent: "i0" },
+      { id: "i1", kind: "list-item", text: "mid", parent: "l1" },
+      { id: "l2", kind: "list", parent: "i1" },
+      { kind: "list-item", text: "deep", parent: "l2" },
+    ]))),
+    /block 'l2' would nest a list 2 levels deep, past the limit of 1 level\(s\)/,
+  );
+});
+
+test("an ordered-list nested two levels deep refuses too -- the ceiling isn't bullet-list-only", () => {
+  assert.throws(
+    () => ok(parseBlocks(JSON.stringify([
+      { id: "l0", kind: "ordered-list", text: "" },
+      { id: "i0", kind: "list-item", text: "top", parent: "l0" },
+      { id: "l1", kind: "ordered-list", parent: "i0" },
+      { id: "i1", kind: "list-item", text: "mid", parent: "l1" },
+      { id: "l2", kind: "ordered-list", parent: "i1" },
+      { kind: "list-item", text: "deep", parent: "l2" },
+    ]))),
+    /would nest a list 2 levels deep/,
+  );
+});
+
+// RECORD-AWARE: a `parent` naming a LIVE handle that is already nested must contribute its
+// REAL depth, not zero -- otherwise two successive appends, each individually one level deep,
+// could stack depth the ceiling forbids one append at a time (the erosion-by-slower-route the
+// owner flagged). `listDepthOfHandle` here stands in for `listDepthOf` (client-core.ts), which
+// walks the actual doc; this unit test fixes what validateBlocks does with whatever number that
+// walk reports, without spinning up a real record (append-blocks.test.ts covers the live wiring
+// end-to-end).
+test("appending under an already-nested LIVE handle refuses when it would cross the ceiling", () => {
+  const alreadyNested = (h: string) => (h === "7.anVsaWFu" ? 2 : 0); // this handle is 2 list-containers deep
+  assert.throws(
+    () => validateBlocks(
+      parseBlocks('[{"kind":"list","text":"","parent":"7.anVsaWFu"}]') as never,
+      (h) => (h === "7.anVsaWFu" ? "list-item" : null),
+      null,
+      alreadyNested,
+    ),
+    /block 1 would nest a list 2 levels deep, past the limit of 1 level\(s\)/,
+  );
+});
+
+test("appending under an already-nested live handle still passes when it stays within the ceiling", () => {
+  const oneLevelNested = (h: string) => (h === "7.anVsaWFu" ? 1 : 0);
+  validateBlocks(
+    parseBlocks('[{"kind":"list","text":"","parent":"7.anVsaWFu"}]') as never,
+    (h) => (h === "7.anVsaWFu" ? "list-item" : null),
+    null,
+    oneLevelNested,
+  );
+});

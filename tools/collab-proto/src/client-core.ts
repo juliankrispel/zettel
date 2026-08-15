@@ -164,6 +164,47 @@ const nearestValidAncestor = (d: Doc, from: PositionId | undefined, childType: s
   return "root";
 };
 
+// The ancestor-list-container count a NEW block parented DIRECTLY to `id` would inherit --
+// the same "depth" `validateForAppend`'s markdown walk tracks by AST recursion (M2.5 § 4,
+// APPEND_MAX_LIST_NESTING above), but computed by walking a LIVE block's real parent chain
+// instead of falling out of recursion, so the `--blocks` door (block-input.ts's
+// `validateBlocks`) can enforce the identical ceiling against a block that already exists in
+// the record -- not just against labels minted within the current write. Counts `id` itself
+// (if it is a list/ordered-list) plus every list/ordered-list ancestor above it, walking the
+// same effective-parent chain `nearestValidAncestor` does (a `parent` mark override, else the
+// run's own field), and stops at root or at a cycle (a cycle in the record cannot trap the
+// walk, same guard).
+//
+// This is what makes the ceiling RECORD-AWARE rather than write-scoped: two successive
+// `append --blocks` calls, each individually one level deep, would otherwise be free to stack
+// depth the ceiling forbids one append at a time -- the second call's `parent` names a LIVE
+// handle, and only a walk through the record's actual structure (not this write's local
+// labels) can see that handle is already nested.
+export const listDepthOf = (d: Doc, id: PositionId): number => {
+  const seen = new Set<string>();
+  let cur: PositionId | undefined = id;
+  let depth = 0;
+  while (cur !== undefined) {
+    const k = `${cur.agent}:${cur.counter}`;
+    if (seen.has(k)) break;
+    seen.add(k);
+    const t = liveMarkerTypeOf(d, cur);
+    if (t === undefined) break;
+    if (t === "list" || t === "ordered-list") depth += 1;
+    let next: PositionId | undefined;
+    const off = d.store.offsetOf(cur);
+    if (off !== null && !d.store.isDeleted(cur)) {
+      const attr = attributesAt(d, off)["parent"];
+      next = attr === "root" ? undefined : (attr as PositionId | undefined);
+    }
+    if (next === undefined) {
+      for (const r of d.store.runsFrom(cur)) { if (r.kind === "marker" && pidEquals(r.id, cur)) next = r.parent; break; }
+    }
+    cur = next;
+  }
+  return depth;
+};
+
 export interface Adoption { readonly count: number; readonly hostType: string }
 
 interface MarkSpec { readonly from: number; readonly to: number; readonly type: string; readonly value: unknown }

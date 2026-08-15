@@ -125,6 +125,16 @@ const CASES: readonly (readonly [string, string, unknown[]])[] = [
     { kind: "paragraph", text: "a code b", spans: [{ type: "code", from: 2, to: 6 }] },
   ]],
 
+  // FIX ROUND 2: the boundary the nesting ceiling sits at -- one level of nesting is the
+  // deepest EITHER door writes, so it is the one shape both doors must still agree on now that
+  // --blocks enforces the same APPEND_MAX_LIST_NESTING ceiling markdown always has.
+  ["a bullet list nested one level deep", "- one\n  - two", [
+    { id: "l0", kind: "list", text: "" },
+    { id: "i0", kind: "list-item", text: "one", parent: "l0" },
+    { id: "l1", kind: "list", parent: "i0" },
+    { kind: "list-item", text: "two", parent: "l1" },
+  ]],
+
   // A checklist item -- GFM task-list syntax on the markdown side, `checked` on the blocks side.
   ["a checklist item", "- [ ] todo", [
     { id: "l", kind: "list", text: "" },

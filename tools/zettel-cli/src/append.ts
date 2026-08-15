@@ -1,7 +1,7 @@
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client, listDepthOf } from "../../collab-proto/src/client-core.ts";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
 import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
-import { serializePositionId, type Doc } from "@zettel/model";
+import { serializePositionId, parsePositionId, type Doc } from "@zettel/model";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { bodyReadings, blockReading } from "./reading.ts";
 import { appendPlacement } from "./structured-writes.ts";
@@ -93,11 +93,17 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
     // so its LIVE type is resolved here rather than passed as a synthetic value -- `null` means
     // root, and validateBlocks always runs canContain against it, never skips the check.
     const typeOfHandle = (handle: string): string | null => blockReading(client.doc, handle)?.blockType ?? null;
+    // FIX ROUND 2: the record-aware twin of typeOfHandle -- `listDepthOf` walks the LIVE doc's
+    // real parent chain, so a handle from an earlier append that is already nested reports its
+    // true depth here, not zero. This is what makes the nesting ceiling record-aware rather
+    // than write-scoped (see block-input.ts's validateBlocks for why write-scoped isn't enough).
+    const listDepthOfHandle = (handle: string): number => listDepthOf(client.doc, parsePositionId(handle));
     const placementParentType = placement.parent === undefined
       ? null
       : typeOfHandle(serializePositionId(placement.parent));
+    const placementParentDepth = placement.parent === undefined ? 0 : listDepthOfHandle(serializePositionId(placement.parent));
     const parsed = parseBlocks(readStructuredInput(blocksInput, "blocks"));
-    validateBlocks(parsed, typeOfHandle, placementParentType);
+    validateBlocks(parsed, typeOfHandle, placementParentType, listDepthOfHandle, placementParentDepth);
     minted = placement.at === undefined
       ? client.appendBlocks(parsed, undefined, undefined, Date.now())
       : client.appendBlocks(parsed, placement.at, placement.parent, Date.now());
