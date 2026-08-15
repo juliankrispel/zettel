@@ -114,7 +114,23 @@ export const cmdLinks = (dir: string, json: boolean): void => {
   // that reaches the same record through a symlink (macOS's tmpdir is one — /var -> /private/var)
   // would never match `self` below, and `zettel links` would wrongly report the record as off
   // the shelf.
-  const target = realpathSync(resolvePath(dir));
+  //
+  // But `realpathSync` throws a raw ENOENT/lstat error for a path that does not exist AT ALL,
+  // before this verb gets any chance to explain why — every sibling verb instead reaches
+  // `readDir`'s `existsSync` check and gets the CLI's normal "no base.json in <dir>" refusal
+  // (with its `suffixHint`). So on that ONE failure (reusing `isMissingDir`, same narrowing
+  // `countTxns` uses above), fall through to `dir` UNRESOLVED — exactly the string `find` passes
+  // to `readDir` via `clientFor` — so `self` correctly comes back undefined and the outbound
+  // branch below reaches `diskIo.loadDoc`, which throws that same friendly refusal with the same
+  // path the caller typed. Any other realpath failure (EACCES, a half-mounted volume, ...) is
+  // real and must still surface.
+  let target: string;
+  try {
+    target = realpathSync(resolvePath(dir));
+  } catch (err) {
+    if (isMissingDir(err)) target = dir;
+    else throw err;
+  }
   const shelf = shelfFor(readRoots());
   const self = shelf.docs.find((doc) => doc.path === target);
   const sweep = createSweep(diskIo);
@@ -144,9 +160,24 @@ export const cmdLinks = (dir: string, json: boolean): void => {
 
   // Inbound needs this record to be ON the shelf: "what links here" is a question about the
   // corpus, and a record the shelf cannot see is not in anyone's corpus. Say so rather than
-  // printing an empty section that reads like "nothing links here".
+  // printing an empty section that reads like "nothing links here" — in EITHER mode. A `--json`
+  // consumer that only ever sees zero inbound rows cannot tell "off your shelf, so inbound is
+  // unknown" from "on your shelf and genuinely has none" apart, and for an off-shelf record with
+  // no outbound links either this used to mean `zettel links x.zettel --json` exited 0 with
+  // completely empty stdout — an empty answer standing in for "I could not tell", the exact
+  // substitution `isMissingDir`'s comment above refuses. `unknown: true` on an `inbound` row is
+  // the marker: no `record` field, because there is none to report, but a row a script can match
+  // on (`r.direction === "inbound" && r.unknown`) rather than an absence it has to interpret.
   if (self === undefined) {
-    if (!json) rows.push(`\n(this record is not under your configured roots, so inbound links cannot be read — 'zettel roots add' to include it)`);
+    if (json) {
+      rows.push(JSON.stringify({
+        direction: "inbound",
+        unknown: true,
+        reason: "this record is not under your configured roots, so inbound links cannot be read",
+      }));
+    } else {
+      rows.push(`\n(this record is not under your configured roots, so inbound links cannot be read — 'zettel roots add' to include it)`);
+    }
   } else {
     for (const back of backlinksTo(shelf, self, sweep)) {
       if (back.from.path === self.path && back.site.kind === "block") continue; // a record citing itself is not news

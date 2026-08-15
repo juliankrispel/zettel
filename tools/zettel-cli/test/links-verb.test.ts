@@ -159,3 +159,43 @@ test("only a RESOLVED link is a backlink — dangling and ambiguous names cite n
   assert.equal(inbound.length, 1, "exactly the one resolving citation, not the dangling one");
   assert.equal(inbound[0].record, "source");
 });
+
+// ---- Fix round 1 — Finding 1: the off-shelf branch must be distinguishable in --json ----------
+
+// A record that exists and is readable, but lives OUTSIDE every configured root. `REPLY_ROOT` is
+// the one root the fixture's config knows about (added above), so a record minted elsewhere is
+// off-shelf by construction — no root ever names its folder.
+const OFF_SHELF_ROOT = mkdtempSync(join(tmpdir(), "zettel-links-offshelf-"));
+const OFF_SHELF = join(OFF_SHELF_ROOT, "orphan.zettel");
+zettel(["init", OFF_SHELF]);
+
+test("links --json on an off-shelf record marks inbound unknown, and stdout is never empty", () => {
+  const out = run(["links", OFF_SHELF, "--json"]);
+  assert.notEqual(out.trim(), "", "an off-shelf record's --json reading must not be empty stdout");
+  const rows = out.trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(
+    rows.some((r) => r.direction === "inbound" && r.unknown === true),
+    `a script must be able to detect the off-shelf case, got: ${out}`,
+  );
+});
+
+test("links on an off-shelf record prints the explanatory sentence in text mode", () => {
+  const out = run(["links", OFF_SHELF]);
+  assert.match(out, /not under your configured roots/);
+});
+
+// ---- Fix round 1 — Finding 2: a nonexistent directory gets the CLI's normal refusal -----------
+
+test("links on a nonexistent directory gives the CLI's standard refusal, not a raw ENOENT", () => {
+  const missing = join(REPLY_ROOT, "does-not-exist.zettel");
+  let caught: unknown;
+  try {
+    run(["links", missing]);
+    assert.fail("expected 'zettel links' on a nonexistent directory to throw");
+  } catch (err) {
+    caught = err;
+  }
+  const text = String((caught as { stderr?: Buffer | string }).stderr ?? caught);
+  assert.match(text, /no base\.json in/, `must produce the CLI's normal refusal, got: ${text}`);
+  assert.doesNotMatch(text, /ENOENT|lstat/, `must not leak a raw filesystem error, got: ${text}`);
+});

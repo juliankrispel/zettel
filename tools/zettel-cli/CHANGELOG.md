@@ -14,7 +14,10 @@ now does what its help already said — visible bug fixes included. When in doub
 
 - New verb: `zettel links <dir> [--json]` reads the `[[name]]` links in a record, both
   directions. Outbound rows are labelled `resolved`, `dangling`, or `ambiguous`; inbound rows
-  name the records that cite this one, with the handle and the surrounding sentence.
+  name the records that cite this one, with the handle and the surrounding sentence. Reading a
+  record outside your configured roots still reads its own outbound links; inbound is a question
+  about the whole shelf, so `--json` marks it `{"direction": "inbound", "unknown": true, ...}`
+  rather than reporting zero rows a script could mistake for "genuinely has no backlinks".
 - `[[name]]` links are ordinary text and always have been. Nothing in a record changes, and no
   record written before this release needs migrating — the links already written now read as
   links.
