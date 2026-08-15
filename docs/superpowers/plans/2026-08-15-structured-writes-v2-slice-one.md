@@ -180,12 +180,53 @@ git commit -m "cli: one reader for every '- | PATH' flag"
   export const parseBlocks: (json: string) => readonly InputBlock[];
   export const validateBlocks: (
     blocks: readonly InputBlock[],
-    isLiveHandle: (handle: string) => boolean,
+    typeOfHandle: (handle: string) => string | null,   // null = not a live block
     placementParentType: string | null,
   ) => void;   // throws on the first violation; returns void on success
   ```
 
 **Vocabulary is READ, never copied.** The legal `kind` set is derived from `CONTAINMENT` — every key plus every value, de-duplicated. A literal list here is the drift this task exists to prevent.
+
+**Two owner rulings amend this task (pre-flight, 2026-08-15). They are binding.**
+
+**Ruling A — `marginalia` is RESERVED, not writable.** The derived set is `blockquote, code, heading, heading-2, heading-3, list, list-item, marginalia, ordered-list, paragraph` (measured, not guessed). `marginalia` is the comments region the system mints for itself via `ensureMarginalia`; a second one at root is not something a person may author. So:
+
+```ts
+// Derivation answers "what may contain what". It cannot answer "what may a PERSON author",
+// and marginalia is the case where those two questions have different answers.
+const RESERVED_KINDS: ReadonlySet<string> = new Set(["marginalia"]);
+const WRITABLE_KINDS: ReadonlySet<string> = new Set([...LEGAL_KINDS].filter((k) => !RESERVED_KINDS.has(k)));
+```
+
+plus a test that forces the classification, so a type added to `CONTAINMENT` later cannot drift in as authorable:
+
+```ts
+test("every derived kind is either writable or reserved, and nothing is both", () => {
+  for (const kind of LEGAL_KINDS) {
+    assert.equal(
+      WRITABLE_KINDS.has(kind) !== RESERVED_KINDS.has(kind), true,
+      `${kind} is neither writable nor reserved — classify it before it ships`,
+    );
+  }
+});
+test("marginalia refuses, naming it as a region the record mints for itself", () => {
+  assert.throws(() => ok(parseBlocks('[{"kind":"marginalia","text":""}]')), /marginalia/);
+});
+```
+
+**Ruling B — containment is checked for EVERY parent, including a live handle.** The original text took `isLiveHandle` and returned `null` for that branch, which the `parentType !== null` guard then silently skipped — so a `heading-2` parented to a live `list` handle would have been accepted and landed as invalid nesting for the projection to paper over with a shadow container. `typeOfHandle` returns the parent's actual marker type, and every parent kind reaches the same `canContain` check. There is no branch that skips containment. Add:
+
+```ts
+test("a live handle parent is containment-checked like any other parent", () => {
+  const typeOf = (h: string) => (h === "julian:1204" ? "list" : null);
+  assert.throws(
+    () => validateBlocks(parseBlocks('[{"kind":"heading-2","text":"x","parent":"julian:1204"}]'), typeOf, null),
+    /list cannot contain heading-2/,
+  );
+});
+```
+
+The `live` helper in the tests below therefore becomes `const live = (h: string) => (h === "julian:1204" ? "list" : null);` — a function returning a TYPE, not a boolean.
 
 - [ ] **Step 1: Write the failing test — labels, parents, kinds**
 
@@ -194,7 +235,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseBlocks, validateBlocks } from "../src/block-input.ts";
 
-const live = (h: string) => h === "julian:1204";
+const live = (h: string) => (h === "julian:1204" ? "list" : null);   // RULING B: returns a TYPE
 const ok = (blocks: unknown) => validateBlocks(blocks as never, live, null);
 
 test("a parent label defined earlier resolves", () => {
@@ -336,7 +377,7 @@ export const parseBlocks = (json: string): readonly InputBlock[] => {
 
 export const validateBlocks = (
   blocks: readonly InputBlock[],
-  isLiveHandle: (handle: string) => boolean,
+  typeOfHandle: (handle: string) => string | null,   // RULING B: the TYPE, not just liveness
   placementParentType: string | null,
 ): void => {
   if (blocks.length === 0) {
@@ -352,8 +393,11 @@ export const validateBlocks = (
       throw new Error(`zettel append --blocks: ${msg}. Nothing was written.`);
     };
 
-    if (!LEGAL_KINDS.has(block.kind)) {
-      fail(`${name} has unsupported kind '${block.kind}'. Legal kinds: ${[...LEGAL_KINDS].sort().join(", ")}`);
+    if (RESERVED_KINDS.has(block.kind)) {
+      fail(`${name} has kind '${block.kind}', a region this record mints for itself and no writer may author`);
+    }
+    if (!WRITABLE_KINDS.has(block.kind)) {
+      fail(`${name} has unsupported kind '${block.kind}'. Legal kinds: ${[...WRITABLE_KINDS].sort().join(", ")}`);
     }
     if (block.id !== undefined) {
       if (HANDLE_SHAPED.test(block.id)) {
@@ -367,10 +411,15 @@ export const validateBlocks = (
       const local = seen.get(block.parent);
       if (local !== undefined) return local;
       if (HANDLE_SHAPED.test(block.parent)) {
-        if (!isLiveHandle(block.parent)) {
+        // RULING B: the handle's ACTUAL type, so it reaches the same canContain check every
+        // other parent reaches. Returning null here would skip containment for exactly the
+        // parent kind that points at a block this write did not create -- the one case where
+        // the writer has the least idea what it is parenting into.
+        const type = typeOfHandle(block.parent);
+        if (type === null) {
           fail(`${name} names parent '${block.parent}', which is not a live block in this record`);
         }
-        return null; // live handle: its type is checked by the caller, which holds the doc
+        return type;
       }
       return fail(`${name} names parent '${block.parent}', which is not defined above it`);
     })();
