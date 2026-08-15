@@ -525,48 +525,50 @@ This is gate 1. It asserts through the **real router** — an in-process `serveR
 // tools/zettel-cli/test/links-resolve.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
 import { serveRoots } from "../../butler/src/serve.ts";
 import { shelfFor } from "../src/shelf.ts";
 import { outcomeFor } from "../src/links.ts";
 
-const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
-const ROOT = mkdtempSync(join(tmpdir(), "zettel-links-resolve-"));
-const ENV = { ...process.env, ZETTEL_AGENT: "agent/links-test", XDG_CONFIG_HOME: join(ROOT, "config") };
+// REALPATH THE FIXTURE ROOT. mkdtemp says /var, the shelf says /private/var, and a comparison
+// of the two fails on the shelf being right. Every server fixture in this package does this —
+// see handshake.test.ts, which says the same thing in the same words.
+const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "zettel-links-resolve-")));
 
-// Records are created by the CLI up front, with NO server running — so the sync spawn here
-// cannot starve one. Every assertion below uses async fetch against the in-process server.
-const init = (path: string): void => {
-  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", path],
-    { cwd: ROOT, env: ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+/**
+ * A record, made by writing the two things `scan()` looks for.
+ *
+ * No CLI spawn: `execFileSync` would park the event loop that hosts the in-process server, and
+ * the symptom of that is a clean timeout that looks like a server bug. Nothing here needs the
+ * CLI's birth logic — `scan()` finds a directory named `*.zettel` holding a `base.json`.
+ */
+const record = (path: string): string => {
+  mkdirSync(join(path, "txns"), { recursive: true });
+  writeFileSync(join(path, "base.json"), JSON.stringify({ blocks: [] }));
+  return path;
 };
 
-const listen = async (roots: string[]): Promise<{ origin: string; close: () => void }> => {
+/** `serveRoots` returns a listenable server directly — no wrapper, no `handle` plumbing. */
+const listen = async (roots: string[]) => {
   const server = serveRoots(roots);
-  const http = (await import("node:http")).createServer((req, res) => {
-    if (!server.handle(req, res, new URL(req.url ?? "/", "http://localhost").pathname, new URL(req.url ?? "/", "http://localhost"))) {
-      res.writeHead(404); res.end();
-    }
-  });
-  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
-  const port = (http.address() as { port: number }).port;
-  return { origin: `http://127.0.0.1:${port}`, close: () => { http.close(); server.close(); } };
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    close: () => new Promise<void>((done) => server.close(() => done())),
+  };
 };
 ```
 
-> **Implementer note:** `serveRoots` returns a `Server` whose exact surface (`handle` signature, whether it already owns an `http.Server`) must be read from `tools/butler/src/serve.ts:130` before writing `listen`. Mirror how `tools/zettel-cli/test/*.test.ts` already stands a server up — `edit.test.ts` and `handshake.test.ts` both do it — rather than inventing the harness. The assertions below are the point; the harness is whatever that file already proves works.
+> **Implementer note:** this harness mirrors `tools/zettel-cli/test/handshake.test.ts:50-60`, which already proves it works. `close()` is async — `await` it in the `finally`. Every assertion uses `fetch`; never `execFileSync` while the server is up.
 
 ```ts
 test("GATE 1: every name that routes also links, and to the same record", async () => {
-  const a = join(ROOT, "alpha.zettel");
-  const b = join(ROOT, "beta.zettel");
-  init(a); init(b);
+  record(join(ROOT, "alpha.zettel"));
+  record(join(ROOT, "beta.zettel"));
 
   const shelf = shelfFor([ROOT]);
   const server = await listen([ROOT]);
@@ -580,14 +582,14 @@ test("GATE 1: every name that routes also links, and to the same record", async 
       assert.equal(linked.kind === "resolved" ? linked.doc.path : null, shelved.path,
         `${shelved.name} links to the SAME record it routes to`);
     }
-  } finally { server.close(); }
+  } finally { await server.close(); }
 });
 
 test("GATE 1: the lengthening case — a colliding root makes both names grow, in both readings", async () => {
   // Two records that both want the bare name `margin`. The shelf lengthens each to `<parent>/margin`.
   const left = join(ROOT, "left"); const right = join(ROOT, "right");
-  init(join(left, "margin.zettel"));
-  init(join(right, "margin.zettel"));
+  record(join(left, "margin.zettel"));
+  record(join(right, "margin.zettel"));
 
   const shelf = shelfFor([left, right]);
   const names = shelf.docs.map((d) => d.name).sort();
@@ -605,7 +607,7 @@ test("GATE 1: the lengthening case — a colliding root makes both names grow, i
     const bare = outcomeFor(shelf, "margin");
     assert.equal(bare.kind, "ambiguous");
     assert.equal(bare.kind === "ambiguous" ? bare.candidates.length : 0, 2);
-  } finally { server.close(); }
+  } finally { await server.close(); }
 });
 
 test("a name no record answers to is dangling, and names nothing", () => {
@@ -1182,13 +1184,13 @@ test("GET /<name>/backlinks lists the records that cite this one", async () => {
     assert.equal(body.backlinks.length, 1);
     assert.equal(body.backlinks[0]!.record, "source");
     assert.ok(body.backlinks[0]!.snippet.includes("[[target]]"));
-  } finally { server.close(); }
+  } finally { await server.close(); }
 });
 
 test("the backlinks route does not write", async () => {
   const before = digestOf(ROOT);
   const server = await listen([ROOT]);
-  try { await fetch(`${server.origin}/target/backlinks`); } finally { server.close(); }
+  try { await fetch(`${server.origin}/target/backlinks`); } finally { await server.close(); }
   assert.equal(digestOf(ROOT), before, "serving backlinks wrote to a record");
 });
 ```
