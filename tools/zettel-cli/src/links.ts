@@ -13,6 +13,7 @@ import type { Doc, PositionId } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
 import { bodyReadings, recordRangeIn, type BlockReading } from "./reading.ts";
 import { snippetAround } from "./find.ts";
+import { resolve, type Shelf, type Shelved } from "./shelf-names.ts";
 
 /**
  * Where an occurrence sits.
@@ -82,4 +83,31 @@ export const linksIn = (doc: Doc): readonly LinkOccurrence[] => {
     }
   }
   return out;
+};
+
+/**
+ * What a name means, on this shelf.
+ *
+ * ONE RESOLVER. This is a pure re-shaping of `resolve()`'s answer and contains no resolution
+ * logic of its own — that is the whole point, and gate 1 in links-resolve.test.ts is what keeps
+ * it true. If you find yourself adding a condition here that inspects a name, stop: it belongs
+ * in `resolve()` or nowhere.
+ */
+export type LinkOutcome =
+  | { readonly kind: "resolved"; readonly doc: Shelved }
+  | { readonly kind: "dangling" }
+  | { readonly kind: "ambiguous"; readonly candidates: readonly Shelved[] };
+
+export const outcomeFor = (shelf: Shelf, name: string): LinkOutcome => {
+  const resolution = resolve(shelf, name);
+  if (resolution.kind === "one") return { kind: "resolved", doc: resolution.doc };
+  if (resolution.kind === "ambiguous") return { kind: "ambiguous", candidates: resolution.candidates };
+  return { kind: "dangling" };
+};
+
+/** The class a decoration carries. The className is the ONLY channel a Decoration has. */
+export const CLASS_FOR: Record<LinkOutcome["kind"], string> = {
+  resolved: "record-link",
+  dangling: "record-link-dangling",
+  ambiguous: "record-link-ambiguous",
 };
