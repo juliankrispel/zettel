@@ -244,13 +244,20 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
    * in; the roots and documents because "is my document here" is the next question every caller
    * asks, and one round trip is better than two.
    */
-  const helloJson = (): string => JSON.stringify({
-    protocol: PROTOCOL_VERSION,
-    epoch,
-    pid: process.pid,
-    roots: [...cachedRoots],
-    documents: refreshed().docs.map((doc) => doc.name),
-  });
+  const helloJson = (): string => {
+    // BEFORE THE LITERAL, DELIBERATELY. `refreshed()` is what re-reads the roots, and object
+    // properties evaluate top-to-bottom -- spreading `cachedRoots` above a `refreshed()` call
+    // publishes the OLD roots beside the NEW documents, and `edit.ts` builds a shelf out of
+    // exactly that pair.
+    const documents = refreshed().docs.map((doc) => doc.name);
+    return JSON.stringify({
+      protocol: PROTOCOL_VERSION,
+      epoch,
+      pid: process.pid,
+      roots: [...cachedRoots],
+      documents,
+    });
+  };
 
   const sendJson = (res: ServerResponse, status: number, body: string): void => {
     res.writeHead(status, { "content-type": "application/json" });

@@ -57,6 +57,25 @@ test("GATE 1: a root added while the server runs is served, with no restart", as
   } finally { await stop(); }
 });
 
+test("GATE 1b: one handshake body never mixes stale roots with fresh documents", async () => {
+  const first = bootRoot("live-m-", "margin");
+  const second = bootRoot("live-n-", "roadmap");
+  let roots = [first];
+  const { base, stop } = await serving(() => ({ kind: "ok", roots }));
+  try {
+    await fetch(`${base}/.well-known/zettel`);
+    roots = [first, second];
+    // THE FIRST handshake after the change. A second would pass either way -- the first request
+    // is what updates the cache, so asking twice hides the defect this gate exists for.
+    const facts = (await (await fetch(`${base}/.well-known/zettel`)).json()) as {
+      roots: string[]; documents: string[];
+    };
+    assert.deepEqual(facts.documents.sort(), ["margin", "roadmap"]);
+    assert.deepEqual([...facts.roots].sort(), [first, second].sort(),
+      "edit.ts rebuilds a shelf from these roots -- they must describe the same moment as the documents");
+  } finally { await stop(); }
+});
+
 test("GATE 2: a root removed while the server runs stops being served", async () => {
   const first = bootRoot("live-c-", "margin");
   const second = bootRoot("live-d-", "roadmap");
