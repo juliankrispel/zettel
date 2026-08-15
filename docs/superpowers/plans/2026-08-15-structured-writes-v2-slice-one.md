@@ -27,6 +27,13 @@
   inside one unmerged branch would be three numbers nobody can install. This departs from AGENTS.md's
   "same commit" wording deliberately and with the owner's ruling; do not ‘correct’ it back per task.
 - **No apply-to-all flag, ever.** Two edits means two batch entries, never a wildcard.
+- **Every task must name the gates it could break, not only the ones it adds.** Two cross-task
+  regressions in this slice were invisible to the task's own tests AND its reviewer, because both
+  looked only at the code the task touched. Task 4's convergence gate and Task 5's door stamp are
+  each correct and jointly contradictory; nothing in either brief mentioned the other. Before
+  committing, ask: *which existing gate asserts something my change makes deliberately untrue?*
+  A gate broken that way is repaired by STRIP AND ASSERT — teach it the new distinction and assert
+  the distinction positively — never by loosening the comparison until it passes.
 
 ---
 
