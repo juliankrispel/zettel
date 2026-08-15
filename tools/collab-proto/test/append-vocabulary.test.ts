@@ -30,7 +30,7 @@ const types = (c: Client): string[] => {
 
 test("append accepts a bullet list and lays it out as list -> list-item markers", () => {
   const c = fresh();
-  c.append("- one\n- two\n");
+  c.append("- one\n- two\n", "test");
   assert.deepEqual(types(c), ["paragraph", "list", "list-item", "list-item"]);
 });
 
@@ -39,38 +39,38 @@ test("append accepts an ordered list and uses the ORDERED-LIST block type", () =
   // block type over an attribute so `blockTag` and the corrections table stay attribute-free;
   // tools/md-import predates that decision and still emits the attribute form.
   const c = fresh();
-  c.append("1. first\n2. second\n");
+  c.append("1. first\n2. second\n", "test");
   assert.deepEqual(types(c), ["paragraph", "ordered-list", "list-item", "list-item"]);
 });
 
 test("append accepts GFM task-list items and exports them back as checkbox items", () => {
   const c = fresh();
-  c.append("- [ ] open\n- [x] done\n");
+  c.append("- [ ] open\n- [x] done\n", "test");
   assert.deepEqual(types(c), ["paragraph", "list", "list-item", "list-item"]);
   assert.equal(serializeMarkdown(fromDoc(c.doc)), "- [ ] open\n- [x] done\n");
 });
 
 test("append accepts ONE level of nesting, parented under the owning item", () => {
   const c = fresh();
-  c.append("- one\n  - deep\n- two\n");
+  c.append("- one\n  - deep\n- two\n", "test");
   assert.deepEqual(types(c), ["paragraph", "list", "list-item", "list", "list-item", "list-item"]);
 });
 
 test("append accepts a blockquote", () => {
   const c = fresh();
-  c.append("> quoted\n");
+  c.append("> quoted\n", "test");
   assert.deepEqual(types(c), ["paragraph", "blockquote"]);
 });
 
 test("append accepts heading level 3", () => {
   const c = fresh();
-  c.append("### Minor\n");
+  c.append("### Minor\n", "test");
   assert.deepEqual(types(c), ["paragraph", "heading-3"]);
 });
 
 test("append accepts a fenced block, carrying its lang and its newlines", () => {
   const c = fresh();
-  c.append("```ts\nconst x = 1\nconst y = 2\n```\n");
+  c.append("```ts\nconst x = 1\nconst y = 2\n```\n", "test");
   assert.deepEqual(types(c), ["paragraph", "code"]);
   const codeBlock = project(c.doc).children.find((b) => b.blockType === "code")!;
   const text = codeBlock.inline.map((n) => (n.kind === "text" ? n.text : "")).join("");
@@ -79,7 +79,7 @@ test("append accepts a fenced block, carrying its lang and its newlines", () => 
 
 test("a fence's lang is readable back off the record", () => {
   const c = fresh();
-  c.append("```ts\nx\n```\n");
+  c.append("```ts\nx\n```\n", "test");
   const codeBlock = project(c.doc).children.find((b) => b.blockType === "code")!;
   // The `lang` mark over the marker's own position — the shape Task 8 writes and Task 4 reads.
   const off = [...c.doc.store.runs()].reduce((acc, r) => acc, 0); // placeholder, resolved below
@@ -98,7 +98,7 @@ test("a fence's lang is readable back off the record", () => {
 
 test("append accepts the inline code mark", () => {
   const c = fresh();
-  c.append("call `run()` first\n");
+  c.append("call `run()` first\n", "test");
   const para = project(c.doc).children[1]!;
   const marked = para.inline.filter((n) => n.kind === "text" && n.attrs["code"] === true);
   assert.equal(marked.map((n) => (n.kind === "text" ? n.text : "")).join(""), "run()");
@@ -110,7 +110,7 @@ test("G-6: a markdown table throws BY NAME and the record is unwritten", () => {
   const c = fresh();
   const before = c.files().length;
   assert.throws(
-    () => c.append("| a | b |\n|---|---|\n| 1 | 2 |\n", 0),
+    () => c.append("| a | b |\n|---|---|\n| 1 | 2 |\n", "test", 0),
     /table/i,
     "the refusal must name tables — the reader needs to know what was refused, not just that something was",
   );
@@ -120,7 +120,7 @@ test("G-6: a markdown table throws BY NAME and the record is unwritten", () => {
 test("G-6: nesting deeper than one level is refused, and refused by name", () => {
   const c = fresh();
   const before = c.files().length;
-  assert.throws(() => c.append("- one\n  - deep\n    - deeper\n"), /nesting/i);
+  assert.throws(() => c.append("- one\n  - deep\n    - deeper\n", "test"), /nesting/i);
   assert.equal(c.files().length, before);
 });
 
@@ -133,6 +133,6 @@ test("an unsupported inline mark is still refused", () => {
 
 test("every M1 append still behaves exactly as before", () => {
   const c = fresh();
-  c.append("# Heading\n\nBody\n");
+  c.append("# Heading\n\nBody\n", "test");
   assert.deepEqual(types(c), ["paragraph", "heading", "paragraph"]);
 });

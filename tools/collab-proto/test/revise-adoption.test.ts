@@ -16,7 +16,7 @@ test("orphan adoption stops at a deleted ancestor and writes the child to root",
   const client = new Client("agent/editor", serialize(base));
 
   const result = client.replaceBlockMarkdown(
-    0, 1, 1, "ordered-list", deadAncestor, "", "replacement prose",
+    0, 1, 1, "ordered-list", deadAncestor, "", "replacement prose", "test",
   );
 
   const childOffset = offsetOf(client.doc, child);

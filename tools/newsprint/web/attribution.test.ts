@@ -140,12 +140,12 @@ test("G-3: meta.time never reorders replay or projection", () => {
   const d1 = apply(doc(marker(pid("base", 0), "paragraph")), t1);
   const t2 = tx({ origin: "insert", agent: "bob" }, spliceAt(d1, 2, 0, [text(pid("bob", 0), "b")]));
   const timed = [
-    { name: "alice.0.json", json: txnToJson(envelopeOf(t1, "0", { seq: 1, time: 1_000 })) },
-    { name: "bob.0.json", json: txnToJson(envelopeOf(t2, "0", { seq: 2, time: 2_000 })) },
+    { name: "alice.0.json", json: txnToJson(envelopeOf(t1, "0", "test", { seq: 1, time: 1_000 })) },
+    { name: "bob.0.json", json: txnToJson(envelopeOf(t2, "0", "test", { seq: 2, time: 2_000 })) },
   ];
   const untimed = [
-    { name: "alice.0.json", json: txnToJson(envelopeOf(t1, "0", { seq: 1 })) },
-    { name: "bob.0.json", json: txnToJson(envelopeOf(t2, "0", { seq: 2 })) },
+    { name: "alice.0.json", json: txnToJson(envelopeOf(t1, "0", "test", { seq: 1 })) },
+    { name: "bob.0.json", json: txnToJson(envelopeOf(t2, "0", "test", { seq: 2 })) },
   ];
   const timedDoc = loadDoc(base, timed, () => {}, () => {});
   const untimedDoc = loadDoc(base, untimed, () => {}, () => {});
@@ -160,8 +160,8 @@ test("keypress repaint attribution cache rebuilds only when the ledger grows", (
   const d1 = apply(base, t1);
   const t2 = tx({ origin: "insert", agent: "bob" }, spliceAt(d1, 2, 0, [text(pid("bob", 0), "b")]));
   const files = [
-    { json: txnToJson(envelopeOf(t1, "0", { seq: 1, time: 1_000 })) },
-    { json: txnToJson(envelopeOf(t2, "0", { seq: 2, time: 2_000 })) },
+    { json: txnToJson(envelopeOf(t1, "0", "test", { seq: 1, time: 1_000 })) },
+    { json: txnToJson(envelopeOf(t2, "0", "test", { seq: 2, time: 2_000 })) },
   ];
   let builds = 0;
   const cache = createAttributionIndexCache((claims) => {
@@ -172,7 +172,7 @@ test("keypress repaint attribution cache rebuilds only when the ledger grows", (
   expect(cache(files)).toBe(cache(files));
   expect(builds).toBe(1);
 
-  files.push({ json: txnToJson(envelopeOf(tx({ origin: "noop", agent: "carol" }), "0", { seq: 3, time: 3_000 })) });
+  files.push({ json: txnToJson(envelopeOf(tx({ origin: "noop", agent: "carol" }), "0", "test", { seq: 3, time: 3_000 })) });
 
   cache(files);
   expect(builds).toBe(2);
@@ -292,12 +292,12 @@ test("DOM: only the hovered block gets an attribution class", () => {
 test("generic newsprint typing adapter stamps a fresh meta.time claim", () => {
   const txn = tx({ origin: "edit", agent: "julian" });
   const seen: number[] = [];
-  const commit = timestampedCommitLocal((_txn, time) => {
+  const commit = timestampedCommitLocal((_txn, _door, time) => {
     seen.push(time);
     return { name: "julian.1.json", json: "{}" };
   }, () => 1234);
 
-  expect(commit(txn)).toEqual({ name: "julian.1.json", json: "{}" });
+  expect(commit(txn, "test")).toEqual({ name: "julian.1.json", json: "{}" });
   expect(seen).toEqual([1234]);
 });
 

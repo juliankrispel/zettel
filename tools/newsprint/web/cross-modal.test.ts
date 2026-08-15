@@ -29,7 +29,7 @@ test("G-G3 full: append('hello') and typing 'hello' produce structurally equival
   // ahead of it: shape = M:paragraph (seed, empty) | M:paragraph (appended) | T:hello.
   const baseA = serialize(doc(marker(pid("julian", 0), "paragraph")));
   const clientA = new Client("julian", baseA);
-  clientA.append("hello");
+  clientA.append("hello", "test");
 
   // Path B: init (one empty paragraph) + type 'hello' via the editor. To reach the SAME
   // shape as Path A (marker+marker+text, not just marker+text), split the seed's empty

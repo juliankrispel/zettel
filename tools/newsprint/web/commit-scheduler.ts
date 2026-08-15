@@ -30,8 +30,12 @@ export interface CommitSchedulerOptions {
   // ~500ms per the amendment; overridable for tests.
   readonly idleMs?: number;
   // Folds a (possibly merged) Transaction into the wire client's own doc/ledger and returns
-  // the file to POST -- exactly `Client.commitLocal`'s shape (tools/collab-proto/src/client-core.ts).
-  readonly commitLocal: (txn: Transaction) => WireFile;
+  // the file to POST -- exactly `Client.commitLocal`'s shape (tools/collab-proto/src/client-core.ts),
+  // door included: Task 6b made `door` a required parameter of `commitLocal` itself (threaded
+  // through to `envelopeOf` at birth), so this scheduler now passes its own two doors
+  // (`editor/commit`/`editor/dispatch`) as a real argument rather than pre-stamping them onto
+  // the Transaction's `meta` before handing it here.
+  readonly commitLocal: (txn: Transaction, door: string) => WireFile;
   // Sends a file to the butler. Fire-and-forget from the scheduler's point of view -- the
   // caller owns retry/error handling (main.ts's own `post`).
   readonly post: (file: WireFile) => void;
@@ -89,21 +93,19 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
   // (compositionend) is the guaranteed next trigger that drains it.
   // meta.door: this is the ONE place a coalesced typing burst turns into a wire file, so it is
   // the only place that can label it "a coalesced edit burst" rather than "a single dispatched
-  // gesture" (the onCommit branch below). Stamped on the MERGED Transaction's meta, before
-  // `commitLocal` builds the file -- there is a real `Transaction` in hand here (unlike
-  // writes.ts's verbs, which never see one), so there is no reason to decode-patch-reencode a
-  // file that hasn't been built yet. Assigned to an intermediate `meta` binding, not inlined
-  // into the `tx(...)` call: `door` is additive to `TxMeta`, and TS's excess-property check only
-  // fires on a literal used DIRECTLY at a typed parameter position, not on a variable reference
-  // (see doc-io.ts's `withTxnDoor`, which spreads a door onto TxnMeta the same way).
+  // gesture" (the onCommit branch below). Task 6b: `door` is now a real second argument to
+  // `commitLocal` (threaded straight through to `envelopeOf` at birth) rather than a field
+  // stamped onto the merged Transaction's `meta` beforehand -- there is no longer a reason to
+  // dodge TS's excess-property check with an intermediate `meta` binding (see this module's own
+  // prior comment on that trick, and `zettel-cli`'s retired `withTxnDoor`, which did the same
+  // decode-patch-reencode dance one layer up).
   const flush = (): void => {
     clearPendingTimer();
     if (pending.length === 0 || composing) return;
     const batch = pending;
     pending = [];
-    const meta = { ...batch[0]!.meta, door: "editor/commit" };
-    const merged = tx(meta, ...batch.flatMap((t) => t.ops));
-    const file = opts.commitLocal(merged);
+    const merged = tx(batch[0]!.meta, ...batch.flatMap((t) => t.ops));
+    const file = opts.commitLocal(merged, "editor/commit");
     opts.post(file);
   };
 
@@ -113,8 +115,7 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
     // it FIRST so wire order matches local commit order, then send this one immediately.
     if (meta.origin !== "edit") {
       flush();
-      const stampedMeta = { ...txn.meta, door: "editor/dispatch" };
-      const file = opts.commitLocal({ ...txn, meta: stampedMeta });
+      const file = opts.commitLocal(txn, "editor/dispatch");
       opts.post(file);
       return;
     }

@@ -139,7 +139,7 @@ test("a stale named edit merges with concurrent text, while --require-fresh name
       const { baseJson, txns } = readDir(dir);
       const peer = new Client("peer/writer", baseJson, txns);
       const block = bodyReadings(peer.doc).find((candidate) => candidate.handle === row["handle"])!;
-      writeTxn(dir, peer.insertText(block.from + "alpha be".length, "X", 10));
+      writeTxn(dir, peer.insertText(block.from + "alpha be".length, "X", "test", 10));
       const before = txnNames(dir).length;
       const args = [
         "revise", "--reading", row["reading"]!, "--old", "beta", "--new", "BETA",
@@ -192,7 +192,7 @@ test("--require-fresh sees overlapping mark-only work", () => {
     writeTxn(dir, peer.edit((current, alloc) => tx(
       { origin: "format", agent: "peer/writer" },
       addMark(current, block.from + 6, block.from + 10, "bold", alloc.alloc(1)[0]!, true),
-    ), 10));
+    ), "test", 10));
 
     const before = txnNames(dir).length;
     const result = capture(root, [

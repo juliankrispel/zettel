@@ -29,7 +29,7 @@ const PROSE = "Zettel is a rich text editing framework that is different.";
 test("a reply, applied externally, repaints an already-open pane through the one subscribe -- no manual paint() call", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
 
   const editorHost = document.createElement("div");
   const paneEl = document.createElement("aside");
@@ -73,7 +73,7 @@ test("a reply, applied externally, repaints an already-open pane through the one
     // `c` is a second, independent replica of the same record -- its own `reply` is the "peer"
     // whose txn arrives over the wire, exactly as main.ts's `refresh()` decodes and applies one
     // via `editor.applyExternal(txnOf(txnFromJson(f.json)))`.
-    const replyFile = c.replyMarkdown(handle, "a summoned agent's reply", 1_785_000_000_001);
+    const replyFile = c.replyMarkdown(handle, "a summoned agent's reply", "test", 1_785_000_000_001);
     ed.applyExternal(txnOf(txnFromJson(replyFile.json)));
 
     expect(paneEl.textContent, "no manual paintPane() call anywhere in this test after the click above").toContain("a summoned agent's reply");

@@ -22,7 +22,7 @@ const islandOp: IslandChange =
 
 const files = (): readonly TxnFile[] => {
   const txn = tx({ origin: "user", agent: "julian" }, islandOp);
-  return [{ name: "julian.10.json", json: txnToJson(envelopeOf(txn, "10", { seq: 1 })) }];
+  return [{ name: "julian.10.json", json: txnToJson(envelopeOf(txn, "10", "test", { seq: 1 })) }];
 };
 
 test("an op against an unregistered island type is skipped VISIBLY, not silently", () => {
@@ -52,7 +52,7 @@ const skipThenThrow = (): readonly TxnFile[] => {
   // loader-quarantine.test.ts's hostile fixture.
   const throwingSplice: Splice = { op: "splice", deleteIds: [pid("julian", 1)] };
   const txn = tx({ origin: "user", agent: "julian" }, islandOp, throwingSplice);
-  return [{ name: "julian.11.json", json: txnToJson(envelopeOf(txn, "11", { seq: 2 })) }];
+  return [{ name: "julian.11.json", json: txnToJson(envelopeOf(txn, "11", "test", { seq: 2 })) }];
 };
 
 test("a transaction with a skip-triggering op FOLLOWED BY a throwing op is quarantined whole — no phantom skip for an op that never took effect", () => {
@@ -90,7 +90,7 @@ test("a clean record with real, successfully-applied ops calls onSkips not at al
     insert: { after: pid("julian", 1), content: [text(pid("julian", 2), "!")] },
   };
   const txn = tx({ origin: "user", agent: "julian" }, insert);
-  const goodFiles: readonly TxnFile[] = [{ name: "julian.1.json", json: txnToJson(envelopeOf(txn, "1", { seq: 1 })) }];
+  const goodFiles: readonly TxnFile[] = [{ name: "julian.1.json", json: txnToJson(envelopeOf(txn, "1", "test", { seq: 1 })) }];
 
   let called = 0;
   const d = loadDoc(clean, goodFiles, undefined, () => { called += 1; });

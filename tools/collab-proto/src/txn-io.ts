@@ -24,6 +24,13 @@ export interface TxnMeta extends TxMeta {
   readonly time?: number;
   /** Optional one-line claimed intent. Ops remain the evidence. */
   readonly message?: string;
+  // Which surface/verb minted this write. Stays OPTIONAL on the type: a record read from disk
+  // may predate this field entirely ("no door" is the honest pre-instrument reading, Task 5),
+  // and an older binary must not choke on it (Task 7's meta-tolerance). What is no longer
+  // optional is the WRITE side -- see `envelopeOf`'s required `door` parameter below, which is
+  // the only place this repo may mint a fresh envelope. A field that is structurally impossible
+  // to omit at birth, and only tolerantly optional on read, is the whole point of Task 6b.
+  readonly door?: string;
 }
 
 export interface TxnEnvelope {
@@ -82,11 +89,21 @@ const plainToOp = (o: unknown): Op => {
 
 // Build the envelope input from a Transaction + the counter range it consumed + the writer's
 // Lamport seq, optionally stamping a claimed wall-time (epoch ms) into meta.
-export const envelopeOf = (txn: Transaction, range: string, opts?: { seq?: number; time?: number }): Omit<TxnEnvelope, "tv"> => ({
+//
+// `door` is REQUIRED and third-positional (Task 6b, "an unstamped write becomes
+// unconstructible"): every write path that reaches this function must name which surface/verb
+// minted it, at the call site, as real code rather than a convention someone could forget. This
+// is the ONE choke point every txn envelope is built through -- `txnToJson` only serializes an
+// envelope that already exists, so requiring `door` HERE closes every write path at once,
+// including ones nobody has written yet. No default, no `?? "unknown"`: a caller that genuinely
+// cannot name a door is a finding, not a hole to plug.
+export const envelopeOf = (
+  txn: Transaction, range: string, door: string, opts?: { seq?: number; time?: number },
+): Omit<TxnEnvelope, "tv"> => ({
   agent: txn.meta.agent,
   range,
   seq: opts?.seq ?? 0,
-  meta: opts?.time === undefined ? txn.meta : { ...txn.meta, time: opts.time },
+  meta: opts?.time === undefined ? { ...txn.meta, door } : { ...txn.meta, door, time: opts.time },
   ops: txn.ops,
 });
 

@@ -517,8 +517,15 @@ const fromCounter = (range: string): number => Number(range.split("-")[0]);
 // so an author's in-memory edit and a reader's wire edit replay to byte-identical bytes (the model's
 // `apply` coalesces runs provenance-sensitively; every replica must apply the same normalization,
 // exactly as the pre-Store client did by always re-deriving from its serialized txn files). The
-// envelope's range/seq are irrelevant to `apply`, so a placeholder range is fine here.
-const canonicalizeTxn = (txn: Transaction): Transaction => txnOf(txnFromJson(txnToJson(envelopeOf(txn, "0"))));
+// envelope's range/seq are irrelevant to `apply`, so a placeholder range is fine here. `door`
+// is likewise a placeholder: this round trip is never posted or persisted -- `commit()`/
+// `commitLocal()` always re-derive a fresh envelope via `writeFile` (with the CALLER's real
+// door) before anything reaches the wire, and that later `{...meta, door}` spread overwrites
+// whatever this constant leaves behind. Naming it here rather than inlining the string is what
+// makes that non-observability an assertion a reader can check, not a fact they have to trust.
+const CANONICALIZE_DOOR = "internal/canonicalize";
+const canonicalizeTxn = (txn: Transaction): Transaction =>
+  txnOf(txnFromJson(txnToJson(envelopeOf(txn, "0", CANONICALIZE_DOOR))));
 
 // Walk the FRESH ids a Transaction allocates under `agent` -- a splice's inserted content
 // (recursively through an island run's slots) plus its livenessId, and every markOp's own id.
@@ -634,21 +641,25 @@ export class Client {
   // file to POST, and record it on the wire. `time` is the claimed wall-time (epoch ms) — injected
   // so tests stay deterministic. `seq` is the freshest Lamport tick (strictly above everything
   // integrated), assigned before the Store commit and only kept if the commit succeeds.
-  private commit<T>(build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }, time?: number): { file: TxnFile; extra: T } {
+  // `door` is REQUIRED (Task 6b): every one of this class's public verbs threads its own accurate
+  // door name in here rather than this private choke point guessing or defaulting one.
+  private commit<T>(
+    build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }, door: string, time?: number,
+  ): { file: TxnFile; extra: T } {
     const seq = this.clock + 1;
     const { txn, from, used, extra } = this.store.commit(seq, build);
     this.clock = seq;
-    return { file: this.writeFile(txn, from, used, seq, time), extra };
+    return { file: this.writeFile(txn, from, used, seq, door, time), extra };
   }
 
   // Serialize a committed transaction into a txn file (filename = agent + counter range), record it
   // on the wire, and return it for POSTing. Shared by commit()/undo()/redo(). Does NOT touch the
   // doc — the Store already integrated the transaction; this is pure wire bookkeeping.
-  private writeFile(txn: Transaction, from: number, used: number, seq: number, time?: number): TxnFile {
+  private writeFile(txn: Transaction, from: number, used: number, seq: number, door: string, time?: number): TxnFile {
     const to = from + Math.max(used, 1) - 1;
     const range = rangeToken(from, to);
     const name = `${this.agent}.${range}.json`;
-    const json = txnToJson(envelopeOf(txn, range, { seq, time }));
+    const json = txnToJson(envelopeOf(txn, range, door, { seq, time }));
     this.seen.add(name);
     this.txns.push({ name, json });
     return { name, json };
@@ -659,28 +670,28 @@ export class Client {
   // committed transaction, which this posts to the wire like any other. Returns the file to POST,
   // {barrier} when the unit can't be inverted (an op kind still barriers — skip gracefully), or
   // null when there's nothing to undo. Never throws on a barrier.
-  undo(time?: number): { file: TxnFile } | { barrier: true } | null {
+  undo(door: string, time?: number): { file: TxnFile } | { barrier: true } | null {
     const seq = this.clock + 1;
     const res = this.store.undo(seq);
     if (res === null) return null;
     if ("barrier" in res) return { barrier: true };
     this.clock = seq;
-    return { file: this.writeFile(res.txn, res.from, res.used, seq, time) };
+    return { file: this.writeFile(res.txn, res.from, res.used, seq, door, time) };
   }
 
-  redo(time?: number): { file: TxnFile } | null {
+  redo(door: string, time?: number): { file: TxnFile } | null {
     const seq = this.clock + 1;
     const res = this.store.redo(seq);
     if (res === null) return null;
     this.clock = seq;
-    return { file: this.writeFile(res.txn, res.from, res.used, seq, time) };
+    return { file: this.writeFile(res.txn, res.from, res.used, seq, door, time) };
   }
 
-  insertText(offset: number, s: string, time?: number): TxnFile {
+  insertText(offset: number, s: string, door: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: tx({ origin: "insert", agent: this.agent }, spliceAt(doc, offset, 0, [text(alloc.alloc(s.length)[0]!, s)])),
       extra: null,
-    }), time).file;
+    }), door, time).file;
   }
 
   // M1 § G: the append-only prose write path -- the CLI's `zettel append` verb (Task 15) is a
@@ -688,14 +699,16 @@ export class Client {
   // against the shared append grammar above BEFORE any op is minted, then appends every block at
   // doc END in ONE transaction -- ids come from the same seat/allocator/commit seam every other
   // verb here uses, never a hand-forged txn.
-  append(markdown: string, time?: number): TxnFile {
-    return this.appendAt(markdown, undefined, undefined, time);
+  append(markdown: string, door: string, time?: number): TxnFile {
+    return this.appendAt(markdown, undefined, undefined, door, time);
   }
 
   // Named placement for the CLI's structured-write door. `at` and `parent` are resolved from a
   // permanent block handle by the reading layer; this method owns only the ordinary append ops.
   // Keeping bare append as the wrapper preserves its deployed end-of-document meaning.
-  appendAt(markdown: string, at: number | undefined, parent: PositionId | undefined, time?: number): TxnFile {
+  appendAt(
+    markdown: string, at: number | undefined, parent: PositionId | undefined, door: string, time?: number,
+  ): TxnFile {
     refuseTables(markdown); // before parse: the parser would flatten a table into prose
     const blocks = parseMarkdown(markdown);
     if (blocks.length === 0) throw new Error("zettel append: empty markdown");
@@ -732,7 +745,7 @@ export class Client {
         ),
         extra: null,
       };
-    }, time).file;
+    }, door, time).file;
   }
 
   // The structured door's write. `blocks` are already validated (block-input.ts's
@@ -743,6 +756,7 @@ export class Client {
     blocks: readonly InputBlockSpec[],
     at: number | undefined,
     parent: PositionId | undefined,
+    door: string,
     time?: number,
   ): TxnFile {
     return this.commit((doc, alloc) => ({
@@ -754,14 +768,16 @@ export class Client {
         }).ops,
       ),
       extra: null,
-    }), time).file;
+    }), door, time).file;
   }
 
-  appendImage(src: string, alt: string, time?: number): TxnFile {
-    return this.append(imageMarkdown(src, alt), time);
+  appendImage(src: string, alt: string, door: string, time?: number): TxnFile {
+    return this.append(imageMarkdown(src, alt), door, time);
   }
 
-  insertImage(src: string, alt: string, at?: number, time?: number): { file: TxnFile; block: string } {
+  insertImage(
+    src: string, alt: string, door: string, at?: number, time?: number,
+  ): { file: TxnFile; block: string } {
     const blocks = parseMarkdown(imageMarkdown(src, alt));
     const imageBlock = blocks[0];
     if (blocks.length !== 1 || imageBlock?.kind !== "image") throw new Error("image: could not parse image block");
@@ -779,15 +795,15 @@ export class Client {
         ),
         extra: serializePositionId(blockId),
       };
-    }, time);
+    }, door, time);
     return { file, block: extra };
   }
 
   // General escape hatch: build any Transaction against the current doc with a fresh allocator
   // (agent-scoped, counter-continuing). Used for edits the convenience verbs don't cover —
   // e.g. inserting a marker with attrs (a board card). One transaction, one claimed time.
-  edit(build: (doc: Doc, alloc: Allocator) => Transaction, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: build(doc, alloc), extra: null }), time).file;
+  edit(build: (doc: Doc, alloc: Allocator) => Transaction, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: build(doc, alloc), extra: null }), door, time).file;
   }
 
   // Fold an ALREADY-BUILT local transaction into the full doc and the wire (web/main.ts's
@@ -800,7 +816,7 @@ export class Client {
   // not also land in the Store's local History or Cmd-Z would see it twice under two different
   // mechanisms. The clock-advance still happens (via `applyExternal`'s same-agent branch), so a
   // later Store-mediated commit (comment/reply/resolve) never re-mints a counter this txn spent.
-  commitLocal(txn: Transaction, time?: number): TxnFile {
+  commitLocal(txn: Transaction, door: string, time?: number): TxnFile {
     const seq = this.clock + 1;
     const { from, used } = ownRangeOf(txn, this.agent);
     const to = from + used - 1;
@@ -811,13 +827,13 @@ export class Client {
     const ctxn = canonicalizeTxn(txn);
     this.clock = seq;
     this.store.applyExternal([{ txn: ctxn, order: { seq, agent: this.agent, counter: from }, consumed: to }]);
-    return this.writeFile(ctxn, from, used, seq, time);
+    return this.writeFile(ctxn, from, used, seq, door, time);
   }
 
   // Replace a block's text via a minimal character diff. Unchanged spans between edits are left
   // untouched, so their positions and any marks anchored over them survive by name. One
   // transaction, potentially multiple splice ops.
-  replaceBlockText(start: number, oldText: string, newText: string, time?: number): TxnFile {
+  replaceBlockText(start: number, oldText: string, newText: string, door: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => {
       const ops = textDiffHunks(oldText, newText).map((h) => {
         const content = h.insertText ? [text(alloc.alloc(h.insertText.length)[0]!, h.insertText)] : undefined;
@@ -825,7 +841,7 @@ export class Client {
         return spliceAt(doc, start + h.oldStart, h.deleteCount, content, undefined, undefined, livenessId);
       });
       return { txn: tx({ origin: "edit", agent: this.agent }, ...ops), extra: null };
-    }, time).file;
+    }, door, time).file;
   }
 
   // Build the edit against the exact frozen document the caller read, then commit those named
@@ -833,7 +849,9 @@ export class Client {
   // edits around or inside the target survive with their own attribution. Resolving `start`
   // against the live doc here would turn a stale read into a positional write — the defect this
   // door exists to remove.
-  replaceTextFromSnapshot(snapshot: Doc, start: number, oldText: string, newText: string, time?: number): TxnFile {
+  replaceTextFromSnapshot(
+    snapshot: Doc, start: number, oldText: string, newText: string, door: string, time?: number,
+  ): TxnFile {
     return this.commit((_current, alloc) => {
       const ops = textDiffHunks(oldText, newText).map((h) => {
         const content = h.insertText ? [text(alloc.alloc(h.insertText.length)[0]!, h.insertText)] : undefined;
@@ -841,10 +859,12 @@ export class Client {
         return spliceAt(snapshot, start + h.oldStart, h.deleteCount, content, undefined, undefined, livenessId);
       });
       return { txn: tx({ origin: "revise", agent: this.agent }, ...ops), extra: null };
-    }, time).file;
+    }, door, time).file;
   }
 
-  replaceBlockInlineMarkdown(start: number, end: number, oldText: string, next: InlineSpec, time?: number): TxnFile {
+  replaceBlockInlineMarkdown(
+    start: number, end: number, oldText: string, next: InlineSpec, door: string, time?: number,
+  ): TxnFile {
     return this.commit((doc, alloc) => {
       const textOps = textDiffHunks(oldText, next.text).map((h) => {
         const content = h.insertText ? [text(alloc.alloc(h.insertText.length)[0]!, h.insertText)] : undefined;
@@ -865,7 +885,7 @@ export class Client {
         addMark(postDoc, start + m.from, start + m.to, m.type, alloc.alloc(1)[0]!, m.value)
       ));
       return { txn: tx({ origin: "revise", agent: this.agent }, ...textOps, ...retireOps, ...markOps), extra: null };
-    }, time).file;
+    }, door, time).file;
   }
 
   replaceBlockMarkdown(
@@ -876,6 +896,7 @@ export class Client {
     parent: PositionId | undefined,
     oldText: string,
     markdown: string,
+    door: string,
     time?: number,
   ): { file: TxnFile; insertedBlocks: number; preservedMarker: boolean; adopted?: Adoption } {
     refuseTables(markdown);
@@ -887,7 +908,7 @@ export class Client {
       const next = inlineForCompatible(blocks[0]!, markerType);
       if (next !== null) {
         return {
-          file: this.replaceBlockInlineMarkdown(contentStart, contentEnd, oldText, next, time),
+          file: this.replaceBlockInlineMarkdown(contentStart, contentEnd, oldText, next, door, time),
           insertedBlocks: 1,
           preservedMarker: true,
         };
@@ -936,7 +957,7 @@ export class Client {
       });
       adopted = built.adopted;
       return { txn: tx({ origin: "revise", agent: this.agent }, ...built.ops), extra: null };
-    }, time).file;
+    }, door, time).file;
 
     return {
       file,
@@ -949,7 +970,7 @@ export class Client {
   // THE MARK VERB'S WRITE HALF. Both ops address the MARKER position -- the one place blockType,
   // parent and checked already live -- so a permanent block handle is the whole address and no
   // reading token is involved. Handles never move; only matched writes need a frozen reading.
-  setMarkerMark(markerOffset: number, type: string, value: unknown, time?: number): TxnFile {
+  setMarkerMark(markerOffset: number, type: string, value: unknown, door: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => {
       const id = alloc.alloc(1)[0]!;
       return {
@@ -957,7 +978,7 @@ export class Client {
           addMark(doc, markerOffset, markerOffset + 1, type, id, value)),
         extra: null,
       };
-    }, time).file;
+    }, door, time).file;
   }
 
   // `--set` ON AN OCCUPIED NAME IS RETIRE-THEN-ADD, not a rival claim.
@@ -979,7 +1000,7 @@ export class Client {
   // an append-only record has no compare-and-swap, and this read-then-write cannot pretend to be
   // one. See cmdMark's receipt.
   replaceMarkerMark(
-    markerOffset: number, type: string, value: unknown, time?: number,
+    markerOffset: number, type: string, value: unknown, door: string, time?: number,
   ): { file: TxnFile; retired: readonly string[] } {
     const retiredIds: string[] = [];
     const file = this.commit((doc, alloc) => {
@@ -994,7 +1015,7 @@ export class Client {
       ops.push(addMark(doc, markerOffset, markerOffset + 1, type, ids[incumbents.length]!, value));
       retiredIds.push(...incumbents.map((op) => serializePositionId(op.id)));
       return { txn: tx({ origin: "mark", agent: this.agent }, ...ops), extra: null };
-    }, time).file;
+    }, door, time).file;
     return { file, retired: retiredIds };
   }
 
@@ -1003,25 +1024,25 @@ export class Client {
   // behind a surviving add -- reviving the mark the author just removed. Naming the target takes
   // the claim out of the competition entirely, which is why unset is read-then-write: it cannot
   // be spelled at all without an identity to name.
-  unsetMarkerMark(target: MarkOp, time?: number): TxnFile {
+  unsetMarkerMark(target: MarkOp, door: string, time?: number): TxnFile {
     return this.commit((_doc, alloc) => {
       const id = alloc.alloc(1)[0]!;
       return { txn: tx({ origin: "mark", agent: this.agent }, retireMark(target, id)), extra: null };
-    }, time).file;
+    }, door, time).file;
   }
 
-  deleteRange(offset: number, count: number, time?: number): TxnFile {
+  deleteRange(offset: number, count: number, door: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: tx({ origin: "delete", agent: this.agent }, spliceAt(doc, offset, count, undefined, undefined, undefined, alloc.alloc(1)[0]!)),
       extra: null,
-    }), time).file;
+    }), door, time).file;
   }
 
-  comment(from: number, to: number, time?: number): { file: TxnFile; handle: string } {
+  comment(from: number, to: number, door: string, time?: number): { file: TxnFile; handle: string } {
     const { file, extra } = this.commit((doc, alloc) => {
       const { txn, handle } = buildComment(doc, this.agent, alloc, from, to);
       return { txn, extra: handle };
-    }, time);
+    }, door, time);
     return { file, handle: extra };
   }
 
@@ -1029,50 +1050,56 @@ export class Client {
   // passes the butler's roster unioned with `seatsInDoc`; the CLI passes `seatsInDoc` alone
   // (it holds no connection and cannot see who is present). An empty set means every `@token`
   // stays plain text, which is exactly what an older three-argument call should do.
-  replyMarkdown(handle: string, markdown: string, time?: number, seats: readonly string[] = []): TxnFile {
+  replyMarkdown(
+    handle: string, markdown: string, door: string, time?: number, seats: readonly string[] = [],
+  ): TxnFile {
     const paras = parseMentions(parseMarkdownToParas(markdown), seats);
-    return this.replyBlocks(handle, paras, time);
+    return this.replyBlocks(handle, paras, door, time);
   }
 
-  replyBlocks(handle: string, blocks: readonly ReplyInputBlock[], time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, blocks), extra: null }), time).file;
+  replyBlocks(handle: string, blocks: readonly ReplyInputBlock[], door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, blocks), extra: null }), door, time).file;
   }
 
-  resolve(handle: string, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildResolve(doc, this.agent, alloc, handle), extra: null }), time).file;
+  resolve(handle: string, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildResolve(doc, this.agent, alloc, handle), extra: null }), door, time).file;
   }
 
   // D2's "if it is free": a sibling of resolve() using the same setResolved island op with
   // false -- see buildReopen's own doc comment (marginalia/comments.ts) for why this needs
   // nothing more than that.
-  reopen(handle: string, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildReopen(doc, this.agent, alloc, handle), extra: null }), time).file;
+  reopen(handle: string, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReopen(doc, this.agent, alloc, handle), extra: null }), door, time).file;
   }
 
-  react(thread: string, target: string, emoji: string, value: boolean, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildReact(doc, this.agent, alloc, thread, target, emoji, value), extra: null }), time).file;
+  react(thread: string, target: string, emoji: string, value: boolean, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReact(doc, this.agent, alloc, thread, target, emoji, value), extra: null }), door, time).file;
   }
 
-  retractThread(thread: string, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildRetractThread(doc, this.agent, alloc, thread), extra: null }), time).file;
+  retractThread(thread: string, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildRetractThread(doc, this.agent, alloc, thread), extra: null }), door, time).file;
   }
 
   // Edit a reply in place. The Markdown and block doors converge on the same structured builder,
   // so either can add or remove an @mention. `buildEditReply` looks the reply's range up itself,
   // from `replyHandle`, at the moment this runs; see its
   // own doc comment for why no range may be threaded through here (ADR 024).
-  editReplyMarkdown(thread: string, replyHandle: string, markdown: string, time?: number, seats: readonly string[] = []): TxnFile {
+  editReplyMarkdown(
+    thread: string, replyHandle: string, markdown: string, door: string, time?: number, seats: readonly string[] = [],
+  ): TxnFile {
     const paras = parseMentions(parseMarkdownToParas(markdown), seats);
-    return this.editReplyBlocks(thread, replyHandle, paras, time);
+    return this.editReplyBlocks(thread, replyHandle, paras, door, time);
   }
 
-  editReplyBlocks(thread: string, replyHandle: string, blocks: readonly ReplyInputBlock[], time?: number): TxnFile {
+  editReplyBlocks(
+    thread: string, replyHandle: string, blocks: readonly ReplyInputBlock[], door: string, time?: number,
+  ): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: buildEditReply(doc, this.agent, alloc, thread, replyHandle, blocks), extra: null,
-    }), time).file;
+    }), door, time).file;
   }
 
-  retractReply(thread: string, replyHandle: string, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildRetractReply(doc, this.agent, alloc, thread, replyHandle), extra: null }), time).file;
+  retractReply(thread: string, replyHandle: string, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildRetractReply(doc, this.agent, alloc, thread, replyHandle), extra: null }), door, time).file;
   }
 }

@@ -1933,8 +1933,8 @@ const load = async (): Promise<void> => {
   // mount (Task 9): `mountEditor` below needs `scheduler` to already exist so it can wire
   // `onCommit` on EVERY mount, not only the first.
   const scheduler = createCommitScheduler({
-    commitLocal: timestampedCommitLocal((txn, time) => {
-      const file = client!.commitLocal(txn, time);
+    commitLocal: timestampedCommitLocal((txn, door, time) => {
+      const file = client!.commitLocal(txn, door, time);
       scheduleAttribution();
       return file;
     }),

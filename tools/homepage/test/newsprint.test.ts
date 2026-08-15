@@ -53,7 +53,7 @@ test("first-newsprint-comment: a comment anchored to a block sub-range reads bac
   const addr = renderHomepage(serialize(c.doc), chrome, { addressable: true });
   assert.ok(addr.includes(`data-pos="${serializePositionId(blk.marker)}"`), "the block's handle is a data-pos on the page");
 
-  const { handle } = c.comment(from, to, 1_785_000_000_000);
+  const { handle } = c.comment(from, to, "test", 1_785_000_000_000);
   const thread = readThreads(c.doc).find((t) => t.handle === handle)!;
   assert.equal(thread.anchorText, "framework", "the comment anchors to exactly the selected text");
   assert.equal(thread.resolved, false, "a fresh comment is visible in the reading");
@@ -68,7 +68,7 @@ test("block-edit round-trip: editing a block keeps its glosses by name and has n
 
   // edit the END of the abstract (the glosses live in the common prefix -> survive by name)
   const blk = blockOf(c.doc, "sequence of positions");
-  c.replaceBlockText(blk.start, blk.text, blk.text + " (edited)", 1_785_000_000_001);
+  c.replaceBlockText(blk.start, blk.text, blk.text + " (edited)", "test", 1_785_000_000_001);
 
   assert.ok(materialize(c.doc).includes(blk.text + " (edited)".slice(0, 8)) || materialize(c.doc).includes("naive oracle. (edited)"), "the edit landed in the abstract");
   const published = renderHomepage(serialize(c.doc), chrome); // addressable:false = the publish path
@@ -105,7 +105,7 @@ test("post-tombstone board-card edit round-trips via the browser's contentStartO
   const browserStart = offsetOf(c.doc, parsePositionId(serializePositionId(blk.marker)))! + 1;
   assert.equal(browserStart, blk.start, "offsetOf(marker)+1 agrees with the live walk (indexes consistent)");
 
-  c.replaceBlockText(browserStart, blk.text, blk.text + " ✎", 1_785_000_000_100);
+  c.replaceBlockText(browserStart, blk.text, blk.text + " ✎", "test", 1_785_000_000_100);
   const mat = materialize(c.doc);
   assert.ok(mat.includes("Track changes as a projection mode ✎"), "the edit lands in-place on the card");
   assert.equal((mat.match(/Track changes as a projection mode/g) ?? []).length, 1, "the card is not duplicated");

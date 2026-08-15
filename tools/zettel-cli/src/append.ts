@@ -2,7 +2,7 @@ import { Client, listDepthOf } from "../../collab-proto/src/client-core.ts";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
 import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { serializePositionId, type Doc } from "@zettel/model";
-import { readDir, withTxnDoor, withTxnMessage, writeTxn } from "./doc-io.ts";
+import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { bodyReadings, blockReading } from "./reading.ts";
 import { appendPlacement } from "./structured-writes.ts";
 import { readStructuredInput } from "./structured-input.ts";
@@ -95,6 +95,10 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
     opts.placementDoor ?? "append",
   );
 
+  // Computed BEFORE either mint (Task 6b): `door` is now a birth-time parameter to the Client
+  // verb itself, not a post-hoc patch, so it must exist before `client.appendBlocks`/`append`/
+  // `appendAt` is ever called.
+  const door = opts.door ?? (blocksInput !== null ? "append/blocks" : "append/markdown");
   let minted: TxnFile;
   if (blocksInput !== null) {
     // RULING B (block-input.ts): a placement parent is checked exactly like any other parent,
@@ -124,15 +128,14 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
     const parsed = parseBlocks(readStructuredInput(blocksInput, "blocks"));
     validateBlocks(parsed, typeOfHandle, placementParentType, listDepthOfHandle, placementParentDepth);
     minted = placement.at === undefined
-      ? client.appendBlocks(parsed, undefined, undefined, Date.now())
-      : client.appendBlocks(parsed, placement.at, placement.parent, Date.now());
+      ? client.appendBlocks(parsed, undefined, undefined, door, Date.now())
+      : client.appendBlocks(parsed, placement.at, placement.parent, door, Date.now());
   } else {
     minted = placement.at === undefined
-      ? client.append(markdown, Date.now())
-      : client.appendAt(markdown, placement.at, placement.parent, Date.now());
+      ? client.append(markdown, door, Date.now())
+      : client.appendAt(markdown, placement.at, placement.parent, door, Date.now());
   }
-  const door = opts.door ?? (blocksInput !== null ? "append/blocks" : "append/markdown");
-  const file = withTxnDoor(withTxnMessage(minted, opts.message ?? null), door);
+  const file = withTxnMessage(minted, opts.message ?? null);
   // Echo the seat: a seat you cannot see is a seat you cannot notice is wrong, and in an
   // append-only record noticing late is noticing too late.
   const placed = placement.target === null ? "" : ` ${opts.before !== null && opts.before !== undefined ? "before" : "after"} ${placement.target}`;

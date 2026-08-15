@@ -33,8 +33,8 @@ const PROSE = "Zettel is a rich text editing framework that is different.";
 const twoThreads = () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const first = c.comment(1 + PROSE.indexOf("rich"), 1 + PROSE.indexOf("rich") + 4, 1_785_000_000_000).handle;
-  const second = c.comment(1, 7, 1_785_000_000_001).handle;
+  const first = c.comment(1 + PROSE.indexOf("rich"), 1 + PROSE.indexOf("rich") + 4, "test", 1_785_000_000_000).handle;
+  const second = c.comment(1, 7, "test", 1_785_000_000_001).handle;
   return { c, first, second };
 };
 

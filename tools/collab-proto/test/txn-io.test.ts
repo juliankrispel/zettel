@@ -13,7 +13,7 @@ const base = () => doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "hell
 const meta = { origin: "test", agent: "julian" as const };
 
 const roundTrip = (t: Transaction, range = "0-0", opts?: { seq?: number; time?: number }) => {
-  const j = txnToJson(envelopeOf(t, range, opts));
+  const j = txnToJson(envelopeOf(t, range, "test", opts));
   return { j, env: txnFromJson(j) };
 };
 

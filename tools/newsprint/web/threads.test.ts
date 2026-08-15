@@ -17,14 +17,14 @@ const PROSE = "Zettel is a rich text editing framework that is different.";
 const seeded = () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const open = c.comment(1, 7, 1_785_000_000_000).handle;              // "Zettel"
-  const resolved = c.comment(13, 17, 1_785_000_000_001).handle;        // "rich"
-  c.resolve(resolved, 1_785_000_000_002);
-  const both = c.comment(18, 22, 1_785_000_000_003).handle;            // "text"
-  c.resolve(both, 1_785_000_000_004);
+  const open = c.comment(1, 7, "test", 1_785_000_000_000).handle;              // "Zettel"
+  const resolved = c.comment(13, 17, "test", 1_785_000_000_001).handle;        // "rich"
+  c.resolve(resolved, "test", 1_785_000_000_002);
+  const both = c.comment(18, 22, "test", 1_785_000_000_003).handle;            // "text"
+  c.resolve(both, "test", 1_785_000_000_004);
   // Kill the third thread's anchored text -- the orphan-making edit, through the Client's own
   // delete verb (never a hand-forged txn). The verb is `deleteRange`, NOT `delete`.
-  c.deleteRange(18, 4, 1_785_000_000_005);
+  c.deleteRange(18, 4, "test", 1_785_000_000_005);
   return { c, open, resolved, both };
 };
 
@@ -73,7 +73,7 @@ test("only open, anchored threads paint — a zero-width anchor paints nothing",
 
 test("a retracted thread is in neither list", () => {
   const { c, open } = seeded();
-  c.retractThread(open, 1_785_000_000_006);
+  c.retractThread(open, "test", 1_785_000_000_006);
   const r = classify(c.doc);
   expect(r.open).toEqual([]);
   expect(r.group.some((v) => v.thread.handle === open)).toBe(false);

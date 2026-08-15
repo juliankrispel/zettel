@@ -1,11 +1,11 @@
 // tools/collab-proto/web/seam-demo-doors.ts
 //
-// meta.door for seam-demo.ts (Task 6 fix round 2, corrected round 3). Pulled into its own
-// DOM-free module, same reason web/doors.ts was pulled out of main.ts in fix round 1:
-// seam-demo.ts touches `document`/`location`/`fetch` at module top level, so nothing defined
-// there is importable from this package's plain node:test runner -- these functions are, and
-// are what seam-demo.ts's `broadcastLocal` and its six `editor.dispatch(...)` call sites
-// actually call.
+// meta.door for seam-demo.ts (Task 6 fix round 2, corrected round 3; `withDoor` retired in Task
+// 6b once `envelopeOf` itself took a required `door` parameter -- see that task's own commit).
+// Pulled into its own DOM-free module: seam-demo.ts touches `document`/`location`/`fetch` at
+// module top level, so nothing defined there is importable from this package's plain node:test
+// runner -- these functions are, and are what seam-demo.ts's `broadcastLocal` and its six
+// `editor.dispatch(...)` call sites actually call.
 //
 // SHAPE: unlike main.ts's five writes (each a `Client.<verb>()` call returning an
 // already-built `{name, json}` file `doors.ts` could decode/patch/re-encode), seam-demo.ts
@@ -65,7 +65,7 @@
 // regress back to stage-then-build. (Before this refactor, that regression was one misplaced
 // line at ANY of six sites; this file's own test imports and drives this exact function, so a
 // reordering inside it is exactly what the "ordering" test below would catch.)
-import type { Op, Transaction } from "@zettel/model";
+import type { Op } from "@zettel/model";
 import type { CommitOrigin } from "@zettel/view-dom";
 
 // The nine doors, named once. seam-demo.ts's six `dispatch(...)` call sites and its three
@@ -105,14 +105,6 @@ export const nextDoor = (state: DoorState, fallback: string): string => {
   const door = state.current ?? fallback;
   state.current = null;
   return door;
-};
-
-/** Stamp `meta.door` onto a Transaction, additively -- same shape as web/doors.ts's `withDoor`,
- *  just operating on the bare `Transaction` seam-demo.ts already has in hand (broadcastLocal
- *  receives one straight from `editor.onCommit`) rather than a serialized `{name, json}` file. */
-export const withDoor = (txn: Transaction, door: string): Transaction => {
-  const meta = { ...txn.meta, door };
-  return { ...txn, meta };
 };
 
 /** The minimal shape `dispatchWithDoor` needs from an editor -- `@zettel/editor`'s `Editor` and

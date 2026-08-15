@@ -81,35 +81,35 @@ const EDITING = "Editing view: text, selection, marks, links, nested lists";
 const ATZED = "@zettel/editor in its first form"; // card 6 — inserts land before it
 
 // T1 — append ", table cells" to the Editing-view card (Built)
-names.push(client.edit((doc, a) => tx(meta("board:t1-edit"), spliceAt(doc, blockEndOffset(doc, EDITING), 0, [text(a.alloc(", table cells".length)[0]!, ", table cells")])), stamp()).name);
+names.push(client.edit((doc, a) => tx(meta("board:t1-edit"), spliceAt(doc, blockEndOffset(doc, EDITING), 0, [text(a.alloc(", table cells".length)[0]!, ", table cells")])), "board-refresh", stamp()).name);
 
 // T2 — move Track changes (Next) -> Built, before @zettel/editor
 names.push(client.edit((doc, a) => tx(meta("board:t2-move"),
   spliceAt(doc, markerOffsetOf(doc, ATZED), 0, card(a, BUILT, "Track changes as a projection mode")),
-  del(deleteIdsOf(doc, "Track changes as a projection mode"), a)), stamp()).name);
+  del(deleteIdsOf(doc, "Track changes as a projection mode"), a)), "board-refresh", stamp()).name);
 
 // T3 — move Attribution readers (In progress) -> Built, before @zettel/editor
 names.push(client.edit((doc, a) => tx(meta("board:t3-move"),
   spliceAt(doc, markerOffsetOf(doc, ATZED), 0, card(a, BUILT, "Attribution readers — who wrote, marked, deleted what")),
-  del(deleteIdsOf(doc, "Attribution readers — who wrote, marked, deleted what"), a)), stamp()).name);
+  del(deleteIdsOf(doc, "Attribution readers — who wrote, marked, deleted what"), a)), "board-refresh", stamp()).name);
 
 // T4 — add to Built, before @zettel/editor
-names.push(client.edit((doc, a) => tx(meta("board:t4-add"), spliceAt(doc, markerOffsetOf(doc, ATZED), 0, card(a, BUILT, "Canonical document serialization — save and restore, islands included"))), stamp()).name);
+names.push(client.edit((doc, a) => tx(meta("board:t4-add"), spliceAt(doc, markerOffsetOf(doc, ATZED), 0, card(a, BUILT, "Canonical document serialization — save and restore, islands included"))), "board-refresh", stamp()).name);
 
 // T5 — add to Built, before @zettel/editor
-names.push(client.edit((doc, a) => tx(meta("board:t5-add"), spliceAt(doc, markerOffsetOf(doc, ATZED), 0, card(a, BUILT, "Islands as standalone packages — table, figure, comment, through one frozen seam"))), stamp()).name);
+names.push(client.edit((doc, a) => tx(meta("board:t5-add"), spliceAt(doc, markerOffsetOf(doc, ATZED), 0, card(a, BUILT, "Islands as standalone packages — table, figure, comment, through one frozen seam"))), "board-refresh", stamp()).name);
 
 // T6 — add to Built, before @zettel/editor
-names.push(client.edit((doc, a) => tx(meta("board:t6-add"), spliceAt(doc, markerOffsetOf(doc, ATZED), 0, card(a, BUILT, "Merged cells, resolved at read time"))), stamp()).name);
+names.push(client.edit((doc, a) => tx(meta("board:t6-add"), spliceAt(doc, markerOffsetOf(doc, ATZED), 0, card(a, BUILT, "Merged cells, resolved at read time"))), "board-refresh", stamp()).name);
 
 // T7 — add to In progress, after IME (which stays)
-names.push(client.edit((doc, a) => tx(meta("board:t7-add"), spliceAt(doc, blockEndOffset(doc, "IME & composition input"), 0, card(a, INPROG, "Undoable structural table ops — the last undo barrier"))), stamp()).name);
+names.push(client.edit((doc, a) => tx(meta("board:t7-add"), spliceAt(doc, blockEndOffset(doc, "IME & composition input"), 0, card(a, INPROG, "Undoable structural table ops — the last undo barrier"))), "board-refresh", stamp()).name);
 
 // T8 — add to Next as its first card (before Object surface)
-names.push(client.edit((doc, a) => tx(meta("board:t8-add"), spliceAt(doc, markerOffsetOf(doc, "Object surface: mentions, embeds"), 0, card(a, NEXT, "The mount transaction seam — commands in, transactions out"))), stamp()).name);
+names.push(client.edit((doc, a) => tx(meta("board:t8-add"), spliceAt(doc, markerOffsetOf(doc, "Object surface: mentions, embeds"), 0, card(a, NEXT, "The mount transaction seam — commands in, transactions out"))), "board-refresh", stamp()).name);
 
 // T9 — tombstone the Island-editing card (Deferred)
-names.push(client.edit((doc, a) => tx(meta("board:t9-remove"), del(deleteIdsOf(doc, "Island editing — an explicit undo barrier until its slice lands"), a)), stamp()).name);
+names.push(client.edit((doc, a) => tx(meta("board:t9-remove"), del(deleteIdsOf(doc, "Island editing — an explicit undo barrier until its slice lands"), a)), "board-refresh", stamp()).name);
 
 // write the txn files into the record directory (agent-namespaced names need a subdir)
 for (const f of client.files().slice(-names.length)) {

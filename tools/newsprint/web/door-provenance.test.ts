@@ -40,11 +40,13 @@ const seed: Doc = doc(marker(pid("julian", 0), "paragraph"));
 
 // A fake `commitLocal` standing in for `Client.commitLocal`: it does not apply anything (these
 // gates are about which door lands in `meta`, not about doc convergence -- commit-scheduler.test.ts
-// already covers the real wiring end to end), it just serializes the merged Transaction's own
-// meta so the test can read it back exactly as a wire file would carry it.
-const fakeCommitLocal = (t: Transaction): { name: string; json: string } => ({
+// already covers the real wiring end to end), it just serializes the merged Transaction's meta
+// PLUS the door the scheduler passed as its own argument (Task 6b: `commitLocal` now takes
+// `door` as a real parameter, mirroring `Client.commitLocal`, rather than reading it off a
+// pre-stamped `meta.door`) so the test can read it back exactly as a wire file would carry it.
+const fakeCommitLocal = (t: Transaction, door: string): { name: string; json: string } => ({
   name: "julian.0.json",
-  json: JSON.stringify({ meta: t.meta, opCount: t.ops.length }),
+  json: JSON.stringify({ meta: { ...t.meta, door }, opCount: t.ops.length }),
 });
 
 const doorOf = (file: { readonly json: string }): unknown => (JSON.parse(file.json) as { meta: { door?: unknown } }).meta.door;
@@ -147,7 +149,7 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
 const seedRecord = (prose: string): Client => {
   const empty = serialize(doc(marker(pid("julian", 0), "paragraph")));
   const client = new Client("julian", empty);
-  client.insertText(1, prose, 1_785_000_000_000);
+  client.insertText(1, prose, "test", 1_785_000_000_000);
   return client;
 };
 

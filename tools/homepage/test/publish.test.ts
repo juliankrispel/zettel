@@ -54,7 +54,7 @@ test("publish proceeds once the record carries an edit (a txn), even if output d
     if (r.kind === "marker") { let t = ""; for (let j = i + 1; j < runs.length && runs[j]!.kind === "text"; j++) t += (runs[j] as { text: string }).text; if (t.includes("Revision 3")) { at = off + 1 + t.indexOf("3"); break; } }
     off += r.kind === "text" ? r.text.length : 1;
   }
-  const f1 = c.deleteRange(at, 1), f2 = c.insertText(at, "4");
+  const f1 = c.deleteRange(at, 1, "test"), f2 = c.insertText(at, "4", "test");
   for (const f of [f1, f2]) writeFileSync(join(dir, "txns", f.name), f.json);
   writeFileSync(index, html);
   const res = publish(dir, chrome, index);

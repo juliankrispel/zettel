@@ -91,7 +91,7 @@ const wireSurface = (agent: string, clock = fakeClock()) => {
   const emptyBase = serialize(doc());
   const client = new Client(agent, emptyBase);
   // Birth marker, same shape zettel-cli's init.ts writes.
-  client.edit((d, alloc) => tx({ origin: "init", agent }, spliceAt(d, 0, 0, [marker(alloc.alloc(1)[0]!, "paragraph")])));
+  client.edit((d, alloc) => tx({ origin: "init", agent }, spliceAt(d, 0, 0, [marker(alloc.alloc(1)[0]!, "paragraph")])), "test");
 
   let nextCounter = nextCounterFor(client.files().map((f) => f.name), agent);
   const alloc = {
@@ -105,7 +105,7 @@ const wireSurface = (agent: string, clock = fakeClock()) => {
   editor = createEditor({ agent, doc: client.doc, alloc }).mount(root);
   const posted: { name: string; json: string }[] = [];
   const scheduler = createCommitScheduler({
-    commitLocal: (t) => client.commitLocal(t),
+    commitLocal: (t, door) => client.commitLocal(t, door),
     post: (f) => posted.push(f),
     setTimer: clock.setTimer,
     clearTimer: clock.clearTimer,

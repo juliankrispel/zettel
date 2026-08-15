@@ -10,7 +10,7 @@ import {
   layoutRail, type Card, timesFromEnvelopes, blocksToHtml,
 } from "@zettel/marginalia";
 import type { CommitOrigin } from "@zettel/view-dom";
-import { nextDoor, withDoor, nativeDoorFor, dispatchWithDoor, SEAM_DEMO_DOORS, type DoorState } from "./seam-demo-doors.ts";
+import { nextDoor, nativeDoorFor, dispatchWithDoor, SEAM_DEMO_DOORS, type DoorState } from "./seam-demo-doors.ts";
 
 // THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
 // surface: a bespoke projection rendered over the headless `Client`/client-core). Two
@@ -188,7 +188,7 @@ const broadcastLocal = async (txn: Transaction, origin: CommitOrigin): Promise<v
   // `nativeDoorFor(origin)`: edit/undo/redo get their own door; an (unreachable in practice)
   // uninstrumented dispatch falls back to the generic edit door.
   const door = nextDoor(doorState, nativeDoorFor(origin));
-  const json = txnToJson(envelopeOf(withDoor(txn, door), rangeTok, { seq, time: Date.now() }));
+  const json = txnToJson(envelopeOf(txn, rangeTok, door, { seq, time: Date.now() }));
   seen.add(name); // so a later `refresh()` echo of our own txn (butler broadcasts everything) is skipped
   await post({ name, json });
 };

@@ -391,6 +391,6 @@ export const createAttributionPainter = (opts: {
 };
 
 export const timestampedCommitLocal = <T>(
-  commitLocal: (txn: Transaction, time: number) => T,
+  commitLocal: (txn: Transaction, door: string, time: number) => T,
   now: () => number = () => Date.now(),
-): ((txn: Transaction) => T) => (txn) => commitLocal(txn, now());
+): ((txn: Transaction, door: string) => T) => (txn, door) => commitLocal(txn, door, now());

@@ -14,9 +14,9 @@ const seedWithReplies = () => {
   const c = new Client("julian", base, []);
   // comment "Hello" (the seed's first run is the paragraph marker at position 0, so the
   // block's text starts at position 1 — take its first 5 characters, mirroring reactions.test.ts).
-  const { handle } = c.comment(1, 6, 1000);
-  c.replyMarkdown(handle, "first reply", 1001);
-  c.replyMarkdown(handle, "second reply", 1002);
+  const { handle } = c.comment(1, 6, "test", 1000);
+  c.replyMarkdown(handle, "first reply", "test", 1001);
+  c.replyMarkdown(handle, "second reply", "test", 1002);
   return { c, handle };
 };
 
@@ -25,7 +25,7 @@ test("buildRetractReply tombstones a reply block; readThreads hides it by defaul
   const t0 = readThreads(c.doc).find((x) => x.handle === handle)!;
   assert.equal(t0.replies.length, 2);
   const target = t0.replies[0]!.handle; // retract the first reply
-  c.edit((doc, alloc) => buildRetractReply(doc, "julian", alloc, handle, target), 1003);
+  c.edit((doc, alloc) => buildRetractReply(doc, "julian", alloc, handle, target), "test", 1003);
   const t1 = readThreads(c.doc).find((x) => x.handle === handle)!;
   assert.equal(t1.replies.length, 1);
   assert.equal(t1.replies[0]!.text, "second reply");
@@ -34,7 +34,7 @@ test("buildRetractReply tombstones a reply block; readThreads hides it by defaul
 test("buildRetractThread tombstones the island + removes the anchor; default reading drops it", () => {
   const { c, handle } = seedWithReplies();
   assert.equal(readThreads(c.doc).some((t) => t.handle === handle), true);
-  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), 1004);
+  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), "test", 1004);
   // default reading: the thread is gone
   assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);
 });
@@ -43,8 +43,8 @@ test("retract thread → undo restores the reading exactly (thread + anchor + re
   const { c, handle } = seedWithReplies();
   const readBefore = materialize(c.doc);
   const threadBefore = readThreads(c.doc).find((t) => t.handle === handle)!;
-  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), 1004);
-  const un = c.undo(1005);
+  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), "test", 1004);
+  const un = c.undo("test", 1005);
   assert.ok(un && "file" in un, "undo produced an inverse txn");
   assert.equal(materialize(c.doc), readBefore);                     // the READING round-trips exactly
   const after = readThreads(c.doc).find((t) => t.handle === handle)!;
@@ -54,7 +54,7 @@ test("retract thread → undo restores the reading exactly (thread + anchor + re
 
 test("showDeleted reveals a retracted thread with its deleter; default hides it", () => {
   const { c, handle } = seedWithReplies();
-  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), 1004);
+  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), "test", 1004);
   assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);                 // default: absent
   const shown = readThreads(c.doc, { showDeleted: true }).find((t) => t.handle === handle);
   assert.ok(shown, "present under showDeleted");
@@ -65,7 +65,7 @@ test("showDeleted reveals a retracted thread with its deleter; default hides it"
 test("showDeleted reveals a retracted reply with its deleter", () => {
   const { c, handle } = seedWithReplies();
   const target = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
-  c.edit((doc, alloc) => buildRetractReply(doc, "julian", alloc, handle, target), 1003);
+  c.edit((doc, alloc) => buildRetractReply(doc, "julian", alloc, handle, target), "test", 1003);
   const t = readThreads(c.doc, { showDeleted: true }).find((x) => x.handle === handle)!;
   const del = t.replies.find((r) => r.deleted);
   assert.ok(del, "deleted reply present under showDeleted");
@@ -84,8 +84,8 @@ test("Client.retractThread / retractReply emit one new txn each (append-only) an
   const { c, handle } = seedWithReplies();
   const before = c.files().length;
   const target = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
-  const f1 = c.retractReply(handle, target, 1003);
-  const f2 = c.retractThread(handle, 1004);
+  const f1 = c.retractReply(handle, target, "test", 1003);
+  const f2 = c.retractThread(handle, "test", 1004);
   assert.equal(c.files().length, before + 2);      // two NEW txn files, nothing rewritten
   assert.notEqual(f1.name, f2.name);
   assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);
@@ -93,7 +93,7 @@ test("Client.retractThread / retractReply emit one new txn each (append-only) an
 
 test("showDeleted CLI reading formats a retracted thread with its retractor", () => {
   const { c, handle } = seedWithReplies();
-  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), 1004);
+  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), "test", 1004);
   const shown = readThreads(c.doc, { showDeleted: true }).find((t) => t.handle === handle)!;
   // the CLI's commentsText(--show-deleted) must be able to render this: state + retractor available
   assert.equal(shown.deleted, true);
@@ -108,9 +108,9 @@ test("gate: retract-reply → undo restores the reply reading exactly", () => {
   const repliesOf = () => readThreads(c.doc).find((t) => t.handle === handle)!.replies.map((r) => r.text);
   const before = repliesOf();
   const target = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
-  c.retractReply(handle, target, 2001);
+  c.retractReply(handle, target, "test", 2001);
   assert.notDeepEqual(repliesOf(), before);        // the reply is gone from the default reading
-  const un = c.undo(2002);
+  const un = c.undo("test", 2002);
   assert.ok(un && "file" in un);
   assert.deepEqual(repliesOf(), before);           // revive restores it. NOT serialize (livenessId lingers, ADR 016).
 });
@@ -118,8 +118,8 @@ test("gate: retract-reply → undo restores the reply reading exactly", () => {
 test("gate: record stays append-only — retract + undo only ADD txn files", () => {
   const { c, handle } = seedWithReplies();
   const n0 = c.files().length;
-  c.retractThread(handle, 3001);
-  c.undo(3002);
+  c.retractThread(handle, "test", 3001);
+  c.undo("test", 3002);
   assert.equal(c.files().length, n0 + 2);          // one retract file + one undo file, nothing rewritten
   // every file name is unique (append-only naming)
   const names = c.files().map((f) => f.name);
@@ -128,9 +128,9 @@ test("gate: record stays append-only — retract + undo only ADD txn files", () 
 
 test("gate: deleted thread absent from default reading, present under showDeleted; three states distinct", () => {
   const { c, handle } = seedWithReplies();
-  c.resolve(handle, 4000);
+  c.resolve(handle, "test", 4000);
   assert.equal(readThreads(c.doc).find((t) => t.handle === handle)!.resolved, true);   // resolved ≠ deleted
-  c.retractThread(handle, 4001);
+  c.retractThread(handle, "test", 4001);
   assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);            // deleted: hidden default
   const shown = readThreads(c.doc, { showDeleted: true }).find((t) => t.handle === handle)!;
   assert.equal(shown.deleted, true);

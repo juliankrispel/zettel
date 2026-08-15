@@ -31,17 +31,17 @@ test("sequential multi-char edits never mint duplicate ids (offset indexes stay 
   assert.equal(roundTripFailures(c.doc), 0, "seed is consistent");
 
   // insertText of a multi-char string
-  c.insertText(materialize(c.doc).indexOf("brown"), "very ", 1_785_000_000_001);
+  c.insertText(materialize(c.doc).indexOf("brown"), "very ", "test", 1_785_000_000_001);
   assert.equal(roundTripFailures(c.doc), 0, "after insertText");
 
   // replaceBlockText growing the block (the case that collided on the SECOND edit before the fix)
   const m1 = materialize(c.doc);
-  c.replaceBlockText(m1.indexOf("jumps over the lazy dog"), "jumps over the lazy dog", "jumps over the very lazy dog", 1_785_000_000_002);
+  c.replaceBlockText(m1.indexOf("jumps over the lazy dog"), "jumps over the lazy dog", "jumps over the very lazy dog", "test", 1_785_000_000_002);
   assert.equal(roundTripFailures(c.doc), 0, "after replaceBlockText #1");
 
   // a second multi-char replace — this is exactly what corrupted the record pre-fix
   const m2 = materialize(c.doc);
-  c.replaceBlockText(m2.indexOf("The quick very brown fox"), "The quick very brown fox", "A quick sly brown fox indeed", 1_785_000_000_003);
+  c.replaceBlockText(m2.indexOf("The quick very brown fox"), "The quick very brown fox", "A quick sly brown fox indeed", "test", 1_785_000_000_003);
   assert.equal(roundTripFailures(c.doc), 0, "after replaceBlockText #2");
 
   const out = materialize(c.doc);
@@ -51,8 +51,8 @@ test("sequential multi-char edits never mint duplicate ids (offset indexes stay 
 
 test("a comment reply inserts a multi-char body without colliding ids", () => {
   const c = new Client("julian", seed());
-  const { handle } = c.comment(4, 9, 1_785_000_000_010); // "quick"
-  c.replyMarkdown(handle, "this is a multi-word reply body", 1_785_000_000_011);
-  c.replyMarkdown(handle, "and a second reply after it", 1_785_000_000_012);
+  const { handle } = c.comment(4, 9, "test", 1_785_000_000_010); // "quick"
+  c.replyMarkdown(handle, "this is a multi-word reply body", "test", 1_785_000_000_011);
+  c.replyMarkdown(handle, "and a second reply after it", "test", 1_785_000_000_012);
   assert.equal(roundTripFailures(c.doc), 0, "replies reserve their full id span");
 });

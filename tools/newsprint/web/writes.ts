@@ -45,7 +45,7 @@ import type { Doc, Transaction } from "@zettel/model";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import type { PeerRenderBoundary } from "./boundary-render.ts";
-import { txnFromJson, txnOf, txnToJson } from "../../collab-proto/src/txn-io.ts";
+import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
 
 // Thrown by `ensureFlushed`'s guard, below. A DEDICATED type (not a bare `Error`) so a caller
 // (main.ts) can catch exactly THIS refusal and show it, without mistaking some other,
@@ -161,23 +161,11 @@ export const createWriter = (deps: WriteDeps): Writer => {
   // local mint reuses a counter the record already spent. Naming the Store's doc makes the
   // clock walk independent of render state, which is the whole point of "learning is decoupled
   // from rendering".
-  // meta.door, per verb. Unlike commit-scheduler.ts (which holds a bare `Transaction` before
-  // `commitLocal` ever builds a file), every verb here reaches this module already as a fully
-  // built `{name, json}` -- `client.<verb>()` mints AND serializes in one call, inside
-  // client-core.ts, which this task does not touch. So there is no pre-file `Transaction` to
-  // stamp; the earliest point writes.ts can act is right here, decoding the json, patching
-  // `meta.door`, and re-encoding -- the same operation `zettel-cli`'s own `withTxnDoor` performs
-  // on an already-built `TxnFile` (doc-io.ts), just inlined rather than imported (collab-proto,
-  // the lower layer, must not depend on zettel-cli, the layer built on top of it -- see this
-  // file's own header comment). Called on every verb's file BEFORE `postAndApply`, so the door
-  // is present on the very first bytes that reach `post()` and the very `Transaction`
-  // `observeIds`/`onApplied` see -- never patched in after the fact.
-  const withDoor = (file: { name: string; json: string }, door: string): { name: string; json: string } => {
-    const env = txnFromJson(file.json);
-    const meta = { ...env.meta, door };
-    return { name: file.name, json: txnToJson({ ...env, meta }) };
-  };
-
+  // meta.door, per verb (Task 6b): `envelopeOf` (txn-io.ts) now takes a required `door`
+  // parameter, and `client.<verb>()` threads it straight through to the envelope at birth --
+  // there is no longer a post-hoc `{name, json}` to decode/patch/re-encode here (the old
+  // `withDoor` helper this module carried, mirroring `zettel-cli`'s own `withTxnDoor`, is
+  // retired: setting the door at birth made it redundant).
   const postAndApply = (file: { name: string; json: string }): void => {
     post(file);
     const txn = txnOf(txnFromJson(file.json));
@@ -189,44 +177,44 @@ export const createWriter = (deps: WriteDeps): Writer => {
   return {
     comment(from, to) {
       ensureFlushed();
-      const { file, handle } = client.comment(from, to);
-      postAndApply(withDoor(file, "editor/comment"));
+      const { file, handle } = client.comment(from, to, "editor/comment");
+      postAndApply(file);
       return handle;
     },
     replyBlocks(handle, blocks) {
       ensureFlushed();
-      const file = client.replyBlocks(handle, parseMentions(blocks, deps.mentionableSeats?.() ?? []));
-      postAndApply(withDoor(file, "editor/replyBlocks"));
+      const file = client.replyBlocks(handle, parseMentions(blocks, deps.mentionableSeats?.() ?? []), "editor/replyBlocks");
+      postAndApply(file);
     },
     resolve(handle) {
       ensureFlushed();
-      const file = client.resolve(handle);
-      postAndApply(withDoor(file, "editor/resolve"));
+      const file = client.resolve(handle, "editor/resolve");
+      postAndApply(file);
     },
     reopen(handle) {
       ensureFlushed();
-      const file = client.reopen(handle);
-      postAndApply(withDoor(file, "editor/reopen"));
+      const file = client.reopen(handle, "editor/reopen");
+      postAndApply(file);
     },
     react(thread, target, emoji, value) {
       ensureFlushed();
-      postAndApply(withDoor(client.react(thread, target, emoji, value), "editor/react"));
+      postAndApply(client.react(thread, target, emoji, value, "editor/react"));
     },
     retractReply(thread, replyHandle) {
       ensureFlushed();
-      postAndApply(withDoor(client.retractReply(thread, replyHandle), "editor/retractReply"));
+      postAndApply(client.retractReply(thread, replyHandle, "editor/retractReply"));
     },
     editReplyBlocks(thread, replyHandle, blocks) {
       ensureFlushed();
-      postAndApply(withDoor(client.editReplyBlocks(
-        thread, replyHandle, parseMentions(blocks, deps.mentionableSeats?.() ?? []),
-      ), "editor/editReplyBlocks"));
+      postAndApply(client.editReplyBlocks(
+        thread, replyHandle, parseMentions(blocks, deps.mentionableSeats?.() ?? []), "editor/editReplyBlocks",
+      ));
     },
     image(src, alt, afterBlock) {
       ensureFlushed();
       const at = afterBlock === undefined ? undefined : boundaryAfterBlock(client.doc, afterBlock) ?? undefined;
-      const inserted = client.insertImage(src, alt, at);
-      postAndApply(withDoor(inserted.file, "editor/image"));
+      const inserted = client.insertImage(src, alt, "editor/image", at);
+      postAndApply(inserted.file);
       return inserted.block;
     },
   };

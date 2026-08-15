@@ -58,12 +58,12 @@ const runHistory = (seed: number, steps: number): { baseJson: string; files: Txn
         // coincident anchors between agents
         const off = 1 + Math.floor(rand() * rand() * Math.max(1, pc - 1));
         const s = CHARS[Math.floor(rand() * CHARS.length)]!;
-        files.push(c.insertText(Math.min(off, pc), s, time));
+        files.push(c.insertText(Math.min(off, pc), s, "test", time));
       } else if (roll < 0.8 && pc > 3) {
         const off = 1 + Math.floor(rand() * (pc - 2));
-        files.push(c.deleteRange(off, 1, time));
+        files.push(c.deleteRange(off, 1, "test", time));
       } else {
-        const u = c.undo(time);
+        const u = c.undo("test", time);
         if (u && "file" in u) files.push(u.file);
       }
     } catch {
@@ -101,7 +101,7 @@ test("PIN 2 oracle differential: active participants (own edits + integration) a
       const c = clients[Math.floor(rand() * clients.length)]!;
       const pc = c.positionCount();
       const off = 1 + Math.floor(rand() * rand() * Math.max(1, pc - 1));
-      try { files.push(c.insertText(Math.min(off, pc), CHARS[Math.floor(rand() * CHARS.length)]!, clock++)); } catch { /* empty batch */ }
+      try { files.push(c.insertText(Math.min(off, pc), CHARS[Math.floor(rand() * CHARS.length)]!, "test", clock++)); } catch { /* empty batch */ }
     }
     const oracle = serialize(loadDoc(baseJson, files));
     // each participant integrates everything (its own files dedup by name) → converges to the oracle

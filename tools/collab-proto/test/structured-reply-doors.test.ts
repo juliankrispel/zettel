@@ -10,7 +10,7 @@ registerCommentIsland();
 
 const seeded = (): { client: Client; handle: string } => {
   const client = new Client("writer", importMarkdown("Hello world.\n", "import/md"), []);
-  const { handle } = client.comment(1, 6, 1000);
+  const { handle } = client.comment(1, 6, "test", 1000);
   return { client, handle };
 };
 
@@ -21,7 +21,7 @@ test("equivalent markdown and structured reply doors produce the same record tra
   const fromMarkdown = markdown.client.replyMarkdown(
     markdown.handle,
     "- **one @sam**\n- two",
-    1001,
+    "test", 1001,
     ["sam"],
   );
   const fromBlocks = structured.client.replyBlocks(structured.handle, [
@@ -32,7 +32,7 @@ test("equivalent markdown and structured reply doors produce the same record tra
       objects: [{ offset: 4, seat: "sam" }],
     },
     { kind: "list-item", text: "two", spans: [] },
-  ], 1001);
+  ], "test", 1001);
 
   assert.equal(fromBlocks.json, fromMarkdown.json);
 });
@@ -43,7 +43,7 @@ test("the structured door carries mentions as objects without a sentinel charact
     text: "ask  now",
     spans: [],
     objects: [{ offset: 4, seat: "sam" }],
-  }], 1001);
+  }], "test", 1001);
 
   const reply = readThreads(client.doc).find((thread) => thread.handle === handle)!.replies[0]!;
   assert.equal(reply.text, "ask @sam now");

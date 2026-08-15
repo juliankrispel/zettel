@@ -9,8 +9,8 @@ const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("juli
 
 const assigned = () => {
   const human = new Client("julian", base);
-  const { handle } = human.comment(1, 7, 100);
-  const wake = human.replyMarkdown(handle, "@cc/codex audit the collaboration states", 101, ["cc/codex"]);
+  const { handle } = human.comment(1, 7, "test", 100);
+  const wake = human.replyMarkdown(handle, "@cc/codex audit the collaboration states", "test", 101, ["cc/codex"]);
   return { human, handle, wake };
 };
 
@@ -48,7 +48,7 @@ describe("agent work state", () => {
   test("an unmarked agent reply is not falsely presented as a completion handoff", () => {
     const { human, handle } = assigned();
     const agent = new Client("cc/codex", base, human.files());
-    agent.replyMarkdown(handle, "The interaction is ready to review.", 102);
+    agent.replyMarkdown(handle, "The interaction is ready to review.", "test", 102);
 
     expect(deriveAgentWork(readThreads(agent.doc)[0]!, [], "julian")).toBeNull();
   });
@@ -56,7 +56,7 @@ describe("agent work state", () => {
   test("an agent's minted mention of this reader is needs-input, not generic ready", () => {
     const { human, handle } = assigned();
     const agent = new Client("cc/codex", base, human.files());
-    agent.replyMarkdown(handle, "@julian choose the tighter wording", 102, ["julian"]);
+    agent.replyMarkdown(handle, "@julian choose the tighter wording", "test", 102, ["julian"]);
 
     expect(deriveAgentWork(readThreads(agent.doc)[0]!, [], "julian")).toMatchObject({
       state: "needs-input",
@@ -68,16 +68,16 @@ describe("agent work state", () => {
 
   test("plain @text is not promoted into workflow", () => {
     const human = new Client("julian", base);
-    const { handle } = human.comment(1, 7, 100);
-    human.replyMarkdown(handle, "@cc/codex is plain because the seat was not mintable", 101, []);
+    const { handle } = human.comment(1, 7, "test", 100);
+    human.replyMarkdown(handle, "@cc/codex is plain because the seat was not mintable", "test", 101, []);
 
     expect(deriveAgentWork(readThreads(human.doc)[0]!, [], "julian")).toBeNull();
   });
 
   test("overlapping seat names are stripped from the mandate without leaving a suffix", () => {
     const human = new Client("julian", base);
-    const { handle } = human.comment(1, 7, 100);
-    human.replyMarkdown(handle, "@cc/a @cc/ab compare both approaches", 101, ["cc/a", "cc/ab"]);
+    const { handle } = human.comment(1, 7, "test", 100);
+    human.replyMarkdown(handle, "@cc/a @cc/ab compare both approaches", "test", 101, ["cc/a", "cc/ab"]);
 
     expect(deriveAgentWork(readThreads(human.doc)[0]!, [], "julian")).toMatchObject({
       state: "waiting",

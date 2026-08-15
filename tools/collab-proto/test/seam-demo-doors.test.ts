@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { doc, marker, pid, spliceAt, text, type Doc, type Allocator, type Op, type Transaction } from "@zettel/model";
+import { doc, marker, pid, spliceAt, text, type Doc, type Allocator, type Op } from "@zettel/model";
 import { createEditor } from "@zettel/editor";
 import {
-  nextDoor, withDoor, nativeDoorFor, dispatchWithDoor, SEAM_DEMO_DOORS, type DoorState,
+  nextDoor, nativeDoorFor, dispatchWithDoor, SEAM_DEMO_DOORS, type DoorState,
 } from "../web/seam-demo-doors.ts";
 
 // Task 6, fix round 2 (found the surface) + round 3 (fixed a real leak + a wrong granularity
@@ -13,9 +13,13 @@ import {
 // (`broadcastLocal`, `editor.onCommit`'s only listener), and whose `editor.dispatch(...)`
 // commits all arrive tagged with the generic `CommitOrigin` "dispatch" -- indistinguishable
 // from each other by looking at the arrived Transaction alone. `seam-demo-doors.ts`'s
-// `DoorState`/`nextDoor`/`withDoor`/`dispatchWithDoor`/`nativeDoorFor` thread the door in from
-// each call site instead; these gates prove that mechanism, both in isolation (pure, no DOM)
-// and end-to-end against a REAL mounted `@zettel/editor`.
+// `DoorState`/`nextDoor`/`dispatchWithDoor`/`nativeDoorFor` thread the door in from each call
+// site instead; these gates prove that mechanism, both in isolation (pure, no DOM) and
+// end-to-end against a REAL mounted `@zettel/editor`. Task 6b retired this module's own
+// `withDoor` once `envelopeOf` (txn-io.ts) took a required `door` parameter directly --
+// `broadcastLocal` (seam-demo.ts) now passes `nextDoor`'s result straight to `envelopeOf`, so
+// there is no separate stamping step left to test here; `envelopeOf`'s own required-parameter
+// behaviour is covered by txn-io.test.ts.
 //
 // Every assertion below reads `SEAM_DEMO_DOORS` and calls `dispatchWithDoor`/`nativeDoorFor` --
 // the SAME exported functions seam-demo.ts's six call sites and `broadcastLocal` call -- rather
@@ -54,15 +58,6 @@ test("nextDoor reads and clears the staged door, falling back when nothing was s
   // Read-and-clear, not read-and-leave: a second read right after the first must NOT see the
   // door again (that would be exactly the cross-commit leak the mechanism exists to prevent).
   assert.equal(nextDoor(state, SEAM_DEMO_DOORS.edit), SEAM_DEMO_DOORS.edit, "a second read sees no leftover door");
-});
-
-test("withDoor stamps meta.door additively, keeping the rest of meta intact", () => {
-  const txn: Transaction = { ops: [], meta: { origin: "dispatch", agent: "julian" } };
-  const stamped = withDoor(txn, SEAM_DEMO_DOORS.comment);
-  assert.equal((stamped.meta as { door?: unknown }).door, SEAM_DEMO_DOORS.comment);
-  assert.equal(stamped.meta.origin, "dispatch", "origin survives the stamp");
-  assert.equal(stamped.meta.agent, "julian", "agent survives the stamp");
-  assert.deepEqual(txn.meta, { origin: "dispatch", agent: "julian" }, "the input Transaction is not mutated");
 });
 
 // THE ORDERING GATE (fix round 3's whole point): dispatchWithDoor must build BEFORE staging,
@@ -129,13 +124,15 @@ const mountReal = () => {
   const editor = createEditor({ agent: "julian", doc: seed, alloc: seatAllocator("julian") }).mount(root);
 
   // The exact wiring seam-demo.ts's `load()` uses (fix round 3: `meta.origin` captured, not
-  // discarded) and the exact `nextDoor`/`nativeDoorFor`/`withDoor` shape `broadcastLocal` uses.
+  // discarded) and the exact `nextDoor`/`nativeDoorFor` shape `broadcastLocal` uses -- Task 6b:
+  // `broadcastLocal` now hands this door straight to `envelopeOf`, so there is no intermediate
+  // stamped Transaction to read it back off; recording `door` itself is what proves the SAME
+  // value `envelopeOf` would receive.
   const doorState: DoorState = { current: null };
   const broadcast: { door: unknown }[] = [];
-  editor.onCommit((txn, meta) => {
+  editor.onCommit((_txn, meta) => {
     const door = nextDoor(doorState, nativeDoorFor(meta.origin));
-    const stamped = withDoor(txn, door);
-    broadcast.push({ door: (stamped.meta as { door?: unknown }).door });
+    broadcast.push({ door });
   });
 
   return { editor, doorState, broadcast, root };

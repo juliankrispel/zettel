@@ -83,6 +83,14 @@ export const withTxnMessage = (file: TxnFile, message: string | null): TxnFile =
 // and additive: a txn with no `door` is PRE-INSTRUMENT, structurally, with no ambiguity for a
 // count to inherit. Spreads `...env.meta` first so it composes with `withTxnMessage` in either
 // order rather than clobbering whichever ran first.
+//
+// SURVIVES Task 6b with ZERO production callers left in this file: `envelopeOf` (txn-io.ts) now
+// takes a required `door` parameter, so every CLI write path above stamps its door at birth by
+// passing it straight into the `Client` verb it calls, rather than patching it on afterwards.
+// This function stays exported because Task 7 (meta-tolerance) still needs a standalone
+// post-hoc stamper to unit-test `meta.door`/`meta.message` composition in isolation, and because
+// it remains the honest fallback for a caller that builds a `TxnFile` some other way and
+// genuinely cannot name a door until after the fact.
 export const withTxnDoor = (file: TxnFile, door: string): TxnFile => {
   const env = txnFromJson(file.json);
   return { name: file.name, json: txnToJson({ ...env, meta: { ...env.meta, door } }) };

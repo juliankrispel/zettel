@@ -75,7 +75,7 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
 const seedRecord = (prose: string): Client => {
   const empty = serialize(doc(marker(pid("julian", 0), "paragraph")));
   const client = new Client("julian", empty);
-  client.insertText(1, prose, 1_785_000_000_000);
+  client.insertText(1, prose, "test", 1_785_000_000_000);
   return client;
 };
 
@@ -551,7 +551,7 @@ test("writer.replyBlocks shows the new reply locally before the wire post settle
 
 test("writer.image inserts after the active block and preserves multi-image order", () => {
   const client = seedRecord("First block.");
-  client.append("Second block.");
+  client.append("Second block.", "test");
   const editor = mountSeeded(client);
   const writer = createWriter({
     editorReady: () => true,
@@ -774,12 +774,12 @@ test("a mention survives an edit round trip as a mention, not as a glyph", () =>
 // extra reply, not as a block-kind failure.
 test("G-9: opening a list reply for edit and saving unchanged preserves kinds and boundary", () => {
   const client = seedRecord("Zettel is different.");
-  const { handle } = client.comment(1, 7, 1000);
-  client.replyMarkdown(handle, "- one\n- two", 1001);
+  const { handle } = client.comment(1, 7, "test", 1000);
+  client.replyMarkdown(handle, "- one\n- two", "test", 1001);
   const before = readThreads(client.doc).find((t) => t.handle === handle)!.replies[0]!;
 
   // The edit box is seeded with exactly these blocks, and an untouched save sends them back.
-  client.editReplyBlocks(handle, before.handle, editable(before.blocks), 1002);
+  client.editReplyBlocks(handle, before.handle, editable(before.blocks), "test", 1002);
 
   const after = readThreads(client.doc).find((t) => t.handle === handle)!;
   expect(after.replies, "boundary intact").toHaveLength(1);

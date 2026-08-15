@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, marker, tx, spliceAt, serialize, positionCount, type Doc, type Allocator } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
-import { withTxnDoor, withTxnMessage, writeTxn } from "./doc-io.ts";
+import { withTxnMessage, writeTxn } from "./doc-io.ts";
 import { recordDirName } from "./shelf.ts";
 
 // Built via serialize(), not hand-written JSON: the persistence envelope (`v: FORMAT_VERSION`
@@ -48,8 +48,8 @@ export const cmdInit = (typed: string, seat: string, message: string | null = nu
     const id = alloc.alloc(1)[0]!;
     return tx({ origin: "init", agent: seat },
       spliceAt(doc, 0, 0, [marker(id, "paragraph")]));
-  }, 0); // time=0 is a claimed timestamp; init has no meaningful wall-time claim
-  writeTxn(dir, withTxnDoor(withTxnMessage(file, message), "init"));
+  }, "init", 0); // time=0 is a claimed timestamp; init has no meaningful wall-time claim
+  writeTxn(dir, withTxnMessage(file, message));
 
   const doc = client.doc;
   console.log(`zettel init ${dir}`);

@@ -38,15 +38,15 @@ test("first-homepage-edit: an editorial edit + a gloss-anchored comment through 
   // 1 · julian makes an editorial edit through the txn transport: Revision 3 -> Revision 4
   const julian = new Client("julian", record);
   const at = offsetOf(julian.doc, "Revision 3", "3");
-  const f1 = julian.deleteRange(at, 1);
-  const f2 = julian.insertText(at, "4");
+  const f1 = julian.deleteRange(at, 1, "test");
+  const f2 = julian.insertText(at, "4", "test");
 
   // 2 · advisor integrates, then anchors a comment on a gloss's range (the first gloss)
   const advisor = new Client("advisor/cli", record);
   advisor.integrate([f1, f2]);
   const glossOp = advisor.doc.markOps.find((o) => o.type === "gloss")!;
   const gFrom = resolveAnchor(advisor.doc, glossOp.start), gTo = resolveAnchor(advisor.doc, glossOp.end);
-  const { file: f3 } = advisor.comment(gFrom, gTo);
+  const { file: f3 } = advisor.comment(gFrom, gTo, "test");
 
   // 3 · the published record = base + all three txns
   const finalDoc = loadDoc(record, [f1, f2, f3]);

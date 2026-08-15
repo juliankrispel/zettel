@@ -73,7 +73,7 @@ const seedDir = (): string => {
   writeFileSync(join(dir, "base.json"), baseJson);
 
   const julian = new Client("julian", baseJson);
-  const { file } = julian.comment(3, 4, 1_700_000_000_000); // comments on "c" — disjoint from the gloss span
+  const { file } = julian.comment(3, 4, "test", 1_700_000_000_000); // comments on "c" — disjoint from the gloss span
   writeTxnFile(dir, file);
 
   return dir;
