@@ -11,8 +11,8 @@ import {
   claimServer, originOfRecord, releaseServer, replaceServer,
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
-import { displayRoot, readRoots, readRootsChecked, type RootsOpts } from "./roots.ts";
-import { shelfFor } from "./shelf.ts";
+import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
+import { scan, shelfFor } from "./shelf.ts";
 import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
@@ -129,19 +129,32 @@ const buildSurface = async (log: (line: string) => void): Promise<void> => {
 export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> => {
   const log = opts.log ?? ((line: string) => console.log(line));
 
-  const roots = readRoots(opts);
+  // THE STRICT READ, AND WHY IT IS HERE RATHER THAN IN THE BUTLER.
+  //
+  // `serveRoots` is TOLERANT by design: a running server must not die because a volume went away.
+  // That tolerance must not reach startup, or a typo in `roots.json` becomes a server that quietly
+  // serves less than the person asked for -- and boot is the one moment they are watching a
+  // terminal and can fix it. `serveRoots` refuses an unreadable config too (there is no last good
+  // at construction); this exists so the sentence names the file instead of arriving as a stack
+  // from inside the relay.
+  const read = readRootsChecked(opts);
+  if (read.kind === "unreadable") {
+    // NO `zettel: ` PREFIX -- the top-level handler in index.ts adds one.
+    throw new Error(`serve: ${read.reason} Nothing was started.`);
+  }
+  const roots = read.roots;
   // A REFUSAL WITH NO DOOR IS A WALL. "No roots" is not an error state so much as an unfinished
   // setup, and the one command that finishes it is the only useful thing this can say.
   if (roots.length === 0) {
-    // NO `zettel: ` PREFIX. The top-level handler in index.ts adds one, and a second produced
-    // `zettel: zettel serve: ...` the first time this fired for real -- the same defect
-    // server-address.ts records at its own `refuse`.
     throw new Error(
       "serve: no folders are configured, so there is nothing to serve. " +
       "Run 'zettel roots add <dir>' to name a folder your documents live in — " +
       "the server then serves every *.zettel under it.",
     );
   }
+  // STRICT: throws naming the root that cannot be walked. The walk it costs is the same one the
+  // banner does below, on a shelf this size (10ms for a chosen root), and it buys the refusal.
+  scan(roots);
 
   // ONE EPOCH, ONE DEFINITION. It is minted here because here is where it is WRITTEN DOWN: the
   // discovery file carries it and the server reports it at /.well-known/zettel, and a client
