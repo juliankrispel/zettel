@@ -106,7 +106,7 @@ test("stat counts doors, excludes derived origins, and reports pre-instrument se
     cli(dir, ["append", dir, "hello"]);
     // A pre-instrument txn: a hand-written file with no `door` key at all.
     const [sample] = readdirSync(join(dir, "txns"));
-    const env = JSON.parse(readFileSync(join(dir, "txns", sample), "utf8"));
+    const env = JSON.parse(readFileSync(join(dir, "txns", sample!), "utf8"));
     delete env.meta.door;
     env.meta.origin = "invert(append)";
     writeFileSync(join(dir, "txns", "julian.900-901.json"), JSON.stringify({ ...env, seq: 99, range: "900-901" }));

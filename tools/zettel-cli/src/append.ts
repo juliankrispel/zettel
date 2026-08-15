@@ -22,13 +22,17 @@ export interface AppendOptions {
   /** The user-facing verb whose placement flag is being resolved. */
   readonly placementDoor?: "append" | "image";
   /**
-   * `meta.door` for the write this call mints — a PARAMETER of the call, never a constant read
-   * off `cmdAppend` itself: `cmdImage` reaches the record THROUGH this function, and a door
-   * stamped as a constant in here would label every image write append/markdown, silently
-   * swallowing a door from the count. Defaults to `append/blocks` or `append/markdown` based on
-   * which input this call actually used.
+   * `meta.door` for the write this call mints — a REQUIRED parameter of the call, never a
+   * constant read off `cmdAppend` itself: `cmdImage` reaches the record THROUGH this function,
+   * and a door stamped as a constant in here would label every image write append/markdown,
+   * silently swallowing a door from the count. No default (Task 6b fix round 1, Finding 1): this
+   * used to be optional with a `?? "append/blocks"/"append/markdown"` fallback computed inside
+   * `cmdAppend`, which is exactly the silent gap this task exists to close — a caller could
+   * compile clean while minting an unnamed (or wrongly-named) door. The one caller that used to
+   * lean on the fallback (`index.ts`'s plain `append` dispatch) now computes the same door at
+   * ITS OWN call site, where the verb is known, same as `cmdImage`'s `door: "image"`.
    */
-  readonly door?: string;
+  readonly door: string;
   /** Runs after parsing/placement validation but before the transaction becomes durable. */
   readonly prepareWrite?: () => void;
 }
@@ -73,7 +77,7 @@ const appendConfirmation = (doc: Doc, fileJson: string, fileName: string, seat: 
   }
 };
 
-export const cmdAppend = (dir: string, markdown: string, seat: string, opts: AppendOptions = {}): void => {
+export const cmdAppend = (dir: string, markdown: string, seat: string, opts: AppendOptions): void => {
   const blocksInput = opts.blocks ?? null;
   const hasMarkdown = !!markdown && !!markdown.trim();
   // Two doors, one verb — refuse before EITHER door reads anything (readDir, stdin), so a
@@ -95,10 +99,11 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
     opts.placementDoor ?? "append",
   );
 
-  // Computed BEFORE either mint (Task 6b): `door` is now a birth-time parameter to the Client
-  // verb itself, not a post-hoc patch, so it must exist before `client.appendBlocks`/`append`/
-  // `appendAt` is ever called.
-  const door = opts.door ?? (blocksInput !== null ? "append/blocks" : "append/markdown");
+  // Read BEFORE either mint (Task 6b): `door` is a birth-time parameter to the Client verb
+  // itself, not a post-hoc patch, so it must exist before `client.appendBlocks`/`append`/
+  // `appendAt` is ever called. `opts.door` is required (fix round 1, Finding 1) -- no `??`
+  // fallback here anymore; the caller names it.
+  const door = opts.door;
   let minted: TxnFile;
   if (blocksInput !== null) {
     // RULING B (block-input.ts): a placement parent is checked exactly like any other parent,

@@ -1475,6 +1475,12 @@ const main = async (): Promise<void> => {
         after: APPEND_AFTER,
         blocks: APPEND_BLOCKS,
         message,
+        // The verb is known HERE, at dispatch, same as `cmdImage`'s own explicit `door: "image"`
+        // (image.ts) -- `AppendOptions.door` is required (Task 6b fix round 1, Finding 1: it was
+        // optional with a fallback computed inside `cmdAppend`, which is exactly the kind of
+        // default this task exists to forbid), so this dispatch names it rather than leaving a
+        // third caller free to compile clean with no door at all.
+        door: APPEND_BLOCKS !== null ? "append/blocks" : "append/markdown",
       });
     }
   }
