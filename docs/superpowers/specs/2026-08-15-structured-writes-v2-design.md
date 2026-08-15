@@ -3,8 +3,11 @@
 - **Status:** Approved by the owner in the brainstorming sitting of 2026-08-15, section by section.
 - **Board row:** [59](../../task-board.md), claimed `cc/structured-writes-v2`.
 - **Branch:** `structured-writes-v2`.
-- **Scope:** CLI write door and the one canonical builder behind it. No new storage, no new
-  merge engine, no change to how a transaction is named, ordered, or delivered.
+- **Scope:** **Slice one of two.** The two new doors (`--blocks`, `--batch`), the canonical builder
+  they require, `append` and `revise` migrated onto it, and the `door` stamp on **every** write
+  path. No new storage, no new merge engine, no change to how a transaction is named, ordered, or
+  delivered. **Slice two** migrates the remaining eleven write paths onto the builder — see
+  § The consolidation, and why it is split.
 
 ## Question this slice answers
 
@@ -215,6 +218,27 @@ one private validation branch is the old shape wearing the new name. See § Gate
 instrument that decides this — and note that a prose rule does not prevent the thing it names, which
 is why the instrument is a mutation and not a review.
 
+### Why it is split across two slices
+
+The two halves are asymmetric in a way that matters more than their size. The **new surface** is
+visible change: new behaviour, new receipts, new Examples, failures loud and attributable. The
+**consolidation** is thirteen write paths refactored for *zero* visible change — the hardest kind of
+change to verify and the easiest to break silently. Bundled, a regression in `retract`'s refusal
+text blocks the merge of a feature that never touched `retract`.
+
+**Slice one** (this spec) ships the two new doors, the canonical builder they require, `append` and
+`revise` migrated onto it — they are being rebuilt anyway — and the `door` stamp on **all** paths.
+Provenance is additive and per-site, needs nothing from the consolidation, and landing it now means
+the era boundary starts at slice one rather than slice two.
+
+**Slice two** migrates the remaining eleven paths onto the builder, on its own branch, purely
+characterized. Its whole acceptance is: *nothing visible changed, and every row's gate now reds on
+the builder mutation.*
+
+The one thing the split must not lose: **the builder ships in slice one with the mutation gate
+proven for the paths already on it**, so slice two joins an instrumented thing rather than building
+the instrument.
+
 ## Door provenance
 
 Transactions gain **`meta.door`** beside `meta.origin`. `origin` keeps its meaning — *which
@@ -231,6 +255,19 @@ An additive field rather than a suffix on `origin`, for three reasons:
   the view-dom pins on `"edit"` / `"undo"` / `"dispatch"` are untouched by construction rather than
   by audit.
 - **One fact per field.**
+
+### Granularity: the record stores the finest fact the mechanism knows
+
+`editor/commit` and `editor/dispatch` are two stamps, not one, even though no question has yet been
+asked that distinguishes them. **The stamps are permanent and the count is a reading:** a too-fine
+stamp aggregates at read time forever — `stat` buckets both as `editor` in one line — while a
+too-coarse stamp can never be split retroactively, because the information was never recorded.
+Grouping lives in the reading; the record stores the finest fact the mechanism actually knows.
+
+The qualifier that keeps this from becoming invention: **fine grain only where the mechanism itself
+distinguishes.** Commit-scheduler batches and dispatched gestures are genuinely two code paths, so
+the stamp is derived from which path ran. A distinction the seam does not have must not be
+manufactured to make the field look richer.
 
 **The editor stamps too, in this slice.** Newsprint's writes come through the editor's builders and
 are the largest single write source in the system. Without an editor stamp, "no door" would mean
@@ -312,9 +349,14 @@ wrong line is not.
    parameter of the call, beside the `placementDoor` that verb already threads — not a constant
    read off the function it passes through.
 
-   Plant one mutation in the canonical builder's refusal path; **every** row's named gate must red.
-   A green cell is a private door — the finding, not a nuisance. A blank cell is a write path nobody
-   enumerated, visible as a hole rather than as silence.
+   Plant one mutation in the canonical builder's refusal path; **every migrated row's** named gate
+   must red. A green cell on a migrated row is a private door — the finding, not a nuisance.
+
+   **The table lands in slice one with the unmigrated rows visibly blank**, which is the table
+   working as designed: the blanks are slice two's to-do list rather than silence. What a blank
+   must never mean is *nobody enumerated this path* — which is why the enumeration below is derived
+   by walking call sites, and why the `stamps its door` column is filled for every row in slice one
+   even where the gate column is not.
 
 3. **Batch atomicity, on the filesystem.** A batch whose third entry refuses leaves `txns/` with the
    **same directory listing** — same names, not merely the same count. A gate that checks only the
@@ -337,7 +379,12 @@ wrong line is not.
    the paste-ability the front page promises is true for the new doors on the day they ship.
 
 8. **Meta tolerance.** A `door`-carrying transaction survives `txnFromJson` → `txnToJson` →
-   `loadDoc` with the key intact, on the prior reader's validation path.
+   `loadDoc` with the key intact, on the prior reader's validation path. **One fixture in this gate
+   carries both `meta.door` and `meta.message`** — a `-m` write through a stamped door — pinning
+   that the stamp and the message compose rather than clobber. Two writers extending `meta`
+   independently is exactly where a spread in the wrong order eats a field; `withTxnMessage` spreads
+   `...env.meta` before adding `message` today (`tools/zettel-cli/src/doc-io.ts:78`), and the
+   fixture pins the property rather than that spelling.
 
 ## Version and changelog
 
@@ -352,6 +399,8 @@ for a **minor** bump. Version and `CHANGELOG.md` entry land in the same commit a
   `revise` mode and earns its own verb name.
 - Read-side symmetry: `read --handles --json` does not gain `spans` or `parent` in this slice.
   Structured append creates blocks and needs neither.
+- Migrating the other eleven write paths onto the canonical builder. That is slice two, on its own
+  branch — see § Why it is split across two slices. Slice one still stamps their doors.
 - Retiring any write verb. The consolidation makes verbs thin; whether thin verbs should retire is
   a later decision, and § Door provenance exists so that decision is made on a count rather than on
   vibes.
