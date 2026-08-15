@@ -3,6 +3,7 @@ import type { Doc } from "@zettel/model";
 import { Client } from "../src/client-core.ts";
 import type { TxnFile } from "../src/doc-dir.ts";
 import { layoutRail, type Card, type Thread } from "@zettel/marginalia";
+import { replyWithDoor, resolveWithDoor, insertTextWithDoor, deleteRangeWithDoor, commentWithDoor } from "./doors.ts";
 
 // The browser client — rung 2 of the fallback ladder. @zettel/editor's mount exposes no
 // transaction observation or external application, so this page owns the doc + transaction
@@ -209,7 +210,7 @@ const buildCard = (t: Thread): HTMLElement => {
   input.placeholder = "Reply…";
   input.onkeydown = async (e) => {
     if (e.key === "Enter" && input.value.trim()) {
-      const file = client!.replyMarkdown(t.handle, input.value.trim(), Date.now());
+      const file = replyWithDoor(client!, t.handle, input.value.trim(), Date.now());
       await post(file); render();
     }
   };
@@ -219,7 +220,7 @@ const buildCard = (t: Thread): HTMLElement => {
   row.className = "row";
   const resolve = document.createElement("button");
   resolve.textContent = "Resolve";
-  resolve.onclick = async (e) => { e.stopPropagation(); const f = client!.resolve(t.handle, Date.now()); await post(f); render(); };
+  resolve.onclick = async (e) => { e.stopPropagation(); const f = resolveWithDoor(client!, t.handle, Date.now()); await post(f); render(); };
   row.appendChild(resolve);
   card.appendChild(row);
   return card;
@@ -285,10 +286,10 @@ $("doc").addEventListener("beforeinput", (ev) => {
   if (off === null) return;
   if (e.inputType === "insertText" && e.data) {
     e.preventDefault();
-    void post(client.insertText(off, e.data, Date.now())).then(() => { render(); setCaret(off + e.data!.length); });
+    void post(insertTextWithDoor(client, off, e.data, Date.now())).then(() => { render(); setCaret(off + e.data!.length); });
   } else if (e.inputType === "deleteContentBackward" && off > 0) {
     e.preventDefault();
-    void post(client.deleteRange(off - 1, 1, Date.now())).then(() => { render(); setCaret(off - 1); });
+    void post(deleteRangeWithDoor(client, off - 1, 1, Date.now())).then(() => { render(); setCaret(off - 1); });
   } else {
     e.preventDefault(); // other input kinds are out of scope for this prototype surface
   }
@@ -316,7 +317,7 @@ commentBtn.onclick = async () => {
   const b = pointToOffset(r.endContainer, r.endOffset);
   if (a === null || b === null || a === b) return;
   const [from, to] = a < b ? [a, b] : [b, a];
-  const { file, handle } = client.comment(from, to, Date.now());
+  const { file, handle } = commentWithDoor(client, from, to, Date.now());
   activeHandle = handle;
   commentBtn.style.display = "none";
   await post(file);
