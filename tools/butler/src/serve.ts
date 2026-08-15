@@ -276,7 +276,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     server.close();
   });
 
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+  const route = (req: IncomingMessage, res: ServerResponse): void => {
     const url = new URL(req.url ?? "/", "http://localhost");
     // Decoded, so `%2e%2e` cannot smuggle a traversal past a check written against literal dots.
     // A malformed escape is a refusal, never a pass-through: `decodeURIComponent` throws on one.
@@ -409,6 +409,29 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // the record, so a static file can never shadow an endpoint.
     if (staticRoot !== null && req.method === "GET") return void sendFile(res, staticRoot, hit.rest.slice(1));
     sendJson(res, 404, JSON.stringify({ error: `no route for ${req.method} ${hit.rest}` }));
+  };
+
+  /**
+   * THE BACKSTOP, AND WHY IT GUARDS A CLASS RATHER THAN A CORPSE.
+   *
+   * `shelfFor` used to throw from inside this callback on an unusable root, and a throw in an http
+   * listener is an uncaught exception -- one dead volume ended the process and took every other
+   * document with it. Tasks 1-3 close every known path to that. This closes the CLASS: whatever
+   * the next person adds under `currentShelf()`, a server that cannot work out its shelf answers
+   * "unavailable" and stays up.
+   *
+   * `headersSent` matters: a throw halfway through a response cannot be re-headed, so the only
+   * honest move is to end the socket rather than write a second status line into it.
+   */
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    try {
+      route(req, res);
+    } catch (err) {
+      if (res.headersSent) return void res.end();
+      sendJson(res, 503, JSON.stringify({
+        error: `this server could not work out its shelf: ${(err as Error).message}`,
+      }));
+    }
   });
 
   server.on("listening", () => idle.ready());

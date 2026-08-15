@@ -137,3 +137,21 @@ test("construction is STRICT -- there is no last good yet, so an unreadable conf
     "an empty shelf at boot is the silent degradation this whole change exists to prevent",
   );
 });
+
+test("GATE 9: a throw from the roots reader answers 503 and leaves the process alive", async () => {
+  const root = bootRoot("live-i-", "margin");
+  let calls = 0;
+  // Succeeds for CONSTRUCTION, throws for every request after -- an injected fault, not a
+  // reproduction. A backstop proven by "we could not make it fire" is decoration.
+  const { base, stop } = await serving(() => {
+    if (calls++ > 0) throw new Error("injected: the shelf could not be read");
+    return { kind: "ok", roots: [root] };
+  });
+  try {
+    const first = await fetch(`${base}/`);
+    assert.equal(first.status, 503, "a shelf that cannot be read is unavailable, not fatal");
+    assert.match(JSON.stringify(await first.json()), /injected/u, "and it says why");
+    const second = await fetch(`${base}/`);
+    assert.equal(second.status, 503, "the process is still here to answer a second time");
+  } finally { await stop(); }
+});
