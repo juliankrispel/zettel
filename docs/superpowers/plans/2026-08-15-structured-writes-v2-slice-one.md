@@ -874,6 +874,47 @@ git commit -m "newsprint: the browser stamps the door it wrote through"
 
 ---
 
+## Task 6b: An unstamped write becomes unconstructible
+
+*(Added mid-slice, 2026-08-15, on the owner's ruling. Runs BEFORE Task 7, because Task 7 gates
+`withTxnDoor`/`withTxnMessage` composition — the post-hoc stamping this task retires.)*
+
+**Why this exists.** Three live write surfaces were found one at a time (newsprint, then
+`collab-proto/web/main.ts`, then `seam-demo.ts`), each by a reviewer looking one layer wider than the
+brief specified. Enumeration did not converge. The design's central claim — *no `door` field means
+pre-instrument, full stop* — was false after each of the first two rounds, and nothing could have
+shown it: a surface that does not stamp produces no failing assertion, only a slightly wrong number
+that looks fine.
+
+**The ruling:** make an unstamped write a **type error**, not a silent gap. `envelopeOf` takes a
+required `door`, so a fourth surface cannot hide, now or later.
+
+**Files:**
+- Modify: `tools/collab-proto/src/txn-io.ts` (`envelopeOf` signature), `tools/collab-proto/src/client-core.ts`
+- Modify: every caller that must now name a door — CLI, newsprint, collab-proto web surfaces
+- Delete or reduce: the post-hoc stampers (`withTxnDoor`, newsprint's `withDoor`, `doors.ts`'s
+  wrappers) wherever setting the door at birth makes them redundant
+
+**Measured size, so nobody rediscovers it:** `envelopeOf` has exactly **2** non-test callers
+(`seam-demo.ts`, `client-core.ts`), but `client-core.ts` has **21** `this.commit()` sites and 21
+public `TxnFile` methods whose callers must each name a door, plus **38** references to the
+post-hoc stampers.
+
+- [ ] **Step 1 — Make `door` required at the envelope**, and run `tsc -b`. **The type errors are
+  the work-list**, and they are the point of the task: every one is a write path that was not
+  naming its door. Record the count before fixing any of them — that number is the honest answer
+  to "how many surfaces were there really", and it is the only time it can be measured.
+- [ ] **Step 2 — Thread the door to each site.** Prefer passing it where the verb is known; a
+  default parameter anywhere reintroduces the silent gap this task exists to close.
+- [ ] **Step 3 — Retire the post-hoc stampers** that are now redundant. Say in the report which
+  survive and why.
+- [ ] **Step 4 — Prove it is unconstructible.** Add a write path that omits its door and confirm
+  `tsc` rejects it. A test cannot express this; the compiler is the gate.
+- [ ] **Step 5 — Full suites** (controller runs them): CLI, collab-proto, newsprint.
+- [ ] **Step 6 — Commit.** `feat: a write without a door does not compile`
+
+---
+
 ## Task 7: Meta tolerance, so version skew stays boring
 
 **Files:**
