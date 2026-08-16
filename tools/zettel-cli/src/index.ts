@@ -1072,7 +1072,13 @@ const cmdStat = (dir: string): void => {
   // throwing on it -- `stat` is the verb reached for when a record is misbehaving, so it must not
   // be the one that crashes on exactly that record.
   for (const { env } of validTxns(txns)) {
-    const origin = env.meta.origin;
+    // `env.meta.origin` LOOKS required (TxMeta declares it `readonly origin: string`), but
+    // `txnFromJson` only checks that `meta` is an object -- it never checks `origin` is a
+    // string, so that type is an unchecked cast. A structurally valid txn file with `"meta":{}`
+    // sails through `validTxns` and would crash the very `.startsWith` this guard exists to
+    // protect. Same reasoning as the quarantine fix one level up: `stat` must not be the thing
+    // that dies on a record that is merely unusual, not corrupt.
+    const origin = env.meta.origin ?? "";
     if (origin.startsWith("invert(") || origin.startsWith("compose(")) continue;
     const door = env.meta.door ?? "(pre-instrument)";
     doors[door] = (doors[door] ?? 0) + 1;

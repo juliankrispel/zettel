@@ -135,3 +135,26 @@ test("stat survives a corrupt txn file the record's quarantine already tolerates
     assert.equal(stat.doors["init"], 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// REPRODUCED (scoped re-review of the Important-1 fix): the fix above swapped an unguarded
+// `JSON.parse` for `validTxns`, but `validTxns` (via `txnFromJson`) only checks that `meta` is an
+// OBJECT -- it never checks `meta.origin` is a string, even though `TxMeta` declares it required.
+// A txn file that is structurally valid (passes `txnFromJson`) but carries `"meta":{}` sailed
+// through `validTxns` and then crashed on `env.meta.origin.startsWith(...)` -- the same crash
+// class, one file narrower. This must be COUNTED, not fatal.
+test("stat survives a structurally-valid txn whose meta carries no origin", () => {
+  const dir = init();
+  try {
+    cli(dir, ["append", dir, "hello"]);
+    writeFileSync(
+      join(dir, "txns", "julian.900-901.json"),
+      JSON.stringify({ tv: 0, agent: "julian", range: "900-901", seq: 99, meta: {}, ops: [] }),
+    );
+
+    const out = cli(dir, ["stat", dir]).toString();
+    const stat = JSON.parse(out);
+    assert.equal(stat.doors["append/markdown"], 1, "the good txn still contributes a door count");
+    assert.equal(stat.doors["init"], 1);
+    assert.equal(stat.doors["(pre-instrument)"], 1, "the origin-less meta{} txn is counted, not fatal");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
