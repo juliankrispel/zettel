@@ -145,28 +145,48 @@ working claim after exactly that first reply. Those instructions mechanised the 
 The lifecycle is now explicit:
 
 1. `watch` delivers; a host-owned adapter must turn that output into a model turn. Neither an open
-   resident stream nor a completed one-shot process can schedule a host by itself. `zettel attend`
-   is that adapter for an explicitly hosted local Codex sitting: it owns a resident `watch`, starts
-   a Codex App Server turn for a wake, and also schedules from durable unanswered work at startup.
-2. `answer` acknowledges **pickup**, writes the first turn, and leaves the working claim standing.
-3. Every `answer` and `reply` derives the seat's remaining unanswered turns from the updated record
+   resident stream nor a completed one-shot process can schedule a host by itself. `watch` is the
+   open adapter protocol for manual, Claude, future, and other harnesses; it is documented for the
+   people building those hosts, not offered as a choice inside a model turn.
+2. `zettel attend` is the turnkey Codex adapter for an explicitly hosted local sitting. The human
+   invocation eagerly starts App Server and proves its Codex thread ready before it opens `watch`
+   or claims the seat. A wake only submits another turn to that existing session; it never starts
+   or restarts a process. Durable unanswered work can also schedule a turn at startup.
+3. `answer` acknowledges **pickup**, writes the first turn, and leaves the working claim standing.
+4. Every `answer` and `reply` derives the seat's remaining unanswered turns from the updated record
    and prints that state. It does not offer watch as the next action while work is still visible.
-4. `settle` is the separate **completion declaration**. It refuses with exit 10 while another
-   person spoke last in any involved thread; success clears the ephemeral working claim.
+5. A manual host can use `settle` as its explicit stop gate: it refuses with exit 10 while another
+   person spoke last in any involved thread. `attend` does not ask the model for a parallel
+   declaration; the host reads that durable condition itself and schedules another turn while work
+   remains. The model's vocabulary stays read, write, answer, resolve.
 
 A conversational zero cannot infer whether prose such as “I'll implement this” became true.
 Calling `settle` is therefore the agent's explicit declaration that assigned work was completed,
 reported, or explicitly deferred on its thread. Durable conversation is the check; agent intent is
 the attestation. Presence and working state remain ephemeral routing/UI facts, never record truth.
 
-**The old spawn ruling still holds.** `watch` does not launch anything, and an unheld mention does
-not become code execution. `attend` exists only because the operator explicitly starts that local
-host for one exact seat and record. Its Codex turns run with approvals and network disabled and a
-writable root confined to the record directory; the outer process, not the model, owns Butler
-acknowledgement, working claims, settlement, and abandonment. A structured `settled` answer is not
-trusted on its own: the host checks the record independently and schedules another turn while any
-involved thread is unanswered. Host death clears working state and releases the seat loudly rather
-than preserving false-green presence.
+**The old spawn ruling still holds, including through indirection:** a mention may wake a session a
+human already started; it must never start a process. `watch` launches nothing. `attend` exists only
+because the operator explicitly starts that local host for one exact seat and record. Its Codex
+turns run with approvals and network disabled and a writable root confined to the record directory;
+the outer process, not the model, owns Butler acknowledgement, working claims, the record check, and
+abandonment.
+
+The eager order is load-bearing for two independent reasons. **Presence must not precede
+capability:** dispatch routes on the roster, so claiming the seat first would promise a host that
+cannot yet accept work and a mention in that window would be delivered to nobody. And absence is a
+startup fact: a missing App Server binary must refuse while the operator is watching, before any
+seat is opened, not wait for the first wake to surface `ENOENT` at delivery time.
+
+Runtime death is the leaving row, not a severance. `attend` performs `POST /seat/release`, closes the
+presence connection, names the cause at the terminal, and exits. It never parks a dead host for the
+one-shot grace window and never auto-restarts it when another wake arrives. The next roster read is
+therefore empty and the next mention takes the honest no-holder path instead of disappearing into a
+corpse.
+
+Lifecycle adoption is counted without weakening § 5. Each `watch` or `attend` invocation appends a
+small JSONL row to the machine-local XDG state directory beside server discovery. No transaction is
+written: presence-shaped evidence stays outside every record, and a read still never writes.
 
 ## 6 · Multi-agent manners
 
@@ -205,8 +225,10 @@ All seven green before any public rung:
 8. **The settlement test**: one wake fronts four addressed threads; the agent answers all four,
    reports or dispositions assigned work on-thread, and `settle` reaches zero before it idles.
    The real host walk also requires the first wake to schedule a turn without a chat nudge. The
-   deterministic host gate additionally plants a premature `settled` declaration and requires an
-   automatic second turn while three record-derived obligations remain.
+   deterministic host gate requires an automatic second turn while three record-derived
+   obligations remain. The lifecycle gate starts the runtime exactly once before watcher
+   registration, keeps that count at one across N wakes, and proves runtime death releases the
+   roster seat so the next wake prints the no-holder line without spawning anything.
 
 ## 8 · Ladder (immediate focus, in order)
 
@@ -230,10 +252,11 @@ All seven green before any public rung:
    `watch`, not a partial catch-up.
    Spec: `docs/superpowers/specs/2026-07-26-zettel-watch-design.md` (header + dated correction).
    2026-08-16 update: `zettel attend` composes this transport into an explicit Codex host. This is
-   not a reversal of the no-spawn decision: the operator starts `attend`; a remote transaction can
-   only wake the already-authorized, record-confined process. `watch` remains the generic/manual
-   primitive and the `--next` door, while a Codex long sitting normally uses `attend` instead of
-   asking the model to poll a watcher.
+   not a reversal of the no-spawn decision: the operator invocation starts and proves the runtime
+   ready before the seat is claimed; a remote transaction can only wake that already-authorized,
+   record-confined process and can never restart it. Runtime death explicitly releases the seat.
+   `watch` remains the harness-agnostic host-adapter protocol and the `--next` door. Model-facing
+   instructions present neither lifecycle verb as a turn choice.
 5. Comments-v2 (panel, rich text, reactions, links).
 6. Mention routing — **the daemon-side half is `watch`'s own body (merged into 4)**; what
    remains here is client-side mention *insertion*.
@@ -263,7 +286,9 @@ yourself: the doorbell with a human hand on the bell); and **the explicit local 
 `zettel attend` rather than a second `tools/agent-client`. `zettel watch`'s roster/notify machinery
 serves both manual sittings and that host; its **spawn-on-mention path remains removed**. The
 difference is authority, not spelling: a transaction never starts `attend`; an operator starts it
-for an exact seat and record, after which that already-running host may schedule its own turns.
+for an exact seat and record, proves the runtime capable, and only then claims presence; after that,
+the already-running host may schedule its own turns. If the runtime dies, the sitting ends and the
+seat leaves immediately — a later transaction cannot resurrect it.
 
 The bar (§ 7) is unchanged except in reach: it measures the local experience, which was always
 its subject. § 8's ladder ends at the daemon. Nothing below this line forecloses a future

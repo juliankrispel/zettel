@@ -57,6 +57,7 @@ import { cmdLinks } from "./links-verb.ts";
 import { clearWorking, markWorking, settlementStatus } from "./interaction-state.ts";
 import { startAttendLoop } from "./attend.ts";
 import { createCodexAppServerHost } from "./codex-app-server.ts";
+import { recordLifecycleInvocation, type LifecycleDoor } from "./lifecycle-log.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, overlappingEntries, quotedTarget, resolveReading, targetFullyDeleted,
   tokenTarget, touchingAgents, validateMessage, validTxns, type EditTarget,
@@ -938,13 +939,23 @@ const positiveInteger = (name: string, raw: string | null, fallback: number): nu
   return Number(raw);
 };
 
-const cmdAttend = (
+const countLifecycleInvocation = (door: LifecycleDoor, mode: "next" | "resident"): void => {
+  try {
+    recordLifecycleInvocation(door, { mode });
+  } catch (error) {
+    // Measurement must never become a prerequisite for collaboration, but a missing count cannot
+    // be silent or later analysis would mistake absence for zero.
+    console.error(`zettel: lifecycle count unavailable: ${(error as Error).message}`);
+  }
+};
+
+const cmdAttend = async (
   dir: string,
   server: string | null,
   codexThread: string | null,
   maxTurnsArg: string | null,
   wakeOnAgents: boolean,
-): void => {
+): Promise<void> => {
   const seat = requireAgent(dir);
   if (server === null) {
     throw new Error(
@@ -955,6 +966,7 @@ const cmdAttend = (
   const maxTurns = positiveInteger("max-turns", maxTurnsArg, 8);
   const recordDir = resolve(dir);
   const log = (line: string): void => console.log(`zettel attend: ${line}`);
+  countLifecycleInvocation("attend", "resident");
   const host = createCodexAppServerHost({
     cwd: recordDir,
     ...(codexThread === null ? {} : { threadId: codexThread }),
@@ -962,7 +974,10 @@ const cmdAttend = (
     onThread: (threadId) => log(`Codex thread ${threadId}`),
   });
 
-  const loop = startAttendLoop({
+  // This line precedes startAttendLoop on purpose: runtime absence is a startup refusal the
+  // operator should see while invoking the host, never a surprise deferred to the first wake.
+  log(`starting Codex runtime for ${recordDir} as ${seat} before claiming the seat`);
+  const loop = await startAttendLoop({
     dir: recordDir,
     seat,
     cli: cliInvocation(),
@@ -994,7 +1009,7 @@ const cmdAttend = (
       }
     },
     settlement: async () => settlementStatus(clientFor(recordDir, seat).doc, seat),
-    declareSettled: async () => { await clearWorking(server, seat); },
+    clearLiveState: async () => { await clearWorking(server, seat); },
     abandon: async (reason) => {
       await clearWorking(server, seat);
       if (reason !== "Codex host stopped by operator") console.error(`zettel attend: ${reason}`);
@@ -1006,7 +1021,6 @@ const cmdAttend = (
     },
   });
 
-  log(`connecting ${recordDir} as ${seat}`);
   let stopping = false;
   const stopOnSignal = (exitCode: number): void => {
     if (stopping) return;
@@ -1713,7 +1727,7 @@ const main = async (): Promise<void> => {
   else if (verb === "attend") {
     warnIfUnbootstrapped(verb, dir);
     if (rest.length !== 0) usage();
-    else cmdAttend(
+    else await cmdAttend(
       dir,
       serverBaseFor(SERVER_FLAG, dir),
       CODEX_THREAD_ARG,
@@ -1876,6 +1890,7 @@ const main = async (): Promise<void> => {
         "paste the 'resume' token a prior 'watch --next --json' printed, verbatim.",
       );
     }
+    countLifecycleInvocation("watch", next ? "next" : "resident");
     // Captured from the stream's own onAnchor callback rather than computed here, because only
     // the connection knows its own cursor — see resumeTokenOf in watch/index.ts.
     let resumeToken: string | null = null;

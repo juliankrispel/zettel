@@ -14,15 +14,26 @@ now does what its help already said — visible bug fixes included. When in doub
 
 - **New verb: `zettel attend` is the explicit local Codex host for a long document sitting.** It
   owns a resident `watch`, converts each wake into a Codex App Server turn, and keeps scheduling
-  turns until Codex declares settlement and an independent record check agrees. Durable
-  unanswered work at startup schedules a turn without waiting for another mention or chat nudge.
+  turns until an independent record check finds no unanswered work. Durable unanswered work at
+  startup schedules a turn without waiting for another mention or chat nudge.
+- **Capability now precedes presence.** `attend` eagerly starts App Server and proves the Codex
+  thread ready before opening its watcher or claiming the seat. A missing runtime is therefore a
+  startup refusal at the operator's terminal, never a first-wake failure. Wakes only submit turns
+  to that existing session: they never start or restart a process.
 - **The host, not the model, owns live collaboration state.** It acknowledges pickup, posts and
-  clears working claims, and releases the seat on failure or Ctrl-C. Codex runs with approvals and
-  network disabled and a writable root confined to the record directory; `watch` still launches
-  nothing unless an operator has explicitly started `attend` around it.
+  clears working claims, and uses an explicit goodbye to release the seat immediately on runtime
+  death or Ctrl-C rather than leaving a 120-second park. Codex runs with approvals and network
+  disabled and a writable root confined to the record directory.
 - `--codex-thread <id>` resumes an existing Codex thread; otherwise `attend` starts a fresh one.
   `--max-turns N` defaults to eight and stops a non-settling interaction loudly rather than
   treating a model's final answer as completion.
+- Bootstrapped model instructions now expose one hosted-turn lifecycle and only read, write,
+  answer, and resolve work; they do not ask a model to choose `watch` versus `attend`. Human help
+  presents `attend` as the turnkey Codex host and keeps `watch` as the open protocol door for
+  manual, Claude, future, and other harnesses.
+- `watch` and `attend` invocations append machine-local JSONL counters under the XDG state
+  directory beside server discovery. The counter never writes a record transaction: lifecycle
+  is ephemeral presence-shaped evidence, not document provenance.
 
 ## 0.19.0
 

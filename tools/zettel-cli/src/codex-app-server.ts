@@ -109,12 +109,11 @@ const turnResult = (raw: string | null): AttendTurnResult => {
     throw new Error(`Codex returned invalid structured output: ${(error as Error).message}`);
   }
   const object = asObject(parsed);
-  const declaration = object?.declaration;
   const summary = object?.summary;
-  if ((declaration !== "continue" && declaration !== "settled") || typeof summary !== "string") {
-    throw new Error("Codex structured output must contain declaration=continue|settled and a summary string");
+  if (typeof summary !== "string") {
+    throw new Error("Codex structured output must contain a summary string");
   }
-  return { declaration, summary };
+  return { summary };
 };
 
 class CodexAppServerClient implements AttendHost {
@@ -123,6 +122,7 @@ class CodexAppServerClient implements AttendHost {
   readonly #resumeThread: string | undefined;
   readonly #onThread: (threadId: string) => void;
   readonly #pending = new Map<number, PendingRequest>();
+  readonly #exitListeners: Array<(error: Error) => void> = [];
   #nextId = 1;
   #threadId: string | null = null;
   #active: ActiveTurn | null = null;
@@ -135,7 +135,12 @@ class CodexAppServerClient implements AttendHost {
     this.#resumeThread = opts.threadId;
     this.#onThread = opts.onThread ?? (() => {});
     transport.onMessage((message) => this.#onMessage(message));
-    transport.onExit((error) => this.#fail(error ?? new Error("Codex App Server stopped")));
+    transport.onExit((error) => {
+      if (this.#closed) return;
+      const cause = error ?? new Error("Codex App Server stopped");
+      this.#fail(cause);
+      for (const listener of this.#exitListeners) listener(cause);
+    });
   }
 
   #request(method: string, params: JsonObject): Promise<JsonObject> {
@@ -277,9 +282,18 @@ class CodexAppServerClient implements AttendHost {
     return this.#start;
   }
 
+  start(): Promise<void> {
+    return this.#ensureStarted();
+  }
+
+  onExit(listener: (error: Error) => void): void {
+    this.#exitListeners.push(listener);
+  }
+
   async runTurn(prompt: string): Promise<AttendTurnResult> {
-    await this.#ensureStarted();
-    if (this.#threadId === null) throw new Error("Codex App Server thread is unavailable");
+    if (this.#threadId === null) {
+      throw new Error("Codex App Server runtime was not started by the operator before this turn");
+    }
     if (this.#active !== null) throw new Error("Codex App Server already has an active turn");
 
     let resolveTurn: (value: AttendTurnResult) => void = () => {};
@@ -314,10 +328,9 @@ class CodexAppServerClient implements AttendHost {
           type: "object",
           additionalProperties: false,
           properties: {
-            declaration: { type: "string", enum: ["continue", "settled"] },
             summary: { type: "string" },
           },
-          required: ["declaration", "summary"],
+          required: ["summary"],
         },
       });
       const turn = asObject(result.turn);
@@ -345,15 +358,24 @@ export const createCodexAppServerHost = (opts: CodexHostOptions): AttendHost => 
   const log = opts.log ?? (() => {});
   let client: CodexAppServerClient | null = null;
   let closed = false;
+  const exitListeners: Array<(error: Error) => void> = [];
   const get = (): CodexAppServerClient => {
     if (closed) throw new Error("Codex App Server host is closed");
-    client ??= new CodexAppServerClient(
-      opts.transport ?? spawnTransport(opts.codexBin ?? "codex", log),
-      opts,
-    );
+    if (client === null) {
+      client = new CodexAppServerClient(
+        opts.transport ?? spawnTransport(opts.codexBin ?? "codex", log),
+        opts,
+      );
+      for (const listener of exitListeners) client.onExit(listener);
+    }
     return client;
   };
   return {
+    start: () => get().start(),
+    onExit: (listener) => {
+      exitListeners.push(listener);
+      client?.onExit(listener);
+    },
     runTurn: (prompt) => get().runTurn(prompt),
     close: async () => {
       if (closed) return;

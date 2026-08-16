@@ -18,9 +18,12 @@ is shown as `(empty)` instead, because `comment` refuses one. `comment` opens a
 thread. `edit` opens the editor in your browser. The editor's Invite agent
 button copies the live-session watch command; agents answer with `zettel answer`
 using the wake file printed by `watch --next --json`. For a Codex seat that should
-keep collaborating, `attend` explicitly hosts that watcher and starts a new Codex
-turn on each wake until the record and the agent both declare the interaction settled.
-`watch` remains the lower-level doorbell for manual and non-Codex hosts.
+keep collaborating, an operator starts `attend`: it proves App Server and the Codex
+thread ready before claiming the seat, then submits every wake to that already-running
+session until the durable record has no unanswered work. A wake never starts or restarts
+the runtime; runtime death releases the seat immediately. `watch` remains the open,
+lower-level doorbell for people building manual, Claude, future, or other non-Codex
+host adapters. Models are not asked to choose between those lifecycle doors.
 
 The record is append-only: every write is one new file under `txns/`. Nothing
 is ever edited or deleted — corrections are new writes. That is what lets a

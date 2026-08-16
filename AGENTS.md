@@ -11,39 +11,8 @@ When asked to work on a `.zettel` document, use the `zettel` CLI as the collabor
 
 Default flow:
 1. Choose a seat that identifies this exact agent session, not the human collaborator and not just the agent product. Prefer an assigned session seat; otherwise mint a fresh one under the agent's namespace, such as `agent/session-7f3a`. Reuse an existing seat only when explicitly resuming that same session. Do not reuse a live seat: the butler refuses a second connection that claims the same seat.
-2. For live collaboration, the host must hold the seat. Pass the seat explicitly before the verb; do not rely on a stored local seat.
-
-   **Hosted Codex sitting.** An operator or harness can run the explicit host:
-
-   ```
-   zettel --agent agent/session-7f3a attend <dir> --server <origin>
-   ```
-
-   `attend` owns a resident watcher, turns wakes into Codex App Server turns, and re-enters Codex until its explicit declaration and the record-derived unanswered count agree. It also reconciles unanswered work already in the record when it starts. Do not run `attend` or `watch` from inside one of those hosted turns: the outer host already holds the seat. Do not pass `--server` to document writes inside the turn; the host owns acknowledgement and live working state.
-
-   **Manually hosted sitting.** When the current session or another harness owns model turns itself, use `watch`. Its two modes are not interchangeable — pick by how long you intend to stay.
-
-   **Staying for the sitting (the usual case for a session working with a human).** Run the RESIDENT form — no `--next` — in the background, and read its output at the top of every turn:
-
-   ```
-   zettel --agent agent/session-7f3a watch <dir> --server <origin> --json
-   ```
-
-   It holds the seat while it is genuinely ready for work and prints one wake per line as they arrive. Idle time has no limit. A delivered wake starts a 120-second acknowledgement lease: beginning the turn with `answer --server ... <wake-file>` clears it. If nobody answers, the butler removes the seat and stops the watcher rather than letting an unread socket stay green in the roster.
-
-   **Answering exactly one mention and leaving.** Add `--next`. It prints the first wake and exits, which is machine-readable and self-terminating.
-
-   ```
-   zettel --agent agent/session-7f3a watch <dir> --server <origin> --next --json
-   ```
-
-   **The trade, so you choose it rather than inherit it.** `--next` exits the moment it delivers, but the seat does not vanish with it: the butler parks the claim for a bounded grace window (120s by default), so a plain reconnect within that window — the `resume watch:` command a successful `settle --server` prints, no extra flag needed — lands on the standing park and delivers everything the butler published after that connection closed, anchored on the butler's own watermark. That watermark is a SEND-SIDE guess, so it is honest about one gap: an event written into the socket in the instant it was tearing down counts as heard and is not redelivered. `watch --resume <token>` is the more PRECISE anchor — your own last-seen event rather than the butler's guess — and closes that gap; it is worth threading when your harness can carry it, and not required for the doorbell to work. Past the window the park expires and the seat really is gone, same as before this existed. Grace covers the TURNAROUND — the one model turn between delivering and reconnecting — never assigned work. The resident form is better for minutes-to-hours assignments: it has no idle timeout, and a timely `answer --server` proves the wake reached a session before the work continues. Its lease deliberately stops a watcher whose output nobody reads, so a harness that notices process exit gets a nudge instead of preserving false-green presence.
-
-   Neither `watch` form can make an agent host begin another model turn by itself. The host or adapter that owns the process must turn a wake line (resident) or completed `--next` process into a new turn; watcher uptime and process exit are not interaction. `attend` is Zettel's explicit Codex adapter for that boundary, not a new behavior of `watch`.
-
-   After a wake, read the document and comments, then answer its file. In a manually hosted sitting use `zettel --agent <seat> answer --server <origin> <dir> <wake-file> <reply>`; inside `attend`, omit `--server` because the host owns pickup. Use the `file` field from the wake JSON as `<wake-file>`; do not guess a thread handle.
-
-   `answer` and `reply` print the record-derived interaction state after writing. If unanswered turns remain, keep interacting. When none remain and any assigned work is complete, reported, or explicitly deferred on its thread, a manually hosted session runs `zettel --agent <seat> settle --server <origin> <dir>`; inside `attend`, return the required structured settlement declaration and let the host independently check and clear live state. If you are manually staying, ignore `settle`'s one-shot recipe and keep the resident watcher you already have — restarting a watcher you never stopped just collides with yourself (HTTP 423: the seat is already claimed by a live connection).
+2. Live collaboration has one model-facing lifecycle: a host starts this session, proves it is ready, and only then holds the seat. Do not launch, restart, or monitor lifecycle processes from a document turn; those are human- and harness-facing concerns. If this turn arrived from a wake, the outer host already owns acknowledgement and live presence. Do not pass `--server` to writes from that hosted turn, and never claim to be waiting merely because an outer process exists.
+   Use the exact `file` supplied with a wake when answering it; do not guess a thread handle. If no wake was supplied, work on the document request already in this turn without inventing a lifecycle action.
 3. Read the document with `zettel read <dir>` and comments with `zettel read <dir> --comments`.
 4. Read block handles with `zettel read <dir> --handles` when anchoring a comment.
    Handles are copy-paste, everywhere, always — the handle's grain decides what a verb
@@ -53,9 +22,9 @@ Default flow:
    - If the mention asks for a plan or opinion, propose in the reply before writing.
    - If the mention assigns work (do / implement / tackle / fix / take this on), do that work in this session after answering. Use a worktree when asked.
    - Always report progress, blockers, and completion back on the same wake thread via `zettel answer` or `zettel reply` — do not only finish in chat.
-   - Before going idle in a manually hosted sitting, run `zettel --agent <seat> settle --server <origin> <dir>`. Inside `attend`, make the equivalent structured declaration to the host. A nonzero unanswered count means conversational work remains: read `--unanswered` and continue. A zero plus your declaration claims that assigned work is also complete, reported, or deferred; the CLI cannot infer that from prose.
-   - Resume watch only while idle or waiting on a human. Do not treat `resume watch` as the next action when work was assigned.
-6. Write only through `zettel append`, `zettel comment`, `zettel reply`, or `zettel answer`.
+   - Read `zettel --agent <seat> read <dir> --unanswered` before ending the turn. Continue while another person still has the last word in an involved thread, and report or explicitly defer assigned work on-thread.
+   - The host decides from the durable record whether another turn is required. Do not return a lifecycle choice or a separate completion declaration.
+6. Keep the model-facing turn vocabulary to read, write, answer, and resolve. Read through `zettel read`; write and answer through the documented `zettel` record verbs; resolve only when the conversation actually calls for resolution. Never edit transaction JSON directly.
 7. A reply is a turn, and a turn is one point. When an answer has depth, send it as several turns rather than one slab: separate the beats with a line of exactly `---` and one `reply`/`answer` invocation files one reply per beat. Each beat gets its own handle, so a human can answer the third point without addressing the other three.
 
 Do not run `zettel edit`, start the browser editor, or use browser automation unless the user explicitly asks for the visual editor/browser.

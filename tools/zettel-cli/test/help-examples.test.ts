@@ -360,14 +360,19 @@ test("example: zettel watch starts watching the record, then stops on SIGINT", a
 });
 
 // `attend` is explicitly the host `watch` does not try to be. With no unanswered work and no
-// fresh wake its App Server is lazy, so this gate can prove startup and cleanup without making a
-// model call; the no-chat-nudge behavior has its own deterministic and live acceptance gates.
+// fresh wake it starts App Server and proves the thread ready eagerly, but makes no model call.
+// That order is the subject: runtime readiness must precede any attempt to claim the seat.
 test("example: zettel attend starts the explicit host, then stops on SIGINT", async () => {
   const argv = substitute(shellWords(VERBS["attend"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "", reading: () => "" });
   const { child, out, exited } = spawnVerb(argv);
   try {
-    const up = await waitFor(() => (/connecting .* as agent\/session-7f3a/.test(out()) ? true : null), 60_000);
-    assert.ok(up, `attend never reported that its host was connecting. Output:\n${out()}`);
+    const up = await waitFor(() => (
+      /starting Codex runtime .* before claiming the seat/.test(out()) &&
+      /Codex thread \S+/.test(out())
+        ? true
+        : null
+    ), 60_000);
+    assert.ok(up, `attend never proved its eager runtime and thread ready. Output:\n${out()}`);
     assert.equal(child.exitCode, null, `attend exited on its own: ${out()}`);
   } finally {
     child.kill("SIGINT");
