@@ -95,6 +95,12 @@
          reading measure, because a failure notice the writer has to scroll to is a log line
          with extra steps. role=alert so it is announced, not merely painted. -->
     <div id="alarm" role="alert" aria-live="assertive" hidden></div>
+    <!-- The create-offer surface: a dangling [[name]] link's invitation to mint a record
+         (record-links-offer.tsx). Sticky like #alarm just above, so a click anywhere in the
+         document surfaces it without a scroll -- but role="status", not role="alert": nothing
+         failed, and nothing is created until a reader runs a command themselves in a terminal.
+         Hidden until there is an offer to show; dismissing empties it, leaving nothing behind. -->
+    <div id="record-link-offer" role="status" aria-live="polite" hidden></div>
     <!-- THE LEFT PANE. Closed by default and absent from the layout when closed; the menu glyph
          in the masthead opens it. It is a sibling of `.measure`, not a child, because it claims
          real space from the page rather than floating over the prose -- the same rule the right
@@ -133,6 +139,11 @@
            are appended to the record, so their temporary placeholders sit immediately after
            the editor at the same visual destination until the durable figure appears. -->
       <div id="image-uploads" aria-live="polite" hidden></div>
+      <!-- "Referenced by": the corpus's own citations to this record (backlinks-view.tsx). A
+           sibling of #editor, outside its DOM -- the editor is @zettel/editor's to reconcile,
+           and this is a reading of OTHER records, not an edit to this one. Reading furniture at
+           the foot of the same measure column, not a fourth pane: the three-pane law stands. -->
+      <div id="backlinks-foot-host"></div>
     </div>
     <!-- THE RIGHT PANE. One surface, one stack, three roots: Changes, Comments, Notifications.
          The right-gutter rail stood beside it until this slice -- an index in one column and the

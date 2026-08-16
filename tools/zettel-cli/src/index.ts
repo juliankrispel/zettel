@@ -53,6 +53,7 @@ import { serverBaseFor } from "./server-address.ts";
 import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots.ts";
 import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
+import { cmdLinks } from "./links-verb.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, overlappingEntries, quotedTarget, resolveReading, targetFullyDeleted,
   tokenTarget, touchingAgents, validateMessage, validTxns, type EditTarget,
@@ -121,17 +122,33 @@ const wakeContextFromFile = (dir: string, file: string, doc: Doc): WakeContext =
 const postWorking = async (
   butler: string | null,
   body: { seat: string; thread?: string | null; file?: string | null },
-  clear = false,
 ): Promise<void> => {
   if (butler === null) return;
   try {
-    await fetch(`${butler.replace(/\/$/, "")}/working${clear ? "/clear" : ""}`, {
+    await fetch(`${butler.replace(/\/$/, "")}/working`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
   } catch {
     // Working indicators are advisory presence. A dead butler must not block a real answer.
+  }
+};
+
+const clearLiveWorkingClaim = async (butler: string | null, seat: string): Promise<void> => {
+  if (butler === null) return;
+  try {
+    const response = await fetch(`${butler.replace(/\/$/, "")}/working/clear`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ seat }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  } catch (error) {
+    throw new Error(
+      `settle: the record has no unanswered turns, but could not clear the live working claim: ` +
+      `${(error as Error).message}`,
+    );
   }
 };
 
@@ -429,6 +446,36 @@ const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
 // a terrible thing to hand someone as a "resume" command.
 const resumeWatchCommand = (opts: { dir: string; seat: string; base: string }): string =>
   `${cliInvocation()} --agent ${shellQuote(opts.seat)} watch ${shellQuote(opts.dir)} --server ${shellQuote(new URL(opts.base).origin)} --next --json`;
+
+const settleCommand = (opts: { dir: string; seat: string; base: string | null }): string =>
+  `${cliInvocation()} --agent ${shellQuote(opts.seat)} settle` +
+  (opts.base === null ? "" : ` --server ${shellQuote(new URL(opts.base).origin)}`) +
+  ` ${shellQuote(opts.dir)}`;
+
+// A WRITE RECEIPT SHOULD POINT AT THE NEXT FACT, not the transport. `answer` used to print a
+// resume-watch recipe immediately after one reply, which is exactly the wrong affordance when a
+// burst left three other turns waiting. This derives the remaining work from the updated in-memory
+// document and puts it where a session is most likely to stop: directly under every answer/reply.
+// A zero is deliberately only "ready to settle": assignment completion needs an explicit claim
+// from the agent, because prose such as "I'll implement this" cannot be inferred by the CLI.
+const printInteractionReceipt = (
+  dir: string,
+  seat: string,
+  doc: Doc,
+  butler: string | null,
+): void => {
+  const owed = unansweredFor(doc, seat);
+  if (owed.length > 0) {
+    console.log(`interaction not settled: ${owed.length} unanswered for ${seat}`);
+    console.log(`next: ${cliInvocation()} --agent ${shellQuote(seat)} read ${shellQuote(dir)} --unanswered`);
+    return;
+  }
+  console.log(`conversation ready to settle for ${seat} — no unanswered turns remain`);
+  console.log(
+    "after assigned work is complete, reported, or explicitly deferred, declare it: " +
+      settleCommand({ dir, seat, base: butler }),
+  );
+};
 
 const cmdComment = async (
   dir: string,
@@ -805,7 +852,8 @@ const cmdReply = async (
   butler: string | null,
   message: string | null,
 ): Promise<void> => {
-  const c = clientFor(dir, requireAgent(dir));
+  const self = requireAgent(dir);
+  const c = clientFor(dir, self);
   const target = requireHandle(c.doc, dir, thread, { accept: ["thread", "reply"], door: "reply" });
   // requireHandle's `accept` already enforces these grains at runtime; this re-check exists
   // only so the compiler narrows `Resolved`'s discriminated union (it cannot see `accept`'s
@@ -816,6 +864,7 @@ const cmdReply = async (
   const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message, "reply");
   for (const file of files) writeTxn(dir, file);
   console.log(`replied to ${target.thread.handle}${target.kind === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
+  printInteractionReceipt(dir, self, c.doc, butler);
 };
 
 const cmdAnswer = async (
@@ -867,12 +916,56 @@ const cmdAnswer = async (
   }
   const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message, "answer");
   for (const file of files) writeTxn(dir, file);
-  await postWorking(butler, { seat: self, thread, file: wakeContext.thread === null ? null : targetArg }, true);
   console.log(`answered ${targetArg} in ${thread}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
-  if (butler !== null && wakeContext.thread !== null) {
-    console.log(`resume watch: ${resumeWatchCommand({ dir, seat: self, base: butler })}`);
-    console.log(`If the wake assigned work, do that work next and report progress on this thread; resume watch when idle.`);
+  printInteractionReceipt(dir, self, c.doc, butler);
+};
+
+interface SettlementStatus {
+  readonly settled: boolean;
+  readonly seat: string;
+  readonly unansweredCount: number;
+  readonly threads: readonly string[];
+}
+
+const cmdSettle = async (dir: string, butler: string | null, json: boolean): Promise<void> => {
+  const seat = resolveSeat(dir, ARGV_AGENT)?.seat;
+  if (seat === undefined) {
+    throw new Error(
+      "settle: which seat? Settlement is a declaration about one collaborator's obligations. " +
+      "Pass --agent <name> or set ZETTEL_AGENT.",
+    );
   }
+  const doc = clientFor(dir, seat).doc;
+  const owed = unansweredFor(doc, seat);
+  const status: SettlementStatus = {
+    settled: owed.length === 0,
+    seat,
+    unansweredCount: owed.length,
+    threads: owed.map((row) => row.thread),
+  };
+
+  if (!status.settled) {
+    if (json) console.log(JSON.stringify(status));
+    else {
+      console.log(`interaction not settled: ${status.unansweredCount} unanswered for ${seat}`);
+      console.log(renderUnanswered(owed, seat));
+    }
+    // 10 is the documented "work remains" result. Operational failures still use 1 through the
+    // main catch, so a host adapter never has to parse prose to tell backlog from breakage.
+    process.exitCode = 10;
+    return;
+  }
+
+  // `answer` acknowledges PICKUP; this is the explicit end of WORKING. Keeping these as separate
+  // acts is what stops a single reply from erasing an assignment from the live collaboration UI.
+  await clearLiveWorkingClaim(butler, seat);
+  if (json) {
+    console.log(JSON.stringify(status));
+    return;
+  }
+  console.log(`conversation settled for ${seat} — no unanswered turns remain`);
+  console.log("explicit declaration: assigned work is complete, reported, or deferred on its thread");
+  if (butler !== null) console.log(`resume watch: ${resumeWatchCommand({ dir, seat, base: butler })}`);
 };
 
 const cmdResolve = (dir: string, handle: string, message: string | null): void => {
@@ -1550,6 +1643,16 @@ const main = async (): Promise<void> => {
     warnIfUnbootstrapped(verb, dir);
     if (rest.length !== 1) usage();
     else cmdFind(dir, rest[0]!, flags.has("json"));
+  }
+  else if (verb === "links") {
+    warnIfUnbootstrapped(verb, dir);
+    if (rest.length !== 0) usage();
+    else cmdLinks(dir, flags.has("json"));
+  }
+  else if (verb === "settle") {
+    warnIfUnbootstrapped(verb, dir);
+    if (rest.length !== 0) usage();
+    else await cmdSettle(dir, serverBaseFor(SERVER_FLAG, dir), flags.has("json"));
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "revise") {

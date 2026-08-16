@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { BUNDLED, butlerEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
+import { BUNDLED, butlerEntry, linksSweeperEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
 
 const PATHS_MODULE = fileURLToPath(new URL("../src/paths.ts", import.meta.url));
 // tools/zettel-cli/src/paths.ts -> src -> zettel-cli -> tools -> repo root. Genuinely a
@@ -27,6 +27,11 @@ test("source mode resolves the real sibling tool trees, which exist on disk", ()
   // survives is the DIRECTORY, because `zettel serve` hands those files out itself.
   assert.ok(newsprintStaticDir().endsWith("tools/newsprint/web"));
   assert.ok(existsSync(newsprintStaticDir()));
+  // The link sweeper is spawned by `zettel serve`, so a rename that leaves this accessor behind
+  // is a server that answers every backlinks request with "could not be started" -- at runtime,
+  // on the one route nothing else covers.
+  assert.ok(linksSweeperEntry().endsWith("src/links-sweeper-child.ts"), linksSweeperEntry());
+  assert.ok(existsSync(linksSweeperEntry()), `links sweeper entry must exist: ${linksSweeperEntry()}`);
 });
 
 // The cwd pin. A cwd-derived path WORKS whenever cwd happens to be right, so asserting from

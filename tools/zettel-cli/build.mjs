@@ -91,6 +91,10 @@ export const build = async () => {
   await Promise.all([
     nodeEntry(join(HERE, "src/index.ts"), join(DIST, "zettel.js"), "#!/usr/bin/env node"),
     nodeEntry(join(TOOLS, "butler/src/index.ts"), join(DIST, "butler.js"), "#!/usr/bin/env node"),
+    // The link sweeper (links-sweeper-child.ts): a third node entry, and the only one with no
+    // shebang, because nothing ever runs it by name. A server spawns it through
+    // `linksSweeperEntry()` with an IPC channel; started any other way it refuses and exits 2.
+    nodeEntry(join(HERE, "src/links-sweeper-child.ts"), join(DIST, "links-sweeper-child.js")),
     // NO `newsprint-server.js`. The tarball used to ship a second node entry whose only job was to
     // static-serve `newsprint-static/`; `zettel serve` serves that directory itself now, from the
     // same process that holds the records. The ASSETS below still ship — only the process that

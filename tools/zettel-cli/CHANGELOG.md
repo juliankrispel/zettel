@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.16.0
+## 0.19.0
 
 - **`append --blocks (- | PATH)` — a second door onto `append`, for blocks a Markdown grammar
   cannot spell precisely.** Give a JSON array of blocks instead of Markdown text — `-` reads
@@ -36,6 +36,59 @@ now does what its help already said — visible bug fixes included. When in doub
 - **`revise --batch` now refuses two entries that target overlapping (or identical) live text**,
   naming both entry numbers, instead of writing whatever their concatenated diffs happened to
   land as and reporting it as success. Non-overlapping entries are unaffected.
+## 0.18.0
+
+- New verb: `zettel settle [--server <origin>] [--json] <dir>` is the explicit stop gate for an
+  agent's document interaction. It exits 10 and names the involved threads while another person
+  still has the last turn; success declares assigned work complete, reported, or deferred and,
+  with `--server`, clears the live working claim and prints the one-shot watch recipe.
+- `answer` acknowledges that a wake was picked up but no longer clears `working` or immediately
+  recommends returning to watch. `answer` and `reply` now print the record-derived unanswered
+  count after writing, so the tail of a burst is visible at the moment an agent might stop.
+- Mention pointers no longer tell an agent to “Post one reply, then stop.” They require reconciling
+  every involved unanswered thread and reaching `settle` before idling. Watch delivery still
+  cannot schedule a model turn; that remains a host-adapter responsibility.
+
+## 0.17.0
+
+- New verb: `zettel links <dir> [--json]` reads the `[[name]]` links in a record, both
+  directions. Outbound rows are labelled `resolved`, `dangling`, or `ambiguous`; inbound rows
+  name the records that cite this one, with the handle and the surrounding sentence. Reading a
+  record outside your configured roots still reads its own outbound links; inbound is a question
+  about the whole shelf, so `--json` marks it `{"direction": "inbound", "unknown": true, ...}`
+  rather than reporting zero rows a script could mistake for "genuinely has no backlinks".
+- `[[name]]` links are ordinary text and always have been. Nothing in a record changes, and no
+  record written before this release needs migrating — the links already written now read as
+  links.
+- `zettel serve` answers "what links here" from a HELPER PROCESS, spawned the first time any
+  document's backlinks are asked for and killed with the server. A cold sweep loads and replays
+  every record on the shelf — 9.1s on this repository's own — and node is single-threaded, so
+  swept in the server it would stop every live seat's events and writes for that whole time. You
+  will see one extra short-lived process per running server in `ps`, and none once it stops.
+
+## 0.16.0
+
+- `zettel roots add` and `zettel roots remove` now take effect **immediately** on a running
+  server. Previously the server read `roots.json` once at startup, so a new folder was invisible
+  until somebody restarted it — and `zettel edit` said so, in a help string that has now gone.
+- `zettel serve --status` and the shelf page now name a root the server **could not read**, with
+  the reason, instead of leaving the shelf silently short. A root that has gone away no longer
+  takes the whole server down with it.
+- A `roots.json` that cannot be read no longer empties a running server's shelf. It keeps serving
+  the last roots it read successfully and says what is wrong with the file.
+- `zettel serve` still **refuses at startup** for an unreadable `roots.json` or an unreachable
+  root. Tolerance is for a server already running, not for a mistake you can still see.
+- A server that cannot work out its shelf now answers **503 and stays up**, instead of dying in an
+  http listener. One unreadable shelf no longer takes every other document on the server down
+  with it.
+- Wire protocol 1 → 2: `/.well-known/zettel` gained `unreachableRoots` and `rootsProblem`.
+  **Stop your server before upgrading — `zettel serve --stop`.** A `zettel` that speaks a
+  different protocol does not refuse: a protocol mismatch reads as "no server", exactly like a
+  note pointing at nothing. So a 0.15 server left running across the upgrade is **orphaned** —
+  0.16 shakes hands with it, decides nothing is there, starts a second server, and overwrites the
+  discovery note. The old process is still alive and still bound to its port, and `zettel serve
+  --stop` can no longer reach it, because the note that named it is gone. Finding it then means
+  `ps` (`ps ax | grep 'zettel.*serve'`) and killing it by hand.
 
 ## 0.15.0
 

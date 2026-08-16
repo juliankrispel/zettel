@@ -610,9 +610,15 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     seat,
     dir: servedDocDir,
     wakes: [{ file, from: mintingSeat }],
-    manners: "Respond only to the thread(s) named by this summons; do not survey unrelated threads.",
-    mandate: `Find the thread(s) with \`zettel read ${servedDocDir} --comments\` and answer what you were asked.`,
-    stopCondition: "Post one reply, then stop.",
+    manners:
+      "Respond to the thread(s) named by this summons, then reconcile every thread involving this seat " +
+      "where somebody else spoke last; do not survey unrelated threads.",
+    mandate:
+      `Read the conversation with \`zettel read ${servedDocDir} --comments\`, then check every owed turn ` +
+      `with \`zettel --agent ${seat} read ${servedDocDir} --unanswered\` and answer or disposition each one.`,
+    stopCondition:
+      `Only stop after \`zettel --agent ${seat} settle ${servedDocDir}\` succeeds; invoking it declares ` +
+      "that assigned work is complete, reported, or explicitly deferred on its thread.",
   });
 
   const subscribe = (txn: unknown, seatsToSubscribe: readonly string[]): void => {

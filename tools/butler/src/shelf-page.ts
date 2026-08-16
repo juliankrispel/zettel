@@ -1,4 +1,5 @@
 import { displayRoot } from "../../zettel-cli/src/roots.ts";
+import type { RootTrouble } from "../../zettel-cli/src/shelf.ts";
 
 // THE SHELF, FOR A PERSON.
 //
@@ -27,6 +28,12 @@ export interface ShelfDoc {
    * what is missing, which is better than a document omitted from its own shelf.
    */
   readonly seat?: string | null;
+}
+
+/** What is wrong with the shelf's INPUTS, as opposed to what is on it. */
+export interface ShelfTrouble {
+  readonly unreachable: readonly RootTrouble[];
+  readonly rootsProblem: string | null;
 }
 
 /**
@@ -203,7 +210,11 @@ const PREFLIGHT = `
  * looks identical to a broken server unless the page says otherwise. It says so, and names the verb
  * that changes it, for the same reason `zettel serve`'s banner does.
  */
-export const shelfPage = (docs: readonly ShelfDoc[], roots: readonly string[]): string => {
+export const shelfPage = (
+  docs: readonly ShelfDoc[],
+  roots: readonly string[],
+  trouble: ShelfTrouble,
+): string => {
   const groups = new Map<string, ShelfDoc[]>();
   for (const root of roots) groups.set(root, []);
   for (const doc of docs) {
@@ -229,6 +240,26 @@ export const shelfPage = (docs: readonly ShelfDoc[], roots: readonly string[]): 
       return `    <h2>${escape(displayRoot(root))}</h2>\n    <ul>\n${items}\n    </ul>`;
     })
     .join("\n");
+
+  // AN ABSENCE MUST NEVER BE UNEXPLAINED. A shelf that is short because a volume is gone looks
+  // exactly like a shelf that is short because nothing is there, and the second is the hardest
+  // thing in this tool to diagnose.
+  const troubles: string[] = [];
+  if (trouble.rootsProblem !== null) {
+    troubles.push(
+      `<li><strong>Your roots file could not be read.</strong> ${escape(trouble.rootsProblem)} ` +
+      "The documents below are the last ones this server could see.</li>",
+    );
+  }
+  for (const t of trouble.unreachable) {
+    troubles.push(
+      `<li><strong>${escape(displayRoot(t.root))}</strong> could not be read — ${escape(t.reason)} ` +
+      "Anything under it is missing from this list.</li>",
+    );
+  }
+  const troubleBlock = troubles.length === 0
+    ? ""
+    : `    <ul class="trouble">\n      ${troubles.join("\n      ")}\n    </ul>\n`;
 
   const body = docs.length === 0
     ? `    <p class="empty">No documents yet under ${escape(roots.map(displayRoot).join(", "))}. ` +
@@ -265,7 +296,7 @@ export const shelfPage = (docs: readonly ShelfDoc[], roots: readonly string[]): 
     <h1>your documents</h1>
     <p class="count">${docs.length === 0 ? "nothing on this shelf yet" : `${count} on this server`}</p>
 ${notice}
-${body}
+${troubleBlock}${body}
   </main>
 </body>
 </html>

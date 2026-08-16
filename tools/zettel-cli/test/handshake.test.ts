@@ -54,7 +54,7 @@ const realServer = async (): Promise<{ origin: string; root: string; stop: () =>
     mkdirSync(join(root, `${name}.zettel`, "txns"), { recursive: true });
     writeFileSync(join(root, `${name}.zettel`, "base.json"), JSON.stringify({ blocks: [] }));
   }
-  const server = serveRoots([root]);
+  const server = serveRoots(() => ({ kind: "ok", roots: [root] }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return { origin: `http://127.0.0.1:${port}`, root, stop: () => new Promise<void>((r) => server.close(() => r())) };
@@ -98,7 +98,10 @@ test("a stranger's dev server is not-a-zettel-server, never unreachable", async 
 test("a body that parses but is missing a field is not-a-zettel-server, not a half-trusted fact", async () => {
   // Absence refuses; it never substitutes. A `documents` that is not there must not become an
   // empty shelf, and a missing `pid` must not become a process nobody can name.
-  const whole = { protocol: PROTOCOL_VERSION, epoch: "e", pid: 7, roots: ["/r"], documents: ["margin"] };
+  const whole = {
+    protocol: PROTOCOL_VERSION, epoch: "e", pid: 7, roots: ["/r"], documents: ["margin"],
+    unreachableRoots: [], rootsProblem: null,
+  };
   // Prove the fixture first: the whole body IS accepted, so each refusal below is about the field
   // that was removed and not about a body this client could never have liked.
   const good = await answering(whole);
@@ -111,6 +114,8 @@ test("a body that parses but is missing a field is not-a-zettel-server, not a ha
     ["epoch", { ...whole, epoch: 9 }],
     ["roots", { ...whole, roots: "/r" }],
     ["documents", { ...whole, documents: [1, 2] }],
+    ["unreachableRoots", { ...whole, unreachableRoots: "nope" }],
+    ["rootsProblem", { ...whole, rootsProblem: 7 }],
   ] as const) {
     const { origin, stop } = await answering(broken);
     try {
@@ -173,6 +178,7 @@ test("a different protocol version refuses, naming both versions and a remedy", 
   const theirs = PROTOCOL_VERSION + 1;
   const { origin, stop } = await answering({
     protocol: theirs, epoch: "e", pid: 4242, roots: ["/r"], documents: ["margin"],
+    unreachableRoots: [], rootsProblem: null,
   });
   try {
     const shook = await handshake(origin, { timeoutMs: 1000 });

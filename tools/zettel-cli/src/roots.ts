@@ -18,6 +18,11 @@ const ROOTS_FILE = "roots.json";
 
 export interface RootsOpts { readonly configDir?: string | null }
 
+/** A read of `roots.json` that has not thrown away why it failed. */
+export type RootsRead =
+  | { readonly kind: "ok"; readonly roots: readonly string[] }
+  | { readonly kind: "unreadable"; readonly reason: string };
+
 export const rootsPath = (opts?: RootsOpts): string =>
   join(opts?.configDir ?? defaultConfigDir(), ROOTS_FILE);
 
@@ -27,19 +32,51 @@ export const displayRoot = (p: string): string => {
   return home !== "" && p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p;
 };
 
-export const readRoots = (opts?: RootsOpts): readonly string[] => {
+/**
+ * ABSENT, EMPTY, AND CORRUPT ARE THREE ANSWERS.
+ *
+ * `readRoots` below folds them to two, and is right to: one bad byte must not make every verb
+ * refuse. But a SERVER that re-reads this file cannot use that folding -- an unreadable file
+ * would become zero roots, and zero roots is a well-formed empty shelf that 404s every document
+ * while reporting success. Silence is the one failure this file must not manufacture.
+ *
+ * A MISSING FILE AND A LITERAL `[]` ARE BOTH `ok`. "No roots are configured" is a true and
+ * ordinary first-run state, and calling it a problem would make the first run look broken.
+ */
+export const readRootsChecked = (opts?: RootsOpts): RootsRead => {
   const file = rootsPath(opts);
-  if (!existsSync(file)) return [];
+  if (!existsSync(file)) return { kind: "ok", roots: [] };
+  let raw: string;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-    // A corrupt file degrades to "no roots", the same way a corrupt seats.json degrades to "no
-    // seats": one bad byte must not make every verb refuse. An empty shelf is visible and
-    // fixable; a crash on startup is neither.
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((r): r is string => typeof r === "string" && r.trim() !== "");
-  } catch {
-    return [];
+    raw = readFileSync(file, "utf8");
+  } catch (err) {
+    return { kind: "unreadable", reason: `${file} could not be read: ${(err as Error).message}` };
   }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    return { kind: "unreadable", reason: `${file} is not valid JSON: ${(err as Error).message}` };
+  }
+  if (!Array.isArray(parsed)) {
+    return { kind: "unreadable", reason: `${file} must hold a JSON array of folder paths.` };
+  }
+  return {
+    kind: "ok",
+    roots: parsed.filter((r): r is string => typeof r === "string" && r.trim() !== ""),
+  };
+};
+
+/**
+ * The CLI's read: unreadable degrades to "no roots", exactly as it always has.
+ *
+ * A corrupt file degrades the way a corrupt seats.json degrades to "no seats": one bad byte must
+ * not make every verb refuse. An empty shelf is visible and fixable; a crash on startup is
+ * neither. ONE PARSER, TWO POLICIES -- the server's is `readRootsChecked`.
+ */
+export const readRoots = (opts?: RootsOpts): readonly string[] => {
+  const read = readRootsChecked(opts);
+  return read.kind === "ok" ? read.roots : [];
 };
 
 const writeRoots = (roots: readonly string[], opts?: RootsOpts): void => {

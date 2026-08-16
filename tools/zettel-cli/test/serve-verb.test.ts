@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
 import { discoveryPath, readServer, replaceServer, type ServerRecord } from "../src/discovery.ts";
-import { addRoot } from "../src/roots.ts";
+import { addRoot, rootsPath } from "../src/roots.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 
 // `zettel serve` -- the one way a server starts.
@@ -283,5 +283,46 @@ test("stopping takes OUR note with it, and leaves a note that has since become s
   assert.deepEqual(
     readServer(opts), successor,
     "a stopping server must never remove a note that is no longer its own — pid alone is not identity",
+  );
+});
+
+test("GATE 8: an unreachable root refuses at STARTUP -- nothing is bound", async () => {
+  const opts = sandbox();
+  rootWith(opts, "margin");                                  // a real root, so roots.json exists
+  writeFileSync(rootsPath(opts), JSON.stringify(["/no/such/root"]));
+  // Captured rather than matched inline, so the SAME message can be checked twice: once for the
+  // expected content, once for the defect this gate exists to catch (a doubled "zettel: " prefix).
+  let message = "";
+  await assert.rejects(
+    () => cmdServe(opts),
+    (err: Error) => {
+      message = err.message;
+      return /does not exist or cannot be read/u.test(message);
+    },
+    "tolerance is for a RUNNING server; a bad root at boot is a mistake to be told about",
+  );
+  // `scan()` throws a message that already begins "zettel: " for its OTHER callers. `cmdServe` is
+  // called DIRECTLY here, below index.ts's top-level handler, so the doubled "zettel: zettel: "
+  // a real CLI run shows cannot appear in THIS message -- only index.ts's own prefixing produces
+  // the second one. What this layer can and must prove is the half that is cmdServe's to own: the
+  // message it throws never carries a "zettel: " prefix of its own, matching the "NO `zettel: `
+  // PREFIX" convention every other refusal in this file follows -- the same defect
+  // server-address.ts records at its own `refuse`.
+  assert.doesNotMatch(
+    message, /^zettel:\s*/u,
+    "cmdServe must never prefix its own message with 'zettel: ' -- index.ts is the only place " +
+    "that adds it, and a second producer is the defect server-address.ts records",
+  );
+  assert.equal(boundServers(), 0, "a refusal must never leave a socket bound behind it");
+});
+
+test("GATE 8: an unreadable roots.json refuses at startup, naming the file", async () => {
+  const opts = sandbox();
+  mkdirSync(opts.configDir, { recursive: true });
+  writeFileSync(rootsPath(opts), "[ truncated");
+  await assert.rejects(
+    () => cmdServe(opts),
+    /roots\.json/u,
+    "a typo must not become a server that quietly serves less than you asked for",
   );
 });

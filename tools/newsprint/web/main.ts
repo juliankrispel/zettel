@@ -20,9 +20,15 @@ import { createCommitScheduler } from "./commit-scheduler.ts";
 import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";
 import { mountConversation, skipCollector } from "./boot.ts";
+import { shelfFromEntries } from "./record-links.ts";
+import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { anchorPreviewHost, attachAnchorPreview, type AnchorPreviewState } from "./anchor-preview.tsx";
-import { clearDocumentsPane, documentsPaneHost, renderDocumentsPane } from "./documents-pane.tsx";
+import { clearDocumentsPane, documentsPaneHost, hrefFor, renderDocumentsPane } from "./documents-pane.tsx";
+import { installRecordLinks } from "./record-links-adapter.ts";
+import { createRecordLinkOfferPresenter } from "./record-links-offer.tsx";
+import { type BacklinkRow } from "./backlinks-view.tsx";
+import { createBacklinksFootPresenter } from "./backlinks-foot.ts";
 import { createLeftPaneShell } from "./left-pane-shell.ts";
 import { currentDocumentName, fetchDocuments, type ShelfDocument } from "./documents.ts";
 import { renderPane } from "./pane.ts";
@@ -160,7 +166,7 @@ if (AGENT === null) {
 // this file can actually fix.)
 const ATTENTION_RECORD = location.pathname.replace(/^\/+|\/+$/g, "");
 
-// WHERE THIS RECORD LIVES ON DISK -- ASKED, NOT PASSED.
+// WHERE THIS RECORD LIVES ON DISK -- ASKED, NOT PASSED -- AND THE SAME ANSWER BUILDS THE SHELF.
 //
 // The record panel's commands are pasted into a terminal, so they need the absolute directory,
 // which is the one thing this page's own URL does not carry. `?doc=` used to supply it. A second
@@ -171,15 +177,39 @@ const ATTENTION_RECORD = location.pathname.replace(/^\/+|\/+$/g, "");
 // so the two cannot drift -- and a bookmarked URL works exactly as well as one `zettel edit`
 // printed, which `?doc=` never managed.
 //
+// This is the SAME `GET /` record-links.ts's `shelfFromEntries` wants (Task 8): one request,
+// two derived answers (`composerDocDir` below, and the `Shelf` record links resolve names
+// against), never two fetches of the same roster.
+//
 // Absence here is a REFUSAL, not a substitution: `null` is the value `recordCommands` already
-// treats as "record path unavailable", disabling the commands and saying so in the tooltip. It
-// must never fall back to a guess at the path.
-const fetchDocDir = async (): Promise<string | null> => {
+// treats as "record path unavailable", disabling the commands and saying so in the tooltip, and
+// it is the same value `recordLinkDecorations` treats as UNCONSTRUCTIBLE rather than "no links"
+// (record-links.ts's own doc comment). Neither ever falls back to a guess.
+const fetchShelfEntries = async (): Promise<readonly { name: string; path: string }[] | null> => {
   try {
     const res = await fetch(new URL("/", location.origin));
     if (!res.ok) return null;
-    const shelf = (await res.json()) as readonly { name: string; path: string }[];
-    return shelf.find((d) => d.name === ATTENTION_RECORD)?.path ?? null;
+    return (await res.json()) as readonly { name: string; path: string }[];
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * "Referenced by": every other record on this shelf that cites this one (Task 6's route).
+ *
+ * `null` on any failure -- non-2xx, network error, or a malformed body -- and NEVER `[]`.
+ * `[]` means "asked, and the answer is zero"; `null` means "could not ask". Absence refuses; it
+ * never substitutes, which here means a failed fetch must not paint the same empty foot a
+ * genuinely uncited record does -- see `createBacklinksFootPresenter` (backlinks-foot.ts) for
+ * the DOM-visible half of that distinction.
+ */
+const fetchBacklinks = async (): Promise<readonly BacklinkRow[] | null> => {
+  try {
+    const res = await fetch(`${BUTLER}/backlinks`);
+    if (!res.ok) return null;
+    const body = (await res.json()) as { backlinks: readonly BacklinkRow[] };
+    return body.backlinks;
   } catch {
     return null;
   }
@@ -993,6 +1023,13 @@ let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
 /** The live anchor-preview teardown, one per editor mount. */
 let detachAnchorPreview: (() => void) | null = null;
+/**
+ * The live record-links hover/click teardown, one per editor mount (Task 10, closing Task 8's
+ * gap: `installRecordLinks` existed and was tested but had no call site). Torn down and
+ * reinstalled alongside `detachAnchorPreview` for the same reason -- a listener installed twice
+ * on a remount is how a click starts double-firing.
+ */
+let detachRecordLinks: (() => void) | null = null;
 const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
   // Body-mounted floating tools remeasure behind one frame-coalesced, presentation-only seam.
   // The toolbar remeasures its live DOM range; this path touches no Store or editor state. The
@@ -1111,8 +1148,17 @@ const installMastheadMeasure = (): void => {
 // door (`writer.replyBlocks`) -- `writer` is null until `load()` finishes booting, which is the same
 // window every other write callback below guards for; a Send clicked before that has nothing to
 // send through yet.
-// The record's own directory, once the surface knows it. Null until `fetchDocDir()` resolves.
+// The record's own directory, once the surface knows it. Null until `fetchShelfEntries()`
+// resolves (or refuses -- see that function's own doc comment).
 let composerDocDir: string | null = null;
+// THE SHELF RECORD LINKS RESOLVE NAMES AGAINST. Built from the same `GET /` roster as
+// `composerDocDir`, immediately above -- one fetch, two derived answers. Threaded into
+// `mountConversation` below so `[[name]]` decorates from the first mount onward; `null` here
+// (fetch failed, or hasn't resolved yet) reaches `recordLinkDecorations` as the shelf-less arm,
+// which yields no decorations rather than guessing. `load()` awaits the fetch BEFORE the first
+// mount (Task 8), so in practice this is populated (or definitively null) by the time
+// `mountEditor()` first runs -- it is not a value that changes out from under a live mount.
+let shelf: Shelf | null = null;
 
 const composer = createComposer({
   seats: menuSeats,
@@ -1835,16 +1881,30 @@ const skips = skipCollector();
 
 const load = async (): Promise<void> => {
   // Rendered twice on purpose: once immediately so the chrome is on screen while the record
-  // loads, and again when the server has said where the record is. The second render is what
-  // enables the copy-paste commands; before it they are visibly disabled rather than wrong.
+  // loads, and again once the roster below resolves. The second render is what enables the
+  // copy-paste commands; before it they are visibly disabled rather than wrong.
   renderRecordTools($("record-tools"), { docDir: null, butler: BUTLER });
-  void fetchDocDir().then((dir) => {
-    composerDocDir = dir;
-    renderRecordTools($("record-tools"), { docDir: dir, butler: BUTLER });
-  });
   paintAttention();
   installMastheadMeasure();
-  const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
+  // THE SHELF FETCH AND THE RECORD FETCH RUN CONCURRENTLY, and BOTH are awaited before the
+  // first mount (Task 8, closing Task 7's gap). `fetchShelfEntries()` is the same `GET /`
+  // roster `composerDocDir` has always needed -- previously fired fire-and-forget
+  // (`void fetchDocDir().then(...)`) so the chrome could paint before it resolved. It is now
+  // ALSO awaited, so `shelf` (module scope, above) is resolved -- or definitively `null` on
+  // failure, never guessed -- before `mountEditor()` below ever runs. Racing it against `/doc`
+  // rather than sequencing after it is what keeps this from costing a second round trip on top
+  // of the first: the wait here is bounded by whichever of the two is slower, same as before
+  // this task when only `/doc` was awaited. What a reader sees in the gap: nothing -- a link is
+  // never painted plain and then repainted styled. The only visible cost is a `GET /` failure,
+  // which leaves `shelf` (and `composerDocDir`) `null`, exactly the no-decorations behaviour
+  // this surface already had before this task existed.
+  const [shelfEntries, body] = await Promise.all([
+    fetchShelfEntries(),
+    fetch(`${BUTLER}/doc`).then((res) => res.json()) as Promise<{ base: unknown; txns: { name: string; content: unknown }[] }>,
+  ]);
+  composerDocDir = shelfEntries?.find((d) => d.name === ATTENTION_RECORD)?.path ?? null;
+  shelf = shelfEntries === null ? null : shelfFromEntries(shelfEntries);
+  renderRecordTools($("record-tools"), { docDir: composerDocDir, butler: BUTLER });
   const files = asFiles(body.txns);
   attentionReadLedger = await openAttentionReadLedger({
     record: ATTENTION_RECORD,
@@ -1908,6 +1968,14 @@ const load = async (): Promise<void> => {
   $("pane").append(composer.el);
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
+  // Task 10: the create-offer surface. Built once, here -- one banner, retargeted per click,
+  // not one built per mount (there is only ever one mount today, but this stays correct if a
+  // future remount ever exists, the same discipline `paneShell` above already follows).
+  const recordLinkOffer = createRecordLinkOfferPresenter($("record-link-offer"));
+  // `location.search` rides onto every row, exactly as it does for the Documents pane and for
+  // record-link navigation below: this page refuses a URL with no `?as=`, so a backlink that
+  // dropped it would be a link to a refusal.
+  const backlinksFoot = createBacklinksFootPresenter($("backlinks-foot-host"), location.search);
   tableOfContents = createTableOfContents({
     editorHost: $("editor"),
     host: $("contents"),
@@ -1970,6 +2038,12 @@ const load = async (): Promise<void> => {
       // the doc comment on `skips` (round-1 review: two collectors would just be two black
       // holes instead of one).
       onSkip: skips.sink,
+      // Task 8: closes Task 7's gap. `shelf` (module scope, above) is resolved -- or
+      // definitively `null` -- by `load()` BEFORE this function's first call, so the very
+      // first mount already carries whatever `GET /` answered; a `[[name]]` never renders
+      // plain and then repaints styled. `mountConversation`'s own `opts.shelf ?? null`
+      // handles the `null` case as the unconstructible arm (record-links.ts), not a fallback.
+      shelf,
       extraDecorations: (doc) => remoteSelectionDecorations(doc, remoteSelections, AGENT),
       // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
       // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
@@ -2014,6 +2088,24 @@ const load = async (): Promise<void> => {
       // preview that opened the pane without marking the prose would be the half-opened thread
       // `goToThread` has warned about since before this slice.
       onOpen: (handle) => goToThread(handle, false),
+    });
+    // TASK 10: closes Task 8's gap -- `installRecordLinks` existed, was correct, and had no call
+    // site. Same discipline as the anchor preview just above: torn down and rebuilt per mount, so
+    // a remount cannot leave a dead listener behind a live second one.
+    detachRecordLinks?.();
+    detachRecordLinks = installRecordLinks($("editor"), {
+      // A GETTER, not the value captured at this call: `shelf` (module scope) is resolved once,
+      // before `load()`'s first `mountEditor()` call, but reading it live rather than by value
+      // costs nothing and matches every other accessor this mount closure hands downstream
+      // (`editor: () => editor`, `doc: () => editor?.doc ?? null`, etc.).
+      shelf: () => shelf,
+      // THE ROUTE THE BUTLER ALREADY SERVES. A full navigation, not a client-side route change --
+      // this page has none, and `/<name>/` is a real page load. `hrefFor` is the SAME path-
+      // builder the Documents pane's own rows use (documents-pane.tsx), so a record-link and a
+      // shelf row agree on what a name's URL is; carrying `location.search` is what keeps `?as=`
+      // (this reader's seat) on the page the click lands on.
+      navigate: (name) => { location.href = hrefFor(name, location.search); },
+      offerCreate: (offer) => recordLinkOffer.show(offer),
     });
     editor.onCommit((txn, meta) => {
       passageArrival?.clearIfAffected(footprintOf(editor!.doc, [txn]));
@@ -2142,6 +2234,13 @@ const load = async (): Promise<void> => {
     onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
   });
   installImageZoom($("editor"));
+
+  // Task 10: "Referenced by" -- the corpus's own citations to this record (Task 6's route).
+  // Fired once, here, after the first mount; nothing about the foot depends on the editor
+  // being live (it reads OTHER records, never this one), so it does not block boot the way the
+  // shelf/doc fetch above does. `backlinksFoot.render` (backlinks-foot.ts) is what keeps a
+  // failed fetch from rendering the same empty foot a genuinely uncited record does.
+  void fetchBacklinks().then((rows) => backlinksFoot.render(rows));
 
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open

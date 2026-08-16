@@ -28,7 +28,7 @@ const bootRoot = (...names: readonly string[]): string => {
 };
 
 const serving = async (roots: readonly string[]): Promise<{ base: string; stop: () => Promise<void> }> => {
-  const server = serveRoots(roots);
+  const server = serveRoots(() => ({ kind: "ok", roots }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
@@ -82,7 +82,9 @@ test("prefersHtml answers on an explicit text/html and on nothing else", () => {
 test("a document whose name is markup appears as text, not as markup", () => {
   // Names come from the FILESYSTEM, so they are not a trusted vocabulary: `a<b&c.zettel` is a
   // legal directory. On the page that is text.
-  const html = shelfPage([{ name: "a<b&c", path: "/notes/a<b&c.zettel" }], ["/notes"]);
+  const html = shelfPage(
+    [{ name: "a<b&c", path: "/notes/a<b&c.zettel" }], ["/notes"], { unreachable: [], rootsProblem: null },
+  );
   assert.ok(!html.includes("<b&c"), `the raw name must not reach the markup, got:\n${html}`);
   assert.ok(html.includes("a&lt;b&amp;c"), `it must appear escaped, got:\n${html}`);
 });
@@ -90,7 +92,7 @@ test("a document whose name is markup appears as text, not as markup", () => {
 test("an empty shelf says so out loud, and names the verb that changes it", () => {
   // Configured roots with nothing under them is a real state and a confusing one: a blank page
   // reads as a broken server. The banner makes the same statement for the same reason.
-  const html = shelfPage([], ["/notes"]);
+  const html = shelfPage([], ["/notes"], { unreachable: [], rootsProblem: null });
   assert.match(html, /no documents yet/i, `an empty shelf must say so, got:\n${html}`);
   assert.match(html, /zettel roots add/, `and name the way out, got:\n${html}`);
 });
@@ -101,6 +103,7 @@ test("documents are grouped under the root they were found in, longest match win
   const html = shelfPage(
     [{ name: "deep", path: "/notes/inner/deep.zettel" }, { name: "top", path: "/notes/top.zettel" }],
     ["/notes", "/notes/inner"],
+    { unreachable: [], rootsProblem: null },
   );
   const inner = html.indexOf("/notes/inner");
   const deep = html.indexOf(">deep<");
@@ -110,21 +113,29 @@ test("documents are grouped under the root they were found in, longest match win
 test("a document under no configured root is still listed rather than silently dropped", () => {
   // A shelf that omits something the server is actually serving is worse than an odd heading:
   // the page is how a person finds out what exists.
-  const html = shelfPage([{ name: "stray", path: "/elsewhere/stray.zettel" }], ["/notes"]);
+  const html = shelfPage(
+    [{ name: "stray", path: "/elsewhere/stray.zettel" }], ["/notes"], { unreachable: [], rootsProblem: null },
+  );
   assert.ok(html.includes('href="/stray/"'), `the stray document must still be reachable, got:\n${html}`);
 });
 
 test("a shelf link carries the seat, because the page refuses a URL that does not name one", () => {
   // The editor throws on a missing `?as=`. An unseated shelf link would therefore be an error page
   // one click after the shelf did its job, which is the whole loop this page exists to close.
-  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: "julian-krispel" }], ["/notes"]);
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel", seat: "julian-krispel" }], ["/notes"],
+    { unreachable: [], rootsProblem: null },
+  );
   assert.ok(html.includes('href="/margin/?as=julian-krispel"'), `got:\n${html}`);
 });
 
 test("a seat with characters that mean something in a URL is encoded, not pasted", () => {
   // Agent seats are namespaced with a slash (`agent/session-7f3a`), which is a path separator in
   // the href it is being written into.
-  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: "agent/session-7f3a" }], ["/notes"]);
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel", seat: "agent/session-7f3a" }], ["/notes"],
+    { unreachable: [], rootsProblem: null },
+  );
   assert.ok(html.includes("as=agent%2Fsession-7f3a"), `the seat must be encoded, got:\n${html}`);
   assert.ok(!html.includes("as=agent/session"), `and never raw, got:\n${html}`);
 });
@@ -132,13 +143,16 @@ test("a seat with characters that mean something in a URL is encoded, not pasted
 test("with no seat resolvable the document is still listed, rather than hidden", () => {
   // A shelf that omits what it cannot fully describe is a shelf that lies about what exists. The
   // page's own refusal is a better teacher than an absence.
-  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: null }], ["/notes"]);
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel", seat: null }], ["/notes"],
+    { unreachable: [], rootsProblem: null },
+  );
   assert.ok(html.includes('href="/margin/"'), `got:\n${html}`);
 });
 
 test("the server puts the resolver's seat into the links it serves", async () => {
   const root = bootRoot("margin");
-  const server = serveRoots([root], { seatFor: (p) => (p.endsWith("margin.zettel") ? "julian-krispel" : null) });
+  const server = serveRoots(() => ({ kind: "ok", roots: [root] }), { seatFor: (p) => (p.endsWith("margin.zettel") ? "julian-krispel" : null) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   try {
@@ -151,14 +165,75 @@ test("with nothing to seat any link, the page says why rather than letting the c
   // A FRESH MACHINE IS THIS CASE. The interactive `init` prompt does not persist the name it asks
   // for, so a person can have used the CLI and still have nothing stored — and every link here
   // would then land on the editor's "missing ?as=" refusal, with no hint of what to do about it.
-  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: null }], ["/notes"]);
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel", seat: null }], ["/notes"],
+    { unreachable: [], rootsProblem: null },
+  );
   assert.match(html, /no seat is stored/i, `the page must say what is missing, got:\n${html}`);
   assert.match(html, /zettel seat --global/, `and name the command that fixes it, got:\n${html}`);
 });
 
 test("when the seats are known the page does not nag about seats", () => {
-  const html = shelfPage([{ name: "margin", path: "/notes/margin.zettel", seat: "julian" }], ["/notes"]);
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel", seat: "julian" }], ["/notes"],
+    { unreachable: [], rootsProblem: null },
+  );
   assert.doesNotMatch(html, /no seat is stored/i, `got:\n${html}`);
+});
+
+// ── AN ABSENCE MUST NEVER BE UNEXPLAINED, AND THE EXPLANATION IS UNTRUSTED TEXT ────────────────
+//
+// The trouble is reported in three places -- the handshake, this page, and `zettel serve --status`
+// -- so a shelf that is short for a reason says the reason wherever a person is looking. `shelfPage`
+// is a PURE FUNCTION, so these need no server: roots and reasons in, markup out.
+//
+// The second gate is the one nobody was watching. A root's path and a walk's failure reason both
+// come from the FILESYSTEM and from `node:fs`'s error text, neither of which is a trusted
+// vocabulary -- a folder may legitimately be called `a&b<c` -- and a branch whose whole subject is
+// unexplained absences must not answer one with broken markup.
+
+test("an unreachable root is named on the page, with its reason and what it costs the list", () => {
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel", seat: "julian" }],
+    ["/notes", "/Volumes/usb"],
+    {
+      unreachable: [{ root: "/Volumes/usb", reason: "does not exist or cannot be read (ENOENT)." }],
+      rootsProblem: null,
+    },
+  );
+  assert.ok(html.includes("/Volumes/usb"), `the root that went away must be NAMED, got:\n${html}`);
+  assert.match(html, /does not exist or cannot be read \(ENOENT\)/, `and the reason given, got:\n${html}`);
+  assert.match(html, /missing from this list/i, `and what it costs the list said, got:\n${html}`);
+  assert.ok(html.includes(">margin<"), `while the reachable root keeps its documents, got:\n${html}`);
+});
+
+test("an unreadable roots file is a DIFFERENT sentence from an unreachable root", () => {
+  // Two problems with two remedies: a folder is fixed by fixing the folder, a config by fixing the
+  // file. One sentence about both would leave the reader guessing which they have.
+  const html = shelfPage(
+    [{ name: "margin", path: "/notes/margin.zettel" }], ["/notes"],
+    { unreachable: [], rootsProblem: "/c/zettel/roots.json is not valid JSON: Unexpected end of input" },
+  );
+  assert.match(html, /your roots file could not be read/i, `the config must be named, got:\n${html}`);
+  assert.match(html, /not valid JSON/, `with the reason, got:\n${html}`);
+  assert.match(html, /last ones this server could see/i, `and the list explained, got:\n${html}`);
+  assert.doesNotMatch(html, /missing from this list/i, `no FOLDER is unreachable here, got:\n${html}`);
+});
+
+test("a root path and a failure reason are escaped, exactly as a document name is", () => {
+  const html = shelfPage(
+    [], ["/notes"],
+    {
+      unreachable: [{ root: "/vol/<script>alert(1)</script>&x", reason: "gone <b>&</b> unreadable" }],
+      rootsProblem: "roots.json holds <script>bad()</script> & is not valid JSON",
+    },
+  );
+  assert.ok(!html.includes("<script>alert(1)</script>"), `a root path is text, not markup, got:\n${html}`);
+  assert.ok(!html.includes("<script>bad()</script>"), `and so is a config reason, got:\n${html}`);
+  assert.ok(!html.includes("<b>&</b>"), `and so is a walk's reason, got:\n${html}`);
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;&amp;x"), `escaped, not dropped, got:\n${html}`);
+  assert.ok(html.includes("&lt;script&gt;bad()&lt;/script&gt; &amp; is not valid JSON"), `got:\n${html}`);
+  assert.ok(html.includes("gone &lt;b&gt;&amp;&lt;/b&gt; unreadable"), `got:\n${html}`);
 });
 
 // ── The shelf wears newsprint's clothes, and these two gates are why that is safe ──────────────

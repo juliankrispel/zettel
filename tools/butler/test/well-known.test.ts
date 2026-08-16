@@ -34,7 +34,7 @@ const serving = async (
   root: string,
   opts: Parameters<typeof serveRoots>[1] = {},
 ): Promise<{ base: string; stop: () => Promise<void> }> => {
-  const server: Server = serveRoots([root], opts);
+  const server: Server = serveRoots(() => ({ kind: "ok", roots: [root] }), opts);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return {
@@ -49,6 +49,8 @@ interface WellKnown {
   pid: number;
   roots: string[];
   documents: string[];
+  unreachableRoots: { root: string; reason: string }[];
+  rootsProblem: string | null;
 }
 
 test("GET /.well-known/zettel names the protocol this build speaks and the documents on the shelf", async () => {
