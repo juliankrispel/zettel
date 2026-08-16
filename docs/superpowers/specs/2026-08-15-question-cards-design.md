@@ -31,6 +31,12 @@ A question is ordinary record structure plus marks.
 - A ruling is `chosen` on one option.
 - The question's own state is `status=open`, flipped to `status=decided` by the ruling.
 
+**A question with no `status` mark at all is open.** The asker is asked to set `status=open`,
+but nothing enforces it and eventually an agent will pose `kind=question` without it. Every
+reader treats *absent, or anything other than `decided`*, as open. There is no third state and
+no repair pass: an unmarked question is a question nobody has answered, which is exactly what
+open means.
+
 All five are writable today: `zettel append --blocks` poses the structure, `zettel mark --set
 <name>=<value>` sets each mark (`tools/zettel-cli/src/index.ts`'s `cmdMark`), and
 `zettel read <dir> --block <handle> --marks` reads them back with a handle per mark.
@@ -86,6 +92,40 @@ downstream of the projection needs to know a question is a question.
 This is also what makes gate 6 cheap: the card and `read --marks` are then reading the same
 `attributesAt` fold, not two derivations that agree by hand.
 
+### How a button lives inside an editable page
+
+The card renders inside `#editor`, which is a live contenteditable host (`mount.ts:721`). Anything
+interactive in there has to answer two questions the rest of the page never asks: can the reader
+still edit the words, and does clicking the control type into the document.
+
+The answer is not invented here. The `checked` checkbox is already exactly this control — a
+click-handled affordance inside the editable host — and its three pieces are the pattern:
+
+- **The control is rendered non-editable, and carries its own hook.** `appendTaskCheckbox`
+  (`render.ts:94-103`) sets `contenteditable="false"` and a `data-z-task-checkbox` attribute.
+- **The click is claimed before the browser can place a caret in it.** `onClick`
+  (`mount.ts:3398-3404`) identifies the control by that attribute, calls `e.preventDefault()`
+  immediately, then runs the handler under `loop.runExclusive`.
+- **The caret is put back by NAME, not by luck.** `toggleTaskCheckbox` (`mount.ts:1769-1782`)
+  captures `before = resolveRange() ?? caretFallback(doc)` and passes `{ select: before }` into
+  `dispatch`. The comment above `selAfter` (`mount.ts:1751-1758`) is explicit that the
+  preserve-or-clamp fallback "is only right by luck" once an op changes how many positions precede
+  the caret — a caller composing a structural op must say where the caret belongs.
+
+So, for the card:
+
+- **Question and option text stay ordinarily editable.** They are body blocks. Nothing about
+  `kind=question` makes them read-only, and nothing may.
+- **The tap affordance is a separate non-editable control beside the option text**, not the option
+  text made clickable. An option's words are prose the asker can still fix after posing.
+- **Tapping neither moves the caret nor types.** The tap dispatches three acts and names the
+  caret's post-commit home, exactly as the checkbox does.
+
+This is stated because the failure is invisible until it is in a browser: the first implementation
+that does not have this written down will either make the options uneditable — losing the ability
+to correct a badly-worded option — or make the buttons typable, and both get discovered after
+merge. Gate 8 is the arm.
+
 ### Whose hand, and when
 
 `blockCaptions(doc, index)` (`tools/newsprint/web/attribution.ts:115`) already computes per-block
@@ -124,6 +164,33 @@ toggles `checked` with a bare `addMark`, and `mount.ts:2463-2464` does the same.
 instance of the row 47 class in the surface this slice writes in. The tap must not copy it. (The
 `checked` toggle is a sibling defect, named here so that omission reads as scope, not as
 ignorance — see Out of scope.)
+
+### A tap on a dead option refuses
+
+Two people, one record. Someone removes an option while the card sits on someone else's screen, and
+the tap lands on a tombstoned block.
+
+`buildQuestionRuling` refuses. It does not mark a dead option, and it does not fall back to some
+other option. Absence refuses; it never substitutes. Gate 2's instrument already covers the other
+half — a refused tap mints nothing, so the transaction directory is byte-identical — and the card
+re-renders from the doc it already has.
+
+**The liveness test is `isDeleted(doc, id)`, never `offsetOf(doc, id) === null`.** These are
+different questions and the difference fails open here. `offsetOf` returns `null` for an id the doc
+has *never seen*; a tombstoned id still resolves, to an exact collapse point
+(`packages/model/src/anchor.ts:21` — "dead ref: exact collapse point"). So an `offsetOf(...) === null`
+guard passes a removed option straight through and marks a collapse point.
+
+`toggleTaskCheckbox` (`mount.ts:1774`) guards with exactly that `off === null` check. It is safe
+*there* only because the line after it reads `attributesAt(doc, off)["checked"]` and bails unless
+the result is a boolean — a second guard doing the real work. The tap has no such accidental second
+guard, so it needs the correct first one. Do not copy the checkbox's liveness check; copy its
+event wiring.
+
+The refusal idiom exists on the CLI side to model the message on: `requireBodyBlock` /
+`requireHandle` (`tools/zettel-cli/src/index.ts:90`, `tools/zettel-cli/src/handles.ts:78`) resolve a
+handle through one shared refusal that throws **before** any durable id is minted, and name what
+the caller should read to get a live handle.
 
 ### The mention is minted, not parsed
 
@@ -199,8 +266,14 @@ So the work is a named technique applied once more, not an invention.
 ### What this slice therefore builds
 
 - `buildQuestionRuling(doc, agent, alloc, question, option, threadText)` in
-  `packages/marginalia/src/comments.ts` — the two retire-then-add mark pairs, the thread island,
-  and the mention-carrying reply against the post-island doc, returned as one `Transaction`.
+  `packages/marginalia/src/comments.ts` — the two mark changes, the thread island, and the
+  mention-carrying reply against the post-island doc, returned as one `Transaction`.
+  Each mark change handles **both** cases: retire-then-add when a live claim of that name exists,
+  and a bare add when none does. That is what `Client.replaceMarkerMark` already does — it filters
+  live incumbents, retires each by name, and adds, so zero incumbents is a bare add and needs no
+  separate branch (`client-core.ts:1002-1020`). Spelled out because `status` is the one that will
+  routinely have no incumbent (see "A question with no `status` mark at all is open"), and two
+  implementations left to guess will guess differently — one of them by refusing.
 - `Client.rule(...)` in `client-core.ts`, a thin `commit()` wrapper, carrying its own door name.
 - `Writer.rule(...)` in `tools/newsprint/web/writes.ts`, following that file's six-step shape
   exactly: `ensureFlushed()`, then `client.rule(...)`, then `postAndApply(file)`. Nothing about the
@@ -278,6 +351,11 @@ directory byte-for-byte as it was" — snapshot `readdirSync(join(dir, "txns")).
 failing tap, `assert.deepEqual` after.
 Assert the count too: "one more file" is the claim, and a listing comparison alone cannot see two.
 
+Second fixture, same instrument: **a tap on a removed option.** Remove an option, tap it from a card
+rendered before the removal, assert the refusal and the byte-identical directory. Prove it reds by
+swapping the `isDeleted` guard for `offsetOf(...) === null` — which must let the tap through and
+write a transaction. A dead-option gate that stays green under that swap is testing nothing.
+
 **3 — attribution comes from the record.**
 The card shows the choosing hand, read from the `chosen` mark's own id. Reds when the render is fed
 a session seat that differs from the mark's seat — which means the fixture has to make those two
@@ -306,6 +384,17 @@ and the CLI from developing two opinions about what was decided.
 Rendering cards over a record leaves `txns/` byte-identical. Only the tap writes. Same instrument
 as gate 2, opposite claim.
 
+**8 — the tap is a control, not text. Two arms.**
+Tap an option button inside the live editor and assert both: the caret did not enter the option
+block, and the block's text is unchanged. Then the arm that proves it is a real constraint — place
+the caret in an option, type, and assert the text *does* change. Without that second arm the gate
+passes just as well against options rendered read-only, which is the other half of the failure this
+gate exists to catch.
+
+Browser-level, not a unit test of the click handler: `preventDefault` and caret restoration are
+claims about what the browser does with a contenteditable host, and only the browser can refute
+them.
+
 ## Out of scope, named
 
 Stated so that omission reads as decision.
@@ -317,9 +406,15 @@ Stated so that omission reads as decision.
 - **Any change to how threads are stored.** The ruling reply uses today's comment mechanism and
   migrates with it when threads leave the sequence.
 - **Agent-side auto-posing conventions** beyond the AGENTS.md paragraph above.
-- **Fixing `checked`'s bare `addMark`** (`mount.ts:1777-1780`, `2463-2464`). It is the same row 47
-  class and it is real, but it is a different mark on a different gesture, and folding it in here
-  would make this slice's gate 4 ambiguous about which defect it closed. Filed, not fixed.
+- **Fixing `checked`'s bare `addMark`** (`mount.ts:1777-1780`, `2463-2464`) and its
+  `offsetOf(...) === null` liveness guard (`mount.ts:1774`). Both are real, and the first is the
+  same row 47 class this slice's gate 4 is about — but they are a different mark on a different
+  gesture, and folding them in would make gate 4 ambiguous about which defect it closed. Filed,
+  not fixed.
+
+  Note the checkbox therefore appears in this spec wearing two hats, and they must not be
+  confused: its **event wiring** is the pattern to copy (see "How a button lives inside an editable
+  page"), its **mark write and liveness guard** are the patterns not to.
 
 ## Sequencing
 
