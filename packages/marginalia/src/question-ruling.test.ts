@@ -90,6 +90,13 @@ test("one transaction carries the ruling, the decision, the thread and the reply
   expect(attributesAt(after, s.question.markerOffset)["status"]).toBe("decided");
   const threads = readThreads(after);
   expect(threads.map((t) => t.handle)).toContain(thread);
+
+  // LOAD-BEARING: a thread with replies: [] would satisfy the assertions above. The reply's
+  // op-order composition — buildReplyRich against postComment, not doc — is the entire novelty
+  // of this builder, so the applied doc must show ONE reply carrying the structural mention.
+  const found = threads.find((t) => t.handle === thread)!;
+  expect(found.replies).toHaveLength(1);
+  expect(found.replies[0]!.blocks[0]!.objects?.[0]?.seat).toBe("cc/asker");
 });
 
 // THE DOORBELL, from the envelope alone — this is what `decideWake` will see.
@@ -126,4 +133,37 @@ test("a tap on a removed option refuses and mints nothing", () => {
     question: s.question, option: s.option, asker: "cc/asker", optionText: "yes",
   })).toThrow(/removed|not live/i);
   expect(positionCount(removed)).toBe(before);
+});
+
+// A LIVE MULTI-SEAT RECORD MAKES A CACHED OFFSET STALE. Once isDeleted proves the id, the id's
+// CURRENT offsetOf is authoritative — the caller's markerOffset is not. A peer inserting a block
+// above the question is exactly this: the recorded offsets in `s.question`/`s.option` go stale,
+// but the ids still identify the SAME two blocks, wherever they now sit.
+test("a stale caller offset does not redirect the ruling onto the wrong block", () => {
+  const s = seedQuestion("julian");
+
+  // A peer inserts a new paragraph ABOVE the question — two fresh positions land at 0 and 1,
+  // pushing the question and option two positions further down. `s.question.markerOffset` (0)
+  // and `s.option.markerOffset` (4) are now stale: offset 0 is the NEW block, not the question.
+  const inserted = apply(s.doc, tx({ origin: "insert", agent: "julian" },
+    spliceAt(s.doc, 0, 0, [marker(s.alloc.alloc(1)[0]!, "paragraph"), text(s.alloc.alloc(1)[0]!, "z")])));
+
+  const { txn, thread } = buildQuestionRuling(inserted, "julian", s.alloc, {
+    question: s.question, option: s.option, asker: "cc/asker", optionText: "yes",
+  });
+  const after = apply(inserted, txn);
+
+  // Lands on the blocks the IDS still identify — their current offsetOf in `inserted` — not on
+  // whatever the stale recorded offsets now happen to point at.
+  const qOffset = offsetOf(inserted, s.question.markerId)!;
+  const oOffset = offsetOf(inserted, s.option.markerId)!;
+  expect(attributesAt(after, qOffset)["status"]).toBe("decided");
+  expect(attributesAt(after, oOffset)["chosen"]).toBe(true);
+
+  // And NOT on the new block sitting at the stale offset the caller cached.
+  expect(attributesAt(after, s.question.markerOffset)["status"]).not.toBe("decided");
+
+  const found = readThreads(after).find((t) => t.handle === thread)!;
+  expect(found.anchor).not.toBeNull();
+  expect(found.anchor!.from).toBe(qOffset);
 });

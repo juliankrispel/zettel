@@ -144,23 +144,42 @@ export interface RulingInput {
  *
  * A removed option REFUSES. Liveness is `isDeleted` — `offsetOf(...) === null` means "never seen",
  * and a tombstoned id still resolves to a collapse point, so that guard would mark a corpse.
+ *
+ * The CALLER'S `markerOffset` is trusted only as far as `isDeleted`, then discarded: once a
+ * target's id is proven live, `offsetOf(doc, markerId)` is the only authoritative offset for it.
+ * A live multi-seat record makes the caller's cached offset go stale the moment a peer inserts a
+ * block above the question — trusting it anyway would write `chosen`/`status=decided` and anchor
+ * the thread onto whatever now sits at that stale offset, the same wrong-block failure the
+ * liveness guard exists to prevent, just reached through the offset half instead of the id half.
+ * So every op below is built from a freshly re-resolved `RulingTarget`, never `input.*` directly.
  */
 export const buildQuestionRuling = (
   doc: Doc, agent: AgentId, alloc: Allocator, input: RulingInput,
 ): { txn: Transaction; thread: string } => {
-  for (const [name, t] of [["question", input.question], ["option", input.option]] as const) {
+  const live = (name: string, t: RulingTarget): RulingTarget => {
     if (isDeleted(doc, t.markerId)) {
       throw new Error(
         `zettel: the ${name} block was removed from this record — nothing was written. ` +
         "Re-read the record for a live handle.",
       );
     }
-  }
+    const markerOffset = offsetOf(doc, t.markerId);
+    if (markerOffset === null) {
+      throw new Error(
+        `zettel: the ${name} block was never seen in this record — nothing was written. ` +
+        "Re-read the record for a live handle.",
+      );
+    }
+    return { markerOffset, markerId: t.markerId };
+  };
 
-  const chosenOps = questionMarkOps(doc, alloc, input.option, "chosen", true);
-  const statusOps = questionMarkOps(doc, alloc, input.question, "status", "decided");
+  const question = live("question", input.question);
+  const option = live("option", input.option);
 
-  const comment = buildComment(doc, agent, alloc, input.question.markerOffset, input.question.markerOffset + 1);
+  const chosenOps = questionMarkOps(doc, alloc, option, "chosen", true);
+  const statusOps = questionMarkOps(doc, alloc, question, "status", "decided");
+
+  const comment = buildComment(doc, agent, alloc, question.markerOffset, question.markerOffset + 1);
   const postComment = apply(doc, comment.txn);
 
   const body: ReplyInputBlock = {
