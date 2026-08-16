@@ -642,23 +642,21 @@ const cmdBatchRevise = (dir: string, opts: BatchReviseOptions): void => {
       if (entry.at !== undefined) {
         target = tokenTarget(baseJson, txns, entry.at, entry.expect ?? null);
       } else {
+        // RULING (fix round 1): an `old` that cannot be resolved REFUSES, naming the entry --
+        // it never used to. `quotedTarget` throws v1's own "does not occur" wording, which is
+        // exactly right here: a caller who cannot find `old` in the frozen reading has typed
+        // something wrong, or is resuming a plan against a document that moved on since --
+        // and only a TRANSACTION-LOG check (`alreadyApplied`, below) is evidence that the second
+        // case actually happened. Substring presence of `new` elsewhere in the block is not
+        // evidence of anything: it is exactly as true for a coincidental match as for a genuine
+        // repeat, and reporting the former as "already applied" turns "I don't know" into "done"
+        // for work that was never done. Silence must never be reported as success.
         const block = requireBodyBlock(reading.doc, dir, entry.block!, "revise");
-        // ALREADY-APPLIED, NOT REFUSED: the batch's one shared reading is often taken AFTER an
-        // earlier, separate write already turned `old` into `new` for this very entry -- at that
-        // point `old` genuinely does not occur any more. Before treating that as a mistake, check
-        // whether the intended END STATE already holds (`new` is there instead): if so this entry
-        // has nothing left to do, and it is dropped rather than refused. `new` must be non-empty
-        // here, or every never-matched deletion entry would trivially "already apply" (`"".includes
-        // ("")` is always true).
-        if (!block.text.includes(entry.old!) && entry.new.length > 0 && block.text.includes(entry.new)) {
-          dropped.push(n);
-          return;
-        }
         target = quotedTarget(reading, block, entry.old!);
       }
-      // Unchanged (old === new) and "the exact same diff already landed in a later transaction"
-      // (alreadyApplied's own txn-history check, e.g. an identical batch re-run) are both, for a
-      // batch, the same outcome as the text-presence check above: nothing left to write.
+      // Unchanged (old === new) or "the exact same diff already landed in a later transaction"
+      // (alreadyApplied's txn-history check -- e.g. an identical batch re-run): both are real
+      // evidence that nothing is left to write, so the entry is dropped rather than refused.
       if (target.oldText === entry.new || alreadyApplied(txns, target, entry.new)) {
         dropped.push(n);
         return;

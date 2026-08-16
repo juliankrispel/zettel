@@ -104,12 +104,18 @@ test("a duplicate match inside a batch prints v1's span tokens, prefixed by the 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("already-applied entries are DROPPED and named, and the rest still land", () => {
+// FIX ROUND 1: the owner ruled that dropping requires TRANSACTION-LOG evidence
+// (`alreadyApplied`'s txn-history scan), never substring presence of `new` elsewhere in the
+// block. So this test now retries against the SAME reading the real write used (exactly like
+// v1's own "repeating the identical named request" idempotency test) -- entry 2's `old` is
+// still findable in that frozen snapshot, `quotedTarget` resolves it, and `alreadyApplied` finds
+// the matching diff already landed as a later transaction. That is real evidence, not a guess.
+test("already-applied entries are DROPPED via transaction-log evidence, and named", () => {
   const dir = seeded("aaa bbb ccc");
   try {
-    const reading = readingToken(dir);
-    cli(dir, ["revise", "--reading", reading, "--old", "bbb", "--new", "BBB", dir, blockHandle(dir)]);
-    const out = cli(dir, ["revise", "--reading", readingToken(dir), "--batch", "-", dir], {
+    const stale = readingToken(dir);
+    cli(dir, ["revise", "--reading", stale, "--old", "bbb", "--new", "BBB", dir, blockHandle(dir)]);
+    const out = cli(dir, ["revise", "--reading", stale, "--batch", "-", dir], {
       input: JSON.stringify([
         { block: blockHandle(dir), old: "aaa", new: "AAA" },
         { block: blockHandle(dir), old: "bbb", new: "BBB" },
@@ -124,12 +130,32 @@ test("already-applied entries are DROPPED and named, and the rest still land", (
 test("an all-already-applied batch inherits v1 verbatim: no file, no empty transaction", () => {
   const dir = seeded("zzz");
   try {
-    cli(dir, ["revise", "--reading", readingToken(dir), "--old", "zzz", "--new", "ZZZ", dir, blockHandle(dir)]);
+    const stale = readingToken(dir);
+    cli(dir, ["revise", "--reading", stale, "--old", "zzz", "--new", "ZZZ", dir, blockHandle(dir)]);
     const before = readdirSync(join(dir, "txns")).sort();
-    const out = cli(dir, ["revise", "--reading", readingToken(dir), "--batch", "-", dir], {
+    const out = cli(dir, ["revise", "--reading", stale, "--batch", "-", dir], {
       input: JSON.stringify([{ block: blockHandle(dir), old: "zzz", new: "ZZZ" }]),
     }).toString();
     assert.match(out, /already applied/);
+    assert.deepEqual(readdirSync(join(dir, "txns")).sort(), before);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// THE REPRODUCED FALSE POSITIVE (fix round 1, Critical): `old` never occurred in the block at
+// all -- not "moved on since a stale reading", genuinely never there. Before this fix, `new`
+// happening to occur elsewhere in the block ("hello" is a substring of "hello world") made this
+// silently DROP as "already applied" and write nothing, reporting success for work that never
+// happened. It must now refuse, by name, exactly like a single `revise --old/--new` would.
+test("an old text that never existed refuses, even though new text occurs elsewhere in the block", () => {
+  const dir = seeded("hello world");
+  try {
+    const before = readdirSync(join(dir, "txns")).sort();
+    assert.throws(
+      () => cli(dir, ["revise", "--reading", readingToken(dir), "--batch", "-", dir], {
+        input: JSON.stringify([{ block: blockHandle(dir), old: "goodbye world", new: "hello" }]),
+      }),
+      /entry 1 .*"goodbye world" does not occur/s,
+    );
     assert.deepEqual(readdirSync(join(dir, "txns")).sort(), before);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

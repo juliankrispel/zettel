@@ -268,10 +268,16 @@ export const VERBS: Record<string, VerbHelp> = {
       "--require-fresh applies to the whole call, exactly as above: a batch is a\n" +
       "second door onto the same write, not a second policy. One refusing entry\n" +
       "refuses the WHOLE act and writes nothing, prefixed 'entry N'. An entry whose\n" +
-      "old text no longer occurs because its intended end state already holds is\n" +
-      "DROPPED rather than refused, and the receipt names which entries by position --\n" +
-      "'entry 2 already applied', never a bare count -- so a resuming agent can tell\n" +
-      "which of its intentions an earlier act already satisfied.\n" +
+      "old text does not occur REFUSES, by name, exactly like --old/--new above --\n" +
+      "an unresolvable address is never silently treated as done. An entry that DOES\n" +
+      "resolve is DROPPED, not written, only on transaction-log evidence: unchanged\n" +
+      "text (old equals new) or a later transaction already carrying the identical\n" +
+      "diff (e.g. re-running the same batch). The receipt names dropped entries by\n" +
+      "position -- 'entry 2 already applied', never a bare count -- so a resuming\n" +
+      "agent can tell which of its intentions an earlier act already satisfied; an\n" +
+      "entry whose target text moved on since a shared --reading was taken is a\n" +
+      "refusal, not a drop, because only the transaction log is evidence of a real\n" +
+      "repeat.\n" +
       "The legacy positional form remains for whole-block/structural replacement.\n" +
       "The new text is parsed through the same markdown grammar as append. Compatible\n" +
       "single-block revisions preserve the block marker; structural revisions say their\n" +
