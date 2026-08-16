@@ -33,6 +33,9 @@ now does what its help already said — visible bug fixes included. When in doub
   `append/blocks`, `image`, `comment`, `init`, …) — and `zettel stat` reports a `doors` object
   counting live transactions by door. `door` is required at the call site that mints a
   transaction, so a write with no door does not compile.
+- **`revise --batch` now refuses two entries that target overlapping (or identical) live text**,
+  naming both entry numbers, instead of writing whatever their concatenated diffs happened to
+  land as and reporting it as success. Non-overlapping entries are unaffected.
 
 ## 0.15.0
 

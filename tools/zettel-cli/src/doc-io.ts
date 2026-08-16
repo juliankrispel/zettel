@@ -88,9 +88,11 @@ export const withTxnMessage = (file: TxnFile, message: string | null): TxnFile =
 // takes a required `door` parameter, so every CLI write path above stamps its door at birth by
 // passing it straight into the `Client` verb it calls, rather than patching it on afterwards.
 // This function stays exported because Task 7 (meta-tolerance) still needs a standalone
-// post-hoc stamper to unit-test `meta.door`/`meta.message` composition in isolation, and because
-// it remains the honest fallback for a caller that builds a `TxnFile` some other way and
-// genuinely cannot name a door until after the fact.
+// post-hoc stamper to unit-test `meta.door`/`meta.message` composition in isolation. It is NOT a
+// fallback for a caller that "genuinely cannot name a door until after the fact" — no such
+// caller exists, in this file or anywhere else in the CLI; that framing was ruled false in
+// review (see meta-tolerance.test.ts's `someTxnFile` comment) and survives here only as a test
+// seam. Deleting the last test that exercises it is the signal to delete this too.
 export const withTxnDoor = (file: TxnFile, door: string): TxnFile => {
   const env = txnFromJson(file.json);
   return { name: file.name, json: txnToJson({ ...env, meta: { ...env.meta, door } }) };

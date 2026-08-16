@@ -340,6 +340,7 @@ test("the legal kind set is derived from CONTAINMENT, not hand-kept", async () =
 
 ```ts
 import { CONTAINMENT, canContain } from "@zettel/projection";
+import { parsePositionId } from "@zettel/model";
 import { APPEND_ALLOWED_MARKS } from "../../collab-proto/src/client-core.ts";
 
 export interface InputBlock {
@@ -359,9 +360,14 @@ const LEGAL_KINDS: ReadonlySet<string> = new Set(
   [...Object.keys(CONTAINMENT), ...Object.values(CONTAINMENT).flat()].filter((k) => k !== "root"),
 );
 
-// A handle is `<seat>:<counter>`. A label that could be mistaken for one is refused rather than
-// resolved by precedence: one namespace, no shadowing, nothing to remember.
-const HANDLE_SHAPED = /^[^\s:]+:\d+$/;
+// A handle is `${counter}.${base64url(agent)}` (ADR 014 / serializePositionId), e.g.
+// `1204.anVsaWFu` -- NOT `<seat>:<counter>`. Read through the model's own parser rather than
+// restated as a second regex, so this can never drift from what `read --handles --json` actually
+// prints. A label that parses as a position id is refused rather than resolved by precedence:
+// one namespace, no shadowing, nothing to remember.
+const isHandleShaped = (token: string): boolean => {
+  try { parsePositionId(token); return true; } catch { return false; }
+};
 
 export const parseBlocks = (json: string): readonly InputBlock[] => {
   let parsed: unknown;
@@ -412,7 +418,7 @@ export const validateBlocks = (
       fail(`${name} has unsupported kind '${block.kind}'. Legal kinds: ${[...WRITABLE_KINDS].sort().join(", ")}`);
     }
     if (block.id !== undefined) {
-      if (HANDLE_SHAPED.test(block.id)) {
+      if (isHandleShaped(block.id)) {
         fail(`block ${index + 1} has label '${block.id}', which is shaped like a block handle`);
       }
       if (seen.has(block.id)) fail(`block ${index + 1} reuses label '${block.id}'`);
@@ -422,7 +428,7 @@ export const validateBlocks = (
       if (block.parent === undefined) return placementParentType;
       const local = seen.get(block.parent);
       if (local !== undefined) return local;
-      if (HANDLE_SHAPED.test(block.parent)) {
+      if (isHandleShaped(block.parent)) {
         // RULING B: the handle's ACTUAL type, so it reaches the same canContain check every
         // other parent reaches. Returning null here would skip containment for exactly the
         // parent kind that points at a block this write did not create -- the one case where
@@ -470,7 +476,7 @@ export const validateBlocks = (
 - [ ] **Step 5: Mutation check, one per property.** Each mutation must red the *named* test and no other:
   - Replace `LEGAL_KINDS` with a literal `new Set(["paragraph"])` → *"the legal kind set is derived from CONTAINMENT"* reds.
   - Move `seen.set(...)` to the top of the loop body → *"a forward parent reference refuses"* reds.
-  - Drop the `HANDLE_SHAPED` label check → *"a label shaped like a handle refuses"* reds.
+  - Drop the `isHandleShaped` label check → *"a label shaped like a handle refuses"* reds.
 
   A mutation that reds *nothing* means the property is untested; a mutation that reds *everything* means the tests are coupled. Both are findings.
 

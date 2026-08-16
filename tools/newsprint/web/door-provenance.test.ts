@@ -2,10 +2,15 @@
 // tools/newsprint/web/door-provenance.test.ts
 //
 // Task 6: the browser stamps `meta.door` naming the surface a transaction came through, the
-// same additive fact Task 5 stamped at every CLI write path (tools/zettel-cli/src/doc-io.ts's
-// `withTxnDoor`). Absence of `door` must mean pre-instrument, structurally -- the browser is the
-// largest single write source in the system, and if it stayed silent "no door" would forever
-// mean "pre-instrument OR browser", exactly the ambiguity the additive field exists to remove.
+// same additive fact Task 5 stamped at every CLI write path. Task 6b retired the post-hoc
+// stamper (`withTxnDoor`, tools/zettel-cli/src/doc-io.ts) as the mechanism: every write path,
+// browser included, now stamps its door at BIRTH through `envelopeOf`'s required `door`
+// parameter (tools/collab-proto/src/txn-io.ts), threaded here through `commitLocal`
+// (commit-scheduler.ts) and each `Writer` verb (writes.ts). `withTxnDoor` survives only as a
+// unit-test seam (meta-tolerance.test.ts) with zero production callers. Absence of `door` must
+// mean pre-instrument, structurally -- the browser is the largest single write source in the
+// system, and if it stayed silent "no door" would forever mean "pre-instrument OR browser",
+// exactly the ambiguity the additive field exists to remove.
 //
 // TEN PATHS, not one -- fine grain only where the MECHANISM itself distinguishes:
 //   - commit-scheduler.ts's `flush()` (a coalesced "edit"-origin burst) -> "editor/commit"

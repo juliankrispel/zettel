@@ -57,6 +57,15 @@ for (const target of TARGETS) {
     continue;
   }
   const errors = countErrors(output);
+  // A `tsc` that exits nonzero WITHOUT emitting any `error TS` text (a crash, an OOM, a config
+  // it refuses to load) must never count as zero errors -- that would let this script report
+  // "clean" for a package it never actually finished checking, exactly the lie in-lining this
+  // script exists to prevent. `errors` alone cannot see that; the exit status can.
+  if (res.status !== 0 && errors === 0) {
+    anyCommandFailedToRun = true;
+    results.push({ label: target.label, errors: null, note: `exited ${res.status} with no "error TS" text — treated as a failure, not zero errors` });
+    continue;
+  }
   totalErrors += errors;
   results.push({ label: target.label, errors, note: null });
   if (errors > 0) {

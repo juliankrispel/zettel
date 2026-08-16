@@ -186,6 +186,65 @@ test("--require-fresh applies to the whole act and names the touching seat", () 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// REPRODUCED (final whole-branch review, Important 2): entries resolve independently against one
+// frozen reading, so nothing stopped two of them from naming overlapping live text. Before the
+// fix, `abc`->X, `bcd`->Y on "abcdef" wrote "XYef" and reported "2 written" -- a result neither
+// entry asked for, reported as success.
+test("overlapping entries refuse the whole batch and write nothing", () => {
+  const dir = seeded("abcdef");
+  try {
+    const before = readdirSync(join(dir, "txns")).sort();
+    assert.throws(
+      () => cli(dir, ["revise", "--reading", readingToken(dir), "--batch", "-", dir], {
+        input: JSON.stringify([
+          { block: blockHandle(dir), old: "abc", new: "X" },
+          { block: blockHandle(dir), old: "bcd", new: "Y" },
+        ]),
+      }),
+      /entries 1 and 2 target overlapping text/,
+    );
+    // Directory LISTING equality, not merely the count -- same standard as every other
+    // "refuse the whole act" test in this file.
+    assert.deepEqual(readdirSync(join(dir, "txns")).sort(), before);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// REPRODUCED: `abc`->X, `abc`->Y on the same block resolved both against the SAME span (a total
+// overlap, not a partial one) and wrote "YXdef", again reporting "2 written" for a result neither
+// entry asked for. A duplicate target is the degenerate case of the same overlap scan.
+test("duplicate-target entries refuse the whole batch and write nothing", () => {
+  const dir = seeded("abcdef");
+  try {
+    const before = readdirSync(join(dir, "txns")).sort();
+    assert.throws(
+      () => cli(dir, ["revise", "--reading", readingToken(dir), "--batch", "-", dir], {
+        input: JSON.stringify([
+          { block: blockHandle(dir), old: "abc", new: "X" },
+          { block: blockHandle(dir), old: "abc", new: "Y" },
+        ]),
+      }),
+      /entries 1 and 2 target overlapping text/,
+    );
+    assert.deepEqual(readdirSync(join(dir, "txns")).sort(), before);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a non-overlapping multi-entry batch still succeeds", () => {
+  const dir = seeded("abcdef ghijkl mnopqr");
+  try {
+    const before = txnCount(dir);
+    cli(dir, ["revise", "--reading", readingToken(dir), "--batch", "-", dir], {
+      input: JSON.stringify([
+        { block: blockHandle(dir), old: "abcdef", new: "AAA" },
+        { block: blockHandle(dir), old: "ghijkl", new: "BBB" },
+        { block: blockHandle(dir), old: "mnopqr", new: "CCC" },
+      ]),
+    });
+    assert.equal(txnCount(dir), before + 1, "one act, one transaction");
+    assert.match(cli(dir, ["read", dir]).toString(), /AAA BBB CCC/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("an entry with neither addressing form, or with both, refuses", () => {
   const dir = seeded("x");
   try {

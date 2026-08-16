@@ -117,3 +117,21 @@ test("stat counts doors, excludes derived origins, and reports pre-instrument se
     assert.equal(stat.doors["(pre-instrument)"], undefined, "an invert( txn is excluded, not counted as pre-instrument");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// REPRODUCED (final whole-branch review, Important 1): `loadDoc` deliberately quarantines an
+// unloadable txn file (skip + warn) so a record with one corrupt file stays readable -- but the
+// doors loop used to run its OWN unguarded `JSON.parse` over the same raw files, and threw on the
+// exact file the quarantine promised to survive. `stat` is the verb reached for when a record is
+// misbehaving, so it must not be the one that crashes on it.
+test("stat survives a corrupt txn file the record's quarantine already tolerates", () => {
+  const dir = init();
+  try {
+    cli(dir, ["append", dir, "hello"]);
+    writeFileSync(join(dir, "txns", "julian.900-901.json"), "not valid json at all");
+
+    const out = cli(dir, ["stat", dir]).toString();
+    const stat = JSON.parse(out);
+    assert.equal(stat.doors["append/markdown"], 1, "the good txn still contributes a door count");
+    assert.equal(stat.doors["init"], 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

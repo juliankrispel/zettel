@@ -54,8 +54,8 @@ import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots
 import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import {
-  alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
-  validateMessage, type EditTarget,
+  alreadyApplied, currentReading, liveTargetText, overlappingEntries, quotedTarget, resolveReading, targetFullyDeleted,
+  tokenTarget, touchingAgents, validateMessage, validTxns, type EditTarget,
 } from "./structured-writes.ts";
 import { readStructuredInput } from "./structured-input.ts";
 import { parseBatch, type BatchEntry } from "./batch-input.ts";
@@ -667,6 +667,20 @@ const cmdBatchRevise = (dir: string, opts: BatchReviseOptions): void => {
     }
   });
 
+  // ONE refusal stops the WHOLE act, same contract as every other batch refusal above: entries
+  // resolve INDEPENDENTLY against one frozen reading, so nothing stops two of them from naming
+  // overlapping (or identical) live text -- concatenating their diffs into one `client.edit`
+  // would then write something NOBODY asked for (`abc`->X, `bcd`->Y` on "abcdef" lands "XYef",
+  // neither intention) while still reporting success. Checked against the LIVE targets, before
+  // any of them reaches the Store.
+  const overlap = overlappingEntries(live);
+  if (overlap !== null) {
+    throw new Error(
+      `entries ${overlap[0]} and ${overlap[1]} target overlapping text; a batch cannot write two ` +
+      `edits over the same span. Nothing was written.`,
+    );
+  }
+
   const client = new Client(seat, baseJson, txns);
   // MIRRORS v1's OWN ORDER (cmdSurgicalRevise, above): --require-fresh is checked BEFORE
   // fully-deleted, not after. A same-shape replace (e.g. "middle" -> "MIDDLE") tombstones every
@@ -1052,11 +1066,15 @@ const cmdStat = (dir: string): void => {
   // Excluded, not folded into `(pre-instrument)`: absence of `door` means pre-instrument, a
   // derived origin means something else entirely, and the two must never be conflated.
   const doors: Record<string, number> = {};
-  for (const t of txns) {
-    const env = JSON.parse(t.json) as { meta?: { origin?: string; door?: string } };
-    const origin = env.meta?.origin ?? "";
+  // Routed through `validTxns`, not a raw `JSON.parse` over `txns`: `loadDoc` above already
+  // quarantines an unloadable txn file (skip + warn) so the record stays readable, and this tally
+  // must honour the same quarantine rather than re-parsing the same raw file unguarded and
+  // throwing on it -- `stat` is the verb reached for when a record is misbehaving, so it must not
+  // be the one that crashes on exactly that record.
+  for (const { env } of validTxns(txns)) {
+    const origin = env.meta.origin;
     if (origin.startsWith("invert(") || origin.startsWith("compose(")) continue;
-    const door = env.meta?.door ?? "(pre-instrument)";
+    const door = env.meta.door ?? "(pre-instrument)";
     doors[door] = (doors[door] ?? 0) + 1;
   }
   const stat = {

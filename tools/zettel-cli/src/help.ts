@@ -274,7 +274,10 @@ export const VERBS: Record<string, VerbHelp> = {
       "{block, old, new} (matched against the one shared --reading, same as\n" +
       "--old/--new above) or {at, new, expect?} (a span token, self-addressing).\n" +
       "Entries carry no per-entry reading and no 'op' -- one --reading covers the\n" +
-      "whole call, and every entry is the same act. Merge stays the default and\n" +
+      "whole call, and every entry is the same act. --batch REQUIRES --reading on\n" +
+      "the command line, even when every entry addresses itself with {at} (a span\n" +
+      "token's own self-carried reading resolves that ENTRY, not the shared reading\n" +
+      "the whole call is checked against). Merge stays the default and\n" +
       "--require-fresh applies to the whole call, exactly as above: a batch is a\n" +
       "second door onto the same write, not a second policy. One refusing entry\n" +
       "refuses the WHOLE act and writes nothing, prefixed 'entry N'. An entry whose\n" +
@@ -485,7 +488,7 @@ export const VERBS: Record<string, VerbHelp> = {
     usage: "zettel stat <dir>",
     example: "zettel stat thesis.zettel",
     prose: "Prints growth statistics as one line of JSON, including a 'doors' object " +
-      "counting live transactions by the surface that wrote them (append/markdown, " +
+      "counting txn FILES by the surface that wrote them (append/markdown, " +
       "append/blocks, image, comment, init, ...) -- a txn with no door is pre-instrument, " +
       "and a derived transaction (invert/compose) is excluded rather than counted.",
   },

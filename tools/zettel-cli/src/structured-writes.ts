@@ -18,7 +18,12 @@ interface ValidTxn {
   readonly env: TxnEnvelope;
 }
 
-const validTxns = (txns: readonly TxnFile[]): ValidTxn[] => {
+// Exported for `cmdStat` (src/index.ts): `loadDoc` already quarantines an unloadable txn file
+// (skip + warn) so a record with one corrupt file stays readable end to end. A second, unguarded
+// parse over the same raw files -- as `stat`'s door tally once did -- throws on exactly the file
+// the quarantine promised to survive, so the one verb someone reaches for when a record is
+// misbehaving is the one that crashes on it. Route every raw-file read through this.
+export const validTxns = (txns: readonly TxnFile[]): ValidTxn[] => {
   const out: ValidTxn[] = [];
   for (const file of txns) {
     try { out.push({ file, env: txnFromJson(file.json) }); }
@@ -287,6 +292,30 @@ export const touchingAgents = (
     }
   }
   return [...agents].sort();
+};
+
+// Pairwise overlap over the resolved LIVE targets of a batch, checked before any of them is
+// written. Position ids, never raw `from`/`to` offsets: an `--at` entry carries its own
+// self-frozen reading, which can differ from the batch's shared reading, so two entries' offsets
+// are not comparable numbers unless first translated into the same coordinate space. Position ids
+// already are that space (same trick `touchingAgents` above uses across readings). Two entries
+// that name the exact same span (a duplicate target) share every id, so this same scan refuses
+// that case too -- there is no separate "duplicate" check because a duplicate IS a total overlap.
+export const overlappingEntries = (
+  entries: readonly { readonly index: number; readonly target: EditTarget }[],
+): readonly [number, number] | null => {
+  const named = entries.map(({ index, target }) => ({
+    index,
+    ids: new Set(positionIds(target.reading.doc, target.from, target.to).map(serializePositionId)),
+  }));
+  for (let i = 0; i < named.length; i++) {
+    for (let j = i + 1; j < named.length; j++) {
+      for (const id of named[i]!.ids) {
+        if (named[j]!.ids.has(id)) return [named[i]!.index, named[j]!.index];
+      }
+    }
+  }
+  return null;
 };
 
 export const targetFullyDeleted = (current: Doc, target: EditTarget): boolean =>
