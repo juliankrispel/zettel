@@ -207,7 +207,16 @@ document's state, not about who achieved it.
 
 ## The consolidation
 
-Every write verb becomes a thin op constructor over one canonical builder. The builder owns **all**
+**Corrected 2026-08-16, by Task 9's mutation run.** This section said "one canonical builder".
+There are **three** choke points, not one: `refuseTables` + `validateForAppend` (markdown),
+`validateBlocks` (blocks), and `quotedTarget` / `tokenTarget` (shared literally by both revise
+doors). That is not a defect — the markdown and blocks doors parse genuinely different input
+shapes, so one parser could not serve both honestly. **The property this section actually cares
+about survived its own instrument: 0 private doors, with all 4 migrated gates reddening under a
+planted mutation.** What was wrong was the count, not the claim underneath it. Read "the builder"
+below as "the choke point for that door's input shape".
+
+Every write verb becomes a thin op constructor over a canonical builder. That builder owns **all**
 vocabulary policy, containment checks, and refusal text; doors do syntax conversion and never
 refuse. This is the shape the reply door already proved: `parseMarkdownToParas` "deliberately does
 NOT validate or refuse" so that "both doors share vocabulary policy and whole-write refusal"
