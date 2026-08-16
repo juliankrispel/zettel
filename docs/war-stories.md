@@ -1321,3 +1321,43 @@ where the effect is either real or absent. It goes red on the 400.
 **The rule: a test that asserts an effect must observe the effect's own evidence**, not the
 instruction that requested it. "Called with the right arguments" is a claim about your code;
 "the roster no longer lists this seat" is a claim about the world.
+
+## Reviewers who read approve claims; reviewers who run find facts (2026-08-15)
+
+Row 59's slice — structured writes v2, eleven tasks, 36 commits — dispatched a review after every
+task and a scoped re-review after every fix. Some reviewers read the diff against the brief. Some
+ran things: built fixtures by hand, planted mutations, drove the shipped CLI. The split is not an
+impression, it is a count.
+
+**Reading-only reviewers approved a fiction twice and missed three defects.** The brief described a
+block handle as `<seat>:<counter>`. A real handle is `${counter}.${base64url(agent)}` —
+`1204.anVsaWFu`. Two tasks shipped a `HANDLE_SHAPED` regex matching a format the CLI never prints,
+and **both reviews approved it**, because each checked the diff against a brief that carried the
+same invention. A review that compares an artifact to its specification cannot catch a specification
+that is wrong about the world. The same class of reviewer also missed a deleted property test
+(`collab-proto` silently went 144→143 — a pass-count glance cannot see cardinality) and a third live
+browser write surface.
+
+**Executing reviewers found six, including both Criticals.** A fourth write surface, found by making
+`door` a required parameter and letting `tsc` answer. Two type errors the branch introduced into
+packages nothing compiled. A false green in a test that hardcoded the constant it was checking. A
+wrong-stamp leak reachable through ordinary multi-agent traffic. And the one that matters most:
+`revise --batch` reporting `2 written` for edits it never made. The implementer had **flagged that
+honestly, as an acceptable caveat, and every test passed.** A reviewer built the case — block
+`abcdef`, entries `abc→X` and `bcd→Y` — ran it, got `XYef`, and the caveat became Critical. Stated as
+a limitation it read acceptable; demonstrated as a repro it read as a tool lying about its own work.
+
+**The controller was not exempt.** Six decorative gates in one session, five of them the
+coordinator's own: an `exit=0` that belonged to a trailing `tail`; a 40-character sha padded from an
+8-character prefix, so an until-loop compared against a commit that never existed and exited
+instantly; `npx vitest run tools/homepage` reporting cleanly while collecting **zero** test files;
+`tsc -b` skipping the three packages the work actually changed, reported as "0 errors"; `$?` read
+after a pipe **in the command auditing this very class**; and `pnpm --filter` printing zero errors
+while aborting. Same shape every time — a check that runs, reports success, and constrains nothing.
+
+**The lesson has a number attached now.** The next plan that dispatches a diff-only review should
+have to argue with 2-approved-fictions-and-3-missed-defects versus 6-found-including-both-Criticals,
+rather than merely with taste. Reviews that read are worth having; they caught overstatement, stale
+comments, and framing that did not hold up. But **no defect in this slice was found by reading
+alone.** Budget review effort accordingly: the question is not "is this reviewer thorough" but "will
+this reviewer execute something".
