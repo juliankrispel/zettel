@@ -498,6 +498,24 @@ export const VERBS: Record<string, VerbHelp> = {
       "~/.config/zettel/seats.json. Agent/session seats belong in --agent or\n" +
       "ZETTEL_AGENT, not in defaults.",
   },
+  attend: {
+    usage: "zettel attend [--codex-thread <id>] [--max-turns N] [--wake-on-agents] <dir> --server <origin>",
+    example: "zettel --agent agent/session-7f3a attend thesis.zettel --server SERVER-ORIGIN",
+    prose:
+      "Hosts this exact seat for a sitting: holds a resident watch, turns each wake\n" +
+      "into a Codex App Server turn, and keeps scheduling turns until both Codex's\n" +
+      "explicit declaration and the record-derived unanswered count say settled.\n" +
+      "Durable unanswered work found at startup schedules a turn without needing a\n" +
+      "fresh mention. Pickup, working state, settlement, and abandonment belong to\n" +
+      "this host process; the model writes only through the zettel CLI and never\n" +
+      "receives --server. A Codex turn has read access but can write only inside the\n" +
+      "record directory, has network disabled, and runs with approvals disabled.\n" +
+      "A fresh Codex thread is the default; --codex-thread resumes one. --max-turns\n" +
+      "defaults to 8 and is a safety stop, never a declaration of success. Agent-\n" +
+      "minted mentions remain suppressed unless --wake-on-agents is passed.\n" +
+      "This is an explicit local host, not a remote-spawn mode for watch: Ctrl-C\n" +
+      "abandons any live claim, releases the seat, and stops App Server.",
+  },
   watch: {
     usage: "zettel watch <dir> --server <origin> [--next] [--json] [--wake-on-agents] [--resume <token>]",
     example: "zettel watch thesis.zettel --server SERVER-ORIGIN --resume RESUME-TOKEN --next --json",

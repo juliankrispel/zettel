@@ -145,7 +145,9 @@ working claim after exactly that first reply. Those instructions mechanised the 
 The lifecycle is now explicit:
 
 1. `watch` delivers; a host-owned adapter must turn that output into a model turn. Neither an open
-   resident stream nor a completed one-shot process can schedule a host by itself.
+   resident stream nor a completed one-shot process can schedule a host by itself. `zettel attend`
+   is that adapter for an explicitly hosted local Codex sitting: it owns a resident `watch`, starts
+   a Codex App Server turn for a wake, and also schedules from durable unanswered work at startup.
 2. `answer` acknowledges **pickup**, writes the first turn, and leaves the working claim standing.
 3. Every `answer` and `reply` derives the seat's remaining unanswered turns from the updated record
    and prints that state. It does not offer watch as the next action while work is still visible.
@@ -156,6 +158,15 @@ A conversational zero cannot infer whether prose such as “I'll implement this�
 Calling `settle` is therefore the agent's explicit declaration that assigned work was completed,
 reported, or explicitly deferred on its thread. Durable conversation is the check; agent intent is
 the attestation. Presence and working state remain ephemeral routing/UI facts, never record truth.
+
+**The old spawn ruling still holds.** `watch` does not launch anything, and an unheld mention does
+not become code execution. `attend` exists only because the operator explicitly starts that local
+host for one exact seat and record. Its Codex turns run with approvals and network disabled and a
+writable root confined to the record directory; the outer process, not the model, owns Butler
+acknowledgement, working claims, settlement, and abandonment. A structured `settled` answer is not
+trusted on its own: the host checks the record independently and schedules another turn while any
+involved thread is unanswered. Host death clears working state and releases the seat loudly rather
+than preserving false-green presence.
 
 ## 6 · Multi-agent manners
 
@@ -193,7 +204,9 @@ All seven green before any public rung:
    to arbitrate.
 8. **The settlement test**: one wake fronts four addressed threads; the agent answers all four,
    reports or dispositions assigned work on-thread, and `settle` reaches zero before it idles.
-   The real host walk also requires the first wake to schedule a turn without a chat nudge.
+   The real host walk also requires the first wake to schedule a turn without a chat nudge. The
+   deterministic host gate additionally plants a premature `settled` declaration and requires an
+   automatic second turn while three record-derived obligations remain.
 
 ## 8 · Ladder (immediate focus, in order)
 
@@ -216,6 +229,11 @@ All seven green before any public rung:
    bounded; a cursor older than the retained floor gets a 409 refusal whose text is surfaced by
    `watch`, not a partial catch-up.
    Spec: `docs/superpowers/specs/2026-07-26-zettel-watch-design.md` (header + dated correction).
+   2026-08-16 update: `zettel attend` composes this transport into an explicit Codex host. This is
+   not a reversal of the no-spawn decision: the operator starts `attend`; a remote transaction can
+   only wake the already-authorized, record-confined process. `watch` remains the generic/manual
+   primitive and the `--next` door, while a Codex long sitting normally uses `attend` instead of
+   asking the model to poll a watcher.
 5. Comments-v2 (panel, rich text, reactions, links).
 6. Mention routing — **the daemon-side half is `watch`'s own body (merged into 4)**; what
    remains here is client-side mention *insertion*.
@@ -241,11 +259,11 @@ local, attended, fast.
 What the attention story IS, in full: **the sitting** (a held seat self-schedules its polls —
 minutes-grade, shipped as practice and covenant); **mentions** (the summons object, landed);
 **the summon command** (board row 15 — copy a `claude -p` one-liner from the document, paste it
-yourself: the doorbell with a human hand on the bell); and **the local daemon**
-(`tools/agent-client`, a process on Julian's machine — seconds-grade, the bar's latency gate,
-still in scope because it is local and attended). `zettel watch`'s roster/notify machinery
-serves the sitting and lands; its **spawn-on-mention path is parked** — behind an explicit
-opt-in flag if merged, never default, its verification debt cancelled with its story.
+yourself: the doorbell with a human hand on the bell); and **the explicit local host**, now
+`zettel attend` rather than a second `tools/agent-client`. `zettel watch`'s roster/notify machinery
+serves both manual sittings and that host; its **spawn-on-mention path remains removed**. The
+difference is authority, not spelling: a transaction never starts `attend`; an operator starts it
+for an exact seat and record, after which that already-running host may schedule its own turns.
 
 The bar (§ 7) is unchanged except in reach: it measures the local experience, which was always
 its subject. § 8's ladder ends at the daemon. Nothing below this line forecloses a future

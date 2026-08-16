@@ -70,6 +70,15 @@ export interface WatchOpts {
   readonly emit?: (line: string) => void;
   /** One-shot mode for agents: called with the first wake, then the watcher stops. */
   readonly onNext?: (wake: Wake) => void;
+  /**
+   * Resident host seam: called for a routed wake batch while this process still holds the seat.
+   * `watch` itself still starts no process; only an explicit host supplies this callback.
+   */
+  readonly onWakes?: (wakes: readonly Wake[]) => void | Promise<void>;
+  /** First confirmed live connection. Used by an explicit host before it reconciles backlog. */
+  readonly onReady?: () => void;
+  /** A terminal resident condition (seat refused or acknowledgement lease expired). */
+  readonly onTerminal?: (error: Error) => void;
   readonly log?: (line: string) => void;
   /**
    * How long the butler should PARK this seat, in milliseconds, after this connection is
@@ -263,6 +272,8 @@ const connectButlerEvents = (
   leaseMs: number,
   resume: ResumeAnchor | null,
   onAnchor: (token: string | null) => void,
+  onReady: () => void,
+  onTerminal: (error: Error) => void,
 ): Watcher => {
   const ac = new AbortController();
   let cursor = 0;
@@ -347,14 +358,17 @@ const connectButlerEvents = (
                 );
               }
               onAnchor(resumeTokenOf({ cursor, epoch }));
+              onReady();
               continue;
             }
             if (event.event === "lease-expired") {
-              log(
+              const error = new Error(
                 `presence lease expired: wake ${event.file} was not acknowledged; ` +
                   "this resident watcher is stopping so its open socket cannot claim attention",
               );
+              log(error.message);
               ac.abort();
+              onTerminal(error);
               return;
             }
             cursor = Math.max(cursor, event.seq);
@@ -416,8 +430,10 @@ const connectButlerEvents = (
       } catch (err) {
         if (!ac.signal.aborted) {
           if ((err as { status?: number }).status === 423) {
-            log(`seat claim refused at ${butler}: ${(err as Error).message}`);
+            const error = new Error(`seat claim refused at ${butler}: ${(err as Error).message}`);
+            log(error.message);
             ac.abort();
+            onTerminal(error);
             return;
           }
           log(`events unavailable at ${butler}: ${(err as Error).message}`);
@@ -510,6 +526,13 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const leaseMs = opts?.onNext === undefined ? (opts?.residentLeaseMs ?? DEFAULT_ATTENTION_LEASE_MS) : 0;
   const resume = opts?.resume ?? null;
   const onAnchor = opts?.onAnchor ?? (() => {});
+  let ready = false;
+  const onReady = (): void => {
+    if (ready) return;
+    ready = true;
+    opts?.onReady?.();
+  };
+  const onTerminal = opts?.onTerminal ?? (() => {});
   let stopped = false;
   let presence: Watcher = { stop: () => {} };
   let feed: Feed = { stop: () => {} };
@@ -531,6 +554,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const dispatch = async (wakes: readonly Wake[]): Promise<void> => {
     const roster = await rosterOf(butler);
     const route = routeWake(self, roster, wakes);
+    if (route.kind === "await") await opts?.onWakes?.(wakes);
     if (!emitJson) {
       log(route.line);
       return;
@@ -582,7 +606,10 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
       ? opts.presenceOf(butler, self, log)
       : butler === null
         ? connectPresence(butler, self, log)
-        : connectButlerEvents(butler, docDir, self, wakeOnAgents, seen, routeEvent, log, graceMs, leaseMs, resume, onAnchor);
+        : connectButlerEvents(
+            butler, docDir, self, wakeOnAgents, seen, routeEvent, log,
+            graceMs, leaseMs, resume, onAnchor, onReady, onTerminal,
+          );
 
   feed =
     butler !== null && opts?.presenceOf === undefined
@@ -610,6 +637,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
           },
           { sweepMs: opts?.sweepMs ?? 2000 },
         );
+  if (butler === null || opts?.presenceOf !== undefined) onReady();
   log(`watching ${txnsDir} as ${self} (${seen.size} txns already present, none will be answered)`);
 
   return {

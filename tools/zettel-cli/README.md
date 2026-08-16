@@ -8,7 +8,8 @@ npx zettel append thesis.zettel "The argument begins **here**."
 npx zettel read thesis.zettel --handles
 npx zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"
 npx zettel edit thesis.zettel
-npx zettel watch thesis.zettel --butler http://127.0.0.1:4321 --next --json
+npx zettel watch thesis.zettel --server SERVER-ORIGIN --next --json
+npx zettel attend --agent agent/session-7f3a thesis.zettel --server SERVER-ORIGIN
 ```
 
 `init` creates a record and asks your name once. `append` writes into it.
@@ -16,7 +17,10 @@ npx zettel watch thesis.zettel --butler http://127.0.0.1:4321 --next --json
 is shown as `(empty)` instead, because `comment` refuses one. `comment` opens a
 thread. `edit` opens the editor in your browser. The editor's Invite agent
 button copies the live-session watch command; agents answer with `zettel answer`
-using the wake file printed by `watch --next --json`.
+using the wake file printed by `watch --next --json`. For a Codex seat that should
+keep collaborating, `attend` explicitly hosts that watcher and starts a new Codex
+turn on each wake until the record and the agent both declare the interaction settled.
+`watch` remains the lower-level doorbell for manual and non-Codex hosts.
 
 The record is append-only: every write is one new file under `txns/`. Nothing
 is ever edited or deleted — corrections are new writes. That is what lets a
