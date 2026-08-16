@@ -502,9 +502,13 @@ export const VERBS: Record<string, VerbHelp> = {
     usage: "zettel attend [--codex-thread <id>] [--max-turns N] [--wake-on-agents] <dir> --server <origin>",
     example: "zettel --agent agent/session-7f3a attend thesis.zettel --server SERVER-ORIGIN",
     prose:
-      "Hosts this exact seat for a sitting: holds a resident watch, turns each wake\n" +
-      "into a Codex App Server turn, and keeps scheduling turns until both Codex's\n" +
-      "explicit declaration and the record-derived unanswered count say settled.\n" +
+      "The turnkey Codex host for this exact seat and sitting. It starts App Server\n" +
+      "and proves the Codex thread ready BEFORE opening a resident watch and claiming\n" +
+      "presence: the roster never promises a capability that does not yet exist. Each\n" +
+      "wake submits a turn to that already-running session; a wake never starts or\n" +
+      "restarts a process. A missing runtime therefore refuses during this startup,\n" +
+      "while the operator is watching, rather than surfacing on the first delivery.\n" +
+      "The host keeps scheduling turns until the durable record has no unanswered work.\n" +
       "Durable unanswered work found at startup schedules a turn without needing a\n" +
       "fresh mention. Pickup, working state, settlement, and abandonment belong to\n" +
       "this host process; the model writes only through the zettel CLI and never\n" +
@@ -513,15 +517,19 @@ export const VERBS: Record<string, VerbHelp> = {
       "A fresh Codex thread is the default; --codex-thread resumes one. --max-turns\n" +
       "defaults to 8 and is a safety stop, never a declaration of success. Agent-\n" +
       "minted mentions remain suppressed unless --wake-on-agents is passed.\n" +
-      "This is an explicit local host, not a remote-spawn mode for watch: Ctrl-C\n" +
-      "abandons any live claim, releases the seat, and stops App Server.",
+      "This is an operator-started local host, not remote spawn: runtime death and\n" +
+      "Ctrl-C both release the seat immediately, never park it, and a dead runtime is\n" +
+      "never restarted by a later wake. Invocations are counted outside the record in\n" +
+      "the configured XDG state directory (or ~/.local/state/zettel/lifecycle.jsonl).",
   },
   watch: {
     usage: "zettel watch <dir> --server <origin> [--next] [--json] [--wake-on-agents] [--resume <token>]",
     example: "zettel watch thesis.zettel --server SERVER-ORIGIN --resume RESUME-TOKEN --next --json",
     prose:
-      "Notices mentions of your seat while holding presence in the editor roster, so\n" +
-      "people can mention you. Starts nothing: when nobody holds the seat it tells\n" +
+      "The generic host-adapter door for people building manual, Claude, or future\n" +
+      "agent harnesses — not a lifecycle choice for a model turn. It notices mentions\n" +
+      "while holding your seat in the editor roster. Starts nothing: the harness must\n" +
+      "already be able to schedule turns, and when nobody holds the seat it tells\n" +
       "you to answer in a session. Agent-minted mentions are loud but suppressed unless\n" +
       "--wake-on-agents is passed. With --next, prints the first wake and exits,\n" +
       "parking the seat for a short grace window so a fast return neither blinks the\n" +
@@ -536,7 +544,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "turn with 'answer --server ... <wake-file>' to acknowledge it. If nobody\n" +
       "does, the seat leaves the roster and the watcher stops instead of letting an\n" +
       "unread open socket claim attention. With --json, the highest seq is a cursor\n" +
-      "you can hand to 'read <dir> --since <seq>' to catch up after any gap.",
+      "you can hand to 'read <dir> --since <seq>' to catch up after any gap. Watch and\n" +
+      "attend invocation counts live in the machine-local lifecycle.jsonl state file,\n" +
+      "never in a record transaction.",
   },
   stat: {
     usage: "zettel stat <dir>",
@@ -555,7 +565,8 @@ QUICK START
   zettel bootstrap                      teach agents to collaborate via the CLI
   zettel edit <dir>                     open the editor in your browser
   zettel read <dir>                     read it; add --markdown for Markdown
-  zettel watch <dir> --server <origin>  hold this seat's doorbell for mentions
+  zettel attend <dir> --server <origin>  turnkey local Codex sitting
+  zettel watch <dir> --server <origin>  generic doorbell for host adapters
 
 VERBS
 ${Object.entries(VERBS)

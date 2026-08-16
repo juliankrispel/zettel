@@ -7,6 +7,7 @@ import {
   type SettlementStatus,
 } from "../src/attend.ts";
 import type { Wake } from "../src/watch/decide.ts";
+import { routeWake } from "../src/watch/dispatch.ts";
 
 const SEAT = "agent/host-loop";
 const DIR = "/tmp/host-loop.zettel";
@@ -23,23 +24,29 @@ const status = (threads: readonly string[]): SettlementStatus => ({
   threads,
 });
 
-test("a delivered four-thread wake schedules turns until declaration and record agree, with no poll or chat nudge", async () => {
+const readyRuntime = {
+  start: async (): Promise<void> => {},
+  onExit: (_listener: (error: Error) => void): void => {},
+};
+
+test("a delivered four-thread wake schedules turns until the durable record is clear, with no poll or chat nudge", async () => {
   let deliver: ((wakes: readonly Wake[]) => void) | undefined;
   let live = status(["thread-a", "thread-b", "thread-c"]);
   const prompts: string[] = [];
   const pickedUp: string[][] = [];
-  let declarations = 0;
+  let clears = 0;
 
   const host: AttendHost = {
+    ...readyRuntime,
     runTurn: async (prompt): Promise<AttendTurnResult> => {
       prompts.push(prompt);
       if (prompts.length === 2) live = status([]);
-      return { declaration: "settled", summary: `turn ${prompts.length}` };
+      return { summary: `turn ${prompts.length}` };
     },
     close: async () => {},
   };
 
-  const loop = startAttendLoop({
+  const loop = await startAttendLoop({
     dir: DIR,
     seat: SEAT,
     maxTurns: 4,
@@ -50,7 +57,7 @@ test("a delivered four-thread wake schedules turns until declaration and record 
     host,
     pickup: async (wakes) => { pickedUp.push(wakes.map((wake) => wake.file)); },
     settlement: async () => live,
-    declareSettled: async () => { declarations += 1; },
+    clearLiveState: async () => { clears += 1; },
     abandon: async () => assert.fail("a healthy interaction must not be abandoned"),
     log: () => {},
   });
@@ -64,7 +71,7 @@ test("a delivered four-thread wake schedules turns until declaration and record 
   for (const wake of burst) assert.match(prompts[0]!, new RegExp(wake.file));
   assert.match(prompts[1]!, /3 unanswered/i);
   assert.match(prompts[1]!, /thread-a/);
-  assert.equal(declarations, 1, "only agreement between attestation and record settles the sitting");
+  assert.equal(clears, 1, "only a clear durable record clears the host's live state");
   await loop.stop();
 });
 
@@ -75,7 +82,7 @@ test("a host failure abandons visibly, clears ownership, and stops the watcher",
   const abandoned: string[] = [];
   const fatals: Error[] = [];
 
-  const loop = startAttendLoop({
+  const loop = await startAttendLoop({
     dir: DIR,
     seat: SEAT,
     maxTurns: 2,
@@ -84,12 +91,13 @@ test("a host failure abandons visibly, clears ownership, and stops the watcher",
       return { stop: () => { watchStops += 1; } };
     },
     host: {
+      ...readyRuntime,
       runTurn: async () => { throw new Error("app server vanished"); },
       close: async () => { hostCloses += 1; },
     },
     pickup: async () => {},
     settlement: async () => status(["thread-a"]),
-    declareSettled: async () => assert.fail("a failed host cannot settle"),
+    clearLiveState: async () => assert.fail("a failed host cannot clear live state"),
     abandon: async (reason) => { abandoned.push(reason); },
     onFatal: (error) => { fatals.push(error); },
     log: () => {},
@@ -108,7 +116,7 @@ test("a host failure abandons visibly, clears ownership, and stops the watcher",
 test("startup reconciles durable unanswered work without waiting for another mention", async () => {
   let turns = 0;
   let live = status(["thread-before-host"]);
-  const loop = startAttendLoop({
+  const loop = await startAttendLoop({
     dir: DIR,
     seat: SEAT,
     maxTurns: 2,
@@ -118,17 +126,18 @@ test("startup reconciles durable unanswered work without waiting for another men
       return { stop: () => {} };
     },
     host: {
+      ...readyRuntime,
       runTurn: async (prompt) => {
         turns += 1;
         assert.match(prompt, /No fresh wake was required/);
         live = status([]);
-        return { declaration: "settled", summary: "reconciled existing thread" };
+        return { summary: "reconciled existing thread" };
       },
       close: async () => {},
     },
     pickup: async (wakes) => assert.equal(wakes.length, 0),
     settlement: async () => live,
-    declareSettled: async () => {},
+    clearLiveState: async () => {},
     abandon: async () => {},
     log: () => {},
   });
@@ -142,7 +151,7 @@ test("a terminal watcher refusal fails the host without clearing another holder'
   let stops = 0;
   let closes = 0;
   const fatals: Error[] = [];
-  const loop = startAttendLoop({
+  const loop = await startAttendLoop({
     dir: DIR,
     seat: SEAT,
     maxTurns: 2,
@@ -152,12 +161,13 @@ test("a terminal watcher refusal fails the host without clearing another holder'
       return { stop: () => { stops += 1; } };
     },
     host: {
+      ...readyRuntime,
       runTurn: async () => assert.fail("a refused seat cannot start a model turn"),
       close: async () => { closes += 1; },
     },
     pickup: async () => {},
     settlement: async () => status(["belongs-to-the-existing-holder"]),
-    declareSettled: async () => {},
+    clearLiveState: async () => {},
     abandon: async () => assert.fail("this host never acquired work, so it must not clear another holder"),
     onFatal: (error) => { fatals.push(error); },
     log: () => {},
@@ -176,7 +186,7 @@ test("a terminal watcher failure interrupts an active model turn instead of wait
   let watchStops = 0;
   let hostCloses = 0;
   const fatals: Error[] = [];
-  const loop = startAttendLoop({
+  const loop = await startAttendLoop({
     dir: DIR,
     seat: SEAT,
     maxTurns: 2,
@@ -186,6 +196,7 @@ test("a terminal watcher failure interrupts an active model turn instead of wait
       return { stop: () => { watchStops += 1; } };
     },
     host: {
+      ...readyRuntime,
       runTurn: () => new Promise<AttendTurnResult>((_resolve, reject) => { rejectTurn = reject; }),
       close: async () => {
         hostCloses += 1;
@@ -194,7 +205,7 @@ test("a terminal watcher failure interrupts an active model turn instead of wait
     },
     pickup: async () => {},
     settlement: async () => status(["active-thread"]),
-    declareSettled: async () => assert.fail("a terminal watcher cannot settle"),
+    clearLiveState: async () => assert.fail("a terminal watcher cannot clear live state"),
     abandon: async () => {},
     onFatal: (error) => { fatals.push(error); },
     log: () => {},
@@ -214,7 +225,7 @@ test("the turn limit abandons loudly and is never mistaken for settlement", asyn
   let turns = 0;
   const abandoned: string[] = [];
   const fatals: Error[] = [];
-  const loop = startAttendLoop({
+  const loop = await startAttendLoop({
     dir: DIR,
     seat: SEAT,
     maxTurns: 2,
@@ -223,15 +234,16 @@ test("the turn limit abandons loudly and is never mistaken for settlement", asyn
       return { stop: () => {} };
     },
     host: {
+      ...readyRuntime,
       runTurn: async () => {
         turns += 1;
-        return { declaration: "continue", summary: "more work remains" };
+        return { summary: "more work remains" };
       },
       close: async () => {},
     },
     pickup: async () => {},
     settlement: async () => status(["still-open"]),
-    declareSettled: async () => assert.fail("the safety limit cannot declare success"),
+    clearLiveState: async () => assert.fail("the safety limit cannot clear live state"),
     abandon: async (reason) => { abandoned.push(reason); },
     onFatal: (error) => { fatals.push(error); },
     log: () => {},
@@ -248,8 +260,8 @@ test("a wake arriving during a long turn is acknowledged immediately but its mod
   let releaseFirst: (() => void) | undefined;
   const pickedUp: string[] = [];
   const prompts: string[] = [];
-  let declarations = 0;
-  const loop = startAttendLoop({
+  let clears = 0;
+  const loop = await startAttendLoop({
     dir: DIR,
     seat: SEAT,
     maxTurns: 2,
@@ -258,18 +270,19 @@ test("a wake arriving during a long turn is acknowledged immediately but its mod
       return { stop: () => {} };
     },
     host: {
+      ...readyRuntime,
       runTurn: async (prompt) => {
         prompts.push(prompt);
         if (prompts.length === 1) await new Promise<void>((resolve) => { releaseFirst = resolve; });
-        return { declaration: "settled", summary: "done" };
+        return { summary: "done" };
       },
       close: async () => {},
     },
     pickup: async (wakes) => { pickedUp.push(...wakes.map((wake) => wake.file)); },
     settlement: async () => status([]),
-    declareSettled: async () => {
+    clearLiveState: async () => {
       assert.equal(prompts.length, 2, "live state stays claimed until every queued model turn finishes");
-      declarations += 1;
+      clears += 1;
     },
     abandon: async () => {},
     log: () => {},
@@ -284,7 +297,7 @@ test("a wake arriving during a long turn is acknowledged immediately but its mod
   releaseFirst!();
   await loop.drained();
   assert.equal(prompts.length, 2);
-  assert.equal(declarations, 1, "the first turn cannot clear the second wake's working claim");
+  assert.equal(clears, 1, "the first turn cannot clear the second wake's working claim");
   await loop.stop();
 });
 
@@ -293,7 +306,7 @@ test("operator stop waits for an in-flight pickup before clearing, so a late cla
   let finishPickup: (() => void) | undefined;
   let pickupFinished = false;
   let abandoned = 0;
-  const loop = startAttendLoop({
+  const loop = await startAttendLoop({
     dir: DIR,
     seat: SEAT,
     maxTurns: 2,
@@ -302,6 +315,7 @@ test("operator stop waits for an in-flight pickup before clearing, so a late cla
       return { stop: () => {} };
     },
     host: {
+      ...readyRuntime,
       runTurn: async () => assert.fail("stop happens before the model turn"),
       close: async () => {},
     },
@@ -310,7 +324,7 @@ test("operator stop waits for an in-flight pickup before clearing, so a late cla
       pickupFinished = true;
     },
     settlement: async () => status(["still-open"]),
-    declareSettled: async () => {},
+    clearLiveState: async () => {},
     abandon: async () => {
       assert.equal(pickupFinished, true, "clear must happen after the claim POST finishes");
       abandoned += 1;
@@ -324,4 +338,126 @@ test("operator stop waits for an in-flight pickup before clearing, so a late cla
   finishPickup!();
   await stopping;
   assert.equal(abandoned, 1);
+});
+
+test("runtime capability is ready before presence is claimed, and one start serves every wake", async () => {
+  const order: string[] = [];
+  let deliver: ((wakes: readonly Wake[]) => void) | undefined;
+  let starts = 0;
+  let turns = 0;
+  const host = {
+    start: async () => { starts += 1; order.push("runtime-ready"); },
+    onExit: (_listener: (error: Error) => void) => {},
+    runTurn: async () => {
+      turns += 1;
+      return { summary: "done" };
+    },
+    close: async () => {},
+  };
+  const loop = await startAttendLoop({
+    dir: DIR,
+    seat: SEAT,
+    maxTurns: 2,
+    startWatch: (onWakes) => {
+      order.push("seat-claimed");
+      deliver = onWakes;
+      return { stop: () => {} };
+    },
+    host,
+    pickup: async () => {},
+    settlement: async () => status([]),
+    clearLiveState: async () => {},
+    abandon: async () => {},
+    log: () => {},
+  });
+  assert.deepEqual(order, ["runtime-ready", "seat-claimed"]);
+  deliver!(burst.slice(0, 1));
+  await loop.drained();
+  deliver!(burst.slice(1, 2));
+  await loop.drained();
+  assert.equal(starts, 1, "wakes submit turns to the runtime the operator already started");
+  assert.equal(turns, 2);
+  await loop.stop();
+});
+
+test("runtime absence refuses before the watcher can claim presence", async () => {
+  let claims = 0;
+  const host = {
+    start: async () => { throw new Error("codex executable missing"); },
+    onExit: (_listener: (error: Error) => void) => {},
+    runTurn: async () => assert.fail("an unavailable runtime cannot receive a turn"),
+    close: async () => {},
+  };
+  await assert.rejects(
+    async () => await startAttendLoop({
+      dir: DIR,
+      seat: SEAT,
+      maxTurns: 2,
+      startWatch: () => {
+        claims += 1;
+        return { stop: () => {} };
+      },
+      host,
+      pickup: async () => {},
+      settlement: async () => status([]),
+      clearLiveState: async () => {},
+      abandon: async () => {},
+      log: () => {},
+    }),
+    /codex executable missing/,
+  );
+  assert.equal(claims, 0, "absence refuses while the operator is watching, before presence opens");
+});
+
+test("runtime death takes the goodbye path; later wakes neither restart nor miss the no-holder line", async () => {
+  let deliver: ((wakes: readonly Wake[]) => void) | undefined;
+  let runtimeDied: ((error: Error) => void) | undefined;
+  let seatHeld = false;
+  let starts = 0;
+  let turns = 0;
+  let leaves = 0;
+  const fatals: Error[] = [];
+  const host = {
+    start: async () => { starts += 1; },
+    onExit: (listener: (error: Error) => void) => { runtimeDied = listener; },
+    runTurn: async () => {
+      turns += 1;
+      return { summary: "done" };
+    },
+    close: async () => {},
+  };
+  const loop = await startAttendLoop({
+    dir: DIR,
+    seat: SEAT,
+    maxTurns: 2,
+    startWatch: (onWakes, onReady) => {
+      seatHeld = true;
+      deliver = onWakes;
+      onReady();
+      return {
+        stop: () => assert.fail("runtime death is a goodbye, not a best-effort stop"),
+        leave: async () => { leaves += 1; seatHeld = false; },
+      };
+    },
+    host,
+    pickup: async () => {},
+    settlement: async () => status([]),
+    clearLiveState: async () => {},
+    abandon: async () => {},
+    onFatal: (error) => { fatals.push(error); },
+    log: () => {},
+  });
+  assert.ok(runtimeDied, "attend must subscribe to runtime death before it claims the seat");
+  runtimeDied!(new Error("App Server exited 23"));
+  await loop.drained();
+  assert.equal(leaves, 1);
+  assert.equal(seatHeld, false);
+  assert.match(fatals[0]!.message, /exited 23/);
+
+  deliver!(burst.slice(0, 1));
+  await loop.drained();
+  assert.equal(starts, 1, "a wake after death cannot restart the runtime");
+  assert.equal(turns, 0);
+  const route = routeWake(SEAT, { reachable: true, seats: new Set(), failure: null }, burst.slice(0, 1));
+  assert.match(route.line, /no holder for/);
 });

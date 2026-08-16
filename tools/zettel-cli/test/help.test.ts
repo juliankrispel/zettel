@@ -81,6 +81,20 @@ test("image help exposes placement, its option boundary, and the reusable asset 
   assert.match(image.prose, /receipt prints the reusable asset path/);
 });
 
+test("human lifecycle help keeps the turnkey and generic adapter doors unambiguous", () => {
+  const attend = VERBS["attend"]!.prose;
+  assert.match(attend, /turnkey Codex host/);
+  assert.match(attend, /ready BEFORE opening a resident watch and claiming/);
+  assert.match(attend, /wake never starts or\s+restarts a process/);
+  assert.match(attend, /runtime death and\s+Ctrl-C both release the seat immediately, never park it/);
+
+  const watch = VERBS["watch"]!.prose;
+  assert.match(watch, /generic host-adapter door/);
+  assert.match(watch, /manual, Claude, or future\s+agent harnesses/);
+  assert.match(watch, /not a lifecycle choice for a model turn/);
+  assert.match(watch, /Starts nothing/);
+});
+
 test("revise help states the comment-anchor consequence without making prose immutable", () => {
   const prose = VERBS["revise"]!.prose;
   assert.match(prose, /Comment anchors never make prose\s+immutable/);

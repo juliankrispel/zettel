@@ -4,12 +4,15 @@ import type { SettlementStatus } from "./interaction-state.ts";
 export type { SettlementStatus } from "./interaction-state.ts";
 
 export interface AttendTurnResult {
-  /** The model's explicit claim. The record is checked independently before it is believed. */
-  readonly declaration: "continue" | "settled";
+  /** Human-readable terminal report; completion itself is derived from the record. */
   readonly summary: string;
 }
 
 export interface AttendHost {
+  /** Establish the operator-authorized runtime and session before any presence is claimed. */
+  start(): Promise<void>;
+  /** Unexpected runtime death. Expected close() must not notify this channel. */
+  onExit(listener: (error: Error) => void): void;
   runTurn(prompt: string): Promise<AttendTurnResult>;
   close(): Promise<void>;
 }
@@ -36,7 +39,7 @@ export interface AttendLoopOptions {
   /** Host-owned acknowledgement/working state, performed before the model is asked to act. */
   readonly pickup: (wakes: readonly Wake[]) => Promise<void>;
   readonly settlement: () => Promise<SettlementStatus>;
-  readonly declareSettled: (summary: string) => Promise<void>;
+  readonly clearLiveState: (summary: string) => Promise<void>;
   readonly abandon: (reason: string) => Promise<void>;
   readonly log: (line: string) => void;
   readonly onFatal?: (error: Error) => void;
@@ -53,21 +56,20 @@ const wakePrompt = (dir: string, seat: string, cli: string, wakes: readonly Wake
   "Answer the wake file(s), then reconcile every involved thread where somebody else spoke last.",
   `Use only this CLI for record writes: ${cli}`,
   "Do not pass --server; this host owns acknowledgement and live state.",
-  "Complete assigned document work, report it on-thread, or explicitly defer it on-thread before declaring settlement.",
-  "Return the required structured result. Use declaration=settled only when the interaction is genuinely complete; otherwise use continue.",
+  "Complete assigned document work and report it on-thread, or explicitly defer it on-thread, before ending the turn.",
+  "Return the required structured summary. The host, not this turn, decides whether durable work remains.",
 ].join("\n");
 
 const continuationPrompt = (
   dir: string,
   seat: string,
-  result: AttendTurnResult,
   record: SettlementStatus,
 ): string => [
   `Continue the Zettel interaction for ${seat} in ${dir}.`,
-  `Your previous declaration was ${result.declaration}; the independent record check reports ` +
-    `${record.unansweredCount} unanswered turn${record.unansweredCount === 1 ? "" : "s"}.`,
+  `The independent record check reports ${record.unansweredCount} unanswered ` +
+    `turn${record.unansweredCount === 1 ? "" : "s"}.`,
   ...(record.threads.length === 0 ? [] : [`Threads still owed: ${record.threads.join(", ")}`]),
-  "Do not stop at a final message. Read the named threads, keep interacting, and return declaration=settled only after the record is clear and assigned work is reported or deferred on-thread.",
+  "Read the named threads and keep interacting. Finish assigned work and report or defer it on-thread before ending the turn.",
 ].join("\n");
 
 const asError = (error: unknown): Error => error instanceof Error ? error : new Error(String(error));
@@ -82,13 +84,13 @@ const driveInteraction = async (opts: AttendLoopOptions, wakes: readonly Wake[])
     if (record.seat !== opts.seat) {
       throw new Error(`settlement status belongs to ${record.seat}, not hosted seat ${opts.seat}`);
     }
-    if (result.declaration === "settled" && record.settled) {
-      opts.log(`settled after ${turn} Codex turn${turn === 1 ? "" : "s"}: ${result.summary}`);
+    if (record.settled) {
+      opts.log(`record clear after ${turn} Codex turn${turn === 1 ? "" : "s"}: ${result.summary}`);
       return result.summary;
     }
-    prompt = continuationPrompt(opts.dir, opts.seat, result, record);
+    prompt = continuationPrompt(opts.dir, opts.seat, record);
   }
-  throw new Error(`reached the ${opts.maxTurns}-turn safety limit without a valid settlement declaration`);
+  throw new Error(`reached the ${opts.maxTurns}-turn safety limit while durable unanswered work remained`);
 };
 
 /**
@@ -96,7 +98,7 @@ const driveInteraction = async (opts: AttendLoopOptions, wakes: readonly Wake[])
  * entered only by the explicit attended-host verb and wires the callback the field incident was
  * missing. Wakes are serialized so one seat never has two Codex turns writing concurrently.
  */
-export const startAttendLoop = (opts: AttendLoopOptions): AttendLoop => {
+export const startAttendLoop = async (opts: AttendLoopOptions): Promise<AttendLoop> => {
   let stopped = false;
   let operatorStopping = false;
   // Accepted batches whose host-owned live state has not reached settlement yet. A count, not a
@@ -111,6 +113,7 @@ export const startAttendLoop = (opts: AttendLoopOptions): AttendLoop => {
   const liveStateInFlight = new Set<Promise<Error | null>>();
   let idleWaiters: Array<() => void> = [];
   let watcher: Watcher | null = null;
+  let seatClaimed = false;
 
   const settleIdle = (): void => {
     if (pending !== 0) return;
@@ -123,6 +126,19 @@ export const startAttendLoop = (opts: AttendLoopOptions): AttendLoop => {
     if (hostClosed) return;
     hostClosed = true;
     await opts.host.close();
+  };
+
+  const leaveWatcher = async (): Promise<void> => {
+    if (watcher === null) return;
+    if (!seatClaimed) {
+      // A refused or not-yet-confirmed claim is not ours to release. In particular, a 423 means
+      // another live process owns this exact seat; POSTing release here would evict the innocent.
+      watcher.stop(false);
+      return;
+    }
+    if (watcher.leave !== undefined) await watcher.leave();
+    else watcher.stop();
+    seatClaimed = false;
   };
 
   const queueLiveState = (action: () => Promise<void>): Promise<Error | null> => {
@@ -142,7 +158,7 @@ export const startAttendLoop = (opts: AttendLoopOptions): AttendLoop => {
     // Only the last accepted batch may clear the seat. When another batch is already queued, its
     // delivery-time pickup remains the current claim until that batch reaches settlement too.
     if (openWork === 1) {
-      const clearError = await queueLiveState(() => opts.declareSettled(summary));
+      const clearError = await queueLiveState(() => opts.clearLiveState(summary));
       if (clearError !== null) throw clearError;
     }
     openWork -= 1;
@@ -155,7 +171,11 @@ export const startAttendLoop = (opts: AttendLoopOptions): AttendLoop => {
     // Refuse new delivery before waiting for bounded live-state requests. Otherwise Promise.all
     // could miss a pickup added after it took its snapshot.
     stopped = true;
-    watcher?.stop();
+    try {
+      await leaveWatcher();
+    } catch (leaveError) {
+      cause.message += `; seat goodbye also failed: ${asError(leaveError).message}`;
+    }
     // A later wake may already be posting its working claim while an earlier model turn fails.
     // Let those bounded pickup requests finish before clearing, or a late POST can resurrect the
     // claim after abandonment appeared to succeed.
@@ -215,6 +235,7 @@ export const startAttendLoop = (opts: AttendLoopOptions): AttendLoop => {
 
   let startupReconciliationScheduled = false;
   const ready = (): void => {
+    seatClaimed = true;
     if (startupReconciliationScheduled || opts.reconcileOnStart !== true) return;
     startupReconciliationScheduled = true;
     pending += 1;
@@ -251,8 +272,39 @@ export const startAttendLoop = (opts: AttendLoopOptions): AttendLoop => {
       });
   };
 
-  // Subscribe synchronously. A wake emitted during startup is accepted onto `tail` and cannot run
-  // until this call stack returns, by which point `watcher` has been assigned for fatal cleanup.
+  // CAPABILITY BEFORE PRESENCE. Dispatch routes on the roster, so a seat claim is a promise that
+  // this process can accept work now. Starting the runtime after the claim would leave a window
+  // where a wake is "delivered" to nobody; it would also defer a missing binary from the human's
+  // startup command to the worst possible moment, the first delivery.
+  const startup = { failure: null as Error | null };
+  opts.host.onExit((error) => {
+    if (watcher === null) {
+      startup.failure ??= error;
+      return;
+    }
+    terminal(error);
+  });
+  try {
+    await opts.host.start();
+  } catch (error) {
+    stopped = true;
+    const cause = asError(error);
+    try { await closeHost(); } catch (closeError) {
+      cause.message += `; runtime shutdown also failed: ${asError(closeError).message}`;
+    }
+    throw new Error(`runtime unavailable before seat claim: ${cause.message}`);
+  }
+  if (startup.failure !== null) {
+    stopped = true;
+    try { await closeHost(); } catch (closeError) {
+      startup.failure.message += `; runtime shutdown also failed: ${asError(closeError).message}`;
+    }
+    throw new Error(`runtime exited before seat claim: ${startup.failure.message}`);
+  }
+
+  // Subscribe only after start() proved the runtime and session ready. A wake emitted during
+  // watcher startup is accepted onto `tail` and cannot run until this stack returns, by which
+  // point `watcher` has been assigned for fatal cleanup.
   watcher = opts.startWatch(accept, ready, terminal);
 
   return {
@@ -262,11 +314,16 @@ export const startAttendLoop = (opts: AttendLoopOptions): AttendLoop => {
     stop: async () => {
       operatorStopping = true;
       stopped = true;
-      watcher?.stop();
       let stopError: Error | null = null;
-      // Close first: if a turn is active this interrupts it, and the queued catch recognizes the
-      // operator stop rather than reporting a host crash. Waiting for `tail` first would make
-      // Ctrl-C wait for the very model turn it is intended to stop.
+      // Withdraw presence before removing capability. No new wake can be routed to a runtime the
+      // operator is closing, and this explicit goodbye never consumes one-shot park semantics.
+      try {
+        await leaveWatcher();
+      } catch (error) {
+        stopError ??= asError(error);
+      }
+      // Close before awaiting the model tail: this interrupts an active turn, whose queued catch
+      // recognizes the operator stop rather than reporting a host crash.
       try {
         await closeHost();
       } catch (error) {

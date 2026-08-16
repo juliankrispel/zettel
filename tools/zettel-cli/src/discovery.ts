@@ -34,9 +34,8 @@ const SERVER_FILE = "server.json";
  *
  * The same idiom as `defaultConfigDir` in `seat.ts`, one shelf over. It lives HERE rather than
  * beside `defaultConfigDir` because `seat.ts` is about who is writing and this is about what is
- * running: the only reason a state dir exists in this CLI is the discovery file, and a helper
- * with exactly one caller reads better next to it. If a second kind of state ever appears, that
- * is the moment to lift it out -- not before.
+ * running. Discovery and lifecycle invocation counts are both machine-local process facts, so
+ * they share this directory; neither belongs in a document's append-only transaction history.
  */
 export const defaultStateDir = (env: NodeJS.ProcessEnv = process.env): string => {
   const xdg = env["XDG_STATE_HOME"];

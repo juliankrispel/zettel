@@ -105,7 +105,9 @@ export interface WatchOpts {
 }
 
 export interface Watcher {
-  stop(): void;
+  stop(release?: boolean): void;
+  /** Awaited GOODBYE for hosts: release the seat, then close presence. */
+  leave?(): Promise<void>;
 }
 
 /** The client's own word about where it got to: `<epoch>.<streamSeq>`, or null before any hello
@@ -116,20 +118,15 @@ export interface Watcher {
 export const resumeTokenOf = (stream: { cursor: number; epoch: string | null }): string | null =>
   stream.epoch === null ? null : `${stream.epoch}.${stream.cursor}`;
 
-// BEST EFFORT BY DESIGN: if this POST fails, the connection just falls through to a park on the
-// butler side, and that is the correct fallback rather than a degraded case to work around — "I
-// could not even say goodbye" IS a severance, and a park is exactly what a severance gets. Never
-// awaited on the exit path (`stop()` fires this with `void`), and never allowed to throw past its
-// own try: a goodbye that blocks or crashes the exit it is trying to make polite would be worse
-// than the silent one.
+// `stop()` treats this as best effort for the generic doorbell; `leave()` exposes the same POST as
+// an awaited operation for a host whose runtime death is a known GOODBYE, never a severance.
 const releaseSeat = async (butler: string, seat: string): Promise<void> => {
-  try {
-    await fetch(`${butler.replace(/\/$/, "")}/seat/release`, {
-      method: "POST",
-      body: JSON.stringify({ seat }),
-      signal: AbortSignal.timeout(1500),
-    });
-  } catch { /* a severance is the fallback, and it is the safe one */ }
+  const response = await fetch(`${butler.replace(/\/$/, "")}/seat/release`, {
+    method: "POST",
+    body: JSON.stringify({ seat }),
+    signal: AbortSignal.timeout(1500),
+  });
+  if (!response.ok) throw new Error(`seat release failed: HTTP ${response.status}`);
 };
 
 interface ButlerTxnEvent {
@@ -534,6 +531,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   };
   const onTerminal = opts?.onTerminal ?? (() => {});
   let stopped = false;
+  let leaving: Promise<void> | null = null;
   let presence: Watcher = { stop: () => {} };
   let feed: Feed = { stop: () => {} };
   // `release` distinguishes an EXPLICIT GOODBYE (the default, and what a bare `.stop()` call —
@@ -544,9 +542,29 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const stop = (release = true): void => {
     if (stopped) return;
     stopped = true;
-    if (release && butler !== null) void releaseSeat(butler, self);
+    if (release && butler !== null) void releaseSeat(butler, self).catch(() => {
+      // A generic watcher that cannot say goodbye is severed. Resident mode requests no park;
+      // one-shot delivery calls stop(false) and deliberately keeps its bounded turnaround park.
+    });
     feed.stop();
     presence.stop();
+  };
+
+  const leave = (): Promise<void> => {
+    if (leaving !== null) return leaving;
+    if (stopped) return Promise.resolve();
+    stopped = true;
+    // Stop accepting work first, but keep the presence socket open until the Butler has processed
+    // the explicit release. This is its gate-5a "release before close" goodbye path.
+    feed.stop();
+    leaving = (async () => {
+      try {
+        if (butler !== null) await releaseSeat(butler, self);
+      } finally {
+        presence.stop();
+      }
+    })();
+    return leaving;
   };
 
   // Both branches now end the same way: a line, and nothing else. The verb's whole output is what
@@ -581,6 +599,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const seen = new Set(listTxnFiles(txnsDir));
   let eventDispatch = Promise.resolve();
   const routeEvent = (wake: Wake): void => {
+    if (stopped) return;
     if (opts?.onNext !== undefined) {
       // STOP FIRST, THEN PRINT — the order is load-bearing, not tidiness. `onNext` is the CLI's
       // `printWake`, which loads the record and reads threads synchronously before its first
@@ -642,5 +661,6 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
 
   return {
     stop,
+    leave,
   };
 };
