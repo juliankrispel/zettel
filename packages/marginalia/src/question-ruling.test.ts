@@ -1,5 +1,10 @@
-import { apply, arrayStore, attributesAt, createAllocator, marker, text, tx, type Doc, type PositionId } from "@zettel/model";
-import { questionMarkOps } from "./comments.js";
+import {
+  apply, arrayStore, attributesAt, createAllocator, marker, text, tx, spliceAt, isDeleted, offsetOf,
+  type Doc, type PositionId,
+} from "@zettel/model";
+import { questionMarkOps, buildQuestionRuling } from "./comments.js";
+import { mentionedSeats, readThreads } from "./index.js";
+import { positionCount } from "@zettel/model";
 import { expect, test } from "vitest";
 
 // One paragraph at offset 0 (its marker), text "opt" at 1..4.
@@ -54,4 +59,71 @@ test("marks keep changing hands in both directions, including the retirement-req
   expect(ops.length).toBeGreaterThan(1); // a retirement, then the add
   const c = apply(b, tx({ origin: "mark", agent: "aaa" }, ...ops));
   expect(attributesAt(c, 0)["chosen"]).toBe(false);
+});
+
+// A question block and one option block, both with text. Returns the SAME allocator used to
+// mint the seed's own ids — a fresh `createAllocator("julian")` per test would start back at
+// counter 0 and collide with ids the seed already minted for that agent (marginalia.test.ts's
+// own `seed()` returns `alloc` for exactly this reason: one allocator per agent per continuity,
+// never two independent instances racing over the same counter space).
+const seedQuestion = (agent: string) => {
+  const alloc = createAllocator(agent);
+  const qId = alloc.alloc(1)[0]!;
+  const qText = alloc.alloc(3)[0]!;
+  const oId = alloc.alloc(1)[0]!;
+  const oText = alloc.alloc(3)[0]!;
+  const doc: Doc = {
+    store: arrayStore([marker(qId, "paragraph"), text(qText, "ask"), marker(oId, "list-item"), text(oText, "yes")]),
+    markOps: [],
+  };
+  return { doc, alloc, question: { markerOffset: 0, markerId: qId }, option: { markerOffset: 4, markerId: oId } };
+};
+
+test("one transaction carries the ruling, the decision, the thread and the reply", () => {
+  const s = seedQuestion("julian");
+  const { txn, thread } = buildQuestionRuling(s.doc, "julian", s.alloc, {
+    question: s.question, option: s.option, asker: "cc/asker", optionText: "yes",
+  });
+  const after = apply(s.doc, txn);
+
+  expect(attributesAt(after, s.option.markerOffset)["chosen"]).toBe(true);
+  expect(attributesAt(after, s.question.markerOffset)["status"]).toBe("decided");
+  const threads = readThreads(after);
+  expect(threads.map((t) => t.handle)).toContain(thread);
+});
+
+// THE DOORBELL, from the envelope alone — this is what `decideWake` will see.
+test("the transaction mentions the asker's seat", () => {
+  const s = seedQuestion("julian");
+  const { txn } = buildQuestionRuling(s.doc, "julian", s.alloc, {
+    question: s.question, option: s.option, asker: "cc/asker", optionText: "yes",
+  });
+  expect(mentionedSeats({ ops: txn.ops })).toContain("cc/asker");
+});
+
+// A question posed WITHOUT status=open still decides. The bare-add path, end to end.
+test("a question with no status mark at all rules to decided", () => {
+  const s = seedQuestion("julian");
+  const { txn } = buildQuestionRuling(s.doc, "julian", s.alloc, {
+    question: s.question, option: s.option, asker: "cc/asker", optionText: "yes",
+  });
+  expect(attributesAt(apply(s.doc, txn), s.question.markerOffset)["status"]).toBe("decided");
+});
+
+// ABSENCE REFUSES; IT NEVER SUBSTITUTES.
+test("a tap on a removed option refuses and mints nothing", () => {
+  const s = seedQuestion("julian");
+  const alloc = s.alloc;
+  // Remove the option block's marker, so its id is TOMBSTONED (not "never seen").
+  const removed = apply(s.doc, tx({ origin: "delete", agent: "julian" },
+    spliceAt(s.doc, s.option.markerOffset, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!)));
+  // Prove the fixture before the property: the guard under test is isDeleted, so the id must be
+  // deleted AND still resolvable — which is exactly what makes offsetOf===null the wrong guard.
+  expect(isDeleted(removed, s.option.markerId)).toBe(true);
+  expect(offsetOf(removed, s.option.markerId)).not.toBeNull();
+  const before = positionCount(removed);
+  expect(() => buildQuestionRuling(removed, "julian", alloc, {
+    question: s.question, option: s.option, asker: "cc/asker", optionText: "yes",
+  })).toThrow(/removed|not live/i);
+  expect(positionCount(removed)).toBe(before);
 });

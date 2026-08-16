@@ -119,6 +119,63 @@ export const questionMarkOps = (
   return ops;
 };
 
+export interface RulingInput {
+  readonly question: RulingTarget;
+  readonly option: RulingTarget;
+  /** The seat to summon — the question block's author. */
+  readonly asker: string;
+  readonly optionText: string;
+}
+
+/**
+ * THE TAP: three acts, one transaction.
+ *
+ * No existing verb does thread-plus-reply in one transaction — `zettel comment --text` mints both
+ * and then writes TWO files (tools/zettel-cli/src/index.ts:473-481), which buys whole-write
+ * refusal but not atomicity. Gate 2 asks for atomicity, so the acts are composed here.
+ *
+ * The two-step is the one `buildAppendOps` and `buildReplyRich` already use: build the splice,
+ * apply it locally to derive the doc the next ops must anchor against, then ship every op in one
+ * `tx()`. `buildReplyRich` resolves its thread through `bodyDocOf(doc, ...)`, and the island this
+ * transaction creates is not in the pre-transaction doc — hence `postComment`.
+ *
+ * The mention is MINTED, not parsed: `objects` carries the seat structurally, so an asker absent
+ * from any roster is still summoned. `parseMentions` would silently emit plain text for them.
+ *
+ * A removed option REFUSES. Liveness is `isDeleted` — `offsetOf(...) === null` means "never seen",
+ * and a tombstoned id still resolves to a collapse point, so that guard would mark a corpse.
+ */
+export const buildQuestionRuling = (
+  doc: Doc, agent: AgentId, alloc: Allocator, input: RulingInput,
+): { txn: Transaction; thread: string } => {
+  for (const [name, t] of [["question", input.question], ["option", input.option]] as const) {
+    if (isDeleted(doc, t.markerId)) {
+      throw new Error(
+        `zettel: the ${name} block was removed from this record — nothing was written. ` +
+        "Re-read the record for a live handle.",
+      );
+    }
+  }
+
+  const chosenOps = questionMarkOps(doc, alloc, input.option, "chosen", true);
+  const statusOps = questionMarkOps(doc, alloc, input.question, "status", "decided");
+
+  const comment = buildComment(doc, agent, alloc, input.question.markerOffset, input.question.markerOffset + 1);
+  const postComment = apply(doc, comment.txn);
+
+  const body: ReplyInputBlock = {
+    text: `${input.optionText} `,
+    spans: [],
+    objects: [{ offset: input.optionText.length + 1, seat: input.asker }],
+  };
+  const reply = buildReplyRich(postComment, agent, alloc, comment.handle, [body]);
+
+  return {
+    txn: tx(meta("ruling", agent), ...chosenOps, ...statusOps, ...comment.txn.ops, ...reply.ops),
+    thread: comment.handle,
+  };
+};
+
 // Append a reply block (one paragraph) to the thread's `body` slot via a path-scoped splice.
 export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, body: string): Transaction =>
   buildReplyRich(doc, agent, alloc, handle, [{ text: body, spans: [] }]);
