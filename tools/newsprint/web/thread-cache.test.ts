@@ -20,7 +20,7 @@ const threadedRecord = (n: number) => {
   const c = new Client("julian", base);
   const handles: string[] = [];
   for (let i = 0; i < n; i++) {
-    handles.push(c.comment(1 + i, 2 + i, 1_785_000_000_000 + i).handle);
+    handles.push(c.comment(1 + i, 2 + i, "test", 1_785_000_000_000 + i).handle);
   }
   return { doc: c.doc, handles, client: c };
 };
@@ -31,7 +31,7 @@ const threadedRecord = (n: number) => {
 const spanningRecord = (from: number, to: number) => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const handle = c.comment(from, to, 1_785_000_000_000).handle;
+  const handle = c.comment(from, to, "test", 1_785_000_000_000).handle;
   return { doc: c.doc, handle };
 };
 
@@ -494,7 +494,7 @@ test("a straggler arrival replayed by the Client reports foreign-lineage", () =>
   // A peer that has NOT seen this seat's four comments, so its Lamport seq is 1 and its entry
   // sorts BEFORE entries already in the log -- `invalidateFrom` rolls the memo back and replays.
   const lagging = new Client("lag", serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE))));
-  const straggler = lagging.insertText(1, "R", 1_785_000_000_001);
+  const straggler = lagging.insertText(1, "R", "test", 1_785_000_000_001);
   classify(d); // prime, sink not yet installed
   client.integrate([straggler]);
   const replayed = client.doc;
@@ -520,7 +520,7 @@ test("an IN-ORDER peer arrival reaches the threads fast path -- ADR 023's suffix
   // AFTER everything in the log: the in-order case, which is the overwhelmingly common one.
   const peer = new Client("peer", serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE))));
   peer.integrate(client.files());
-  const inOrder = peer.insertText(1, "Q", 1_785_000_009_000);
+  const inOrder = peer.insertText(1, "Q", "test", 1_785_000_009_000);
   classify(d); // prime, sink not yet installed
   client.integrate([inOrder]);
   const arrived = client.doc;

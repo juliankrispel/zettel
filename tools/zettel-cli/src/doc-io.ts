@@ -78,3 +78,22 @@ export const withTxnMessage = (file: TxnFile, message: string | null): TxnFile =
     json: txnToJson({ ...env, meta: { ...env.meta, message } }),
   };
 };
+
+// The DOOR is which surface wrote; `meta.origin` is which builder built. One fact per field,
+// and additive: a txn with no `door` is PRE-INSTRUMENT, structurally, with no ambiguity for a
+// count to inherit. Spreads `...env.meta` first so it composes with `withTxnMessage` in either
+// order rather than clobbering whichever ran first.
+//
+// SURVIVES Task 6b with ZERO production callers left in this file: `envelopeOf` (txn-io.ts) now
+// takes a required `door` parameter, so every CLI write path above stamps its door at birth by
+// passing it straight into the `Client` verb it calls, rather than patching it on afterwards.
+// This function stays exported because Task 7 (meta-tolerance) still needs a standalone
+// post-hoc stamper to unit-test `meta.door`/`meta.message` composition in isolation. It is NOT a
+// fallback for a caller that "genuinely cannot name a door until after the fact" — no such
+// caller exists, in this file or anywhere else in the CLI; that framing was ruled false in
+// review (see meta-tolerance.test.ts's `someTxnFile` comment) and survives here only as a test
+// seam. Deleting the last test that exercises it is the signal to delete this too.
+export const withTxnDoor = (file: TxnFile, door: string): TxnFile => {
+  const env = txnFromJson(file.json);
+  return { name: file.name, json: txnToJson({ ...env, meta: { ...env.meta, door } }) };
+};

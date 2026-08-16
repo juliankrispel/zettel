@@ -1,19 +1,38 @@
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client, listDepthOf } from "../../collab-proto/src/client-core.ts";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { serializePositionId, type Doc } from "@zettel/model";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
-import { bodyReadings } from "./reading.ts";
+import { bodyReadings, blockReading } from "./reading.ts";
 import { appendPlacement } from "./structured-writes.ts";
+import { readStructuredInput } from "./structured-input.ts";
+import { parseBlocks, validateBlocks } from "./block-input.ts";
 
-// `zettel append <dir> <markdown>` — the CLI's prose write path (spec § G).
-// Append-only at document end; markdown subset via Client.append; seat via
-// requireAgent (caller-enforced by the dispatch layer). One txn per call.
+// `zettel append <dir> <markdown>` — the CLI's prose write path (spec § G), plus
+// `zettel append --blocks <- | PATH> <dir>` — the structured door onto the SAME verb (spec
+// slice: "structured writes v2"). Append-only at document end; markdown subset via Client.append,
+// structured blocks via Client.appendBlocks; seat via requireAgent (caller-enforced by the
+// dispatch layer). One txn per call, whichever door minted it.
 export interface AppendOptions {
   readonly before?: string | null;
   readonly after?: string | null;
   readonly message?: string | null;
+  /** `- | PATH` per readStructuredInput. Mutually exclusive with non-empty markdown text. */
+  readonly blocks?: string | null;
   /** The user-facing verb whose placement flag is being resolved. */
   readonly placementDoor?: "append" | "image";
+  /**
+   * `meta.door` for the write this call mints — a REQUIRED parameter of the call, never a
+   * constant read off `cmdAppend` itself: `cmdImage` reaches the record THROUGH this function,
+   * and a door stamped as a constant in here would label every image write append/markdown,
+   * silently swallowing a door from the count. No default (Task 6b fix round 1, Finding 1): this
+   * used to be optional with a `?? "append/blocks"/"append/markdown"` fallback computed inside
+   * `cmdAppend`, which is exactly the silent gap this task exists to close — a caller could
+   * compile clean while minting an unnamed (or wrongly-named) door. The one caller that used to
+   * lean on the fallback (`index.ts`'s plain `append` dispatch) now computes the same door at
+   * ITS OWN call site, where the verb is known, same as `cmdImage`'s `door: "image"`.
+   */
+  readonly door: string;
   /** Runs after parsing/placement validation but before the transaction becomes durable. */
   readonly prepareWrite?: () => void;
 }
@@ -58,8 +77,18 @@ const appendConfirmation = (doc: Doc, fileJson: string, fileName: string, seat: 
   }
 };
 
-export const cmdAppend = (dir: string, markdown: string, seat: string, opts: AppendOptions = {}): void => {
-  if (!markdown || !markdown.trim()) throw new Error("zettel append: empty markdown");
+export const cmdAppend = (dir: string, markdown: string, seat: string, opts: AppendOptions): void => {
+  const blocksInput = opts.blocks ?? null;
+  const hasMarkdown = !!markdown && !!markdown.trim();
+  // Two doors, one verb — refuse before EITHER door reads anything (readDir, stdin), so a
+  // caller who typed both by mistake never pays for a partial parse before finding out.
+  if (blocksInput !== null && hasMarkdown) {
+    throw new Error(
+      "zettel append: --blocks and markdown text are two doors to one verb; pass one. Nothing was written.",
+    );
+  }
+  if (blocksInput === null && !hasMarkdown) throw new Error("zettel append: empty markdown");
+
   const { baseJson, txns } = readDir(dir);
   const client = new Client(seat, baseJson, txns);
   const placement = appendPlacement(
@@ -69,9 +98,48 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
     opts.after ?? null,
     opts.placementDoor ?? "append",
   );
-  const minted = placement.at === undefined
-    ? client.append(markdown, Date.now())
-    : client.appendAt(markdown, placement.at, placement.parent, Date.now());
+
+  // Read BEFORE either mint (Task 6b): `door` is a birth-time parameter to the Client verb
+  // itself, not a post-hoc patch, so it must exist before `client.appendBlocks`/`append`/
+  // `appendAt` is ever called. `opts.door` is required (fix round 1, Finding 1) -- no `??`
+  // fallback here anymore; the caller names it.
+  const door = opts.door;
+  let minted: TxnFile;
+  if (blocksInput !== null) {
+    // RULING B (block-input.ts): a placement parent is checked exactly like any other parent,
+    // so its LIVE type is resolved here rather than passed as a synthetic value -- `null` means
+    // root, and validateBlocks always runs canContain against it, never skips the check.
+    const typeOfHandle = (handle: string): string | null => blockReading(client.doc, handle)?.blockType ?? null;
+    // FIX ROUND 3: `listDepthOf` wants a `PositionId`, and `blockReading`'s row already carries
+    // one -- `markerId` (reading.ts: "The marker's identity. `handle` is its serialization --
+    // carry this and nothing re-parses it."). Taking it from there -- rather than re-deriving a
+    // PositionId from the raw handle string directly in this verb -- is what this src file's own
+    // allowlist gate (handles.test.ts) polices: see that test for why the explanation of what it
+    // scans for, and why, belongs there rather than here.
+    // FIX ROUND 2: the record-aware twin of typeOfHandle -- `listDepthOf` walks the LIVE doc's
+    // real parent chain, so a handle from an earlier append that is already nested reports its
+    // true depth here, not zero. This is what makes the nesting ceiling record-aware rather
+    // than write-scoped (see block-input.ts's validateBlocks for why write-scoped isn't enough).
+    const listDepthOfHandle = (handle: string): number => {
+      const markerId = blockReading(client.doc, handle)?.markerId;
+      return markerId === undefined ? 0 : listDepthOf(client.doc, markerId);
+    };
+    const placementParentType = placement.parent === undefined
+      ? null
+      : typeOfHandle(serializePositionId(placement.parent));
+    // No handle round-trip needed here: `placement.parent` is already a live `PositionId`
+    // (structured-writes.ts's `appendPlacement`), so it goes straight to `listDepthOf`.
+    const placementParentDepth = placement.parent === undefined ? 0 : listDepthOf(client.doc, placement.parent);
+    const parsed = parseBlocks(readStructuredInput(blocksInput, "blocks"));
+    validateBlocks(parsed, typeOfHandle, placementParentType, listDepthOfHandle, placementParentDepth);
+    minted = placement.at === undefined
+      ? client.appendBlocks(parsed, undefined, undefined, door, Date.now())
+      : client.appendBlocks(parsed, placement.at, placement.parent, door, Date.now());
+  } else {
+    minted = placement.at === undefined
+      ? client.append(markdown, door, Date.now())
+      : client.appendAt(markdown, placement.at, placement.parent, door, Date.now());
+  }
   const file = withTxnMessage(minted, opts.message ?? null);
   // Echo the seat: a seat you cannot see is a seat you cannot notice is wrong, and in an
   // append-only record noticing late is noticing too late.

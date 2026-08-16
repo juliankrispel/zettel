@@ -27,8 +27,8 @@ const paneEl = (): HTMLElement => { const el = document.createElement("div"); do
 test("a thread's replies are readable in the pane, in order, with their authors", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.replyMarkdown(handle, "Is this the strongest form?", 1_785_000_000_001);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "Is this the strongest form?", "test", 1_785_000_000_001);
   const el = paneEl();
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -45,9 +45,9 @@ test("a thread's replies are readable in the pane, in order, with their authors"
 test("an orphan's pane says what happened, and shows no location", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(13, 17, 1_785_000_000_000);
-  c.replyMarkdown(handle, "this one outlives its text", 1_785_000_000_001);
-  c.deleteRange(13, 4, 1_785_000_000_002);
+  const { handle } = c.comment(13, 17, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "this one outlives its text", "test", 1_785_000_000_001);
+  c.deleteRange(13, 4, "test", 1_785_000_000_002);
   const view = classify(c.doc).group.find((v) => v.thread.handle === handle)!;
   expect(view.orphaned, "fixture first: the anchor really collapsed").toBe(true);
   const el = paneEl();
@@ -81,8 +81,8 @@ const actions = (view: ThreadView, opts: Partial<ThreadActionOpts> = {}) => {
 test("thread lifecycle controls are accessible icon buttons", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.replyMarkdown(handle, "x", 1_785_000_000_001);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "x", "test", 1_785_000_000_001);
 
   const resolved: string[] = [];
   const openHost = actions(classify(c.doc).open[0]!, { onResolve: (t) => resolved.push(t) });
@@ -95,7 +95,7 @@ test("thread lifecycle controls are accessible icon buttons", () => {
   resolve.click();
   expect(resolved).toEqual([handle]);
 
-  c.resolve(handle, 1_785_000_000_002);
+  c.resolve(handle, "test", 1_785_000_000_002);
   const reopened: string[] = [];
   const resolvedHost = actions(classify(c.doc).group[0]!, { onReopen: (t) => reopened.push(t) });
   const reopen = resolvedHost.querySelector<HTMLButtonElement>(".pane-action")!;
@@ -108,7 +108,7 @@ test("thread lifecycle controls are accessible icon buttons", () => {
 test("the thread draws no header, and no close of its own", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  c.comment(1, 7, 1_785_000_000_000);
+  c.comment(1, 7, "test", 1_785_000_000_000);
   const el = paneEl();
 
   renderPane({ view: classify(c.doc).open[0]!, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -123,7 +123,7 @@ test("the thread draws no header, and no close of its own", () => {
 test("the sticky region holds the quoted prose and collapses it once the pane scrolls", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  c.comment(1, 7, 1_785_000_000_000);
+  c.comment(1, 7, "test", 1_785_000_000_000);
   const el = paneEl();
 
   renderPane({ view: classify(c.doc).open[0]!, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -144,7 +144,7 @@ test("the sticky region holds the quoted prose and collapses it once the pane sc
 test("the locate control reveals a live quote and revisits an orphan's collapse point", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
   const located: string[] = [];
 
   const live = actions(classify(c.doc).open[0]!, { onGoToAnchor: (t) => located.push(t) });
@@ -155,7 +155,7 @@ test("the locate control reveals a live quote and revisits an orphan's collapse 
   locate.click();
   expect(located).toEqual([handle]);
 
-  c.deleteRange(1, 6, 1_785_000_000_001);
+  c.deleteRange(1, 6, "test", 1_785_000_000_001);
   const orphan = actions(
     classify(c.doc).group.find((v) => v.thread.handle === handle)!,
     { onGoToAnchor: (t) => located.push(t) },
@@ -174,12 +174,12 @@ test("the locate control reveals a live quote and revisits an orphan's collapse 
 test("a retracted reply does not render, its live sibling still does", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.replyMarkdown(handle, "first, kept", 1_785_000_000_001);
-  c.replyMarkdown(handle, "second, retracted", 1_785_000_000_002);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "first, kept", "test", 1_785_000_000_001);
+  c.replyMarkdown(handle, "second, retracted", "test", 1_785_000_000_002);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const retractHandle = view.thread.replies[1]!.handle;
-  c.retractReply(handle, retractHandle, 1_785_000_000_003);
+  c.retractReply(handle, retractHandle, "test", 1_785_000_000_003);
   const el = paneEl();
   const freshView = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   renderPane({ view: freshView, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -196,8 +196,8 @@ test("a retracted reply does not render, its live sibling still does", () => {
 test("a reply with two paragraphs renders one .turn-body per block, in order", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.replyMarkdown(handle, "first paragraph\n\nsecond paragraph", 1_785_000_000_001);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "first paragraph\n\nsecond paragraph", "test", 1_785_000_000_001);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   expect(view.thread.replies[0]!.blocks.length, "fixture first: the record really holds 2 blocks").toBe(2);
   const el = paneEl();
@@ -210,9 +210,9 @@ test("a reply with two paragraphs renders one .turn-body per block, in order", (
 test("a minted mention renders as a mention chip while an unminted @token stays plain text", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.replyMarkdown(handle, "@codex can you look?", 1_785_000_000_001, ["codex"]);
-  c.replyMarkdown(handle, "@not-mintable should stay plain", 1_785_000_000_002, ["codex"]);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "@codex can you look?", "test", 1_785_000_000_001, ["codex"]);
+  c.replyMarkdown(handle, "@not-mintable should stay plain", "test", 1_785_000_000_002, ["codex"]);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const el = paneEl();
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -225,8 +225,8 @@ test("a minted mention renders as a mention chip while an unminted @token stays 
 test("rich reply markdown renders as typography in the pane", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.replyMarkdown(handle, "**bold** then *italic*, `code`, and [link](https://example.com)", 1_785_000_000_001);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "**bold** then *italic*, `code`, and [link](https://example.com)", "test", 1_785_000_000_001);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const el = paneEl();
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -242,7 +242,7 @@ test("rich reply markdown renders as typography in the pane", () => {
 test("agent work is legible as mandate, state, next move, and a durable follow-up action", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const el = paneEl();
   const addressed: string[] = [];
@@ -280,7 +280,7 @@ test("agent work is legible as mandate, state, next move, and a durable follow-u
 test("only a live worker is promoted into the sticky header", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
   const view = classify(c.doc).open.find((candidate) => candidate.thread.handle === handle)!;
   const el = paneEl();
 
@@ -313,8 +313,8 @@ test("only a live worker is promoted into the sticky header", () => {
 test("renderPane never rebuilds a pre-existing #pane-composer sibling", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.replyMarkdown(handle, "x", 1_785_000_000_001);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "x", "test", 1_785_000_000_001);
   const el = paneEl();
   const composer = document.createElement("div");
   composer.id = "pane-composer";
@@ -352,8 +352,8 @@ const noop = { onResolve: () => {}, onReopen: () => {}, onClose: () => {} };
 const threadWith = (bodies: readonly string[]) => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
-  const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  bodies.forEach((b, i) => c.replyMarkdown(handle, b, 1_785_000_000_001 + i));
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  bodies.forEach((b, i) => c.replyMarkdown(handle, b, "test", 1_785_000_000_001 + i));
   return {
     c,
     handle,
@@ -381,7 +381,7 @@ test("a peer's new reply is inserted without rebuilding the existing turns", () 
   renderPane({ view: t.view(), paneEl: el, ...noop });
   const first = el.querySelector(".turn")!;
 
-  t.c.replyMarkdown(t.handle, "a peer's arrival", 1_785_000_000_050);
+  t.c.replyMarkdown(t.handle, "a peer's arrival", "test", 1_785_000_000_050);
   renderPane({ view: t.view(), paneEl: el, ...noop });
 
   const turns = [...el.querySelectorAll(".turn")];
@@ -397,7 +397,7 @@ test("a newly posted reply receives the house arrival transition without replayi
   const existing = el.querySelector<HTMLElement>(".turn")!;
   expect(existing.classList.contains("is-arriving"), "opening a thread is not a new-message event").toBe(false);
 
-  t.c.replyMarkdown(t.handle, "just posted", 1_785_000_000_050);
+  t.c.replyMarkdown(t.handle, "just posted", "test", 1_785_000_000_050);
   renderPane({ view: t.view(), paneEl: el, ...noop });
 
   const turns = [...el.querySelectorAll<HTMLElement>(".turn")];
@@ -416,7 +416,7 @@ test("turns stay in reply order after an insertion", () => {
   const t = threadWith(["one", "two"]);
   const el = paneEl();
   renderPane({ view: t.view(), paneEl: el, ...noop });
-  t.c.replyMarkdown(t.handle, "three", 1_785_000_000_060);
+  t.c.replyMarkdown(t.handle, "three", "test", 1_785_000_000_060);
   renderPane({ view: t.view(), paneEl: el, ...noop });
   expect([...el.querySelectorAll(".turn-body")].map((b) => b.textContent))
     .toEqual(["one", "two", "three"]);
@@ -453,8 +453,8 @@ test("a peer reply arriving mid-edit leaves the edited turn's node and caret unt
   // the node holding the caret -- the composer's 2026-07-26 defect with a friendlier trigger.
   // The exemption must win, and the repaint must defer until the editor closes (proven in the
   // test below this one).
-  t.c.replyMarkdown(t.handle, "a peer, mid-edit", 1_785_000_000_070);
-  t.c.react(t.handle, editingHandle, "👍", true, 1_785_000_000_071);
+  t.c.replyMarkdown(t.handle, "a peer, mid-edit", "test", 1_785_000_000_070);
+  t.c.react(t.handle, editingHandle, "👍", true, "test", 1_785_000_000_071);
   expect(
     t.view().thread.replies.find((r) => r.handle === editingHandle)!.reactions,
     "fixture: the peer's reaction really landed on the EDITED reply",
@@ -490,7 +490,7 @@ test("a reaction withheld during an edit repaints as soon as the edit closes", (
   const editingHandle = t.view().thread.replies[0]!.handle;
   renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle });
 
-  t.c.react(t.handle, editingHandle, "👍", true, 1_785_000_000_075);
+  t.c.react(t.handle, editingHandle, "👍", true, "test", 1_785_000_000_075);
   renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle });
   expect(el.querySelector(".rx-row > .chip"), "the reaction must not repaint mid-edit").toBe(null);
 
@@ -506,8 +506,8 @@ const withAgent = (agent: string) => ({ agent, onReact: () => {}, ...noop });
 test("my own reply offers edit and retract; someone else's offers neither", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const mine = new Client("julian", base);
-  const { handle } = mine.comment(1, 7, 1_785_000_000_000);
-  mine.replyMarkdown(handle, "mine", 1_785_000_000_001);
+  const { handle } = mine.comment(1, 7, "test", 1_785_000_000_000);
+  mine.replyMarkdown(handle, "mine", "test", 1_785_000_000_001);
   const el = paneEl();
   const view = classify(mine.doc).open.find((v) => v.thread.handle === handle)!;
 
@@ -614,7 +614,7 @@ test("a turn whose content changed replaces its node rather than joining it", ()
   renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, onTurnReplaced, ...noop });
   const replyHandle = t.view().thread.replies[0]!.handle;
 
-  t.c.react(t.handle, replyHandle, "👍", true, 1_785_000_000_095);
+  t.c.react(t.handle, replyHandle, "👍", true, "test", 1_785_000_000_095);
   renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, onTurnReplaced, ...noop });
 
   expect(el.querySelectorAll(".turn"), "the stale node was left beside the fresh one").toHaveLength(1);
@@ -630,7 +630,7 @@ test("a retracted reply's turn is removed", () => {
   const goingHandle = t.view().thread.replies[1]!.handle;
   expect(el.querySelectorAll(".turn")).toHaveLength(2);
 
-  t.c.retractReply(t.handle, goingHandle, 1_785_000_000_080);
+  t.c.retractReply(t.handle, goingHandle, "test", 1_785_000_000_080);
   renderPane({ view: t.view(), paneEl: el, ...noop });
 
   expect(el.querySelectorAll(".turn")).toHaveLength(1);
@@ -646,7 +646,7 @@ test("a turn whose reactions changed is repainted", () => {
   const replyHandle = t.view().thread.replies[0]!.handle;
   expect(el.querySelector(".rx-row .chip.mine"), "no reaction yet").toBe(null);
 
-  t.c.react(t.handle, replyHandle, "👍", true, 1_785_000_000_090);
+  t.c.react(t.handle, replyHandle, "👍", true, "test", 1_785_000_000_090);
   renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
 
   expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");

@@ -11,7 +11,7 @@ const seedBase = () => serialize(doc(marker(pid("julian", 0), "paragraph")));
 test("append('hello') adds one paragraph after the birth marker", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  const file = c.append("hello");
+  const file = c.append("hello", "test");
   assert.ok(file.name.startsWith("advisor/cli."));
   assert.equal(materialize(c.doc), "  hello"); // birth marker + new marker, then the text
 });
@@ -20,7 +20,7 @@ test("append('# Heading\\n\\nBody') adds a heading and a paragraph, one transact
   const base = seedBase();
   const c = new Client("advisor/cli", base);
   const before = c.files().length;
-  c.append("# Heading\n\nBody");
+  c.append("# Heading\n\nBody", "test");
   assert.equal(c.files().length, before + 1);
   const t = materialize(c.doc);
   assert.ok(t.includes("Heading"));
@@ -30,7 +30,7 @@ test("append('# Heading\\n\\nBody') adds a heading and a paragraph, one transact
 test("append('## Sub') adds a heading-2 marker", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  c.append("## Sub");
+  c.append("## Sub", "test");
   const runs = [...c.doc.store.runs()].filter((r) => !r.deleted && r.kind === "marker");
   const types = runs.map((r) => (r as { markerType: string }).markerType);
   assert.ok(types.includes("heading-2"));
@@ -39,7 +39,7 @@ test("append('## Sub') adds a heading-2 marker", () => {
 test("append('### Minor') adds a heading-3 marker", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  c.append("### Minor");
+  c.append("### Minor", "test");
   const runs = [...c.doc.store.runs()].filter((r) => !r.deleted && r.kind === "marker");
   const types = runs.map((r) => (r as { markerType: string }).markerType);
   assert.ok(types.includes("heading-3"));
@@ -52,7 +52,7 @@ test("append('### Minor') adds a heading-3 marker", () => {
 test("append('```\\ncode\\n```') now ACCEPTS — a fence is in the M2.5 subset", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  c.append("```\ncode\n```");
+  c.append("```\ncode\n```", "test");
   assert.equal(c.files().length, 1);
   const types = [...c.doc.store.runs()]
     .filter((r) => !r.deleted && r.kind === "marker")
@@ -63,7 +63,7 @@ test("append('```\\ncode\\n```') now ACCEPTS — a fence is in the M2.5 subset",
 test("append('- item') now ACCEPTS — a list is in the M2.5 subset", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  c.append("- item");
+  c.append("- item", "test");
   const types = [...c.doc.store.runs()]
     .filter((r) => !r.deleted && r.kind === "marker")
     .map((r) => (r as { markerType: string }).markerType);
@@ -74,14 +74,14 @@ test("append('- item') now ACCEPTS — a list is in the M2.5 subset", () => {
 test("the refusal MOVED rather than vanished: a table is still refused, record untouched", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  assert.throws(() => c.append("| a | b |\n|---|---|\n| 1 | 2 |"), /table/i);
+  assert.throws(() => c.append("| a | b |\n|---|---|\n| 1 | 2 |", "test"), /table/i);
   assert.equal(c.files().length, 0);
 });
 
 test("append with **bold** and *italic* and [link](https://x) preserves the marks", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  c.append("plain **bold** *italic* [x](https://x)");
+  c.append("plain **bold** *italic* [x](https://x)", "test");
   // marks land as markOps
   assert.ok(c.doc.markOps.length > 0);
 });

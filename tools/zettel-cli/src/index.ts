@@ -6,7 +6,9 @@ import {
   serialize, serializePositionId,
   materialize, type Doc, type PositionId, type Skip,
   allRuns, allMarkOps,
+  spliceAt, text as textRun, tx,
 } from "@zettel/model";
+import { textDiffHunks } from "@zettel/text-diff";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
@@ -53,9 +55,11 @@ import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import { cmdLinks } from "./links-verb.ts";
 import {
-  alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
-  validateMessage,
+  alreadyApplied, currentReading, liveTargetText, overlappingEntries, quotedTarget, resolveReading, targetFullyDeleted,
+  tokenTarget, touchingAgents, validateMessage, validTxns, type EditTarget,
 } from "./structured-writes.ts";
+import { readStructuredInput } from "./structured-input.ts";
+import { parseBatch, type BatchEntry } from "./batch-input.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -414,12 +418,16 @@ const beatCount = (n: number): string => (n > 1 ? ` · ${n} beats` : "");
 // writes NOTHING. Every file is built first -- and building is what commits each beat to the
 // in-memory doc and allocates its counters -- so a throw on beat 3 cannot leave beats 1 and 2
 // on disk as a half-delivered answer. The disk writes happen only once all of them exist.
+// `door` is a PARAMETER, not a constant read off this function: `buildBeats` is shared by
+// `cmdReply` and `cmdAnswer`, and a door stamped as a constant in here would label every
+// answer a reply (or vice versa), silently swallowing a door from `stat`'s count.
 const buildBeats = (
   c: Client,
   thread: string,
   markdown: string,
   seats: readonly string[],
   message: string | null,
+  door: string,
 ): TxnFile[] => {
   const beats = splitBeats(markdown);
   if (beats.length === 0) {
@@ -427,7 +435,7 @@ const buildBeats = (
       "the reply has no text -- only `---` separators. Nothing was written.",
     );
   }
-  return beats.map((beat) => withTxnMessage(c.replyMarkdown(thread, beat, Date.now(), seats), message));
+  return beats.map((beat) => withTxnMessage(c.replyMarkdown(thread, beat, door, Date.now(), seats), message));
 };
 
 const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
@@ -491,9 +499,9 @@ const cmdComment = async (
   //
   // Opening a thread and mentioning an agent in one command is the real first-use path for a fresh
   // watcher, so it goes through the same minting set rather than being a second, weaker door.
-  const { file: rawFile, handle: thread } = c.comment(range.from, range.to, Date.now());
+  const { file: rawFile, handle: thread } = c.comment(range.from, range.to, "comment", Date.now());
   const rawReply = textArg
-    ? c.replyMarkdown(thread, textArg, Date.now(), await mintableSeats(c.doc, butler))
+    ? c.replyMarkdown(thread, textArg, "comment", Date.now(), await mintableSeats(c.doc, butler))
     : null;
   const file = withTxnMessage(rawFile, message);
   const reply = rawReply === null ? null : withTxnMessage(rawReply, message);
@@ -532,6 +540,7 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
     range.parent,
     oldText,
     newText,
+    "revise/legacy",
     Date.now(),
   );
   const anchorImpacts = revisionAnchorImpacts(beforeDoc, c.doc);
@@ -621,13 +630,151 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
 
   const replacedText = liveTargetText(client.doc, target);
   const beforeDoc = client.doc;
-  const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, Date.now());
+  const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, "revise/flags", Date.now());
   const anchorImpacts = revisionAnchorImpacts(beforeDoc, client.doc);
   writeTxn(dir, withTxnMessage(raw, opts.message));
   const impactReceipt = anchorImpacts.length === 0 ? "" : `\n${renderRevisionAnchorImpacts(anchorImpacts)}`;
   process.stdout.write(
     `revised span ${target.span}${actingSuffix()}${impactReceipt}\nreplaced bytes follow:\n${replacedText}`,
   );
+};
+
+interface BatchReviseOptions {
+  readonly reading: string;
+  readonly requireFresh: boolean;
+  readonly message: string | null;
+  readonly json: string;
+}
+
+// A position-labelled list, never a bare count -- "entries 2 and 4" tells a resuming agent
+// WHICH of its intentions an earlier act satisfied; "2 already applied" tells it nothing it
+// didn't already know.
+const formatEntryList = (nums: readonly number[]): string =>
+  nums.length === 1
+    ? `${nums[0]}`
+    : nums.length === 2
+      ? `${nums[0]} and ${nums[1]}`
+      : `${nums.slice(0, -1).join(", ")}, and ${nums[nums.length - 1]}`;
+
+const droppedClause = (nums: readonly number[]): string =>
+  nums.length === 1 ? `entry ${nums[0]} already applied` : `entries ${formatEntryList(nums)} already applied`;
+
+interface LiveEntry {
+  readonly index: number;
+  readonly target: EditTarget;
+  readonly newText: string;
+}
+
+// N surgical edits landing as ONE attributed act. A door does syntax conversion and never sets
+// policy, so refusal CONDITIONS are v1's, unchanged (a fully-deleted span always refuses; a
+// touched-but-live span refuses only under --require-fresh) -- what a batch adds is that ONE
+// refusal stops the WHOLE act, and that an already-satisfied entry is DROPPED rather than
+// refused, because reality already agreeing with part of the plan is convergence, not failure.
+const cmdBatchRevise = (dir: string, opts: BatchReviseOptions): void => {
+  const seat = requireAgent(dir);
+  const { baseJson, txns } = readDir(dir);
+  // ONE reading for the whole call: every entry resolves against this SAME frozen `reading.doc`,
+  // so `bodyReadings`'s memo (keyed on doc.store + doc.markOps) is hit once, not once per entry --
+  // the shape that once cost minutes on a 77-block section (see cmdRemove, above).
+  const reading = resolveReading(baseJson, txns, opts.reading);
+  const entries = parseBatch(opts.json);
+
+  const live: LiveEntry[] = [];
+  const dropped: number[] = [];
+
+  entries.forEach((entry: BatchEntry, i: number) => {
+    const n = i + 1;
+    try {
+      let target: EditTarget;
+      if (entry.at !== undefined) {
+        target = tokenTarget(baseJson, txns, entry.at, entry.expect ?? null);
+      } else {
+        // RULING (fix round 1): an `old` that cannot be resolved REFUSES, naming the entry --
+        // it never used to. `quotedTarget` throws v1's own "does not occur" wording, which is
+        // exactly right here: a caller who cannot find `old` in the frozen reading has typed
+        // something wrong, or is resuming a plan against a document that moved on since --
+        // and only a TRANSACTION-LOG check (`alreadyApplied`, below) is evidence that the second
+        // case actually happened. Substring presence of `new` elsewhere in the block is not
+        // evidence of anything: it is exactly as true for a coincidental match as for a genuine
+        // repeat, and reporting the former as "already applied" turns "I don't know" into "done"
+        // for work that was never done. Silence must never be reported as success.
+        const block = requireBodyBlock(reading.doc, dir, entry.block!, "revise");
+        target = quotedTarget(reading, block, entry.old!);
+      }
+      // Unchanged (old === new) or "the exact same diff already landed in a later transaction"
+      // (alreadyApplied's txn-history check -- e.g. an identical batch re-run): both are real
+      // evidence that nothing is left to write, so the entry is dropped rather than refused.
+      if (target.oldText === entry.new || alreadyApplied(txns, target, entry.new)) {
+        dropped.push(n);
+        return;
+      }
+      live.push({ index: n, target, newText: entry.new });
+    } catch (e) {
+      throw new Error(`entry ${n} ${(e as Error).message}`);
+    }
+  });
+
+  // ONE refusal stops the WHOLE act, same contract as every other batch refusal above: entries
+  // resolve INDEPENDENTLY against one frozen reading, so nothing stops two of them from naming
+  // overlapping (or identical) live text -- concatenating their diffs into one `client.edit`
+  // would then write something NOBODY asked for (`abc`->X, `bcd`->Y` on "abcdef" lands "XYef",
+  // neither intention) while still reporting success. Checked against the LIVE targets, before
+  // any of them reaches the Store.
+  const overlap = overlappingEntries(live);
+  if (overlap !== null) {
+    throw new Error(
+      `entries ${overlap[0]} and ${overlap[1]} target overlapping text; a batch cannot write two ` +
+      `edits over the same span. Nothing was written.`,
+    );
+  }
+
+  const client = new Client(seat, baseJson, txns);
+  // MIRRORS v1's OWN ORDER (cmdSurgicalRevise, above): --require-fresh is checked BEFORE
+  // fully-deleted, not after. A same-shape replace (e.g. "middle" -> "MIDDLE") tombstones every
+  // position in the old span, so a peer's edit routinely leaves a span BOTH touched AND fully
+  // deleted at once -- checking fully-deleted first would report "no longer live" and never name
+  // the peer, which is a strictly worse diagnosis of the exact same conflict.
+  for (const entry of live) {
+    if (opts.requireFresh) {
+      const agents = touchingAgents(txns, entry.target, client.doc);
+      if (agents.length > 0) {
+        throw new Error(
+          `entry ${entry.index} target span was touched since ${entry.target.reading.token} by ${agents.join(", ")}. ` +
+          `Re-read or omit --require-fresh to merge as peers. Nothing was written.`,
+        );
+      }
+    }
+    if (targetFullyDeleted(client.doc, entry.target)) {
+      throw new Error(
+        `entry ${entry.index} named span ${entry.target.span} is no longer live; every position it named ` +
+        `was deleted after ${entry.target.reading.token}. Re-read before writing. Nothing was written.`,
+      );
+    }
+  }
+
+  if (live.length === 0) {
+    // v1's own idempotent no-op, generalised: nothing left to write, so nothing is written.
+    console.log(`${droppedClause(dropped)}${actingSuffix()}`);
+    return;
+  }
+
+  // EVERY live entry's ops land in ONE transaction: build them all against this call's frozen
+  // snapshots (each entry's OWN `target.reading.doc` -- ordinarily the one shared reading above,
+  // or a span token's self-carried reading for the --at form) before any of it reaches the Store.
+  const raw = client.edit((_current, alloc) => {
+    const ops = live.flatMap(({ target, newText }) =>
+      textDiffHunks(target.oldText, newText).map((h) => {
+        const content = h.insertText ? [textRun(alloc.alloc(h.insertText.length)[0]!, h.insertText)] : undefined;
+        const livenessId = h.deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
+        return spliceAt(target.reading.doc, target.from + h.oldStart, h.deleteCount, content, undefined, undefined, livenessId);
+      }),
+    );
+    return tx({ origin: "revise", agent: client.agent }, ...ops);
+  }, "revise/batch", Date.now());
+  writeTxn(dir, withTxnMessage(raw, opts.message));
+
+  const droppedSuffix = dropped.length > 0 ? ` · ${droppedClause(dropped)}` : "";
+  console.log(`${live.length} written${droppedSuffix}${actingSuffix()}`);
 };
 
 // ONE READING FOR THE WHOLE CALL.
@@ -675,7 +822,7 @@ const cmdRemove = (dir: string, handles: readonly string[], message: string | nu
     .sort((a, b) => b.block.markerOffset - a.block.markerOffset);
 
   for (const { block } of removals) {
-    const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, Date.now());
+    const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, "remove", Date.now());
     writeTxn(dir, withTxnMessage(file, message));
   }
 
@@ -714,7 +861,7 @@ const cmdReply = async (
   if (target.kind !== "thread" && target.kind !== "reply") {
     throw new Error(`reply: unreachable — requireHandle's accept guarantees the grain`);
   }
-  const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message);
+  const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message, "reply");
   for (const file of files) writeTxn(dir, file);
   console.log(`replied to ${target.thread.handle}${target.kind === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
   printInteractionReceipt(dir, self, c.doc, butler);
@@ -767,7 +914,7 @@ const cmdAnswer = async (
       console.error(`zettel: could not acknowledge presence lease for ${targetArg}: ${(err as Error).message}`);
     }
   }
-  const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message);
+  const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message, "answer");
   for (const file of files) writeTxn(dir, file);
   console.log(`answered ${targetArg} in ${thread}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
   printInteractionReceipt(dir, self, c.doc, butler);
@@ -827,7 +974,7 @@ const cmdResolve = (dir: string, handle: string, message: string | null): void =
   // The courtesy is announced — an unannounced grain change is the defect the law forbids.
   const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve" });
   const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-  writeTxn(dir, withTxnMessage(c.resolve(thread, Date.now()), message));
+  writeTxn(dir, withTxnMessage(c.resolve(thread, "resolve", Date.now()), message));
   console.log(`resolved ${thread}${target.kind === "reply" ? ` via reply=${target.handle}` : ""}${actingSuffix()}`);
 };
 
@@ -863,7 +1010,7 @@ const cmdReact = (
       );
     }
     const thread = first.kind === "reply" ? first.thread.handle : first.handle;
-    writeTxn(dir, withTxnMessage(c.react(thread, first.handle, emoji, !off, Date.now()), message));
+    writeTxn(dir, withTxnMessage(c.react(thread, first.handle, emoji, !off, "react", Date.now()), message));
     console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${first.handle}${actingSuffix()}`);
     return;
   }
@@ -890,7 +1037,7 @@ const cmdReact = (
       `Pass 'zettel react ${dir} ${inner.handle} ${emoji}' to react to it where it lives.`,
     );
   }
-  writeTxn(dir, withTxnMessage(c.react(first.handle, inner.handle, emoji, !off, Date.now()), message));
+  writeTxn(dir, withTxnMessage(c.react(first.handle, inner.handle, emoji, !off, "react", Date.now()), message));
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${inner.handle}${actingSuffix()}`);
 };
 
@@ -915,7 +1062,7 @@ const cmdRetract = (dir: string, first: string, second: string | undefined, mess
         `Pass 'zettel retract ${dir} ${reply.handle}' to retract it where it lives.`,
       );
     }
-    writeTxn(dir, withTxnMessage(c.retractReply(thread.handle, reply.handle, Date.now()), message));
+    writeTxn(dir, withTxnMessage(c.retractReply(thread.handle, reply.handle, "retract", Date.now()), message));
     console.log(`retracted reply ${reply.handle} in ${thread.handle}${actingSuffix()}`);
     return;
   }
@@ -925,11 +1072,11 @@ const cmdRetract = (dir: string, first: string, second: string | undefined, mess
   // order to retract that reply, and report success — see the spec's Law section.
   const target = requireHandle(c.doc, dir, first, { accept: ["thread", "reply"], door: "retract" });
   if (target.kind === "reply") {
-    writeTxn(dir, withTxnMessage(c.retractReply(target.thread.handle, target.handle, Date.now()), message));
+    writeTxn(dir, withTxnMessage(c.retractReply(target.thread.handle, target.handle, "retract", Date.now()), message));
     console.log(`retracted reply ${target.handle} in ${target.thread.handle}${actingSuffix()}`);
     return;
   }
-  writeTxn(dir, withTxnMessage(c.retractThread(target.handle, Date.now()), message));
+  writeTxn(dir, withTxnMessage(c.retractThread(target.handle, "retract", Date.now()), message));
   console.log(`retracted thread ${target.handle}${actingSuffix()}`);
 };
 
@@ -1005,6 +1152,30 @@ const cmdStat = (dir: string): void => {
   const bytes = serialize(doc).length;
   const runs = [...allRuns(doc)];
   const atoms = runs.reduce((n, r) => n + (r.kind === "text" ? r.text.length : 1), 0);
+  // Bucket by `meta.door` — the SURFACE that wrote, not `meta.origin` (the builder that built).
+  // A derived transaction (`invert(...)`, `compose(...)`) copies `...meta` from the act it
+  // derives from, so it carries a door too, but it is not itself a door WRITE — someone typed
+  // one command, and it would double-count that command's door to also count its inverse.
+  // Excluded, not folded into `(pre-instrument)`: absence of `door` means pre-instrument, a
+  // derived origin means something else entirely, and the two must never be conflated.
+  const doors: Record<string, number> = {};
+  // Routed through `validTxns`, not a raw `JSON.parse` over `txns`: `loadDoc` above already
+  // quarantines an unloadable txn file (skip + warn) so the record stays readable, and this tally
+  // must honour the same quarantine rather than re-parsing the same raw file unguarded and
+  // throwing on it -- `stat` is the verb reached for when a record is misbehaving, so it must not
+  // be the one that crashes on exactly that record.
+  for (const { env } of validTxns(txns)) {
+    // `env.meta.origin` LOOKS required (TxMeta declares it `readonly origin: string`), but
+    // `txnFromJson` only checks that `meta` is an object -- it never checks `origin` is a
+    // string, so that type is an unchecked cast. A structurally valid txn file with `"meta":{}`
+    // sails through `validTxns` and would crash the very `.startsWith` this guard exists to
+    // protect. Same reasoning as the quarantine fix one level up: `stat` must not be the thing
+    // that dies on a record that is merely unusual, not corrupt.
+    const origin = env.meta.origin ?? "";
+    if (origin.startsWith("invert(") || origin.startsWith("compose(")) continue;
+    const door = env.meta.door ?? "(pre-instrument)";
+    doors[door] = (doors[door] ?? 0) + 1;
+  }
   const stat = {
     docBytes: bytes,
     runs: runs.length,
@@ -1012,6 +1183,7 @@ const cmdStat = (dir: string): void => {
     runsPer1000Atoms: atoms ? +((runs.length * 1000) / atoms).toFixed(2) : 0,
     markOps: allMarkOps(doc).length,
     txnFiles: txns.length,
+    doors,
     loadMs,
   };
   console.log(JSON.stringify(stat));
@@ -1085,11 +1257,13 @@ const READ_CONTEXT = PARSED.options["context"] ?? null;
 const READ_SINCE = PARSED.options["since"] ?? null;
 const APPEND_BEFORE = PARSED.options["before"] ?? null;
 const APPEND_AFTER = PARSED.options["after"] ?? null;
+const APPEND_BLOCKS = PARSED.options["blocks"] ?? null;
 const REVISE_READING = PARSED.options["reading"] ?? null;
 const REVISE_OLD = PARSED.options["old"] ?? null;
 const REVISE_NEW = PARSED.options["new"] ?? null;
 const REVISE_AT = PARSED.options["at"] ?? null;
 const REVISE_EXPECT = PARSED.options["expect"] ?? null;
+const REVISE_BATCH = PARSED.options["batch"] ?? null;
 const MESSAGE_ARG = PARSED.options["message"] ?? null;
 const RESUME_ARG = PARSED.options["resume"] ?? null;
 const argv = PARSED.positionals;
@@ -1101,6 +1275,13 @@ const isMisplacedSurgicalReviseOption = (value: string): boolean =>
 const IMAGE_PLACEMENT_OPTIONS = ["--before", "--after"] as const;
 const isMisplacedImagePlacementOption = (value: string): boolean =>
   IMAGE_PLACEMENT_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
+
+// TEXT_AFTER.append = 2 (verb, dir), so `--blocks` typed AFTER <dir> is never option-scanned --
+// it reaches here as an ordinary positional, indistinguishable from prose except by spelling.
+// Caught by NAME, same shape as the revise/image siblings above, so the refusal can name the
+// fix (move it before <dir>) instead of trying to write "--blocks" as markdown text.
+const isMisplacedAppendBlocksOption = (value: string): boolean =>
+  value === "--blocks" || value.startsWith("--blocks=");
 
 // The seat the current command actually acted as, recorded by requireAgent so the verbs can
 // echo it without each re-deriving it.
@@ -1304,7 +1485,7 @@ const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: s
     // RETIRE-THEN-ADD (ADR 019), not a rival claim. A bare add competes in a register ordered by
     // agent NAME, so a lower-sorting seat could never change an incumbent's mark -- while this
     // line printed success. Retirement does not compete, so it does not need to outrank.
-    const { file, retired } = c.replaceMarkerMark(range.markerOffset, name, value, Date.now());
+    const { file, retired } = c.replaceMarkerMark(range.markerOffset, name, value, "mark", Date.now());
     writeTxn(dir, withTxnMessage(file, message));
     const folds = FOLDED_BY[name] ?? "no known reader folds this mark";
     console.log(`set ${name} = ${JSON.stringify(value)} on ${target}${actingSuffix()} — ${folds}`);
@@ -1347,7 +1528,7 @@ const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: s
   }
   const op = c.doc.markOps.find((o) => serializePositionId(o.id) === chosen!.mark);
   if (op === undefined) throw new Error(`zettel mark: ${chosen.mark} is not a mark in this record`);
-  writeTxn(dir, withTxnMessage(c.unsetMarkerMark(op, Date.now()), message));
+  writeTxn(dir, withTxnMessage(c.unsetMarkerMark(op, "mark", Date.now()), message));
   console.log(`unset ${chosen.type} on ${target}${actingSuffix()} — retired ${chosen.mark} by name`);
 };
 
@@ -1362,6 +1543,12 @@ const main = async (): Promise<void> => {
   }
   if ((APPEND_BEFORE !== null || APPEND_AFTER !== null) && verb !== "append" && verb !== "image") {
     throw new Error(`zettel: --before/--after belong to append or image, not ${verb ?? "this command"}`);
+  }
+  if (APPEND_BLOCKS !== null && verb !== "append") {
+    throw new Error(`zettel: --blocks belongs to append, not ${verb ?? "this command"}`);
+  }
+  if (REVISE_BATCH !== null && verb !== "revise") {
+    throw new Error(`zettel: --batch belongs to revise, not ${verb ?? "this command"}`);
   }
   const hasSurgicalOption = REVISE_READING !== null || REVISE_OLD !== null || REVISE_NEW !== null ||
     REVISE_AT !== null || REVISE_EXPECT !== null || flags.has("require-fresh");
@@ -1470,7 +1657,24 @@ const main = async (): Promise<void> => {
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "revise") {
     warnIfUnbootstrapped(verb, dir);
-    if (hasSurgicalOption) {
+    if (REVISE_BATCH !== null) {
+      if (REVISE_READING === null) {
+        throw new Error("zettel revise --batch: needs --reading. Nothing was written.");
+      }
+      if (REVISE_OLD !== null || REVISE_NEW !== null || REVISE_AT !== null || REVISE_EXPECT !== null) {
+        throw new Error(
+          "zettel revise --batch: entries carry their own old/new/at/expect; --old/--new/--at/--expect " +
+          "are not accepted alongside --batch. Nothing was written.",
+        );
+      }
+      if (rest.length > 0) usage();
+      cmdBatchRevise(dir, {
+        reading: REVISE_READING,
+        requireFresh: flags.has("require-fresh"),
+        message,
+        json: readStructuredInput(REVISE_BATCH, "batch"),
+      });
+    } else if (hasSurgicalOption) {
       const newText: string = REVISE_NEW ?? usage();
       if (rest.length > 1) usage();
       cmdSurgicalRevise(dir, {
@@ -1533,8 +1737,28 @@ const main = async (): Promise<void> => {
   }
   else if (verb === "append") {
     warnIfUnbootstrapped(verb, dir);
-    if (rest.length === 0) usage();
-    else cmdAppend(dir, text(0), requireAgent(dir), { before: APPEND_BEFORE, after: APPEND_AFTER, message });
+    // `--blocks` is consumed at option-parse time, so a legitimate `--blocks` call can leave
+    // `rest` empty (no markdown tail) -- the empty-tail usage() below must not fire for it.
+    if (rest.length === 0 && APPEND_BLOCKS === null) usage();
+    else if (rest[0] !== undefined && isMisplacedAppendBlocksOption(rest[0])) {
+      throw new Error(
+        "zettel append: --blocks must come before <dir>; move it and its value before the record " +
+        "path. Nothing was written.",
+      );
+    } else {
+      cmdAppend(dir, text(0), requireAgent(dir), {
+        before: APPEND_BEFORE,
+        after: APPEND_AFTER,
+        blocks: APPEND_BLOCKS,
+        message,
+        // The verb is known HERE, at dispatch, same as `cmdImage`'s own explicit `door: "image"`
+        // (image.ts) -- `AppendOptions.door` is required (Task 6b fix round 1, Finding 1: it was
+        // optional with a fallback computed inside `cmdAppend`, which is exactly the kind of
+        // default this task exists to forbid), so this dispatch names it rather than leaving a
+        // third caller free to compile clean with no door at all.
+        door: APPEND_BLOCKS !== null ? "append/blocks" : "append/markdown",
+      });
+    }
   }
   else if (verb === "image") {
     warnIfUnbootstrapped(verb, dir);

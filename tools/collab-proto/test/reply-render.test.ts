@@ -43,9 +43,9 @@ test("timesFromEnvelopes maps every counter in a range to the envelope time", ()
 test("gate: orphan card — deleting the anchored text leaves the thread with anchorText empty, thread still present", () => {
   const base = importMarkdown("Hello world here.\n", "import/md");
   const c = new Client("julian", base, []);
-  const { handle } = c.comment(1, 6, 1000);           // comment "Hello"
-  c.replyMarkdown(handle, "a reply", 1001);
-  c.deleteRange(1, 5, 1002);                            // delete the commented text "Hello"
+  const { handle } = c.comment(1, 6, "test", 1000);           // comment "Hello"
+  c.replyMarkdown(handle, "a reply", "test", 1001);
+  c.deleteRange(1, 5, "test", 1002);                            // delete the commented text "Hello"
   const t = readThreads(c.doc).find((x) => x.handle === handle)!;
   assert.equal(t.anchorText, "");                      // the excerpt is empty → panel renders orphan styling
   assert.equal(t.replies.length, 1);                   // the thread + its replies survive (never loses its place)

@@ -29,8 +29,8 @@ test("Client.react on the opening comment surfaces a chip via readThreads", () =
   const c = seededDir();
   // comment the first block, then react to the opening comment (target = thread handle)
   const range = firstWordRange(c.doc, 5); // "Hello"
-  const { handle } = c.comment(range.from, range.to, 1000);
-  c.react(handle, handle, "👍", true, 1001);
+  const { handle } = c.comment(range.from, range.to, "test", 1000);
+  c.react(handle, handle, "👍", true, "test", 1001);
   const t = readThreads(c.doc).find((x) => x.handle === handle)!;
   assert.equal(t.reactions.length, 1);
   assert.equal(t.reactions[0]!.emoji, "👍");
@@ -40,9 +40,9 @@ test("Client.react on the opening comment surfaces a chip via readThreads", () =
 test("react --off toggles the chip away", () => {
   const c = seededDir();
   const range = firstWordRange(c.doc, 5);
-  const { handle } = c.comment(range.from, range.to, 1000);
-  c.react(handle, handle, "👍", true, 1001);
-  c.react(handle, handle, "👍", false, 1002);
+  const { handle } = c.comment(range.from, range.to, "test", 1000);
+  c.react(handle, handle, "👍", true, "test", 1001);
+  c.react(handle, handle, "👍", false, "test", 1002);
   const t = readThreads(c.doc).find((x) => x.handle === handle)!;
   assert.equal(t.reactions.length, 0);
 });
@@ -83,10 +83,10 @@ test("a fresh Client after a react does not collide on the next react (next coun
   const base = importMarkdown("Hello world paragraph here.\n", "import/md");
   const c1 = new Client("julian", base, []);
   const range = firstWordRange(c1.doc, 5); // "Hello"
-  const { file: commentFile, handle } = c1.comment(range.from, range.to, 1000);
-  const reactFile = c1.react(handle, handle, "👍", true, 1001);
+  const { file: commentFile, handle } = c1.comment(range.from, range.to, "test", 1000);
+  const reactFile = c1.react(handle, handle, "👍", true, "test", 1001);
   // a NEW process: reload only from the emitted txn files
   const c2 = new Client("julian", base, [commentFile, reactFile]);
-  const reactFile2 = c2.react(handle, handle, "👍", false, 1002);
+  const reactFile2 = c2.react(handle, handle, "👍", false, "test", 1002);
   assert.notEqual(reactFile2.name, reactFile.name); // no filename collision → counter advanced past the react opId
 });

@@ -60,8 +60,8 @@ const coincidentHistory = (): { baseJson: string; fileA: TxnFile; fileB: TxnFile
   const a = new Client("julian", baseJson);
   const b = new Client("advisor/cli", baseJson);
   // Both commit against their OWN doc, neither having seen the other -- true concurrency.
-  const fileA = a.insertText(offset, "A", 1_000_000);
-  const fileB = b.insertText(offset, "B", 1_000_000);
+  const fileA = a.insertText(offset, "A", "test", 1_000_000);
+  const fileB = b.insertText(offset, "B", "test", 1_000_000);
   return { baseJson, fileA, fileB };
 };
 

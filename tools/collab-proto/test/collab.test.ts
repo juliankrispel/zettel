@@ -15,8 +15,8 @@ test("two clients converge to identical digests after exchanging txn files", () 
   const julian = new Client("julian", base);
   const advisor = new Client("advisor/cli", base);
 
-  const a = julian.insertText(11, "!"); // "Hello world!"
-  const b = advisor.insertText(0, "X"); // "XHello world"
+  const a = julian.insertText(11, "!", "test"); // "Hello world!"
+  const b = advisor.insertText(0, "X", "test"); // "XHello world"
 
   advisor.integrate([a]);
   julian.integrate([b]);
@@ -28,9 +28,9 @@ test("integration is order-independent (canonical-order replay) — the §3 prop
   const base = seedBase();
   const julian = new Client("julian", base);
   const advisor = new Client("advisor/cli", base);
-  const f1 = julian.insertText(11, "!");
-  const { file: f2 } = julian.comment(0, 5);
-  const f3 = advisor.insertText(0, "X");
+  const f1 = julian.insertText(11, "!", "test");
+  const { file: f2 } = julian.comment(0, 5, "test");
+  const f3 = advisor.insertText(0, "X", "test");
 
   const one = new Client("obs", base); one.integrate([f1, f2, f3]);
   const two = new Client("obs", base); two.integrate([f3, f2, f1]);
@@ -44,11 +44,11 @@ test("a recorded conversation: comment → reply → reply, attributed to the ri
   const julian = new Client("julian", base);
   const advisor = new Client("advisor/cli", base);
 
-  const { file: cf, handle } = julian.comment(1, 6); // julian comments on "Hello" (offset 0 is the marker)
+  const { file: cf, handle } = julian.comment(1, 6, "test"); // julian comments on "Hello" (offset 0 is the marker)
   advisor.integrate([cf]);
-  const r1 = advisor.replyMarkdown(handle, "good point"); // advisor replies
+  const r1 = advisor.replyMarkdown(handle, "good point", "test"); // advisor replies
   julian.integrate([r1]);
-  const r2 = julian.replyMarkdown(handle, "thanks"); // julian replies back
+  const r2 = julian.replyMarkdown(handle, "thanks", "test"); // julian replies back
   advisor.integrate([r2]);
 
   for (const c of [julian, advisor]) {
@@ -72,9 +72,9 @@ test("a recorded conversation: comment → reply → reply, attributed to the ri
 test("resolving a thread flips its resolved flag (LWW), record kept", () => {
   const base = seedBase();
   const julian = new Client("julian", base);
-  const { handle } = julian.comment(0, 5);
+  const { handle } = julian.comment(0, 5, "test");
   assert.equal(julian.threads()[0]!.resolved, false);
-  julian.resolve(handle);
+  julian.resolve(handle, "test");
   assert.equal(julian.threads()[0]!.resolved, true);
   assert.equal(julian.threads().length, 1, "resolved thread stays in the record");
 });
@@ -82,11 +82,11 @@ test("resolving a thread flips its resolved flag (LWW), record kept", () => {
 test("comment anchor survives heavy editing INCLUDING deletion of the commented text", () => {
   const base = seedBase();
   const julian = new Client("julian", base);
-  const { handle } = julian.comment(1, 6); // comment "Hello" (offset 0 is the leading marker)
+  const { handle } = julian.comment(1, 6, "test"); // comment "Hello" (offset 0 is the leading marker)
   assert.equal(julian.threads()[0]!.anchorText, "Hello");
 
-  julian.insertText(12, " everyone"); // edit around it
-  julian.deleteRange(1, 5); // delete the commented text itself
+  julian.insertText(12, " everyone", "test"); // edit around it
+  julian.deleteRange(1, 5, "test"); // delete the commented text itself
 
   const thread = julian.threads()[0]!;
   assert.equal(thread.handle, handle);
@@ -97,9 +97,9 @@ test("comment anchor survives heavy editing INCLUDING deletion of the commented 
 test("a fresh client loading the exchanged files reproduces the same doc", () => {
   const base = seedBase();
   const julian = new Client("julian", base);
-  julian.insertText(11, "!");
-  const { handle } = julian.comment(0, 5);
-  julian.replyMarkdown(handle, "note");
+  julian.insertText(11, "!", "test");
+  const { handle } = julian.comment(0, 5, "test");
+  julian.replyMarkdown(handle, "note", "test");
   const fresh = loadDoc(base, julian.files() as TxnFile[]);
   assert.equal(docDigest(fresh), julian.digest());
 });

@@ -43,7 +43,7 @@ test("saved reply blocks seed and leave the browser editor structurally", () => 
 
 test("browser draft ids are source-only; one reply transaction clone-and-remints every run", () => {
   const client = new Client("writer", importMarkdown("Hello world.\n", "import/md"), []);
-  const { handle } = client.comment(1, 6, 1000);
+  const { handle } = client.comment(1, 6, "test", 1000);
   const before = client.files().length;
   const draft = replyBlocksToDoc([{
     text: "ask  now",
@@ -52,7 +52,7 @@ test("browser draft ids are source-only; one reply transaction clone-and-remints
     kind: "paragraph",
   }], "draft/local");
 
-  const file = client.replyBlocks(handle, replyBlocksFromDoc(draft), 1001);
+  const file = client.replyBlocks(handle, replyBlocksFromDoc(draft), "test", 1001);
 
   const txn = txnOf(txnFromJson(file.json));
   const freshAgents: string[] = [];

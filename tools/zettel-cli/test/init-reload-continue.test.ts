@@ -30,7 +30,7 @@ test("G-B5: reload-and-continue under the birthing seat mints ids above the rang
     const { baseJson, txns } = readDir(dir);
     const client = new Client(seat, baseJson, txns);
     // Type one character at the end of the doc (offset = 1, since marker is offset 0).
-    const file = client.replaceBlockText(1, "", "H"); // marker is offset 0, content-start is 1
+    const file = client.replaceBlockText(1, "", "H", "test"); // marker is offset 0, content-start is 1
     const env = txnFromJson(file.json);
 
     // The new txn's own range must sit STRICTLY ABOVE preHigh - 1 (i.e. >= preHigh).

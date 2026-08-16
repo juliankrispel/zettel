@@ -36,12 +36,12 @@ const corpusWithManyTxns = (n: number) => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const files: { name: string; json: string }[] = [];
   const julian = new Client("julian", base);
-  const { handle } = julian.comment(1, 7, 1_785_000_000_000);
+  const { handle } = julian.comment(1, 7, "test", 1_785_000_000_000);
   for (const f of julian.files()) files.push({ name: f.name, json: f.json });
   for (let i = 0; i < n; i++) {
     const agent = `peer/${i}`;
     const peer = new Client(agent, base, files);
-    const reply = peer.replyMarkdown(handle, `reply ${i}`, 1_785_000_000_001 + i);
+    const reply = peer.replyMarkdown(handle, `reply ${i}`, "test", 1_785_000_000_001 + i);
     files.push({ name: reply.name, json: reply.json });
   }
   return { base, files, handle };

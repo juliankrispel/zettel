@@ -48,7 +48,7 @@ export const cmdInit = (typed: string, seat: string, message: string | null = nu
     const id = alloc.alloc(1)[0]!;
     return tx({ origin: "init", agent: seat },
       spliceAt(doc, 0, 0, [marker(id, "paragraph")]));
-  }, 0); // time=0 is a claimed timestamp; init has no meaningful wall-time claim
+  }, "init", 0); // time=0 is a claimed timestamp; init has no meaningful wall-time claim
   writeTxn(dir, withTxnMessage(file, message));
 
   const doc = client.doc;

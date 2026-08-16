@@ -49,7 +49,7 @@ run(["revise", RECORD, changed, "changed after cutoff"]);
   const { baseJson, txns } = ledger();
   const client = new Client("agent/since-delete", baseJson, txns);
   const block = bodyReadings(client.doc).find((row) => row.handle === removed)!;
-  writeTxn(RECORD, client.deleteRange(block.markerOffset, block.to - block.markerOffset, 10));
+  writeTxn(RECORD, client.deleteRange(block.markerOffset, block.to - block.markerOffset, "test", 10));
 }
 run(["reply", RECORD, thread, "After the cutoff."]);
 const through = maxSeq();

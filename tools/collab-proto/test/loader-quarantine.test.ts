@@ -21,9 +21,9 @@ const seed = (): string => serialize(doc(
 // A corpus of genuinely valid txn files, authored through the real client.
 const validFiles = (): readonly TxnFile[] => {
   const c = new Client("julian", seed());
-  c.insertText(materialize(c.doc).length, " jumps", 1_785_000_200_001);
-  const { handle } = c.comment(4, 9, 1_785_000_200_002); // "quick"
-  c.replyMarkdown(handle, "a valid reply", 1_785_000_200_003);
+  c.insertText(materialize(c.doc).length, " jumps", "test", 1_785_000_200_001);
+  const { handle } = c.comment(4, 9, "test", 1_785_000_200_002); // "quick"
+  c.replyMarkdown(handle, "a valid reply", "test", 1_785_000_200_003);
   return c.files();
 };
 

@@ -35,11 +35,11 @@ const idOf = (handle: string): PositionId => {
 
 test("a blockType mark on a reply block survives serialize -> reload, boundary intact", () => {
   const c = new Client("julian", seed(), []);
-  const { handle } = c.comment(1, 6, 1000);
+  const { handle } = c.comment(1, 6, "test", 1000);
 
   // Two replies from the SAME agent -- the case where only markerType="reply" keeps them apart.
-  c.replyMarkdown(handle, "first turn", 1001);
-  c.replyMarkdown(handle, "second turn", 1002);
+  c.replyMarkdown(handle, "first turn", "test", 1001);
+  c.replyMarkdown(handle, "second turn", "test", 1002);
 
   const before = readThreads(c.doc).find((t) => t.handle === handle)!;
   assert.equal(before.replies.length, 2, "baseline: two replies before any mark");

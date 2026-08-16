@@ -135,10 +135,27 @@ test("requireHandle returns the resolution unchanged when the grain is accepted"
 // about the parser belongs beside the mechanism that enforces the rule, never inside a file the
 // mechanism scans, or the file becomes unable to explain its own guarantee.
 const SRC_DIR = join(CLI_DIR, "src");
-// The one legitimate caller. `tokenTarget`/`parseSpan` (src/structured-writes.ts) parse a
-// `span=` TOKEN's `s`/`e` fields (`payload.s` / `payload.e`) — values this module itself minted
-// and round-tripped through base64url, never a raw string a user typed as a handle argument.
-const PARSE_POSITION_ID_ALLOWLIST = new Set(["structured-writes.ts"]);
+// Two legitimate callers, neither a THIRD copy of "is this a live block" for a CLI verb argument
+// (the drift this gate exists to catch): `tokenTarget`/`parseSpan` (src/structured-writes.ts)
+// parse a `span=` TOKEN's `s`/`e` fields (`payload.s` / `payload.e`) — values this module itself
+// minted and round-tripped through base64url, never a raw string a user typed as a handle
+// argument. `block-input.ts`'s `isHandleShaped` parses a `--blocks` JSON payload's `id`/`parent`
+// STRINGS for SHAPE only (never a live-doc lookup: it discards the parsed id and returns a
+// boolean) — liveness is delegated entirely to the injected `typeOfHandle` callback, whose real
+// implementation (append.ts) is `blockReading`'s plain string comparison against already-rendered
+// handles, never parsePositionId. This is not a CLI verb argument at all (no `dir`/grain to
+// resolve against — block-input.ts is deliberately door-agnostic, reusable by any structured
+// write, per task-3-brief.md), so requireHandle's grain-aware refusal shape does not fit it.
+const PARSE_POSITION_ID_ALLOWLIST = new Set(["structured-writes.ts", "block-input.ts"]);
+// FIX ROUND 3 (structured-writes-v2, nesting-ceiling depth): append.ts briefly reached the
+// symbol this allowlist bans directly -- a nesting-depth helper re-derived a PositionId from a
+// live handle string to feed `listDepthOf` (client-core.ts), unguarded (no try/catch), which is
+// exactly what this gate exists to catch on a CLI VERB: a parse failure would have surfaced the
+// model's own error to a user. Fixed by not re-parsing at all: `blockReading`'s row already
+// carries the PositionId as `markerId` (reading.ts: "carry this and nothing re-parses it"),
+// which append.ts was already calling for `typeOfHandle` — the same lookup answers both
+// questions. append.ts stays OFF the allowlist above: the fix is that the reach genuinely isn't
+// there anymore, not that it was excused.
 
 const walkSrcFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

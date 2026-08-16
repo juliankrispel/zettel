@@ -204,10 +204,10 @@ test("replaceBlockText emits separate hunks so unchanged middle spans keep autho
     cmdInit(dir, "julian");
     const { baseJson, txns } = readDir(dir);
     const c = new Client("julian", baseJson, txns);
-    c.append("alpha beta gamma", 1);
+    c.append("alpha beta gamma", "test", 1);
 
     const start = 2; // birth marker, appended paragraph marker, then the paragraph text
-    const file = c.replaceBlockText(start, "alpha beta gamma", "alpha BETA gamma!", 2);
+    const file = c.replaceBlockText(start, "alpha beta gamma", "alpha BETA gamma!", "test", 2);
     const env = txnFromJson(file.json);
 
     assert.equal(materialize(c.doc).slice(start, start + "alpha BETA gamma!".length), "alpha BETA gamma!");

@@ -43,6 +43,9 @@ const SEAT = "julian";
 // changes the machine it runs on.
 const ROOT = mkdtempSync(join(tmpdir(), "zettel-help-examples-"));
 writeFileSync(join(ROOT, "diagram.png"), Buffer.from("89504e470d0a1a0a", "hex"));
+// `append`'s '--blocks blocks.json' additionalExample needs a real file to read, same reason
+// diagram.png exists above: a copyable example that references a path must find that path.
+writeFileSync(join(ROOT, "blocks.json"), JSON.stringify([{ kind: "paragraph", text: "A block written as JSON." }]));
 execFileSync("git", ["init", "-q", "-b", "main"], { cwd: ROOT, stdio: "pipe" });
 const ENV = {
   ...process.env,
@@ -94,13 +97,35 @@ const blocksOf = (dir: string): Block[] => {
   return out;
 };
 
+// A reading token (`r1:<seq>:<sha256>` — structured-writes.ts's `currentReading`) is derived
+// purely from the record's own txn log, with no live process behind it — unlike RESUME-TOKEN,
+// which names a place in a butler's in-memory event stream this gate never starts. So a real one
+// is mintable the same way BLOCK-HANDLE is: ask the shipped CLI for its own current reading,
+// right before the example that needs it runs, and read the `reading` field `read --handles
+// --json` already carries on every row (index.ts's `cmdRead`, `--json` branch).
+const mintReading = (dir: string): string => {
+  const out = zettel(["read", dir, "--handles", "--json"]);
+  const line = out.split("\n").find((l) => l.trim().length > 0);
+  assert.ok(line, `fixture: read --handles --json produced no output for ${dir}`);
+  const parsed = JSON.parse(line!) as { reading?: string };
+  assert.ok(parsed.reading, `fixture: read --handles --json did not include a reading token`);
+  return parsed.reading!;
+};
+
 const RECORD = join(ROOT, "thesis.zettel");
 let BLOCK = "";
 let REMOVE_BLOCK = "";
+let SURGICAL_BLOCK = "";
 const built = (() => {
   zettel(["init", RECORD]);
   zettel(["append", RECORD, "The argument begins **here**."]);
   zettel(["append", RECORD, "Disposable help-example block."]);
+  // Own, untouched blocks for revise's structured additionalExamples — sharing BLOCK with the
+  // verb's own default (legacy-form) example would make the surgical/--batch examples depend on
+  // exactly what that earlier example left the text as, which is the same order-dependence
+  // freshThread/freshReply exist to avoid for comments.
+  zettel(["append", RECORD, "This paragraph will be revised surgically."]);
+  zettel(["append", RECORD, "This paragraph will be revised in a batch."]);
   // Stores the seat in the per-user config file `seat`'s prose names. The fixture runs this
   // because the last gate in this file checks every path help names against the files the tool
   // actually wrote — and a seat resolved from ZETTEL_AGENT, as this fixture's is, is deliberately
@@ -114,6 +139,17 @@ const built = (() => {
   const disposable = blocks.find((b) => b.text === "Disposable help-example block.");
   assert.ok(disposable, "fixture: remove needs its own disposable block");
   REMOVE_BLOCK = disposable!.handle;
+  const surgical = blocks.find((b) => b.text === "This paragraph will be revised surgically.");
+  assert.ok(surgical, "fixture: revise's surgical additionalExample needs its own block");
+  SURGICAL_BLOCK = surgical!.handle;
+  const batchTarget = blocks.find((b) => b.text === "This paragraph will be revised in a batch.");
+  assert.ok(batchTarget, "fixture: revise's --batch additionalExample needs its own block");
+  // Unlike blocks.json above (a brand-new top-level block, needing no live reference), a
+  // --batch entry's quoted form addresses an EXISTING block, so this fixture file can only be
+  // written once that handle is known — here, rather than up front with diagram.png/blocks.json.
+  writeFileSync(join(ROOT, "batch.json"), JSON.stringify([
+    { block: batchTarget!.handle, old: "revised in a batch.", new: "revised in a batch, atomically." },
+  ]));
   return true;
 })();
 assert.ok(built);
@@ -153,16 +189,18 @@ const freshReply = (label: string): string => {
 // Everything else is executed byte-for-byte as a reader would paste it.
 const substitute = (
   argv: readonly string[],
-  ctx: { dir: string; thread: () => string; reply: () => string; block?: string },
+  ctx: { dir: string; thread: () => string; reply: () => string; reading: () => string; block?: string },
 ): string[] => {
   let thread: string | null = null;
   let rootDir: string | undefined;
   let reply: string | null = null;
+  let reading: string | null = null;
   return argv.map((tok) => {
     if (tok === "thesis.zettel") return ctx.dir;
     if (tok === "BLOCK-HANDLE") return ctx.block ?? BLOCK;
     if (tok === "THREAD-HANDLE") return (thread ??= ctx.thread());
     if (tok === "REPLY-HANDLE") return (reply ??= ctx.reply());
+    if (tok === "READING-TOKEN") return (reading ??= ctx.reading());
     // SHAPE-VALID, and deliberately not a live token: `watch --resume` refuses a malformed one
     // before it connects, so the example could not even start with the placeholder left literal.
     // Nothing here can mint a real token (that needs a butler this gate never starts), and the
@@ -184,7 +222,7 @@ const substitute = (
 // A placeholder with no substitution above would silently execute as the literal string and the
 // verb would refuse — a green-looking gate that never ran the example. Fail loudly instead.
 test("the gate substitutes every placeholder the vocabulary declares", () => {
-  const substituted = substitute([...EXAMPLE_PLACEHOLDERS], { dir: "d", thread: () => "T", reply: () => "R" });
+  const substituted = substitute([...EXAMPLE_PLACEHOLDERS], { dir: "d", thread: () => "T", reply: () => "R", reading: () => "READING" });
   for (let i = 0; i < EXAMPLE_PLACEHOLDERS.length; i++) {
     assert.notEqual(
       substituted[i], EXAMPLE_PLACEHOLDERS[i],
@@ -263,7 +301,7 @@ test("example: zettel edit opens this document on the one server, and leaves it 
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "roots", "add", ROOT], { cwd: ROOT, env: ENV, stdio: "pipe" });
   } catch { /* already a root */ }
 
-  const argv = substitute(shellWords(VERBS["edit"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "" });
+  const argv = substitute(shellWords(VERBS["edit"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "", reading: () => "" });
   const { child, out, exited } = spawnVerb([...argv, "--no-browser"]);
   let origin = "";
   try {
@@ -304,7 +342,7 @@ test("example: zettel edit opens this document on the one server, and leaves it 
 // which contacts nothing: the roster is fetched only when a mention arrives, and this gate
 // delivers none), waits for the line watch prints when the feed is live, and interrupts it.
 test("example: zettel watch starts watching the record, then stops on SIGINT", async () => {
-  const argv = substitute(shellWords(VERBS["watch"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "" });
+  const argv = substitute(shellWords(VERBS["watch"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "", reading: () => "" });
   const { child, out, exited } = spawnVerb(argv);
   try {
     const up = await waitFor(() => (/watching .*txns/.test(out()) ? true : null), 60_000);
@@ -338,7 +376,7 @@ test("example: zettel serve comes up on loopback serving the shelf, and SIGINT t
   zettel(["init", doc]);
   zettel(["roots", "add", served]);
 
-  const argv = substitute(shellWords(VERBS["serve"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "" });
+  const argv = substitute(shellWords(VERBS["serve"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "", reading: () => "" });
   const { child, out, exited } = spawnVerb(argv);
   let port = 0;
   try {
@@ -382,7 +420,15 @@ for (const [verb, v] of Object.entries(VERBS)) {
         dir,
         thread: () => freshThread(`${verb}-${exampleIndex}`),
         reply: () => freshReply(`${verb}-${exampleIndex}`),
-        block: verb === "remove" ? REMOVE_BLOCK : BLOCK,
+        reading: () => mintReading(dir),
+        block: verb === "remove"
+          ? REMOVE_BLOCK
+          // The surgical additionalExample (index 1) is revise's own dedicated block, above --
+          // sharing BLOCK with the verb's default (legacy-form) example would make this example's
+          // --old text depend on what that earlier example already rewrote it to.
+          : verb === "revise" && exampleIndex === 1
+          ? SURGICAL_BLOCK
+          : BLOCK,
       });
       const out = zettel(argv); // execFileSync throws on a non-zero exit
       assert.equal(typeof out, "string");
@@ -417,7 +463,7 @@ test("every command in the package README runs, too", () => {
     assert.ok(VERBS[verb], `README runs '${verb}', which is not a verb`);
     if (LONG_RUNNING.has(verb)) continue;
     const dir = verb === "init" ? join(ROOT, `readme-${verb}.zettel`) : RECORD;
-    zettel(substitute(argv, { dir, thread: () => freshThread(`readme ${verb}`), reply: () => freshReply(`readme ${verb}`) }));
+    zettel(substitute(argv, { dir, thread: () => freshThread(`readme ${verb}`), reply: () => freshReply(`readme ${verb}`), reading: () => mintReading(dir) }));
     // Same reason as the example loop above: `edit` correctly leaves the shared server running,
     // and a suite that starts one is the suite that has to stop it.
     if (verb === "edit") zettel(["serve", "--stop"]);

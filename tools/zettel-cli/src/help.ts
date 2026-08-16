@@ -57,7 +57,13 @@ export interface VerbHelp {
 // CLAUDE.md tells guests every Example can be -- it parses, connects, is nulled by the butler
 // and cold-starts in silence, which is the failure a guest is least equipped to diagnose. A
 // placeholder refuses to be pasted instead.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "SERVER-ORIGIN", "ROOT-DIR"] as const;
+// READING-TOKEN (Task 10) names `revise --reading`'s frozen snapshot -- `r1:<seq>:<sha256>`
+// (structured-writes.ts's `currentReading`), derived purely from the record's own txn log. That
+// makes it a DISCOVERED value, exactly like BLOCK-HANDLE, rather than a dead one like
+// RESUME-TOKEN above: no live process is needed to mint it, so the gate takes a real one straight
+// off its own fixture (`read <dir> --handles --json`'s `reading` field) and `--reading`/`--batch`
+// get a genuinely executable Example instead of the gap a prior review named and left open.
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "ROOT-DIR"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -145,8 +151,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "platform's opener).",
   },
   append: {
-    usage: "zettel append [--before <handle>] [--after <handle>] [--message <text>] <dir> <markdown>",
+    usage: "zettel append [--before <handle>] [--after <handle>] [--blocks (- | PATH)] [--message <text>] <dir> <markdown>",
     example: `zettel append thesis.zettel "The argument begins **here**."`,
+    additionalExamples: ["zettel append --blocks blocks.json thesis.zettel"],
     prose:
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
       "Success prints up to ten new block handles and visibly counts any omitted handles.\n" +
@@ -154,6 +161,17 @@ export const VERBS: Record<string, VerbHelp> = {
       "The inherited parent must accept every inserted block; incompatible placement refuses.\n" +
       "Beside a list item, matching list markdown (- item or 1. item) adds item siblings.\n" +
       APPEND_MARKDOWN_HELP +
+      "--blocks is a second door onto this same write, for a block a markdown grammar cannot\n" +
+      "spell precisely: '-' reads stdin, or give a file path -- either way a JSON array of\n" +
+      "blocks, e.g. [{\"kind\":\"paragraph\",\"text\":\"...\"}]. Pass --blocks or markdown text,\n" +
+      "never both. A block's 'kind' defaults to 'paragraph'; its 'parent' names either an\n" +
+      "earlier block's own 'id' from the SAME write or a live block handle from 'read\n" +
+      "--handles --json' -- either way, containment is checked against that parent (or, with\n" +
+      "no 'parent', against --before/--after's placement, which composes with --blocks the\n" +
+      "same way it composes with markdown text) before anything is written. --blocks must\n" +
+      "come before <dir> -- structured options in this CLI always do (see 'revise' and\n" +
+      "'image'). Typed after <dir> it would be read as markdown text instead, so it refuses\n" +
+      "by name there rather than silently writing '--blocks' into the record as prose.\n" +
       "Everything after <dir> is your text, verbatim — a word that looks like a flag,\n" +
       "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
       "own name starts with a dash.)",
@@ -249,8 +267,12 @@ export const VERBS: Record<string, VerbHelp> = {
       "after it is your text, verbatim.",
   },
   revise: {
-    usage: "zettel revise [--reading <token>] [--old <text>] [--new <text>] [--at <span>] [--expect <text>] [--require-fresh] [--message <text>] <dir> [block-handle] [legacy-new-text]",
+    usage: "zettel revise [--reading <token>] [--old <text>] [--new <text>] [--at <span>] [--expect <text>] [--batch (- | PATH)] [--require-fresh] [--message <text>] <dir> [block-handle] [legacy-new-text]",
     example: `zettel revise thesis.zettel BLOCK-HANDLE "The argument begins here, revised."`,
+    additionalExamples: [
+      `zettel revise --reading READING-TOKEN --old "revised surgically." --new "revised surgically, twice." thesis.zettel BLOCK-HANDLE`,
+      "zettel revise --reading READING-TOKEN --batch batch.json thesis.zettel",
+    ],
     prose:
       "For a surgical edit, take the reading token and block handle from 'read\n" +
       "--handles --json', then pass --reading, --old and --new. The old text is\n" +
@@ -261,6 +283,28 @@ export const VERBS: Record<string, VerbHelp> = {
       "and writes nothing even for an identical peer edit. --expect optionally checks\n" +
       "a span's frozen text. Successful merges report the bytes live inside the named\n" +
       "boundaries immediately before writing.\n" +
+      "--batch lands N surgical edits as ONE attributed act: give a file path, or\n" +
+      "'-' to read stdin, either way a JSON array of entries. Each entry is either\n" +
+      "{block, old, new} (matched against the one shared --reading, same as\n" +
+      "--old/--new above) or {at, new, expect?} (a span token, self-addressing).\n" +
+      "Entries carry no per-entry reading and no 'op' -- one --reading covers the\n" +
+      "whole call, and every entry is the same act. --batch REQUIRES --reading on\n" +
+      "the command line, even when every entry addresses itself with {at} (a span\n" +
+      "token's own self-carried reading resolves that ENTRY, not the shared reading\n" +
+      "the whole call is checked against). Merge stays the default and\n" +
+      "--require-fresh applies to the whole call, exactly as above: a batch is a\n" +
+      "second door onto the same write, not a second policy. One refusing entry\n" +
+      "refuses the WHOLE act and writes nothing, prefixed 'entry N'. An entry whose\n" +
+      "old text does not occur REFUSES, by name, exactly like --old/--new above --\n" +
+      "an unresolvable address is never silently treated as done. An entry that DOES\n" +
+      "resolve is DROPPED, not written, only on transaction-log evidence: unchanged\n" +
+      "text (old equals new) or a later transaction already carrying the identical\n" +
+      "diff (e.g. re-running the same batch). The receipt names dropped entries by\n" +
+      "position -- 'entry 2 already applied', never a bare count -- so a resuming\n" +
+      "agent can tell which of its intentions an earlier act already satisfied; an\n" +
+      "entry whose target text moved on since a shared --reading was taken is a\n" +
+      "refusal, not a drop, because only the transaction log is evidence of a real\n" +
+      "repeat.\n" +
       "The legacy positional form remains for whole-block/structural replacement.\n" +
       "The new text is parsed through the same markdown grammar as append. Compatible\n" +
       "single-block revisions preserve the block marker; structural revisions say their\n" +
@@ -479,7 +523,10 @@ export const VERBS: Record<string, VerbHelp> = {
   stat: {
     usage: "zettel stat <dir>",
     example: "zettel stat thesis.zettel",
-    prose: "Prints growth statistics as one line of JSON.",
+    prose: "Prints growth statistics as one line of JSON, including a 'doors' object " +
+      "counting txn FILES by the surface that wrote them (append/markdown, " +
+      "append/blocks, image, comment, init, ...) -- a txn with no door is pre-instrument, " +
+      "and a derived transaction (invert/compose) is excluded rather than counted.",
   },
 };
 
@@ -541,6 +588,12 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           answered, and resolved. For a batch, take one '--handles --json' snapshot
           and keep using those names; if another hand removes one, the next command
           refuses it instead of moving to a neighbour.
+          That same snapshot carries a READING-TOKEN: 'read <dir> --handles --json' prints one
+          under 'reading' on every row, frozen at the moment you read. Pass it to
+          'revise --reading' and every entry in a '--batch' array is matched against that ONE
+          snapshot, not a fresh read per entry — the whole point of a batch. A reading that no
+          longer reconstructs on this replica (someone wrote since you took it) is refused
+          rather than silently re-read, so a stale token never masquerades as a fresh one.
           'watch --resume' takes RESUME-TOKEN the same way and for the same reason: a
           token names a place in ONE butler process's event stream, so a copied one
           is dead the moment that butler restarts — it is accepted, then silently

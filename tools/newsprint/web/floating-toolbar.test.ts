@@ -432,7 +432,7 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
 test("a real DOM selection's toolbar comment anchors a thread to exactly the selected text", () => {
   const empty = serialize(doc(marker(pid("julian", 0), "paragraph")));
   const client = new Client("julian", empty);
-  client.insertText(1, "Zettel is different.", 1_785_000_000_000);
+  client.insertText(1, "Zettel is different.", "test", 1_785_000_000_000);
 
   const root = document.createElement("div");
   document.body.append(root);

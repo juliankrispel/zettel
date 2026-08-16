@@ -24,6 +24,7 @@ export const cmdImage = (dir: string, source: string, alt: string, seat: string,
   cmdAppend(dir, `![${alt || basename(source)}](${relative})`, seat, {
     ...opts,
     placementDoor: "image",
+    door: "image",
     prepareWrite: () => {
       mkdirSync(join(dir, "assets"), { recursive: true });
       if (!existsSync(target)) copyFileSync(source, target);

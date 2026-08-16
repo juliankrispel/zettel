@@ -10,6 +10,32 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.19.0
+
+- **`append --blocks (- | PATH)` — a second door onto `append`, for blocks a Markdown grammar
+  cannot spell precisely.** Give a JSON array of blocks instead of Markdown text — `-` reads
+  stdin, or pass a file path. A block's `parent` can name a block that already exists in the
+  record (an earlier `read --handles --json` handle, or another block in the same array), which
+  is what lets a new list item join an existing list instead of starting a second one.
+  `--blocks` must precede `<dir>`, like every structured option in this CLI.
+- **`revise --reading TOKEN --batch (- | PATH)` — N surgical edits as ONE attributed act,
+  against one frozen reading.** Every entry in the array is matched against the *same* snapshot
+  `--reading` names, and the whole call either writes as one transaction or writes nothing: a
+  single refusing entry stops the entire batch, reported by position (`entry 2 ...`). An entry
+  already satisfied by the transaction log — unchanged text, or a later transaction already
+  carrying the identical diff — is dropped rather than written, and named by position rather
+  than folded into a bare count, so a resuming caller can tell which of its intentions an
+  earlier act already covered.
+- **A `revise` refusal, not a silent success: an entry whose `old` text cannot be resolved now
+  refuses instead of being reported as already applied.** This closes a defect where an edit
+  that was never made could look done.
+- **Every transaction now carries `meta.door`** — which surface wrote it (`append/markdown`,
+  `append/blocks`, `image`, `comment`, `init`, …) — and `zettel stat` reports a `doors` object
+  counting live transactions by door. `door` is required at the call site that mints a
+  transaction, so a write with no door does not compile.
+- **`revise --batch` now refuses two entries that target overlapping (or identical) live text**,
+  naming both entry numbers, instead of writing whatever their concatenated diffs happened to
+  land as and reporting it as success. Non-overlapping entries are unaffected.
 ## 0.18.0
 
 - New verb: `zettel settle [--server <origin>] [--json] <dir>` is the explicit stop gate for an

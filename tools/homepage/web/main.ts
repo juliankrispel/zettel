@@ -209,7 +209,7 @@ const renderPage = (first: boolean): void => {
     // (so comment-anchor offsets are computed against the committed doc); only the async post is
     // guarded, and a synchronous commit throw is caught too. No renderPage here (no-re-render).
     try {
-      const file = client!.commitLocal(txn);
+      const file = client!.commitLocal(txn, "homepage/region-edit");
       paintComments();
       guard(async () => { await post(file); }, surface);
     } catch (e) { surface(e); }
@@ -327,24 +327,24 @@ const renderRail = (): void => {
 // it always reflects the doc as of the latest `renderPage` — never a stale snapshot from the
 // click that opened it.
 const buildPanelHandlers = (a: Annotation, handle: string): PanelHandlers => ({
-  onReply: (text) => guard(async () => { await post(client!.replyMarkdown(handle, text, Date.now(), mentionableSeats())); renderPage(false); }, surface),
+  onReply: (text) => guard(async () => { await post(client!.replyMarkdown(handle, text, "homepage/reply", Date.now(), mentionableSeats())); renderPage(false); }, surface),
   onResolve: () => guard(async () => {
-    await post(client!.resolve(handle, Date.now()));
+    await post(client!.resolve(handle, "homepage/resolve", Date.now()));
     if (panelHandle === handle) panelHandle = null; // the resolved annotation no longer has a panel to show
     renderPage(false);
   }, surface),
   onRetract: () => guard(async () => {
-    if (a.type === "gloss") await post(client!.commitLocal(buildRetractGloss(client!.doc, AGENT, freshAlloc(), handle)));
-    else await post(client!.retractThread(handle, Date.now()));
+    if (a.type === "gloss") await post(client!.commitLocal(buildRetractGloss(client!.doc, AGENT, freshAlloc(), handle), "homepage/retractGloss"));
+    else await post(client!.retractThread(handle, "homepage/retract", Date.now()));
     if (panelHandle === handle) panelHandle = null; // the retracted annotation no longer has a panel to show
     renderPage(false);
   }, surface),
-  onReact: (target, emoji, value) => guard(async () => { await post(client!.react(handle, target, emoji, value, Date.now())); renderPage(false); }, surface),
+  onReact: (target, emoji, value) => guard(async () => { await post(client!.react(handle, target, emoji, value, "homepage/react", Date.now())); renderPage(false); }, surface),
   // Task 2.4 (SPIKE, Path B): gloss-body editing is record-level, same as buildGloss/
   // buildRetractGloss above -- built against the FULL doc via a fresh high-water allocator and
   // folded in through `commitLocal` (never a region editor: the gloss island's body slot has
   // no on-page host to dispatch through -- see gloss-command.ts's buildEditGlossBody doc comment).
-  onEditBody: (h, newText) => guard(async () => { await post(client!.commitLocal(buildEditGlossBody(client!.doc, AGENT, freshAlloc(), h, newText))); renderPage(false); }, surface),
+  onEditBody: (h, newText) => guard(async () => { await post(client!.commitLocal(buildEditGlossBody(client!.doc, AGENT, freshAlloc(), h, newText), "homepage/editGlossBody")); renderPage(false); }, surface),
 });
 
 const renderPanel = (): void => {
@@ -398,9 +398,9 @@ const selectionActions = createSelectionActions({
   getDoc: () => client!.doc,
   agent: AGENT,
   alloc: freshAlloc,
-  commitGloss: (txn) => { guard(async () => { await post(client!.commitLocal(txn)); }, surface); },
+  commitGloss: (txn) => { guard(async () => { await post(client!.commitLocal(txn, "homepage/gloss")); }, surface); },
   comment: (from, to) => {
-    const { file, handle } = client!.comment(from, to, Date.now());
+    const { file, handle } = client!.comment(from, to, "homepage/comment", Date.now());
     activeHandle = handle;
     guard(async () => { await post(file); renderPage(false); }, surface);
     return handle;
@@ -456,13 +456,13 @@ $("tDeleted").onclick = () => { showDeleted = !showDeleted; $("tDeleted").classL
 const doUndo = async (): Promise<void> => {
   const ed = regions?.focusedEditor();
   if (ed) { ed.undo(); return; }
-  const r = client?.undo(Date.now());
+  const r = client?.undo("homepage/undo", Date.now());
   if (r && "file" in r) { await post(r.file); renderPage(false); } else flash(r ? "not undoable here" : "nothing to undo");
 };
 const doRedo = async (): Promise<void> => {
   const ed = regions?.focusedEditor();
   if (ed) { ed.redo(); return; }
-  const r = client?.redo(Date.now());
+  const r = client?.redo("homepage/redo", Date.now());
   if (r) { await post(r.file); renderPage(false); } else flash("nothing to redo");
 };
 $("tUndo").onclick = doUndo;

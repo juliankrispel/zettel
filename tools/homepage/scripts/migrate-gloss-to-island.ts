@@ -152,7 +152,7 @@ export const migrateGlossToIsland = (dir: string, time?: number): MigrationResul
     if (!txn) throw new Error("migrate-gloss-to-island: unexpected empty migration"); // guarded above
     migrated = (txn.ops.length - 1) / 2; // 1 splice + (remove, add) per migrated mark
     return txn;
-  }, time);
+  }, "gloss-migration", time);
   writeTxn(dir, file);
   return { migrated, txnFile: file.name };
 };

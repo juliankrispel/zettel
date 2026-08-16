@@ -161,6 +161,11 @@ export const createWriter = (deps: WriteDeps): Writer => {
   // local mint reuses a counter the record already spent. Naming the Store's doc makes the
   // clock walk independent of render state, which is the whole point of "learning is decoupled
   // from rendering".
+  // meta.door, per verb (Task 6b): `envelopeOf` (txn-io.ts) now takes a required `door`
+  // parameter, and `client.<verb>()` threads it straight through to the envelope at birth --
+  // there is no longer a post-hoc `{name, json}` to decode/patch/re-encode here (the old
+  // `withDoor` helper this module carried, mirroring `zettel-cli`'s own `withTxnDoor`, is
+  // retired: setting the door at birth made it redundant).
   const postAndApply = (file: { name: string; json: string }): void => {
     post(file);
     const txn = txnOf(txnFromJson(file.json));
@@ -172,43 +177,43 @@ export const createWriter = (deps: WriteDeps): Writer => {
   return {
     comment(from, to) {
       ensureFlushed();
-      const { file, handle } = client.comment(from, to);
+      const { file, handle } = client.comment(from, to, "editor/comment");
       postAndApply(file);
       return handle;
     },
     replyBlocks(handle, blocks) {
       ensureFlushed();
-      const file = client.replyBlocks(handle, parseMentions(blocks, deps.mentionableSeats?.() ?? []));
+      const file = client.replyBlocks(handle, parseMentions(blocks, deps.mentionableSeats?.() ?? []), "editor/replyBlocks");
       postAndApply(file);
     },
     resolve(handle) {
       ensureFlushed();
-      const file = client.resolve(handle);
+      const file = client.resolve(handle, "editor/resolve");
       postAndApply(file);
     },
     reopen(handle) {
       ensureFlushed();
-      const file = client.reopen(handle);
+      const file = client.reopen(handle, "editor/reopen");
       postAndApply(file);
     },
     react(thread, target, emoji, value) {
       ensureFlushed();
-      postAndApply(client.react(thread, target, emoji, value));
+      postAndApply(client.react(thread, target, emoji, value, "editor/react"));
     },
     retractReply(thread, replyHandle) {
       ensureFlushed();
-      postAndApply(client.retractReply(thread, replyHandle));
+      postAndApply(client.retractReply(thread, replyHandle, "editor/retractReply"));
     },
     editReplyBlocks(thread, replyHandle, blocks) {
       ensureFlushed();
       postAndApply(client.editReplyBlocks(
-        thread, replyHandle, parseMentions(blocks, deps.mentionableSeats?.() ?? []),
+        thread, replyHandle, parseMentions(blocks, deps.mentionableSeats?.() ?? []), "editor/editReplyBlocks",
       ));
     },
     image(src, alt, afterBlock) {
       ensureFlushed();
       const at = afterBlock === undefined ? undefined : boundaryAfterBlock(client.doc, afterBlock) ?? undefined;
-      const inserted = client.insertImage(src, alt, at);
+      const inserted = client.insertImage(src, alt, "editor/image", at);
       postAndApply(inserted.file);
       return inserted.block;
     },

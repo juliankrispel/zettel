@@ -11,7 +11,7 @@ registerCommentIsland();
 const seed = () => {
   const base = importMarkdown("Hello world paragraph here.\n", "import/md");
   const c = new Client("julian", base, []);
-  const { handle } = c.comment(1, 6, 1000);
+  const { handle } = c.comment(1, 6, "test", 1000);
   return { c, handle };
 };
 
@@ -25,7 +25,7 @@ const markedText = (block: ReturnType<typeof firstBlock>, from: number, to: numb
 
 test("Client.replyMarkdown mints a mention when the seat is in the passed set", () => {
   const { c, handle } = seed();
-  c.replyMarkdown(handle, "hey @sam take a look", 1001, ["sam"]);
+  c.replyMarkdown(handle, "hey @sam take a look", "test", 1001, ["sam"]);
   const reply = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
   assert.equal(reply.text, "hey @sam take a look");
   assert.deepEqual(reply.blocks[0]!.objects, [{ offset: 4, seat: "sam" }]);
@@ -34,14 +34,14 @@ test("Client.replyMarkdown mints a mention when the seat is in the passed set", 
 
 test("without a seat set, an @token stays plain text (back-compatible call)", () => {
   const { c, handle } = seed();
-  c.replyMarkdown(handle, "hey @sam", 1001);
+  c.replyMarkdown(handle, "hey @sam", "test", 1001);
   assert.equal(firstBlock(c, handle).objects, undefined);
   assert.equal(firstBlock(c, handle).text, "hey @sam");
 });
 
 test("markdown and mentions compose: bold after a mention keeps its words", () => {
   const { c, handle } = seed();
-  c.replyMarkdown(handle, "hey @sam **look** here", 1001, ["sam"]);
+  c.replyMarkdown(handle, "hey @sam **look** here", "test", 1001, ["sam"]);
   const block = firstBlock(c, handle);
   const bold = block.marks.find((m) => m.type === "bold")!;
   assert.equal(markedText(block, bold.from, bold.to), "look");
@@ -54,7 +54,7 @@ test("markdown and mentions compose: bold after a mention keeps its words", () =
 // either, and do not rewrite the walker toward the on-disk JSON shape.
 test("mentionedSeats survives serialize → parse of the txn file", () => {
   const { c, handle } = seed();
-  const file = c.replyMarkdown(handle, "hey @sam", 1001, ["sam"]);
+  const file = c.replyMarkdown(handle, "hey @sam", "test", 1001, ["sam"]);
   assert.deepEqual(mentionedSeats(txnOf(txnFromJson(file.json))), ["sam"]);
 });
 
@@ -64,9 +64,9 @@ test("mentionedSeats survives serialize → parse of the txn file", () => {
 test("seatsInDoc sees a seat that has only replied", () => {
   const base = importMarkdown("Hello world paragraph here.\n", "import/md");
   const julian = new Client("julian", base, []);
-  const { handle } = julian.comment(1, 6, 1000);
+  const { handle } = julian.comment(1, 6, "test", 1000);
   const sam = new Client("sam", base, julian.files());
-  sam.replyMarkdown(handle, "sam only ever replied", 1002);
+  sam.replyMarkdown(handle, "sam only ever replied", "test", 1002);
   const seats = seatsInDoc(sam.doc);
   assert.ok(seats.includes("sam"), "a reply-only seat is mentionable");
   assert.ok(seats.includes("julian"));

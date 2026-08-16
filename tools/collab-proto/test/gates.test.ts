@@ -61,9 +61,9 @@ test("GATE convergence: two agents exchanging through the butler converge; read 
   const advisor = new Client("advisor/cli", base);
 
   // both edit concurrently and POST to the butler
-  await post(julian.insertText(1, "★ "));
-  await post(advisor.comment(1, 6).file);
-  await post(julian.insertText(1, "☆ "));
+  await post(julian.insertText(1, "★ ", "test"));
+  await post(advisor.comment(1, 6, "test").file);
+  await post(julian.insertText(1, "☆ ", "test"));
 
   // each pulls the full set and integrates → identical documents
   const files = await pull();
@@ -86,14 +86,14 @@ test("GATE anchor survival: heavy edits incl. deletion keep the thread resolvabl
   const post = postTxn(B);
   const julian = new Client("julian", base);
 
-  const { file, handle } = julian.comment(1, 6); // "Title" heading text
+  const { file, handle } = julian.comment(1, 6, "test"); // "Title" heading text
   await post(file);
   assert.ok(julian.threads()[0]!.anchorText.length > 0);
 
   // hammer the doc: insert around, then delete the commented span itself
-  await post(julian.insertText(julian.positionCount(), " …appended"));
+  await post(julian.insertText(julian.positionCount(), " …appended", "test"));
   const anchor0 = julian.threads()[0]!.anchor!;
-  await post(julian.deleteRange(anchor0.from, anchor0.to - anchor0.from));
+  await post(julian.deleteRange(anchor0.from, anchor0.to - anchor0.from, "test"));
 
   const thread = julian.threads()[0]!;
   assert.equal(thread.handle, handle);
@@ -116,17 +116,17 @@ test("GATE first-conversation: julian comments, advisor replies, julian replies 
   const advisor = new Client("advisor/cli", base);
 
   // julian comments
-  const { file: cf, handle } = julian.comment(1, 6);
+  const { file: cf, handle } = julian.comment(1, 6, "test");
   await post(cf);
 
   // advisor pulls, sees the thread, replies
   advisor.integrate(await pull());
   assert.equal(advisor.threads().length, 1);
-  await post(advisor.replyMarkdown(handle, "The record proves who said it."));
+  await post(advisor.replyMarkdown(handle, "The record proves who said it.", "test"));
 
   // julian pulls the reply and replies back
   julian.integrate(await pull());
-  await post(julian.replyMarkdown(handle, "And survives every edit around it."));
+  await post(julian.replyMarkdown(handle, "And survives every edit around it.", "test"));
 
   // a fresh reader loads the whole conversation from the butler
   const reader = new Client("reader", base);

@@ -30,8 +30,12 @@ export interface CommitSchedulerOptions {
   // ~500ms per the amendment; overridable for tests.
   readonly idleMs?: number;
   // Folds a (possibly merged) Transaction into the wire client's own doc/ledger and returns
-  // the file to POST -- exactly `Client.commitLocal`'s shape (tools/collab-proto/src/client-core.ts).
-  readonly commitLocal: (txn: Transaction) => WireFile;
+  // the file to POST -- exactly `Client.commitLocal`'s shape (tools/collab-proto/src/client-core.ts),
+  // door included: Task 6b made `door` a required parameter of `commitLocal` itself (threaded
+  // through to `envelopeOf` at birth), so this scheduler now passes its own two doors
+  // (`editor/commit`/`editor/dispatch`) as a real argument rather than pre-stamping them onto
+  // the Transaction's `meta` before handing it here.
+  readonly commitLocal: (txn: Transaction, door: string) => WireFile;
   // Sends a file to the butler. Fire-and-forget from the scheduler's point of view -- the
   // caller owns retry/error handling (main.ts's own `post`).
   readonly post: (file: WireFile) => void;
@@ -87,13 +91,21 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
   // its callers. NEVER flushes while composing (gate 4): a flush attempted mid-composition
   // (e.g. the idle timer firing) is a no-op here and is NOT rescheduled -- `setComposing(false)`
   // (compositionend) is the guaranteed next trigger that drains it.
+  // meta.door: this is the ONE place a coalesced typing burst turns into a wire file, so it is
+  // the only place that can label it "a coalesced edit burst" rather than "a single dispatched
+  // gesture" (the onCommit branch below). Task 6b: `door` is now a real second argument to
+  // `commitLocal` (threaded straight through to `envelopeOf` at birth) rather than a field
+  // stamped onto the merged Transaction's `meta` beforehand -- there is no longer a reason to
+  // dodge TS's excess-property check with an intermediate `meta` binding (see this module's own
+  // prior comment on that trick, and `zettel-cli`'s retired `withTxnDoor`, which did the same
+  // decode-patch-reencode dance one layer up).
   const flush = (): void => {
     clearPendingTimer();
     if (pending.length === 0 || composing) return;
     const batch = pending;
     pending = [];
     const merged = tx(batch[0]!.meta, ...batch.flatMap((t) => t.ops));
-    const file = opts.commitLocal(merged);
+    const file = opts.commitLocal(merged, "editor/commit");
     opts.post(file);
   };
 
@@ -103,7 +115,7 @@ export const createCommitScheduler = (opts: CommitSchedulerOptions): CommitSched
     // it FIRST so wire order matches local commit order, then send this one immediately.
     if (meta.origin !== "edit") {
       flush();
-      const file = opts.commitLocal(txn);
+      const file = opts.commitLocal(txn, "editor/dispatch");
       opts.post(file);
       return;
     }

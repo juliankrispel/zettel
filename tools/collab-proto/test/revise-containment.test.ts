@@ -62,7 +62,7 @@ test("revise refuses a replacement the target's live container cannot hold", () 
 
   assert.throws(
     () => client.replaceBlockMarkdown(
-      s.markerOffset, s.contentStart, s.contentEnd, "list-item", pid("seed", 0), "beta", "> QUOTED",
+      s.markerOffset, s.contentStart, s.contentEnd, "list-item", pid("seed", 0), "beta", "> QUOTED", "test",
     ),
     /cannot contain/,
     "a blockquote cannot live inside a list, so the write must refuse",
@@ -77,7 +77,7 @@ test("the reading keeps the block among its siblings", () => {
   const s = spanOf(client, pid("seed", 20), "beta");
   try {
     client.replaceBlockMarkdown(
-      s.markerOffset, s.contentStart, s.contentEnd, "list-item", pid("seed", 0), "beta", "> QUOTED",
+      s.markerOffset, s.contentStart, s.contentEnd, "list-item", pid("seed", 0), "beta", "> QUOTED", "test",
     );
   } catch { /* the refusal itself is asserted above; here only the reading is on trial */ }
   assert.equal(readingOrder(client), "alpha|beta|gamma", "no block may leave its container");
@@ -92,7 +92,7 @@ test("list markdown for a contained item refuses rather than ejecting it", () =>
   const before = materialize(client.doc);
   assert.throws(
     () => client.replaceBlockMarkdown(
-      s.markerOffset, s.contentStart, s.contentEnd, "list-item", pid("seed", 0), "beta", "- BETA",
+      s.markerOffset, s.contentStart, s.contentEnd, "list-item", pid("seed", 0), "beta", "- BETA", "test",
     ),
     /cannot contain/,
   );
@@ -118,7 +118,7 @@ test("a top-level structural revise is untouched by the guard", () => {
   );
   const client = new Client("agent/editor", serialize(base));
   const s = spanOf(client, pid("seed", 20), "second");
-  const result = client.replaceBlockMarkdown(s.markerOffset, s.contentStart, s.contentEnd, "paragraph", undefined, "second", "## SECOND");
+  const result = client.replaceBlockMarkdown(s.markerOffset, s.contentStart, s.contentEnd, "paragraph", undefined, "second", "## SECOND", "test");
   assert.equal(result.insertedBlocks, 1);
   assert.equal(readingOrder(client), "first|SECOND");
 });
