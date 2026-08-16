@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.20.0
+
+- **New verb: `zettel attend` is the explicit local Codex host for a long document sitting.** It
+  owns a resident `watch`, converts each wake into a Codex App Server turn, and keeps scheduling
+  turns until Codex declares settlement and an independent record check agrees. Durable
+  unanswered work at startup schedules a turn without waiting for another mention or chat nudge.
+- **The host, not the model, owns live collaboration state.** It acknowledges pickup, posts and
+  clears working claims, and releases the seat on failure or Ctrl-C. Codex runs with approvals and
+  network disabled and a writable root confined to the record directory; `watch` still launches
+  nothing unless an operator has explicitly started `attend` around it.
+- `--codex-thread <id>` resumes an existing Codex thread; otherwise `attend` starts a fresh one.
+  `--max-turns N` defaults to eight and stops a non-settling interaction loudly rather than
+  treating a model's final answer as completion.
+
 ## 0.19.0
 
 - **`append --blocks (- | PATH)` — a second door onto `append`, for blocks a Markdown grammar

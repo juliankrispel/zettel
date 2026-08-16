@@ -266,7 +266,7 @@ const waitFor = async <T>(probe: () => T | null | Promise<T | null>, ms: number)
   }
 };
 
-// Both long-running verbs are spawned the same way: stdout+stderr piped into one buffer (butler
+// Long-running verbs are spawned the same way: stdout+stderr piped into one buffer (butler
 // and newsprint are spawned with stdio:"inherit" by `zettel edit`, so their output arrives on
 // THIS process's pipes), and SIGINT at the end.
 const spawnVerb = (args: string[]): { child: ChildProcess; out: () => string; exited: Promise<void> } => {
@@ -359,6 +359,24 @@ test("example: zettel watch starts watching the record, then stops on SIGINT", a
   assert.notEqual(child.signalCode ?? child.exitCode, null, "watch did not stop on SIGINT");
 });
 
+// `attend` is explicitly the host `watch` does not try to be. With no unanswered work and no
+// fresh wake its App Server is lazy, so this gate can prove startup and cleanup without making a
+// model call; the no-chat-nudge behavior has its own deterministic and live acceptance gates.
+test("example: zettel attend starts the explicit host, then stops on SIGINT", async () => {
+  const argv = substitute(shellWords(VERBS["attend"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "", reading: () => "" });
+  const { child, out, exited } = spawnVerb(argv);
+  try {
+    const up = await waitFor(() => (/connecting .* as agent\/session-7f3a/.test(out()) ? true : null), 60_000);
+    assert.ok(up, `attend never reported that its host was connecting. Output:\n${out()}`);
+    assert.equal(child.exitCode, null, `attend exited on its own: ${out()}`);
+  } finally {
+    child.kill("SIGINT");
+    await Promise.race([exited, delay(10_000)]);
+    reap(child);
+  }
+  assert.notEqual(child.signalCode ?? child.exitCode, null, "attend did not stop on SIGINT");
+});
+
 // ---- every other example, executed --------------------------------------------
 
 // `zettel serve` is the third verb that never exits on its own -- it IS the server. Its example
@@ -406,7 +424,7 @@ test("example: zettel serve comes up on loopback serving the shelf, and SIGINT t
 });
 
 // The three above own their verbs; everything else is run to completion and must exit 0.
-const LONG_RUNNING = new Set(["watch", "serve"]);
+const LONG_RUNNING = new Set(["attend", "watch", "serve"]);
 
 for (const [verb, v] of Object.entries(VERBS)) {
   if (LONG_RUNNING.has(verb)) continue;

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --import tsx
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   serialize, serializePositionId,
@@ -54,6 +54,9 @@ import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots
 import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import { cmdLinks } from "./links-verb.ts";
+import { clearWorking, markWorking, settlementStatus } from "./interaction-state.ts";
+import { startAttendLoop } from "./attend.ts";
+import { createCodexAppServerHost } from "./codex-app-server.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, overlappingEntries, quotedTarget, resolveReading, targetFullyDeleted,
   tokenTarget, touchingAgents, validateMessage, validTxns, type EditTarget,
@@ -117,39 +120,6 @@ const wakeContextFromFile = (dir: string, file: string, doc: Doc): WakeContext =
     return { thread: null, reply: null };
   }
   return { thread, reply };
-};
-
-const postWorking = async (
-  butler: string | null,
-  body: { seat: string; thread?: string | null; file?: string | null },
-): Promise<void> => {
-  if (butler === null) return;
-  try {
-    await fetch(`${butler.replace(/\/$/, "")}/working`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    // Working indicators are advisory presence. A dead butler must not block a real answer.
-  }
-};
-
-const clearLiveWorkingClaim = async (butler: string | null, seat: string): Promise<void> => {
-  if (butler === null) return;
-  try {
-    const response = await fetch(`${butler.replace(/\/$/, "")}/working/clear`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ seat }),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  } catch (error) {
-    throw new Error(
-      `settle: the record has no unanswered turns, but could not clear the live working claim: ` +
-      `${(error as Error).message}`,
-    );
-  }
 };
 
 // THE refusal predicate, stated once. `comment` throws on it; `--handles` still prints the marker
@@ -920,13 +890,6 @@ const cmdAnswer = async (
   printInteractionReceipt(dir, self, c.doc, butler);
 };
 
-interface SettlementStatus {
-  readonly settled: boolean;
-  readonly seat: string;
-  readonly unansweredCount: number;
-  readonly threads: readonly string[];
-}
-
 const cmdSettle = async (dir: string, butler: string | null, json: boolean): Promise<void> => {
   const seat = resolveSeat(dir, ARGV_AGENT)?.seat;
   if (seat === undefined) {
@@ -937,12 +900,7 @@ const cmdSettle = async (dir: string, butler: string | null, json: boolean): Pro
   }
   const doc = clientFor(dir, seat).doc;
   const owed = unansweredFor(doc, seat);
-  const status: SettlementStatus = {
-    settled: owed.length === 0,
-    seat,
-    unansweredCount: owed.length,
-    threads: owed.map((row) => row.thread),
-  };
+  const status = settlementStatus(doc, seat);
 
   if (!status.settled) {
     if (json) console.log(JSON.stringify(status));
@@ -958,7 +916,11 @@ const cmdSettle = async (dir: string, butler: string | null, json: boolean): Pro
 
   // `answer` acknowledges PICKUP; this is the explicit end of WORKING. Keeping these as separate
   // acts is what stops a single reply from erasing an assignment from the live collaboration UI.
-  await clearLiveWorkingClaim(butler, seat);
+  try {
+    await clearWorking(butler, seat);
+  } catch (error) {
+    throw new Error(`settle: the record has no unanswered turns, but ${(error as Error).message}`);
+  }
   if (json) {
     console.log(JSON.stringify(status));
     return;
@@ -966,6 +928,98 @@ const cmdSettle = async (dir: string, butler: string | null, json: boolean): Pro
   console.log(`conversation settled for ${seat} — no unanswered turns remain`);
   console.log("explicit declaration: assigned work is complete, reported, or deferred on its thread");
   if (butler !== null) console.log(`resume watch: ${resumeWatchCommand({ dir, seat, base: butler })}`);
+};
+
+const positiveInteger = (name: string, raw: string | null, fallback: number): number => {
+  if (raw === null) return fallback;
+  if (!/^\d+$/.test(raw) || Number(raw) < 1 || !Number.isSafeInteger(Number(raw))) {
+    throw new Error(`zettel attend: --${name} must be a positive integer, not ${JSON.stringify(raw)}`);
+  }
+  return Number(raw);
+};
+
+const cmdAttend = (
+  dir: string,
+  server: string | null,
+  codexThread: string | null,
+  maxTurnsArg: string | null,
+  wakeOnAgents: boolean,
+): void => {
+  const seat = requireAgent(dir);
+  if (server === null) {
+    throw new Error(
+      "zettel attend requires --server <origin>: this host must own the seat acknowledgement, " +
+      "working claim, and resident connection it reports. Start the editor and use the origin it prints.",
+    );
+  }
+  const maxTurns = positiveInteger("max-turns", maxTurnsArg, 8);
+  const recordDir = resolve(dir);
+  const log = (line: string): void => console.log(`zettel attend: ${line}`);
+  const host = createCodexAppServerHost({
+    cwd: recordDir,
+    ...(codexThread === null ? {} : { threadId: codexThread }),
+    log: (line) => console.error(`zettel attend: ${line}`),
+    onThread: (threadId) => log(`Codex thread ${threadId}`),
+  });
+
+  const loop = startAttendLoop({
+    dir: recordDir,
+    seat,
+    cli: cliInvocation(),
+    maxTurns,
+    reconcileOnStart: true,
+    startWatch: (onWakes, onReady, onTerminal) => runWatch(recordDir, seat, {
+      butler: server,
+      wakeOnAgents,
+      onWakes,
+      onReady: () => {
+        log(`attending ${recordDir} as ${seat}; Ctrl-C stops the host`);
+        onReady();
+      },
+      onTerminal,
+      log: (line) => log(line),
+    }),
+    host,
+    pickup: async (wakes) => {
+      // The Butler holds one attention lease per seat, for the newest wake in a burst. Ack that
+      // exact file once; acknowledging older batch members first is correctly refused as behind.
+      const newest = wakes.at(-1);
+      if (newest !== undefined) await acknowledgeSeat(server, seat, newest.file);
+      for (const wake of wakes) {
+        const context = wakeContextFromFile(recordDir, wake.file, clientFor(recordDir, seat).doc);
+        if (context.thread === null) {
+          throw new Error(`wake ${wake.file} does not identify a comment thread; no working claim was made`);
+        }
+        await markWorking(server, { seat, thread: context.thread, file: wake.file }, true);
+      }
+    },
+    settlement: async () => settlementStatus(clientFor(recordDir, seat).doc, seat),
+    declareSettled: async () => { await clearWorking(server, seat); },
+    abandon: async (reason) => {
+      await clearWorking(server, seat);
+      if (reason !== "Codex host stopped by operator") console.error(`zettel attend: ${reason}`);
+    },
+    log,
+    onFatal: (error) => {
+      console.error(`zettel attend: stopped: ${error.message}`);
+      process.exitCode = 1;
+    },
+  });
+
+  log(`connecting ${recordDir} as ${seat}`);
+  let stopping = false;
+  const stopOnSignal = (exitCode: number): void => {
+    if (stopping) return;
+    stopping = true;
+    void loop.stop()
+      .catch((error) => {
+        console.error(`zettel attend: stop cleanup failed: ${(error as Error).message}`);
+        process.exitCode = 1;
+      })
+      .finally(() => { if (process.exitCode !== 1) process.exitCode = exitCode; });
+  };
+  process.on("SIGINT", () => stopOnSignal(130));
+  process.on("SIGTERM", () => stopOnSignal(143));
 };
 
 const cmdResolve = (dir: string, handle: string, message: string | null): void => {
@@ -1193,7 +1247,7 @@ const printWake = async (
   dir: string, self: string, wake: Wake, json: boolean, butler: string | null, resume: string | null,
 ): Promise<void> => {
   const ctx = wakeContextFromFile(dir, wake.file, clientFor(dir, self).doc);
-  if (ctx.thread !== null) await postWorking(butler, { seat: self, thread: ctx.thread, file: wake.file });
+  if (ctx.thread !== null) await markWorking(butler, { seat: self, thread: ctx.thread, file: wake.file });
   if (json) {
     console.log(JSON.stringify({
       event: "wake", dir, seat: self, file: wake.file, from: wake.from, thread: ctx.thread, reply: ctx.reply,
@@ -1266,6 +1320,8 @@ const REVISE_EXPECT = PARSED.options["expect"] ?? null;
 const REVISE_BATCH = PARSED.options["batch"] ?? null;
 const MESSAGE_ARG = PARSED.options["message"] ?? null;
 const RESUME_ARG = PARSED.options["resume"] ?? null;
+const CODEX_THREAD_ARG = PARSED.options["codex-thread"] ?? null;
+const MAX_TURNS_ARG = PARSED.options["max-turns"] ?? null;
 const argv = PARSED.positionals;
 
 const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expect", "--require-fresh"] as const;
@@ -1653,6 +1709,17 @@ const main = async (): Promise<void> => {
     warnIfUnbootstrapped(verb, dir);
     if (rest.length !== 0) usage();
     else await cmdSettle(dir, serverBaseFor(SERVER_FLAG, dir), flags.has("json"));
+  }
+  else if (verb === "attend") {
+    warnIfUnbootstrapped(verb, dir);
+    if (rest.length !== 0) usage();
+    else cmdAttend(
+      dir,
+      serverBaseFor(SERVER_FLAG, dir),
+      CODEX_THREAD_ARG,
+      MAX_TURNS_ARG,
+      flags.has("wake-on-agents"),
+    );
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "revise") {
