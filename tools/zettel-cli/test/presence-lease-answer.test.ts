@@ -18,7 +18,7 @@ const txnNames = (dir: string): string[] =>
     .filter((name) => String(name).endsWith(".json"))
     .map(String);
 
-test("answer --server acknowledges the wake file before filing the durable reply", async () => {
+test("answer acknowledges pickup, but only settle clears the working claim", async () => {
   const root = mkdtempSync(join(tmpdir(), "zettel-presence-lease-answer-"));
   const dir = join(root, "record.zettel");
   const env = { ...process.env, XDG_CONFIG_HOME: join(root, "config") };
@@ -77,12 +77,68 @@ test("answer --server acknowledges the wake file before filing the durable reply
     assert.equal(code, 0, `stdout=${stdout}\nstderr=${stderr}`);
     const ack = requests.find((request) => request.route === "/seat/ack");
     assert.deepEqual(ack?.body, { seat: "agent/attendee", file: wakeFile });
-    assert.ok(
-      requests.findIndex((request) => request.route === "/seat/ack")
-        < requests.findIndex((request) => request.route === "/working/clear"),
-      "acknowledgement is the start of the turn; the working claim clears after the reply lands",
+    assert.equal(
+      requests.filter((request) => request.route === "/working/clear").length,
+      0,
+      "one answer proves pickup, not that the collaboration is settled",
     );
     assert.match(run(["read", dir, "--comments"]), /Acknowledged\./);
+
+    const settled = spawn("node", [
+      "--import", TSX_LOADER, CLI_ENTRY,
+      "--agent", "agent/attendee", "settle", "--server", serverOrigin, dir,
+    ], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    let settleOut = "";
+    let settleErr = "";
+    settled.stdout.on("data", (chunk: Buffer) => { settleOut += chunk.toString(); });
+    settled.stderr.on("data", (chunk: Buffer) => { settleErr += chunk.toString(); });
+    const settleCode = await new Promise<number | null>((resolve) => settled.on("close", resolve));
+    assert.equal(settleCode, 0, `stdout=${settleOut}\nstderr=${settleErr}`);
+    assert.match(settleOut, /conversation settled/i);
+    assert.match(settleOut, /resume watch:/, "the watch recipe belongs after explicit settlement");
+    assert.deepEqual(
+      requests.find((request) => request.route === "/working/clear")?.body,
+      { seat: "agent/attendee" },
+      "settle is the explicit end of the working claim",
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("settle does not report success when the live working claim cannot be cleared", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-settle-clear-failure-"));
+  const dir = join(root, "record.zettel");
+  const env = { ...process.env, XDG_CONFIG_HOME: join(root, "config") };
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "julian", "init", dir], {
+    cwd: root,
+    env,
+    stdio: "ignore",
+  });
+
+  const server = createServer((_req, res) => {
+    res.writeHead(503, { "content-type": "text/plain" });
+    res.end("unavailable");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const serverOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    const child = spawn("node", [
+      "--import", TSX_LOADER, CLI_ENTRY,
+      "--agent", "agent/attendee", "settle", "--server", serverOrigin, dir,
+    ], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+
+    assert.equal(code, 1, `stdout=${stdout}\nstderr=${stderr}`);
+    assert.equal(stdout, "", "a failed clear must not emit a success receipt");
+    assert.match(stderr, /could not clear the live working claim/i);
+    assert.match(stderr, /HTTP 503/);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(root, { recursive: true, force: true });

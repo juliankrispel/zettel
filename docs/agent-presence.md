@@ -136,6 +136,27 @@ of reconnecting it into the same false-green claim. One-shot grace (§ 8, row 45
 presence do not use this lease. The acknowledgement remains ephemeral Butler state and writes no
 record byte.
 
+**2026-08-16 amendment — attention is not the outcome either. Interaction is.** The previous
+amendment proves only that a session picked a delivered wake up. It cannot prove that the session
+kept reading the document, handled the tail of a burst, or completed work it accepted. Worse, the
+Butler's mention pointer still said `Post one reply, then stop`, and `answer` cleared the live
+working claim after exactly that first reply. Those instructions mechanised the field failure.
+
+The lifecycle is now explicit:
+
+1. `watch` delivers; a host-owned adapter must turn that output into a model turn. Neither an open
+   resident stream nor a completed one-shot process can schedule a host by itself.
+2. `answer` acknowledges **pickup**, writes the first turn, and leaves the working claim standing.
+3. Every `answer` and `reply` derives the seat's remaining unanswered turns from the updated record
+   and prints that state. It does not offer watch as the next action while work is still visible.
+4. `settle` is the separate **completion declaration**. It refuses with exit 10 while another
+   person spoke last in any involved thread; success clears the ephemeral working claim.
+
+A conversational zero cannot infer whether prose such as “I'll implement this” became true.
+Calling `settle` is therefore the agent's explicit declaration that assigned work was completed,
+reported, or explicitly deferred on its thread. Durable conversation is the check; agent intent is
+the attestation. Presence and working state remain ephemeral routing/UI facts, never record truth.
+
 ## 6 · Multi-agent manners
 
 - **Convergence needs no coordination.** Two agents writing `seq 39` concurrently resolve
@@ -170,6 +191,9 @@ All seven green before any public rung:
 7. **The hour test**: Julian plus two agents working one document for an hour — digest
    equality throughout (convergence), and no attention collision that needs a chat channel
    to arbitrate.
+8. **The settlement test**: one wake fronts four addressed threads; the agent answers all four,
+   reports or dispositions assigned work on-thread, and `settle` reaches zero before it idles.
+   The real host walk also requires the first wake to schedule a turn without a chat nudge.
 
 ## 8 · Ladder (immediate focus, in order)
 

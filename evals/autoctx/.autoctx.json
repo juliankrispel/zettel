@@ -1,0 +1,7 @@
+{
+  "default_scenario": "zettel-agent-interaction",
+  "provider": "openai",
+  "gens": 3,
+  "knowledge_dir": "./knowledge",
+  "runs_dir": "./runs"
+}
