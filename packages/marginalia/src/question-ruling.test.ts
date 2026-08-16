@@ -34,7 +34,12 @@ test("a lower-sorting seat that rules LAST is the seat the reading shows", () =>
   expect(attributesAt(second, 0)["chosen"]).toBe(false);
 });
 
-test("marks keep changing hands in both directions", () => {
+// A THIRD act after `zzz` wins is load-bearing: `aaa` then `zzz` (low-then-high) is winnable
+// by a bare add on `pidCompare` alone and proves nothing about retirement (that was the
+// decorative half — a review caught it). Only `zzz` then `aaa` (high-then-low) requires the
+// retire branch, since a bare add from the lower-sorting seat can never outrank a live
+// higher-sorting incumbent. This test now exercises both directions.
+test("marks keep changing hands in both directions, including the retirement-requiring one", () => {
   const { doc, markerId } = seed("aaa");
   const low = createAllocator("aaa");
   const a = apply(doc, tx({ origin: "mark", agent: "aaa" },
@@ -43,4 +48,10 @@ test("marks keep changing hands in both directions", () => {
   const b = apply(a, tx({ origin: "mark", agent: "zzz" },
     ...questionMarkOps(a, high, { markerOffset: 0, markerId }, "chosen", true)));
   expect(attributesAt(b, 0)["chosen"]).toBe(true);
+
+  // `aaa` rules again, displacing `zzz`'s now-incumbent claim — unreachable without retirement.
+  const ops = questionMarkOps(b, low, { markerOffset: 0, markerId }, "chosen", false);
+  expect(ops.length).toBeGreaterThan(1); // a retirement, then the add
+  const c = apply(b, tx({ origin: "mark", agent: "aaa" }, ...ops));
+  expect(attributesAt(c, 0)["chosen"]).toBe(false);
 });
