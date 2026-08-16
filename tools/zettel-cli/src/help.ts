@@ -57,7 +57,13 @@ export interface VerbHelp {
 // CLAUDE.md tells guests every Example can be -- it parses, connects, is nulled by the butler
 // and cold-starts in silence, which is the failure a guest is least equipped to diagnose. A
 // placeholder refuses to be pasted instead.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "SERVER-ORIGIN", "ROOT-DIR"] as const;
+// READING-TOKEN (Task 10) names `revise --reading`'s frozen snapshot -- `r1:<seq>:<sha256>`
+// (structured-writes.ts's `currentReading`), derived purely from the record's own txn log. That
+// makes it a DISCOVERED value, exactly like BLOCK-HANDLE, rather than a dead one like
+// RESUME-TOKEN above: no live process is needed to mint it, so the gate takes a real one straight
+// off its own fixture (`read <dir> --handles --json`'s `reading` field) and `--reading`/`--batch`
+// get a genuinely executable Example instead of the gap a prior review named and left open.
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "ROOT-DIR"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -249,6 +255,10 @@ export const VERBS: Record<string, VerbHelp> = {
   revise: {
     usage: "zettel revise [--reading <token>] [--old <text>] [--new <text>] [--at <span>] [--expect <text>] [--batch (- | PATH)] [--require-fresh] [--message <text>] <dir> [block-handle] [legacy-new-text]",
     example: `zettel revise thesis.zettel BLOCK-HANDLE "The argument begins here, revised."`,
+    additionalExamples: [
+      `zettel revise --reading READING-TOKEN --old "revised surgically." --new "revised surgically, twice." thesis.zettel BLOCK-HANDLE`,
+      "zettel revise --reading READING-TOKEN --batch batch.json thesis.zettel",
+    ],
     prose:
       "For a surgical edit, take the reading token and block handle from 'read\n" +
       "--handles --json', then pass --reading, --old and --new. The old text is\n" +
@@ -539,6 +549,12 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           answered, and resolved. For a batch, take one '--handles --json' snapshot
           and keep using those names; if another hand removes one, the next command
           refuses it instead of moving to a neighbour.
+          That same snapshot carries a READING-TOKEN: 'read <dir> --handles --json' prints one
+          under 'reading' on every row, frozen at the moment you read. Pass it to
+          'revise --reading' and every entry in a '--batch' array is matched against that ONE
+          snapshot, not a fresh read per entry — the whole point of a batch. A reading that no
+          longer reconstructs on this replica (someone wrote since you took it) is refused
+          rather than silently re-read, so a stale token never masquerades as a fresh one.
           'watch --resume' takes RESUME-TOKEN the same way and for the same reason: a
           token names a place in ONE butler process's event stream, so a copied one
           is dead the moment that butler restarts — it is accepted, then silently
