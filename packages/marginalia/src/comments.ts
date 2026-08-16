@@ -1,9 +1,9 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
-  pidCompare, turnInto, blockTypeAt,
+  pidCompare, turnInto, blockTypeAt, isDeleted,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
-  type Path,
+  type Path, type Op,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
 import { MENTION_OBJECT } from "./mentions.js";
@@ -89,6 +89,34 @@ export const buildComment = (
 
   const mark = commentMark(doc, from, to, alloc.alloc(1)[0]!, handle);
   return { txn: tx(meta("comment", agent), insert, mark), handle };
+};
+
+/** The block a ruling act addresses: its live offset and its permanent marker id. */
+export interface RulingTarget { readonly markerOffset: number; readonly markerId: PositionId }
+
+/**
+ * ONE MARK CHANGE, RETIRE-THEN-ADD (row 47's ruling, ADR 019). The (type, span) register takes
+ * the `pidCompare`-max and `pidCompare` compares agent NAME first, so a bare `add` from a
+ * lower-sorting seat can never displace an incumbent — not "until they act again", ever. A
+ * `remove` that NAMES an op id retires it unconditionally, so it never has to outrank anything.
+ *
+ * Zero incumbents falls out as a bare add with no branch, which is the ordinary case for
+ * `status` on a question posed without one. Same shape as `Client.replaceMarkerMark`
+ * (tools/collab-proto/src/client-core.ts:1002-1018); this is the builder-side twin, so the
+ * ops can be composed into a transaction that carries other acts too.
+ */
+export const questionMarkOps = (
+  doc: Doc, alloc: Allocator, target: RulingTarget, type: string, value: unknown,
+): Op[] => {
+  const already = retiredSet(doc.markOps);
+  const incumbents = doc.markOps.filter((op) =>
+    isLiveClaim(op, already) && op.type === type &&
+    resolveAnchor(doc, op.start) <= target.markerOffset &&
+    target.markerOffset < resolveAnchor(doc, op.end));
+  const ids = alloc.alloc(incumbents.length + 1);
+  const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!));
+  ops.push(addMark(doc, target.markerOffset, target.markerOffset + 1, type, ids[incumbents.length]!, value));
+  return ops;
 };
 
 // Append a reply block (one paragraph) to the thread's `body` slot via a path-scoped splice.
