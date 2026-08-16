@@ -310,7 +310,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "mentions for a seat CONNECTED right now, which is the only way to mention an\n" +
       "agent that has never written.\n" +
       "Options come BEFORE the markdown: everything after the thread handle is your\n" +
-      "text, verbatim, so a line of prose containing --server stays prose.",
+      "text, verbatim, so a line of prose containing --server stays prose.\n" +
+      "After writing, the receipt reports the remaining record-derived unanswered\n" +
+      "turns. A zero is ready to settle, not inferred completion of assigned work.",
   },
   answer: {
     usage: "zettel answer [--server <origin>] [-m <message>] <dir> <thread-handle|reply-handle|wake-file> <markdown>",
@@ -326,7 +328,27 @@ export const VERBS: Record<string, VerbHelp> = {
       "turns: separate them with a line of exactly --- and one invocation files one\n" +
       "reply per beat, each with its own handle, each separately answerable. No\n" +
       "separator means one reply, exactly as before. A --- inside a fenced code block\n" +
-      "is content, not a separator.",
+      "is content, not a separator.\n" +
+      "\n" +
+      "Answer acknowledges that a session picked up a wake; it does not end the\n" +
+      "collaboration or clear the live working claim. The receipt reports how many\n" +
+      "record-derived unanswered turns remain and points to 'zettel settle'.",
+  },
+  settle: {
+    usage: "zettel settle [--server <origin>] [--json] <dir>",
+    example: "zettel settle thesis.zettel",
+    prose:
+      "Declares this agent's current document interaction settled, but only when\n" +
+      "the record has no unanswered thread where somebody else spoke last and this\n" +
+      "seat is involved. Work remaining exits 10; operational failure exits 1.\n" +
+      "--json prints {settled, seat, unansweredCount, threads} for a host adapter.\n" +
+      "With --server, a successful declaration clears the ephemeral working claim\n" +
+      "and prints the one-shot watch recipe.\n" +
+      "\n" +
+      "This is an EXPLICIT declaration, not inference from prose: invoke it only\n" +
+      "after assigned work is complete, reported, or explicitly deferred on its\n" +
+      "thread. A zero proves conversational completeness; it cannot decide whether\n" +
+      "'I'll implement this' became true. Presence and acknowledgement prove neither.",
   },
   react: {
     usage: "zettel react [-m <message>] <dir> <handle> [<target>] <emoji> [--off]",

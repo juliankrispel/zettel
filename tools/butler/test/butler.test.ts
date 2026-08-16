@@ -519,11 +519,13 @@ test("GET /events?since drains missed txn and mention frames by event sequence",
   assert.equal(mention.pointer.seat, "cc/probe");
   assert.equal(mention.pointer.dir, docDir);
   assert.deepEqual(mention.pointer.wakes, [{ file: "julian.3-4.json", from: "julian" }]);
-  assert.match(mention.pointer.manners, /Respond only to the thread/);
-  assert.match(mention.pointer.manners, /do not survey unrelated threads/);
+  assert.match(mention.pointer.manners, /reconcile every thread involving this seat/i);
+  assert.match(mention.pointer.manners, /do not survey unrelated threads/i);
   assert.match(mention.pointer.mandate, /zettel read/);
-  assert.match(mention.pointer.mandate, /answer what you were asked/);
-  assert.match(mention.pointer.stopCondition, /Post one reply, then stop/);
+  assert.match(mention.pointer.mandate, /--unanswered/);
+  assert.match(mention.pointer.stopCondition, /zettel .* settle/);
+  assert.match(mention.pointer.stopCondition, /assigned work/i);
+  assert.doesNotMatch(mention.pointer.stopCondition, /Post one reply, then stop/);
   catchup.close();
 });
 

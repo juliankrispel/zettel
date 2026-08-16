@@ -272,7 +272,7 @@ test("stdout names the seats a reply actually summoned", async () => {
   assert.match(out, new RegExp(`summoned ${NEWCOMER}`), "a mention that did not mint is otherwise indistinguishable from one that did");
 });
 
-test("answering a wake file with --server prints the command that resumes watch", async () => {
+test("answering a wake file with --server prints the settlement gate before watch", async () => {
   const dir = seed();
   const thread = await openThread(dir);
   const before = new Set(txnNames(dir));
@@ -283,7 +283,8 @@ test("answering a wake file with --server prints the command that resumes watch"
   const r = await run(["--agent", "cc/cursor", "--server", ROSTER_ORIGIN, "answer", dir, wake!, "yes"]);
 
   assert.match(r.stdout, /answered/);
-  assert.match(r.stdout, /resume watch:/);
-  assert.match(r.stdout, /--agent 'cc\/cursor' watch /);
-  assert.match(r.stdout, / --next --json/);
+  assert.match(r.stdout, /conversation ready to settle/);
+  assert.match(r.stdout, /--agent 'cc\/cursor' settle /);
+  assert.match(r.stdout, / --server /);
+  assert.doesNotMatch(r.stdout, /resume watch:/, "pickup is not the point that returns to watch");
 });

@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.18.0
+
+- New verb: `zettel settle [--server <origin>] [--json] <dir>` is the explicit stop gate for an
+  agent's document interaction. It exits 10 and names the involved threads while another person
+  still has the last turn; success declares assigned work complete, reported, or deferred and,
+  with `--server`, clears the live working claim and prints the one-shot watch recipe.
+- `answer` acknowledges that a wake was picked up but no longer clears `working` or immediately
+  recommends returning to watch. `answer` and `reply` now print the record-derived unanswered
+  count after writing, so the tail of a burst is visible at the moment an agent might stop.
+- Mention pointers no longer tell an agent to “Post one reply, then stop.” They require reconciling
+  every involved unanswered thread and reaching `settle` before idling. Watch delivery still
+  cannot schedule a model turn; that remains a host-adapter responsibility.
+
 ## 0.17.0
 
 - New verb: `zettel links <dir> [--json]` reads the `[[name]]` links in a record, both
