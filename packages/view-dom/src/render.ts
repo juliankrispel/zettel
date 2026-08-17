@@ -1,4 +1,4 @@
-import { attributesAt, canonicalJson, offsetOf, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { attributesAt, canonicalJson, markAuthorOf, offsetOf, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -101,6 +101,132 @@ const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
   box.setAttribute("contenteditable", "false");
   box.setAttribute("aria-label", checked ? "Mark task incomplete" : "Mark task complete");
   el.appendChild(box);
+};
+
+// Question cards (Task 5, docs/question-cards spec, ruled 2026-08-17). A QUESTION is a
+// list-item carrying the mark `kind=question`; its options live in a NESTED list under it,
+// one list-item each -- two hops.
+
+// The card's tap control on each OPTION, built exactly like appendTaskCheckbox above: a real
+// <button>, not a checkbox, because choosing an option is an ACT (a later task wires the
+// click), not a persistent toggle.
+const QUESTION_TAP_ATTR = "data-z-option-tap";
+const appendOptionTap = (el: HTMLElement, label: string): void => {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "z-option-tap";
+  btn.setAttribute(QUESTION_TAP_ATTR, "true");
+  btn.setAttribute("contenteditable", "false"); // the words stay editable; the control does not
+  btn.setAttribute("aria-label", label);
+  el.appendChild(btn);
+};
+
+// Finds the already-rendered descendant carrying marker `id`'s `data-z` key, by comparing
+// `getAttribute` values rather than building a CSS-selector string from the key -- the same
+// choice reconcile.ts's own `data-z` matching makes (its NodeMap is keyed off the attribute
+// value, never a selector built from it): an agent id is arbitrary text, and nothing here
+// should have to assume what characters a CSS attribute-selector string can safely carry.
+const findByZid = (root: HTMLElement, id: PositionId): HTMLElement | null => {
+  const want = zid(id);
+  for (const cand of root.querySelectorAll<HTMLElement>("[data-z]")) {
+    if (cand.getAttribute("data-z") === want) return cand;
+  }
+  return null;
+};
+
+// A mark reaching the rendered element, read HERE at render time -- the `start` precedent
+// above (syncOrderedListStart), not the `checked` one: `checked` is threaded through the
+// PROJECTOR as a BlockNode field, at ~15 call sites. `kind`/`status`/`chosen`/`recommended`
+// are read straight off the Doc instead, so nothing downstream of the projection needs to
+// know a question is a question, and a later gate reads the SAME attributesAt fold this
+// function does, rather than a second derivation that has to agree with it by hand. Per
+// spec: absent `status`, or any value other than `decided`, is OPEN -- no third state.
+//
+// `doc` is OPTIONAL on `renderBlock`, and one live call site passes none:
+// `islandRenderCtx.renderBlock` (below) -- the renderer handed to an island VIEW facet for
+// content inside an island's own slots (a table cell, a comment reply body). A card is a
+// BODY-DOCUMENT affordance, not something that renders inside a table cell or a reply body,
+// so this decoration silently doing nothing there (guarded by renderBlock's own
+// `if (doc !== undefined)` call below) is correct, not an oversight -- said here so the next
+// reader does not "fix" islandRenderCtx to thread a doc through it (real blast radius, out of
+// scope for this task).
+//
+// Finds its options by walking the BlockNode TREE (b.children, then THEIR children) -- not
+// by threading extra state through renderBlock's own recursion, and not by re-deriving
+// "effective parent" from raw marker/mark fields (which would miss every field-parented
+// list-item, i.e. almost every real one -- `parentAt` reads only a `parent` MARK override,
+// never a marker run's own `.parent` field). The projected tree has ALREADY resolved the
+// two-hop containment (CONTAINMENT corrections, packages/projection/src/segment.ts) into this
+// nesting by the time render.ts sees it, so reading b.children here is reading THAT
+// resolution, not a second one.
+const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void => {
+  const off = offsetOf(doc, b.id);
+  if (off === null) return;
+  const attrs = attributesAt(doc, off);
+  if (attrs["kind"] !== "question") return;
+
+  const status: "open" | "decided" = attrs["status"] === "decided" ? "decided" : "open";
+  el.setAttribute("data-z-question", status);
+  el.classList.add("z-question-card");
+
+  // THE ASKER. The question MARKER's own id -- the seat that minted it -- never a mark op:
+  // there is no "asker" mark. `zettel rule`'s askerSeatOf reads exactly this field
+  // (tools/zettel-cli/src/index.ts:150: `question.markerId.agent`).
+  const asked = document.createElement("span");
+  asked.setAttribute("data-z-question-asked", "true");
+  asked.textContent = `Asked by ${b.id.agent}`;
+  el.insertBefore(asked, el.firstChild);
+
+  // THE OPTIONS -- two hops: b.children are the nested list(s); THEIR children are the
+  // option list-items.
+  let recommendedEl: HTMLElement | undefined;
+  let chosenAgent: string | undefined;
+  for (const optionsList of b.children) {
+    for (const opt of optionsList.children) {
+      const optEl = findByZid(el, opt.id);
+      if (optEl === null) continue;
+      const optOff = offsetOf(doc, opt.id);
+      if (optOff === null) continue;
+      const optAttrs = attributesAt(doc, optOff);
+      optEl.setAttribute("data-z-option", "true");
+      if (optAttrs["chosen"] === true) {
+        optEl.setAttribute("data-z-chosen", "true");
+        // The CHOOSING hand is the winning `chosen` claim's OWN author -- markAuthorOf folds
+        // doc.markOps with the identical LWW rule attributesAt itself uses
+        // (packages/model/src/attribution.ts:42-54), so this is the SAME derivation
+        // `zettel read --marks` would show, not a second one built by hand here.
+        const agent = markAuthorOf(doc, optOff, "chosen");
+        if (agent !== undefined) chosenAgent = agent;
+      }
+      if (optAttrs["recommended"] === true) {
+        optEl.setAttribute("data-z-recommended", "true");
+        const label = document.createElement("span");
+        label.className = "z-option-recommended-label";
+        label.textContent = "Recommended";
+        optEl.insertBefore(label, optEl.firstChild);
+        recommendedEl = optEl;
+      }
+      appendOptionTap(optEl, "Choose this option");
+    }
+  }
+
+  // THE RECOMMENDATION RENDERS FIRST -- reordered in the RENDERING only. This moves an
+  // already-built DOM node inside its already-built parent; it never touches b.children or
+  // writes anything back to doc. Re-ordering the record to suit a view is exactly the
+  // "second truth" this slice exists to prevent.
+  if (recommendedEl !== undefined && recommendedEl.parentElement !== null) {
+    recommendedEl.parentElement.insertBefore(recommendedEl, recommendedEl.parentElement.firstChild);
+  }
+
+  // ONCE DECIDED, THE CHOOSING HAND. An open question has no ruling to show and must not
+  // invent one, so this only fires when status is "decided" AND a live `chosen` claim was
+  // actually found above.
+  if (status === "decided" && chosenAgent !== undefined) {
+    const ruled = document.createElement("span");
+    ruled.setAttribute("data-z-question-ruled", "true");
+    ruled.textContent = `Decided by ${chosenAgent}`;
+    el.insertBefore(ruled, asked.nextSibling);
+  }
 };
 
 // A deleted TextNode's deleter agent → a CSS-class slug for `del-author-<slug>`
@@ -328,6 +454,7 @@ export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElemen
   syncOrderedListStart(el, b, doc);
   const inlines = captureInline(el, b, doc);
   for (const child of b.children) el.appendChild(renderBlock(child, map, doc));
+  if (doc !== undefined) decorateQuestion(el, b, doc);
   map.blocks.set(el, { markerId: b.id, inlines });
   return el;
 };

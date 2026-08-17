@@ -323,7 +323,12 @@ const tree = (): ProjTree => ({
 });
 
 test("a deleted TextNode renders inside <del>, coloured by its deleter's slug", () => {
-  const { root } = render({} as never, tree());
+  // A real (empty) Doc, not a stub: decorateQuestion (Task 5) now unconditionally reads
+  // offsetOf(doc, b.id) for every block, so `doc` must be Doc-shaped even here, where the
+  // ProjTree is hand-built and doesn't correspond to any real backing store. offsetOf(doc(),
+  // ...) simply returns null (marker not found), which decorateQuestion already treats as
+  // "not a question" -- the empty doc is a legitimate no-op input, not a workaround.
+  const { root } = render(doc(), tree());
   const dels = root.querySelectorAll("del");
   expect(dels.length).toBe(2); // the two deleted runs, not the live one
   const withDeleter = root.querySelector("del.del-author-b");
@@ -332,7 +337,8 @@ test("a deleted TextNode renders inside <del>, coloured by its deleter's slug", 
 });
 
 test("a live TextNode renders NO <del>; a deleted node with no deletedBy renders a bare <del> (no colour class)", () => {
-  const { root } = render({} as never, tree());
+  // See the comment on the previous test: a real empty Doc, not a stub.
+  const { root } = render(doc(), tree());
   // live text is not inside any <del>
   const live = [...root.querySelectorAll("p")][0]!;
   expect(live.textContent).toBe("livegoneanon");
