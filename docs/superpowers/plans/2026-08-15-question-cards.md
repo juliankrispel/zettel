@@ -58,6 +58,18 @@
   that adds gates over mechanism an earlier task already shipped has nothing to fail against, which
   is precisely when a vacuous assertion is invisible. In that case, **stub the behaviour's entry
   point** (delete the handler, skip the verb) and require the gate to red.
+- **Assert the positive fact, never the negation.** *Absence satisfies almost every negation* — a
+  destroyed world passes "not in the wrong place" by containing nothing at all. `contains(null)` is
+  `false`, so a caret arm asserting "not inside the option" passed total caret loss. Any assertion
+  of the form **"X is not Y" gets rewritten as "X is Z"** unless someone can say why not. Say where
+  the caret *is* — alive, connected, and equal to the position captured before the act — and a
+  `removeAllRanges()` regression reds it trivially. Negations are where absence hides.
+- **Every assertion must name the distinct wrong world it excludes.** "What state would make this
+  fail?" catches assertions that exclude nothing. The constructive form also catches the subtler
+  waste: two assertions excluding the *same* wrong world, one of them decoration wearing rigour.
+- **Rigour placement.** A gate gets stronger only when a new check narrows what can pass the
+  **assertion** — not when it lengthens the path to it. Adding a reconcile pass in front of a
+  `contains(null)` hole made a gate read more thorough while covering the same gap.
 - **Never `git add -A`.** Stage explicit paths. Other seats' `*.zettel` txn files may appear at any moment.
 
 ---
@@ -1426,9 +1438,31 @@ Not a mutation of the logic — a deletion of the thing that does the work:
   `decorateQuestion`
 - the wake gate specifically: also confirm it reds when the tap writes but mints no mention
 
-**Any gate that stays green joins the fix round.** Record the full list and each result — a sweep
-whose findings are not enumerated is the same shape of claim it exists to catch. Revert every stub
-and confirm with `git diff` before moving on.
+**Also run the PRE-STATE probe — the null-world's twin, and it catches a face the stub cannot.**
+For every gate, run its **assertion block against the untouched fixture**, skipping the behaviour
+entirely. If the assertions pass *before* the behaviour runs, the fixture already satisfied the
+postcondition and the behaviour was never exercised. That is the recommended-already-first case,
+detected mechanically instead of by reading.
+
+- null-world: **stub** the behaviour, expect red.
+- pre-state: **skip** the behaviour, expect red.
+
+**Any gate that stays green under either probe joins the fix round.** Record the full list and each
+result — a sweep whose findings are not enumerated is the same shape of claim it exists to catch.
+Revert every stub and confirm with `git diff` before moving on.
+
+**State the sweep's coverage honestly, by face, in the report.** This branch produced four distinct
+mechanisms by which an assertion can fail to distinguish success from absence:
+
+| Face | Mechanism | Caught by |
+|---|---|---|
+| 1 | the SETUP produces the evidence (a regex matching the watcher's own banner) | null-world probe |
+| 2 | the FIXTURE makes it a no-op (the option marked was already first) | **pre-state probe** |
+| 3 | ABSENCE satisfies it (`contains(null) === false`) | null-world probe |
+| 4 | the assertion describes ITSELF, not the system (`toBeTruthy()` on `\S+`) | reading only — the wrong-world question |
+
+Name which gates each probe was actually run against. A sweep whose claim exceeds its reach is this
+branch's own signature defect wearing a process costume.
 
 - [ ] **Step 3b: Execute the prose**
 
@@ -1448,6 +1482,13 @@ Every string on this branch, one by one:
 
 For each: name the mechanism the sentence claims, and the file:line that implements it. A sentence
 whose mechanism you cannot locate is the finding.
+
+**Then sweep the negations.** Grep the branch's tests for assertions shaped `not.toBe`, `=== false`,
+`not.toContain`, `toBeNull`, `not.toThrow` and the like. For each, ask whether absence satisfies it.
+Rewrite as a positive claim where it does — say what the value IS — or record why the negation is
+the honest form. The caret arm is the worked example: it now asserts liveness and location rather
+than only "not inside the option", and the strongest available version also pins the anchor to the
+pre-act position it captured.
 
 - [ ] **Step 4: Report, do not merge**
 
