@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.21.0
+
+- **New verb: `zettel rule <dir> <option-handle>` rules a question by naming one of its
+  options.** A question is a list-item carrying `kind=question`; its options are a nested list
+  under that list-item, one list-item each. `rule` resolves the option's effective parent two
+  hops up (the nested list, then that list's own parent), refuses when it does not land on a
+  live `kind=question` block, and otherwise writes ONE transaction carrying three acts:
+  `chosen` on the option, `status=decided` on the question, and a new thread on the question
+  mentioning whoever asked it — the question marker's own minting agent, never the acting seat.
+  A removed option refuses and nothing is written.
+
 ## 0.20.0
 
 - **New verb: `zettel attend` is the explicit local Codex host for a long document sitting.** It

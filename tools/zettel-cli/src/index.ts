@@ -7,6 +7,7 @@ import {
   materialize, type Doc, type PositionId, type Skip,
   allRuns, allMarkOps,
   spliceAt, text as textRun, tx,
+  attributesAt,
 } from "@zettel/model";
 import { textDiffHunks } from "@zettel/text-diff";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
@@ -93,6 +94,41 @@ const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): 
   if (found.kind !== "block") throw new Error(`${door}: ${found.handle} is not a block`);
   return found.reading;
 };
+
+// A QUESTION IS A list-item CARRYING kind=question; its options live in a NESTED list under
+// that list-item, one list-item each (docs/question-cards spec, ruled 2026-08-17). So an
+// option's effective parent is the nested list, whose OWN effective parent is the question --
+// TWO HOPS, both resolved the canonical way (packages/projection/src/segment.ts:126-127): a
+// `parent` MARK overrides the run's own field, and "root" is a real value meaning "explicitly
+// at root", never "unknown". `BlockReading.parent` (reading.ts's `blockSpans`) already performs
+// exactly that resolution for every block, so walking it through `blockReading` by id -- rather
+// than re-deriving `run.parent` here -- is that same algorithm, not a second one.
+//
+// Refuses BEFORE anything is minted: this is pure reading, no allocator touched.
+const requireQuestionParent = (doc: Doc, dir: string, option: BlockReading): BlockReading => {
+  const notAQuestion = (): never => {
+    throw new Error(
+      `rule: ${option.handle} is not an option of a question — its effective parent (two hops up: ` +
+      "the nested list, then that list's own parent) does not carry a live kind=question mark. " +
+      `Read 'zettel read ${dir} --block ${option.handle} --marks' to see what is there. Nothing was written.`,
+    );
+  };
+  const listId = option.parent;
+  if (listId === undefined) return notAQuestion();
+  const list = blockReading(doc, serializePositionId(listId));
+  if (list === null) return notAQuestion();
+  const questionId = list.parent;
+  if (questionId === undefined) return notAQuestion();
+  const question = blockReading(doc, serializePositionId(questionId));
+  if (question === null) return notAQuestion();
+  if (attributesAt(doc, question.markerOffset)["kind"] !== "question") return notAQuestion();
+  return question;
+};
+
+// The asker is whoever MINTED the question's marker -- not session state, not the record's
+// owner, and not the seat running `rule`. A marker's minting agent is permanent, embedded in
+// its own id (PositionId.agent), which is exactly what `buildQuestionRuling` needs to summon.
+const askerSeatOf = (question: BlockReading): string => question.markerId.agent;
 
 interface WakeContext {
   readonly thread: string | null;
@@ -1531,6 +1567,28 @@ const parseMarkValue = (raw: string): unknown => {
   try { return JSON.parse(raw); } catch { return raw; }
 };
 
+// THE TAP FROM THE TERMINAL. `option` names the choice; the question is resolved from IT (its
+// effective parent, two hops up -- requireQuestionParent), never passed separately, so there is
+// no way to name an option and a mismatched question in the same call. `c.rule` composes the
+// three acts (chosen/decided/summon) into one transaction -- see buildQuestionRuling's own doc
+// comment for why they cannot simply be three verb calls.
+const cmdRule = (dir: string, optionHandle: string, message: string | null): void => {
+  const c = clientFor(dir, requireAgent(dir));
+  const option = requireBodyBlock(c.doc, dir, optionHandle, "rule");
+  // The question is the option's EFFECTIVE parent -- a `parent` mark overrides the run's own
+  // field, so this must not read `option.parent` off the run alone (see requireQuestionParent).
+  const question = requireQuestionParent(c.doc, dir, option);
+  const asker = askerSeatOf(question);
+  const { file, thread } = c.rule({
+    question: { markerOffset: question.markerOffset, markerId: question.markerId },
+    option: { markerOffset: option.markerOffset, markerId: option.markerId },
+    asker,
+    optionText: materialize(c.doc).slice(option.from, option.to),
+  }, "rule", Date.now());
+  writeTxn(dir, withTxnMessage(file, message));
+  console.log(`ruled ${option.handle} → ${question.handle} decided, summoned ${asker} in thread ${thread}${actingSuffix()}`);
+};
+
 const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: string | null, message: string | null): void => {
   if ((setArg === null) === (unsetArg === null)) {
     throw new Error("zettel mark: choose exactly one of --set <name[=value]> or --unset <mark-handle|name>");
@@ -1606,7 +1664,7 @@ const main = async (): Promise<void> => {
   const message = validateMessage(MESSAGE_ARG);
   const messageVerbs = new Set([
     "init", "append", "image", "comment", "revise", "remove", "reply", "answer", "resolve", "react", "retract",
-    "mark",
+    "mark", "rule",
   ]);
   if (message !== null && !messageVerbs.has(verb ?? "")) {
     throw new Error(`zettel: -m/--message belongs to a record write verb, not ${verb ?? "this command"}`);
@@ -1783,6 +1841,7 @@ const main = async (): Promise<void> => {
     warnIfUnbootstrapped(verb, dir);
     if (!rest[0]) usage(); else cmdMark(dir, rest[0], MARK_SET, MARK_UNSET, message);
   }
+  else if (verb === "rule") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRule(dir, rest[0], message); }
   else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0], message); }
   else if (verb === "react") {
     warnIfUnbootstrapped(verb, dir);

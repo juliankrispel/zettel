@@ -429,6 +429,20 @@ export const VERBS: Record<string, VerbHelp> = {
       "blockType and parent are refused by name: structural marks answer to the\n" +
       "containment policy, and a second door around it is how two policies start.",
   },
+  rule: {
+    usage: "zettel rule [-m <message>] <dir> <option-handle>",
+    example: "zettel rule thesis.zettel BLOCK-HANDLE",
+    prose:
+      "Rules a question by naming one of its options. A question is a list-item\n" +
+      "carrying kind=question; its options are a nested list under that\n" +
+      "list-item, one list-item each — so the option's effective parent, two\n" +
+      "hops up (the nested list, then that list's own parent), must be the live\n" +
+      "question. One transaction carries three acts: 'chosen' lands on the\n" +
+      "option, 'status=decided' lands on the question, and a thread opens on\n" +
+      "the question mentioning whoever asked it — the question marker's own\n" +
+      "minting agent, not this seat. An option that has been removed refuses,\n" +
+      "and nothing is written.",
+  },
   resolve: {
     usage: "zettel resolve [-m <message>] <dir> <thread-handle>",
     example: "zettel resolve thesis.zettel THREAD-HANDLE",

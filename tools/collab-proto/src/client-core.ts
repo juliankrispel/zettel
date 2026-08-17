@@ -10,7 +10,8 @@ import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
-  type Thread, type ReplyInputBlock,
+  buildQuestionRuling,
+  type Thread, type ReplyInputBlock, type RulingInput,
 } from "@zettel/marginalia";
 import { parse as parseMarkdown, type Block as MdBlock, type Inline, type ListItem as MdListItem } from "@zettel/markdown";
 import { canContain } from "@zettel/projection";
@@ -1044,6 +1045,16 @@ export class Client {
       return { txn, extra: handle };
     }, door, time);
     return { file, handle: extra };
+  }
+
+  // THE TAP. One transaction, three acts — see buildQuestionRuling's own doc comment for why the
+  // acts cannot simply be three verb calls.
+  rule(input: RulingInput, door: string, time?: number): { file: TxnFile; thread: string } {
+    const { file, extra } = this.commit((doc, alloc) => {
+      const { txn, thread } = buildQuestionRuling(doc, this.agent, alloc, input);
+      return { txn, extra: thread };
+    }, door, time);
+    return { file, thread: extra };
   }
 
   // `seats` is the mentionable set — the caller's knowledge, never fetched here. The browser

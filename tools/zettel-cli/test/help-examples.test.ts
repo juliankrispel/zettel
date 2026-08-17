@@ -67,6 +67,14 @@ const zettel = (args: string[]): string =>
     cwd: ROOT, env: ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   });
 
+// `rule`'s fixture needs the structured door (`append --blocks -`): a question is a list-item
+// under a nested list, and only `--blocks` can declare a whole tree with an explicit parent in
+// one write (`append` alone has no --parent).
+const zettelIn = (args: string[], input: string): string =>
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
+    cwd: ROOT, env: ENV, encoding: "utf8", input,
+  });
+
 // ---- the fixture -----------------------------------------------------------
 //
 // A REAL record, built with the real verbs, because the examples have to be genuinely runnable
@@ -116,6 +124,11 @@ const RECORD = join(ROOT, "thesis.zettel");
 let BLOCK = "";
 let REMOVE_BLOCK = "";
 let SURGICAL_BLOCK = "";
+// `rule` needs a genuinely live option: BLOCK is a plain paragraph, and `rule` refuses anything
+// whose effective parent (two hops up) is not a kind=question list-item — sharing BLOCK here
+// would make this example refuse, not run. Its own question + nested options list, same shape
+// as tools/zettel-cli/test/question-rule.test.ts's fixture.
+let RULE_OPTION = "";
 const built = (() => {
   zettel(["init", RECORD]);
   zettel(["append", RECORD, "The argument begins **here**."]);
@@ -150,6 +163,23 @@ const built = (() => {
   writeFileSync(join(ROOT, "batch.json"), JSON.stringify([
     { block: batchTarget!.handle, old: "revised in a batch.", new: "revised in a batch, atomically." },
   ]));
+  // `rule`'s own question, built through the structured door (labels let one write declare the
+  // whole tree: outer list, the question list-item, the nested options list, and the options
+  // parented to it — `append` alone has no --parent).
+  zettelIn(["append", "--blocks", "-", RECORD], JSON.stringify([
+    { kind: "list", id: "RL" },
+    { kind: "list-item", id: "RQ", parent: "RL", text: "Ship the rule example now, or later?" },
+    { kind: "list", id: "ROPTS", parent: "RQ" },
+    { kind: "list-item", parent: "ROPTS", text: "Ship the rule example now." },
+    { kind: "list-item", parent: "ROPTS", text: "Ship the rule example later." },
+  ]));
+  const ruleBlocks = blocksOf(RECORD);
+  const ruleQuestion = ruleBlocks.find((b) => b.text === "Ship the rule example now, or later?");
+  assert.ok(ruleQuestion, "fixture: rule needs its own question block");
+  zettel(["mark", RECORD, ruleQuestion!.handle, "--set", "kind=question"]);
+  const ruleOption = ruleBlocks.find((b) => b.text === "Ship the rule example now.");
+  assert.ok(ruleOption, "fixture: rule needs its own option block");
+  RULE_OPTION = ruleOption!.handle;
   return true;
 })();
 assert.ok(built);
@@ -451,6 +481,10 @@ for (const [verb, v] of Object.entries(VERBS)) {
           // --old text depend on what that earlier example already rewrote it to.
           : verb === "revise" && exampleIndex === 1
           ? SURGICAL_BLOCK
+          // `rule` needs a block that is genuinely an option of a live question -- BLOCK is a
+          // plain paragraph, and `rule` refuses anything else (requireQuestionParent).
+          : verb === "rule"
+          ? RULE_OPTION
           : BLOCK,
       });
       const out = zettel(argv); // execFileSync throws on a non-zero exit

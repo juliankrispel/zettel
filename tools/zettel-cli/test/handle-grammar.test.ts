@@ -72,6 +72,15 @@ const zettel = (args: readonly string[]): string => {
   return r.stdout;
 };
 
+// `rule`'s fixture needs the structured door (`append --blocks -`): a question is a list-item
+// carrying kind=question with its options in a nested list under it, and only `--blocks` can
+// declare that whole tree with an explicit `parent` in one write (`append` alone has no --parent).
+const zettelIn = (args: readonly string[], input: string): string => {
+  const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], { cwd: ROOT, env: ENV, encoding: "utf8", input });
+  if (r.status !== 0) throw new Error(`zettel ${args.join(" ")} failed: ${r.stderr}`);
+  return r.stdout;
+};
+
 type Grain = "block" | "thread" | "reply";
 const GRAINS = ["block", "thread", "reply"] as const;
 const GRAIN_NAME: Readonly<Record<Grain, string>> = { block: "BLOCK", thread: "THREAD", reply: "REPLY" };
@@ -91,6 +100,22 @@ interface Fixture {
   readonly reply: string;
   /** Its nearest live neighbour, so a cell can prove the neighbour was NOT the one acted on. */
   readonly sibling: string;
+  /**
+   * A live option of a live question, for `rule`'s BLOCK cell. `block` above is a plain
+   * top-level paragraph — every other slot's BLOCK cell is happy to act on it, but `rule`
+   * never can: a question is a list-item carrying kind=question, its options a nested list
+   * under that list-item (docs/question-cards, ruled 2026-08-17), and a bare paragraph can
+   * never BE one (CONTAINMENT permits a bare `list` only `list-item` children). So `rule`
+   * gets its own tiny structure here, and the matrix substitutes it in for `rule`'s BLOCK
+   * cell only — see `bareFor`, below.
+   *
+   * LAZY, on purpose: `fixture()` runs once per (slot × grain × spelling) cell — well over a
+   * hundred times across this file — and only `rule`'s own BLOCK cell (a handful of those
+   * calls) ever needs this structure. Building it eagerly would tax every OTHER slot's cell
+   * for a fixture only one slot reads; a thunk pays the extra `append --blocks`/`mark` only
+   * where it is actually spent.
+   */
+  readonly option: () => string;
 }
 let n = 0;
 const fixture = (): Fixture => {
@@ -101,7 +126,30 @@ const fixture = (): Fixture => {
   const thread = / thread (\S+)/.exec(zettel(["comment", dir, block, "Is this the strongest form?"]))![1]!;
   zettel(["reply", dir, thread, "Beat one: zebras.\n---\nBeat two: narwhals."]);
   const replies = [...zettel(["read", dir, "--thread", thread]).matchAll(/reply=(\S+)/g)].map((m) => m[1]!);
-  return { dir, block, thread, reply: replies.at(-1)!, sibling: replies.at(-2)! };
+  let option: string | null = null;
+  const buildOption = (): string => {
+    if (option !== null) return option;
+    // THE STRUCTURED DOOR, not markdown: `append` has no --parent, and labels let one write
+    // declare the whole tree — outer list, the question list-item, the nested options list,
+    // and the option parented to it.
+    zettelIn(["append", "--blocks", "-", dir], JSON.stringify([
+      { kind: "list", id: "L" },
+      { kind: "list-item", id: "Q", parent: "L", text: "Ship it now, or wait?" },
+      { kind: "list", id: "OPTS", parent: "Q" },
+      { kind: "list-item", parent: "OPTS", text: "Ship now" },
+    ]));
+    const rows = zettel(["read", dir, "--handles", "--json"]).trim().split("\n")
+      .map((l) => JSON.parse(l) as { handle: string; text?: string });
+    const handleOfText = (needle: string): string => {
+      const row = rows.find((r) => (r.text ?? "").includes(needle));
+      if (!row) throw new Error(`fixture: no block whose text contains ${JSON.stringify(needle)}`);
+      return row.handle;
+    };
+    zettel(["mark", dir, handleOfText("Ship it now, or wait?"), "--set", "kind=question"]);
+    option = handleOfText("Ship now");
+    return option;
+  };
+  return { dir, block, thread, reply: replies.at(-1)!, sibling: replies.at(-2)!, option: buildOption };
 };
 const handleOf = (f: Fixture, grain: Grain): string =>
   grain === "block" ? f.block : grain === "thread" ? f.thread : f.reply;
@@ -469,7 +517,27 @@ const SLOTS: readonly Slot[] = [
     // inherits the same pointer the one-argument slot gets. Declared, not discovered by surprise.
     sibling: { block: (dir, h) => `Try 'zettel remove ${dir} ${h}' instead.` },
   },
+  {
+    // `rule` addresses a BLOCK -- the option, a list-item -- never a thread or a reply, which
+    // have no marker of their own to carry the two-hop parent chain `rule` resolves. Its BLOCK
+    // cell runs against `f.option` (see the Fixture doc comment), not `f.block`: `f.block` is a
+    // plain top-level paragraph, and `rule` refuses one of those every time regardless of grain
+    // (requireQuestionParent — a separate, business-level refusal this matrix does not probe;
+    // question-rule.test.ts covers it).
+    verb: "rule", label: "rule", door: "rule",
+    argv: (f, h) => ["rule", f.dir, h],
+    accepts: { block: "act", thread: "refuse", reply: "refuse" },
+    acted: (f, _g, r) =>
+      /^ruled /.test(r.stdout) && zettel(["read", f.dir, "--block", f.option(), "--marks"]).includes("chosen"),
+  },
 ];
+
+// See the Fixture doc comment on `option`: `rule`'s BLOCK cell is the one place in this matrix
+// where the shared `f.block` (a plain paragraph) is never the right target, because `rule`
+// refuses anything that is not a live option of a live question. Every other slot/grain pair is
+// unaffected — this substitutes ONLY for `rule` × block.
+const bareFor = (slot: Slot, f: Fixture, grain: Grain): string =>
+  slot.verb === "rule" && grain === "block" ? f.option() : handleOf(f, grain);
 
 // ---- structural tests ---------------------------------------------------------------------------
 
@@ -487,8 +555,8 @@ test("every slot in the table names a verb the dispatcher knows", () => {
 // all, whose job in this gate is to be a SOURCE of forms, not a slot.
 //
 // Today this selects exactly: append, image, read, comment, revise, remove, reply, answer,
-// react, resolve, retract. Everything else in VERBS (init, bootstrap, edit, find, seat, watch,
-// stat) declares no handle argument.
+// react, resolve, retract, rule. Everything else in VERBS (init, bootstrap, edit, find, seat,
+// watch, stat) declares no handle argument.
 const TAKES_A_HANDLE = /<[^>]*handle[^>]*>|\[[^\]]*handle[^\]]*\]|<thread>|<target>|\[reply\]|--block <|--thread </i;
 
 test("the grammar table covers exactly the handle-taking verbs the help declares", () => {
@@ -559,7 +627,7 @@ for (const slot of SLOTS) {
         // Every spelling runs against its OWN fresh record: `retract`, `remove`, `revise` and
         // friends mutate, and a shared fixture would let one spelling decide the next one's answer.
         const f = fixture();
-        const bare = handleOf(f, grain);
+        const bare = bareFor(slot, f, grain);
         const handle = spelling.split(PLACEHOLDER).join(bare);
         const where = `${slot.label} × ${spelling} (printed by ${doors.join(", ")})`;
         const r = run(slot.argv(f, handle));
