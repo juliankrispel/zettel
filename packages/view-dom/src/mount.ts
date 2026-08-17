@@ -1832,12 +1832,17 @@ export const mount = (
       );
 
       // The caret home, restored by NAME (`before`, captured above this write ever ran) rather
-      // than reconstructed from whatever the DOM reports afterward: a real `<button>` can steal
-      // focus off the contenteditable host on click even with this handler's own
-      // `e.preventDefault()` -- that cancels only 'click's default, and focus already moved on
-      // 'mousedown's, before this handler ever runs -- which would leave the host's own
-      // post-write anchor-based restore (`MountHandle.setDoc`'s `debugSnapshotCaretAsAnchor`)
-      // with nothing live to snapshot. Safe to restore verbatim: every op `buildQuestionRuling`
+      // than reconstructed from whatever the DOM reports afterward: a real `<button>` steals
+      // focus off the contenteditable host on 'mousedown', before this handler ever runs --
+      // which would leave the host's own post-write anchor-based restore
+      // (`MountHandle.setDoc`'s `debugSnapshotCaretAsAnchor`) with nothing live to snapshot.
+      // (Fix round 1 of Task 7's review: this branch used to call `e.preventDefault()` here too,
+      // on the theory that it kept the browser from placing a caret in the button. It does not
+      // -- `render.ts`'s tap button is `type="button"`, which has no activation behavior for
+      // `preventDefault` to cancel; the checkbox branch's own call, just above this one, is NOT
+      // the same case, because an `<input type=checkbox>`'s activation behavior IS the toggle.
+      // Deleted rather than kept with a corrected comment, since honest text here would just
+      // say "cancels nothing.") Safe to restore verbatim: every op `buildQuestionRuling`
       // mints is either a MARK change (touches no position) or an APPEND at the doc's live end
       // (buildComment's thread island), so nothing precedes `before` that this write could have
       // moved.
@@ -3484,7 +3489,6 @@ export const mount = (
         return;
       }
       if (target instanceof HTMLElement && target.getAttribute("data-z-option-tap") === "true") {
-        e.preventDefault(); // before the browser can place a caret in it
         if (isForeign(target)) return;
         loop.runExclusive(() => handleOptionTap(target));
         return;

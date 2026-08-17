@@ -3,7 +3,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
   CLI_ENTRY, TSX_LOADER,
-  startSession, waitUntilReady, zettel,
+  startSession, txnNames, waitUntilReady, zettel,
   type Session,
 } from "./harness.ts";
 
@@ -93,7 +93,13 @@ const seedQuestionSession = async (): Promise<Session & {
   const markedKind = zettel(["mark", s.rec, question, "--set", "kind=question", "--agent", "cc/asker"], s.home);
   expect(markedKind.status, markedKind.stderr || markedKind.stdout).toBe(0);
   const options = [blockHandleFor(s.rec, s.home, "Ship now"), blockHandleFor(s.rec, s.home, "Wait a week")];
-  const markedRec = zettel(["mark", s.rec, options[0]!, "--set", "recommended", "--agent", "cc/asker"], s.home);
+  // options[1] ("Wait a week"), NOT options[0] -- fix round 1 (Finding 3). options[0] is already
+  // FIRST in record order, so marking IT recommended makes render.ts's "recommendation renders
+  // first" reorder a no-op: the reconcile-survival gate's `firstOptionText` assertion would pass
+  // whether that reorder ran, survived a reconcile, or was never written at all. Marking the
+  // SECOND record option recommended instead makes "renders first" an actual claim -- the DOM
+  // order must diverge from record order for the assertion to mean anything.
+  const markedRec = zettel(["mark", s.rec, options[1]!, "--set", "recommended", "--agent", "cc/asker"], s.home);
   expect(markedRec.status, markedRec.stderr || markedRec.stdout).toBe(0);
   return Object.assign(s, { question, options });
 };
@@ -105,6 +111,25 @@ const seedQuestionSession = async (): Promise<Session & {
 // tap, receives a real mention minted by a real click in a real browser. The watcher must be
 // started BEFORE `page.click`, or a mention that lands before the watch's own SSE connection is
 // live would never be seen -- which is exactly the race this ordering exists to close.
+//
+// FIX ROUND 1 (Finding 1, CRITICAL): the original assertion, `toMatch(/cc\/asker/)`, is
+// satisfied by the watcher's OWN STARTUP BANNER --
+// `"zettel watch: watching .../txns as cc/asker (N txns already present, none will be
+// answered)"` -- which names cc/asker without any wake at all. Probed by hand with no tap
+// performed: the banner alone matches, `true`. Confirmed the gate was structurally blind to
+// this by deleting `handleOptionTap`'s dispatch in a scratch mutation of mount.ts -- the tap
+// then mints nothing, and the OLD assertion still passed.
+//
+// FIX ROUND 1 AMENDMENT: `toMatch(/wake for cc\/asker/)` closes THAT hole but is still not the
+// strongest available assertion, because `cc/asker` is a seat name the SETUP chose -- a future
+// log-format tweak that echoed the seat in some other startup line could quietly reopen the
+// same shape of gap. The rule that actually generalizes: match evidence only the BEHAVIOUR can
+// mint, never evidence the setup can produce. A transaction's FILENAME carries a counter range
+// allocated by the tap, AT TAP TIME (`tools/zettel-cli/src/index.ts`'s `printWake`: `wake for
+// ${self}: ${wake.file} from ${wake.from}...`) -- the setup cannot know that counter before the
+// tap runs, so a wake line naming a file that was already present before the tap is not
+// evidence of anything the tap did. `txnNames(s.rec)`, snapshotted before the tap, is what makes
+// "already present" checkable.
 test("a tap in the browser wakes a real watch on the asker's seat", async ({ page }) => {
   const s = await seedQuestionSession();
   const watcher = spawn("node", [
@@ -123,10 +148,30 @@ test("a tap in the browser wakes a real watch on the asker's seat", async ({ pag
       const roster = (await (await fetch(`${s.butlerUrl}/roster`)).json()) as { agent: string }[];
       return roster.map((r) => r.agent).includes("cc/asker");
     }, { timeout: 10_000 }).toBe(true);
+    // Not the banner: the banner is already on the page by now, so this pins that whatever
+    // matches below arrives AFTER it, not that the banner itself is the eventual match.
+    expect(said(), "the watcher must not have a wake queued before the tap even happens").not.toMatch(/wake for cc\/asker/);
+
+    // THE PRE-TAP SNAPSHOT -- every filename the record holds before anything the tap could
+    // mint exists. Read straight off disk, independent of anything the watcher itself reports.
+    const beforeTxns = new Set(txnNames(s.rec));
 
     await page.locator("[data-z-option-tap]").first().click();
 
-    await expect.poll(() => said(), { timeout: 30_000 }).toMatch(/cc\/asker/);
+    await expect.poll(() => said(), { timeout: 30_000 }).toMatch(/wake for cc\/asker: \S+ from \S+ thread=\S+/);
+    const wakeLine = /wake for cc\/asker: (\S+) from (\S+) thread=(\S+)/.exec(said());
+    expect(wakeLine, `no wake line with file/from/thread in:\n${said()}`).not.toBeNull();
+    const [, file, from, thread] = wakeLine!;
+    expect(thread, "the wake's thread handle must be non-empty").toBeTruthy();
+    // THE INJECTION-PROOF CHECK: the file the wake names must be NEW -- absent from the
+    // pre-tap snapshot, and present in the record now. A banner, a stale txn, or any other line
+    // the setup could have produced on its own cannot satisfy this: none of them name a file
+    // that (a) exists on disk today and (b) did not exist a moment ago.
+    expect(beforeTxns.has(file!), `the wake's file ${file} was already present before the tap`).toBe(false);
+    expect(txnNames(s.rec), `${file} never actually landed in the record`).toContain(file);
+    // And it is minted by the seat that clicked (this page's own session seat), not by cc/asker
+    // itself -- the wake is a SUMMONS from the tapper to the asker, never the asker's own echo.
+    expect(from).toBe(s.seat);
   } finally {
     watcher.kill("SIGKILL");
     await s.stop();
@@ -146,7 +191,12 @@ test("a tap in the browser wakes a real watch on the asker's seat", async ({ pag
 // `writeSelection(before)` restore is what this arm is actually watching, and it behaves
 // identically with or without that preventDefault call. Kept as a real regression net (a
 // genuine caret escape, however it happened, would still be caught here) even though it could
-// not be driven red by the ONE mutation task-7-brief.md prescribed.
+// not be driven red by the ONE mutation task-7-brief.md prescribed. FIX ROUND 1, Finding 2:
+// that investigation turned out to be the reason the call was findable as DEAD CODE --
+// `render.ts`'s tap button is `type="button"`, which has no activation behavior for
+// `preventDefault` to cancel in the first place -- so `mount.ts` no longer calls it at all.
+// This test's own behavior is unchanged by that deletion, which is itself confirmation: the
+// call was never what protected the caret.
 test("tapping an option neither moves the caret into it nor changes its text", async ({ page }) => {
   const s = await seedQuestionSession();
   try {
@@ -156,6 +206,21 @@ test("tapping an option neither moves the caret into it nor changes its text", a
     // Cardinality, not presence: two options, and `.first()` below must be reaching a REAL
     // single option, not the first of an accidentally-doubled set.
     await expect(options).toHaveCount(2);
+
+    // RECONCILE, per the global constraint (fix round 1, Finding 5) -- gate 5 and the
+    // editability arm each reconcile incidentally (a write of their own forces a repaint); this
+    // arm did not, so it was only ever proving the tap's caret behavior against a card fresh
+    // from its own initial render, never against one that survived a reconcile pass first. A
+    // real peer edit, unrelated to the card, forces exactly that pass before the tap runs.
+    const reconciled = zettel(
+      ["--agent", "cc/asker", "append", s.rec, "an unrelated paragraph, appended to force a reconcile"],
+      s.home,
+    );
+    expect(reconciled.status, reconciled.stderr || reconciled.stdout).toBe(0);
+    await expect.poll(() => page.locator("#editor").textContent(), { timeout: 10_000 })
+      .toContain("an unrelated paragraph, appended to force a reconcile");
+    await expect(options).toHaveCount(2); // the card is still whole after the reconcile
+
     const textBefore = await options.first().textContent();
 
     // A REAL prior caret, established in the QUESTION's own tracked words (never the decorative
@@ -196,26 +261,21 @@ test("tapping an option neither moves the caret into it nor changes its text", a
 
 // The arm that proves the first is a CONSTRAINT and not just read-only options.
 //
-// Targets options[1] (the SECOND option, "Wait a week"), not the first. Found by hand: the
-// FIRST option in this fixture is marked `recommended`, and decorateQuestion (render.ts)
-// prepends a decorative "Recommended" label span as that option's first child, ahead of the
-// option's own words. A click near the recommended option's top-left corner lands inside that
-// label, not the tracked words -- confirmed with `getSelection()` (anchorNode.textContent ===
-// "Recommended"). Typing there DOES move a character in, but it never survives: the label's
-// text is regenerated by the next reconcile/paint pass, exactly like any other DOM edit outside
-// what the model tracks, so the option's rendered text reads unchanged afterward -- a plausible
-// FALSE NEGATIVE for this arm, not a real failure of the tap contract. Confirmed empirically
-// (own scratch fixture) that the identical click geometry against options[1], which carries no
-// such label, lands the caret in the real words and the typed character survives. This label's
-// own editability is a separate, real observation -- worth a look, out of scope for gate 8,
-// which is about the TAP BUTTON's preventDefault, not the recommended label's contenteditable
-// boundary.
+// Targets options[0] in DOM order (`.first()`) -- which, since `seedQuestionSession` marks
+// options[1] recommended, is the RECOMMENDED option after render.ts's reorder. Fix round 1
+// (Finding 4) closed the actual defect this test used to be steered around: the "Recommended"
+// label render.ts prepends now carries `contenteditable="false"`, same as the tap button beside
+// it, so a click landing on the label snaps to the nearest EDITABLE boundary (standard
+// contenteditable semantics for a non-editable island) instead of accepting an edit that would
+// only be reverted by the next reconcile. That made the earlier `.nth(1)`-plus-14-line-comment
+// workaround unnecessary; the plain selector now exercises the harder case (the option WITH the
+// decorative label) rather than steering around it.
 test("an option's words are still editable", async ({ page }) => {
   const s = await seedQuestionSession();
   try {
     await page.goto(s.url);
     await waitUntilReady(page);
-    const option = page.locator('[data-z-option="true"]').nth(1);
+    const option = page.locator('[data-z-option="true"]').first();
     await expect(option).toBeVisible();
     // Click the WORDS, not the button, and NOT through harness.ts's `typeInto` -- that helper
     // unconditionally clicks `#editor` itself before typing (`typeInto`'s own body), which would
@@ -255,11 +315,18 @@ test("the card survives a reconcile pass triggered by an edit elsewhere in the d
       .toContain("an unrelated paragraph, appended to force a reconcile");
 
     // THE CARD IS STILL WHOLE, by count and by content: both tap buttons, the asker's hand, and
-    // the recommended option still rendered first.
+    // the recommended option still rendered first -- "Wait a week" (options[1]), the record's
+    // SECOND option, marked recommended precisely so this is a real claim: it renders first only
+    // if render.ts's reorder both ran AND survived the reconcile pass just forced above (fix
+    // round 1, Finding 3 -- options[0] is already first in record order, so recommending IT
+    // would make this assertion pass whether the reorder code ran at all).
     await expect(page.locator("[data-z-option-tap]")).toHaveCount(2);
     await expect(page.locator("[data-z-question-asked]")).toHaveCount(1);
     await expect(page.locator('[data-z-option="true"]')).toHaveCount(2);
-    const firstOptionText = await page.locator('[data-z-option="true"]').first().textContent();
-    expect(firstOptionText).toContain("Ship now");
+    const firstOption = page.locator('[data-z-option="true"]').first();
+    await expect(firstOption).toContainText("Wait a week");
+    // The recommended label itself survives too, not merely the text ordering around it.
+    await expect(firstOption).toHaveAttribute("data-z-recommended", "true");
+    await expect(firstOption.locator("[data-z-option-recommended-label]")).toHaveText("Recommended");
   } finally { await s.stop(); }
 });

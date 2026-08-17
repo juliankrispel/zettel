@@ -71,18 +71,29 @@ test("clicking an option's tap button resolves the question's and the chosen opt
   expect(call.optionText).toBe("Ship now");
 });
 
-test("the click's own preventDefault stops the browser placing a caret in the button", () => {
+// FIX ROUND 1 (task-7 review, Finding 2): this branch USED to call `e.preventDefault()` and this
+// test asserted `event.defaultPrevented === true` -- a jsdom-only claim that never meant what it
+// looked like it meant. `render.ts`'s tap button is `btn.type = "button"`, and a
+// `<button type=button>` has no activation behavior at all, so there was never anything for
+// `preventDefault` to cancel (contrast the checkbox branch just above it in mount.ts's `onClick`,
+// where `<input type=checkbox>`'s activation behavior IS the toggle -- that call is real and
+// unchanged). jsdom dutifully reported `defaultPrevented: true` regardless, because jsdom marks
+// an event prevented on the CALL, not on whether the browser actually had a default action to
+// cancel -- exactly the kind of gap a real-Chromium gate (tools/newsprint/e2e/question-card.e2e.ts)
+// exists to close, and closing it is what surfaced this test as testing dead code. The call is
+// deleted from mount.ts; this test now pins its absence instead of its (never meaningful)
+// presence.
+test("the tap button's click carries no preventDefault -- there is nothing for it to cancel", () => {
   const d = questionDoc("asker");
   handle = mount(root, d, { agent: "user", onOptionTap: () => {} });
   const btn = root.querySelectorAll<HTMLButtonElement>('[data-z-option-tap="true"]')[0]!;
   const event = new MouseEvent("click", { bubbles: true, cancelable: true });
   btn.dispatchEvent(event);
-  expect(event.defaultPrevented).toBe(true);
+  expect(event.defaultPrevented).toBe(false);
 });
 
-// mount() built with NO `onOptionTap` at all -- a tap must not throw, just do nothing beyond
-// the preventDefault (the doc comment's own contract).
-test("with no onOptionTap supplied, a tap does nothing beyond preventDefault -- no throw", () => {
+// mount() built with NO `onOptionTap` at all -- a tap must not throw, just do nothing.
+test("with no onOptionTap supplied, a tap does nothing -- no throw", () => {
   const d = questionDoc("asker");
   handle = mount(root, d, { agent: "user" });
   const btn = root.querySelectorAll<HTMLButtonElement>('[data-z-option-tap="true"]')[0]!;

@@ -349,9 +349,10 @@ test("COMPOSED: a real click, through a real writer, mutates the record and deco
   expect(decided.querySelector("[data-z-question-ruled]"), "the ruled span must be present").not.toBeNull();
   expect(readThreads(client.doc)).toHaveLength(1);
 
-  // THE SELECTION IS RESTORED INSIDE THE HOST -- not lost to wherever the button's own default
-  // (had it not been preventDefault'd) would have put it, and not left dangling outside the DOM
-  // `setDoc`'s reconcile just rebuilt.
+  // THE SELECTION IS RESTORED INSIDE THE HOST -- actively, by `handleOptionTap`'s own
+  // `writeSelection(before)`, not left dangling outside the DOM `setDoc`'s reconcile just
+  // rebuilt (cleared above so this is a claim about active restoration, not an accident of
+  // whatever jsdom happened to leave alone).
   const live = window.getSelection()!;
   expect(live.rangeCount, "the selection must have been actively restored, not left empty").toBeGreaterThan(0);
   expect(live.anchorNode, "the caret must still resolve to a live node").not.toBeNull();

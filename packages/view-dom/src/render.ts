@@ -267,6 +267,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   const asked = document.createElement("span");
   asked.setAttribute(QUESTION_ASKED_ATTR, "true");
   asked.setAttribute(CARD_PART_ATTR, "true");
+  asked.setAttribute("contenteditable", "false"); // decoration, not tracked content -- see the tap button's own precedent
   asked.textContent = `Asked by ${b.id.agent}`;
   el.insertBefore(asked, el.firstChild);
 
@@ -300,6 +301,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
         const label = document.createElement("span");
         label.setAttribute(OPTION_RECOMMENDED_LABEL_ATTR, "true");
         label.setAttribute(CARD_PART_ATTR, "true");
+        label.setAttribute("contenteditable", "false"); // decoration, not tracked content
         label.className = "z-option-recommended-label";
         label.textContent = "Recommended";
         optEl.insertBefore(label, optEl.firstChild);
@@ -350,6 +352,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
     const ruled = document.createElement("span");
     ruled.setAttribute(QUESTION_RULED_ATTR, "true");
     ruled.setAttribute(CARD_PART_ATTR, "true");
+    ruled.setAttribute("contenteditable", "false"); // decoration, not tracked content
     ruled.textContent = contested
       ? `Decided by ${chosenAgent} — ruled concurrently by more than one hand`
       : `Decided by ${chosenAgent}`;
