@@ -38,6 +38,14 @@
   changelog entries and installed instructions are claims, and no test can red a false sentence.
   When you write one, grep for the mechanism it names; if you cannot find the code that makes it
   true, the sentence is wrong.
+- **`chosen` is unique per question by READ-TIME resolution, not by write-time enforcement.** A
+  ruling retires every live `chosen` it can see across the sibling options (politeness, closes the
+  sequential case). It cannot close the concurrent case: two seats ruling different options against
+  the same base each see no incumbent, both claims merge in live, and neither writer erred.
+  Uniqueness across a SET of spans is not a register property. **Every reader — the card and
+  `read --marks` alike — resolves more than one live `chosen` by taking the `pidCompare`-max across
+  the sibling claims.** The two must resolve identically or gate 6's parity is broken. Never resolve
+  by DOM order (`querySelector` picking the first match is arrival order wearing a truth costume).
 - **Never `git add -A`.** Stage explicit paths. Other seats' `*.zettel` txn files may appear at any moment.
 
 ---

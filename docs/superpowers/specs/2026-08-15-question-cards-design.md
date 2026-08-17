@@ -115,6 +115,45 @@ A decided card stays visible and honest: the chosen option marked, the hand that
 Tapping a different option later is a new attributed act. Re-ruling is allowed and never silent.
 The card always shows the current ruling and its hand.
 
+### Singular is a property of the READING, not of the record
+
+This sentence is load-bearing, and the question card is the first thing in this system to need it
+spelled out.
+
+**The record may lawfully hold more than one live `chosen` among an option set.** A ruling retires
+every live `chosen` it can see across the sibling options — that is the writer being polite, and it
+closes the sequential case: tap A, then tap B, and B is the sole winner.
+
+**Write-time enforcement cannot close the concurrent case, and no amount of care makes it.** Two
+seats on two replicas tap different options against the same base. Each retires every incumbent it
+can see — which is none — and adds its own claim. Union merge delivers both, both are live, at
+different offsets, and neither writer did anything wrong. That is not a defect in the builder; it is
+the definition of the situation.
+
+Retire-then-add (ADR 019) resolves competition over ONE span, because a retirement names an op id.
+**Uniqueness across a SET of spans is not a register property.** No writer can enforce an invariant
+over claims it has not seen.
+
+So the resolution is read-time, and it is the same fold the model already uses one level up:
+
+> **When more than one live `chosen` exists among a question's options, the ruling is the
+> `pidCompare`-max across those sibling claims.** Deterministic, convergent, and identical on every
+> replica — the same LWW ordering that decides a single span's winner, applied one level up to the
+> set.
+
+Two obligations follow, and both are gates:
+
+- **The card and `read --marks` must resolve identically.** If they disagree, gate 6's parity is
+  broken and the browser and the CLI hold two opinions about what was decided — which is the exact
+  failure this slice exists to prevent.
+- **The card renders the situation honestly rather than hiding it.** It shows the resolved winner as
+  the ruling, and says that two hands ruled concurrently. What it must never do is show both options
+  as equally chosen, or let a DOM query like `querySelector("[data-z-chosen]")` pick whichever node
+  happens to come first — that is arrival order wearing a truth costume.
+
+A concurrent ruling is not a corruption to repair. It is two people deciding at once, which the
+record is entitled to remember and the reading is obliged to resolve.
+
 "Other" is the existing thread gesture. Every card carries an open-a-thread affordance; it opens
 an ordinary comment thread and nothing else.
 
@@ -433,12 +472,22 @@ The card shows the choosing hand, read from the `chosen` mark's own id. Reds whe
 a session seat that differs from the mark's seat — which means the fixture has to make those two
 differ, or the gate is decorative.
 
-**4 — re-ruling retires by name.**
-After two different hands choose, `attributesAt` shows the later act's value regardless of
-seat-name ordering. This is row 47's gate inherited: the fixture needs a low-sorting seat acting
-last, or it proves nothing. Model it on
+**4 — re-ruling retires by name. Two halves, and the second cannot be reached by clicking.**
+
+*Sequential:* after two different hands choose in sequence, `attributesAt` shows the later act's
+value regardless of seat-name ordering, and exactly ONE option carries `chosen`. Row 47's gate
+inherited: the fixture needs a low-sorting seat acting last, or it proves nothing. Model it on
 `tools/zettel-cli/test/mark-set-retires.test.ts` gates A and A2 — and assert on the **reading**,
 never on the receipt. A receipt was what lied.
+
+*Concurrent:* **construct** two ruling transactions against the **same base doc** — two allocators,
+two seats — and apply both in **both orders**. Assert the card and the CLI agree on one winner: the
+same winner, in both orders, on both surfaces.
+
+This arm cannot be built by clicking, which is precisely why it is the one that matters. A test
+driven through the UI can only produce the sequential case, and the sequential case is what a
+write-time fix already satisfies. **Only the constructed concurrent case tests the merge** —
+convergence being necessary but not sufficient.
 
 **5 — the wake fires, end to end.**
 A real `zettel serve` (the newsprint e2e harness already spawns one — `tools/newsprint/e2e/harness.ts`)
