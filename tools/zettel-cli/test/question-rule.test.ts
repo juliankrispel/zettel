@@ -5,6 +5,9 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { indent, parsePositionId, tx } from "@zettel/model";
+import { Client } from "../../collab-proto/src/client-core.ts";
+import { readDir, writeTxn } from "../src/doc-io.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -174,5 +177,88 @@ test("rule refuses an option whose question's kind=question mark was retired", (
       () => zettel("julian", ["rule", s.dir, s.option]),
       /does not carry a live kind=question mark/,
     );
+  } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
+});
+
+// ---- requireQuestionParent's EFFECTIVE-parent half (mark override) ---------------------------
+//
+// Every fixture above (including `seeded()`) births its option list-item DIRECTLY under the
+// question's nested list, so `option.parent` (reading.ts's `blockSpans`) never has to fall back
+// past a live `parent` MARK to a raw `run.parent` -- both happen to agree. That is exactly the
+// gap the branch's own mechanism-discrimination sweep found: swapping requireQuestionParent's
+// two-hop walk for the run's own raw `parent` field left this file's other six gates green,
+// because none of them ever moves a block. `indent` (packages/model/src/marks.ts) is the ONLY
+// way an option's effective parent can differ from its birth parent -- it writes a `parent` MARK
+// that `attributesAt`/`blockSpans` prefer over the run's own field (see
+// docs/effective-parent-vs-run-parent) -- so this fixture births the option under an unrelated,
+// top-level DECOY list (an ordinary, unquestioned structure a plain bullet would also use) and
+// then re-parents it into the question's OWN nested list via `indent`, through the same
+// escape-hatch write door (`Client.edit`) `packages/projection/src/repairs.ts` uses for a
+// structural correction. If the CLI's resolution ever regressed to trusting `run.parent` alone,
+// this option would report NO STRUCTURE (DECOY's own parent is root) and `rule` would refuse a
+// block that is, right now, a live option of a live question.
+const seededReparented = (): { dir: string; question: string; reparented: string; sibling: string } => {
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-rule-reparent-")), "record.zettel");
+  zettel("cc/asker", ["init", dir, "--agent", "cc/asker"]);
+  // One call, birth order below: L(0), Q(1, question), OPTS(2, the question's OWN nested list),
+  // an ordinary correctly-born option(3), DECOY(4, an unrelated top-level list), and the option
+  // this gate cares about(5) -- born under DECOY, not OPTS, so its birth `run.parent` is wrong
+  // for a question option. `indent` (below) re-parents it into OPTS via a `parent` MARK, which
+  // is the only thing that will make it a live option once the fixture is done.
+  const blocks = JSON.stringify([
+    { kind: "list", id: "L" },
+    { kind: "list-item", id: "Q", parent: "L", text: "Ship it now, or wait?" },
+    { kind: "list", id: "OPTS", parent: "Q" },
+    { kind: "list-item", parent: "OPTS", text: "Ship now" },
+    { kind: "list", id: "DECOY" },
+    { kind: "list-item", parent: "DECOY", text: "Wait a week" },
+  ]);
+  const out = zettelIn("cc/asker", ["append", "--blocks", "-", dir], blocks);
+  const created = out.split("\n")
+    .map((line) => /^\s*block=(\S+)/.exec(line))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => m[1]!);
+  assert.equal(created.length, 6, `fixture: expected 6 minted blocks in birth order, got: ${out}`);
+  const [, questionHandle, optsHandle, siblingHandle, , movedHandle] = created;
+
+  zettel("cc/asker", ["mark", dir, questionHandle!, "--set", "kind=question"]);
+
+  // THE REPARENT: one `indent` mark op, written through the same general escape-hatch door
+  // (`Client.edit`) the record's own repair pass uses for a structural correction -- not a
+  // hand-rolled txn. This is the ONLY line in this fixture that makes the option's live,
+  // effective parent (OPTS) differ from its birth `run.parent` (DECOY).
+  const { baseJson, txns } = readDir(dir);
+  const c = new Client("julian", baseJson, txns);
+  const file = c.edit(
+    (doc, alloc) => tx(
+      { origin: "reparent-test", agent: "julian" },
+      indent(doc, parsePositionId(movedHandle!), parsePositionId(optsHandle!), alloc.alloc(1)[0]!),
+    ),
+    "reparent-test",
+  );
+  writeTxn(dir, file);
+
+  return { dir, question: questionHandle!, reparented: movedHandle!, sibling: siblingHandle! };
+};
+
+test("rule resolves an option through a `parent` MARK override, not just its birth run.parent", () => {
+  const s = seededReparented();
+  try {
+    // POSITIVE proof the record actually needed the reparent: read the option BEFORE ruling and
+    // confirm it does not yet carry `chosen` -- otherwise a bug that made `rule` a no-op could
+    // pass this gate by doing nothing.
+    const beforeMarks = zettel("julian", ["read", s.dir, "--block", s.reparented, "--marks"]);
+    assert.doesNotMatch(beforeMarks, /chosen/, "fixture: the reparented option must start unruled");
+
+    zettel("julian", ["rule", s.dir, s.reparented]);
+
+    const optionMarks = zettel("julian", ["read", s.dir, "--block", s.reparented, "--marks"]);
+    assert.match(optionMarks, /chosen/, "the reparented option must now carry chosen -- the two-hop walk found the question through the MARK, not run.parent");
+
+    const questionMarks = zettel("julian", ["read", s.dir, "--block", s.question, "--marks"]);
+    assert.match(questionMarks, /decided/, "the question itself must now read decided");
+
+    const siblingMarks = zettel("julian", ["read", s.dir, "--block", s.sibling, "--marks"]);
+    assert.doesNotMatch(siblingMarks, /chosen/, "the ordinary sibling option must not carry chosen");
   } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
 });

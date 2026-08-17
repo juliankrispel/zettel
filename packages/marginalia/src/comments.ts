@@ -1,7 +1,7 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
-  pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals,
+  pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals, liveClaimsCovering,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
   type Path, type Op,
 } from "@zettel/model";
@@ -109,11 +109,7 @@ export interface RulingTarget { readonly markerOffset: number; readonly markerId
 export const questionMarkOps = (
   doc: Doc, alloc: Allocator, target: RulingTarget, type: string, value: unknown,
 ): Op[] => {
-  const already = retiredSet(doc.markOps);
-  const incumbents = doc.markOps.filter((op) =>
-    isLiveClaim(op, already) && op.type === type &&
-    resolveAnchor(doc, op.start) <= target.markerOffset &&
-    target.markerOffset < resolveAnchor(doc, op.end));
+  const incumbents = liveClaimsCovering(doc, type, [target.markerOffset]);
   const ids = alloc.alloc(incumbents.length + 1);
   const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!));
   ops.push(addMark(doc, target.markerOffset, target.markerOffset + 1, type, ids[incumbents.length]!, value));
@@ -195,16 +191,9 @@ const siblingOptionOffsets = (doc: Doc, questionId: PositionId): readonly number
  * -- there is no second copy of the ruling logic for the CLI to drift from.
  */
 const chosenMarkOps = (doc: Doc, alloc: Allocator, question: RulingTarget, option: RulingTarget): Op[] => {
-  const already = retiredSet(doc.markOps);
   const siblings = new Set<number>(siblingOptionOffsets(doc, question.markerId));
   siblings.add(option.markerOffset); // belt and suspenders: the tapped option itself, always
-  const coversASibling = (op: MarkOp): boolean => {
-    const s = resolveAnchor(doc, op.start);
-    const e = resolveAnchor(doc, op.end);
-    for (const off of siblings) if (s <= off && off < e) return true;
-    return false;
-  };
-  const incumbents = doc.markOps.filter((op) => isLiveClaim(op, already) && op.type === "chosen" && coversASibling(op));
+  const incumbents = liveClaimsCovering(doc, "chosen", siblings);
   const ids = alloc.alloc(incumbents.length + 1);
   const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!));
   ops.push(addMark(doc, option.markerOffset, option.markerOffset + 1, "chosen", ids[incumbents.length]!, true));

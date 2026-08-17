@@ -111,6 +111,32 @@ export const resolveAmongSiblings = (
   return winner === undefined ? undefined : { winner: winner.markerId, contested: liveCount > 1 };
 };
 
+/**
+ * Every LIVE claim of `markType` whose resolved span covers ANY offset in `offsets` — the
+ * WRITE-side mirror of `resolveAmongSiblings`'s reading fold. `resolveAmongSiblings` picks the
+ * single pidCompare-max winner across candidates; a caller doing ADR 019's retire-then-add needs
+ * every CURRENT incumbent instead, so nothing is left live to win once today's winner is retired.
+ * (Single-offset callers pass a one-element `offsets`.)
+ *
+ * This is the sanctioned whole-record door itself — `packages/model` is not a fenced layer — for
+ * exactly the fold `scripts/whole-record-fence.test.ts` asks a keypress-reachable caller (e.g.
+ * `packages/marginalia`) to push down here rather than re-scan `doc.markOps` in place.
+ */
+export const liveClaimsCovering = (
+  doc: Doc, markType: string, offsets: Iterable<number>,
+): readonly MarkOp[] => {
+  const offsetList = [...offsets];
+  const retired = retiredSet(doc.markOps);
+  const out: MarkOp[] = [];
+  for (const op of doc.markOps) {
+    if (!isLiveClaim(op, retired) || op.type !== markType) continue;
+    const s = resolveAnchor(doc, op.start);
+    const e = resolveAnchor(doc, op.end);
+    if (offsetList.some((o) => s <= o && o < e)) out.push(op);
+  }
+  return out;
+};
+
 // Every position `agent` ADDED (inserted) with counter >= watermark, in doc
 // order, FULL space (a tombstoned position was still added). Counters are the
 // unified Lamport clock — sparse per agent — so filter by the ACTUAL ids, never
