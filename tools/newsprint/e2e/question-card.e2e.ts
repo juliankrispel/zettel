@@ -487,7 +487,15 @@ const cardState = async (page: Page) => {
 test("the card shows exactly what read --marks reports -- CLI-produced state", async ({ page }) => {
   const s = await seedQuestionSession();
   try {
-    const ruled = zettel(["rule", s.rec, s.options[1]!, "--agent", "cc/other"], s.home);
+    // Rules the NON-recommended option, options[0] -- options[1] is the fixture's own
+    // recommended option, which render.ts's reorder renders FIRST in the DOM. Ruling THAT one
+    // would make chosen == recommended == first-in-DOM everywhere below, confounding "the card
+    // read the winning `chosen` mark" with "the card decorated the recommended option" -- a
+    // CONFOUNDED FIXTURE (fix round 1, HIGH): proved by mutating render.ts to decorate the
+    // recommended element instead of the resolved winner and finding this gate stayed green
+    // against the old fixture. See task-8-report.md's fix-round-1 section for the mutation and
+    // the re-proof against this one.
+    const ruled = zettel(["rule", s.rec, s.options[0]!, "--agent", "cc/other"], s.home);
     expect(ruled.status, ruled.stderr || ruled.stdout).toBe(0);
 
     await page.goto(s.url);
@@ -500,6 +508,8 @@ test("the card shows exactly what read --marks reports -- CLI-produced state", a
 
     const card = await cardState(page);
     const cli = cliState(s, s.question, s.options);
+    // Both-undefined would satisfy `toBe` trivially; make that impossible by construction.
+    expect(cli.chosenHandle).toBeDefined();
     expect(card.status).toBe(cli.status);
     expect(card.chosenHandle).toBe(cli.chosenHandle);
     expect(card.ruledBy).toContain(cli.ruledBy);
@@ -513,19 +523,26 @@ test("the card shows exactly what read --marks reports -- tap-produced state", a
     await waitUntilReady(page);
     await expect(page.locator("[data-z-option-tap]")).toHaveCount(2);
 
-    await page.locator("[data-z-option-tap]").first().click();
-    // The tap's own write, arriving back through this page's live sync and repainting the card
-    // -- a real reconcile pass, satisfying the global constraint on its own; nothing compared
-    // below is checked against a fresh initial mount.
-    await expect(page.locator("[data-z-question]")).toHaveAttribute("data-z-question", "decided");
+    // Tap DOM index 1, the NON-recommended option -- render.ts's reorder renders the recommended
+    // option (options[1]) FIRST, so `.first()` would tap chosen == recommended == first-in-DOM,
+    // the same CONFOUNDED FIXTURE gate 6's CLI-produced arm avoids above (fix round 1, HIGH).
+    // `.nth(1)` lands on options[0], which recommendation never touches.
+    await page.locator("[data-z-option-tap]").nth(1).click();
     // The DOM can show "decided" the instant the local write applies; `zettel read` reads the
     // record on DISK, so wait for the write to actually land there before comparing surfaces --
     // otherwise this could read a stale, pre-write CLI state and pass by accident.
+    await expect(page.locator("[data-z-question]")).toHaveAttribute("data-z-question", "decided");
     await expect.poll(() => markValue(marksFor(s, s.question), "status"), { timeout: 10_000 }).toBe("decided");
+
+    // RECONCILE (global constraint) -- the tap's own write is a LOCALLY-originated commit, not
+    // a peer edit arriving through `applyExternal` like the other three gates' `forceReconcile`
+    // (fix round 1, minor): a real peer edit here proves the comparison below survives an actual
+    // reconcile pass, not merely the tap's own optimistic repaint.
+    await forceReconcile(page, s);
 
     const card = await cardState(page);
     const cli = cliState(s, s.question, s.options);
-    expect(cli.status).toBe("decided");
+    expect(cli.chosenHandle).toBeDefined();
     expect(card.chosenHandle).toBe(cli.chosenHandle);
     expect(card.ruledBy).toContain(cli.ruledBy);
   } finally { await s.stop(); }
@@ -540,7 +557,12 @@ test("the card shows exactly what read --marks reports -- tap-produced state", a
 test("the card names the choosing hand from the mark, not the seat at the keyboard", async ({ page }) => {
   const s = await seedQuestionSession();
   try {
-    expect(s.seat).not.toBe("cc/other");
+    // The POSITIVE form (fix round 1, minor): `not.toBe("cc/other")` is a negation `undefined`
+    // would also satisfy. `"julian-krispel"` is harness.ts's own private `SEAT` constant, spelled
+    // here rather than imported -- harness.ts deliberately does not export it ("exactly one name
+    // for it"), and every "agent"-birth session (`seedQuestionSession`'s own `startSession`
+    // call) resolves to exactly this literal.
+    expect(s.seat).toBe("julian-krispel");
     const ruled = zettel(["rule", s.rec, s.options[0]!, "--agent", "cc/other"], s.home);
     expect(ruled.status, ruled.stderr || ruled.stdout).toBe(0);
 
