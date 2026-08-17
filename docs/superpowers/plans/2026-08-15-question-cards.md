@@ -1460,6 +1460,21 @@ mechanisms by which an assertion can fail to distinguish success from absence:
 | 2 | the FIXTURE makes it a no-op (the option marked was already first) | **pre-state probe** |
 | 3 | ABSENCE satisfies it (`contains(null) === false`) | null-world probe |
 | 4 | the assertion describes ITSELF, not the system (`toBeTruthy()` on `\S+`) | reading only — the wrong-world question |
+| 5 | the FIXTURE CONFOUNDS two mechanisms — both produce the same observable | **mechanism-discrimination** (below) |
+
+**Face 5 is the one none of the probes catch, and it hid in the headline parity gate.** The
+behaviour runs, the state is real, the assertion reads genuine record data — and the fixture makes
+two distinct code paths observationally identical. On this branch the seed marked `options[1]`
+recommended, and the recommended option renders *first*, so `chosen == recommended == first-in-DOM`:
+the gate could not tell "the card read the winning `chosen` mark" from "the card decorated the
+recommended option". Replacing the winner lookup with the recommended element left both arms green.
+
+Null-world does not catch it (the behaviour did run). Pre-state does not catch it (the fixture does
+not satisfy the postcondition until the behaviour runs). **The cure is mechanism-discrimination:
+mutate the mechanism the gate claims to test, and check the gate notices.** Where a gate names a
+specific mechanism — "reads the chosen mark", "resolves by pidCompare-max" — swap that mechanism
+for a plausible wrong one that produces a similar-looking result, and require red. Different from
+the null-world probe, which only proves the gate notices when *nothing* happens.
 
 Name which gates each probe was actually run against. A sweep whose claim exceeds its reach is this
 branch's own signature defect wearing a process costume.
