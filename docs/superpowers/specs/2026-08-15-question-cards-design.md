@@ -178,15 +178,30 @@ merge. Gate 8 is the arm.
 
 ### Whose hand, and when
 
-`blockCaptions(doc, index)` (`tools/newsprint/web/attribution.ts:115`) already computes per-block
-authorship and claimed time for this surface, from the txn envelopes. The card's "asker's hand and
-time" is that, not a second attribution path. The same index supplies the choosing hand for a
-decided card.
+**The hand and the time come from different layers, because they are different kinds of fact.**
+The earlier draft of this section assigned both to `blockCaptions` and separately assigned
+rendering to `render.ts`, without saying how those two sentences meet. They meet like this:
 
-The choosing hand is read from the `chosen` mark's own id — the id carries the seat — never from
-session state. Session state answers "who is at this keyboard", which is a different question from
-"who made this record say what it says", and they diverge the moment anyone reads the record
-anywhere else.
+- **The hand is record-derived.** The asker is the question marker id's `agent`; the choosing hand
+  is the `chosen` mark op's own id `agent`. Both ids live in the `Doc`, so `packages/view-dom`
+  renders the hand directly, with no extra input.
+- **The time is a claim, and it lives outside the `Doc` on purpose.** `Doc` is `{ store, markOps }`
+  — no timestamps — and `MarkOp` carries none either, so even "ruled at" is underivable there.
+  Claimed times live in txn envelope `meta.time`. CLAUDE.md's rule that wall-clock time never goes
+  inside Doc content is why this is design rather than oversight.
+
+So the time is decorated by **newsprint**, from the `AttributionIndex` that
+`blockCaptions(doc, index)` (`tools/newsprint/web/attribution.ts:115`) already builds from the
+envelopes for every block on this surface. The card's time is one more consumer of that index — the
+same way every block gets its caption — and emphatically not a second attribution path.
+
+Threading a time map into `render(doc, tree)` would be the wrong fix, not merely an expensive one:
+it smuggles envelope data into a function that is otherwise a pure projection of the document, and
+it manufactures exactly the second attribution path this section forbids.
+
+The choosing hand is read from the mark's own id and never from session state. Session state
+answers "who is at this keyboard", which is a different question from "who made this record say
+what it says", and the two diverge the moment anyone reads the record anywhere else.
 
 ## The tap
 
@@ -441,6 +456,13 @@ and the CLI from developing two opinions about what was decided.
 Rendering cards over a record leaves `txns/` byte-identical. Only the tap writes. Same instrument
 as gate 2, opposite claim.
 
+**Every gate below that renders into `#editor` carries a reconcile pass.** A rendering gate that
+never reconciles tests the birth, not the life. This is a fixture axis, not an optional extra: at
+least one reconcile over an **unchanged tree** in every such gate, because a decoration that is
+built correctly and then swept away by the next keystroke passes every construction-only test ever
+written. It costs one line per gate. It is the same lesson as the composition window and the stale
+range — the suite exercised construction and never occupancy.
+
 **8 — the tap is a control, not text. Two arms.**
 Tap an option button inside the live editor and assert both: the caret did not enter the option
 block, and the block's text is unchanged. Then the arm that proves it is a real constraint — place
@@ -463,6 +485,12 @@ Stated so that omission reads as decision.
 - **Any change to how threads are stored.** The ruling reply uses today's comment mechanism and
   migrates with it when threads leave the sequence.
 - **Agent-side auto-posing conventions** beyond the AGENTS.md paragraph above.
+- **A question posed inside a thread reply does not render as a card.** `islandRenderCtx.renderBlock`
+  (`packages/view-dom/src/render.ts:124`) hands island view facets a renderer with no `doc`, so
+  nothing inside an island slot can read marks at render time. This is a decision, not an
+  oversight, and it is correctly shaped: a question in the margin is conversation, and the card is
+  a document affordance. Recorded here so the first person to try it reads a ruling instead of
+  filing a bug.
 - **Fixing `checked`'s bare `addMark`** (`mount.ts:1777-1780`, `2463-2464`) and its
   `offsetOf(...) === null` liveness guard (`mount.ts:1774`). Both are real, and the first is the
   same row 47 class this slice's gate 4 is about — but they are a different mark on a different

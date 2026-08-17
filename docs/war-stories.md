@@ -1361,3 +1361,62 @@ rather than merely with taste. Reviews that read are worth having; they caught o
 comments, and framing that did not hold up. But **no defect in this slice was found by reading
 alone.** Budget review effort accordingly: the question is not "is this reviewer thorough" but "will
 this reviewer execute something".
+
+## Prose is the one artifact whose only verifier is a reader (2026-08-17, question cards)
+
+**Five of six defects in this slice came from plan text. Zero came from implementation.** Every one
+was a confident assertion about an interface that had been *read* but never *executed*:
+
+1. The design record's card shape — "options are child list items parented to a question block" —
+   is unconstructible. `CONTAINMENT` (`packages/projection/src/corrections.ts`) has no `paragraph`
+   row, so a paragraph can contain nothing. Found by trying to seed a fixture.
+2. `zettel append --parent` does not exist. Three tasks' fixtures used it; per append's own help
+   ("everything after `<dir>` is your text, verbatim") it would have been written into the document
+   as prose.
+3. The structured door's label field is `id`, not `label` (`tools/zettel-cli/src/block-input.ts`).
+   A `label` key is ignored and the write refuses.
+4. A test fixture minted a second `createAllocator` for a seat that had already spent counters,
+   colliding ids.
+5. A `FOLDED_BY` description claimed `status=decided` "hides the card's buttons" — a behaviour no
+   task built and the spec forbids ("re-ruling is allowed, never silent").
+
+**Number 5 is the one worth the entry.** It shipped *inside the task built to close its own class*:
+`FOLDED_BY` exists so that a mark nobody folds cannot wear a clean receipt, and the fix for that
+carried a different false receipt in the same table.
+
+**No gate could have caught it, and the gate was right not to.** The test asserts the *absence* of
+"no known reader folds this mark" — deliberately not the wording, or every copy edit would red it.
+So it passes whether the prose is true or false. Mutation discipline protects behaviour; it cannot
+red a false sentence.
+
+**Zettel obligation — the technique that did work, as a review step:**
+
+> **Read each user-visible string against the implemented behaviour, and grep for the mechanism it
+> names.** A sentence whose mechanism you cannot locate in the code is the finding.
+
+That is executing-the-prose — the string's equivalent of running the code, and the same lesson as
+"reviewers who read approve claims; reviewers who run find facts" one entry up. It was sufficient
+here and nothing weaker would have been: "hides the card's buttons" named a mechanism, a grep for
+any hiding/disabling/stylesheet work returned nothing, and the defect fell out in one step.
+
+**Corollary for authors, not just reviewers:** every claim a string makes must NAME a mechanism, so
+that it is greppable. A receipt that says something vague is not safer than one that says something
+false — it is merely unfalsifiable, which is worse.
+
+## A rendering gate that never reconciles tests the birth, not the life (2026-08-17, question cards)
+
+- Trigger: any decoration rendered into a live `contenteditable` host, then any keystroke.
+- Root cause family: silent content loss (construction tested, occupancy not).
+- Symptom: `decorateQuestion` was called only from `render()`. `reconcile.ts` calls
+  `syncOrderedListStart` on the reused-element path but nothing called `decorateQuestion`, and
+  `partitionChildren` has escape branches for `data-z`, `data-z-shadow`, `data-z-island` and the
+  task checkbox — but none for the card's nodes. One reconcile over an **unchanged tree**:
+  `taps=2 asked=1 label=1` became `taps=0 asked=0 label=0`, with the contract attributes still
+  present. A half-card: the tap target the next task was built to click no longer existed.
+- Why every test passed: not one of the seven reconciled. The brief named `syncOrderedListStart`
+  and `appendTaskCheckbox` as the precedents and **both are wired through reconcile** — the
+  construction half was copied, the survival half was not.
+- Zettel counterpart: a fixture AXIS, not a test. Every gate on anything rendered into `#editor`
+  includes at least one reconcile pass over an unchanged tree. One line per gate.
+- Status: rule adopted 2026-08-17 (question-cards spec, Gates preamble); regression committed in
+  `packages/view-dom`.

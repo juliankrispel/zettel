@@ -30,6 +30,14 @@
 - **Mentions are minted structurally** from `objects: [{offset, seat}]` on a `ReplyInputBlock`, never by writing `@seat` into text.
 - **Version:** bump `tools/zettel-cli/package.json` to **0.21.0** with a `CHANGELOG.md` entry, in the same commit (Task 9).
 - **Never run any `pnpm` verb from the worktree.** It fires a dep-status check that tries to delete `node_modules` — resolved through the root link, that is the *primary's*. Use the direct commands given in each task.
+- **Every gate that renders into `#editor` carries a reconcile pass over an unchanged tree.** A
+  rendering gate that never reconciles tests the birth, not the life — a decoration built correctly
+  and then swept away by the next keystroke passes every construction-only test ever written. One
+  line per gate, non-negotiable, applied to Tasks 5, 6, 7 and 8.
+- **Every user-visible string must name a mechanism that exists.** Receipts, refusals, help text,
+  changelog entries and installed instructions are claims, and no test can red a false sentence.
+  When you write one, grep for the mechanism it names; if you cannot find the code that makes it
+  true, the sentence is wrong.
 - **Never `git add -A`.** Stage explicit paths. Other seats' `*.zettel` txn files may appear at any moment.
 
 ---
@@ -863,6 +871,21 @@ git -C /Users/juliankrispel/projects/zettel/.worktrees/question-cards-spec commi
 - Modify: `tools/newsprint/web/main.ts`
 - Create: `tools/newsprint/web/question-tap.test.ts`
 
+**Also in this task — the card's TIME, decorated by newsprint (ruled 2026-08-17).**
+`packages/view-dom` renders the *hand* (from ids in the `Doc`) and cannot render the *time*: `Doc`
+is `{ store, markOps }` with no timestamps, and `MarkOp` has none either. Claimed times live in txn
+envelope `meta.time`, and CLAUDE.md forbids wall-clock time inside Doc content — so threading a
+time map into `render()` is the wrong fix, not merely an expensive one; it would smuggle envelope
+data into a pure projection and create the second attribution path the spec forbids.
+
+Newsprint already builds an `AttributionIndex` from the envelopes and calls
+`blockCaptions(doc, index)` (`tools/newsprint/web/attribution.ts:115`) to caption every block on
+this surface. Decorate the card's `[data-z-question-asked]` (and `[data-z-question-ruled]` when
+present) with the claimed time from **that existing index** — one more consumer, no new path.
+
+Gate it: assert the card shows a time, and that the time it shows equals what `blockCaptions`
+reports for the same block. And include a reconcile pass, per the global constraint.
+
 **Interfaces:**
 - Consumes: `Client.rule` (Task 3), the DOM contract (Task 5)
 - Produces: `Writer.rule(question: RulingTarget, option: RulingTarget, asker: string, optionText: string): string`
@@ -948,6 +971,27 @@ Expected: PASS, 3 tests.
 - [ ] **Step 6: Prove the write-door gate reds**
 
 Delete the `ensureFlushed()` line from `rule`. Expected: "rule refuses to mint when the editor is not mounted" FAILS. Then restore it and delete `postAndApply`'s `editor.observeIds` line — expected: the ordering test FAILS. **Revert both.** Measure each at gate granularity: if the whole file stays green under either mutation, a neighbour is absorbing the failure.
+
+- [ ] **Step 6b: Add the scaling pin**
+
+Task 5's review measured a 60x full-render regression (7ms -> 432ms at 300 blocks / 200 marks)
+caused by consulting the doc for every block before checking whether it was a question. The fix was
+a `blockType` pre-filter. Pin it with a number so the next per-block doc consultation reds a
+measurement rather than a feeling:
+
+```ts
+// A SCALING PIN, not a benchmark. 300 blocks / 200 marks is where the 60x regression was
+// measured; the absolute number is machine-dependent, so assert a RATIO against an
+// undecorated render of the same tree rather than a wall-clock threshold.
+test("rendering N blocks does not consult the doc per block", () => {
+  const big = docWithBlocks(300, { marks: 200 });
+  const withCards = time(() => render(big.doc, big.tree));
+  const plain = time(() => render(big.plainDoc, big.plainTree));   // same size, no question marks
+  expect(withCards).toBeLessThan(plain * 3);
+});
+```
+
+Prove it reds: remove the `blockType` pre-filter and confirm this test fails.
 
 - [ ] **Step 7: Run the newsprint and view-dom suites, typecheck, commit**
 
@@ -1322,6 +1366,25 @@ Compare every count against the Task 0 baseline. A test red in the baseline is r
 - [ ] **Step 3: Re-run the mutation checks that spawn/teardown changes could have neutered**
 
 Tasks 1, 2, 5, 6, 7 and 9 each proved a mutation reds. Task 7 added spawned processes and Playwright teardown. Re-run the Task 2 dead-option mutation and the Task 5 negative-arm mutation now, at the end: changing a fixture's cleanup can make assertions above it pass regardless of the production code.
+
+- [ ] **Step 3b: Execute the prose**
+
+Gates protect behaviour, not claims. No mutation discipline can red a false sentence, and this
+branch has already shipped one into the very task built to close that class. So the strings get
+their own pass, with the technique that actually caught it: **read each user-visible string against
+the implemented behaviour, and grep for the mechanism it names.** If the code that makes the
+sentence true cannot be found, the sentence is wrong.
+
+Every string on this branch, one by one:
+
+- the four `FOLDED_BY` descriptions (`tools/zettel-cli/src/index.ts`)
+- both `requireQuestionParent` refusals, and the removed-option refusal
+- `zettel rule`'s help text and its one `Example` line
+- the `## 0.21.0` CHANGELOG entry, in full
+- the AGENTS.md convention paragraph — in **both** copies, which must be byte-identical
+
+For each: name the mechanism the sentence claims, and the file:line that implements it. A sentence
+whose mechanism you cannot locate is the finding.
 
 - [ ] **Step 4: Report, do not merge**
 
