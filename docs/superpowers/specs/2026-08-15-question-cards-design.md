@@ -25,11 +25,61 @@ closed.
 
 A question is ordinary record structure plus marks.
 
-- The question is a body block carrying `kind=question`.
-- Its options are child list items parented to it, one option each.
+- The question is a **list-item** carrying `kind=question`.
+- Its options are a **nested list** under it, one list-item each.
 - A recommendation is `recommended` on one option, set by the asker.
 - A ruling is `chosen` on one option.
 - The question's own state is `status=open`, flipped to `status=decided` by the ruling.
+
+### Why a list-item, and not a paragraph
+
+The design record said "child list items parented to it" with the question as an ordinary body
+block. **That shape is not constructible, and this was found by executing it, not by reading it.**
+
+`CONTAINMENT` (`packages/projection/src/corrections.ts:31-37`) has no `paragraph` row, so
+`canContain("paragraph", anything)` is `false` — a paragraph question can have no children at all.
+`list-item`, by contrast, may contain `list` and `ordered-list`. Verified against a real record:
+appending a list after a question paragraph puts the `list` at **root**, as a sibling; and the
+markdown door flattens one level of nesting, so a list-item question written with nested options
+came out as three siblings rather than a parent and two children. The structured door
+(`append --blocks`) is the one that can pose it — it takes an explicit `parent` and enforces
+containment, refusing with "root cannot contain list-item".
+
+Three shapes were possible. Two were rejected for the same reason: they spend policy to buy
+structure. Changing `CONTAINMENT` to let a paragraph host a list is a core model edit with
+editor-wide gesture consequences, made to serve a rendering feature, and it sits next to the still
+open one-containment-policy question. Binding options to a question by a mark instead of by
+parentage means the card hunts for its options by mark value, ordering needs its own answer, and
+every asking agent mints one more mark per option — more policy, less structure.
+
+**The list-item shape costs nothing new: no mark, no op kind, no island, no policy change.** And it
+has a property worth claiming out loud, because it is the strongest available form of this slice's
+central claim:
+
+> **It degrades into exactly what a person would write by hand.** A bullet with sub-bullets is
+> already how a question with options is spelled in plain text. So the shape reads correctly in
+> `read --markdown`, in a git diff, and on any surface with no card rendering at all. The card is
+> then purely additive rendering over a structure that is legible everywhere — which is what "the
+> card is a reading, never a second truth" means when taken seriously.
+
+That is measured, not asserted. Posing the shape through the structured door and reading it back
+gives:
+
+```
+$ zettel append --blocks - <rec>   # list > list-item(question) > list > list-item × 2
+$ zettel read <rec> --markdown
+- Ship it now, or wait?
+  - Ship now
+  - Wait a week
+```
+
+Nothing in that output says "question". A reader with no cards loses the affordance and keeps the
+content, which is the whole bargain.
+
+The cost is two hops of parentage: an option's effective parent is the nested `list`, whose parent
+is the question `list-item`. Every reader that resolves "which question is this an option of" walks
+both, through the effective parent (a `parent` mark overrides the run's own field), never the run's
+birth-time `parent`.
 
 **A question with no `status` mark at all is open.** The asker is asked to set `status=open`,
 but nothing enforces it and eventually an agent will pose `kind=question` without it. Every
@@ -328,9 +378,10 @@ consumer repo on the next command, not only in ones that opt in.
 
 Added inside the markers, in both places:
 
-> When you need a human decision, pose it as a question block: the question in one sentence, two
-> to four options as children, your recommendation marked. Do not bury a question in a paragraph.
-> One question per block. The asker is the block's author — the ruling will mention you.
+> When you need a human decision, pose it as a question: one list-item saying the question in a
+> single sentence, with a nested list of two to four options under it, and your recommendation
+> marked. Do not bury a question in a paragraph. One question per list-item. The asker is the
+> block's author — the ruling will mention you.
 
 ## Gates
 
@@ -340,9 +391,15 @@ gate granularity, not suite granularity — a neighbouring test absorbing the fa
 does not hold.
 
 **1 — the mark is what makes a card. Two arms.**
-A block with `kind=question` and option children renders as a card. The *identical* structure
-without the mark renders as ordinary blocks. The negative arm is the whole gate: without it, a test
-proves only that lists render, which they already did.
+A list-item with `kind=question` and a nested list of options renders as a card. The *identical*
+structure without the mark renders as ordinary blocks.
+
+**The negative arm is the whole gate, and the corrected shape makes it do real work.** Under the
+list-item spelling, "identical structure without the mark" is *any nested list* — so this arm is
+what stands between every bulleted list in every record and becoming a card. Build its fixture from
+an **ordinary nested list taken from a real record**, not a synthetic near-miss constructed to fail:
+a fixture built to be a non-question tests the fixture, while a list that was never about questions
+at all tests the rule.
 
 **2 — atomicity: one transaction, or none.**
 The tap mints one txn file carrying all three acts. A tap that fails leaves the transaction

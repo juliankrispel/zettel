@@ -15,6 +15,16 @@
 - **No new op kind, and no new island.** If a task's design grows either, stop and report rather than proceeding.
 - **Marks:** `kind`, `recommended`, `chosen`, `status`. Exact spellings, no others.
 - **Absent `status` means open.** Every reader treats absent-or-anything-but-`decided` as open.
+- **The shape (ruled 2026-08-17):** a question is a **list-item** carrying `kind=question`; its
+  options are a **nested list** under it, one list-item each. A paragraph can contain nothing
+  (`CONTAINMENT`, `packages/projection/src/corrections.ts:31-37`), so the original
+  "paragraph with option children" is unbuildable. An option's effective parent is the nested
+  `list`, whose parent is the question list-item — **two hops**, resolved through the effective
+  parent (a `parent` mark overrides the run's own field), never the run's birth-time `parent`.
+- **`zettel append` has NO `--parent` flag.** Everything after `<dir>` is text, verbatim — a
+  `--parent` would be written into the document as prose. Pose questions with the structured door,
+  `zettel append --blocks -`, which takes an explicit `parent` (an earlier label or a live block
+  handle) and enforces containment. Any fixture in this plan that seeds a question uses that door.
 - **Liveness is `isDeleted(doc, id)`, never `offsetOf(doc, id) === null`.** The latter means "never seen"; a tombstoned id resolves to a collapse point (`packages/model/src/anchor.ts:21`).
 - **Mark writes are retire-then-add** via the `replaceMarkerMark` shape (`tools/collab-proto/src/client-core.ts:1002-1018`). Zero incumbents is a bare add and needs no branch. Never a bare `addMark`.
 - **Mentions are minted structurally** from `objects: [{offset, seat}]` on a `ReplyInputBlock`, never by writing `@seat` into text.
@@ -472,18 +482,38 @@ const txns = (dir: string): string[] =>
   (readdirSync(join(dir, "txns"), { recursive: true }) as string[]).filter((f) => f.endsWith(".json")).sort();
 
 // A question posed by cc/asker: a paragraph, then one list-item child, marked kind=question.
-const seeded = (): { dir: string; question: string; option: string } => {
+// `zettelIn` is `zettel` with stdin — the structured door reads its blocks from `-`.
+const zettelIn = (seat: string, args: string[], input: string): string =>
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args],
+    { env: { ...process.env, ZETTEL_AGENT: seat }, encoding: "utf8", input });
+
+const seeded = (): { dir: string; question: string; option: string; other: string } => {
   const dir = join(mkdtempSync(join(tmpdir(), "zettel-rule-")), "record.zettel");
   zettel("cc/asker", ["init", dir, "--agent", "cc/asker"]);
-  zettel("cc/asker", ["append", dir, "Ship it now, or wait?"]);
-  const qRow = JSON.parse(zettel("cc/asker", ["read", dir, "--handles", "--json"])
-    .trim().split("\n").find((l) => l.includes("Ship it now"))!);
-  const question = qRow.handle;
-  zettel("cc/asker", ["append", dir, "- Ship now", "--parent", question]);
-  const oRow = JSON.parse(zettel("cc/asker", ["read", dir, "--handles", "--json"])
-    .trim().split("\n").find((l) => l.includes("Ship now"))!);
+  // THE STRUCTURED DOOR, not markdown: `append` has no --parent, and the markdown door flattens
+  // nesting. Labels let one transaction declare the whole tree — outer list, the question
+  // list-item, the nested list, and the options parented to it.
+  const blocks = JSON.stringify([
+    // The label field is `id` (block-input.ts:11 — "local label, this write only, never stored"),
+    // NOT `label`. A `label` key is silently ignored and the write refuses with
+    // "names parent 'L', which is not defined above it". Verified on a real record.
+    { kind: "list", id: "L" },
+    { kind: "list-item", id: "Q", parent: "L", text: "Ship it now, or wait?" },
+    { kind: "list", id: "OPTS", parent: "Q" },
+    { kind: "list-item", parent: "OPTS", text: "Ship now" },
+    { kind: "list-item", parent: "OPTS", text: "Wait a week" },
+  ]);
+  zettelIn("cc/asker", ["append", "--blocks", "-", dir], blocks);
+  const rows = zettel("cc/asker", ["read", dir, "--handles", "--json"])
+    .trim().split("\n").map((l) => JSON.parse(l));
+  const handleOf = (needle: string): string => {
+    const row = rows.find((r) => (r.text ?? "").includes(needle));
+    if (!row) throw new Error(`no block whose text contains ${JSON.stringify(needle)}`);
+    return row.handle;
+  };
+  const question = handleOf("Ship it now");
   zettel("cc/asker", ["mark", dir, question, "--set", "kind=question"]);
-  return { dir, question, option: oRow.handle };
+  return { dir, question, option: handleOf("Ship now"), other: handleOf("Wait a week") };
 };
 
 test("rule writes ONE transaction carrying chosen, decided, and a mention of the asker", () => {
