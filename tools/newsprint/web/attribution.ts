@@ -312,8 +312,18 @@ export const applyBlockCaptions = (
  * block, the same fold every other captioned block on this surface reads by). `[data-z-question-
  * ruled]`, when present (only once `data-z-question="decided"` and a live `chosen` claim exist --
  * see `decorateQuestion`'s own guard), is decorated with the CHOSEN OPTION's own block caption --
- * found via `[data-z-chosen]`, the same attribute `decorateQuestion` already sets on it, so this
- * function re-derives no "which option won" logic of its own.
+ * found via `question.querySelector("[data-z-chosen]")`, a bare first-match query.
+ *
+ * That query is safe, but NOT because the record holds at most one live `chosen` claim -- it
+ * can lawfully hold two (fix round 1's amendment, "Singular is a property of the READING, not
+ * of the record": a union merge of two concurrent rulings). What makes the first DOM match the
+ * ONLY DOM match is the READ-TIME render fix in `decorateQuestion` (render.ts): it resolves the
+ * sibling contest itself (`resolveAmongSiblings`, @zettel/model) and sets `data-z-chosen` on
+ * EXACTLY the resolved winner, never on every option carrying a live claim -- so this function
+ * re-derives no "which option won" logic of its own, but it is *depending on* `decorateQuestion`
+ * to keep that invariant (at most one `[data-z-chosen]` per question), not on anything the
+ * record itself guarantees. A future change to `decorateQuestion` that ever set the attribute on
+ * more than one option would silently break this call, not loudly.
  *
  * Sets `data-attribution-time`/`title`/`aria-label`, the SAME trio `applyBlockCaptions` sets on
  * every `[data-z]` block -- so a reader (or a test) reads a question card's time exactly where it

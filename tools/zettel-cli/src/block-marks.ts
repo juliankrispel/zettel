@@ -310,7 +310,15 @@ export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => 
     // This block's own claim IS its local winner, but LOSES the cross-sibling contest: show it
     // shadowed (reusing the existing "(shadowed)" rendering, never a second UI convention),
     // exactly as a reader already expects for any claim that isn't the one folded.
-    if (effective && op.type === "chosen" && chosenResolution !== undefined) {
+    //
+    // `op.value === true` (fix round 2): `resolveAmongSiblings` only ever treats a `value ===
+    // true` claim as a CANDIDATE for the sibling contest (its own `continue` on `op.value !==
+    // true`) -- a `chosen=false` claim was never in that contest to begin with, so it must not
+    // be shadowed by it. Without this, `chosen=false` on option1 (its true, live, effective
+    // state) read `effective: false` whenever ANY sibling held a live `chosen=true` claim --
+    // the card correctly left option1 undecorated while this reading called it shadowed, the
+    // exact card/CLI disagreement gate 6 exists to catch.
+    if (effective && op.type === "chosen" && op.value === true && chosenResolution !== undefined) {
       effective = pidEquals(chosenResolution.winner, block.markerId);
     }
     state.push({
