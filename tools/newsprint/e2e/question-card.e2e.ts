@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
@@ -354,5 +354,227 @@ test("the card survives a reconcile pass triggered by an edit elsewhere in the d
     // The recommended label itself survives too, not merely the text ordering around it.
     await expect(firstOption).toHaveAttribute("data-z-recommended", "true");
     await expect(firstOption.locator("[data-z-option-recommended-label]")).toHaveText("Recommended");
+  } finally { await s.stop(); }
+});
+
+// ---- TASK 8 -- THE CLI/BROWSER DIFFERENTIAL (gates 6, 3, 7) --------------------------------
+//
+// All three gates below are one claim, from three angles: the card is a READING of the record,
+// never a second truth. Gate 6 diffs the card against `read --marks` in both directions (a
+// state the CLI produced, and a state the tap produced). Gate 3 pins that the card's
+// attribution comes from the winning `chosen` mark's own author, never from the page's session
+// seat. Gate 7 pins that opening the page and rendering the card writes nothing at all.
+//
+// Fixture note, same discipline as Task 7's header: checked against the real CLI and the real
+// DOM before being trusted, not copied from the brief as given. Two defects turned up in the
+// brief's own snippet:
+//
+//   1. `render.ts`'s `data-z` attribute (`zid(id)`, "<agent>:<counter>") and `read --marks`'s
+//      block handle (`serializePositionId(id)`, "<counter>.<base64url(agent)>") are TWO
+//      DIFFERENT ENCODINGS of the same PositionId -- the brief's `cardState`/`cliState`
+//      compared `data-z` against a CLI handle directly, which can never match regardless of
+//      whether the card and the CLI agree about anything. `render.ts`'s `setBlockIdentity`
+//      also stamps the block's DOM `id` with `serializePositionId(id)` itself -- the SAME
+//      function `read --marks` uses for every handle it prints -- so reading `id` (never
+//      `data-z`) is what makes the comparison a comparison of one identity, not two spellings
+//      of it that need a conversion function in between.
+//   2. The brief's `cliState` compared a parsed mark value to the STRING `"true"` (`... ===
+//      "true"`), but `chosen`'s value is JSON `true` -- a boolean -- both in the record (Task
+//      6's `c.rule` mints it that way) and in `read --marks`'s own printed line (`chosen =
+//      true`, no quotes, block-marks.ts's `renderBlockMarks`). A boolean can never equal that
+//      string, so the brief's comparison could never find the ruled option in EITHER
+//      direction. `markValue` below parses each state line's JSON value for real, so the
+//      comparison is against the same type the record actually holds.
+//
+// Both are fixed in the helpers below; nothing about the DOM contract or the CLI's own output
+// needed to change.
+
+// One more reconcile helper, shared by the three gates below that need it -- the identical peer
+// edit the RECONCILE SURVIVAL test above already uses, factored here because three more call
+// sites want it. Global constraint (task-7-brief.md, carried into this file): a gate that only
+// ever checks a card fresh from its own initial mount never proves it survives what Task 5's
+// original seven green tests never reconciled through. Returns the reconcile edit's own minted
+// txn filename -- gate 7 needs it to name exactly what SHOULD be the only new file.
+const RECONCILE_TEXT = "an unrelated paragraph, appended to force a reconcile";
+const forceReconcile = async (page: Page, s: Session): Promise<string> => {
+  const appended = zettel(["--agent", "cc/asker", "append", s.rec, RECONCILE_TEXT], s.home);
+  expect(appended.status, appended.stderr || appended.stdout).toBe(0);
+  const minted = /txn=(\S+)/.exec(appended.stdout);
+  expect(minted, `no txn= receipt in:\n${appended.stdout}`).not.toBeNull();
+  await expect.poll(() => page.locator("#editor").textContent(), { timeout: 10_000 }).toContain(RECONCILE_TEXT);
+  return minted![1]!;
+};
+
+// The read half of `--block --marks`, parsed off the command's own printed TEXT -- the bytes a
+// human or a script actually reads -- not the internal `BlockMarksReading` object one layer
+// behind it (tools/zettel-cli/src/block-marks.ts's own shape). Line form, from that file's
+// `renderBlockMarks`: "  <type> = <json value>  mark=<handle>[  (shadowed)]" under a "state:"
+// header.
+interface ParsedStateMark { readonly value: unknown; readonly mark: string; readonly effective: boolean }
+
+const parseStateMarks = (marksOutput: string): Map<string, ParsedStateMark[]> => {
+  const out = new Map<string, ParsedStateMark[]>();
+  const re = /^ {2}(\S+) = (.+?) {2}mark=(\S+?)( {2}\(shadowed\))?$/gm;
+  for (const m of marksOutput.matchAll(re)) {
+    const [, type, rawValue, mark, shadowed] = m;
+    const list = out.get(type!) ?? [];
+    list.push({ value: JSON.parse(rawValue!) as unknown, mark: mark!, effective: shadowed === undefined });
+    out.set(type!, list);
+  }
+  return out;
+};
+
+// The EFFECTIVE claim's value for `key` -- the one a reader (the card included) actually folds,
+// never a shadowed also-ran. Typed `unknown` on purpose: `status` is a string and `chosen` is a
+// boolean, and a caller that compares against the wrong JS type -- as the brief's own snippet
+// did (defect 2, above) -- gets a type error rather than a silently-false comparison.
+const markValue = (marksOutput: string, key: string): unknown =>
+  parseStateMarks(marksOutput).get(key)?.find((m) => m.effective)?.value;
+
+// The SEAT holding the effective claim, decoded from the mark's OWN handle
+// ("<counter>.<base64url(agent)>", packages/model/src/ids.ts's serializePositionId) -- never
+// from anything the test's own setup chose. This is gate 3's whole claim made mechanical: the
+// mark names its author, and nothing else here does.
+const markSeat = (marksOutput: string, key: string): string | undefined => {
+  const mark = parseStateMarks(marksOutput).get(key)?.find((m) => m.effective)?.mark;
+  if (mark === undefined) return undefined;
+  const dot = mark.indexOf(".");
+  return dot < 0 ? undefined : Buffer.from(mark.slice(dot + 1), "base64url").toString("utf8");
+};
+
+const marksFor = (s: Session, handle: string): string => {
+  const r = zettel(["read", s.rec, "--block", handle, "--marks"], s.home);
+  expect(r.status, r.stderr || r.stdout).toBe(0);
+  return r.stdout;
+};
+
+// What the CLI says about a question, as one comparable value -- both arms of gate 6 read this.
+// `chosenHandle` is left in the CLI's own handle spelling, which is ALSO what `cardState` below
+// reads off the DOM `id` attribute (see defect 1, above) -- so the two surfaces are compared as
+// the exact same string, not two encodings of one identity.
+const cliState = (s: Session, question: string, options: readonly string[]) => {
+  const chosenHandle = options.find((o) => markValue(marksFor(s, o), "chosen") === true);
+  return {
+    status: markValue(marksFor(s, question), "status") === "decided" ? "decided" : "open",
+    chosenHandle,
+    ruledBy: chosenHandle === undefined ? undefined : markSeat(marksFor(s, chosenHandle), "chosen"),
+  };
+};
+
+// The same three facts as the CARD states them. `id`, never `data-z` (defect 1, above): `id` is
+// what `setBlockIdentity` stamps with `serializePositionId` itself -- the identical function
+// `read --marks` uses for every handle it prints. Cardinality asserted, not assumed: the record
+// may in principle carry more than one live `chosen` claim across siblings (a concurrent
+// ruling), and `render.ts`'s own `resolveAmongSiblings` fold is what collapses that to exactly
+// one decorated option -- this checks that collapse happened rather than trusting it did.
+const cardState = async (page: Page) => {
+  const chosen = page.locator('[data-z-chosen="true"]');
+  await expect(chosen, "exactly one option is marked chosen once the question is decided").toHaveCount(1);
+  return {
+    status: await page.locator("[data-z-question]").getAttribute("data-z-question"),
+    chosenHandle: await chosen.getAttribute("id"),
+    ruledBy: (await page.locator("[data-z-question-ruled]").textContent())?.trim(),
+  };
+};
+
+// ---- GATE 6 -- CLI PARITY, DIFFERENTIAL --------------------------------------------------
+//
+// Both directions: a state the CLI produced, and a state the tap produced. This is what stops
+// the browser and the CLI developing two opinions about what was decided -- render.ts's card
+// decoration and block-marks.ts's reading both fold `attributesAt`/`resolveAmongSiblings` the
+// same way, and this is the gate that would notice if a future edit made only one of them do
+// so.
+test("the card shows exactly what read --marks reports -- CLI-produced state", async ({ page }) => {
+  const s = await seedQuestionSession();
+  try {
+    const ruled = zettel(["rule", s.rec, s.options[1]!, "--agent", "cc/other"], s.home);
+    expect(ruled.status, ruled.stderr || ruled.stdout).toBe(0);
+
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    await expect(page.locator("[data-z-question]")).toHaveAttribute("data-z-question", "decided");
+
+    // RECONCILE (global constraint) -- the parity check below runs against a card that has
+    // survived a real reconcile pass, not merely its own initial mount.
+    await forceReconcile(page, s);
+
+    const card = await cardState(page);
+    const cli = cliState(s, s.question, s.options);
+    expect(card.status).toBe(cli.status);
+    expect(card.chosenHandle).toBe(cli.chosenHandle);
+    expect(card.ruledBy).toContain(cli.ruledBy);
+  } finally { await s.stop(); }
+});
+
+test("the card shows exactly what read --marks reports -- tap-produced state", async ({ page }) => {
+  const s = await seedQuestionSession();
+  try {
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    await expect(page.locator("[data-z-option-tap]")).toHaveCount(2);
+
+    await page.locator("[data-z-option-tap]").first().click();
+    // The tap's own write, arriving back through this page's live sync and repainting the card
+    // -- a real reconcile pass, satisfying the global constraint on its own; nothing compared
+    // below is checked against a fresh initial mount.
+    await expect(page.locator("[data-z-question]")).toHaveAttribute("data-z-question", "decided");
+    // The DOM can show "decided" the instant the local write applies; `zettel read` reads the
+    // record on DISK, so wait for the write to actually land there before comparing surfaces --
+    // otherwise this could read a stale, pre-write CLI state and pass by accident.
+    await expect.poll(() => markValue(marksFor(s, s.question), "status"), { timeout: 10_000 }).toBe("decided");
+
+    const card = await cardState(page);
+    const cli = cliState(s, s.question, s.options);
+    expect(cli.status).toBe("decided");
+    expect(card.chosenHandle).toBe(cli.chosenHandle);
+    expect(card.ruledBy).toContain(cli.ruledBy);
+  } finally { await s.stop(); }
+});
+
+// ---- GATE 3 -- ATTRIBUTION COMES FROM THE RECORD -------------------------------------------
+//
+// Not from session state. The ruling seat (`cc/other`) and the seat at the keyboard (`s.seat`,
+// the page's own `?as=`) MUST DIFFER, or this gate cannot tell "read from the mark" apart from
+// "read from the page's own seat" and proves nothing -- asserted as the fixture's own premise
+// below, not merely assumed.
+test("the card names the choosing hand from the mark, not the seat at the keyboard", async ({ page }) => {
+  const s = await seedQuestionSession();
+  try {
+    expect(s.seat).not.toBe("cc/other");
+    const ruled = zettel(["rule", s.rec, s.options[0]!, "--agent", "cc/other"], s.home);
+    expect(ruled.status, ruled.stderr || ruled.stdout).toBe(0);
+
+    await page.goto(s.url); // opened AS s.seat -- harness.ts's `?as=${seat}`
+    await waitUntilReady(page);
+    await expect(page.locator("[data-z-question]")).toHaveAttribute("data-z-question", "decided");
+
+    await forceReconcile(page, s); // global constraint -- see gate 6's CLI-produced arm
+
+    const ruledText = await page.locator("[data-z-question-ruled]").textContent();
+    expect(ruledText).toContain("cc/other");
+    expect(ruledText).not.toContain(s.seat);
+  } finally { await s.stop(); }
+});
+
+// ---- GATE 7 -- READING NEVER WRITES ---------------------------------------------------------
+test("rendering cards over a record leaves txns byte-identical", async ({ page }) => {
+  const s = await seedQuestionSession();
+  try {
+    const initial = txnNames(s.rec);
+
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    await expect(page.locator("[data-z-question]")).toBeVisible();
+    expect(txnNames(s.rec)).toEqual(initial);
+
+    // The stronger form of this same claim: a real peer edit forces a reconcile pass through
+    // the card (global constraint), and mere rendering must add nothing even THEN -- not only
+    // at the card's first paint. `forceReconcile`'s own write is the one legitimate new file;
+    // set equality (not just a count) is what stops a card-triggered write from hiding behind
+    // it by coincidence of count.
+    const mintedFile = await forceReconcile(page, s);
+    await expect(page.locator("[data-z-question]")).toBeVisible();
+
+    expect(txnNames(s.rec)).toEqual([...initial, mintedFile].sort());
   } finally { await s.stop(); }
 });
