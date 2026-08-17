@@ -39,11 +39,27 @@ block. **That shape is not constructible, and this was found by executing it, no
 `CONTAINMENT` (`packages/projection/src/corrections.ts:31-37`) has no `paragraph` row, so
 `canContain("paragraph", anything)` is `false` — a paragraph question can have no children at all.
 `list-item`, by contrast, may contain `list` and `ordered-list`. Verified against a real record:
-appending a list after a question paragraph puts the `list` at **root**, as a sibling; and the
-markdown door flattens one level of nesting, so a list-item question written with nested options
-came out as three siblings rather than a parent and two children. The structured door
-(`append --blocks`) is the one that can pose it — it takes an explicit `parent` and enforces
-containment, refusing with "root cannot contain list-item".
+appending a list after a question paragraph puts the `list` at **root**, as a sibling.
+
+> **CORRECTION, 2026-08-17.** An earlier version of this paragraph also claimed that "the markdown
+> door flattens one level of nesting, so a list-item question written with nested options came out
+> as three siblings", and used that to argue the structured door was the only way to pose a
+> question. **That claim was false.** Checked structurally rather than visually, plain
+> `zettel append "- Q\n  - A\n  - B"` produces exactly the ruled shape: an outer `list`, the
+> question `list-item`, a genuinely nested `list`, and two option `list-item`s.
+> `APPEND_MAX_LIST_NESTING = 1` has governed both doors identically since `b13ac977`, and neither
+> door can set `kind=question` at creation time — so for this purpose the doors are equivalent.
+>
+> The error came from reading the *rendered* `zettel read` output, where the question and its
+> options appear at the same visual indent, and inferring structure from it. **A rendering is not a
+> structure.** The ruled shape is unaffected — it is still a list-item with a nested option list,
+> for the containment reason above, which was checked against `CONTAINMENT` directly. Only the
+> claim about which door can produce it was wrong.
+
+Either door can pose the shape. The structured door (`append --blocks`) additionally takes an
+explicit `parent` and enforces containment, refusing with "root cannot contain list-item", which is
+useful when a fixture wants to be precise about parentage; the markdown door is what a person would
+type.
 
 Three shapes were possible. Two were rejected for the same reason: they spend policy to buy
 structure. Changing `CONTAINMENT` to let a paragraph host a list is a core model edit with
