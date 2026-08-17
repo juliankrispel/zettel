@@ -1581,7 +1581,7 @@ const FOLDED_BY: Readonly<Record<string, string>> = {
   kind: "renders the block and its children as a question card",
   recommended: "marks an option as the asker's recommendation on the card",
   chosen: "marks the ruling on the card, with the hand that made it",
-  status: "decided hides the card's buttons; absent or anything else reads as open",
+  status: "decided surfaces the ruling and who made it; absent or anything else reads as open",
 };
 
 // JSON first so `false`, `0` and `null` keep their types; anything else is the string as typed.
