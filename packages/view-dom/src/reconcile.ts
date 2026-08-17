@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
-import { blockTag, captureInline, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { blockTag, captureInline, CARD_PART_ATTR, decorateQuestion, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -60,6 +60,20 @@ const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLEl
         islands.set(islandKey, node as HTMLElement);
         continue;
       }
+      // Question-card decoration (Task 5/fix round 1): render.ts's decorateQuestion owns the
+      // asked/ruled/recommended-label spans and the option tap button ENTIRELY -- it is called
+      // again below, AFTER this function's caller finishes rebuilding inline content and
+      // recursing into children (reconcileBlockInto), and it clears/rebuilds these nodes
+      // itself. They must NOT be walked by collectInlineTextNodes like the generic "mark
+      // wrapper" branch below would: unlike a checkbox (a void element with no text to steal),
+      // the recommended-label and asked/ruled spans carry real text ("Recommended", "Asked by
+      // ..."), and collectInlineTextNodes would harvest that text node into `textNodes` for
+      // captureInline to reuse POSITIONALLY as if it were the block's own inline content --
+      // silently overwriting it in place while the block's ACTUAL previous text node goes
+      // unconsumed and is removed (render.ts's captureInline, the `for (let i = ti; ...)`
+      // cleanup) -- exactly the kind of live-caret/Selection corruption this file's other
+      // comments (MINIMAL-MOVE, the reference-skip fast path) already treat as critical.
+      if ((node as Element).hasAttribute(CARD_PART_ATTR)) continue;
       if ((node as Element).tagName === "BR") {
         br = node as HTMLBRElement;
         staleInlineNodes.push(node);
@@ -174,6 +188,14 @@ const reconcileBlockInto = (
   // iterate in post-order (children before their parent) — see the note on captureInline
   // in render.ts and findBlock in selection.ts, which relies on that order.
   reconcileChildren(el, b.children, blockChildren, map, prev, nodeMap, counters, doc);
+  // Question cards (fix round 1, Finding 1): renderBlock's ONLY call to decorateQuestion was
+  // construction-only -- this patch path (every reconcile after the first render) never called
+  // it at all, so a card was destroyed by the first reconcile and never rebuilt. Called here,
+  // in the SAME position renderBlock calls it (after children are in place, so option elements
+  // exist for decorateQuestion to find via findByZid; before this block's own map entry is
+  // recorded). `doc` optional exactly like renderBlock's call -- see decorateQuestion's own
+  // comment on the islandRenderCtx seam.
+  if (doc !== undefined) decorateQuestion(el, b, doc);
   map.blocks.set(el, { markerId: b.id, inlines });
 };
 

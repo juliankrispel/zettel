@@ -5,9 +5,10 @@
 // (kind=question lives here) > nested list > two option list-items -- two hops. See
 // .superpowers/sdd/2026-08-15-question-cards/task-5-brief.md.
 import { expect, test } from "vitest";
-import { addMark, applyOp, doc, marker, offsetOf, pid, text, type Doc, type PositionId } from "@zettel/model";
+import { addMark, applyOp, doc, marker, offsetOf, pid, retireMark, spliceAt, text, type Doc, type MarkOp, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
+import { reconcile } from "./reconcile.js";
 
 const SKELETON = "s";
 const DEFAULT_ASKER = "asker";
@@ -23,8 +24,18 @@ interface MarkSpec {
 // them is a FACT this file enforces by construction, not a claim repeated in each test. Ruled
 // shape: outer list > question list-item > nested list > two option list-items. The NEGATIVE
 // arm, below, deliberately does NOT use this helper -- see its own comment for why.
-const questionDoc = (marks: readonly MarkSpec[] = [], askerAgent: string = DEFAULT_ASKER): Doc => {
+//
+// `neighborText`, when given, prepends an ORDINARY paragraph before the question -- for the
+// fix-round-1 reconcile-survival tests below, which need something to edit that is NOT the
+// question subtree, to prove the card survives a reconcile that changes something else in the
+// document. It does not touch the card's own shape, so it doesn't compromise the "one helper,
+// identical structure" property above -- every existing (no-neighbor) fixture is unaffected.
+const questionDoc = (marks: readonly MarkSpec[] = [], askerAgent: string = DEFAULT_ASKER, neighborText?: string): Doc => {
+  const neighbor = neighborText === undefined
+    ? []
+    : [marker(pid(SKELETON, 100), "paragraph"), text(pid(SKELETON, 101), neighborText)];
   let d: Doc = doc(
+    ...neighbor,
     marker(pid(SKELETON, 0), "list"),
     marker(pid(askerAgent, 1), "list-item", {}, pid(SKELETON, 0)),
     text(pid(SKELETON, 2), "Ship it now, or wait?"),
@@ -141,4 +152,131 @@ test("an open card shows no ruled hand at all", () => {
   const d = docWithMark("kind", "question");
   const { root } = render(d, project(d));
   expect(root.querySelector("[data-z-question-ruled]")).toBeNull();
+});
+
+// ---- Fix round 1, Finding 1: THE RECONCILE GATE ----------------------------------------
+//
+// Rendering alone was never the whole story: `renderBlock` was the ONLY call site, so the
+// FIRST reconcile after a fresh render destroyed the card (nothing rebuilt it, and
+// partitionChildren swept its nodes as ordinary stale inline content). These two tests use
+// `reconcile()` directly -- exactly the entry point mount.ts calls on every edit -- and assert
+// the card's full contract (taps, hands, label, recommended-first ordering) survives, first
+// across a reconcile where NOTHING changed, then across one where something else did.
+
+// A fully-decorated fixture -- kind=question, status=decided, option1 chosen by a distinct
+// ruler, option2 recommended -- so ONE reconcile pass can be checked for every piece of the
+// card's contract at once, not just data-z-question.
+const fullyDecoratedQuestionDoc = (askerAgent: string, rulerAgent: string, neighborText?: string): Doc => questionDoc([
+  { target: "question", type: "kind", value: "question", agent: "mark" },
+  { target: "question", type: "status", value: "decided", agent: "mark" },
+  { target: "option1", type: "chosen", value: true, agent: rulerAgent },
+  { target: "option2", type: "recommended", value: true, agent: "mark" },
+], askerAgent, neighborText);
+
+const assertCardWhole = (root: HTMLElement, askerAgent: string, rulerAgent: string): void => {
+  expect(root.querySelector("[data-z-question]")?.getAttribute("data-z-question")).toBe("decided");
+  expect(root.querySelectorAll("[data-z-option-tap]")).toHaveLength(2);
+  expect(root.querySelector("[data-z-question-asked]")?.textContent).toContain(askerAgent);
+  expect(root.querySelector("[data-z-question-ruled]")?.textContent).toContain(rulerAgent);
+  const options = [...root.querySelectorAll('[data-z-option="true"]')];
+  expect(options).toHaveLength(2);
+  expect(options[0]!.getAttribute("data-z-recommended")).toBe("true"); // recommended-first
+  expect(options[0]!.textContent).toMatch(/recommended/i);
+};
+
+// THE ESCAPE-BRANCH PROOF. `assertCardWhole`'s end-state checks (text/attributes present)
+// cannot by themselves distinguish "the option's own text node survived reconcile" from "the
+// option's own text node was silently swapped for the recommended-label's, and decorateQuestion
+// papered over it by rebuilding a fresh label anyway" -- both look identical by textContent.
+// Without partitionChildren's CARD_PART_ATTR escape branch, the recommended-label's "Recommended"
+// text node gets swept as ordinary inline content and its text node HANDED to captureInline to
+// reuse POSITIONALLY as the option's own text -- so this option's ACTUAL "Wait a week" text node
+// (held here, before the second reconcile) gets orphaned/removed instead of reused. A live
+// caret/Selection anchored in it would be silently dropped; this is the failure class that
+// escape branch exists to prevent, made observable via reference identity rather than content.
+test("an unchanged option's own text node is the SAME node after reconcile, not silently swapped for the recommended-label's", () => {
+  const d = fullyDecoratedQuestionDoc("cc/asker", "julian");
+  const root = document.createElement("div");
+  const gen1 = reconcile(root, project(d), undefined, d);
+  const options = [...root.querySelectorAll('[data-z-option="true"]')];
+  const recommendedOption = options[0]!;
+  expect(recommendedOption.textContent).toBe("RecommendedWait a week");
+  const ownTextNode = [...recommendedOption.childNodes].find(
+    (n) => n.nodeType === Node.TEXT_NODE && n.textContent === "Wait a week",
+  );
+  if (ownTextNode === undefined) throw new Error("option's own text node not found");
+
+  reconcile(root, project(d), gen1.nodeMap, d); // unchanged tree
+
+  const optionsAfter = [...root.querySelectorAll('[data-z-option="true"]')];
+  const recommendedAfter = optionsAfter[0]!;
+  expect(recommendedAfter.textContent).toBe("RecommendedWait a week"); // still reads correctly...
+  // ...AND it is the SAME Text node instance, not a repurposed one -- a live caret anchored in
+  // it (selection.ts resolves through exactly this kind of node reference) survives.
+  expect(recommendedAfter.contains(ownTextNode)).toBe(true);
+});
+
+test("the card survives a reconcile of an UNCHANGED tree -- taps, hands, label, and recommended-first ordering all intact", () => {
+  const d = fullyDecoratedQuestionDoc("cc/asker", "julian");
+  const root = document.createElement("div");
+  const gen1 = reconcile(root, project(d), undefined, d);
+  expect(gen1.touched).toBeGreaterThan(0);
+  assertCardWhole(root, "cc/asker", "julian"); // sanity: whole right after the first reconcile
+
+  // Reconcile AGAIN against the SAME doc -- nothing changed anywhere.
+  reconcile(root, project(d), gen1.nodeMap, d);
+
+  assertCardWhole(root, "cc/asker", "julian"); // THE GATE: still whole, not a half-card.
+});
+
+test("the card survives a reconcile after a text edit to a NEIGHBOURING block", () => {
+  const d1 = fullyDecoratedQuestionDoc("cc/asker", "julian", "neighbor text");
+  const root = document.createElement("div");
+  const gen1 = reconcile(root, project(d1), undefined, d1);
+  assertCardWhole(root, "cc/asker", "julian");
+
+  // Edit the NEIGHBOUR paragraph's own text -- one character deleted. The question subtree's
+  // ops (marker, marks, options) are completely untouched by this edit.
+  const neighborOff = offsetOf(d1, pid(SKELETON, 101));
+  if (neighborOff === null) throw new Error("neighbor text not found");
+  const d2 = applyOp(d1, spliceAt(d1, neighborOff, 1, undefined, undefined, undefined, pid("edit", 1)));
+  expect(root.textContent).toContain("neighbor text"); // sanity: edit target exists pre-edit
+
+  reconcile(root, project(d2), gen1.nodeMap, d2);
+
+  assertCardWhole(root, "cc/asker", "julian"); // THE GATE, again -- an unrelated edit doesn't half-card it.
+  expect(root.textContent).toContain("eighbor text"); // the neighbour's own edit actually landed
+});
+
+// ---- Fix round 1, Finding 3: THE REMOVAL PATH -------------------------------------------
+//
+// syncOrderedListStart's precedent carries an explicit `else { el.removeAttribute("start") }`
+// branch; decorateQuestion needs the same, because reconcile.ts REUSES a list-item's element
+// across a mark change (blockType doesn't change, so no fresh element is ever created). This
+// retires the LIVE `kind=question` claim (ADR 019: a `remove` naming the op it retires) and
+// reconciles -- the card's attributes and every node it added must be gone, not just idle.
+test("retiring kind=question, then reconciling, clears the card's attributes and every node it added", () => {
+  const d1 = fullyDecoratedQuestionDoc("cc/asker", "julian");
+  const root = document.createElement("div");
+  const gen1 = reconcile(root, project(d1), undefined, d1);
+  assertCardWhole(root, "cc/asker", "julian");
+
+  const kindOp = d1.markOps.find((op: MarkOp) => op.type === "kind" && op.action === "add");
+  if (kindOp === undefined) throw new Error("kind op not found in fixture");
+  const d2 = applyOp(d1, retireMark(kindOp, pid("retire", 0)));
+
+  reconcile(root, project(d2), gen1.nodeMap, d2);
+
+  expect(root.querySelector("[data-z-question]")).toBeNull();
+  expect(root.querySelector(".z-question-card")).toBeNull();
+  expect(root.querySelector("[data-z-question-asked]")).toBeNull();
+  expect(root.querySelector("[data-z-question-ruled]")).toBeNull();
+  expect(root.querySelectorAll("[data-z-option]")).toHaveLength(0);
+  expect(root.querySelectorAll("[data-z-option-tap]")).toHaveLength(0);
+  expect(root.querySelectorAll("[data-z-recommended]")).toHaveLength(0);
+  expect(root.querySelectorAll("[data-z-chosen]")).toHaveLength(0);
+  // The record's own text survives untouched -- only the CARD's added nodes/attrs are gone.
+  expect(root.textContent).toContain("Ship it now, or wait?");
+  expect(root.textContent).toContain("Ship now");
+  expect(root.textContent).toContain("Wait a week");
 });

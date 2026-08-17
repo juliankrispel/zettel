@@ -1,4 +1,4 @@
-import { attributesAt, canonicalJson, markAuthorOf, offsetOf, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { attributesAt, canonicalJson, markAuthorOf, offsetOf, serializePositionId, EMPTY_ATTRS, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -103,19 +103,32 @@ const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
   el.appendChild(box);
 };
 
-// Question cards (Task 5, docs/question-cards spec, ruled 2026-08-17). A QUESTION is a
-// list-item carrying the mark `kind=question`; its options live in a NESTED list under it,
-// one list-item each -- two hops.
+// Question cards (Task 5, docs/question-cards spec, ruled 2026-08-17; fix round 1 addressed
+// three review findings -- reconcile survival, perf, and a removal path, all noted at their
+// exact spot below). A QUESTION is a list-item carrying the mark `kind=question`; its options
+// live in a NESTED list under it, one list-item each -- two hops.
 
 // The card's tap control on each OPTION, built exactly like appendTaskCheckbox above: a real
 // <button>, not a checkbox, because choosing an option is an ACT (a later task wires the
 // click), not a persistent toggle.
 const QUESTION_TAP_ATTR = "data-z-option-tap";
+const QUESTION_ASKED_ATTR = "data-z-question-asked";
+const QUESTION_RULED_ATTR = "data-z-question-ruled";
+const OPTION_RECOMMENDED_LABEL_ATTR = "data-z-option-recommended-label";
+// A shared marker every question-card-OWNED node carries, in ADDITION to its own specific
+// attribute above -- so reconcile.ts's partitionChildren (which owns the generic inline-content
+// sweep between reconcile passes) can give this feature's nodes ONE escape branch instead of
+// one per node kind, and a future card node added here doesn't also require a partitionChildren
+// edit. Exported so reconcile.ts can check it without duplicating the literal string (unlike
+// "data-z-task-checkbox", which IS duplicated across both files -- that precedent was fine when
+// there was exactly one such string; four made a shared export worth it).
+export const CARD_PART_ATTR = "data-z-card-part";
 const appendOptionTap = (el: HTMLElement, label: string): void => {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "z-option-tap";
   btn.setAttribute(QUESTION_TAP_ATTR, "true");
+  btn.setAttribute(CARD_PART_ATTR, "true");
   btn.setAttribute("contenteditable", "false"); // the words stay editable; the control does not
   btn.setAttribute("aria-label", label);
   el.appendChild(btn);
@@ -134,6 +147,40 @@ const findByZid = (root: HTMLElement, id: PositionId): HTMLElement | null => {
   return null;
 };
 
+// The one DIRECT child of `el` carrying `attr` -- never deeper, and never a CSS-selector
+// string (same reasoning as findByZid above). Every card-owned node this file creates
+// (asked/ruled/recommended-label spans, the tap button) is always a direct child of the
+// element it decorates, so this is enough to find-and-clear them without a selector.
+const directChildWithAttr = (el: HTMLElement, attr: string): HTMLElement | undefined => {
+  for (const child of Array.from(el.children)) if (child.hasAttribute(attr)) return child as HTMLElement;
+  return undefined;
+};
+
+// Strips every card node/attribute THIS function or its caller may have left on `el` (the
+// question) and its options from a PRIOR pass. FINDING 3 (fix round 1): an element that stops
+// being a question keeps its blockType (list-item), so reconcile.ts REUSES it rather than
+// replacing it -- syncOrderedListStart's `else { el.removeAttribute("start") }` branch is the
+// precedent (render.ts, above): stale state must be actively cleared, not merely left unset,
+// because nothing else will ever remove it once the mark that justified it is retired.
+const clearQuestionDecoration = (el: HTMLElement, b: BlockNode): void => {
+  el.classList.remove("z-question-card");
+  el.removeAttribute("data-z-question");
+  directChildWithAttr(el, QUESTION_ASKED_ATTR)?.remove();
+  directChildWithAttr(el, QUESTION_RULED_ATTR)?.remove();
+  for (const optionsList of b.children) {
+    for (const opt of optionsList.children) {
+      if (opt.blockType !== "list-item") continue; // Finding 2 bonus -- see decorateQuestion.
+      const optEl = findByZid(el, opt.id);
+      if (optEl === null) continue;
+      optEl.removeAttribute("data-z-option");
+      optEl.removeAttribute("data-z-chosen");
+      optEl.removeAttribute("data-z-recommended");
+      directChildWithAttr(optEl, OPTION_RECOMMENDED_LABEL_ATTR)?.remove();
+      directChildWithAttr(optEl, QUESTION_TAP_ATTR)?.remove();
+    }
+  }
+};
+
 // A mark reaching the rendered element, read HERE at render time -- the `start` precedent
 // above (syncOrderedListStart), not the `checked` one: `checked` is threaded through the
 // PROJECTOR as a BlockNode field, at ~15 call sites. `kind`/`status`/`chosen`/`recommended`
@@ -142,14 +189,13 @@ const findByZid = (root: HTMLElement, id: PositionId): HTMLElement | null => {
 // function does, rather than a second derivation that has to agree with it by hand. Per
 // spec: absent `status`, or any value other than `decided`, is OPEN -- no third state.
 //
-// `doc` is OPTIONAL on `renderBlock`, and one live call site passes none:
-// `islandRenderCtx.renderBlock` (below) -- the renderer handed to an island VIEW facet for
-// content inside an island's own slots (a table cell, a comment reply body). A card is a
+// `doc` is OPTIONAL on `renderBlock`/`reconcileBlockInto`, and one live call site passes
+// none: `islandRenderCtx.renderBlock` (below) -- the renderer handed to an island VIEW facet
+// for content inside an island's own slots (a table cell, a comment reply body). A card is a
 // BODY-DOCUMENT affordance, not something that renders inside a table cell or a reply body,
-// so this decoration silently doing nothing there (guarded by renderBlock's own
-// `if (doc !== undefined)` call below) is correct, not an oversight -- said here so the next
-// reader does not "fix" islandRenderCtx to thread a doc through it (real blast radius, out of
-// scope for this task).
+// so this decoration silently doing nothing there (guarded by every call site's own
+// `if (doc !== undefined)`) is correct, not an oversight -- said here so the next reader does
+// not "fix" islandRenderCtx to thread a doc through it (real blast radius, out of scope).
 //
 // Finds its options by walking the BlockNode TREE (b.children, then THEIR children) -- not
 // by threading extra state through renderBlock's own recursion, and not by re-deriving
@@ -159,11 +205,50 @@ const findByZid = (root: HTMLElement, id: PositionId): HTMLElement | null => {
 // two-hop containment (CONTAINMENT corrections, packages/projection/src/segment.ts) into this
 // nesting by the time render.ts sees it, so reading b.children here is reading THAT
 // resolution, not a second one.
-const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void => {
+//
+// CALLED FROM BOTH render.ts's renderBlock AND reconcile.ts's reconcileBlockInto (fix round 1,
+// Finding 1: it was construction-only before -- wired only into renderBlock, so the FIRST
+// reconcile pass after a fresh render destroyed the card and nothing ever rebuilt it, because
+// nothing called this on that path, and partitionChildren had no escape branch for its nodes
+// so they were swept as ordinary stale inline content in the meantime. Both gaps are fixed
+// here and in reconcile.ts's partitionChildren.).
+export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void => {
+  // FINDING 2 (perf, fix round 1): a question is a list-item, full stop -- short-circuit on
+  // blockType BEFORE ever touching the doc, mirroring syncOrderedListStart's own blockType
+  // guard above exactly. Without this, decorateQuestion cost one attributesAt/offsetOf pass
+  // -- O(markOps), each op doing a resolveAnchor->offsetOf linear scan -- for EVERY block in
+  // the document, not just list-items. Measured (jsdom, 300 paragraphs / 200 marks): 7ms ->
+  // 432ms per render() with only this guard removed; see task-5-report.md for the re-measure.
+  //
+  // FINDING 2 BONUS: this pre-filter also made it a clean one-line addition (in
+  // clearQuestionDecoration and the option loop below) to skip a non-list-item grandchild --
+  // an explanatory nested blockquote under a question no longer gets treated as an option.
+  if (b.blockType !== "list-item") return;
+
+  // `wasQuestion` -- a DOM-only check, zero doc cost -- also gates a SECOND, cheap exit found
+  // during fix round 1's own regression hunt: `incremental-gate.test.ts`'s "checked task
+  // reconcile consumes projected checked state, not record-wide marker attrs" gate reconciles
+  // 40 CHECKED (not question) list-items and asserts `attributesAt` is called ZERO times.
+  // Every one of those is a LEAF (b.children.length === 0 -- refreshTaskCheckbox's own
+  // fast-path condition requires exactly this), and under the ruled shape a question can
+  // NEVER be a leaf: its options always live in a nested list that is itself a CHILD, so
+  // `b.children.length === 0` proves "not a question" with zero doc cost, same as the
+  // blockType check above. Skipped only when `!wasQuestion`: a list-item that WAS a question
+  // could in principle have lost every child in one edit (its whole options list removed)
+  // while its `kind` mark is still live -- rare, but `wasQuestion` catches it so
+  // clearQuestionDecoration still runs and the stale `data-z-question` doesn't survive.
+  const wasQuestion = el.hasAttribute("data-z-question");
+  if (!wasQuestion && b.children.length === 0) return;
+
   const off = offsetOf(doc, b.id);
-  if (off === null) return;
-  const attrs = attributesAt(doc, off);
-  if (attrs["kind"] !== "question") return;
+  const attrs = off === null ? EMPTY_ATTRS : attributesAt(doc, off);
+  const isQuestion = attrs["kind"] === "question";
+
+  // `wasQuestion` also gates clearQuestionDecoration's descendant walk so an ordinary
+  // list-item that never was and isn't now a question -- e.g. one with an ordinary nested
+  // sub-list, like the negative-arm fixture in question-card.test.ts -- never runs it.
+  if (wasQuestion) clearQuestionDecoration(el, b);
+  if (!isQuestion) return;
 
   const status: "open" | "decided" = attrs["status"] === "decided" ? "decided" : "open";
   el.setAttribute("data-z-question", status);
@@ -173,16 +258,20 @@ const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void => {
   // there is no "asker" mark. `zettel rule`'s askerSeatOf reads exactly this field
   // (tools/zettel-cli/src/index.ts:150: `question.markerId.agent`).
   const asked = document.createElement("span");
-  asked.setAttribute("data-z-question-asked", "true");
+  asked.setAttribute(QUESTION_ASKED_ATTR, "true");
+  asked.setAttribute(CARD_PART_ATTR, "true");
   asked.textContent = `Asked by ${b.id.agent}`;
   el.insertBefore(asked, el.firstChild);
 
   // THE OPTIONS -- two hops: b.children are the nested list(s); THEIR children are the
-  // option list-items.
+  // option list-items. `opt.blockType !== "list-item"` (Finding 2 bonus) skips anything else
+  // nested there -- e.g. an explanatory blockquote under the question -- so it never gets
+  // treated as a choosable option.
   let recommendedEl: HTMLElement | undefined;
   let chosenAgent: string | undefined;
   for (const optionsList of b.children) {
     for (const opt of optionsList.children) {
+      if (opt.blockType !== "list-item") continue;
       const optEl = findByZid(el, opt.id);
       if (optEl === null) continue;
       const optOff = offsetOf(doc, opt.id);
@@ -201,6 +290,8 @@ const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void => {
       if (optAttrs["recommended"] === true) {
         optEl.setAttribute("data-z-recommended", "true");
         const label = document.createElement("span");
+        label.setAttribute(OPTION_RECOMMENDED_LABEL_ATTR, "true");
+        label.setAttribute(CARD_PART_ATTR, "true");
         label.className = "z-option-recommended-label";
         label.textContent = "Recommended";
         optEl.insertBefore(label, optEl.firstChild);
@@ -223,7 +314,8 @@ const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void => {
   // actually found above.
   if (status === "decided" && chosenAgent !== undefined) {
     const ruled = document.createElement("span");
-    ruled.setAttribute("data-z-question-ruled", "true");
+    ruled.setAttribute(QUESTION_RULED_ATTR, "true");
+    ruled.setAttribute(CARD_PART_ATTR, "true");
     ruled.textContent = `Decided by ${chosenAgent}`;
     el.insertBefore(ruled, asked.nextSibling);
   }
@@ -480,11 +572,16 @@ export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, doc?:
 export const renderChild = (c: ChildNode, map: OffsetMap, index: number, doc?: Doc): HTMLElement =>
   c.kind === "shadow" ? renderShadow(c, map, index, doc) : renderBlock(c, map, doc);
 
-export const render = (_doc: Doc, tree: ProjTree): { root: HTMLElement; map: OffsetMap } => {
+// `doc` -- not `_doc`: the underscore meant "accepted but unused" (render() never touched it
+// directly, only threaded it through to renderBlock/captureInline), but decorateQuestion made
+// it load-bearing for every block, not merely passed along -- see the stub-Doc fix in
+// render.test.ts's two `render(doc(), tree())` calls, which exists because a garbage `_doc`
+// value used to work here and no longer does.
+export const render = (doc: Doc, tree: ProjTree): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
   const map: OffsetMap = { blocks: new Map() };
-  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, _doc)));
+  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, doc)));
   return { root, map };
 };
 
