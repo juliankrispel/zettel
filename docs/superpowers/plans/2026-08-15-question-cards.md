@@ -979,19 +979,41 @@ caused by consulting the doc for every block before checking whether it was a qu
 a `blockType` pre-filter. Pin it with a number so the next per-block doc consultation reds a
 measurement rather than a feeling:
 
+**The fixture MUST use `arrayStore`, and this is the whole point of the pin.** Task 5's re-review
+measured the same corpus under both backends and the class differs by ~17x:
+
+| fixture (300 blocks / 200 marks, jsdom) | guards in | guards removed | ratio |
+|---|---|---|---|
+| **arrayStore** | 4.69 ms | **805.32 ms** | **172x** |
+| sumTree | 2.99 ms | 47.38 ms | 16x |
+
+`attributesAt` is `O(markOps) x cost(offsetOf)`, and `arrayStore.offsetOf` is a **linear scan over
+all runs** while `sumTree.offsetOf` is `O(1)+O(leaf)`. `doc()` — the fixture builder every test in
+this package already uses — is `arrayStore`, which is also the expensive case. A `sumTree` fixture
+would under-measure the class by ~17x and pin almost nothing.
+
 ```ts
-// A SCALING PIN, not a benchmark. 300 blocks / 200 marks is where the 60x regression was
-// measured; the absolute number is machine-dependent, so assert a RATIO against an
-// undecorated render of the same tree rather than a wall-clock threshold.
+// A SCALING PIN, not a benchmark. Absolute milliseconds are machine-dependent, so assert a RATIO
+// against an undecorated render of the same corpus. The fixture is arrayStore-backed (`doc()`),
+// deliberately: that is the backend whose offsetOf is a linear scan, and therefore the one where
+// a per-block doc consultation is quadratic rather than merely wasteful.
 test("rendering N blocks does not consult the doc per block", () => {
-  const big = docWithBlocks(300, { marks: 200 });
+  const big = docWithBlocks(300, { marks: 200 });          // doc() => arrayStore
   const withCards = time(() => render(big.doc, big.tree));
   const plain = time(() => render(big.plainDoc, big.plainTree));   // same size, no question marks
   expect(withCards).toBeLessThan(plain * 3);
 });
 ```
 
-Prove it reds: remove the `blockType` pre-filter and confirm this test fails.
+**Prove it reds, and remove BOTH guards to do it.** Task 5 ships two: a `blockType` filter and a
+`b.children.length === 0` leaf guard. On a paragraph corpus the leaf guard absorbs the cost on its
+own — removing only the `blockType` filter leaves the probe at 3.82 ms — so a mutation that pulls
+one guard proves nothing. Pull both; expect the ~800 ms row.
+
+**What is already pinned, so you do not duplicate it:** `incremental-gate.test.ts` "Gate 1b"
+asserts `attributesAt` is called **zero** times across a 40-checked-task reconcile, and it reds when
+*either* guard is removed individually. That is a call-count locality gate on a small fixture. This
+new pin is for MAGNITUDE on a large one — the two are complements, not substitutes.
 
 - [ ] **Step 7: Run the newsprint and view-dom suites, typecheck, commit**
 
