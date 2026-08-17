@@ -20,6 +20,18 @@ now does what its help already said — visible bug fixes included. When in doub
   `chosen` on the option, `status=decided` on the question, and a new thread on the question
   mentioning whoever asked it — the question marker's own minting agent, never the acting seat.
   A removed option refuses and nothing is written.
+- **`mark --set` now names a reader for `kind`, `recommended`, `chosen` and `status`.** These
+  previously earned "no known reader folds this mark", which became a lie of omission once
+  newsprint began rendering them: `kind=question` draws the block and its options as a question
+  card, `recommended` marks the asker's preferred option on it, `chosen` marks the ruling with
+  the hand that made it, and `status=decided` surfaces the ruling and who made it — absent or
+  anything else still reads as open.
+- **The installed agent instructions teach how to pose a question.** `zettel bootstrap` writes a
+  new item 8 inside the managed markers: pose a decision as a question — one list-item, a
+  single sentence, a nested list of two to four options, a recommendation marked — through
+  `zettel append --blocks`, never buried in a paragraph. Every already-bootstrapped repository
+  will report its instructions as stale on its next command until it re-runs
+  `zettel bootstrap --repo` — that is the content check working as designed, not a defect.
 
 ## 0.20.0
 
