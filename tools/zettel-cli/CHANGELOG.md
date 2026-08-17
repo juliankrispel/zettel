@@ -28,10 +28,10 @@ now does what its help already said — visible bug fixes included. When in doub
   anything else still reads as open.
 - **The installed agent instructions teach how to pose a question.** `zettel bootstrap` writes a
   new item 8 inside the managed markers: pose a decision as a question — one list-item, a
-  single sentence, a nested list of two to four options, a recommendation marked — through
-  `zettel append --blocks`, never buried in a paragraph. Every already-bootstrapped repository
-  will report its instructions as stale on its next command until it re-runs
-  `zettel bootstrap --repo` — that is the content check working as designed, not a defect.
+  single sentence, a nested list of two to four options, a recommendation marked — never buried
+  in a paragraph. Every already-bootstrapped repository will report its instructions as stale on
+  its next command until it re-runs `zettel bootstrap --repo` — that is the content check
+  working as designed, not a defect.
 
 ## 0.20.0
 

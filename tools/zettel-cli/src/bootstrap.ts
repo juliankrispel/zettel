@@ -61,7 +61,7 @@ Default flow:
    - The host decides from the durable record whether another turn is required. Do not return a lifecycle choice or a separate completion declaration.
 6. Keep the model-facing turn vocabulary to read, write, answer, and resolve. Read through \`zettel read\`; write and answer through the documented \`zettel\` record verbs; resolve only when the conversation actually calls for resolution. Never edit transaction JSON directly.
 7. A reply is a turn, and a turn is one point. When an answer has depth, send it as several turns rather than one slab: separate the beats with a line of exactly \`---\` and one \`reply\`/\`answer\` invocation files one reply per beat. Each beat gets its own handle, so a human can answer the third point without addressing the other three.
-8. When you need a human decision, pose it as a question: one list-item saying the question in a single sentence, with a nested list of two to four options under it, and your recommendation marked. Pose it with \`zettel append --blocks\` — the markdown door flattens nesting. Do not bury a question in a paragraph. One question per list-item. The asker is the block's author — the ruling will mention you.
+8. When you need a human decision, pose it as a question: one list-item saying the question in a single sentence, with a nested list of two to four options under it, and your recommendation marked. Do not bury a question in a paragraph. One question per list-item. The asker is the block's author — the ruling will mention you.
 
 Do not run \`zettel edit\`, start the browser editor, or use browser automation unless the user explicitly asks for the visual editor/browser.
 Do not manually edit transaction JSON except for low-level diagnostics.
