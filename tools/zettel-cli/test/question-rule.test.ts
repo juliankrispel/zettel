@@ -56,13 +56,31 @@ test("rule writes ONE transaction carrying chosen, decided, and a mention of the
   const s = seeded();
   try {
     const before = txns(s.dir).length;
-    zettel("julian", ["rule", s.dir, s.option]);
+    // `julian` RUNS rule; `cc/asker` MINTED the question. Keeping these two seats distinct is
+    // what makes the mention assertion below meaningful — if `askerSeatOf` ever regressed to
+    // "whoever ran rule", a same-seat fixture would let it pass unnoticed.
+    const out = zettel("julian", ["rule", s.dir, s.option]);
     assert.equal(txns(s.dir).length, before + 1, "the tap must be exactly one transaction");
 
     const marks = zettel("julian", ["read", s.dir, "--block", s.option, "--marks"]);
     assert.match(marks, /chosen/);
     const qMarks = zettel("julian", ["read", s.dir, "--block", s.question, "--marks"]);
     assert.match(qMarks, /decided/);
+
+    // THE SIBLING MUST NOT BE CHOSEN. `option` and `other` are both live-BLOCK, both
+    // list-items, both options of the same question — nothing except the `chosen` mark itself
+    // tells them apart, so a test that never reads the sibling's marks cannot distinguish
+    // "ruled the right option" from "ruled AN option, any option, chosen mark landed at random".
+    const siblingMarks = zettel("julian", ["read", s.dir, "--block", s.other, "--marks"]);
+    assert.doesNotMatch(siblingMarks, /chosen/, "the sibling option must not carry `chosen`");
+
+    // THE MENTION NAMES THE ASKER, NOT THE ACTOR. A wrong `askerSeatOf` (session state, the
+    // record's owner, or the seat that ran `rule`) would still satisfy every assertion above —
+    // this reads the actual thread `rule` opened and checks who its opening reply mentions.
+    const threadMatch = / in thread (\S+)/.exec(out);
+    assert.ok(threadMatch, `rule's receipt must print the thread it opened, got: ${out}`);
+    const threadOut = zettel("julian", ["read", s.dir, "--thread", threadMatch[1]!]);
+    assert.match(threadOut, /@cc\/asker/, "the reply must mention the asker (cc/asker), not whoever ran rule");
   } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
 });
 
@@ -73,5 +91,64 @@ test("a refused rule leaves the txns directory byte-for-byte as it was", () => {
     const before = txns(s.dir);
     assert.throws(() => zettel("julian", ["rule", s.dir, s.option]));
     assert.deepEqual(txns(s.dir), before);
+  } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
+});
+
+// ---- requireQuestionParent's own business logic ------------------------------------------------
+//
+// The two tests above exercise a LIVE option of a LIVE question (the happy path) and a REMOVED
+// option (which never reaches requireQuestionParent at all — requireBodyBlock's grain-generic
+// "no BLOCK in this record" refusal fires first, from a dead handle). Neither one runs the
+// two-hop resolution or the `kind=question` check against a block that IS live but is NOT an
+// option of a question — the whole of this task's new business logic. Each case below is a
+// distinct way `requireQuestionParent` can refuse a LIVE block, and MUTATION-PROVEN: deleting
+// the `attributesAt(...) !== "question"` line in index.ts reds the third one (see task-3-report.md).
+
+test("rule refuses a plain paragraph — it has no parent at all, let alone a question", () => {
+  const s = seeded();
+  try {
+    // `init`'s own birth block: a root-level paragraph with no declared parent (`option.parent`
+    // resolves to `undefined`), so the FIRST hop has nothing to walk.
+    const rows = zettel("julian", ["read", s.dir, "--handles", "--json"]).trim().split("\n").map((l) => JSON.parse(l));
+    const birth = rows.find((r: { text?: string }) => (r.text ?? "") === "");
+    assert.ok(birth, "fixture: init must leave an empty birth block");
+    assert.throws(
+      () => zettel("julian", ["rule", s.dir, birth.handle]),
+      /is not an option of a question — it has no two-hop parent chain/,
+    );
+  } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
+});
+
+test("rule refuses a top-level list-item — its list has no parent of its own, so the second hop has nothing to walk", () => {
+  const s = seeded();
+  try {
+    // An ORDINARY bullet at the record's root: `option.parent` resolves to the wrapping list
+    // (the first hop succeeds), but that list is itself top-level — its own `.parent` is
+    // `undefined`, so the SECOND hop is what refuses here, not the first.
+    zettel("julian", ["append", s.dir, "- Just a bullet, not a question option."]);
+    const rows = zettel("julian", ["read", s.dir, "--handles", "--json"]).trim().split("\n").map((l) => JSON.parse(l));
+    const bullet = rows.find((r: { text?: string }) => (r.text ?? "").includes("Just a bullet"));
+    assert.ok(bullet, "fixture: the appended bullet must be findable");
+    assert.throws(
+      () => zettel("julian", ["rule", s.dir, bullet.handle]),
+      /is not an option of a question — it has no two-hop parent chain/,
+    );
+  } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
+});
+
+test("rule refuses an option whose question's kind=question mark was retired", () => {
+  const s = seeded();
+  try {
+    // BOTH HOPS RESOLVE — `option`'s parent chain genuinely leads to `question` — but the
+    // `kind=question` claim that made it a question in the first place is gone. This is the
+    // ONE case that exercises `attributesAt(doc, question.markerOffset)["kind"] !== "question"`
+    // on its own: deleting that check (leaving only the two structural hops) makes this rule
+    // call SUCCEED where it must refuse, which is exactly what the mutation proof in
+    // task-3-report.md demonstrates.
+    zettel("julian", ["mark", s.dir, s.question, "--unset", "kind"]);
+    assert.throws(
+      () => zettel("julian", ["rule", s.dir, s.option]),
+      /does not carry a live kind=question mark/,
+    );
   } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
 });

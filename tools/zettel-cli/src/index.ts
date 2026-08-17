@@ -105,23 +105,42 @@ const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): 
 // than re-deriving `run.parent` here -- is that same algorithm, not a second one.
 //
 // Refuses BEFORE anything is minted: this is pure reading, no allocator touched.
+//
+// TWO DIFFERENT REFUSALS, on purpose (review round 1, Finding 1): a reader following either one
+// must land on a command that can actually SHOW the problem, in the house style of
+// `handles.ts`'s PRINTED_BY (name where a handle of the NEEDED thing is printed, not the handle
+// that was refused). `--block <option-handle> --marks` prints the OPTION's own marks, which by
+// construction never carry the question's `kind` mark -- so a reader following that instruction
+// for a structural failure (no two-hop chain at all) would see nothing about the actual
+// problem. So:
+//   * NO STRUCTURE (either hop missing or dead) -- there is no question-shaped handle to point
+//     at yet, so this points at `--handles`, which shows the nesting that would reveal one.
+//   * STRUCTURE RESOLVED, BUT NOT MARKED -- both hops resolved to a real block, so this names
+//     THAT block's own handle and tells the reader to inspect ITS marks, where the missing
+//     `kind=question` claim (or its retirement) actually lives.
 const requireQuestionParent = (doc: Doc, dir: string, option: BlockReading): BlockReading => {
-  const notAQuestion = (): never => {
+  const noStructure = (): never => {
     throw new Error(
-      `rule: ${option.handle} is not an option of a question — its effective parent (two hops up: ` +
-      "the nested list, then that list's own parent) does not carry a live kind=question mark. " +
-      `Read 'zettel read ${dir} --block ${option.handle} --marks' to see what is there. Nothing was written.`,
+      `rule: ${option.handle} is not an option of a question — it has no two-hop parent chain ` +
+      "(a nested list, then that list's own parent) leading to one. " +
+      `Read 'zettel read ${dir} --handles' to see the nesting. Nothing was written.`,
     );
   };
   const listId = option.parent;
-  if (listId === undefined) return notAQuestion();
+  if (listId === undefined) return noStructure();
   const list = blockReading(doc, serializePositionId(listId));
-  if (list === null) return notAQuestion();
+  if (list === null) return noStructure();
   const questionId = list.parent;
-  if (questionId === undefined) return notAQuestion();
+  if (questionId === undefined) return noStructure();
   const question = blockReading(doc, serializePositionId(questionId));
-  if (question === null) return notAQuestion();
-  if (attributesAt(doc, question.markerOffset)["kind"] !== "question") return notAQuestion();
+  if (question === null) return noStructure();
+  if (attributesAt(doc, question.markerOffset)["kind"] !== "question") {
+    throw new Error(
+      `rule: ${option.handle}'s effective parent ${question.handle} does not carry a live ` +
+      `kind=question mark. Read 'zettel read ${dir} --block ${question.handle} --marks' to see ` +
+      "what is there. Nothing was written.",
+    );
+  }
   return question;
 };
 
