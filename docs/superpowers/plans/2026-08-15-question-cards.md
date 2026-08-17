@@ -46,6 +46,18 @@
   `read --marks` alike — resolves more than one live `chosen` by taking the `pidCompare`-max across
   the sibling claims.** The two must resolve identically or gate 6's parity is broken. Never resolve
   by DOM order (`querySelector` picking the first match is arrival order wearing a truth costume).
+- **An assertion must match evidence only the BEHAVIOUR can mint, never evidence the SETUP can
+  produce.** This branch shipped three assertions that could not distinguish success from absence,
+  and the sharpest — gate 5's `/cc\/asker/` — matched the watcher's own startup banner and passed
+  with the tap handler deleted. The tell is greppable: if the string you assert on is a value the
+  test itself chose (a seat name, a fixture's text, a path), the setup can satisfy it alone. Prefer
+  evidence allocated at behaviour time — a minted txn filename embeds a counter the setup cannot
+  know, because it has not been spent yet.
+- **Red-first is unavailable in a test-only task, and the null-world probe replaces it there.**
+  Red-first catches setup-evidence assertions only while the mechanism is still unbuilt. A task
+  that adds gates over mechanism an earlier task already shipped has nothing to fail against, which
+  is precisely when a vacuous assertion is invisible. In that case, **stub the behaviour's entry
+  point** (delete the handler, skip the verb) and require the gate to red.
 - **Never `git add -A`.** Stage explicit paths. Other seats' `*.zettel` txn files may appear at any moment.
 
 ---
@@ -1396,6 +1408,27 @@ Compare every count against the Task 0 baseline. A test red in the baseline is r
 - [ ] **Step 3: Re-run the mutation checks that spawn/teardown changes could have neutered**
 
 Tasks 1, 2, 5, 6, 7 and 9 each proved a mutation reds. Task 7 added spawned processes and Playwright teardown. Re-run the Task 2 dead-option mutation and the Task 5 negative-arm mutation now, at the end: changing a fixture's cleanup can make assertions above it pass regardless of the production code.
+
+- [ ] **Step 3a: The null-world sweep — mechanical, not by instinct**
+
+Three assertions on this branch could not distinguish success from absence, and each was found one
+at a time by one reviewer noticing. Make it exhaustive instead, so the claim at merge is "there are
+no more" rather than "we found three". This is the liveness sweep's end-to-end sibling.
+
+**For every end-to-end gate on the branch, stub the behaviour's entry point and re-run the gate.**
+Not a mutation of the logic — a deletion of the thing that does the work:
+
+- the browser gates (`tools/newsprint/e2e/question-card.e2e.ts`): stub
+  `loop.runExclusive(() => handleOptionTap(target))` in `packages/view-dom/src/mount.ts`
+- the CLI ruling gates (`tools/zettel-cli/test/question-rule*.test.ts`): make `cmdRule` return
+  before it writes
+- the parity gate (`tools/newsprint/web/question-card-parity.test.ts`): stub the card's
+  `decorateQuestion`
+- the wake gate specifically: also confirm it reds when the tap writes but mints no mention
+
+**Any gate that stays green joins the fix round.** Record the full list and each result — a sweep
+whose findings are not enumerated is the same shape of claim it exists to catch. Revert every stub
+and confirm with `git diff` before moving on.
 
 - [ ] **Step 3b: Execute the prose**
 
