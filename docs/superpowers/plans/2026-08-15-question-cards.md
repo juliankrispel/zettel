@@ -713,7 +713,16 @@ git -C /Users/juliankrispel/projects/zettel/.worktrees/question-cards-spec commi
 
 - [ ] **Step 1: Write the failing tests**
 
-Create `packages/view-dom/src/question-card.test.ts`. Build a doc with a question paragraph and two option list-items, project it, render it.
+Create `packages/view-dom/src/question-card.test.ts`. Build a doc in the ruled shape — an outer
+`list`, a `list-item` question inside it, a nested `list` under that question, and two `list-item`
+options inside the nested list — then project it and render it.
+
+**The negative arm's fixture is not a synthetic near-miss.** Under the ruled shape, "identical
+structure without the mark" is *any nested list*, so this arm is what stands between every bulleted
+list in every record and becoming a card. Build it from an **ordinary nested list** — a plain
+two-level bullet list about anything at all, ideally lifted from a real record in `docs/` — not
+from a question fixture with the mark deleted. A fixture built to be a non-question tests the
+fixture; a list that was never about questions tests the rule.
 
 **Both arms are the gate.** Write them together:
 
@@ -726,7 +735,7 @@ test("a block marked kind=question renders as a card", () => {
 
 // THE NEGATIVE ARM IS THE WHOLE GATE. Without it this file proves only that lists render.
 test("the IDENTICAL structure without the mark renders as ordinary blocks", () => {
-  const { root } = render(docWithoutMarks(), tree);   // same blocks, same parenting, no marks
+  const { root } = render(ordinaryNestedListFromARealRecord(), tree);   // never was a question
   expect(root.querySelector("[data-z-question]")).toBeNull();
   expect(root.querySelectorAll("[data-z-option-tap]")).toHaveLength(0);
 });
@@ -767,7 +776,7 @@ test("an open card shows no ruled hand at all", () => {
 `docRuledBy(asker, ruler)` builds the question with the asker's allocator and applies a `chosen`
 mark minted by the ruler's — the two seats must differ, or the hands gate proves nothing.
 
-The two fixtures in the first two tests must be built from **one** helper that takes the marks, so "identical structure" is a fact rather than a claim.
+The POSITIVE fixtures must be built from **one** helper that takes the marks, so "identical structure" is a fact rather than a claim about the question shape. The negative arm deliberately does NOT share that helper — it uses a real ordinary nested list, per the rider above. Say both things in a comment, so a later reader does not "tidy" the negative arm onto the shared helper and silently turn a rule-test back into a fixture-test.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -988,15 +997,24 @@ test("a tap in the browser wakes a real watch on the asker's seat", async () => 
 // ONE helper, used by every gate in this file and by Task 8's. Poses a question as `cc/asker`
 // through the CLI — a paragraph marked kind=question, with two list-item children — and returns
 // the session plus the handles. Defined here so no gate re-seeds by hand and drifts.
+const zettelIn = (args: string[], cwd: string, input: string) =>
+  spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], { cwd, input, encoding: "utf8" });
+
 const seedQuestionSession = async (): Promise<Session & {
   question: string; options: string[];
 }> => {
   const s = await startSession({ prefix: "newsprint-qcard-e2e-", seat: "agent" });
-  zettel(["append", s.rec, "Ship it now, or wait?", "--agent", "cc/asker"], s.home);
+  // THE STRUCTURED DOOR. `append` has no --parent (everything after <dir> is verbatim text), and
+  // the markdown door flattens nesting. The label field is `id`, not `label`.
+  zettelIn(["append", "--blocks", "-", s.rec, "--agent", "cc/asker"], s.home, JSON.stringify([
+    { kind: "list", id: "L" },
+    { kind: "list-item", id: "Q", parent: "L", text: "Ship it now, or wait?" },
+    { kind: "list", id: "OPTS", parent: "Q" },
+    { kind: "list-item", parent: "OPTS", text: "Ship now" },
+    { kind: "list-item", parent: "OPTS", text: "Wait a week" },
+  ]));
   const question = blockHandleFor(s.rec, s.home, "Ship it now");
   zettel(["mark", s.rec, question, "--set", "kind=question", "--agent", "cc/asker"], s.home);
-  zettel(["append", s.rec, "- Ship now", "--parent", question, "--agent", "cc/asker"], s.home);
-  zettel(["append", s.rec, "- Wait a week", "--parent", question, "--agent", "cc/asker"], s.home);
   const options = [blockHandleFor(s.rec, s.home, "Ship now"), blockHandleFor(s.rec, s.home, "Wait a week")];
   zettel(["mark", s.rec, options[0]!, "--set", "recommended", "--agent", "cc/asker"], s.home);
   return Object.assign(s, { question, options });
@@ -1214,7 +1232,7 @@ Expected: PASS. This is the pre-change baseline for the one gate this task can b
 Add inside the markers, after item 7:
 
 ```
-8. When you need a human decision, pose it as a question block: the question in one sentence, two to four options as children, your recommendation marked. Do not bury a question in a paragraph. One question per block. The asker is the block's author — the ruling will mention you.
+8. When you need a human decision, pose it as a question: one list-item saying the question in a single sentence, with a nested list of two to four options under it, and your recommendation marked. Pose it with `zettel append --blocks` — the markdown door flattens nesting. Do not bury a question in a paragraph. One question per list-item. The asker is the block's author — the ruling will mention you.
 ```
 
 - [ ] **Step 3: Copy the block into the template verbatim**
