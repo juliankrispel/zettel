@@ -162,7 +162,15 @@ test("a tap in the browser wakes a real watch on the asker's seat", async ({ pag
     const wakeLine = /wake for cc\/asker: (\S+) from (\S+) thread=(\S+)/.exec(said());
     expect(wakeLine, `no wake line with file/from/thread in:\n${said()}`).not.toBeNull();
     const [, file, from, thread] = wakeLine!;
-    expect(thread, "the wake's thread handle must be non-empty").toBeTruthy();
+    // FIX ROUND 2: `expect(thread).toBeTruthy()` used to sit here. `\S+` cannot match empty, so
+    // that asserted a property of the REGEX, never of the wake -- it would pass on any string the
+    // pattern accepted at all. Made real instead: cross-check the thread handle the wake reports
+    // against the record itself, independent of the watcher's own stdout -- a fabricated or
+    // stale-looking handle would fail this even if it were non-empty.
+    const commentsRead = zettel(["read", s.rec, "--comments"], s.home);
+    expect(commentsRead.status, commentsRead.stderr || commentsRead.stdout).toBe(0);
+    expect(commentsRead.stdout, `the wake's thread ${thread} does not resolve to a real thread in the record`)
+      .toContain(`thread=${thread}`);
     // THE INJECTION-PROOF CHECK: the file the wake names must be NEW -- absent from the
     // pre-tap snapshot, and present in the record now. A banner, a stale txn, or any other line
     // the setup could have produced on its own cannot satisfy this: none of them name a file
@@ -251,11 +259,29 @@ test("tapping an option neither moves the caret into it nor changes its text", a
     await page.locator("[data-z-option-tap]").first().click();
 
     expect(await options.first().textContent()).toBe(textBefore);
-    expect(await page.evaluate(() => {
-      const opt = document.querySelectorAll('[data-z-option="true"]')[0]!;
+    // FIX ROUND 2 (Medium): `opt.contains(sel.anchorNode)` alone is satisfied by TOTAL CARET
+    // LOSS -- `Node.contains(null)` is `false`, so a selection that has been destroyed entirely
+    // (no ranges, null anchor) passes the exact same as a caret correctly restored elsewhere.
+    // Verified by mutation: swapping `handleOptionTap`'s restore (mount.ts) for
+    // `getSelection().removeAllRanges()` left this arm green. Mirrors the jsdom sibling
+    // (tools/newsprint/web/question-tap.test.ts's "rangeCount > 0" / "anchorNode not null" /
+    // "root.contains(anchorNode)" trio) rather than just the one check that happens to be
+    // false-shaped for "not in the option".
+    const selection = await page.evaluate(() => {
       const sel = getSelection();
-      return sel !== null && opt.contains(sel.anchorNode);
-    })).toBe(false);
+      const opt = document.querySelectorAll('[data-z-option="true"]')[0]!;
+      const editor = document.getElementById("editor");
+      return {
+        rangeCount: sel?.rangeCount ?? 0,
+        anchorIsNull: (sel?.anchorNode ?? null) === null,
+        anchorInEditor: editor !== null && sel !== null && editor.contains(sel.anchorNode),
+        anchorInOption: sel !== null && opt.contains(sel.anchorNode),
+      };
+    });
+    expect(selection.rangeCount, "the selection must still have a live range, not have been dropped entirely").toBeGreaterThan(0);
+    expect(selection.anchorIsNull, "the caret must still resolve to a live node").toBe(false);
+    expect(selection.anchorInEditor, "the caret must still be inside the editor").toBe(true);
+    expect(selection.anchorInOption, "the caret must not be inside the tapped option").toBe(false);
   } finally { await s.stop(); }
 });
 

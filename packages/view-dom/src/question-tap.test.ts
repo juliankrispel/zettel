@@ -89,6 +89,13 @@ test("the tap button's click carries no preventDefault -- there is nothing for i
   const btn = root.querySelectorAll<HTMLButtonElement>('[data-z-option-tap="true"]')[0]!;
   const event = new MouseEvent("click", { bubbles: true, cancelable: true });
   btn.dispatchEvent(event);
+  // FIX ROUND 2 (review note, no action required but flagged): this is an ABSENCE assertion --
+  // it stays green even if the whole dispatch above it were deleted, since nothing here checks
+  // that the handler actually ran. It is safe only in this file's company: the test right above
+  // ("clicking an option's tap button resolves...") and the reconcile test below it both assert
+  // the handler's positive effect (`onOptionTap` fires, with the right markers). If either of
+  // those two is ever deleted, this one keeps passing and starts looking like coverage it no
+  // longer provides.
   expect(event.defaultPrevented).toBe(false);
 });
 
