@@ -323,8 +323,18 @@ export const applyBlockCaptions = (
  * `applyBlockCaptions`): `decorateQuestion` rebuilds the asked/ruled spans FROM SCRATCH on every
  * reconcile pass (`clearQuestionDecoration` removes them, a fresh render re-creates them), so a
  * time set once at initial mount would not survive the next edit anywhere in the document.
+ *
+ * Fix round 1 minor: `blockCaptions(doc, index)` is an O(doc) fold, and `paintNow` already ran
+ * it once for `applyBlockCaptions` -- calling it again here unconditionally cost ~0.95ms/300
+ * blocks on EVERY paint (local edit, peer arrival), including documents with zero question
+ * cards. The querySelectorAll below is the doc-free guard (a document with no `[data-z-
+ * question]` has nothing for this function to do), matching `decorateQuestion`'s own doc-free
+ * pre-filters (render.ts) rather than passing `blockCaptions`' own array in, which would change
+ * this function's public signature for a cost that is already zero on the common case.
  */
 export const applyQuestionCardTimes = (editorEl: HTMLElement, doc: Doc, index: AttributionIndex, now?: number): void => {
+  const questions = editorEl.querySelectorAll<HTMLElement>("[data-z-question]");
+  if (questions.length === 0) return;
   const captions = new Map(blockCaptions(doc, index).map((c) => [c.blockId, c] as const));
   const decorate = (el: HTMLElement, blockKey: string | undefined): void => {
     const caption = blockKey === undefined ? undefined : captions.get(blockKey);
@@ -333,7 +343,7 @@ export const applyQuestionCardTimes = (editorEl: HTMLElement, doc: Doc, index: A
     el.setAttribute("title", time.exact);
     el.setAttribute("aria-label", time.exact);
   };
-  for (const question of editorEl.querySelectorAll<HTMLElement>("[data-z-question]")) {
+  for (const question of questions) {
     const questionKey = question.dataset["z"];
     const asked = question.querySelector<HTMLElement>("[data-z-question-asked]");
     if (asked !== null) decorate(asked, questionKey);

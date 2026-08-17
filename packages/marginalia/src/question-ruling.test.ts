@@ -1,5 +1,6 @@
 import {
   apply, arrayStore, attributesAt, createAllocator, marker, text, tx, spliceAt, isDeleted, offsetOf,
+  resolveAmongSiblings,
   type Doc, type PositionId,
 } from "@zettel/model";
 import { questionMarkOps, buildQuestionRuling } from "./comments.js";
@@ -166,4 +167,118 @@ test("a stale caller offset does not redirect the ruling onto the wrong block", 
   const found = readThreads(after).find((t) => t.handle === thread)!;
   expect(found.anchor).not.toBeNull();
   expect(found.anchor!.from).toBe(qOffset);
+});
+
+// ---- fix round 1, Finding 1: the single-winner rule ---------------------------------------
+//
+// A question with a REAL nested option list -- `seedQuestion` above (one paragraph "question",
+// one bare option, no structural nesting between them) cannot exercise this: `project()` never
+// resolves the option as the question's CHILD there, so `siblingOptionOffsets` finds nothing
+// and `chosenMarkOps` degrades to the pre-fix single-target behavior. This fixture builds the
+// two-hop shape for real: question list-item -> nested list -> two option list-items.
+const seedQuestionWithTwoOptions = (agent: string) => {
+  const alloc = createAllocator(agent);
+  const qId = alloc.alloc(1)[0]!;
+  const qText = alloc.alloc(3)[0]!; // "ask"
+  const listId = alloc.alloc(1)[0]!;
+  const oIdA = alloc.alloc(1)[0]!;
+  const oTextA = alloc.alloc(3)[0]!; // "yes"
+  const oIdB = alloc.alloc(1)[0]!;
+  const oTextB = alloc.alloc(2)[0]!; // "no"
+  const doc: Doc = {
+    store: arrayStore([
+      marker(qId, "list-item"), text(qText, "ask"),
+      marker(listId, "list", {}, qId),
+      marker(oIdA, "list-item", {}, listId), text(oTextA, "yes"),
+      marker(oIdB, "list-item", {}, listId), text(oTextB, "no"),
+    ]),
+    markOps: [],
+  };
+  return {
+    doc, alloc,
+    question: { markerOffset: offsetOf(doc, qId)!, markerId: qId },
+    optionA: { markerOffset: offsetOf(doc, oIdA)!, markerId: oIdA },
+    optionB: { markerOffset: offsetOf(doc, oIdB)!, markerId: oIdB },
+  };
+};
+
+// TWO WINNERS is the record-level defect fix round 1 found: `questionMarkOps` retired only
+// incumbents covering the TAPPED offset, so a `chosen` claim on a SIBLING option (a different
+// offset) was invisible to that scan. Rule option A, then option B: exactly one option may
+// carry `chosen` afterward, and it must be the one just ruled -- never both.
+test("ruling a DIFFERENT option retires the first choice: exactly one winner, always the latest", () => {
+  const s = seedQuestionWithTwoOptions("julian");
+
+  const first = buildQuestionRuling(s.doc, "julian", s.alloc, {
+    question: s.question, option: s.optionA, asker: "cc/asker", optionText: "yes",
+  });
+  const afterFirst = apply(s.doc, first.txn);
+  expect(attributesAt(afterFirst, s.optionA.markerOffset)["chosen"], "fixture: the first ruling actually chose A").toBe(true);
+
+  const second = buildQuestionRuling(afterFirst, "julian", s.alloc, {
+    question: s.question, option: s.optionB, asker: "cc/asker", optionText: "no",
+  });
+  const afterSecond = apply(afterFirst, second.txn);
+
+  // EXACTLY ONE WINNER -- both checked directly, since this fixture has only two options.
+  expect(attributesAt(afterSecond, s.optionA.markerOffset)["chosen"], "A must be retired, not still chosen").not.toBe(true);
+  expect(attributesAt(afterSecond, s.optionB.markerOffset)["chosen"], "B must be the current winner").toBe(true);
+
+  // The question still reads decided (status is single-target already, unaffected by this fix).
+  expect(attributesAt(afterSecond, s.question.markerOffset)["status"]).toBe("decided");
+
+  // Two rulings mint two threads -- ordinary, expected, and NOT what this test is about; named
+  // here only so a reader doesn't mistake "two threads" itself for the defect.
+  const threads = readThreads(afterSecond);
+  expect(threads.map((t) => t.handle)).toEqual(expect.arrayContaining([first.thread, second.thread]));
+});
+
+// ---- fix round 1's amendment: the CONCURRENT half, which no write-time change can close ----
+//
+// Two seats on two REPLICAS tap different options against the SAME base doc. Each
+// `buildQuestionRuling` retires every incumbent it CAN see -- which is none, since neither
+// replica has integrated the other's transaction yet -- and adds its own live `chosen` claim.
+// A union merge legitimately delivers BOTH, live, at different offsets: this is not a defect
+// in the builder, it is the definition of the situation (docs/superpowers/specs/
+// 2026-08-15-question-cards-design.md, "Singular is a property of the READING").
+//
+// This is the gate that CANNOT be produced by clicking: a UI-driven test only ever applies one
+// ruling after the other has already been integrated (the sequential case, proven above).
+// Only constructing both transactions against the SAME unintegrated base, then merging,
+// exercises the merge at all.
+test("CONCURRENT: two ruling transactions built against the SAME base, merged in BOTH orders, resolve to the SAME single winner", () => {
+  const s = seedQuestionWithTwoOptions("julian");
+
+  // Two REPLICAS: "aaa" builds a ruling for option A, "zzz" builds one for option B, BOTH
+  // against `s.doc` -- neither has integrated the other's transaction. Each retires only what
+  // it can see (nothing), exactly like the row 47 gate this slice's write-time fix already
+  // covers -- the fixture proves that below.
+  const rulingA = buildQuestionRuling(s.doc, "aaa", createAllocator("aaa"), {
+    question: s.question, option: s.optionA, asker: "cc/asker", optionText: "yes",
+  });
+  const rulingB = buildQuestionRuling(s.doc, "zzz", createAllocator("zzz"), {
+    question: s.question, option: s.optionB, asker: "cc/asker", optionText: "no",
+  });
+
+  const orderAB = apply(apply(s.doc, rulingA.txn), rulingB.txn);
+  const orderBA = apply(apply(s.doc, rulingB.txn), rulingA.txn);
+
+  // FIXTURE CHECK: this really is the concurrent case, not an accidental sequential one --
+  // BOTH claims are live in EITHER merge order (neither transaction retired the other, because
+  // neither could see it).
+  expect(attributesAt(orderAB, s.optionA.markerOffset)["chosen"], "fixture: A's claim survives the merge").toBe(true);
+  expect(attributesAt(orderAB, s.optionB.markerOffset)["chosen"], "fixture: B's claim survives the merge").toBe(true);
+
+  const candidates = [s.optionA, s.optionB];
+  const resolvedAB = resolveAmongSiblings(orderAB, "chosen", candidates);
+  const resolvedBA = resolveAmongSiblings(orderBA, "chosen", candidates);
+
+  // THE GATE: order-independent, and both surfaces (view-dom's card, the CLI's `--marks`) read
+  // this SAME fold -- see packages/view-dom/src/question-card.test.ts and
+  // tools/zettel-cli/test/block-marks-effective.test.ts for the per-surface proof.
+  expect(resolvedAB, "the resolution must not depend on which order the merge applied the two transactions").toEqual(resolvedBA);
+  expect(resolvedAB?.contested, "the record legitimately holds two live winners at once -- not a corruption").toBe(true);
+  // "zzz" sorts ABOVE "aaa" by pidCompare (agent name first), so B (zzz's ruling) must win, in
+  // EITHER merge order.
+  expect(resolvedAB?.winner).toEqual(s.optionB.markerId);
 });

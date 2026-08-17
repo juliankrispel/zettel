@@ -280,3 +280,77 @@ test("retiring kind=question, then reconciling, clears the card's attributes and
   expect(root.textContent).toContain("Ship now");
   expect(root.textContent).toContain("Wait a week");
 });
+
+// ---- fix round 1's amendment: THE CONCURRENT CASE, at the card ---------------------------
+//
+// "Singular is a property of the READING, not of the record" (docs/superpowers/specs/
+// 2026-08-15-question-cards-design.md). Two live `chosen` claims on DIFFERENT sibling options,
+// from DIFFERENT agents, NEITHER retiring the other -- exactly what a union merge of two
+// concurrent rulings legitimately produces (packages/marginalia/src/question-ruling.test.ts's
+// own "CONCURRENT" test proves `buildQuestionRuling` really produces this shape when neither
+// writer can see the other). The card must resolve to ONE winner (`pidCompare`-max across the
+// two claims, via `resolveAmongSiblings`), never show both as chosen, and say plainly that two
+// hands ruled.
+const docWithConcurrentRuling = (): Doc => questionDoc([
+  { target: "question", type: "kind", value: "question", agent: "mark" },
+  { target: "question", type: "status", value: "decided", agent: "mark" },
+  { target: "option1", type: "chosen", value: true, agent: "aaa" },
+  { target: "option2", type: "chosen", value: true, agent: "zzz" },
+]);
+
+test("CONCURRENT: two live chosen claims on different siblings render as exactly ONE resolved winner", () => {
+  const d = docWithConcurrentRuling();
+  const { root } = render(d, project(d));
+
+  // NEVER BOTH -- the old shape (`optAttrs["chosen"] === true` set per-option, independently)
+  // would show two.
+  expect(root.querySelectorAll('[data-z-chosen="true"]')).toHaveLength(1);
+
+  // "zzz" sorts ABOVE "aaa" by pidCompare (agent name first), so option2 (zzz's claim) is the
+  // resolved winner -- regardless of which option is FIRST in document/DOM order (option1 is
+  // first here, and must NOT win merely by arriving first).
+  const options = [...root.querySelectorAll('[data-z-option="true"]')];
+  expect(options[0]!.hasAttribute("data-z-chosen"), "option1 (aaa's claim) must not win").toBe(false);
+  expect(options[1]!.getAttribute("data-z-chosen"), "option2 (zzz's claim) must be the resolved winner").toBe("true");
+
+  // THE CARD SAYS SO. Never silently pick one and hide the concurrency.
+  expect(root.querySelector("[data-z-question]")?.getAttribute("data-z-question-contested")).toBe("true");
+  const ruled = root.querySelector("[data-z-question-ruled]");
+  expect(ruled?.textContent).toContain("zzz");
+  expect(ruled?.textContent, "the card must say two hands ruled, not present a single quiet winner").toMatch(/concurrent/i);
+});
+
+// PROVES IT REDS AGAINST DOM/ARRIVAL ORDER: the exact same two claims, minted in the OPPOSITE
+// order (option2's claim built first this time). A resolution that picked "whichever comes
+// first" (DOM order wearing a truth costume, per the spec's own words) would flip its answer;
+// `pidCompare`-max must not.
+test("CONCURRENT: the resolved winner does not depend on which sibling's claim was minted first", () => {
+  const reversedMintOrder = questionDoc([
+    { target: "question", type: "kind", value: "question", agent: "mark" },
+    { target: "question", type: "status", value: "decided", agent: "mark" },
+    { target: "option2", type: "chosen", value: true, agent: "zzz" }, // minted FIRST this time
+    { target: "option1", type: "chosen", value: true, agent: "aaa" },
+  ]);
+  const { root } = render(reversedMintOrder, project(reversedMintOrder));
+  const options = [...root.querySelectorAll('[data-z-option="true"]')];
+  expect(options[1]!.getAttribute("data-z-chosen"), "STILL option2/zzz, unchanged by mint order").toBe("true");
+  expect(options[0]!.hasAttribute("data-z-chosen")).toBe(false);
+});
+
+// THE GLOBAL RECONCILE CONSTRAINT, for the concurrent card too: a resolution computed once at
+// initial render and never revisited would go stale the instant anything else in the document
+// changes. `decorateQuestion` re-resolves on every reconcile pass (it has no memo of its own),
+// so this proves the single-winner property survives a reconcile of an otherwise UNCHANGED tree.
+test("CONCURRENT: the single resolved winner survives a reconcile of an unchanged tree", () => {
+  const d = docWithConcurrentRuling();
+  const root = document.createElement("div");
+  const gen1 = reconcile(root, project(d), undefined, d);
+  expect(root.querySelectorAll('[data-z-chosen="true"]')).toHaveLength(1);
+
+  reconcile(root, project(d), gen1.nodeMap, d); // UNCHANGED tree
+
+  const options = [...root.querySelectorAll('[data-z-option="true"]')];
+  expect(root.querySelectorAll('[data-z-chosen="true"]')).toHaveLength(1);
+  expect(options[1]!.getAttribute("data-z-chosen")).toBe("true");
+  expect(root.querySelector("[data-z-question]")?.getAttribute("data-z-question-contested")).toBe("true");
+});

@@ -1837,11 +1837,23 @@ export const mount = (
       // `e.preventDefault()` -- that cancels only 'click's default, and focus already moved on
       // 'mousedown's, before this handler ever runs -- which would leave the host's own
       // post-write anchor-based restore (`MountHandle.setDoc`'s `debugSnapshotCaretAsAnchor`)
-      // with nothing live to snapshot. Safe to restore verbatim (clamped defensively, not
-      // dispatch's own comment at mount.ts:1751-1758 about "only right by luck"): every op
-      // `buildQuestionRuling` mints is either a MARK change (touches no position) or an APPEND
-      // at the doc's live end (buildComment's thread island), so nothing precedes `before` that
-      // this write could have moved.
+      // with nothing live to snapshot. Safe to restore verbatim: every op `buildQuestionRuling`
+      // mints is either a MARK change (touches no position) or an APPEND at the doc's live end
+      // (buildComment's thread island), so nothing precedes `before` that this write could have
+      // moved.
+      //
+      // Fix round 1 minor: `count`/`clamp` below are measured against `ctx.getDoc()` -- the
+      // PRE-write doc. This is not the same seam `dispatch`'s own comment (mount.ts:1751-1758)
+      // warns about ("only right by luck" once an op changes how many positions precede the
+      // caret): that comment is about a LOCAL, synchronous commit, where `ctx.getDoc()` at the
+      // point of the clamp already reflects the op. Here the write is EXTERNAL (through
+      // `Client`/`Writer`, never `dispatch`), and its own re-render is QUEUED behind this
+      // click's still-open `loop.runExclusive` frame (Finding 3, fix round 1) -- so `count` is
+      // always this block's PRE-write `positionCount`, and since nothing before `before` ever
+      // moves (the paragraph above), `before.lo/hi` are always `<= count` already. The clamp is
+      // therefore a genuine no-op today, kept only because a caller that ever changed what kind
+      // of ops route through this same tail should not silently lose it -- not because it does
+      // anything against a post-write doc no line here can see yet.
       const count = positionCount(ctx.getDoc());
       const clamp = (n: number): number => Math.max(0, Math.min(n, count));
       writeSelection(before.lo <= count && before.hi <= count ? before : { ...before, lo: clamp(before.lo), hi: clamp(before.hi) });

@@ -9,6 +9,7 @@ import {
   mentionedSeats,
   seatsFromEnvelopes,
   footprintOf,
+  RulingRefusedError,
 } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { h } from "preact";
@@ -2082,13 +2083,28 @@ const load = async (): Promise<void> => {
       // callback in this module. The asker is the question marker's OWN minting agent
       // (`askerSeatOf` in tools/zettel-cli/src/index.ts reads the identical field) -- never
       // session state, never the seat that clicked.
+      //
+      // TWO REFUSAL TYPES, deliberately handled apart (fix round 1, Finding 2). `MintRefusedError`
+      // (writes.ts's `ensureFlushed`) is about EDITOR STATE -- not mounted, or a composition
+      // still open -- so its message ("an edit looks still in progress...") is right for that
+      // and wrong for anything else, which is why `reportRefusal()` is called with NO argument
+      // there: the curated default IS the message. `RulingRefusedError`
+      // (@zettel/marginalia's `buildQuestionRuling`) is about RECORD STATE -- a peer deleted the
+      // question or the option between render and tap -- a different reason entirely, so it is
+      // shown with ITS OWN message (`reportRefusal(err.message)`), never the composition text.
+      // Before this fix `RulingRefusedError`'s predecessor was a bare `Error`, which this catch
+      // could not distinguish from a genuine bug: it rethrew, escaping `mount.ts`'s
+      // `handleOptionTap` before its own post-write `writeSelection(before)` ran, so a dead-option
+      // tap both showed the reader nothing AND stranded the caret wherever the button put it.
+      // Swallowing (not rethrowing) either refusal here is what lets that restore still happen.
       onOptionTap: (question, option, optionText) => {
         try {
           if (writer === null) return;
           writer.rule(question, option, question.markerId.agent, optionText);
         } catch (err) {
-          if (!(err instanceof MintRefusedError)) throw err;
-          reportRefusal();
+          if (err instanceof MintRefusedError) { reportRefusal(); return; }
+          if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
+          throw err;
         }
       },
     });

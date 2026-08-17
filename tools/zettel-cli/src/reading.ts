@@ -1,5 +1,5 @@
 import {
-  attributesAt, authorship, serializePositionId,
+  attributesAt, authorship, pidEquals, serializePositionId,
   type Doc, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
@@ -191,6 +191,22 @@ export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
   const rows = computeBodyReadings(doc);
   readingsMemo.set(doc.store, { markOps: doc.markOps, rows });
   return rows;
+};
+
+// Every block sharing `row`'s own effective PARENT -- siblings under the same nested list,
+// INCLUDING `row` itself. `bodyReadings` is memoized (above), so this costs one filter pass
+// over an already-computed reading, not a re-derivation.
+//
+// Used to resolve a cross-sibling mark contest -- `chosen` on a question's own options (fix
+// round 1, Finding 1's amendment, docs/superpowers/specs/2026-08-15-question-cards-design.md,
+// "Singular is a property of the READING"). This needs no `kind=question` check of its own to
+// be correct in practice: `chosen` never appears on anything but a question's option, so
+// "every block sharing this one's parent" already IS "every sibling option" whenever it
+// matters, and for anything else the caller is asking about a mark type siblings never carry.
+export const siblingsOf = (doc: Doc, row: BlockReading): readonly BlockReading[] => {
+  if (row.parent === undefined) return [row];
+  const parent = row.parent;
+  return bodyReadings(doc).filter((r) => r.parent !== undefined && pidEquals(r.parent, parent));
 };
 
 const computeBodyReadings = (doc: Doc): readonly BlockReading[] => {

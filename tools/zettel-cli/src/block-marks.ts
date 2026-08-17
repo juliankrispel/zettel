@@ -1,10 +1,10 @@
 import {
-  isDeleted, isLiveClaim, materialize, offsetOf, pidCompare, resolveAnchor,
+  isDeleted, isLiveClaim, materialize, offsetOf, pidCompare, pidEquals, resolveAmongSiblings, resolveAnchor,
   retiredSet, runLength, serializePositionId,
   type Anchor, type Doc, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
-import type { BlockReading } from "./reading.ts";
+import { siblingsOf, type BlockReading } from "./reading.ts";
 
 // THE READ HALF OF THE MARK VERB (docs/structured-writes.zettel, "five shapes settled").
 //
@@ -288,14 +288,36 @@ export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => 
     const cur = winner.get(op.type);
     if (cur === undefined || pidCompare(op.id, cur.id) > 0) winner.set(op.type, op);
   }
+
+  // CROSS-SIBLING RESOLUTION for `chosen` (fix round 1, Finding 1's amendment -- "Singular is
+  // a property of the READING, not of the record", docs/superpowers/specs/
+  // 2026-08-15-question-cards-design.md). `winner`, above, can only ever see claims that
+  // target THIS block's own marker -- it has no way to know a SIBLING option also carries a
+  // live `chosen` claim, which a union merge of two concurrent rulings legitimately produces
+  // (each writer retired every incumbent it could see, which was none, since neither could see
+  // the other's transaction). `resolveAmongSiblings` (@zettel/model) is the SAME
+  // pidCompare-max fold `packages/view-dom/src/render.ts`'s card uses, fed this block's own
+  // siblings (`siblingsOf`, reading.ts) -- so the card and this reading cannot disagree about
+  // which option won (gate 6). Only queried when there IS more than one sibling to disagree
+  // over; a lone block's ordinary per-offset fold above already covers it.
+  const siblings = siblingsOf(doc, block).map((r) => ({ markerId: r.markerId, markerOffset: r.markerOffset }));
+  const chosenResolution = siblings.length > 1 ? resolveAmongSiblings(doc, "chosen", siblings) : undefined;
+
   for (const op of markerClaims) {
     if (op.action !== "add") continue;
     const w = winner.get(op.type);
+    let effective = w !== undefined && pidCompare(w.id, op.id) === 0;
+    // This block's own claim IS its local winner, but LOSES the cross-sibling contest: show it
+    // shadowed (reusing the existing "(shadowed)" rendering, never a second UI convention),
+    // exactly as a reader already expects for any claim that isn't the one folded.
+    if (effective && op.type === "chosen" && chosenResolution !== undefined) {
+      effective = pidEquals(chosenResolution.winner, block.markerId);
+    }
     state.push({
       mark: serializePositionId(op.id),
       type: op.type,
       value: op.value ?? true,
-      effective: w !== undefined && pidCompare(w.id, op.id) === 0,
+      effective,
     });
   }
 

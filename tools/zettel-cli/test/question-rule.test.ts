@@ -84,6 +84,30 @@ test("rule writes ONE transaction carrying chosen, decided, and a mention of the
   } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
 });
 
+// FIX ROUND 1, FINDING 1: `zettel rule` twice, over the SAME question's two options, must
+// reach a single-winner state -- the identical hole `buildQuestionRuling` (packages/marginalia)
+// had, fixed at that ONE builder both this CLI path and the browser tap mint through. Before
+// the fix, `option`'s `chosen` claim survived a SECOND `rule` on `other`: both options read
+// chosen, two threads, the asker summoned twice.
+test("ruling a different option retires the first: the CLI path reaches a single-winner state, like the builder", () => {
+  const s = seeded();
+  try {
+    zettel("julian", ["rule", s.dir, s.option]);
+    const firstMarks = zettel("julian", ["read", s.dir, "--block", s.option, "--marks"]);
+    assert.match(firstMarks, /chosen/, "fixture: the first rule actually chose `option`");
+
+    zettel("julian", ["rule", s.dir, s.other]);
+
+    const optionMarks = zettel("julian", ["read", s.dir, "--block", s.option, "--marks"]);
+    const otherMarks = zettel("julian", ["read", s.dir, "--block", s.other, "--marks"]);
+    assert.doesNotMatch(optionMarks, /chosen/, "the FIRST option must no longer carry a live chosen claim");
+    assert.match(otherMarks, /chosen/, "the SECOND option must now carry chosen");
+
+    const qMarks = zettel("julian", ["read", s.dir, "--block", s.question, "--marks"]);
+    assert.match(qMarks, /decided/);
+  } finally { rmSync(dirname(s.dir), { recursive: true, force: true }); }
+});
+
 test("a refused rule leaves the txns directory byte-for-byte as it was", () => {
   const s = seeded();
   try {

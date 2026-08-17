@@ -1,13 +1,14 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
-  pidCompare, turnInto, blockTypeAt, isDeleted,
+  pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
   type Path, type Op,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
 import { MENTION_OBJECT } from "./mentions.js";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
+import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -119,6 +120,18 @@ export const questionMarkOps = (
   return ops;
 };
 
+// A ruling refuses when either target names a block the record no longer has -- an ordinary,
+// expected outcome (a peer deleted it between render and tap), not a bug. A DEDICATED type
+// (mirroring tools/newsprint/web/writes.ts's own `MintRefusedError`, for the identical reason:
+// a caller can catch exactly THIS refusal and show it, without mistaking some other, unrelated
+// throw deeper in the ruling's own call chain for "a block went missing" and silently
+// mis-explaining it). Fix round 1, Finding 2: this used to be a bare `Error`, which
+// `main.ts`'s `onOptionTap` catch (built to catch `MintRefusedError` by type, per writes.ts's
+// own doc comment) could not distinguish from a genuine bug -- so it rethrew, the reader saw an
+// uncaught console exception instead of a notice, and the click handler's own caret restore
+// (which runs AFTER the mint) never ran, stranding the caret wherever the tap button put it.
+export class RulingRefusedError extends Error {}
+
 export interface RulingInput {
   readonly question: RulingTarget;
   readonly option: RulingTarget;
@@ -126,6 +139,77 @@ export interface RulingInput {
   readonly asker: string;
   readonly optionText: string;
 }
+
+// Every LIVE sibling OPTION offset under `questionId`'s own two-hop nested list -- the SAME
+// walk `decorateQuestion` (packages/view-dom/src/render.ts) performs over the projected tree
+// to find a question's options, not a second derivation of it. This needs `project()`
+// (`@zettel/projection`), not a model-only resolution: the ordinary, unindented case parents a
+// list-item via the run's OWN `.parent` field at birth, never a `parent` MARK override, and
+// `attributesAt`/`parentAt` see only mark overrides -- only `project`'s containment corrections
+// resolve both halves (see packages/model/src/marks.ts's `parentAt` doc comment, and
+// docs/effective-parent-vs-run-parent, for the class of bug that follows from forgetting this).
+//
+// Returns an EMPTY array if the question cannot be found in the projected tree (should not
+// happen here -- `buildQuestionRuling`'s own `live()` already proved the question's marker is
+// live and resolvable before this ever runs -- but a caller that gets nothing back degrades to
+// retiring only the tapped option, never worse than before this fix).
+const siblingOptionOffsets = (doc: Doc, questionId: PositionId): readonly number[] => {
+  const findBlock = (nodes: readonly ChildNode[]): BlockNode | undefined => {
+    for (const n of nodes) {
+      if (n.kind === "block" && pidEquals(n.id, questionId)) return n;
+      const found = findBlock(n.children);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  const question = findBlock(project(doc).children);
+  if (question === undefined) return [];
+  const out: number[] = [];
+  for (const list of question.children) {
+    for (const opt of list.children) {
+      if (opt.blockType !== "list-item") continue; // mirrors decorateQuestion's own filter
+      const off = offsetOf(doc, opt.id);
+      if (off !== null) out.push(off);
+    }
+  }
+  return out;
+};
+
+/**
+ * THE SINGLE-WINNER RULE (fix round 1, Finding 1). `questionMarkOps` retires only incumbents
+ * covering the TAPPED offset -- correct within one block (and still exactly right for
+ * `status`, which has nowhere else to live), but a `chosen` claim on a SIBLING option is a
+ * DIFFERENT offset entirely, invisible to that scan. Tapping option A then option B left BOTH
+ * marked `chosen`: two winners, two threads, the asker summoned twice -- a record-level defect,
+ * not a rendering one (`[data-z-chosen]` is real, `decorateQuestion` just showed the first DOM
+ * match).
+ *
+ * The spec: the card always shows THE CURRENT ruling, singular; re-ruling is a new attributed
+ * act, not an additional one. So this retires every LIVE `chosen` claim across EVERY sibling
+ * option of the question `option` belongs to (via `siblingOptionOffsets`), then adds the new
+ * claim at `option`'s own offset -- same retire-then-add shape `questionMarkOps` uses, widened
+ * to the question's whole option set rather than one offset.
+ *
+ * Used by `buildQuestionRuling` alone: `zettel rule` (tools/zettel-cli) and the browser tap
+ * both mint through `Client.rule` -> this builder, so fixing it here fixes both by construction
+ * -- there is no second copy of the ruling logic for the CLI to drift from.
+ */
+const chosenMarkOps = (doc: Doc, alloc: Allocator, question: RulingTarget, option: RulingTarget): Op[] => {
+  const already = retiredSet(doc.markOps);
+  const siblings = new Set<number>(siblingOptionOffsets(doc, question.markerId));
+  siblings.add(option.markerOffset); // belt and suspenders: the tapped option itself, always
+  const coversASibling = (op: MarkOp): boolean => {
+    const s = resolveAnchor(doc, op.start);
+    const e = resolveAnchor(doc, op.end);
+    for (const off of siblings) if (s <= off && off < e) return true;
+    return false;
+  };
+  const incumbents = doc.markOps.filter((op) => isLiveClaim(op, already) && op.type === "chosen" && coversASibling(op));
+  const ids = alloc.alloc(incumbents.length + 1);
+  const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!));
+  ops.push(addMark(doc, option.markerOffset, option.markerOffset + 1, "chosen", ids[incumbents.length]!, true));
+  return ops;
+};
 
 /**
  * THE TAP: three acts, one transaction.
@@ -158,14 +242,14 @@ export const buildQuestionRuling = (
 ): { txn: Transaction; thread: string } => {
   const live = (name: string, t: RulingTarget): RulingTarget => {
     if (isDeleted(doc, t.markerId)) {
-      throw new Error(
+      throw new RulingRefusedError(
         `zettel: the ${name} block was removed from this record — nothing was written. ` +
         "Re-read the record for a live handle.",
       );
     }
     const markerOffset = offsetOf(doc, t.markerId);
     if (markerOffset === null) {
-      throw new Error(
+      throw new RulingRefusedError(
         `zettel: the ${name} block was never seen in this record — nothing was written. ` +
         "Re-read the record for a live handle.",
       );
@@ -176,7 +260,7 @@ export const buildQuestionRuling = (
   const question = live("question", input.question);
   const option = live("option", input.option);
 
-  const chosenOps = questionMarkOps(doc, alloc, option, "chosen", true);
+  const chosenOps = chosenMarkOps(doc, alloc, question, option);
   const statusOps = questionMarkOps(doc, alloc, question, "status", "decided");
 
   const comment = buildComment(doc, agent, alloc, question.markerOffset, question.markerOffset + 1);

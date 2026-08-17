@@ -1,4 +1,4 @@
-import { attributesAt, canonicalJson, markAuthorOf, offsetOf, serializePositionId, EMPTY_ATTRS, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { attributesAt, canonicalJson, markAuthorOf, offsetOf, pidEquals, resolveAmongSiblings, serializePositionId, EMPTY_ATTRS, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -114,6 +114,12 @@ const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
 const QUESTION_TAP_ATTR = "data-z-option-tap";
 const QUESTION_ASKED_ATTR = "data-z-question-asked";
 const QUESTION_RULED_ATTR = "data-z-question-ruled";
+// Fix round 1's amendment (Finding 1, concurrent half): set on the QUESTION when more than one
+// sibling option carries a live `chosen` claim at once -- two hands ruled concurrently, a union
+// merge neither writer could have prevented (see `resolveAmongSiblings`, @zettel/model). A
+// stable hook so a reader (CSS, or a test) can ask "was this decided by one hand or two"
+// without parsing the ruled span's own text.
+const QUESTION_CONTESTED_ATTR = "data-z-question-contested";
 const OPTION_RECOMMENDED_LABEL_ATTR = "data-z-option-recommended-label";
 // A shared marker every question-card-OWNED node carries, in ADDITION to its own specific
 // attribute above -- so reconcile.ts's partitionChildren (which owns the generic inline-content
@@ -165,6 +171,7 @@ const directChildWithAttr = (el: HTMLElement, attr: string): HTMLElement | undef
 const clearQuestionDecoration = (el: HTMLElement, b: BlockNode): void => {
   el.classList.remove("z-question-card");
   el.removeAttribute("data-z-question");
+  el.removeAttribute(QUESTION_CONTESTED_ATTR);
   directChildWithAttr(el, QUESTION_ASKED_ATTR)?.remove();
   directChildWithAttr(el, QUESTION_RULED_ATTR)?.remove();
   for (const optionsList of b.children) {
@@ -267,8 +274,17 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   // option list-items. `opt.blockType !== "list-item"` (Finding 2 bonus) skips anything else
   // nested there -- e.g. an explanatory blockquote under the question -- so it never gets
   // treated as a choosable option.
+  //
+  // `data-z-chosen` is NOT set inside this loop (fix round 1, Finding 1's amendment). The
+  // record may lawfully hold more than one live `chosen` among the sibling options -- two
+  // seats on two replicas each retiring every incumbent THEY could see (none) and adding their
+  // own claim, unioned by a merge neither writer's transaction disagrees about being correct.
+  // Setting the attribute on every option with a locally-true `chosen` (the OLD shape) let
+  // arrival order decide which one a reader saw as "the" winner -- DOM order wearing a truth
+  // costume. This loop only COLLECTS candidates; the winner is resolved once, after it, by
+  // `resolveAmongSiblings` (the SAME pidCompare-max fold `zettel read --marks` uses).
   let recommendedEl: HTMLElement | undefined;
-  let chosenAgent: string | undefined;
+  const optionCandidates: { el: HTMLElement; markerId: PositionId; markerOffset: number }[] = [];
   for (const optionsList of b.children) {
     for (const opt of optionsList.children) {
       if (opt.blockType !== "list-item") continue;
@@ -278,15 +294,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
       if (optOff === null) continue;
       const optAttrs = attributesAt(doc, optOff);
       optEl.setAttribute("data-z-option", "true");
-      if (optAttrs["chosen"] === true) {
-        optEl.setAttribute("data-z-chosen", "true");
-        // The CHOOSING hand is the winning `chosen` claim's OWN author -- markAuthorOf folds
-        // doc.markOps with the identical LWW rule attributesAt itself uses
-        // (packages/model/src/attribution.ts:42-54), so this is the SAME derivation
-        // `zettel read --marks` would show, not a second one built by hand here.
-        const agent = markAuthorOf(doc, optOff, "chosen");
-        if (agent !== undefined) chosenAgent = agent;
-      }
+      optionCandidates.push({ el: optEl, markerId: opt.id, markerOffset: optOff });
       if (optAttrs["recommended"] === true) {
         optEl.setAttribute("data-z-recommended", "true");
         const label = document.createElement("span");
@@ -301,6 +309,29 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
     }
   }
 
+  // THE RESOLVED RULING -- singular is a property of the READING, not the record (fix round
+  // 1, Finding 1's amendment). `resolveAmongSiblings` (@zettel/model) is the pidCompare-max
+  // fold across every LIVE `chosen` claim among THIS question's own options -- the identical
+  // fold `zettel read --marks` (tools/zettel-cli/src/block-marks.ts) uses, so the two surfaces
+  // cannot disagree about which option won (gate 6). `data-z-chosen` is set on exactly ONE
+  // option: the resolved winner, never every option that happens to carry a live claim.
+  const resolved = resolveAmongSiblings(doc, "chosen", optionCandidates.map((c) => ({ markerId: c.markerId, markerOffset: c.markerOffset })));
+  let chosenAgent: string | undefined;
+  let contested = false;
+  if (resolved !== undefined) {
+    contested = resolved.contested;
+    const winnerEntry = optionCandidates.find((c) => pidEquals(c.markerId, resolved.winner));
+    if (winnerEntry !== undefined) {
+      winnerEntry.el.setAttribute("data-z-chosen", "true");
+      // The CHOOSING hand is the winning `chosen` claim's OWN author -- markAuthorOf folds
+      // doc.markOps with the identical LWW rule attributesAt itself uses
+      // (packages/model/src/attribution.ts:42-54), so this is the SAME derivation
+      // `zettel read --marks` would show, not a second one built by hand here.
+      chosenAgent = markAuthorOf(doc, winnerEntry.markerOffset, "chosen");
+    }
+  }
+  if (contested) el.setAttribute(QUESTION_CONTESTED_ATTR, "true");
+
   // THE RECOMMENDATION RENDERS FIRST -- reordered in the RENDERING only. This moves an
   // already-built DOM node inside its already-built parent; it never touches b.children or
   // writes anything back to doc. Re-ordering the record to suit a view is exactly the
@@ -311,12 +342,17 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
 
   // ONCE DECIDED, THE CHOOSING HAND. An open question has no ruling to show and must not
   // invent one, so this only fires when status is "decided" AND a live `chosen` claim was
-  // actually found above.
+  // actually found above. When CONTESTED (two hands ruled concurrently -- a union merge, not
+  // a mistake), the card names the resolved winner AND says so plainly rather than showing
+  // both options as equally chosen or hiding the concurrency (spec: "renders the situation
+  // honestly").
   if (status === "decided" && chosenAgent !== undefined) {
     const ruled = document.createElement("span");
     ruled.setAttribute(QUESTION_RULED_ATTR, "true");
     ruled.setAttribute(CARD_PART_ATTR, "true");
-    ruled.textContent = `Decided by ${chosenAgent}`;
+    ruled.textContent = contested
+      ? `Decided by ${chosenAgent} — ruled concurrently by more than one hand`
+      : `Decided by ${chosenAgent}`;
     el.insertBefore(ruled, asked.nextSibling);
   }
 };

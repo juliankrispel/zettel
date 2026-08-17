@@ -9,12 +9,14 @@
     "@zettel/model": "workspace:*",
     "@zettel/island-comment": "workspace:*",
     "@zettel/island-gloss": "workspace:*",
-    "@zettel/markdown": "workspace:*"
+    "@zettel/markdown": "workspace:*",
+    "@zettel/projection": "workspace:*"
   },
   "devDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/island-comment": "workspace:*",
     "@zettel/island-gloss": "workspace:*",
-    "@zettel/markdown": "workspace:*"
+    "@zettel/markdown": "workspace:*",
+    "@zettel/projection": "workspace:*"
   }
 }
