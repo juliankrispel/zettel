@@ -2075,6 +2075,22 @@ const load = async (): Promise<void> => {
       // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
       // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
       onRepaint: paintSurface,
+      // Task 6: the tap. A click on a question card's option button reaches here already
+      // resolved to the QUESTION's and the chosen OPTION's own markers (mount's own DOM->model
+      // translation) plus the option's rendered text -- this callback's only job is minting,
+      // through the one write door (`writer.rule`), same refusal shape as every other write
+      // callback in this module. The asker is the question marker's OWN minting agent
+      // (`askerSeatOf` in tools/zettel-cli/src/index.ts reads the identical field) -- never
+      // session state, never the seat that clicked.
+      onOptionTap: (question, option, optionText) => {
+        try {
+          if (writer === null) return;
+          writer.rule(question, option, question.markerId.agent, optionText);
+        } catch (err) {
+          if (!(err instanceof MintRefusedError)) throw err;
+          reportRefusal();
+        }
+      },
     });
     // THE PREVIEW IS ATTACHED PER MOUNT, and torn down with it. It listens on the editor host, so
     // a detach that outlived its editor would keep a dead node's listeners alive and hand the next

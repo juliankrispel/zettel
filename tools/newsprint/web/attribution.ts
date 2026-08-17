@@ -297,6 +297,54 @@ export const applyBlockCaptions = (
   }
 };
 
+/**
+ * The card's TIME (Task 6, docs/question-cards spec). `packages/view-dom` renders the HAND
+ * (`decorateQuestion`, from ids already in the `Doc`) but cannot render the TIME: `Doc` is
+ * `{ store, markOps }` with no timestamps, and `MarkOp` carries none either -- a claimed time
+ * lives only in a txn envelope's `meta.time`, and CLAUDE.md forbids wall-clock time inside Doc
+ * content, so threading a time map into `render()` would smuggle envelope data into a pure
+ * projection: the second attribution path the spec forbids. This is the ONE additional consumer
+ * of the SAME `AttributionIndex`/`blockCaptions` this file already builds for every other
+ * caption on the surface -- no new derivation, no new path.
+ *
+ * `[data-z-question-asked]` is decorated with the QUESTION's OWN block caption (the block whose
+ * marker+text run is the question's own prose -- exactly what `blockCaptions` reports for that
+ * block, the same fold every other captioned block on this surface reads by). `[data-z-question-
+ * ruled]`, when present (only once `data-z-question="decided"` and a live `chosen` claim exist --
+ * see `decorateQuestion`'s own guard), is decorated with the CHOSEN OPTION's own block caption --
+ * found via `[data-z-chosen]`, the same attribute `decorateQuestion` already sets on it, so this
+ * function re-derives no "which option won" logic of its own.
+ *
+ * Sets `data-attribution-time`/`title`/`aria-label`, the SAME trio `applyBlockCaptions` sets on
+ * every `[data-z]` block -- so a reader (or a test) reads a question card's time exactly where it
+ * already reads every other block's, not through a second convention grown just for cards.
+ *
+ * Idempotent and re-applied on every paint (called from `paintNow`, below, right after
+ * `applyBlockCaptions`): `decorateQuestion` rebuilds the asked/ruled spans FROM SCRATCH on every
+ * reconcile pass (`clearQuestionDecoration` removes them, a fresh render re-creates them), so a
+ * time set once at initial mount would not survive the next edit anywhere in the document.
+ */
+export const applyQuestionCardTimes = (editorEl: HTMLElement, doc: Doc, index: AttributionIndex, now?: number): void => {
+  const captions = new Map(blockCaptions(doc, index).map((c) => [c.blockId, c] as const));
+  const decorate = (el: HTMLElement, blockKey: string | undefined): void => {
+    const caption = blockKey === undefined ? undefined : captions.get(blockKey);
+    const time = formatClaimedTime(caption?.time, now);
+    el.setAttribute("data-attribution-time", time.text);
+    el.setAttribute("title", time.exact);
+    el.setAttribute("aria-label", time.exact);
+  };
+  for (const question of editorEl.querySelectorAll<HTMLElement>("[data-z-question]")) {
+    const questionKey = question.dataset["z"];
+    const asked = question.querySelector<HTMLElement>("[data-z-question-asked]");
+    if (asked !== null) decorate(asked, questionKey);
+    const ruled = question.querySelector<HTMLElement>("[data-z-question-ruled]");
+    if (ruled !== null) {
+      const chosen = question.querySelector<HTMLElement>("[data-z-chosen]");
+      decorate(ruled, chosen?.dataset["z"]);
+    }
+  }
+};
+
 const hoverState = new WeakMap<HTMLElement, HTMLElement | null>();
 const hoverCleanup = new WeakMap<HTMLElement, () => void>();
 
@@ -374,6 +422,9 @@ export const createAttributionPainter = (opts: {
     const index = opts.index();
     renderMastheadAttribution(opts.mastheadEl, mastheadAttribution(d, index));
     applyBlockCaptions(opts.editorEl, blockCaptions(d, index), undefined, opts.lit?.() ?? new Set());
+    // Task 6: one more consumer of the SAME index this paint already built -- see
+    // `applyQuestionCardTimes`'s own doc comment for why this can't live in view-dom.
+    applyQuestionCardTimes(opts.editorEl, d, index);
     if (!hoverInstalled) {
       syncHoverCaption(opts.editorEl);
       hoverInstalled = true;

@@ -1,4 +1,4 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -334,6 +334,16 @@ export const createEditor = (opts?: {
   // notion of "what may this surface do" derives these booleans itself and passes the ANSWER --
   // neither this layer nor view-dom learns the question.
   capabilities?: MountCapabilities;
+  // Pass-through to core view-dom `mount`'s own `onOptionTap` option (see mount.ts) -- NOT a
+  // new view-dom surface, just re-exposing the existing one at this layer. Fires with the
+  // QUESTION's and the chosen OPTION's own markers, resolved from a click on a question card's
+  // option button; mints nothing itself (see mount.ts's doc comment for why). Omitted -> a tap
+  // does nothing beyond the preventDefault that stops the browser placing a caret in it.
+  onOptionTap?: (
+    question: { markerId: PositionId; markerOffset: number },
+    option: { markerId: PositionId; markerOffset: number },
+    optionText: string,
+  ) => void;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
@@ -417,12 +427,18 @@ export const createEditor = (opts?: {
         onSkip?: SkipSink;
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
+        onOptionTap?: (
+          question: { markerId: PositionId; markerOffset: number },
+          option: { markerId: PositionId; markerOffset: number },
+          optionText: string,
+        ) => void;
       } = { agent, decorations };
       if (opts?.alloc !== undefined) mountOpts.alloc = opts.alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
+      if (opts?.onOptionTap !== undefined) mountOpts.onOptionTap = opts.onOptionTap;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       return editor;

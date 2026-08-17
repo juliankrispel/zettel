@@ -32,7 +32,7 @@ registerFigureIsland();
 
 import { createEditor, type Editor } from "@zettel/editor";
 import { isBodyBlock } from "@zettel/marginalia";
-import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
+import type { Allocator, Doc, PositionId, Skip, SkipCode, SkipSink } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { decorationsFor } from "./threads.ts";
 import { decorateActiveAnchor, handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
@@ -150,12 +150,22 @@ export const mountConversation = (opts: {
   // is exactly the reference this call itself cannot supply (the FIRST `paint()` below runs
   // before `mountConversation` has returned to its caller).
   readonly onRepaint?: () => void;
+  // Forwarded to `createEditor`'s own `onOptionTap` (Task 6), which threads it to view-dom
+  // `mount`'s `onOptionTap` -- the tap on a question card's option button, resolved to the
+  // QUESTION's and the chosen OPTION's own markers. Omitted -> a tap does nothing beyond the
+  // preventDefault mount's own click handler already applies.
+  readonly onOptionTap?: (
+    question: { markerId: PositionId; markerOffset: number },
+    option: { markerId: PositionId; markerOffset: number },
+    optionText: string,
+  ) => void;
 }): Editor => {
   const editor = createEditor({
     agent: opts.agent,
     doc: opts.doc,
     ...(opts.alloc !== undefined ? { alloc: opts.alloc } : {}),
     ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
+    ...(opts.onOptionTap !== undefined ? { onOptionTap: opts.onOptionTap } : {}),
     showBlock: isBodyBlock,
     decorations: (doc) => [
       ...decorationsFor(doc),

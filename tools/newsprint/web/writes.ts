@@ -40,7 +40,7 @@
 //      session.
 import type { Editor } from "@zettel/editor";
 import { boundaryAfterBlock } from "@zettel/editor";
-import { parseMentions, type ReplyInputBlock } from "@zettel/marginalia";
+import { parseMentions, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
 import type { Doc, Transaction } from "@zettel/model";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
@@ -110,6 +110,11 @@ export interface Writer {
   // In-place edit. The reply's range is derived from `replyHandle` inside the builder, at the
   // moment the mint runs -- never captured when the edit opened on screen (ADR 024).
   editReplyBlocks(thread: string, replyHandle: string, blocks: readonly ReplyInputBlock[]): void;
+  // THE TAP (Task 6, docs/question-cards spec): one transaction, three acts (chosen mark,
+  // status=decided mark, thread+reply) -- see `buildQuestionRuling`'s own doc comment
+  // (@zettel/marginalia's comments.ts) for why they cannot be three separate write-door calls.
+  // Returns the thread handle, same shape as `comment` above.
+  rule(question: RulingTarget, option: RulingTarget, asker: string, optionText: string): string;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -216,6 +221,12 @@ export const createWriter = (deps: WriteDeps): Writer => {
       const inserted = client.insertImage(src, alt, "editor/image", at);
       postAndApply(inserted.file);
       return inserted.block;
+    },
+    rule(question, option, asker, optionText) {
+      ensureFlushed();
+      const { file, thread } = client.rule({ question, option, asker, optionText }, "editor/rule");
+      postAndApply(file);
+      return thread;
     },
   };
 };

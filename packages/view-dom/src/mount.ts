@@ -451,6 +451,20 @@ export const mount = (
     // omitted) -> today's behaviour, exactly. The document surface passes nothing and is
     // therefore untouched by this option's existence.
     capabilities?: MountCapabilities;
+    // Question-card tap (Task 6, docs/question-cards spec): fires when a reader clicks an
+    // option's "Choose this option" button (render.ts's `data-z-option-tap`). mount resolves
+    // the click into the QUESTION's and the chosen OPTION's own markers -- the one DOM->model
+    // translation only this closure's OffsetMap can do -- and this option's rendered text
+    // (`blockTextOf`, the SAME reader `domPointToOffset` uses, never `el.textContent`). mount
+    // mints NOTHING itself: the write needs a `Client` and a seat, both host concerns, so this
+    // hands the resolved targets to the host and lets it mint through its own one write door
+    // (tools/newsprint/web/writes.ts's `Writer.rule`). Omitted -> a tap on the button does
+    // nothing beyond the `preventDefault` that stops the browser from placing a caret in it.
+    onOptionTap?: (
+      question: { markerId: PositionId; markerOffset: number },
+      option: { markerId: PositionId; markerOffset: number },
+      optionText: string,
+    ) => void;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -1778,6 +1792,59 @@ export const mount = (
       if (typeof current !== "boolean") return;
       const before = resolveRange() ?? caretFallback(doc);
       dispatch(addMark(doc, off, off + 1, "checked", alloc.alloc(1)[0]!, !current), { select: before });
+    };
+
+    // Question-card tap (Task 6): resolves a click on an option's "Choose this option" button
+    // (render.ts's `data-z-option-tap`) into the QUESTION's and the chosen OPTION's own markers,
+    // then hands them to `opts.onOptionTap` -- the host mints through its own write door, this
+    // closure only ever reads.
+    //
+    // Deliberately NOT `toggleTaskCheckbox`'s `offsetOf(...) === null` guard, above: it is safe
+    // THERE only because the very next line bails unless `attributesAt(...)["checked"]` is a
+    // boolean -- an accidental second liveness check riding along with a real one. The tap has
+    // no such backstop, and `buildQuestionRuling` (@zettel/marginalia's comments.ts) already
+    // owns the one correct liveness test (`isDeleted`), re-resolving each target's offset itself
+    // and refusing to mint anything before either target is touched if either block was removed.
+    // A caller-side `offsetOf(...) === null` guard here would silently no-op instead of
+    // surfacing that refusal -- see that builder's own doc comment ("the CALLER's markerOffset
+    // is trusted only as far as isDeleted, then discarded"). The `?? 0` below is exactly that
+    // discarding: the offset this closure computes is dead weight to the builder, which
+    // re-derives its own from `markerId` the moment it re-proves liveness; kept only because the
+    // `RulingTarget` shape names both fields.
+    const handleOptionTap = (btn: HTMLElement): void => {
+      if (opts?.onOptionTap === undefined) return;
+      const optionEl = btn.closest("[data-z]");
+      if (!(optionEl instanceof HTMLElement) || !hostEl.contains(optionEl)) return;
+      const optionEntry = map.blocks.get(optionEl);
+      if (optionEntry === undefined) return;
+      const questionEl = optionEl.closest("[data-z-question]");
+      if (!(questionEl instanceof HTMLElement) || !hostEl.contains(questionEl)) return;
+      const questionEntry = map.blocks.get(questionEl);
+      if (questionEntry === undefined) return;
+
+      const doc = ctx.getDoc();
+      const before = resolveRange() ?? caretFallback(doc);
+
+      opts.onOptionTap(
+        { markerId: questionEntry.markerId, markerOffset: offsetOf(doc, questionEntry.markerId) ?? 0 },
+        { markerId: optionEntry.markerId, markerOffset: offsetOf(doc, optionEntry.markerId) ?? 0 },
+        blockTextOf(optionEntry),
+      );
+
+      // The caret home, restored by NAME (`before`, captured above this write ever ran) rather
+      // than reconstructed from whatever the DOM reports afterward: a real `<button>` can steal
+      // focus off the contenteditable host on click even with this handler's own
+      // `e.preventDefault()` -- that cancels only 'click's default, and focus already moved on
+      // 'mousedown's, before this handler ever runs -- which would leave the host's own
+      // post-write anchor-based restore (`MountHandle.setDoc`'s `debugSnapshotCaretAsAnchor`)
+      // with nothing live to snapshot. Safe to restore verbatim (clamped defensively, not
+      // dispatch's own comment at mount.ts:1751-1758 about "only right by luck"): every op
+      // `buildQuestionRuling` mints is either a MARK change (touches no position) or an APPEND
+      // at the doc's live end (buildComment's thread island), so nothing precedes `before` that
+      // this write could have moved.
+      const count = positionCount(ctx.getDoc());
+      const clamp = (n: number): number => Math.max(0, Math.min(n, count));
+      writeSelection(before.lo <= count && before.hi <= count ? before : { ...before, lo: clamp(before.lo), hi: clamp(before.hi) });
     };
 
     // The caret's current bold/italic marks, projected from attributesAt (which
@@ -3398,10 +3465,18 @@ export const mount = (
 
     const onClick = (e: MouseEvent): void => {
       const target = e.target;
-      if (!(target instanceof HTMLInputElement) || target.getAttribute("data-z-task-checkbox") !== "true") return;
-      e.preventDefault();
-      if (isForeign(target)) return;
-      loop.runExclusive(() => toggleTaskCheckbox(target));
+      if (target instanceof HTMLInputElement && target.getAttribute("data-z-task-checkbox") === "true") {
+        e.preventDefault();
+        if (isForeign(target)) return;
+        loop.runExclusive(() => toggleTaskCheckbox(target));
+        return;
+      }
+      if (target instanceof HTMLElement && target.getAttribute("data-z-option-tap") === "true") {
+        e.preventDefault(); // before the browser can place a caret in it
+        if (isForeign(target)) return;
+        loop.runExclusive(() => handleOptionTap(target));
+        return;
+      }
     };
 
     // Walks `el`'s DOM subtree collecting the LIVE leaf nodes at the exact granularity
