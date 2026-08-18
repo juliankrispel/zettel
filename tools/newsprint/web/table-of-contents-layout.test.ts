@@ -33,7 +33,7 @@ test("wide contents is only the serif title list, with compact chrome removed", 
   expect(wideRules).toMatch(
     /\.contents-list\s*\{[^}]*display:\s*block;[^}]*line-height:\s*1em;/s,
   );
-  expect(wideRules).toMatch(/\.contents-link\s*\{[^}]*padding:\s*0\.24rem 0\.3rem;/s);
+  expect(wideRules).toMatch(/\.contents-link\s*\{[^}]*padding:\s*0\.32rem 0\.45rem;/s);
   // NO LONGER SCOPED TO A CLOSED DOCK. The outline shrank into dashes when the pane opened,
   // because the rail moved into this lane and it had to get out of the way; the rail is gone, so
   // width is the only condition. The rule itself is unchanged -- what it is conditional ON is.
@@ -45,9 +45,32 @@ test("wide contents is only the serif title list, with compact chrome removed", 
     .map((m) => m[0])
     .filter((selector) => selector.includes("is-dock-open"));
   expect(dockScopedOutline, "the outline must not depend on whether a pane is open").toEqual([]);
-  expect(wideRules).toMatch(/\.contents-link-label\s*\{[^}]*font-size:\s*0\.62rem;[^}]*line-height:\s*1;/s);
+  expect(wideRules).toMatch(/\.contents-link-label\s*\{[^}]*font-size:\s*0\.72rem;[^}]*line-height:\s*1\.3;/s);
   expect(wideRules).toMatch(/\.contents-link::before\s*\{ display: none; \}/);
   expect(css).not.toMatch(/\.contents-(?:summary|count|sidebar-heading)/);
+});
+
+test("expanded contents uses Newsprint's pane language and a compact editorial rhythm", () => {
+  const wideRules = css.slice(css.indexOf("@media (min-width: 72rem)"));
+  expect(wideRules).toMatch(/\.contents-heading\s*\{[^}]*font-family:\s*"SF Mono"[^}]*text-transform:\s*uppercase;/s);
+  expect(wideRules).toMatch(/\.contents-heading\s*\{[^}]*font-size:\s*0\.6rem;[^}]*letter-spacing:\s*0\.14em;/s);
+  expect(wideRules).toMatch(/\.contents-link-label\s*\{[^}]*font-size:\s*0\.72rem;[^}]*line-height:\s*1\.3;/s);
+  expect(wideRules).toMatch(/\.contents-link\s*\{[^}]*padding:\s*0\.32rem 0\.45rem;/s);
+});
+
+test("contents, the document measure, and the documents drawer animate as one left-side change", () => {
+  expect(css).toMatch(/#contents\s*\{[^}]*transition:[^}]*opacity[^}]*transform/s);
+  expect(css).toMatch(/#left-pane\s*\{[^}]*transform:\s*translate3d\(-100%,\s*0,\s*0\)[^}]*transition:[^}]*transform/s);
+  expect(css).toMatch(/body\.is-left-open #left-pane\s*\{[^}]*transform:\s*translate3d\(0,\s*0,\s*0\)/s);
+  expect(css).toMatch(/body\.is-left-open #contents\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
+  expect(css).toMatch(/\.measure\s*\{[^}]*transition:[^}]*padding-left/s);
+});
+
+test("the fold control stays visible and reachable in both directions", () => {
+  const toggle = /\n#contents-toggle\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
+  expect(toggle).toMatch(/left:\s*max\(/s);
+  expect(toggle).toMatch(/opacity:\s*0\.72/);
+  expect(css).not.toMatch(/\.measure:hover ~ #contents-toggle/);
 });
 
 test("wide contents makes vertical overflow explicit", () => {

@@ -27,11 +27,11 @@ const bootRoot = (...names: readonly string[]): string => {
   return root;
 };
 
-const serving = async (
-  root: string,
+const servingFrom = async (
+  roots: readonly string[],
   opts: Parameters<typeof serveRoots>[1] = {},
 ): Promise<{ base: string; stop: () => Promise<void> }> => {
-  const server: Server = serveRoots(() => ({ kind: "ok", roots: [root] }), opts);
+  const server: Server = serveRoots(() => ({ kind: "ok", roots }), opts);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return {
@@ -39,6 +39,9 @@ const serving = async (
     stop: () => new Promise<void>((r) => server.close(() => r())),
   };
 };
+
+const serving = (root: string, opts: Parameters<typeof serveRoots>[1] = {}) =>
+  servingFrom([root], opts);
 
 /** Read SSE frames for a bounded window, then hang up. Never waits on a frame that may not come. */
 const framesFor = async (url: string, ms = 250): Promise<{ event: string; data: any }[]> => {
@@ -124,9 +127,23 @@ test("GET / is the shelf: every document in the roots, worked out from disk", as
   const root = bootRoot("margin", "roadmap");
   const { base, stop } = await serving(root);
   try {
-    const shelf = (await (await fetch(`${base}/`)).json()) as { name: string; path: string }[];
+    const shelf = (await (await fetch(`${base}/`)).json()) as { name: string; path: string; root: string }[];
     assert.deepEqual(shelf.map((d) => d.name).sort(), ["margin", "roadmap"]);
     assert.ok(shelf.every((d) => d.path.startsWith(root)), "every path is under the roots it was asked about");
+    assert.ok(shelf.every((d) => d.root === root), "every row names the configured root that owns it");
+  } finally { await stop(); }
+});
+
+test("GET / preserves configured ownership when the shelf spans more than one root", async () => {
+  const notes = bootRoot("margin", "ideas");
+  const projects = bootRoot("roadmap");
+  const { base, stop } = await servingFrom([notes, projects]);
+  try {
+    const shelf = (await (await fetch(`${base}/`)).json()) as { name: string; root: string }[];
+    const rootsByName = new Map(shelf.map((doc) => [doc.name, doc.root]));
+    assert.equal(rootsByName.get("margin"), notes);
+    assert.equal(rootsByName.get("ideas"), notes);
+    assert.equal(rootsByName.get("roadmap"), projects);
   } finally { await stop(); }
 });
 

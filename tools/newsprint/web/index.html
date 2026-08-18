@@ -101,16 +101,18 @@
          failed, and nothing is created until a reader runs a command themselves in a terminal.
          Hidden until there is an offer to show; dismissing empties it, leaving nothing behind. -->
     <div id="record-link-offer" role="status" aria-live="polite" hidden></div>
-    <!-- THE LEFT PANE. Closed by default and absent from the layout when closed; the menu glyph
-         in the masthead opens it. It is a sibling of `.measure`, not a child, because it claims
-         real space from the page rather than floating over the prose -- the same rule the right
-         pane follows, and the reason the reading column re-centres instead of sliding under. -->
-    <aside id="left-pane" aria-label="documents on this server" hidden></aside>
+    <!-- THE LEFT PANE. Closed by default but kept in the rendered tree so its transform can carry
+         the reader continuously between contents and documents. `inert` makes the off-screen
+         pane absent from keyboard and assistive-tech navigation without `display:none` cutting
+         the transition short. It is a sibling of `.measure`, because an open pane claims real
+         space from the page rather than floating over the prose. -->
+    <aside id="left-pane" aria-label="documents on this server" aria-hidden="true" inert></aside>
     <!-- The contents pane's own edge and its fold. The handle sits OUTSIDE the outline so it can
          span the viewport below the masthead whatever the outline's own height is -- the same
          reason `#pane-resize` sits outside the right pane's scroll box. -->
     <div id="contents-resize"></div>
-    <button id="contents-toggle" type="button" aria-controls="contents" aria-expanded="true">
+    <button id="contents-toggle" type="button" aria-controls="contents" aria-expanded="true"
+      aria-label="Collapse contents" title="Collapse contents">
       <span aria-hidden="true">‹</span>
     </button>
     <div class="measure">

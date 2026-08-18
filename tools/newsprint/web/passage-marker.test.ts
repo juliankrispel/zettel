@@ -89,8 +89,8 @@ test("an element arrival animates that element through one native CSS highlight"
     expect(animations.calls[0]!.target).toBe(target);
     expect(animations.calls[0]!.keyframes).toEqual([
       { "--passage-highlight-alpha": "0", offset: 0 },
-      { "--passage-highlight-alpha": "0.58", offset: 0.1 },
-      { "--passage-highlight-alpha": "0.58", offset: 0.8 },
+      { "--passage-highlight-alpha": "1", offset: 0.1 },
+      { "--passage-highlight-alpha": "1", offset: 0.8 },
       { "--passage-highlight-alpha": "0", offset: 1 },
     ]);
     const highlight = api.highlights.get("passage-arrival");

@@ -42,6 +42,7 @@
   --syntax-string-rgb: 47 111 78;
   --syntax-number-rgb: 112 87 164;
   --passage-rgb: 241 188 38;
+  --passage-highlight-strength: 0.42;
   --passage-ink-rgb: 79 64 49;
   --darkroom-rgb: 22 20 17;
   --shadow-rgb: 22 20 17;
@@ -106,7 +107,12 @@
   --syntax-keyword-rgb: 239 150 111;
   --syntax-string-rgb: 139 201 165;
   --syntax-number-rgb: 188 166 236;
-  --passage-rgb: 188 166 236;
+  /* The arrival cue belongs to the same warm ink family as the surrounding darkroom chrome.
+     The former cool purple at 58% read as an opaque selection slab, especially across a wrapped
+     heading and an already-active thread underline. Theme-owned strength keeps the cue luminous
+     without replacing the paper beneath it. */
+  --passage-rgb: 213 160 107;
+  --passage-highlight-strength: 0.3;
   --passage-ink-rgb: 240 218 177;
   --agent-color-strength: 58%;
   --agent-inline-filter: brightness(1.8) saturate(0.72);
@@ -158,6 +164,7 @@ body {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.5rem var(--measure-xpad) 0;
+  transition: padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* THE LANE IS AS WIDE AS WHAT STANDS IN IT. Two things share this gutter -- the attribution lane
@@ -380,8 +387,13 @@ header#masthead {
   max-width: none;
   height: 0;
   margin: 0;
+  opacity: 1;
   transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
+  transition:
+    opacity 160ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.contents-heading { display: none; }
 .contents-list {
   display: flex;
   flex-direction: column;
@@ -482,6 +494,21 @@ header#masthead {
   #contents {
     transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
   }
+  .contents-heading {
+    display: block;
+    box-sizing: border-box;
+    margin: 0 0 0.35rem;
+    padding: 0 0.45rem 0.42rem;
+    border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
+    color: var(--ink-muted);
+    font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    font-size: 0.6rem;
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  body.is-left-collapsed .contents-heading { display: none; }
   body:not(.is-left-collapsed) .contents-list {
     display: block;
     max-height: calc(100dvh - var(--masthead-height, 3.25rem) - 4rem);
@@ -530,7 +557,7 @@ header#masthead {
   body:not(.is-left-collapsed) .contents-link {
     height: auto;
     border-left: 1px solid transparent;
-    padding: 0.24rem 0.3rem;
+    padding: 0.32rem 0.45rem;
     text-align: left;
   }
   body:not(.is-left-collapsed) .contents-link::before { display: none; }
@@ -546,8 +573,8 @@ header#masthead {
     color: var(--ink-subtle);
     opacity: 1;
     padding: 0;
-    font-size: 0.62rem;
-    line-height: 1;
+    font-size: 0.72rem;
+    line-height: 1.3;
     overflow-wrap: anywhere;
     text-overflow: clip;
     white-space: normal;
@@ -1813,6 +1840,7 @@ body {
   --left-reserve: 0px;
   padding-right: var(--right-reserve);
   padding-left: var(--left-reserve);
+  transition: padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* A STEP, NOT A TAPER, and the difference is a defect I shipped for one run.
    Written as `min(paneWidth, spaceLeft)` the reservation SHRANK as the window narrowed while the
@@ -1837,6 +1865,11 @@ body.is-left-open {
     calc((100vw - var(--measure-floor) - var(--left-pane-width, 16rem)) * 1000),
     var(--left-pane-width, 16rem)
   );
+}
+body.is-left-open #contents {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(calc(-100% - var(--zattrib-gap) - 2rem));
 }
 /* The dock already removes its width from body's content box; the measure must not charge for it
    a second time. */
@@ -2115,7 +2148,7 @@ body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accen
 #contents-toggle {
   position: fixed;
   top: calc(var(--masthead-height, 3.25rem) + 0.5rem);
-  left: calc(var(--left-outline-width, 0px) - 1.6rem);
+  left: max(0.4rem, calc(var(--left-outline-width, 0px) - 1.6rem));
   z-index: 16;
   display: inline-grid;
   place-items: center;
@@ -2129,17 +2162,18 @@ body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accen
   line-height: 1;
   color: var(--ink-caption);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease, color 120ms ease;
+  opacity: 0.72;
+  transition: left 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms ease, color 120ms ease;
 }
-/* Quiet until wanted: the fold is a thing you go looking for, not a control competing with the
-   outline it folds. It appears on hover anywhere in the lane, and always on focus. */
-.measure:hover ~ #contents-toggle,
+/* Quiet but persistent: after folding, this control is the only route back to the full outline,
+   so discoverability cannot depend on hovering the place where it used to be. */
 #contents-toggle:hover,
 #contents-toggle:focus-visible,
 #contents:hover ~ #contents-toggle { opacity: 1; }
 #contents-toggle:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 1px; }
 #contents-toggle[aria-expanded="false"] span { display: inline-block; transform: rotate(180deg); }
+body.is-left-open #contents-toggle,
+body.is-left-open #contents-resize { opacity: 0; pointer-events: none; }
 
 /* ---- the anchor preview -------------------------------------------------------------
    What the rail's cards did, done by the document itself: hover an inline anchor and its thread
@@ -2213,7 +2247,6 @@ body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accen
    Symmetric with the right pane, deliberately: it CLAIMS space rather than floating over the
    prose, so `.measure` re-centres in what is left instead of sliding under an overlay. Below the
    dock breakpoint it overlays, because at that width there is nothing to re-centre into. */
-#left-pane[hidden] { display: none; }
 #left-pane {
   position: fixed;
   top: var(--masthead-height, 3.25rem);
@@ -2221,16 +2254,86 @@ body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accen
   left: 0;
   z-index: 22;
   box-sizing: border-box;
-  width: var(--left-reserve, var(--left-pane-width, 16rem));
+  width: min(var(--left-pane-width, 16rem), 100vw);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0.9rem 0.9rem 1.2rem;
+  padding: 0;
   border-right: 1px solid rgb(var(--accent-rgb) / 0.14);
   background: var(--paper-soft);
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(-100%, 0, 0);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 240ms;
+}
+body.is-left-open #left-pane {
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
 }
 /* The left pane's reservation is declared with the right one, above, so the two are one piece of
    arithmetic rather than two rules that have to agree. */
-.documents-pane { display: flex; flex-direction: column; }
+.documents-pane { display: flex; min-height: 100%; flex-direction: column; }
+.documents-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  padding: 0.72rem 0.9rem 0.62rem;
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
+  background: rgb(var(--paper-soft-rgb) / 0.97);
+  backdrop-filter: blur(8px);
+}
+.documents-back {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--ink-caption);
+  padding: 0;
+  font: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.documents-back:hover { background: rgb(var(--accent-rgb) / 0.08); color: var(--ink); }
+.documents-back:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 2px; }
+.documents-title {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-soft);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.documents-list { display: flex; flex-direction: column; padding: 0.55rem 0.9rem 1.2rem; }
+.documents-group + .documents-group { margin-top: 0.85rem; }
+.documents-root {
+  margin: 0 0 0.28rem;
+  padding: 0 0.4rem 0.3rem;
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.12);
+  color: var(--ink-muted);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.56rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .documents-row {
   display: block;
   border-radius: 2px;
@@ -2708,7 +2811,15 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
    on that element (or a Range's common ancestor) and inherits into this native highlight;
    neither the editor DOM nor a copied geometry layer participates. */
 ::highlight(passage-arrival) {
-  background-color: rgb(var(--passage-rgb) / var(--passage-highlight-alpha));
+  background-color: rgb(var(--passage-rgb) / calc(var(--passage-highlight-alpha) * var(--passage-highlight-strength)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body,
+  .measure,
+  #contents,
+  #left-pane,
+  #contents-toggle { transition-duration: 0.01ms !important; }
 }
 
 .removed-passage-arrival[hidden] { display: none; }

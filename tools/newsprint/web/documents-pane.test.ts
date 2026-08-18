@@ -25,9 +25,9 @@ import {
 } from "./documents-pane.tsx";
 
 const shelf: readonly ShelfDocument[] = [
-  { name: "margin", path: "/Users/j/notes/margin.zettel" },
-  { name: "roadmap", path: "/Users/j/projects/roadmap.zettel" },
-  { name: "notes/margin", path: "/Users/j/other/notes/margin.zettel" },
+  { name: "margin", path: "/Users/j/notes/margin.zettel", root: "/Users/j/notes" },
+  { name: "roadmap", path: "/Users/j/projects/roadmap.zettel", root: "/Users/j/projects" },
+  { name: "notes/margin", path: "/Users/j/notes/archive/margin.zettel", root: "/Users/j/notes" },
 ];
 
 const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => ({
@@ -86,14 +86,32 @@ describe("the host", () => {
 });
 
 describe("the rows", () => {
+  test("documents are grouped under the configured roots that own them", () => {
+    const { host } = paint();
+    const groups = [...host.querySelectorAll<HTMLElement>(".documents-group")];
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.querySelector(".documents-root")?.textContent)).toEqual([
+      "/Users/j/notes",
+      "/Users/j/projects",
+    ]);
+    expect(groups.map((group) => [...group.querySelectorAll(".documents-row")].map((row) => row.textContent)))
+      .toEqual([["margin", "notes/margin"], ["roadmap"]]);
+  });
+
+  test("the drawer uses the same back-title header grammar as the rest of Newsprint", () => {
+    const { host } = paint();
+    expect(host.querySelector(".documents-back")?.getAttribute("aria-label")).toBe("Back to contents");
+    expect(host.querySelector(".documents-title")?.textContent).toBe("Documents");
+  });
+
   test("one row per document, each a real anchor to its own URL", () => {
     const { host } = paint();
     expect(rows(host)).toHaveLength(3);
 
     const links = [...host.querySelectorAll<HTMLAnchorElement>("a.documents-row")];
     expect(links, "with no current document every row navigates").toHaveLength(3);
-    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/margin/", "/roadmap/", "/notes/margin/"]);
-    expect(links.map((a) => a.textContent)).toEqual(["margin", "roadmap", "notes/margin"]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/margin/", "/notes/margin/", "/roadmap/"]);
+    expect(links.map((a) => a.textContent)).toEqual(["margin", "notes/margin", "roadmap"]);
   });
 
   test("a name needing escaping is escaped, and never becomes a protocol-relative URL", () => {
@@ -103,8 +121,8 @@ describe("the rows", () => {
     // encoding is what stops it, and this gate is why the segments are filtered before joining.
     const { host } = paint({
       docs: [
-        { name: "my notes", path: "/Users/j/my notes.zettel" },
-        { name: "/Users/j/deep/margin", path: "/Users/j/deep/margin.zettel" },
+        { name: "my notes", path: "/Users/j/my notes.zettel", root: "/Users/j" },
+        { name: "/Users/j/deep/margin", path: "/Users/j/deep/margin.zettel", root: "/Users/j" },
       ],
     });
     const links = [...host.querySelectorAll<HTMLAnchorElement>("a.documents-row")];
@@ -216,7 +234,10 @@ test("every row carries the query this page was opened with", () => {
   const host = document.createElement("div");
   document.body.append(host);
   renderDocumentsPane(host, {
-    docs: [{ name: "other", path: "/tmp/other.zettel" }, { name: "notes/margin", path: "/tmp/m.zettel" }],
+    docs: [
+      { name: "other", path: "/tmp/other.zettel", root: "/tmp" },
+      { name: "notes/margin", path: "/tmp/m.zettel", root: "/tmp" },
+    ],
     current: null,
     loading: false,
     search: "?as=julian",
@@ -230,7 +251,7 @@ test("with no query there is nothing to carry, and no stray question mark", () =
   const host = document.createElement("div");
   document.body.append(host);
   renderDocumentsPane(host, {
-    docs: [{ name: "other", path: "/tmp/other.zettel" }],
+    docs: [{ name: "other", path: "/tmp/other.zettel", root: "/tmp" }],
     current: null,
     loading: false,
   });

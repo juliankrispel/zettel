@@ -28,6 +28,8 @@ export interface DocumentsPaneState {
   readonly error?: string;
   /** A poll is in flight. Orthogonal to `docs`: a re-poll keeps the known list on screen. */
   readonly loading: boolean;
+  /** Return to the current document's outline without closing the whole reading context. */
+  readonly onBack?: () => void;
 }
 
 /**
@@ -79,20 +81,52 @@ const Row = ({ doc, current, search }: {
   );
 };
 
+interface DocumentGroup {
+  readonly root: string;
+  readonly docs: readonly ShelfDocument[];
+}
+
+/** Preserve configured-root order as it first appears on the shelf, and document order within it. */
+const groupsFor = (docs: readonly ShelfDocument[]): readonly DocumentGroup[] => {
+  const grouped = new Map<string, ShelfDocument[]>();
+  for (const doc of docs) {
+    const root = doc.root;
+    const group = grouped.get(root);
+    if (group === undefined) grouped.set(root, [doc]);
+    else group.push(doc);
+  }
+  return [...grouped].map(([root, inRoot]) => ({ root, docs: inRoot }));
+};
+
 const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   // "Nothing here" is only sayable when we LOOKED and there was nothing. An unfinished poll has
   // not looked, and a failed one could not -- both are excluded, because the pane claiming an
   // empty shelf on either is the same lie in two costumes.
   const empty = state.docs.length === 0 && state.error === undefined && !state.loading;
   return (
-    <nav className="documents-pane" aria-label="documents on this server">
-      {state.loading && <p className="documents-loading">reading the document list…</p>}
-      {state.error !== undefined && <p className="documents-error">{state.error}</p>}
-      {empty && <p className="documents-empty">this server is serving no documents.</p>}
-      {state.docs.map((doc) => (
-        <Row key={doc.name} doc={doc} current={doc.name === state.current} search={state.search ?? ""} />
-      ))}
-    </nav>
+    <div className="documents-pane">
+      <header className="documents-header">
+        <button type="button" className="documents-back" aria-label="Back to contents" onClick={state.onBack}>
+          <span aria-hidden="true">←</span>
+        </button>
+        <h2 className="documents-title">Documents</h2>
+      </header>
+      <nav className="documents-list" aria-label="documents on this server">
+        {state.loading && <p className="documents-loading">reading the document list…</p>}
+        {state.error !== undefined && <p className="documents-error">{state.error}</p>}
+        {empty && <p className="documents-empty">this server is serving no documents.</p>}
+        {groupsFor(state.docs).map((group) => (
+          <section className="documents-group" key={group.root || "other"}>
+            <h3 className="documents-root" title={group.root || "Root metadata unavailable"}>
+              {group.root || "Other documents"}
+            </h3>
+            {group.docs.map((doc) => (
+              <Row key={doc.name} doc={doc} current={doc.name === state.current} search={state.search ?? ""} />
+            ))}
+          </section>
+        ))}
+      </nav>
+    </div>
   );
 };
 

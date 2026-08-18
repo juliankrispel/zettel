@@ -22,7 +22,7 @@ import {
   clampWidth,
   cssVariablesFor,
   loadMetrics,
-  saveMetrics,
+  updateMetrics,
   type PaneMetrics,
 } from "./pane-reserve.ts";
 
@@ -87,11 +87,26 @@ export const createLeftPaneShell = (opts: {
     opts.handleEl.setAttribute("aria-valuenow", String(metrics.leftWidth));
     opts.handleEl.setAttribute("aria-valuetext", `${metrics.leftWidth} pixels wide`);
     opts.toggleEl?.setAttribute("aria-expanded", metrics.leftCollapsed ? "false" : "true");
+    const action = metrics.leftCollapsed ? "Expand contents" : "Collapse contents";
+    opts.toggleEl?.setAttribute("aria-label", action);
+    if (opts.toggleEl !== undefined && opts.toggleEl !== null) opts.toggleEl.title = action;
   };
 
   const commit = (next: PaneMetrics): void => {
-    metrics = next;
-    saveMetrics(storage as Storage | null, metrics);
+    // The right shell owns `rightWidth` and may have changed it since this shell started. Merge
+    // the two left-owned fields into the latest stored snapshot rather than writing our stale
+    // startup copy over its newer width.
+    metrics = updateMetrics(
+      storage as Storage | null,
+      metrics,
+      win.innerWidth,
+      rootFontSize(doc),
+      (latest) => ({
+        ...latest,
+        leftWidth: next.leftWidth,
+        leftCollapsed: next.leftCollapsed,
+      }),
+    );
     publish();
   };
 

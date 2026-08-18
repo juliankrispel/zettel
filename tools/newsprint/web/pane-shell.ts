@@ -7,6 +7,7 @@ import {
   cssVariablesFor,
   loadMetrics,
   saveMetrics,
+  updateMetrics,
   type PaneMetrics,
 } from "./pane-reserve.ts";
 import { matchShortcut } from "./shortcuts.ts";
@@ -168,8 +169,15 @@ export const createPaneShell = (opts: {
   };
   const setWidth = (width: number): number => {
     const next = applyWidth(width);
-    metrics = { ...metrics, rightWidth: next };
-    saveMetrics(storage as Storage | null, metrics);
+    // The left shell is a separate live controller. It may have changed its width or collapse
+    // state since this shell booted, so write the right-owned field into the latest snapshot.
+    metrics = updateMetrics(
+      storage as Storage | null,
+      metrics,
+      window.innerWidth,
+      rootFontSize(),
+      (latest) => ({ ...latest, rightWidth: next }),
+    );
     describeWidth(next);
     opts.onLayoutChange?.();
     return next;

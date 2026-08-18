@@ -230,7 +230,10 @@ describe("the menu and the left pane", () => {
     const trigger = doc.getElementById("shelf-link")!;
     expect(trigger.getAttribute("aria-controls")).toBe("left-pane");
     const left = doc.getElementById("left-pane")!;
-    expect(left.hasAttribute("hidden"), "it starts closed -- the lane already has a tenant").toBe(true);
+    // Closed, but not `display:none`: the off-screen tree must survive for the return transition.
+    expect(left.hasAttribute("hidden")).toBe(false);
+    expect(left.getAttribute("aria-hidden"), "it starts closed -- the lane already has a tenant").toBe("true");
+    expect(left.hasAttribute("inert"), "closed drawer controls are not keyboard-reachable").toBe(true);
     // IT CLAIMS SPACE RATHER THAN FLOATING -- the same rule the right pane follows, and the
     // reason the reading column re-centres instead of sliding under an overlay. The reservation
     // is a custom property both panes contribute to, not a `padding-left` of its own: one piece

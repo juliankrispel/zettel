@@ -103,3 +103,11 @@ test("GATE 9: .masthead-inner has as many grid tracks as it has children", () =>
 test("the shelf link has a visible focus ring, being first in the tab order on every page", () => {
   expect(css).toMatch(/#shelf-link:focus-visible\s*\{[^}]*outline:/);
 });
+
+test("the documents drawer starts inert rather than display-none, so opening and closing can transition", () => {
+  document.documentElement.innerHTML = html;
+  const pane = document.getElementById("left-pane")!;
+  expect(pane.hasAttribute("hidden")).toBe(false);
+  expect(pane.getAttribute("aria-hidden")).toBe("true");
+  expect(pane.hasAttribute("inert")).toBe(true);
+});

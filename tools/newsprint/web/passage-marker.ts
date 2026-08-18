@@ -18,7 +18,9 @@ type HighlightConstructor = new (...ranges: AbstractRange[]) => object;
 
 const HIGHLIGHT_NAME = "passage-arrival";
 const HIGHLIGHT_ALPHA = "--passage-highlight-alpha";
-const HIGHLIGHT_STRENGTH = "0.58";
+// The theme decides pigment and opacity. The animation is only a 0..1 envelope, which prevents a
+// JavaScript opacity chosen for paper from becoming an opaque slab in the darkroom palette.
+const HIGHLIGHT_STRENGTH = "1";
 
 const prefersReducedMotion = (doc: Document): boolean =>
   doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -62,8 +64,8 @@ const highlightKeyframes = (): Keyframe[] => [
 
 const fallbackKeyframes = (): Keyframe[] => [
   { backgroundColor: "rgb(var(--passage-rgb) / 0)", offset: 0 },
-  { backgroundColor: `rgb(var(--passage-rgb) / ${HIGHLIGHT_STRENGTH})`, offset: 0.1 },
-  { backgroundColor: `rgb(var(--passage-rgb) / ${HIGHLIGHT_STRENGTH})`, offset: 0.8 },
+  { backgroundColor: `rgb(var(--passage-rgb) / var(--passage-highlight-strength))`, offset: 0.1 },
+  { backgroundColor: `rgb(var(--passage-rgb) / var(--passage-highlight-strength))`, offset: 0.8 },
   { backgroundColor: "rgb(var(--passage-rgb) / 0)", offset: 1 },
 ];
 

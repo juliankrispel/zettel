@@ -4,7 +4,7 @@
 // document list, kept DOM-free because both of their interesting answers are failures, and a
 // failure you can only observe by rendering it is a failure nobody writes a test for.
 //
-// The shelf is already served: the butler answers `GET /` with a JSON array of `{name, path}` to
+// The shelf is already served: the butler answers `GET /` with a JSON array of `{name, path, root}` to
 // any caller that does not explicitly ask for `text/html` (`tools/butler/src/serve.ts`, the
 // `pathname === "/"` branch). So this module invents no protocol. What it adds is the discipline
 // around the answer.
@@ -22,6 +22,8 @@ export interface ShelfDocument {
   readonly name: string;
   /** Absolute realpath of the `*.zettel` directory -- provenance, for the reader who has two. */
   readonly path: string;
+  /** The configured root that owns this document. Empty only when talking to an older server. */
+  readonly root: string;
 }
 
 export interface DocumentsAnswer {
@@ -37,13 +39,38 @@ export interface DocumentsAnswer {
  */
 const UNKNOWN = "The list is unknown, not empty.";
 
-const isDocument = (value: unknown): value is ShelfDocument =>
+interface WireShelfDocument {
+  readonly name: string;
+  readonly path: string;
+  /** Optional for a live server from before grouped navigation shipped. */
+  readonly root?: string;
+}
+
+const isDocument = (value: unknown): value is WireShelfDocument =>
   typeof value === "object" && value !== null
   && typeof (value as { name?: unknown }).name === "string"
-  && typeof (value as { path?: unknown }).path === "string";
+  && typeof (value as { path?: unknown }).path === "string"
+  && ((value as { root?: unknown }).root === undefined
+    || typeof (value as { root?: unknown }).root === "string");
 
 const messageOf = (thrown: unknown): string =>
   thrown instanceof Error ? thrown.message : String(thrown);
+
+const rootsFrom = (value: unknown): readonly string[] => {
+  if (typeof value !== "object" || value === null) return [];
+  const roots = (value as { roots?: unknown }).roots;
+  return Array.isArray(roots) && roots.every((root) => typeof root === "string") ? roots : [];
+};
+
+const rootFor = (path: string, roots: readonly string[]): string => {
+  const normalizedPath = path.replaceAll("\\", "/");
+  return [...roots]
+    .sort((a, b) => b.length - a.length)
+    .find((root) => {
+      const normalizedRoot = root.replaceAll("\\", "/").replace(/\/+$/, "");
+      return normalizedPath === normalizedRoot || normalizedPath.startsWith(`${normalizedRoot}/`);
+    }) ?? "";
+};
 
 /**
  * Fetch the shelf. Never throws.
@@ -96,7 +123,30 @@ export const fetchDocuments = async (
     return { docs: [], error: `The document list from ${url} was not a list of documents. ${UNKNOWN}` };
   }
 
-  return { docs: body.map((doc) => ({ name: doc.name, path: doc.path })) };
+  if (body.length === 0) return { docs: [] };
+
+  let roots: readonly string[] = [];
+  if (body.some((doc) => doc.root === undefined)) {
+    // Compatibility is useful here, not theoretical: replacing a global install updates the
+    // static Newsprint bundle while an already-running butler can still speak the previous shelf
+    // shape. Ask that server's existing handshake for roots rather than rendering one ungrouped
+    // frame until the next restart. A failed metadata read does not erase a shelf we did read;
+    // those rows stay available under the explicit "Other documents" group.
+    try {
+      const rootsResponse = await doFetch(new URL("/.well-known/zettel", url).toString());
+      if (rootsResponse.ok) roots = rootsFrom(await rootsResponse.json());
+    } catch {
+      roots = [];
+    }
+  }
+
+  return {
+    docs: body.map((doc) => ({
+      name: doc.name,
+      path: doc.path,
+      root: doc.root ?? rootFor(doc.path, roots),
+    })),
+  };
 };
 
 /**
