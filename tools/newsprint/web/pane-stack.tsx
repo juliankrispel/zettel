@@ -65,7 +65,7 @@ export const titleOf = (state: PaneStackState): string | null => {
   if (top === null) return null;
   if (top.kind === "root") return ROOT_TITLE[top.root];
   // A thread's handle is an address, not a name. "Thread" is what a reader can act on; the
-  // thread's own words are in the frame below the header, where there is room for them.
+  // locate control returns to the thread's words in the document rather than repeating them here.
   return top.kind === "thread" ? "Thread" : top.label;
 };
 

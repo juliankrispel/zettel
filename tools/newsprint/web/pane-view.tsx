@@ -1,9 +1,11 @@
-import { blocksToHtml } from "@zettel/marginalia";
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { agentColor, blocksToHtml } from "@zettel/marginalia";
+import { useRef } from "preact/hooks";
 import type { AgentWorkView } from "./agent-work.ts";
+import { initialOf } from "./mention-menu.ts";
 import { ReactionRow } from "./reactions-view.tsx";
 import { ORPHAN_SENTENCE, type ThreadView } from "./threads.ts";
 import type { RenderPaneOpts } from "./pane.ts";
+import { Button } from "./ui.tsx";
 
 export const TURN_EDIT_HOST_CLASS = "turn-edit-host";
 
@@ -56,52 +58,12 @@ const IconButton = ({
   </span>;
 };
 
-export const PaneStickyView = ({
-  view,
-  paneEl,
-  stickyEl,
-  opts,
-}: {
-  readonly view: ThreadView;
-  readonly paneEl: HTMLElement;
-  readonly stickyEl: HTMLElement;
-  readonly opts: RenderPaneOpts;
-}) => {
-  useLayoutEffect(() => {
-    const sync = (): void => {
-      stickyEl.classList.toggle("is-collapsed", paneEl.scrollTop > 12);
-    };
-    paneEl.addEventListener("scroll", sync, { passive: true });
-    sync();
-    return () => {
-      paneEl.removeEventListener("scroll", sync);
-      stickyEl.classList.remove("is-collapsed");
-    };
-  }, [paneEl, stickyEl]);
-
-  const liveWork = opts.agentWork?.state === "working" ? opts.agentWork : null;
-  // NO HEADER HERE ANY MORE. A `.pane-header` stood at this spot with its own `<h2>Thread</h2>`
-  // and its own close, beside the pane stack's `[back] Title [close]` -- two titles and two
-  // closes on one surface, and because `pane.ts` prepends its hosts the stack's header ended up
-  // BELOW this one, above the composer, reading as a footer. The thread's CONTROLS are handed to
-  // the one header as a slot (`PaneThreadActions`); what stays here is the thread's content.
-  return <>
-    {liveWork !== null && <div className="pane-header-work" data-state={liveWork.state}>
-      <span className="pane-header-work-dot" aria-hidden="true" />
-      <span className="pane-header-work-label">{liveWork.title}</span>
-    </div>}
-    <blockquote className="pane-excerpt">
-      {view.orphaned ? "" : `“${view.thread.anchorText}”`}
-    </blockquote>
-  </>;
-};
-
 /**
  * The thread's own controls, for the pane stack's header slot.
  *
- * Go to the quoted text, and resolve or reopen. These are the two things you can do to a THREAD
- * as opposed to the pane showing it -- which is exactly why they belong in a slot rather than in
- * a header of their own: the header is one component, and a frame contributes to it.
+ * Live workers, go-to-anchor, and resolve/reopen belong to the THREAD as opposed to the pane
+ * showing it -- which is exactly why they belong in a slot rather than in a header of their own:
+ * the header is one component, and a frame contributes to it.
  *
  * `Close thread` is NOT here. Leaving a thread is `back` now, and the stack draws that: a control
  * labelled "close" beside one labelled "close the pane", doing different things, is the two-closes
@@ -111,13 +73,40 @@ export interface ThreadActionOpts {
   readonly onGoToAnchor?: (handle: string) => void;
   readonly onResolve: (handle: string) => void;
   readonly onReopen: (handle: string) => void;
+  readonly onAgentWorkAction?: (seat: string) => void;
 }
 
-export const PaneThreadActions = ({ view, opts }: {
+const respondingTooltip = (seat: string, detail: string): string =>
+  `${seat} is responding to “${detail}”`;
+
+const ThreadWorkers = ({ work, onAction }: {
+  readonly work: AgentWorkView | null | undefined;
+  readonly onAction?: (seat: string) => void;
+}) => {
+  if (work?.state !== "working") return null;
+  return <>
+    {work.seats.map((seat) => {
+      const label = respondingTooltip(seat, work.detail);
+      return <Button
+        key={seat}
+        type="button"
+        className="pane-worker-avatar"
+        style={{ "--agent-color": agentColor(seat) }}
+        aria-label={`Steer ${seat}`}
+        tooltip={label}
+        onClick={() => onAction?.(seat)}
+      >{initialOf(seat)}</Button>;
+    })}
+  </>;
+};
+
+export const PaneThreadActions = ({ view, work, opts }: {
   readonly view: ThreadView;
-  /** NARROW on purpose: these controls need three handlers, not the pane's whole opts bag. */
+  readonly work?: AgentWorkView | null;
+  /** NARROW on purpose: header controls receive only their own handlers, not the pane opts bag. */
   readonly opts: ThreadActionOpts;
 }) => <>
+  <ThreadWorkers work={work} onAction={opts.onAgentWorkAction} />
   <IconButton
     className="pane-locate"
     label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
@@ -174,7 +163,9 @@ export const PaneContextView = ({ view, opts }: {
   readonly opts: RenderPaneOpts;
 }) => <>
   {view.orphaned && <p className="pane-note">{ORPHAN_SENTENCE}</p>}
-  {opts.agentWork != null && <AgentWork work={opts.agentWork} onAction={opts.onAgentWorkAction} />}
+  {opts.agentWork != null && opts.agentWork.state !== "working" && (
+    <AgentWork work={opts.agentWork} onAction={opts.onAgentWorkAction} />
+  )}
 </>;
 
 type Reply = ThreadView["thread"]["replies"][number];

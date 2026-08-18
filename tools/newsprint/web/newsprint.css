@@ -1903,67 +1903,6 @@ body.is-resizing-pane {
   user-select: none;
 }
 
-#pane-sticky-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  box-sizing: border-box;
-  margin: 0 -2rem 0.8rem;
-  padding: 0.7rem 2rem 0.65rem;
-  background: rgb(var(--paper-soft-rgb) / 0.97);
-}
-/* NO BORDER OF ITS OWN. This band holds the thread's quoted anchor, and it used to draw a rule
-   under itself directly below the header's -- two lines with a gap between them, and on an ORPHAN,
-   whose excerpt is empty, the gap was all there was: two rules around a band of nothing. The
-   header owns the pane's one horizontal edge; this is content beneath it. */
-#pane-sticky-header:empty { display: none; }
-.pane-header {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  box-sizing: border-box;
-  width: min(100%, 42ch);
-  margin-inline: auto;
-}
-.pane-heading {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  gap: 0.14rem;
-}
-.pane-title {
-  margin: 0;
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.24em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-}
-.pane-header-work {
-  display: flex;
-  align-items: center;
-  gap: 0.32rem;
-  min-width: 0;
-  color: var(--working);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-  font-size: 0.54rem;
-  line-height: 1.3;
-  letter-spacing: 0.06em;
-}
-.pane-header-work-dot {
-  flex: none;
-  width: 0.34rem;
-  height: 0.34rem;
-  border-radius: 999px;
-  background: currentColor;
-  box-shadow: 0 0 0 2px rgb(var(--working-rgb) / 0.12);
-}
-.pane-header-work-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .pane-action, .pane-locate, .pane-close {
   display: inline-grid;
   place-items: center;
@@ -2035,39 +1974,7 @@ body.is-resizing-pane {
   transform: translate(-50%, 0);
 }
 @media (max-width: 759px) {
-  #pane-sticky-header {
-    margin-inline: -1rem;
-    padding: 0.45rem 1rem 0.5rem;
-  }
   .pane-action, .pane-locate, .pane-close { width: 2.75rem; height: 2.75rem; }
-}
-
-/* An orphan has no quote to show -- `PaneStickyView` renders the empty string -- and an empty
-   bordered band reads as a rendering fault rather than as absence. The orphan's own sentence is
-   said in the pane below, where there is room for it. */
-.pane-excerpt:empty { display: none; }
-.pane-excerpt {
-  box-sizing: border-box;
-  width: min(100%, 42ch);
-  max-height: 5.2rem;
-  overflow: hidden;
-  margin: 0.48rem auto 0;
-  padding: 0.42rem 0.65rem;
-  border-left: 3px solid rgb(var(--accent-strong-rgb) / 0.55);
-  background: rgb(var(--accent-rgb) / 0.075);
-  font-size: 0.82rem;
-  font-style: italic;
-  line-height: 1.45;
-  color: var(--ink-mid);
-  transition: max-height 180ms ease, margin 180ms ease, padding 180ms ease, opacity 120ms ease;
-}
-.pane-excerpt:empty { display: none; }
-#pane-sticky-header.is-collapsed .pane-excerpt {
-  max-height: 0;
-  margin-top: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  opacity: 0;
 }
 
 /* The orphan sentence: the record's only honest account of what an orphan's anchor once
@@ -2086,7 +1993,6 @@ body.is-resizing-pane {
   border-left: 3px solid var(--work-accent);
   background: color-mix(in srgb, var(--work-accent) 5%, rgb(var(--paper-raised-rgb) / 0.82));
 }
-.pane-agent-work.is-working { --work-accent: var(--working); }
 .pane-agent-work.is-needs-input { --work-accent: var(--warning); }
 .pane-agent-work-state {
   margin-bottom: 0.3rem;
@@ -2435,9 +2341,8 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   background: var(--paper-soft);
 }
 /* ONE BOTTOM EDGE, drawn by whatever is last inside the header -- the bar when there are no tabs,
-   the tab strip when there are. It used to be the header's own `border-bottom`, which sat BELOW
-   the tab strip's own rule and below the thread excerpt's band: two and sometimes three
-   horizontal lines stacked under one title, with empty space between them. */
+   the tab strip when there are. It used to be the header's own `border-bottom`, which sat below
+   the tab strip's own rule; the retired thread excerpt added a third competing edge. */
 #pane-stack-header > :last-child { border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14); }
 /* [back] Title [actions] [close] -- the row that is identical for every root at every depth. */
 .pane-stack-bar {
@@ -2449,6 +2354,30 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 /* What the frame on top contributes: a thread's locate/resolve controls. Between the title and
    the close, so the close stays where the eye expects it whatever else the header carries. */
 .pane-stack-actions { display: flex; align-items: center; gap: 0.15rem; }
+.pane-worker-avatar {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 1.55rem;
+  height: 1.55rem;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--agent-color) 68%, var(--working));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-color) 16%, rgb(var(--paper-raised-rgb) / 0.8));
+  box-shadow: 0 0 0 2px rgb(var(--working-rgb) / 0.13);
+  color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.58rem;
+  font-weight: 600;
+  line-height: 1;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.pane-worker-avatar:hover { background: color-mix(in srgb, var(--agent-color) 24%, rgb(var(--paper-raised-rgb) / 0.8)); }
+.pane-worker-avatar:focus-visible {
+  outline: 2px solid rgb(var(--working-rgb) / 0.48);
+  outline-offset: 2px;
+}
 /* The Threads root's open/resolved split, INSIDE the header rather than above the list, so it
    stays put when the list scrolls -- beside the title that names it. */
 /* Flush to the frame's edges and to its bottom rule: the active tab's 2px underline sits ON the

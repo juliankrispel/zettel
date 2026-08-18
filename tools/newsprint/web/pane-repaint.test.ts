@@ -63,11 +63,12 @@ test("a reply, applied externally, repaints an already-open pane through the one
     // `activeHandle`; `mountConversation`'s own `paint()` (fired right after, by its `onOpen`
     // wrapper) is what calls `onRepaint`/`paintPane`.
     openThread!(handle);
-    // The pane's own content, not a title: the word "Thread" was the `.pane-header` heading this
-    // component used to draw, and the one header the stack draws now is not `renderPane`'s to
-    // produce. The quote IS what the pane put on screen from a single open call.
-    expect(paneEl.textContent, "the pane opened from a single open call, no manual paintPane() yet")
-      .toContain("\u201cZettel\u201d");
+    // `renderPane` no longer repeats the anchor as a quote, so its durable reply host is the
+    // observable proof that this exact thread painted from the single open call.
+    expect(
+      paneEl.querySelector(".pane-replies")?.getAttribute("data-thread"),
+      "the pane opened from a single open call, no manual paintPane() yet",
+    ).toBe(handle);
     expect(paneEl.textContent).not.toContain("a summoned agent's reply");
 
     // `c` is a second, independent replica of the same record -- its own `reply` is the "peer"

@@ -1,4 +1,4 @@
-// The Study pane's imperative Adapter. Preact owns every view below the three durable hosts;
+// The Study pane's imperative Adapter. Preact owns every view below the two durable hosts;
 // this module owns only those hosts because the composer and in-turn editor are opaque DOM
 // implementations whose identity must survive ordinary chrome repaints.
 import { h, render } from "preact";
@@ -6,7 +6,6 @@ import type { AgentWorkView } from "./agent-work.ts";
 import {
   PaneContextView,
   PaneRepliesView,
-  PaneStickyView,
   TURN_EDIT_HOST_CLASS,
 } from "./pane-view.tsx";
 import type { OnReact } from "./reactions.ts";
@@ -42,15 +41,6 @@ const bodyHost = (paneEl: HTMLElement): HTMLElement => {
   return body;
 };
 
-const stickyHeaderHost = (paneEl: HTMLElement, body: HTMLElement): HTMLElement => {
-  const existing = paneEl.querySelector<HTMLElement>(":scope > #pane-sticky-header");
-  if (existing !== null) return existing;
-  const sticky = document.createElement("div");
-  sticky.id = "pane-sticky-header";
-  paneEl.insertBefore(sticky, body);
-  return sticky;
-};
-
 const contextHost = (body: HTMLElement): HTMLElement => {
   const existing = body.querySelector<HTMLElement>(".pane-context");
   if (existing !== null) return existing;
@@ -80,16 +70,13 @@ const replyNodes = (host: HTMLElement): ReadonlyMap<string, HTMLElement> => {
 
 export const renderPane = (opts: RenderPaneOpts): void => {
   const body = bodyHost(opts.paneEl);
-  const sticky = stickyHeaderHost(opts.paneEl, body);
   const context = contextHost(body);
   const replies = repliesHost(body);
 
   if (opts.view === null) {
-    render(null, sticky);
     render(null, context);
     render(null, replies);
     delete replies.dataset["thread"];
-    sticky.classList.remove("is-collapsed");
     return;
   }
 
@@ -97,12 +84,6 @@ export const renderPane = (opts: RenderPaneOpts): void => {
   const sameThread = replies.dataset["thread"] === opts.view.thread.handle;
   const existingHandles = new Set(before.keys());
 
-  render(h(PaneStickyView, {
-    view: opts.view,
-    paneEl: opts.paneEl,
-    stickyEl: sticky,
-    opts,
-  }), sticky);
   render(h(PaneContextView, { view: opts.view, opts }), context);
   render(h(PaneRepliesView, {
     replies: opts.view.thread.replies,

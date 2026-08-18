@@ -113,7 +113,8 @@ test("the wide Margin docks beside live prose, keeps the reading column clear, a
     // nothing pretending to be a gate. The anchor's own `zthread-active` is the live signal, and
     // it is the one a reader actually reads.
     await expect(page.locator(`[class~="zthread-${thread}"]`).first()).toHaveClass(/zthread-active/);
-    await expect(page.locator("#pane-sticky-header > .pane-excerpt")).toBeVisible();
+    await expect(page.locator("#pane-stack-header")).toBeVisible();
+    await expect(page.locator(".pane-excerpt")).toHaveCount(0);
 
     const resizeChrome = await page.evaluate(() => {
       const pane = document.getElementById("pane")!.getBoundingClientRect();
@@ -227,7 +228,7 @@ test("the wide Margin docks beside live prose, keeps the reading column clear, a
     const shortPane = await page.addStyleTag({ content: "#pane { bottom: auto !important; height: 16rem !important; }" });
     const sticky = await page.evaluate(() => {
       const pane = document.getElementById("pane")!;
-      const head = document.getElementById("pane-sticky-header")!;
+      const head = document.getElementById("pane-stack-header")!;
       pane.scrollTop = pane.scrollHeight;
       const paneTop = pane.getBoundingClientRect().top;
       const headTop = head.getBoundingClientRect().top;
@@ -240,10 +241,8 @@ test("the wide Margin docks beside live prose, keeps the reading column clear, a
     expect(sticky.position).toBe("sticky");
     expect(sticky.scrollTop, "fixture: the shortened Margin did not overflow").toBeGreaterThan(0);
     expect(Math.abs(sticky.topDelta), "the Margin header scrolled away from the pane top").toBeLessThanOrEqual(1);
-    await expect(page.locator("#pane-sticky-header")).toHaveClass(/is-collapsed/);
     await shortPane.evaluate((element) => element.remove());
     await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 0; });
-    await expect(page.locator("#pane-sticky-header")).not.toHaveClass(/is-collapsed/);
 
     // The highlight LEAVES on its own. It enters, lingers long enough to identify the passage a
     // reader was sent to, and exits through a short pigment fade (~2.6s all told). These lines

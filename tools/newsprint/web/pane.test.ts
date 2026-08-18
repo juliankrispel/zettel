@@ -32,7 +32,7 @@ test("a thread's replies are readable in the pane, in order, with their authors"
   const el = paneEl();
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
-  expect(el.querySelector(".pane-excerpt")!.textContent).toBe("“Zettel”");
+  expect(el.querySelector(".pane-excerpt")).toBeNull();
   expect(el.textContent).toContain("Is this the strongest form?");
   expect(el.textContent).toContain("julian");
   expect(el.querySelector(".turn")?.getAttribute("data-reply")).toBe(view.thread.replies[0]!.handle);
@@ -54,7 +54,7 @@ test("an orphan's pane says what happened, and shows no location", () => {
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
   expect(el.textContent).toContain(ORPHAN_SENTENCE);
   expect(el.textContent).toContain("this one outlives its text");
-  expect(el.querySelector(".pane-excerpt")!.textContent).toBe("");
+  expect(el.querySelector(".pane-excerpt")).toBeNull();
 });
 
 // THE THREAD'S CONTROLS MOVED INTO THE PANE'S ONE HEADER, as a slot.
@@ -116,11 +116,10 @@ test("the thread draws no header, and no close of its own", () => {
   expect(el.querySelector(".pane-header"), "a root drawing its own header is the defect").toBeNull();
   expect(el.querySelector(".pane-title")).toBeNull();
   expect(el.querySelector(".pane-close")).toBeNull();
-  // ...and the quote it DOES own is still there, in the sticky region.
-  expect(el.querySelector(":scope > #pane-sticky-header > .pane-excerpt")?.textContent).toBe("\u201cZettel\u201d");
+  expect(el.querySelector("#pane-sticky-header"), "the duplicate sticky content band retired with the quote").toBeNull();
 });
 
-test("the sticky region holds the quoted prose and collapses it once the pane scrolls", () => {
+test("the thread body does not repeat its anchored prose in a quoted band", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   c.comment(1, 7, "test", 1_785_000_000_000);
@@ -128,17 +127,8 @@ test("the sticky region holds the quoted prose and collapses it once the pane sc
 
   renderPane({ view: classify(c.doc).open[0]!, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
 
-  const sticky = el.querySelector<HTMLElement>(":scope > #pane-sticky-header");
-  expect(sticky).not.toBeNull();
-  expect(sticky?.querySelector(":scope > .pane-excerpt")?.textContent).toBe("\u201cZettel\u201d");
-  expect(el.querySelector("#pane-body > .pane-context .pane-excerpt")).toBeNull();
-
-  el.scrollTop = 20;
-  el.dispatchEvent(new Event("scroll"));
-  expect(sticky?.classList.contains("is-collapsed")).toBe(true);
-  el.scrollTop = 0;
-  el.dispatchEvent(new Event("scroll"));
-  expect(sticky?.classList.contains("is-collapsed")).toBe(false);
+  expect(el.querySelector("#pane-sticky-header")).toBeNull();
+  expect(el.querySelector(".pane-excerpt")).toBeNull();
 });
 
 test("the locate control reveals a live quote and revisits an orphan's collapse point", () => {
@@ -239,7 +229,7 @@ test("rich reply markdown renders as typography in the pane", () => {
   expect(link.getAttribute("href")).toBe("https://example.com");
 });
 
-test("agent work is legible as mandate, state, next move, and a durable follow-up action", () => {
+test("live agent work is an actionable header avatar whose tooltip names the mandate", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
@@ -263,21 +253,38 @@ test("agent work is legible as mandate, state, next move, and a durable follow-u
     onClose: () => {},
   });
 
-  const work = el.querySelector(".pane-agent-work")!;
-  expect(work.getAttribute("data-state")).toBe("working");
-  expect(work.textContent).toContain("Working now");
-  expect(work.textContent).toContain("Audit the collaboration states.");
-  expect(work.textContent).toContain("cc/codex has the next move.");
-  el.querySelector<HTMLButtonElement>(".pane-agent-work-action")?.click();
-  expect(addressed).toEqual(["cc/codex"]);
+  expect(el.querySelector(".pane-agent-work"), "live work no longer consumes a full card").toBeNull();
+  expect(el.querySelector(".pane-excerpt"), "the quoted anchor no longer repeats above the thread").toBeNull();
 
-  const headerWork = el.querySelector<HTMLElement>(".pane-header-work");
-  expect(headerWork, "the live worker must remain visible in the sticky header").not.toBeNull();
-  expect(headerWork?.getAttribute("data-state")).toBe("working");
-  expect(headerWork?.textContent).toContain("cc/codex is working");
+  const header = document.createElement("div");
+  document.body.append(header);
+  render(h(PaneThreadActions, {
+    view,
+    work: {
+      state: "working",
+      seats: ["cc/codex"],
+      title: "cc/codex is working",
+      detail: "Audit the collaboration states.",
+      nextMove: "cc/codex has the next move.",
+      action: "Steer",
+    },
+    opts: {
+      onResolve: () => {},
+      onReopen: () => {},
+      onAgentWorkAction: (seat: string) => addressed.push(seat),
+    },
+  }), header);
+
+  const avatar = header.querySelector<HTMLButtonElement>(".pane-worker-avatar");
+  expect(avatar, "the live worker belongs in the actual sticky thread header").not.toBeNull();
+  expect(avatar?.textContent).toBe("C");
+  expect(avatar?.parentElement?.querySelector("[role='tooltip']")?.getAttribute("aria-label"))
+    .toBe("cc/codex is responding to “Audit the collaboration states.”");
+  avatar?.click();
+  expect(addressed).toEqual(["cc/codex"]);
 });
 
-test("only a live worker is promoted into the sticky header", () => {
+test("waiting work remains a full card and is not promoted into the sticky header", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
@@ -301,7 +308,7 @@ test("only a live worker is promoted into the sticky header", () => {
   });
 
   expect(el.querySelector(".pane-agent-work"), "the full workflow card still explains waiting").not.toBeNull();
-  expect(el.querySelector(".pane-header-work"), "waiting is not falsely presented as active work").toBeNull();
+  expect(el.querySelector(".pane-worker-avatar"), "waiting is not falsely presented as active work").toBeNull();
 });
 
 // RULE 1 (owner ruling): the pane must NEVER own or rebuild the composer. A render landing

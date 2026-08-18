@@ -680,12 +680,13 @@ const attentionTargetElement = (entry: FeedEntry): HTMLElement | null => {
     if (entry.reply !== undefined) {
       return pane.querySelector<HTMLElement>(`.turn[data-reply="${CSS.escape(entry.reply)}"]`);
     }
-    if (entry.activity === "comment") return pane.querySelector<HTMLElement>(".pane-excerpt");
-    if (entry.activity === "resolve") return pane.querySelector<HTMLElement>(".pane-header");
+    if (entry.activity === "comment" || entry.activity === "resolve") {
+      return pane.querySelector<HTMLElement>("#pane-stack-header");
+    }
     // Legacy reply transactions may predate exact reply handles. The reply list is the narrowest
     // honest fallback; new transactions always carry the concrete `.turn[data-reply]` address.
     if (entry.activity === "reply") return pane.querySelector<HTMLElement>(".pane-replies");
-    return pane.querySelector<HTMLElement>(".pane-header");
+    return pane.querySelector<HTMLElement>("#pane-stack-header");
   }
 
   const editorEl = $("editor");
@@ -753,6 +754,15 @@ const goToAttentionItem = (item: AttentionItem): void => {
  * object is what stops the slot's Resolve and the pane's Resolve becoming two implementations of
  * one write -- and only one of them remembering that a refused mint is reported, not thrown.
  */
+function steerAgentWork(seat: string): void {
+  if (activeHandle === null) return;
+  // Never overwrite or splice an existing thought. An empty reply gets the durable mention
+  // that makes this a real steer/follow-up; an existing draft is merely focused.
+  if (replyBlocksAreEmpty(composer.blocksOf(activeHandle)) && seat !== "") composer.insertText(`@${seat} `);
+  composer.focus();
+  requestAnimationFrame(() => composer.el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+}
+
 const threadActionOpts = {
   onGoToAnchor: (handle: string) => revealThreadAnchor(handle),
   onResolve: (handle: string) => {
@@ -765,8 +775,15 @@ const threadActionOpts = {
   onReopen: (handle: string) => {
     try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
   },
+  onAgentWorkAction: steerAgentWork,
   onClose: () => closeActiveThread(),
 };
+
+const agentWorkFor = (view: ThreadView) => deriveAgentWork(
+  view.thread,
+  enrichedWorkingClaims(view.thread.handle),
+  AGENT,
+);
 
 /**
  * The controls the frame on top contributes to the one header -- a thread's Resolve.
@@ -787,7 +804,11 @@ const threadActions = (): PaneHeaderSlots["actions"] | undefined => {
   const view = editor === null ? null : viewFor(editor.doc, top.handle);
   // ONE SET OF HANDLERS, shared with `renderPane` below. Two copies of "resolve this thread"
   // would be two chances to forget the `MintRefusedError` arm.
-  return view === null ? undefined : h(PaneThreadActions, { view, opts: threadActionOpts });
+  return view === null ? undefined : h(PaneThreadActions, {
+    view,
+    work: agentWorkFor(view),
+    opts: threadActionOpts,
+  });
 };
 
 /**
@@ -1300,11 +1321,7 @@ const paintPane = (): void => {
   renderPane({
     view,
     paneEl: $("pane"),
-    agentWork: view === null ? null : deriveAgentWork(
-      view.thread,
-      enrichedWorkingClaims(view.thread.handle),
-      AGENT,
-    ),
+    agentWork: view === null ? null : agentWorkFor(view),
     agent: AGENT,
     editingHandle,
     onGoToAnchor: threadActionOpts.onGoToAnchor,
@@ -1348,14 +1365,7 @@ const paintPane = (): void => {
     },
     onResolve: threadActionOpts.onResolve,
     onReopen: threadActionOpts.onReopen,
-    onAgentWorkAction: (seat) => {
-      if (activeHandle === null) return;
-      // Never overwrite or splice an existing thought. An empty reply gets the durable mention
-      // that makes this a real steer/follow-up; an existing draft is merely focused.
-      if (replyBlocksAreEmpty(composer.blocksOf(activeHandle)) && seat !== "") composer.insertText(`@${seat} `);
-      composer.focus();
-      requestAnimationFrame(() => composer.el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
-    },
+    onAgentWorkAction: threadActionOpts.onAgentWorkAction,
     onClose: closeActiveThread,
   });
   // THE DISPLACEMENT IS THE STACK'S. This used to reach across and evict Changes by hand --
@@ -1843,6 +1853,7 @@ const connect = (): void => {
       recomputeMentionSeats();
       paintMastheadPresence();
       paintPane();
+      paintPaneChrome();
       paintAttention();
     } catch {
       // Working status is ephemeral; malformed status must not disturb editing.
