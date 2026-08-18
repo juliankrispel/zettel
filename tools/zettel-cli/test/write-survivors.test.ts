@@ -5,19 +5,24 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { materialize } from "@zettel/model";
+import { applyOp, materialize, pid, doc as mkDoc, marker, text } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { cmdInit } from "../src/init.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
+import { survivorsOf, survivorLines, deleteBids } from "../src/write-survivors.ts";
 
-// A deleting door's receipt must describe the world AFTER the write, not the intent behind it.
-// The field case these tests are cut from: `advisor/claude` revised a block whose positions
-// `julian` had last stamped, every delete lost the pidCompare race, every insert landed, and the
-// receipt said `replaced:` over a block that now held both texts woven together.
+// The two layers of the liveness defence, and the seam between them.
 //
-// `pidCompare` is agent-first, so the seat names below are load-bearing: "advisor/claude" sorts
-// BELOW "julian" and can never outrank it, at any counter. Swapping them makes these tests pass
-// for the wrong reason -- there would be no lost race to report.
+//   1. The STALE-GUARD refuses at build time, for every stamp already in the doc. That is the
+//      layer these CLI tests exercise, because it is now what a user meets.
+//   2. The RE-READ RECEIPT reports what survived, for the residual TOCTOU window -- a stamp that
+//      lands between this seat's read and its write. That window cannot be reached from a single
+//      CLI invocation by construction (one process reads, builds and writes without yielding), so
+//      it is covered here as a unit rather than faked end to end. A test that pretended to
+//      reproduce it would be testing its own scaffolding.
+//
+// `pidCompare` is agent-first, so the seat names are load-bearing: "advisor/claude" sorts BELOW
+// "julian" and can never outrank it at any counter.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -34,12 +39,12 @@ const zettel = (root: string, args: string[], seat: string): Run => {
   return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", status: r.status };
 };
 
+const TEXT = "the paragraph under test";
+
 /**
- * A record holding one paragraph, optionally carrying `julian`'s liveness watermark on it.
- *
- * The watermark is laid the way the field one was: a delete that is immediately undone. It changes
- * no text -- the paragraph is byte-identical either way, which the caller asserts -- but it leaves
- * every position's liveness register held by `julian` for the life of the record.
+ * A record holding one paragraph, optionally carrying julian's liveness watermark over it.
+ * The watermark is a delete immediately undone: it changes no text, and leaves every position's
+ * liveness register held by julian for the life of the record.
  */
 const recordWith = (watermark: boolean): { root: string; dir: string; handle: string } => {
   const root = mkdtempSync(join(tmpdir(), "zettel-survivors-"));
@@ -47,92 +52,129 @@ const recordWith = (watermark: boolean): { root: string; dir: string; handle: st
   cmdInit(dir, "julian");
   const { baseJson, txns } = readDir(dir);
   const c = new Client("julian", baseJson, txns);
-  writeTxn(dir, c.append("the paragraph under test", "test", 1));
+  writeTxn(dir, c.append(TEXT, "test", 1));
   if (watermark) {
-    const from = 2; // birth marker, paragraph marker, then the text
-    writeTxn(dir, c.deleteRange(from, "the paragraph under test".length, "test", 2));
+    writeTxn(dir, c.deleteRange(2, TEXT.length, "test", 2));
     const undone = c.undo("test", 3);
     if (undone === null || "barrier" in undone) throw new Error("fixture: the delete must be undoable");
     writeTxn(dir, undone.file);
-    assert.match(materialize(c.doc), /the paragraph under test/, "the watermark must leave the text alone");
+    assert.match(materialize(c.doc), new RegExp(TEXT), "the watermark must leave the text alone");
   }
   const out = zettel(root, ["read", dir, "--handles"], "julian").stdout;
-  const line = out.split("\n").find((l) => l.includes("the paragraph under test"));
+  const line = out.split("\n").find((l) => l.includes(TEXT));
   if (!line) throw new Error(`no handle printed for the paragraph:\n${out}`);
   return { root, dir, handle: line.split(/\s+/)[0]! };
 };
 
-test("revise: a lost liveness race is reported on stderr instead of passing as a clean replace", () => {
+test("revise: an unwinnable delete is REFUSED whole-write, not minted and then reported", () => {
   const { root, dir, handle } = recordWith(true);
   try {
-    // `advisor/claude` sorts below `julian`, so every delete this revise emits loses its register
-    // write while every insert lands.
     const r = zettel(root, ["revise", dir, handle, "the replacement text"], "advisor/claude");
-    assert.equal(r.status, 0, `revise should still exit 0:\n${r.stderr}`);
-    assert.match(r.stdout, /revised /, "the existing stdout receipt is unchanged");
+    assert.notEqual(r.status, 0, "an unwinnable write must fail, not succeed quietly");
+    assert.match(r.stderr, /liveness stamp held by julian, which outranks this seat/);
+    assert.match(r.stderr, /cannot succeed at any counter/);
+    assert.match(r.stderr, /Ask julian to clear the stamp, or re-run from a seat that outranks it/);
+    assert.match(r.stderr, /Nothing was written\./);
 
-    assert.match(r.stderr, /NOT REMOVED: \d+ of \d+ positions this revise tried to delete are still live/);
-    assert.match(r.stderr, /held by: julian/, "the receipt must name the seat holding the liveness");
-    assert.match(r.stderr, /agent NAME, not/, "and must say why re-running will not help");
-
-    // The receipt is not merely alarming, it is TRUE -- and the shape of the truth is the finding.
-    // The surviving old text is not sitting in a block beside the new one where a reader could see
-    // what happened. Each diff run anchored its insert inside the old text, so the two are WOVEN
-    // character by character: this fixture reads back "the replacemeragraph untder texst". Hence
-    // the assertions below are about presence and length rather than substrings -- neither text
-    // appears contiguously, which is exactly why nothing downstream noticed.
+    // The point of refusing before the write: the weave is never created. Prior to the guard this
+    // same command left the block reading "the replacemeragraph untder texst" and exited 0.
     const reading = zettel(root, ["read", dir], "julian").stdout;
-    const OLD = "the paragraph under test", NEW = "the replacement text";
-    const body = reading.split("\n").find((l) => l.includes("racti") || l.length > NEW.length) ?? "";
-    assert.doesNotMatch(reading, /the paragraph under test/, "the old text is not contiguous -- it is woven");
-    assert.doesNotMatch(reading, /the replacement text/, "and neither is the new text");
-    assert.ok(
-      body.trim().length > Math.max(OLD.length, NEW.length),
-      `both texts are present at once, so the block outgrew either alone; got ${JSON.stringify(body)}`,
-    );
-    // Every character of both texts is still there, which is what "nothing was lost, nothing was
-    // replaced" means in practice: the union survived and the reading is unusable.
-    for (const ch of new Set([...OLD.replace(/ /g, ""), ...NEW.replace(/ /g, "")])) {
-      assert.ok(body.includes(ch), `character ${JSON.stringify(ch)} from one of the two texts is missing`);
-    }
+    assert.match(reading, new RegExp(TEXT), "the block is untouched");
+    assert.doesNotMatch(reading, /replacement/, "and no part of the replacement was minted");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("revise: no watermark, no warning -- the same command stays silent when its deletes land", () => {
-  // The control. Without it, a receipt that printed on EVERY revise would pass the test above.
+test("remove: the same refusal, so a verb cannot announce a removal it did not achieve", () => {
+  const { root, dir, handle } = recordWith(true);
+  try {
+    const r = zettel(root, ["remove", dir, handle], "advisor/claude");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /liveness stamp held by julian, which outranks this seat/);
+    assert.doesNotMatch(r.stdout, /^removed /m, "nothing may claim to have been removed");
+
+    const reading = zettel(root, ["read", dir], "julian").stdout;
+    assert.match(reading, new RegExp(TEXT));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("no watermark: the identical revise from the identical seat still goes through", () => {
+  // The single-variable control. Without it, a guard that refused every cross-seat delete would
+  // pass both tests above while making the tool useless.
   const { root, dir, handle } = recordWith(false);
   try {
     const r = zettel(root, ["revise", dir, handle, "the replacement text"], "advisor/claude");
-    assert.equal(r.status, 0, `revise should exit 0:\n${r.stderr}`);
-    assert.doesNotMatch(r.stderr, /NOT REMOVED/, `a clean revise must stay quiet, got:\n${r.stderr}`);
+    assert.equal(r.status, 0, `a winnable revise must succeed:\n${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /liveness stamp/, `a clean revise must stay quiet, got:\n${r.stderr}`);
 
     const reading = zettel(root, ["read", dir], "julian").stdout;
-    assert.doesNotMatch(reading, /the paragraph under test/, "the old text is really gone");
+    assert.doesNotMatch(reading, new RegExp(TEXT), "the old text is really gone");
     assert.match(reading, /the replacement text/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("remove: the same lie, the same receipt -- a block the verb calls removed is still readable", () => {
-  // `remove` announced the field block as removed while 632 of its 838 positions survived, which is
-  // why that block is still in the record's reading today. Same mechanism, so same report.
+test("julian can clear his own stamp, so the guard is survivable rather than a dead end", () => {
+  // The remedy the refusal names, exercised end to end. If this failed, the guard would convert a
+  // silent corruption into a permanently stuck record, which is a worse trade.
   const { root, dir, handle } = recordWith(true);
   try {
-    const r = zettel(root, ["remove", dir, handle], "advisor/claude");
-    assert.equal(r.status, 0, `remove should exit 0:\n${r.stderr}`);
-    assert.match(r.stderr, /NOT REMOVED: \d+ of \d+ positions this remove tried to delete are still live/);
-    assert.match(r.stderr, /held by: julian/);
-
-    // stdout still owns EOF byte-for-byte: the warning went to stderr precisely so this holds.
-    assert.match(r.stdout, /^removed /, "the existing stdout receipt is unchanged");
-    assert.ok(!r.stdout.endsWith("\n"), "remove's payload still owns EOF");
-
+    const r = zettel(root, ["remove", dir, handle], "julian");
+    assert.equal(r.status, 0, `the stamp holder must not be blocked by its own stamp:\n${r.stderr}`);
     const reading = zettel(root, ["read", dir], "julian").stdout;
-    assert.match(reading, /the paragraph under test/, "the 'removed' block is still in the reading");
+    assert.doesNotMatch(reading, new RegExp(TEXT), "julian's remove really landed");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ── Layer 2: the re-read receipt, for the window the guard cannot see ─────────────────────────
+//
+// Built by applying ops directly rather than through `Client`, which is the honest way to model
+// the residual case: the doc the writer BUILT against did not carry the stamp, so the guard had
+// nothing to refuse; the doc it must REPORT against does.
+
+const HANDLE_A = pid("advisor/claude", 1);
+
+test("survivorsOf names every bid position still live, and who holds it", () => {
+  const base = mkDoc(marker(pid("advisor/claude", 0), "paragraph"), text(HANDLE_A, "keep"));
+  // julian stamps the span (delete then revive: no net text change, permanent watermark).
+  const ids = [0, 1, 2, 3].map((i) => pid("advisor/claude", 1 + i));
+  const stamped = applyOp(
+    applyOp(base, { op: "splice", deleteIds: ids, livenessId: pid("julian", 1) }),
+    { op: "splice", deleteIds: [], reviveIds: ids, livenessId: pid("julian", 2) },
+  );
+  assert.equal(materialize(stamped), " keep", "the watermark leaves the text alone");
+
+  // advisor/claude's delete, as it would look after losing every register write.
+  const file = {
+    name: "advisor/claude.900.json",
+    json: JSON.stringify({
+      tv: 0, agent: "advisor/claude", range: "900", seq: 9,
+      meta: { agent: "advisor/claude", door: "revise/legacy", origin: "revise" },
+      ops: [{ op: "splice", deleteIds: ids, livenessId: { agent: "advisor/claude", counter: 900 } }],
+    }),
+  };
+  const lost = applyOp(stamped, { op: "splice", deleteIds: ids, livenessId: pid("advisor/claude", 900) });
+
+  assert.equal(deleteBids(file).length, 4);
+  const survivors = survivorsOf(lost, file);
+  assert.equal(survivors.length, 4, "all four deletes lost, so all four are survivors");
+  assert.deepEqual([...new Set(survivors.map((s) => s.heldBy))], ["julian"]);
+});
+
+test("survivorLines stays silent when the write took, and names the holder when it did not", () => {
+  assert.deepEqual(survivorLines([], 4, "revise"), [], "a clean write produces no receipt at all");
+
+  const lines = survivorLines(
+    [{ id: pid("advisor/claude", 1), heldBy: "julian" }, { id: pid("advisor/claude", 2), heldBy: "julian" }],
+    4, "revise",
+  );
+  assert.match(lines[0]!, /NOT REMOVED: 2 of 4 positions this revise tried to delete are still live/);
+  assert.match(lines.join("\n"), /held by: julian/);
+  assert.match(lines.join("\n"), /agent NAME, not/);
 });

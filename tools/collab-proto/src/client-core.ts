@@ -7,6 +7,7 @@ import {
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
 import { textDiffHunks } from "@zettel/text-diff";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
+import { blockedDeletes, blockedDeleteRefusal } from "./liveness-guard.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
@@ -653,7 +654,22 @@ export class Client {
     build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }, door: string, time?: number,
   ): { file: TxnFile; extra: T } {
     const seq = this.clock + 1;
-    const { txn, from, used, extra } = this.store.commit(seq, build);
+    // THE LIVENESS STALE-GUARD, at the one seam every door passes through.
+    //
+    // Wrapping `build` rather than checking after `store.commit` is what makes the refusal
+    // WHOLE-WRITE: throwing from inside `build` unwinds before the Store assigns `history`,
+    // advances `nextCounter`, or inserts into the log, so a refused write mints nothing, consumes
+    // no counters, and leaves this Client byte-identical to before the call. Checking afterwards
+    // would mean refusing a transaction that had already been integrated locally.
+    //
+    // Placed here, not in each verb, for the reason `assertMintable` lives in `writeTxn`: a new
+    // door that forgets to check still cannot mint an unwinnable delete. See `liveness-guard.ts`.
+    const { txn, from, used, extra } = this.store.commit(seq, (doc, alloc) => {
+      const built = build(doc, alloc);
+      const blocked = blockedDeletes(doc, built.txn);
+      if (blocked.length > 0) throw new Error(blockedDeleteRefusal(blocked, door.split("/")[0]!));
+      return built;
+    });
     this.clock = seq;
     return { file: this.writeFile(txn, from, used, seq, door, time), extra };
   }

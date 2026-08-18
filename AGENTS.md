@@ -32,6 +32,33 @@ Do not run `zettel edit`, start the browser editor, or use browser automation un
 Do not manually edit transaction JSON except for low-level diagnostics.
 <!-- zettel:agent-instructions:end -->
 
+## Deleting Someone Else's Text — Who Can Repair What
+
+A delete is a **bid**, not an instruction. Liveness is a last-writer-wins register compared by agent
+**NAME** first and counter only as a tiebreak, so a delete only takes effect if your seat outranks
+whoever last wrote that position's liveness. Losing is not a race you can retry — it is permanent,
+at every counter, for the life of the record.
+
+Two facts that follow, neither of them designed. They fell out of a sort order:
+
+- **Humans are the universal repair path.** Every agent seat here is namespaced (`advisor/…`,
+  `agent/…`, `cc/…`, `import/…`) and every namespace sorts below the bare human seat `julian`. So a
+  human can always clear a stamp that blocks you — including one they laid themselves, because a
+  seat is never blocked by its own stamp (same agent falls through to the counter).
+- **Agents cannot repair each other.** If another agent's seat outranks yours, you cannot delete
+  what it has stamped, and no amount of re-running changes that. Ask a human; do not mint a
+  higher-sorting seat to win the comparison — that files the work under a fabricated identity, which
+  ADR 012 rejected on attribution grounds.
+
+You will normally meet this as a **refusal**, not as damage: `revise` and `remove` refuse
+whole-write when a delete cannot win, naming the holder and the remedy, before anything is minted.
+That guard exists because on 2026-08-18 its absence let a `revise` lose all 227 of its deletes while
+every insert landed, weaving old and new text together character by character under a receipt that
+said `replaced:`. If you ever see a `NOT REMOVED:` line on stderr instead, that is the second layer
+reporting a stamp that landed between your read and your write — re-read before trusting the block.
+
+Background: `docs/mark-lww-atemporality-finding.md` § "Field corruption 1".
+
 ## Records In Git — What A Dirty Tree Means
 
 Transaction files under any `*.zettel/` directory are records, not workspace dirt. They are append-only and immutable once written: they will never be edited, never conflict (filenames are seat plus counter range, unique by construction), and committing them can never break anything.

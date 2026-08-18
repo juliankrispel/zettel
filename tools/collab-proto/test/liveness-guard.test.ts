@@ -1,0 +1,142 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { doc, marker, pid, serialize, materialize, tx } from "@zettel/model";
+import { Client } from "../src/client-core.ts";
+
+// One birth marker, so materialize() is easy to reason about: the appended paragraph's marker
+// lands at offset 1 and its text begins at offset 2 (client-core-append.test.ts's convention).
+const seedBase = () => serialize(doc(marker(pid("julian", 0), "paragraph")));
+
+// The stale-guard: an agent must not MINT a delete that cannot win, only to report it afterwards.
+//
+// `pidCompare` is agent-first, so the seat names here are load-bearing and not decoration:
+// "advisor/claude" sorts BELOW "julian" and can never outrank it at any counter. Swapping them
+// makes every test below pass for the wrong reason -- there would be no bar to refuse.
+
+const HIGH = "julian";
+const LOW = "advisor/claude";
+const TEXT = "the paragraph under test";
+
+/**
+ * A record holding one paragraph, optionally carrying HIGH's liveness watermark over it.
+ *
+ * The watermark is laid the way the field one was: a delete immediately undone. It changes no text
+ * -- asserted below, because that invisibility is the whole hazard -- but it leaves every position's
+ * liveness register held by HIGH for the life of the record.
+ */
+const seed = (watermark: boolean): { txns: { name: string; json: string }[]; baseJson: string } => {
+  const baseJson = seedBase();
+  const c = new Client(HIGH, baseJson, []);
+  const files = [c.append(TEXT, "test", 1)];
+  if (watermark) {
+    files.push(c.deleteRange(2, TEXT.length, "test", 2));
+    const undone = c.undo("test", 3);
+    if (undone === null || "barrier" in undone) throw new Error("fixture: the delete must be undoable");
+    files.push(undone.file);
+    assert.match(materialize(c.doc), new RegExp(TEXT), "the watermark must leave the text alone");
+  }
+  return { baseJson, txns: files.map((f) => ({ name: f.name, json: f.json })) };
+};
+
+test("a delete that cannot win is REFUSED at build time, not minted and reported", () => {
+  const { baseJson, txns } = seed(true);
+  const low = new Client(LOW, baseJson, txns);
+  assert.throws(
+    () => low.deleteRange(2, TEXT.length, "remove", 10),
+    (e: Error) => {
+      assert.match(e.message, /liveness stamp held by julian, which outranks this seat/);
+      assert.match(e.message, /cannot succeed at any counter/, "must say retrying is futile");
+      assert.match(e.message, /Ask julian to clear the stamp, or re-run from a seat that outranks it/);
+      assert.match(e.message, /Nothing was written\./);
+      return true;
+    },
+  );
+});
+
+test("the refusal is WHOLE-WRITE: a refused delete mints nothing and consumes no counters", () => {
+  // The property that makes this a guard rather than a warning. If the refusal fired after the
+  // Store had integrated the transaction, the client would be carrying a local edit it then
+  // claimed not to have written -- and the next write would be numbered as though it had.
+  const { baseJson, txns } = seed(true);
+  const low = new Client(LOW, baseJson, txns);
+  const before = { text: materialize(low.doc), files: low.files().length };
+
+  assert.throws(() => low.deleteRange(2, TEXT.length, "remove", 10));
+
+  assert.equal(materialize(low.doc), before.text, "the doc must be untouched by a refused write");
+  assert.equal(low.files().length, before.files, "no txn file may be produced");
+
+  // And the seat is still fully usable afterwards -- a refusal must not poison the allocator. The
+  // insert lands at counter 0, proving the refused delete consumed none.
+  const next = low.insertText(2, "ok ", "append", 11);
+  assert.match(next.name, /^advisor\/claude\.0(-\d+)?\.json$/, `refused write consumed a counter: ${next.name}`);
+  assert.match(materialize(low.doc), /ok the paragraph under test/);
+});
+
+test("no watermark: the very same delete from the very same seat is allowed through", () => {
+  // The single-variable control. Identical seat, identical range, identical verb -- only the
+  // watermark differs. Without this, a guard that refused EVERY delete would pass the tests above.
+  const { baseJson, txns } = seed(false);
+  const low = new Client(LOW, baseJson, txns);
+  const file = low.deleteRange(2, TEXT.length, "remove", 10);
+  assert.ok(file.name.startsWith(`${LOW}.`));
+  assert.doesNotMatch(materialize(low.doc), new RegExp(TEXT), "the delete really landed");
+});
+
+test("the holder can always clear its own stamp -- same agent falls through to the counter", () => {
+  // Remedy one from the refusal message, exercised rather than asserted. This is what makes the
+  // guard survivable: the seat that laid the watermark is never blocked by it.
+  const { baseJson, txns } = seed(true);
+  const high = new Client(HIGH, baseJson, txns);
+  high.deleteRange(2, TEXT.length, "remove", 10);
+  assert.doesNotMatch(materialize(high.doc), new RegExp(TEXT), "julian clears julian's own stamp");
+});
+
+test("a seat that outranks the holder is allowed through -- remedy two, exercised", () => {
+  const { baseJson, txns } = seed(true);
+  const above = new Client("zz/repair", baseJson, txns);
+  above.deleteRange(2, TEXT.length, "remove", 10);
+  assert.doesNotMatch(materialize(above.doc), new RegExp(TEXT));
+});
+
+test("the guard's SEAM: commit()-based doors are covered, commitLocal deliberately is not", () => {
+  // Pinned so the boundary reads as a decision rather than an oversight, and so nobody widens it
+  // by accident. `commit()` is the sneakernet/CLI builder -- every zettel write verb routes through
+  // it, and refusing there costs a non-zero exit on a command that wrote nothing. `commitLocal` is
+  // the live editor's keystroke path (newsprint's commit-scheduler), which hands over an
+  // already-built transaction and integrates it via applyExternal; throwing there would abort a
+  // keypress mid-flight and lose the user's typing, which is a worse failure than the one being
+  // prevented. The editor's human seat sorts above every agent seat and so is never blocked in
+  // practice, and layer 2 (the re-read receipt) still covers it.
+  //
+  // If the live editor ever needs this guard, it needs a REFUSAL SURFACE first (a way to decline a
+  // keystroke visibly), not a throw. Tracked in docs/mark-lww-atemporality-finding.md.
+  const { baseJson, txns } = seed(true);
+  const low = new Client(LOW, baseJson, txns);
+  assert.throws(() => low.deleteRange(2, TEXT.length, "remove", 10), /liveness stamp held by julian/);
+
+  const built = low.doc; // untouched by the refusal above
+  assert.match(materialize(built), new RegExp(TEXT));
+
+  // The same unwinnable delete, handed to commitLocal as a pre-built transaction, is NOT refused.
+  const viaLocal = new Client(LOW, baseJson, txns);
+  const ids = Array.from({ length: TEXT.length }, (_, i) => pid("julian", 2 + i));
+  const file = viaLocal.commitLocal(
+    tx({ origin: "delete", agent: LOW }, { op: "splice", deleteIds: ids, livenessId: pid(LOW, 0) }),
+    "editor/commit", 12,
+  );
+  assert.ok(file.name.startsWith(`${LOW}.`), "commitLocal is outside the guard, by design");
+});
+
+test("a position already dead under the holder's stamp does not block a re-delete", () => {
+  // Ordinary convergent traffic, and the case a naive guard gets wrong. HIGH deletes and does NOT
+  // undo, so the span is dead and stamped by HIGH. A LOW write whose range covers those tombstones
+  // is not failing at anything -- it wanted them gone and they are gone. Refusing here would make
+  // any revise over a span containing someone else's tombstones impossible.
+  const baseJson = seedBase();
+  const high = new Client(HIGH, baseJson, []);
+  const files = [high.append(TEXT, "test", 1), high.deleteRange(2, 4, "test", 2)];
+  const low = new Client(LOW, baseJson, files.map((f) => ({ name: f.name, json: f.json })));
+  const file = low.deleteRange(2, TEXT.length - 4, "remove", 10);
+  assert.ok(file.name.startsWith(`${LOW}.`), "a re-delete over dead-and-stamped positions is allowed");
+});
