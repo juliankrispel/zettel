@@ -10,6 +10,44 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.27.0
+
+- **A delete that cannot win is now REFUSED before it is written, instead of written and then
+  reported.** Liveness is decided by agent NAME first (ADR 012), so a seat sorting below whoever
+  last stamped a position can never delete it — at any counter, ever. 0.26.0 made that audible;
+  this makes it impossible to mint. **Every CLI write door** — `revise` in all three forms,
+  `remove`, and everything else that deletes — now refuses **whole-write** at the build seam,
+  before a single id is allocated, naming the holder and the two remedies that actually work:
+
+  ```
+  zettel remove: 24 positions in this write carry a liveness stamp held by julian, which outranks
+  this seat. Liveness is decided by agent NAME, not by who wrote last, so these deletes cannot
+  succeed at any counter -- re-running will not help. Ask julian to clear the stamp, or re-run
+  from a seat that outranks it. Blocked: 1.YWR2… , +21 more. Nothing was written.
+  ```
+
+  A refused write mints nothing, consumes no counters, and leaves the record untouched. The guard
+  is at `Client.commit`'s build seam rather than in each verb, so a new door that forgets to check
+  still cannot mint an unwinnable delete.
+- **What still goes through, unchanged:** a delete of unclaimed positions; a seat clearing its own
+  stamp (same agent falls through to the counter, so the holder is never blocked by itself); a seat
+  that outranks the holder; and a re-delete over positions already dead under someone else's
+  stamp — that is ordinary convergent traffic, not a failure.
+- **The 0.26.0 `NOT REMOVED:` receipt stays**, now covering only the residual window the guard
+  cannot see: a stamp that lands between this seat's read and its write. Two layers, each covering
+  what the other cannot.
+- **Not covered, deliberately: the live browser editor's keystroke path.** It writes through
+  `commitLocal`, which integrates an already-built transaction, and a throw there would abort a
+  keypress and lose typing — a worse failure than the one being prevented. It needs a visible
+  refusal surface before it can carry this guard. The editor's human seat outranks every agent
+  seat, so it is not blocked in practice, and the receipt still covers it. The seam is pinned by
+  `tools/collab-proto/test/liveness-guard.test.ts` so it stays a decision rather than drifting.
+- Ruling, rejected alternatives (counter-first is rejected outright, not deferred), and the named
+  escalation path that replaces it — supersession by name, the ADR 019 move applied to the liveness
+  register — are in `docs/mark-lww-atemporality-finding.md` § "Field corruption 1". ADR 012's
+  reserved trigger is amended there and in the ADR: "a genuine divergence" becomes "a divergence,
+  or a convergent state no permitted writer can reach the intended state from."
+
 ## 0.26.0
 
 - **`revise` and `remove` now report what actually survived the write, on stderr.** A delete is a

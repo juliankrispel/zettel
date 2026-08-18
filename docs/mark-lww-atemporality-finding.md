@@ -241,7 +241,71 @@ dead?* — rather than comparing rendered text, so it also covers the structural
 marker's own delete can lose and leave the old block intact beside a new copy. Silent when the write
 took; stdout unchanged in both verbs. **This does not fix the corruption, it makes it audible.**
 
-### Ruling request — does cross-agent delete need more than a receipt?
+### RULING (Julian, 2026-08-18): stale-guard, refuse-before-write, receipt as second layer
+
+**Option A, with the refusal moved earlier than proposed.** As shipped in 0.26.0 the receipt was
+honest and still wrote the weave: the deletes lost, the inserts landed, and stderr told the truth
+over a corrupted block. Better than lying; not an acceptable end state. *An agent revise on a
+stamped span must not mint the damage it then reports.*
+
+The guard belongs in the builder, where it is **deterministic rather than a race**: at build time
+both halves of the comparison are known — the target runs' current `livenessId`s, and every id the
+write can mint — so "these deletes cannot win" is a computable fact, not a prediction. Shipped in
+**0.27.0** as a whole-write refusal at `Client.commit`'s build seam, before any id is allocated,
+naming the remedy. The receipt stays for the **residual TOCTOU window**: a stamp arriving between
+read and write is unfixable in an append-only system with no compare-and-swap, and that narrow
+window is exactly what re-read-and-report is for. Two layers, each covering what the other cannot.
+
+**Counter-first is REJECTED outright.** Two reasons, recorded because the escalation was
+pre-committed in ADR 012 and this supersedes it:
+
+1. **It does not restore causality — it inverts the bar.** Agents mint counters in the thousands
+   while a human's are in the hundreds, so counter-first means *agents eventually beat humans
+   everywhere*. Same disease, worse victim.
+2. **The bar is a naming accident, and re-ordering only re-rolls the dice.** Under the zettels
+   repo's person-first seat grammar, `julian` sorts **below** `julian/claude` — a human losing to
+   his own agent — and `nik` outranks `julian/claude` entirely. Any ordering-based fix makes
+   correctness a function of what people happen to be called. **That is the strongest argument that
+   the ordering is the wrong knob, period.**
+
+**The escalation path, in place of counter-first: supersession by name.** *(This corrects the
+paragraph below, which claimed retire-by-name could not port here. It ports.)* The claim rested on
+"a register holds a value, not a claim with an id to name" — but the liveness register's winner
+**is** an id: `livenessId`. A delete op can therefore *name the stamp it supersedes* — "I delete
+these positions, superseding `julian:452`" — and a supersession that names the current winner wins
+**unconditionally**, exactly as [ADR 019](decisions/019-retirement-by-name.md) removed supersession
+from the mark register's jurisdiction. Two concurrent supersessions of the same incumbent both
+retire it and tie-break between themselves; a supersession naming an already-superseded stamp is
+stale and loses honestly. This is the finding's own sentence — *supersession was never a tie* —
+applied to the one register that never got it. It is a **core op-format change**, so it is
+Julian-gated and needs its own design session. Recorded here so that the day the stale-guard's
+refusals get annoying, the next step is already named **and it is not the clock**.
+
+**ADR 012's trigger is amended, not argued around.** The reserved escalation was gated on *"a
+genuine divergence"*, which this is not — every replica agrees on the corrupt document. That
+wording is hereby replaced with:
+
+> **a divergence, or a convergent state no permitted writer can reach the intended state from.**
+
+Reachability loss is what this was. The next incident should not have to relitigate whether it
+qualifies.
+
+**What the guard does NOT cover, and why it is a boundary rather than a gap.** Every CLI write door
+routes through `Client.commit` and is guarded. The **live browser editor does not**: it writes via
+`commitLocal`, handing over an already-built transaction, and a throw on that path would abort a
+keypress and lose the user's typing — a worse failure than the weave. Carrying the guard there needs
+a *visible refusal surface* (a way to decline a keystroke) before it needs a check. It is
+low-consequence today because the editor's seat is the human one, which outranks every agent seat and
+so is never blocked; layer 2 still covers it. Pinned as a decision by
+`tools/collab-proto/test/liveness-guard.test.ts` ("the guard's SEAM") so it cannot drift silently.
+
+**Governance corollary, emergent and undesigned.** Nobody chose this; it fell out of a sort order:
+**humans are currently the universal repair path, and agents cannot repair each other.** Every agent
+seat here is namespaced and every namespace sorts below the bare human seat, so a human can always
+clear any agent's blocked delete, and no agent can ever clear another's. Written into `AGENTS.md`
+so an agent reads it before discovering it empirically in a record someone cares about.
+
+### Ruling request (SUPERSEDED by the ruling above — kept for the reasoning it records)
 
 ADR 012 reserved an escalation and named its trigger precisely: *"if a future consumer demonstrates
 the cross-agent edge actually biting as a genuine divergence (not just a surprising-but-consistent
@@ -249,6 +313,12 @@ outcome)"*. **The trigger's letter is not met and its spirit is.** There is no d
 replica agrees on this corrupt document, which is exactly what makes it worse than a divergence: it
 converged, permanently, on text nobody wrote. The reserved escalation was scoped to a convergence
 bug, and this is a *reachability* bug. That gap is what needs a ruling.
+
+> ⚠️ **The next paragraph is WRONG and is kept only because the ruling above corrects it by name.**
+> It asserts retire-by-name cannot port to liveness. It can: the liveness register's winner is
+> itself an id (`livenessId`), so a delete can name the stamp it supersedes. See the ruling's
+> "escalation path" above. The error came from treating "register" and "claim with an identity" as
+> exclusive when the register's *value* is an identity.
 
 The retire-by-name treatment that fixed marks (ADR 019) **cannot** be ported here. A mark is a claim
 that can be superseded by a later op naming it; liveness is a property of a position, and there is no

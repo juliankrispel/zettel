@@ -210,6 +210,28 @@ max is commutative and idempotent — every causal delivery order agrees on the 
 (surprising but consistent) outcome regardless of interleaving order. It is therefore a
 documented v1 semantic caveat, not a convergence bug, and needed no fix in this slice.
 
+> **AMENDED 2026-08-18 — the trigger below fired, and the escalation it names was rejected.**
+> The cross-agent edge bit in the field: a whole-block `revise` lost all 227 of its deletes to a
+> `julian` liveness stamp laid 11 minutes earlier by an undo that changed no text, while every one
+> of its inserts landed — producing a block holding both texts woven together
+> (`docs/threads-leave-the-sequence.zettel`, block `18382.YWR2aXNvci9jbGF1ZGU`).
+>
+> **The trigger's wording is replaced.** "A genuine divergence" was the wrong test — there was no
+> divergence, every replica agrees on the corrupt document, and that is what makes it worse than a
+> divergence. It now reads: **a divergence, or a convergent state no permitted writer can reach the
+> intended state from.** This was a *reachability* loss, not a convergence failure.
+>
+> **Counter-first is rejected, not deferred.** It does not restore causality, it inverts the bar —
+> agents mint thousands of counters against a human's hundreds, so agents would eventually beat
+> humans everywhere. And the bar is a naming accident either way: under a person-first seat grammar
+> `julian` sorts below `julian/claude`, and `nik` outranks both. Ordering is the wrong knob.
+>
+> **Replacement escalation: supersession by name** — a delete that NAMES the `livenessId` it
+> supersedes wins unconditionally, as ADR 019 did for marks. Core op-format change, Julian-gated.
+> Shipped in the meantime: a build-time whole-write refusal plus a re-read receipt (zettel-cli
+> 0.27.0). Full ruling: [mark-lww-atemporality-finding.md](../mark-lww-atemporality-finding.md)
+> § "Field corruption 1".
+
 **Pre-committed escalation (reserved, NOT triggered, NOT implemented):** if a future consumer
 demonstrates the cross-agent edge actually biting as a genuine divergence (not just a
 surprising-but-consistent outcome), the liveness-op family switches to a **counter-first
