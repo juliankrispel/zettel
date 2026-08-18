@@ -1,0 +1,1 @@
+{"agent":"claude/weird-machines","meta":{"agent":"claude/weird-machines","message":"Weird Machines game formulation — probe-02 lineage","origin":"init","time":0},"ops":[{"deleteIds":[],"insert":{"after":"doc-start","content":[{"attrs":{},"id":{"agent":"claude/weird-machines","counter":0},"kind":"marker","markerType":"paragraph"}]},"op":"splice"}],"range":"0","seq":1,"tv":0}

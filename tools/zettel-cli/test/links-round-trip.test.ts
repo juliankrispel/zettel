@@ -1,45 +1,73 @@
 // tools/zettel-cli/test/links-round-trip.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { cpSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { shelfFor } from "../src/shelf.ts";
-import { linksIn, outcomeFor } from "../src/links.ts";
+import { outcomeFor } from "../src/links.ts";
 import { createSweep, diskIo } from "../src/links-verb.ts";
 import { digestOf } from "./txn-digest.ts"; // created in Task 5 — do not redefine it here
 
-const SPECIMEN = join(homedir(), "projects/games/Terradon/docs/zettel/weird-machines-thesis.zettel");
-const SIBLING = join(homedir(), "projects/games/Terradon/docs/zettel/terradon-game-thesis.zettel");
+// GATE 4 reads a REAL, hand-authored record whose `[[links]]` were written years before anything
+// here could read them. That is the whole point of it: links-resolve and links-verb prove the
+// reader against fixtures built to be read, and this proves it against prose that was never
+// written for a test.
+//
+// FROZEN IN-REPO, and that is a correction bought twice (board row 69). This gate used to read
+// the record live out of ~/projects/games/Terradon, and a record nobody here controls broke it
+// both times someone worked in it:
+//
+//   1. Its author added a `[[probe-09-embodied-arm]]` mid-merge, which reddened a pinned count of
+//      7. The response then was to drop the counts and assert properties instead.
+//   2. Its author then revised the document DOWN across ~190 later transactions and deleted every
+//      `[[link]]` in it. The specimen reads as zero links today — so the properties went red too,
+//      and dropping them as well would have left a test named "reads as linked" whose loops never
+//      execute.
+//
+// The lesson the second failure teaches that the first did not: the problem was never the counts,
+// it was reading bytes we do not own. So the specimen now lives here, at the state that carries
+// its links — base.json plus the two transactions that build it (seq 1 anchors position 0, seq 2
+// is the import). Four files, 44K. The sibling is present as a bare record because what gate 4's
+// second half needs from it is that it EXISTS under that name, not what it says.
+//
+// Frozen bytes are also why the counts are back and exact. A magic number pinned against a living
+// document fails on the day its author adds a link; pinned against bytes in this repository it can
+// only fail if the READER changed, which is precisely what this gate is for.
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+const SPECIMEN = join(FIXTURES, "weird-machines-thesis.zettel");
+const SIBLING = join(FIXTURES, "terradon-game-thesis.zettel");
 
-test("GATE 4: the corpus that exists today reads as linked, with zero record bytes changed", { skip: !existsSync(SPECIMEN) && "specimen not present on this machine" }, () => {
-  // A COPY. The specimen is a real record in another repo and this test must not be able to
-  // touch it, whatever it does wrong.
+// The record as it stands in `test/fixtures`: six occurrences of three distinct names, one of
+// which is the sibling record and two of which are `.md` neighbours the shelf has never heard of.
+const OCCURRENCES = 6;
+const DISTINCT = 3;
+const SIBLING_CITATIONS = 3;
+
+test("GATE 4: the corpus that exists today reads as linked, with zero record bytes changed", () => {
+  // A COPY. Even a fixture this test owns is read through a copy, so a reading that writes is
+  // caught here rather than by a dirty `git status` three sessions later.
   const root = mkdtempSync(join(tmpdir(), "zettel-links-roundtrip-"));
   const copy = join(root, "weird-machines-thesis.zettel");
   cpSync(SPECIMEN, copy, { recursive: true });
 
   const before = digestOf(copy);
+  const fixtureBefore = digestOf(SPECIMEN);
 
   const shelf = shelfFor([root]);
   const self = shelf.docs.find((d) => d.path.endsWith("weird-machines-thesis.zettel"))!;
   const sweep = createSweep(diskIo);
   const links = sweep.outboundFor(self);
 
-  // The links that were written by hand, years before anything could read them, are read.
-  //
-  // ASSERTED AS PROPERTIES, NOT AS COUNTS — and that is a correction, not laziness. This specimen
-  // is a LIVING record in another repository, and someone is still writing in it: it stood at 45
-  // transactions and 7 occurrences when this gate was written, and at 46 and 8 a few hours later,
-  // when a new `[[probe-09-embodied-arm]]` arrived mid-merge and turned this test red. A magic
-  // number pinned against a document nobody here controls fails on the day its author adds a
-  // link, which is the one day it should be celebrating. What gate 4 actually exists to prove is
-  // the byte-identity below; these assertions guard the reading around it without forbidding the
-  // record to grow.
   const names = new Set(links.map((l) => l.name));
+  assert.equal(links.length, OCCURRENCES, "every occurrence of a link in the specimen is read");
+  assert.equal(names.size, DISTINCT, "and they are these distinct names");
   assert.ok(names.has("terradon-game-thesis"), "this is the specimen we think it is");
-  assert.ok(links.length >= names.size, "occurrences are counted, not deduplicated to distinct names");
-  assert.ok(links.length > names.size, "at least one name is cited more than once, as it is in this record");
+  assert.equal(
+    links.filter((l) => l.name === "terradon-game-thesis").length, SIBLING_CITATIONS,
+    "occurrences are counted, not deduplicated to distinct names",
+  );
   for (const link of links) {
     assert.doesNotMatch(link.name, /[[\]]/u, `${JSON.stringify(link.name)} is a name, not a stitched span`);
     assert.notEqual(link.name.trim(), "", "an empty name is not a link");
@@ -52,9 +80,10 @@ test("GATE 4: the corpus that exists today reads as linked, with zero record byt
   }
 
   assert.equal(digestOf(copy), before, "reading the record changed its bytes");
+  assert.equal(digestOf(SPECIMEN), fixtureBefore, "reading the record wrote to the fixture itself");
 });
 
-test("GATE 4: with its sibling on the shelf, the link resolves — still zero bytes changed", { skip: !existsSync(SPECIMEN) && "specimen not present on this machine" }, () => {
+test("GATE 4: with its sibling on the shelf, the link resolves — still zero bytes changed", () => {
   const root = mkdtempSync(join(tmpdir(), "zettel-links-roundtrip-pair-"));
   const thesis = join(root, "weird-machines-thesis.zettel");
   const game = join(root, "terradon-game-thesis.zettel");
@@ -73,12 +102,11 @@ test("GATE 4: with its sibling on the shelf, the link resolves — still zero by
   const self = shelf.docs.find((d) => d.path.endsWith("weird-machines-thesis.zettel"))!;
   const sweep = createSweep(diskIo);
 
-  // Same reasoning as the gate above: no pinned count against a record still being written in.
   // What matters is that the sibling's presence turns dangling into resolved, and that every
   // resolving occurrence points at the sibling rather than at anything else on the shelf.
   const outbound = sweep.outboundFor(self);
   const resolved = outbound.filter((l) => outcomeFor(shelf, l.name).kind === "resolved");
-  assert.ok(resolved.length > 0, "the sibling's presence resolves what dangled without it");
+  assert.equal(resolved.length, SIBLING_CITATIONS, "the sibling's presence resolves what dangled without it");
   for (const link of resolved) {
     assert.equal(link.name, "terradon-game-thesis", "the only resolvable name here is the sibling");
     const outcome = outcomeFor(shelf, link.name);
@@ -89,7 +117,10 @@ test("GATE 4: with its sibling on the shelf, the link resolves — still zero by
       "it resolves to the sibling record",
     );
   }
-  assert.ok(outbound.length > resolved.length, "the .md neighbours still dangle — they are not records");
+  assert.equal(
+    outbound.length - resolved.length, OCCURRENCES - SIBLING_CITATIONS,
+    "the .md neighbours still dangle — they are not records",
+  );
 
   assert.deepEqual([digestOf(thesis), digestOf(game)], before, "a resolving read changed bytes");
 });
