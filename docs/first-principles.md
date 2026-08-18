@@ -107,6 +107,18 @@ forces it" — or be honestly reclassified as a choice.
   contest). Note the constraint that makes this hard: the current winner is a commutative, idempotent
   max over every op that ever touched the atom, which is *why* all delivery orders agree — any
   temporal key must keep that property. Verdict likely **choice**, and one with a live cost.
+  **Cost measured 2026-08-18 — the docket now has a corpse.** The liveness register (not the mark
+  register) corrupted a real document: a whole-block `revise` from `advisor/claude` lost **all 227**
+  of its deletes to a `julian` stamp laid 11 minutes earlier by an undo that changed no text, while
+  every one of its inserts landed, producing old and new text woven together character by character.
+  Three things the docket did not anticipate: (1) it is **not a race but a permanent bar** — no
+  counter `advisor/claude` can ever mint outranks a `julian` stamp, so the seat is barred from those
+  positions for the life of the record; (2) **every agent seat in this repo is namespaced and so
+  sorts below the bare human seat `julian`**, making this the general case rather than bad luck;
+  (3) it **converged** — every replica agrees on the corrupt text, which is why ADR 012's reserved
+  escalation (scoped to "a genuine divergence") does not trigger on its letter though it does on its
+  spirit. A reachability bug, not a convergence bug. Ruling request and the three-world replay proof:
+  [mark-lww-atemporality-finding.md](mark-lww-atemporality-finding.md) § "Field corruption 1".
 
   **CLOSED 2026-07-28 — the question was malformed, and its real shape is the answer.**
   [ADR 019](decisions/019-retirement-by-name.md) (implemented, board row 10). LWW by pid is the

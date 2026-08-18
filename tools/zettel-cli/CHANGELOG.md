@@ -10,6 +10,26 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.26.0
+
+- **`revise` and `remove` now report what actually survived the write, on stderr.** A delete is a
+  bid, not an instruction: liveness is a last-writer-wins register decided by agent NAME first
+  (ADR 012), so a seat whose name sorts below whoever last touched a position cannot delete it —
+  at any counter, ever. Until now both verbs printed the text they had read *before* writing,
+  which is a true statement about intent and silent about outcome. When any position a write bid
+  to delete is still live, the verb now prints `NOT REMOVED: N of M positions …`, names the seat
+  holding them, and says why re-running will not help. A write whose deletes all landed stays
+  silent, and stdout is byte-for-byte unchanged in both verbs — the warning goes to stderr
+  precisely so `remove`'s payload keeps owning EOF.
+- This is the receipt half of a field incident, not a behaviour change: the underlying LWW rule is
+  unchanged and still lets the write lose. On 2026-08-18 a whole-block `revise` of
+  `docs/threads-leave-the-sequence.zettel` lost **all 227** of its deletes while every one of its
+  inserts landed, reported a clean `replaced:`, and left the block holding old and new text woven
+  together character by character; the follow-up `remove` lost 632 of 838 positions just as
+  quietly, which is why that block is still in the record's reading. Written up in
+  `docs/mark-lww-atemporality-finding.md` § "Field corruption 1"; the question of whether the rule
+  itself should change is a ruling request in that section, not something this release settles.
+
 ## 0.25.0
 
 - **Underline and strikethrough are now first-class inline marks in documents and replies.**
