@@ -458,8 +458,8 @@ test("G7: a mouse selection commented from the browser reads back, verbatim, fro
 // anchor sits. Nothing about record height reaches the roster any more.
 //
 // WHERE THE PROPERTY WENT: reaching a LATE anchor from an open thread is now the pane's own "Go
-// to quoted text" action, and it is gated in docked-margin.e2e.ts (`.pane-locate` -> a visible
-// `[data-passage-marker-line]`) -- a route the rail never had, because sitting beside the text
+// to quoted text" action, and it is gated in docked-margin.e2e.ts (`.pane-locate` -> a registered
+// `passage-arrival` CSS highlight) -- a route the rail never had, because sitting beside the text
 // was how it answered "where is this".
 
 // ---- CARRIED GATE (Task 9's review): a genuine-but-zero rect ------------------------------

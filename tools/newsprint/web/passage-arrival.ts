@@ -6,7 +6,10 @@ export interface LivePassage {
   readonly handle: string;
   /** Internal render identity used by transaction footprints. */
   readonly blockKey: string;
+  /** Stable element used for navigation and footprint ownership. */
   readonly element: HTMLElement;
+  /** Exact presentation target when the arrival names less than the whole block. */
+  readonly highlight?: HTMLElement | Range;
 }
 
 export interface RemovedPassage {
@@ -24,7 +27,7 @@ export type PassageResolution = LivePassage | RemovedPassage | UnknownPassage;
 export type PassageArrivalOutcome = PassageResolution["kind"];
 
 interface ArrivalMarker {
-  mark(target: HTMLElement): void;
+  mark(target: HTMLElement | Range): void;
   clear(): void;
 }
 
@@ -36,6 +39,8 @@ type PassageNavigator = (
 
 export interface PassageArrivalController {
   arrive(handle: string, source: PassageArrivalSource): PassageArrivalOutcome;
+  /** Arrive at an already-resolved element or exact range while retaining its owning block. */
+  arriveAt(target: LivePassage, source: PassageArrivalSource): PassageArrivalOutcome;
   restore(handle: string): PassageArrivalOutcome;
   /** Clear the cue when a post-transaction block footprint contains its target. */
   clearIfAffected(blockKeys: readonly string[]): boolean;
@@ -64,24 +69,32 @@ export const createPassageArrivalController = (opts: {
     activeHandle = null;
   };
 
+  const arriveAt = (target: LivePassage, source: PassageArrivalSource): PassageArrivalOutcome => {
+    const generation = ++navigationGeneration;
+    clearFor(target);
+    activeBlockKey = target.blockKey;
+    activeHandle = target.handle;
+    opts.navigate(target, source, () => {
+      if (generation !== navigationGeneration) return;
+      const current = opts.resolve(target.handle);
+      if (current.kind !== "live" || current.blockKey !== target.blockKey) return;
+      opts.marker.mark(target.highlight ?? current.element);
+    });
+    return target.kind;
+  };
+
   return {
     arrive: (handle, source) => {
-      const generation = ++navigationGeneration;
       const target = opts.resolve(handle);
-      clearFor(target);
-      if (target.kind === "unknown") return target.kind;
-      if (target.kind === "live") {
-        activeBlockKey = target.blockKey;
-        activeHandle = target.handle;
+      if (target.kind !== "live") {
+        navigationGeneration += 1;
+        clearFor(target);
+        if (target.kind !== "unknown") opts.navigate(target, source, () => {});
+        return target.kind;
       }
-      opts.navigate(target, source, () => {
-        if (generation !== navigationGeneration || target.kind !== "live") return;
-        const current = opts.resolve(target.handle);
-        if (current.kind !== "live" || current.blockKey !== target.blockKey) return;
-        opts.marker.mark(current.element);
-      });
-      return target.kind;
+      return arriveAt(target, source);
     },
+    arriveAt,
     restore: (handle) => {
       navigationGeneration += 1;
       const target = opts.resolve(handle);

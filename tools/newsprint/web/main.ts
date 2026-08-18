@@ -634,7 +634,21 @@ const revealThreadAnchor = (
   }
   const block = anchors[0]!.closest<HTMLElement>("[data-z][id]");
   if (block !== null) {
-    requestPassageArrival(block.id, source);
+    const blockKey = block.dataset["z"];
+    if (blockKey !== undefined && passageArrival !== null) {
+      const highlight = document.createRange();
+      highlight.setStartBefore(anchors[0]!);
+      highlight.setEndAfter(anchors.at(-1)!);
+      passageArrival.arriveAt({
+        kind: "live",
+        handle: block.id,
+        blockKey,
+        element: block,
+        highlight,
+      }, source);
+    } else {
+      requestPassageArrival(block.id, source);
+    }
     return;
   }
   anchors[0]!.scrollIntoView({ block: "center", behavior: "smooth" });

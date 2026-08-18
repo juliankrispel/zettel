@@ -4,17 +4,18 @@ import { expect, test } from "vitest";
 
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
-test("the arrival swish uses Newsprint's bright warm highlighter pigment", () => {
+test("the arrival cue is one animatable native text highlight", () => {
   expect(css).toMatch(
-    /\.passage-marker-ribbon\s*\{[^}]*fill:\s*rgb\(var\(--passage-rgb\) \/ 0\.58\);/s,
+    /@property\s+--passage-highlight-alpha\s*\{[^}]*syntax:\s*"<number>";[^}]*inherits:\s*true;[^}]*initial-value:\s*0;/s,
   );
+  expect(css).toMatch(
+    /::highlight\(passage-arrival\)\s*\{[^}]*background-color:\s*rgb\(var\(--passage-rgb\) \/ var\(--passage-highlight-alpha\)\);/s,
+  );
+  expect(css).not.toMatch(/\.passage-marker-(?:layer|line|svg|ribbon)\b/);
 });
 
-test("the dark arrival swish uses a cool luminous pigment", () => {
+test("the dark arrival highlight uses a cool luminous pigment", () => {
   expect(css).toMatch(
     /:root\[data-color-scheme="dark"\]\s*\{[^}]*--passage-rgb:\s*188 166 236;/s,
-  );
-  expect(css).toMatch(
-    /:root\[data-color-scheme="dark"\]\s+\.passage-marker-layer\s*\{[^}]*mix-blend-mode:\s*screen;/s,
   );
 });

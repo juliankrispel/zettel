@@ -2,6 +2,12 @@
 
 **Status:** implemented on `codex/attention-marker-motion`
 
+**2026-08-18 amendment:** the SVG swish below is retired. A wrapped real document exposed a
+one-line-only paint failure, and arrival targets are not inherently blocks: they may be exact
+DOM ranges. The cue now uses one native CSS Custom Highlight over the target contents and
+animates a custom property on the target element (or a range's common ancestor). No copied
+geometry, generated presentation nodes, or editor-DOM wrappers remain.
+
 ## Decision
 
 Use one fast, broad SVG marker swish (prototype C) for every deliberate arrival at a passage.

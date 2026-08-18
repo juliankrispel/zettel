@@ -31,6 +31,28 @@ test("a deliberate hash arrival navigates to and marks the resolved passage", ()
   expect(mark).toHaveBeenCalledWith(element);
 });
 
+test("an exact range arrival navigates by its owning element but highlights only the range", () => {
+  const element = document.createElement("p");
+  element.textContent = "before exact words after";
+  document.body.append(element);
+  const text = element.firstChild as Text;
+  const highlight = document.createRange();
+  highlight.setStart(text, 7);
+  highlight.setEnd(text, 18);
+  const target = { kind: "live" as const, handle: "9.d3JpdGVy", blockKey: "writer:9", element, highlight };
+  const mark = vi.fn();
+  const navigate = vi.fn((...args: unknown[]) => { (args[2] as () => void)(); });
+  const controller = createPassageArrivalController({
+    resolve: () => ({ kind: "live", handle: target.handle, blockKey: target.blockKey, element }),
+    navigate,
+    marker: { mark, clear: vi.fn() },
+  });
+
+  expect(controller.arriveAt(target, "in-page-link")).toBe("live");
+  expect(navigate).toHaveBeenCalledWith(target, "in-page-link", expect.any(Function));
+  expect(mark).toHaveBeenCalledWith(highlight);
+});
+
 test("arrival source affects navigation but never the marker", () => {
   const element = document.createElement("p");
   const mark = vi.fn();
