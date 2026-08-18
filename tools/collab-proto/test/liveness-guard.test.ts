@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { doc, marker, pid, serialize, materialize, tx } from "@zettel/model";
 import { Client } from "../src/client-core.ts";
+import { blockedDeletes } from "../src/liveness-guard.ts";
 
 // One birth marker, so materialize() is easy to reason about: the appended paragraph's marker
 // lands at offset 1 and its text begins at offset 2 (client-core-append.test.ts's convention).
@@ -106,10 +107,21 @@ test("the guard's SEAM: commit()-based doors are covered, commitLocal deliberate
   // the live editor's keystroke path (newsprint's commit-scheduler), which hands over an
   // already-built transaction and integrates it via applyExternal; throwing there would abort a
   // keypress mid-flight and lose the user's typing, which is a worse failure than the one being
-  // prevented. The editor's human seat sorts above every agent seat and so is never blocked in
-  // practice, and layer 2 (the re-read receipt) still covers it.
+  // prevented. What that path gets instead is the ORACLE (below): it announces the divergence
+  // rather than blocking it.
   //
-  // If the live editor ever needs this guard, it needs a REFUSAL SURFACE first (a way to decline a
+  // THE OLD JUSTIFICATION FOR LEAVING IT UNGUARDED HAS AN EXPIRY DATE, AND IT IS THIS REPO'S SEAT
+  // GRAMMAR. "The editor's seat is the human one, so it is never blocked" holds only while human
+  // seats are bare and agent seats are namespaced, as they are here. It fails in both directions
+  // elsewhere, and the failures are not hypothetical:
+  //   * PERSON-FIRST grammar (the zettels repo): "julian" < "julian/claude-advisor", so a human's
+  //     own browser deletes lose to stamps HIS OWN AGENT laid. Every human sorts below their own
+  //     agents -- "nik" < "nik/claude" too.
+  //   * TWO HUMANS: "julian" < "nik", so one human's browser is barred by the other's stamps --
+  //     silently, on the one surface with no refusal.
+  // That is why the oracle exists rather than a comment promising the case cannot arise.
+  //
+  // If this path ever needs the REFUSAL too, it needs a refusal surface first (a way to decline a
   // keystroke visibly), not a throw. Tracked in docs/mark-lww-atemporality-finding.md.
   const { baseJson, txns } = seed(true);
   const low = new Client(LOW, baseJson, txns);
@@ -126,6 +138,76 @@ test("the guard's SEAM: commit()-based doors are covered, commitLocal deliberate
     "editor/commit", 12,
   );
   assert.ok(file.name.startsWith(`${LOW}.`), "commitLocal is outside the guard, by design");
+});
+
+// ── The editor's half: an ORACLE on commitLocal, because typing cannot afford a refusal ───────
+
+const unwinnableLocalDelete = (seat: string) =>
+  tx({ origin: "delete", agent: seat },
+    { op: "splice", deleteIds: Array.from({ length: TEXT.length }, (_, i) => pid("julian", 2 + i)), livenessId: pid(seat, 0) });
+
+test("commitLocal ANNOUNCES a delete that did not take, and still lands the edit", () => {
+  const { baseJson, txns } = seed(true);
+  const c = new Client(LOW, baseJson, txns);
+  const heard: { count: number; seats: string[] }[] = [];
+  c.onLostDeletes((lost) => heard.push({ count: lost.length, seats: [...new Set(lost.map((l) => l.heldBy))] }));
+
+  const file = c.commitLocal(unwinnableLocalDelete(LOW), "editor/commit", 12);
+
+  assert.equal(heard.length, 1, "exactly one announcement for one diverging commit");
+  assert.equal(heard[0]!.count, TEXT.length, "every lost position is reported");
+  assert.deepEqual(heard[0]!.seats, ["julian"]);
+  // NOT a refusal: the write landed, because on this path refusing would lose the keystroke.
+  assert.ok(file.name.startsWith(`${LOW}.`));
+  assert.match(materialize(c.doc), new RegExp(TEXT), "and the text really did survive -- that is the news");
+});
+
+test("commitLocal stays SILENT when the deletes take, so the notice is a signal not a heartbeat", () => {
+  const { baseJson, txns } = seed(false); // no watermark: the deletes win
+  const c = new Client(LOW, baseJson, txns);
+  let fired = 0;
+  c.onLostDeletes(() => { fired += 1; });
+  c.commitLocal(unwinnableLocalDelete(LOW), "editor/commit", 12);
+  assert.equal(fired, 0, "a clean local commit must not raise a banner");
+  assert.doesNotMatch(materialize(c.doc), new RegExp(TEXT));
+});
+
+test("a throwing listener cannot unwrite an edit that already landed", () => {
+  // The write is integrated before the listener runs, so a broken notifier must not be able to
+  // turn a successful keystroke into an exception in the editor's commit path.
+  const { baseJson, txns } = seed(true);
+  const c = new Client(LOW, baseJson, txns);
+  // COUNTED, not just installed. Without this the test passes when the listener is never called
+  // at all -- proved by mutation: silencing the notifier left this green while it was supposedly
+  // guarding the notifier's failure mode. The throw is only interesting if it actually happened.
+  let calls = 0;
+  c.onLostDeletes(() => { calls += 1; throw new Error("the host's banner blew up"); });
+  const file = c.commitLocal(unwinnableLocalDelete(LOW), "editor/commit", 12);
+  assert.equal(calls, 1, "the listener must have run and thrown for this test to mean anything");
+  assert.ok(file.name.startsWith(`${LOW}.`), "the file is still produced");
+  assert.equal(c.files().length, txns.length + 1, "and still on the wire");
+});
+
+test("the oracle's cost does not scale with how much is deleted", () => {
+  // The reason claimsFor scans once instead of per-id. This is a shape assertion, not a
+  // stopwatch: a per-id walk would make the 400-position delete do ~200x the run visits of the
+  // 2-position one, and on a keystroke path that is the difference between free and janky.
+  const baseJson = seedBase();
+  const big = new Client(HIGH, baseJson, []);
+  const files = [big.append("x".repeat(400), "test", 1)];
+  const c = new Client(LOW, baseJson, files.map((f) => ({ name: f.name, json: f.json })));
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => pid("julian", 2 + i));
+  const time = (n: number) => {
+    const t0 = process.hrtime.bigint();
+    for (let k = 0; k < 200; k++) {
+      blockedDeletes(c.doc, tx({ origin: "delete", agent: LOW },
+        { op: "splice", deleteIds: ids(n), livenessId: pid(LOW, 0) }));
+    }
+    return Number(process.hrtime.bigint() - t0);
+  };
+  time(2); // warm
+  const small = time(2), large = time(400);
+  assert.ok(large < small * 50, `cost grew ~${(large / small).toFixed(1)}x for 200x the deletes -- per-id walk?`);
 });
 
 test("a position already dead under the holder's stamp does not block a re-delete", () => {

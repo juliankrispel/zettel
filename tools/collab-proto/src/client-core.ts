@@ -7,7 +7,7 @@ import {
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
 import { textDiffHunks } from "@zettel/text-diff";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
-import { blockedDeletes, blockedDeleteRefusal } from "./liveness-guard.ts";
+import { blockedDeletes, blockedDeleteRefusal, lostDeletes, type BlockedDelete } from "./liveness-guard.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
@@ -849,7 +849,36 @@ export class Client {
     const ctxn = canonicalizeTxn(txn);
     this.clock = seq;
     this.store.applyExternal([{ txn: ctxn, order: { seq, agent: this.agent, counter: from }, consumed: to }]);
+    // THE ORACLE, not a guard. `commit()` refuses an unwinnable delete before minting it; this
+    // path cannot, because it is the live editor's keystroke path and a throw here would abort a
+    // keypress and lose what the writer typed -- a worse failure than the one being prevented. So
+    // the divergence is DETECTED after integration and ANNOUNCED, never blocked. Read after
+    // `applyExternal`, so `this.doc` is the post-write truth rather than a prediction.
+    //
+    // Fires only when something actually survived, so a listener is a signal and not a heartbeat.
+    // A throwing listener must not corrupt a write that already landed: the transaction is
+    // integrated and the file is real regardless of what the host does with the news.
+    if (this.lostDeleteListener !== undefined) {
+      const lost = lostDeletes(this.doc, ctxn);
+      if (lost.length > 0) {
+        try { this.lostDeleteListener(lost); }
+        catch { /* the write stands; a broken notifier must not unwrite it */ }
+      }
+    }
     return this.writeFile(ctxn, from, used, seq, door, time);
+  }
+
+  private lostDeleteListener?: (lost: readonly BlockedDelete[]) => void;
+
+  /**
+   * Be told when a local edit's deletes did not take -- the browser's half of the liveness
+   * defence. See `commitLocal` above for why this surface announces rather than refuses.
+   *
+   * Only `commitLocal` reports here. `commit()` has no need: it refuses such a write outright, so
+   * by construction nothing survives one that succeeded.
+   */
+  onLostDeletes(listener: (lost: readonly BlockedDelete[]) => void): void {
+    this.lostDeleteListener = listener;
   }
 
   // Replace a block's text via a minimal character diff. Unchanged spans between edits are left
