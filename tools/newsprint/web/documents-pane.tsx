@@ -4,6 +4,11 @@
 // THE LEFT PANE'S DOCUMENT LIST: every document this server holds, one row each, the one you are
 // reading marked.
 //
+// QUICK FIND IS A READING OF THAT SAME LIST, not a second navigator. An empty query keeps the
+// shelf's root groups; typing ranks the very same `ShelfDocument` values and changes no href.
+// This matters beyond avoiding duplication: a search result and a browsed row must carry the same
+// seat, provenance, current-document refusal, and bundle-independent anchor semantics.
+//
 // EVERY ROW THAT NAVIGATES IS AN ANCHOR WITH A REAL `href`, and that is the only rule here worth
 // arguing about. The masthead's `#shelf-link` makes the strong form of the case -- a navigation
 // affordance that stops working when the bundle fails is the one you needed most at that moment --
@@ -16,7 +21,8 @@
 // The one exception is the row you are already on, which is a `<span>`: a link to the page you are
 // standing on is a reload dressed as navigation.
 import { render } from "preact";
-import type { ShelfDocument } from "./documents.ts";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { matchingDocuments, type ShelfDocument } from "./documents.ts";
 
 export interface DocumentsPaneState {
   /** `location.search` -- carried onto every row so the reader's seat survives the hop. */
@@ -51,9 +57,13 @@ export const hrefFor = (name: string, search: string): string => {
   return `${path}${search}`;
 };
 
-const Row = ({ doc, current, search }: {
+const Row = ({ doc, current, search, id, active, filtered, onPoint }: {
   readonly doc: ShelfDocument;
   readonly current: boolean;
+  readonly id: string;
+  readonly active: boolean;
+  readonly filtered: boolean;
+  readonly onPoint: () => void;
   /**
    * The query this page was opened with, carried onto every row.
    *
@@ -69,14 +79,33 @@ const Row = ({ doc, current, search }: {
   // shelf could tell the documents apart with it, which is not the same as a reader being able to.
   if (current) {
     return (
-      <span className="documents-row is-current" aria-current="page" title={doc.path}>
-        {doc.name}
+      <span
+        id={id}
+        className="documents-row is-current"
+        role="option"
+        aria-current="page"
+        aria-selected="false"
+        title={doc.path}
+        data-document-name={doc.name}
+      >
+        <span className="documents-row-name">{doc.name}</span>
+        {filtered && <span className="documents-row-root">{doc.root || "Root metadata unavailable"}</span>}
       </span>
     );
   }
   return (
-    <a className="documents-row" href={hrefFor(doc.name, search)} title={doc.path}>
-      {doc.name}
+    <a
+      id={id}
+      className={`documents-row${active ? " is-active" : ""}`}
+      href={hrefFor(doc.name, search)}
+      title={doc.path}
+      role="option"
+      aria-selected={active}
+      data-document-name={doc.name}
+      onMouseEnter={onPoint}
+    >
+      <span className="documents-row-name">{doc.name}</span>
+      {filtered && <span className="documents-row-root">{doc.root || "Root metadata unavailable"}</span>}
     </a>
   );
 };
@@ -99,32 +128,127 @@ const groupsFor = (docs: readonly ShelfDocument[]): readonly DocumentGroup[] => 
 };
 
 const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
+  const root = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const [pointedName, setPointedName] = useState<string | null>(null);
+  const matches = matchingDocuments(state.docs, query);
+  const navigable = matches.filter((doc) => doc.name !== state.current);
+  const activeName = navigable.some((doc) => doc.name === pointedName)
+    ? pointedName
+    : navigable[0]?.name ?? null;
+  const filtered = query.trim() !== "";
+
+  useEffect(() => {
+    if (activeName === null) return;
+    const active = [...(root.current?.querySelectorAll<HTMLElement>(".documents-row") ?? [])]
+      .find((row) => row.dataset["documentName"] === activeName);
+    active?.scrollIntoView?.({ block: "nearest" });
+  }, [activeName]);
+
+  const rowFor = (doc: ShelfDocument) => {
+    const index = state.docs.indexOf(doc);
+    return <Row
+      key={doc.name}
+      doc={doc}
+      current={doc.name === state.current}
+      search={state.search ?? ""}
+      id={`documents-option-${index}`}
+      active={doc.name === activeName}
+      filtered={filtered}
+      onPoint={() => setPointedName(doc.name)}
+    />;
+  };
+
+  const moveActive = (delta: number): void => {
+    if (navigable.length === 0) return;
+    const current = navigable.findIndex((doc) => doc.name === activeName);
+    const next = current < 0
+      ? (delta < 0 ? navigable.length - 1 : 0)
+      : (current + delta + navigable.length) % navigable.length;
+    setPointedName(navigable[next]!.name);
+  };
+
+  const onPaneKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      state.onBack?.();
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || !target.classList.contains("documents-query")) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      moveActive(event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (event.key !== "Enter" || activeName === null) return;
+    const link = event.currentTarget instanceof HTMLElement
+      ? [...event.currentTarget.querySelectorAll<HTMLAnchorElement>("a.documents-row")]
+        .find((row) => row.dataset["documentName"] === activeName)
+      : undefined;
+    if (link === undefined) return;
+    event.preventDefault();
+    link.click();
+  };
+
   // "Nothing here" is only sayable when we LOOKED and there was nothing. An unfinished poll has
   // not looked, and a failed one could not -- both are excluded, because the pane claiming an
   // empty shelf on either is the same lie in two costumes.
   const empty = state.docs.length === 0 && state.error === undefined && !state.loading;
   return (
-    <div className="documents-pane">
-      <header className="documents-header">
-        <button type="button" className="documents-back" aria-label="Back to contents" onClick={state.onBack}>
-          <span aria-hidden="true">←</span>
-        </button>
-        <h2 className="documents-title">Documents</h2>
-      </header>
+    <div ref={root} className="documents-pane" onKeyDown={onPaneKeyDown}>
+      <div className="documents-top">
+        <header className="documents-header">
+          <button type="button" className="documents-back" aria-label="Back to contents" onClick={state.onBack}>
+            <span aria-hidden="true">←</span>
+          </button>
+          <h2 className="documents-title">Documents</h2>
+        </header>
+        <div className="documents-query-wrap">
+          <label className="documents-query-label" htmlFor="documents-query">Quick Find</label>
+          <input
+            id="documents-query"
+            className="documents-query"
+            type="search"
+            role="combobox"
+            aria-label="Quick find a document"
+            aria-controls="documents-results"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-activedescendant={activeName === null
+              ? undefined
+              : `documents-option-${state.docs.findIndex((doc) => doc.name === activeName)}`}
+            autoComplete="off"
+            spellcheck={false}
+            placeholder="Find a document…"
+            value={query}
+            onInput={(event) => {
+              setQuery(event.currentTarget.value);
+              setPointedName(null);
+            }}
+          />
+        </div>
+      </div>
       <nav className="documents-list" aria-label="documents on this server">
         {state.loading && <p className="documents-loading">reading the document list…</p>}
         {state.error !== undefined && <p className="documents-error">{state.error}</p>}
         {empty && <p className="documents-empty">this server is serving no documents.</p>}
-        {groupsFor(state.docs).map((group) => (
-          <section className="documents-group" key={group.root || "other"}>
-            <h3 className="documents-root" title={group.root || "Root metadata unavailable"}>
-              {group.root || "Other documents"}
-            </h3>
-            {group.docs.map((doc) => (
-              <Row key={doc.name} doc={doc} current={doc.name === state.current} search={state.search ?? ""} />
+        {!state.loading && state.error === undefined && state.docs.length > 0 && matches.length === 0 && (
+          <p className="documents-no-matches">No documents match “{query.trim()}”.</p>
+        )}
+        <div id="documents-results" role="listbox" aria-label="matching documents">
+          {filtered
+            ? matches.map(rowFor)
+            : groupsFor(matches).map((group) => (
+              <section className="documents-group" role="group" key={group.root || "other"}>
+                <h3 className="documents-root" title={group.root || "Root metadata unavailable"}>
+                  {group.root || "Other documents"}
+                </h3>
+                {group.docs.map(rowFor)}
+              </section>
             ))}
-          </section>
-        ))}
+        </div>
       </nav>
     </div>
   );
@@ -152,6 +276,15 @@ export const documentsPaneHost = (leftEl: HTMLElement): HTMLElement => {
 
 export const renderDocumentsPane = (host: HTMLElement, state: DocumentsPaneState): void => {
   render(<Pane state={state} />, host);
+};
+
+/** Focus the one Quick Find field, selecting its query so a repeated shortcut can replace it. */
+export const focusDocumentsQuery = (host: HTMLElement): boolean => {
+  const input = host.querySelector<HTMLInputElement>(".documents-query");
+  if (input === null) return false;
+  input.focus({ preventScroll: true });
+  input.select();
+  return true;
 };
 
 /** Unmount the list. A closed menu holding a stale roster is a tree that disagrees with the screen. */

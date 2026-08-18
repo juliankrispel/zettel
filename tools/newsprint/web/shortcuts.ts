@@ -31,6 +31,7 @@
 
 export type ShortcutId =
   | "region-next"
+  | "quick-find"
   | "selection-tools"
   | "comment"
   | "send"
@@ -91,6 +92,16 @@ export interface Shortcut {
 }
 
 export const SHORTCUTS: readonly Shortcut[] = [
+  {
+    id: "quick-find",
+    keys: "Cmd/Ctrl+P",
+    ariaKeyShortcuts: "Meta+P Control+P",
+    action: "quick find a document",
+    // The Documents control opens the same shelf surface and is present in the static page, so
+    // the shortcut stays discoverable even before the bundle has drawn the query field.
+    home: "#shelf-link",
+    combo: { key: "p", mod: true },
+  },
   {
     id: "region-next",
     keys: "F6",

@@ -31,6 +31,81 @@ export interface DocumentsAnswer {
   readonly error?: string;
 }
 
+const searchText = (value: string): string => value
+  .trim()
+  .toLowerCase()
+  .normalize("NFKD")
+  .replace(/[\\/\s._-]+/g, " ")
+  .trim();
+
+/**
+ * A small, deterministic fuzzy score. Lower is better; null means no ordered match.
+ *
+ * Exact, prefix, path-segment prefix and substring matches get distinct bands. The final band is
+ * an ordered subsequence (`nrm` finds `notes/roadmap`), charged for every skipped character so a
+ * compact match beats a scattered one. This is deliberately shelf-scale arithmetic rather than
+ * a search dependency: the butler has already done the expensive filesystem walk, and this code
+ * ranks the handful of names it returned.
+ */
+const textMatchRank = (rawValue: string, rawNeedle: string): number | null => {
+  const value = searchText(rawValue);
+  const needle = searchText(rawNeedle);
+  if (needle === "") return 0;
+  if (value === needle) return 0;
+  if (value.startsWith(needle)) return 100 + value.length - needle.length;
+
+  const segment = value.split(" ").findIndex((part) => part.startsWith(needle));
+  if (segment >= 0) return 200 + segment;
+
+  const contained = value.indexOf(needle);
+  if (contained >= 0) return 300 + contained;
+
+  let cursor = -1;
+  let first = -1;
+  let skipped = 0;
+  for (const character of needle) {
+    const next = value.indexOf(character, cursor + 1);
+    if (next < 0) return null;
+    if (first < 0) first = next;
+    if (cursor >= 0) skipped += next - cursor - 1;
+    cursor = next;
+  }
+  return 400 + first + skipped;
+};
+
+/**
+ * Filter and rank the shelf for Quick Find.
+ *
+ * The published name is the primary identity. Its readable tail gets a small courtesy (so
+ * `margin` finds `notes/margin`), while root and absolute path are lower-priority provenance: a
+ * reader can type the project folder they remember without that filesystem detail outranking a
+ * document whose actual name matches. Equal scores retain the server's shelf order.
+ */
+export const matchingDocuments = (
+  docs: readonly ShelfDocument[],
+  query: string,
+): readonly ShelfDocument[] => {
+  const needle = searchText(query);
+  if (needle === "") return docs;
+
+  return docs
+    .map((doc, index) => {
+      const tail = doc.name.split("/").filter(Boolean).at(-1) ?? doc.name;
+      const withOffset = (rank: number | null, offset: number): number | null =>
+        rank === null ? null : rank + offset;
+      const ranked = [
+        textMatchRank(doc.name, needle),
+        withOffset(textMatchRank(tail, needle), 25),
+        withOffset(textMatchRank(doc.root, needle), 1_000_000),
+        withOffset(textMatchRank(doc.path, needle), 2_000_000),
+      ].filter((rank): rank is number => rank !== null);
+      return { doc, index, rank: ranked.length === 0 ? null : Math.min(...ranked) };
+    })
+    .filter((entry): entry is { doc: ShelfDocument; index: number; rank: number } => entry.rank !== null)
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.doc);
+};
+
 /**
  * Every refusal ends the same way, and that is deliberate rather than a copied string.
  *
