@@ -1,0 +1,1 @@
+{"agent":"advisor/claude","meta":{"agent":"advisor/claude","door":"remove","origin":"delete","time":1787058535802},"ops":[{"deleteIds":[{"agent":"advisor/claude","counter":15268}],"livenessId":{"agent":"advisor/claude","counter":17097},"op":"splice"}],"range":"17097","seq":133,"tv":0}
