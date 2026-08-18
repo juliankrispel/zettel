@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
+import { openInBrowser } from "./browser.ts";
 import { ensureServer, type Ensured } from "./ensure-server.ts";
 import { displayRoot } from "./roots.ts";
 import { resolve as resolveOnShelf, scan, shelve, suffixHint } from "./shelf.ts";
@@ -57,15 +57,6 @@ export const retiredEditFlagRefusal = (flag: string): string =>
   `only thing that starts one. If you wanted to choose the port, or to watch the server's output, ` +
   `run 'zettel serve' in its own terminal; otherwise drop ${flag} and 'zettel edit' will use the ` +
   "server that is running, or start one for you.";
-
-// The program handed the URL. `ZETTEL_OPENER` overrides the platform default — an escape hatch for
-// a machine whose browser is not reachable through `xdg-open`, and the seam the gates in
-// test/edit.test.ts drive so they can assert on WHAT WAS OPENED rather than on a printed line.
-const openerFor = (): string[] => {
-  const override = process.env["ZETTEL_OPENER"];
-  if (override) return override.split(" ").filter(Boolean);
-  return [process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open"];
-};
 
 /** How long the last check before opening may take. Loopback: generous already. */
 const REACHABLE_TIMEOUT_MS = 5_000;
@@ -197,15 +188,5 @@ export const cmdEdit = async (dir: string, seat: string, opts: EditOpts = {}): P
     return;
   }
 
-  const [opener, ...openerArgs] = openerFor();
-  // spawn() reports a missing binary via an ASYNC 'error' event on the returned ChildProcess, not a
-  // synchronous throw -- a try/catch around the spawn() call alone catches nothing here. An
-  // EventEmitter's 'error' event with no listener throws inside Node, which kills this process a
-  // tick after spawn returns. Concretely: `start` is a cmd.exe builtin rather than a PATH
-  // executable, so Windows ENOENTs; a minimal Linux box without `xdg-open` does the same. The
-  // listener below is what makes the opener's failure best-effort rather than fatal -- the URL is
-  // already printed above.
-  const openerChild = spawn(opener!, [...openerArgs, url], { stdio: "ignore", detached: true });
-  openerChild.on("error", () => {});
-  openerChild.unref();
+  openInBrowser(url);
 };

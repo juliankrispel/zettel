@@ -41,6 +41,7 @@ interface Sandbox extends ServeVerbOpts {
   readonly stateDir: string;
   readonly lines: string[];
   readonly log: (line: string) => void;
+  readonly noBrowser: boolean;
 }
 
 /** No `staticDir`: this file is about the surface `zettel serve` REALLY serves. */
@@ -50,6 +51,7 @@ const sandbox = (): Sandbox => {
   return {
     configDir: join(base, "config"),
     stateDir: join(base, "state"),
+    noBrowser: true,
     lines,
     log: (line: string) => { lines.push(line); },
   };
@@ -157,7 +159,7 @@ test("a real `zettel serve` process stops when asked over HTTP, releases its not
   void root; // named for the reader: it is the folder the roots file above now points at
   const note = { stateDir: join(base, "state-home", "zettel") };
 
-  const child: ChildProcess = spawn(process.execPath, [...spawnArgsFor(cliEntry()), "serve"], {
+  const child: ChildProcess = spawn(process.execPath, [...spawnArgsFor(cliEntry()), "serve", "--no-browser"], {
     env, stdio: "ignore",
   });
   let exited: number | null = null;

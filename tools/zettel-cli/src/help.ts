@@ -476,7 +476,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "documents the day the outer one is removed.",
   },
   serve: {
-    usage: "zettel serve [--stop] [--status]",
+    usage: "zettel serve [--no-browser] [--stop] [--status]",
     example: "zettel serve",
     prose:
       "Serves every document under your configured folders, from one process.\n" +
@@ -484,8 +484,11 @@ export const VERBS: Record<string, VerbHelp> = {
       "'zettel roots' explains. Opened in a browser, / is a page listing every\n" +
       "document with a link into it; asked for by anything else it stays the JSON\n" +
       "list it has always been.\n" +
-      "'zettel roots' explains. It prints each document's URL as it starts, so\n" +
-      "the way in is on screen rather than inferred from a name and an origin.\n" +
+      "Run directly, it opens that shelf in your browser and prints one compact,\n" +
+      "coloured startup receipt: build version, shelf link, document count,\n" +
+      "browser state and stop command. --no-browser (or ZETTEL_NO_BROWSER)\n" +
+      "suppresses the tab for automation; detached starts already use it.\n" +
+      "The full document-by-document inventory remains in --status.\n" +
       "It binds a port the operating system chooses, on\n" +
       "127.0.0.1 and nothing else: holding a seat is an unauthenticated self-claim,\n" +
       "so the loopback bind is the whole of the access control, not a default.\n" +

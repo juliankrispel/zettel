@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { serveRoots } from "../../butler/src/serve.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
@@ -12,8 +13,9 @@ import {
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
 import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
-import { scan, shelfFor } from "./shelf.ts";
+import { shelfFor } from "./shelf.ts";
 import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
+import { versionLine } from "./version.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
 //
@@ -35,6 +37,14 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
   readonly staticDir?: string;
   /** Where the banner goes. Injected so a test can read it without capturing stdout. */
   readonly log?: (line: string) => void;
+  /** Suppress the shelf tab. Detached starts always set this; explicit `serve` does not. */
+  readonly noBrowser?: boolean;
+  /** The environment owns ZETTEL_NO_BROWSER, ZETTEL_OPENER and NO_COLOR. */
+  readonly env?: NodeJS.ProcessEnv;
+  /** Injected by tests so opening a shelf is observable without touching a real browser. */
+  readonly openBrowser?: (url: string) => void;
+  /** Override TTY detection in tests. */
+  readonly color?: boolean;
 }
 
 /** A running server, and the one way to stop it. */
@@ -161,8 +171,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // top-level handler in index.ts adds one of its own -- unguarded, this printed
   // `zettel: zettel: root "..." does not exist`. Same defect server-address.ts records at
   // its own `refuse`, and the reason that cross-reference is restored above.
+  let documentCount = 0;
   try {
-    scan(roots);
+    documentCount = shelfFor(roots).docs.length;
   } catch (err) {
     const said = (err as Error).message.replace(/^zettel:\s*/u, "");
     throw new Error(`serve: ${said} Nothing was started.`);
@@ -272,7 +283,14 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   process.on("SIGTERM", onSignal);
 
   const origin = originOfRecord(record);
-  for (const line of banner(origin, roots)) log(line);
+  const shelfUrl = `${origin}/`;
+  const env = opts.env ?? process.env;
+  const browserSuppressed = opts.noBrowser === true || !!env["ZETTEL_NO_BROWSER"];
+  const useColor = opts.color ?? (
+    opts.log === undefined && process.stdout.isTTY === true && env["NO_COLOR"] === undefined
+  );
+  for (const line of banner(origin, roots, documentCount, browserSuppressed, useColor)) log(line);
+  if (!browserSuppressed) (opts.openBrowser ?? ((url) => openInBrowser(url, env)))(shelfUrl);
   return { origin, record, stop, whenStopped };
 };
 
@@ -283,29 +301,28 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
  * documents under them is a real state and a confusing one -- a blank banner reads as a broken
  * server, when the truth is that there is nothing to serve yet.
  */
-const banner = (origin: string, roots: readonly string[]): string[] => {
-  const docs = shelfFor(roots).docs;
-  const lines = [`zettel serving ${origin}`];
-  if (docs.length === 0) {
-    lines.push(
-      `  no documents yet under ${roots.map(displayRoot).join(", ")} — ` +
-      "a folder named <something>.zettel appears here as soon as it exists",
-    );
-  } else {
-    // THE URL, NOT JUST THE NAME. A name plus an origin is a puzzle whose answer is `/<name>/`,
-    // and the person who just started a server should not have to solve it -- nor discover that
-    // `serve --status`, which they had no reason to run, is where the doors are written down.
-    // The path stays: it is what tells you the shelf found the document you meant.
-    const width = Math.max(...docs.map((doc) => doc.name.length));
-    const urls = docs.map((doc) => `${origin}/${doc.name}/`);
-    const urlWidth = Math.max(...urls.map((u) => u.length));
-    for (const [i, doc] of docs.entries()) {
-      lines.push(`  ${doc.name.padEnd(width)}  ${urls[i]!.padEnd(urlWidth)}  ${displayRoot(doc.path)}`);
-    }
-  }
-  // Both doors, because they are not the same door. Ctrl-C is for the terminal you are looking at;
-  // `zettel serve --stop` is for the server somebody started three days ago from a shell that is
-  // gone, which is the normal case for a detached one.
-  lines.push("Ctrl-C to stop, or `zettel serve --stop` from anywhere.");
-  return lines;
+const banner = (
+  origin: string,
+  roots: readonly string[],
+  documentCount: number,
+  browserSuppressed: boolean,
+  color: boolean,
+): string[] => {
+  const ansi = (code: string, value: string): string => color ? `\u001b[${code}m${value}\u001b[0m` : value;
+  const label = (value: string): string => ansi("2", value.padEnd(10));
+  const count = `${documentCount} document${documentCount === 1 ? "" : "s"}`;
+  const documents = documentCount === 0
+    ? `${count} — none yet under ${roots.map(displayRoot).join(", ")}`
+    : `${count} · zettel serve --status to list`;
+
+  // The terminal receipt answers the five questions worth scanning at startup. The potentially
+  // unbounded inventory moved to `serve --status`, where asking for detail is intentional.
+  return [
+    ansi("1", versionLine()),
+    "",
+    `  ${label("ready")}${ansi("32", "●")} ${ansi("4;36", `${origin}/`)}`,
+    `  ${label("documents")}${documents}`,
+    `  ${label("newsprint")}${browserSuppressed ? "not opened (--no-browser)" : "opening in your browser"}`,
+    `  ${label("stop")}Ctrl-C · zettel serve --stop`,
+  ];
 };

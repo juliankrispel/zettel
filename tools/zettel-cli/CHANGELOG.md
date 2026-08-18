@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.22.0
+
+- **`zettel serve` now opens the Newsprint shelf and reports startup as one compact, coloured
+  receipt.** It names the running build, clickable shelf URL, document count, browser state and
+  stop command without dumping every record and path; `zettel serve --status` remains the detailed
+  inventory.
+- **`zettel serve --no-browser` and `ZETTEL_NO_BROWSER` suppress the new tab.** Servers started in
+  the background by another verb always use this mode, so only an explicit interactive `serve`
+  opens Newsprint.
+
 ## 0.21.0
 
 - **New verb: `zettel rule <dir> <option-handle>` rules a question by naming one of its

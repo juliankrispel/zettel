@@ -1736,7 +1736,7 @@ const main = async (): Promise<void> => {
     if (flags.has("stop") && flags.has("status")) usage();
     if (flags.has("stop")) await cmdServeStop();
     else if (flags.has("status")) await cmdServeStatus();
-    else await cmdServe();
+    else await cmdServe({ noBrowser: flags.has("no-browser") });
   }
   else if (verb === "seat") {
     if (flags.has("global")) {

@@ -31,6 +31,7 @@ interface Sandbox extends ServeVerbOpts {
   readonly staticDir: string;
   readonly lines: string[];
   readonly log: (line: string) => void;
+  readonly noBrowser: boolean;
 }
 
 const sandbox = (): Sandbox => {
@@ -40,6 +41,7 @@ const sandbox = (): Sandbox => {
     configDir: join(base, "config"),
     stateDir: join(base, "state"),
     staticDir: join(base, "static"),
+    noBrowser: true,
     lines,
     log: (line: string) => { lines.push(line); },
   };

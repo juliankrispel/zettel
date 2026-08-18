@@ -24,6 +24,7 @@ interface Sandbox extends ServeVerbOpts {
   readonly staticDir: string;
   readonly lines: string[];
   readonly log: (line: string) => void;
+  readonly noBrowser: boolean;
 }
 
 const sandbox = (): Sandbox => {
@@ -35,6 +36,7 @@ const sandbox = (): Sandbox => {
     // Not newsprint's real chrome: what is under test is the verb, and an empty directory keeps
     // the fixture from depending on a built surface.
     staticDir: join(base, "static"),
+    noBrowser: true,
     lines,
     log: (line: string) => { lines.push(line); },
   };
@@ -226,28 +228,20 @@ test("a serve that loses the claim to an UNREADABLE note takes it over too — t
   assert.equal(noted!.epoch, handle.record.epoch);
 });
 
-test("the banner names the origin and every document, and says an empty shelf out loud", async (t: TestContext) => {
-  // Configured roots with no documents under them is a real state and a confusing one: a banner
-  // that showed nothing would read as a broken server.
+test("the startup receipt is compact, names the version and shelf, and counts documents", async (t: TestContext) => {
+  // Startup is the at-a-glance receipt. The document-by-document inventory belongs to
+  // `serve --status`; repeating it here made a shelf with many records bury the useful facts.
   const full = sandbox();
   const root = rootWith(full, "margin", "roadmap");
   const served = await cmdServe(full);
   t.after(() => served.stop());
   const banner = full.lines.join("\n");
-  assert.ok(banner.includes(served.origin), `the banner must say where it is, got:\n${banner}`);
-  for (const name of ["margin", "roadmap"]) {
-    assert.match(banner, new RegExp(String.raw`\b${name}\b`), `the banner must list ${name}, got:\n${banner}`);
-  }
-  // THE DOOR, NOT A PUZZLE. Listing a name beside an origin leaves the reader to infer `/<name>/`;
-  // this gate exists because the banner shipped without it, and the first question asked of the
-  // running server was "how do I get to the app".
-  for (const name of ["margin", "roadmap"]) {
-    assert.ok(
-      banner.includes(`${served.origin}/${name}/`),
-      `the banner must give the URL for ${name} and not merely its name, got:\n${banner}`,
-    );
-  }
-  assert.ok(banner.includes(join(root, "margin.zettel")), `and where each document lives, got:\n${banner}`);
+  assert.match(banner, /zettel \d+\.\d+\.\d+ \([^)]+\)/, `the receipt must identify the running build, got:\n${banner}`);
+  assert.ok(banner.includes(`${served.origin}/`), `the receipt must link the browser shelf, got:\n${banner}`);
+  assert.match(banner, /documents\s+2\b/, `the receipt must summarize the shelf, got:\n${banner}`);
+  assert.doesNotMatch(banner, /\b(?:margin|roadmap)\b/, `individual documents belong to serve --status, got:\n${banner}`);
+  assert.ok(!banner.includes(root), `record paths belong to serve --status, got:\n${banner}`);
+  assert.match(banner, /serve --status/, `the receipt must name where the inventory moved, got:\n${banner}`);
   assert.match(banner, /Ctrl-C/, `the banner must say how to stop it, got:\n${banner}`);
 
   const bare = sandbox();
@@ -255,9 +249,61 @@ test("the banner names the origin and every document, and says an empty shelf ou
   const empty = await cmdServe(bare);
   t.after(() => empty.stop());
   assert.match(
-    bare.lines.join("\n"), /no documents yet/,
+    bare.lines.join("\n"), /documents\s+0\b/,
     `an empty shelf must be stated, not shown as a blank, got:\n${bare.lines.join("\n")}`,
   );
+});
+
+test("an explicit serve opens the Newsprint shelf, while --no-browser is visible and suppresses it", async (t: TestContext) => {
+  const opened: string[] = [];
+  const explicit = {
+    ...sandbox(),
+    noBrowser: false,
+    env: {},
+    openBrowser: (url: string) => { opened.push(url); },
+  };
+  rootWith(explicit, "margin");
+  const handle = await cmdServe(explicit);
+  t.after(() => handle.stop());
+  assert.deepEqual(opened, [`${handle.origin}/`], "serve opens the shelf, not an arbitrary document");
+  assert.match(explicit.lines.join("\n"), /newsprint\s+opening in your browser/);
+
+  const mistakenlyOpened: string[] = [];
+  const suppressed = {
+    ...sandbox(),
+    openBrowser: (url: string) => { mistakenlyOpened.push(url); },
+  };
+  rootWith(suppressed, "margin");
+  const quiet = await cmdServe(suppressed);
+  t.after(() => quiet.stop());
+  assert.deepEqual(mistakenlyOpened, [], "--no-browser must be sufficient for automation");
+  assert.match(suppressed.lines.join("\n"), /newsprint\s+not opened \(--no-browser\)/);
+
+  const envOpened: string[] = [];
+  const envSuppressed = {
+    ...sandbox(),
+    noBrowser: false,
+    env: { ZETTEL_NO_BROWSER: "1" },
+    openBrowser: (url: string) => { envOpened.push(url); },
+  };
+  rootWith(envSuppressed, "margin");
+  const envQuiet = await cmdServe(envSuppressed);
+  t.after(() => envQuiet.stop());
+  assert.deepEqual(envOpened, [], "ZETTEL_NO_BROWSER must suppress the same automatic shelf tab");
+});
+
+test("the interactive receipt uses ANSI color, while injected logs stay plain by default", async (t: TestContext) => {
+  const colored = { ...sandbox(), color: true };
+  rootWith(colored, "margin");
+  const handle = await cmdServe(colored);
+  t.after(() => handle.stop());
+  assert.match(colored.lines.join("\n"), /\u001b\[/u, "an interactive receipt should carry terminal styling");
+
+  const plain = sandbox();
+  rootWith(plain, "margin");
+  const quiet = await cmdServe(plain);
+  t.after(() => quiet.stop());
+  assert.doesNotMatch(plain.lines.join("\n"), /\u001b\[/u, "redirected output stays script-friendly");
 });
 
 test("stopping takes OUR note with it, and leaves a note that has since become somebody else's", async () => {

@@ -1781,6 +1781,9 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
      tall conversation this flex item keeps its natural height and #pane remains the one scroll
      container, so the sticky header/composer behavior does not fork by thread length. */
   flex: 1 0 auto;
+  /* The status card used to accidentally supply the space below the sticky header. The transcript
+     owns that rhythm now, including when its first child is a bare reply with no context block. */
+  padding-top: 0.9rem;
 }
 #pane.is-open {
   transform: translate3d(0, 0, 0);

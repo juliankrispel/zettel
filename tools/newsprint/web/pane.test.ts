@@ -14,6 +14,11 @@ import type { ThreadView } from "./threads.ts";
 
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
+test("the thread transcript keeps breathing room below the sticky header", () => {
+  const bodyRule = /#pane-body\s*\{([^}]*)\}/u.exec(css)?.[1] ?? "";
+  expect(bodyRule).toMatch(/padding-top:\s*[^;]+;/u);
+});
+
 // `resolve()` is a `setResolved` island-change op, dispatched through the global island
 // registry (packages/model/src/island-registry.ts's `getIslandModel`). Unregistered, `apply`
 // no-ops the change silently (resolved stays false, no error) -- same registration gate

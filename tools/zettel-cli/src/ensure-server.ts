@@ -76,7 +76,9 @@ const explain = (shake: Extract<Handshake, { ok: false }>, origin: string): stri
  * work is done and the server stays.
  */
 const spawnServer = (env: NodeJS.ProcessEnv): void => {
-  const child = spawn(process.execPath, [...spawnArgsFor(cliEntry()), "serve"], {
+  // Background starts are invisible plumbing, not a request for a tab. Only a person who runs
+  // `zettel serve` explicitly gets the Newsprint shelf opened for them.
+  const child = spawn(process.execPath, [...spawnArgsFor(cliEntry()), "serve", "--no-browser"], {
     detached: true,
     stdio: "ignore",
     env,
