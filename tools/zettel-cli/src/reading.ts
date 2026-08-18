@@ -330,9 +330,27 @@ const reactionChip = (reactions: readonly ReactionSummary[]): string =>
 const deletionTag = (deleted: boolean, by?: string): string =>
   deleted ? `[retracted by ${by ?? "?"}] ` : "";
 
+// A THREAD's tombstone has two possible causes and they are not the same act. `retract` is a
+// verb somebody speaks: they name a thread and withdraw it. A sweep is an accident -- a prose
+// delete whose range covered a comment region nobody could see, taking the island with it.
+//
+// This used to print the first for both, because it had only `deleted` and `deletedBy` to go on
+// and `deletedBy` merely names whose splice did it. That invented a speech act: five threads in
+// weird-machines-thesis.zettel were reported "[retracted by julian]" over an edit in which
+// Julian never used the word, and the conversations read as withdrawn rather than lost.
+// `readThreads` now derives the difference from the record (`removedWithText` -- see its doc
+// comment in @zettel/marginalia), and this says it in words.
+//
+// Replies keep the plain retraction wording, and correctly: a reply is spliced inside the
+// thread's own `body` slot by `retract-reply`, which no prose delete can reach.
+const threadDeletionTag = (thread: Thread): string =>
+  thread.removedWithText
+    ? `[removed with surrounding text by ${thread.deletedBy ?? "?"}] `
+    : deletionTag(true, thread.deletedBy);
+
 export const renderThread = (thread: Thread): string => {
   const state = thread.deleted
-    ? deletionTag(true, thread.deletedBy)
+    ? threadDeletionTag(thread)
     : thread.resolved ? "[resolved] " : "";
   const head = `● ${state}“${thread.anchorText || "(deleted)"}”  thread=${thread.handle}${reactionChip(thread.reactions)}`;
   const replies = thread.replies

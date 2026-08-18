@@ -58,6 +58,25 @@ export type BlockMarkType = (typeof BLOCK_MARK_TYPES)[number];
 // this straight to `createEditor`'s `showBlock`.
 export const isBodyBlock = (blockType: string): boolean => blockType !== MARGINALIA;
 
+// THE ONE DEFINITION OF "WHERE THE BODY ENDS", and it lives beside `isBodyBlock` for the same
+// reason that one does: a second copy of this rule next to a second writer is the failure mode.
+//
+// The end of the BODY and the end of the DOCUMENT are the same offset only until somebody files
+// a comment. After that the comment region occupies the tail, and a writer that appends at
+// `positionCount(doc)` puts prose BEHIND it -- which strands the region in the middle of the
+// body while it stays invisible on screen, and from then on any selection crossing that seam
+// sweeps the threads. Measured, not theorised: two `origin: "append"` transactions did exactly
+// this to weird-machines-thesis.zettel on 2026-08-14, and five conversations reported themselves
+// "[retracted by julian]" four days later over an ordinary prose delete.
+//
+// So every BODY writer asks here instead. A comment still files itself at `positionCount` -- the
+// region belongs at the tail, and only body writes are held in front of it.
+//
+// The invariant this restores ("the comment region is the last thing in the document") is what
+// view-dom's carve no longer has to assume. Both halves are permanent: this one stops new
+// records entering the stranded state, the carve protects every record already in it.
+export const bodyEndOffset = (doc: Doc): number => marginaliaOffset(doc) ?? positionCount(doc);
+
 const meta = (origin: string, agent: AgentId) => ({ origin, agent });
 
 // The comment mark is NON-EXPANDING (like `link`): editing at either boundary does not
@@ -68,10 +87,23 @@ const commentMark = (doc: Doc, from: number, to: number, id: PositionId, handle:
   markOp: { id, type: COMMENT_MARK, action: "add", start: anchorAt(doc, from, "before"), end: anchorAt(doc, to, "after"), value: handle },
 });
 
-const findMarginalia = (doc: Doc): boolean => {
-  for (const r of doc.store.runs()) if (r.kind === "marker" && !r.deleted && r.markerType === MARGINALIA) return true;
-  return false;
+// THE ONE WALK THAT FINDS THE COMMENT REGION. `findMarginalia` and `bodyEndOffset` are both
+// expressed through it rather than each keeping a scan of their own: the whole-record fence
+// (scripts/whole-record-fence.test.ts) ratchets the number of `store.runs()` sites in this file
+// downward and refuses new ones, and it is right to -- two functions asking the same question of
+// the same record is a second O(record) read bought for nothing.
+const marginaliaOffset = (doc: Doc): number | null => {
+  for (const r of doc.store.runs()) {
+    if (r.kind !== "marker" || r.deleted || r.markerType !== MARGINALIA) continue;
+    // A tombstoned region resolves to no offset and holds no positions: there is nothing for a
+    // body write to stay behind, so callers fall through to the document end.
+    const off = offsetOf(doc, r.id);
+    if (off !== null) return off;
+  }
+  return null;
 };
+
+const findMarginalia = (doc: Doc): boolean => marginaliaOffset(doc) !== null;
 
 // Build the ONE transaction that files a comment over [from, to): create the marginalia
 // marker if absent + a fresh comment-thread island in the region + the anchoring comment
@@ -771,6 +803,20 @@ export interface Thread {
   readonly resolved: boolean;
   readonly deleted: boolean;
   readonly deletedBy?: AgentId | undefined;        // the retractor (island livenessId agent), when deleted — exactOptionalPropertyTypes: allow explicit `undefined` writes below
+  /**
+   * Was this thread WITHDRAWN, or did it go with the text around it?
+   *
+   * `deleted` says the island is tombstoned. `deletedBy` says whose splice did it. Neither says
+   * whether removing the thread was the POINT, and for a long time the reading assumed it was --
+   * printing "[retracted by <agent>]" for both. Retract is a verb somebody speaks; a sweep is an
+   * accident. Reporting the second as the first invents a speech act nobody performed, and it
+   * did: five threads in weird-machines-thesis.zettel were attributed to a retraction their
+   * author never ran (2026-08-18).
+   *
+   * True when the same splice that tombstoned this island ALSO removed body text -- which is
+   * what a prose delete does and what a retraction, by construction, never does.
+   */
+  readonly removedWithText: boolean;
   readonly replies: readonly Reply[];
   readonly reactions: readonly ReactionSummary[]; // reactions on the opening comment (target = thread id)
   readonly anchor: { readonly from: number; readonly to: number } | null; // resolved doc offsets (collapse point if the text was deleted)
@@ -792,9 +838,33 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
     if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
   const full = materialize(doc);
 
-  const out: Thread[] = [];
+  // THE SPLICES THAT TOOK PROSE WITH THEM. A `livenessId` names the splice that tombstoned a
+  // run, so runs sharing one were removed by the SAME act -- and an act that removed body text
+  // is a text delete, whatever else it happened to cover. `buildRetractThread` splices exactly
+  // one position (the island) and never appears here; a reader dragging across a hidden comment
+  // region always does. That asymmetry is the whole distinction, read off the materialized doc
+  // with no provenance field to trust and no txn log to consult.
+  //
+  // Root-level text runs only: a retracted REPLY is spliced inside the thread's own `body` slot,
+  // which is a separate Doc and contributes nothing here.
+  // ONE pass over the record collects both, because the whole-record fence
+  // (scripts/whole-record-fence.test.ts) ratchets this file's `store.runs()` sites downward and
+  // a second walk for the same reading would be a new O(record) read. Thread rows are then built
+  // from `islands`, which is bounded by the number of threads, not the size of the record --
+  // and the two-phase shape is REQUIRED regardless of the fence: an island can appear before the
+  // text runs that share its livenessId, so the set must be complete before any row is decided.
+  const tookText = new Set<string>();
+  const islands: Extract<Run, { kind: "island" }>[] = [];
   for (const r of doc.store.runs()) {
-    if (r.kind !== "island" || r.islandType !== "comment-thread") continue;
+    if (r.kind === "text") {
+      if (r.deleted && r.livenessId) tookText.add(serializePositionId(r.livenessId));
+      continue;
+    }
+    if (r.kind === "island" && r.islandType === "comment-thread") islands.push(r);
+  }
+
+  const out: Thread[] = [];
+  for (const r of islands) {
     if (r.deleted && !showDeleted) continue;              // default reading hides deleted threads
     const handle = serializePositionId(r.id);
     const mark = markByHandle.get(handle);
@@ -811,6 +881,7 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
       resolved: props.resolved === true,
       deleted: r.deleted === true,
       deletedBy: r.deleted ? r.livenessId?.agent : undefined,
+      removedWithText: r.deleted === true && r.livenessId !== undefined && tookText.has(serializePositionId(r.livenessId)),
       replies: readReplies(r.slots["body"], props, showDeleted),
       reactions: summarizeReactions(props, r.id),   // target = thread island id
       anchor,

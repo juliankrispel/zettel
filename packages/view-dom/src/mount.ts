@@ -1,5 +1,5 @@
 import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
-import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
+import { project, projector, type Decoration, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
@@ -10,6 +10,7 @@ import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import { getIslandView } from "./islands/island-registry.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
+import { carveDeleteSpans, type Span } from "./hidden-span.js";
 // The DOM-free transaction loop (ADR 017, "Teeth for the deferral"): mount.ts calls INTO
 // txn-loop.ts, never the reverse -- see txn-loop.purity.test.ts's grep gate. `CommitOrigin`
 // is re-exported here (index.ts's existing surface) so nothing outside this package needs
@@ -492,11 +493,58 @@ export const mount = (
   // identity across projections, which reconcile reads) survives untouched. When something IS
   // hidden only the root's `children` array is rebuilt; every surviving BlockNode is passed
   // through by reference.
-  const visibleTree = (t: ProjTree): ProjTree => {
+  //
+  // It is also where the HOLES are learned. This filter is the one place that sees both trees at
+  // once, so it is the only place that can say what the view is leaving out WITHOUT a second walk
+  // of the record. A dropped block still occupies its model positions, and an edit range that
+  // crosses one must not splice through it (hidden-span.ts carries the full argument, and the
+  // incident that paid for it). `hiddenSpans` is that set, refreshed on every projection and read
+  // by onInput below. With no predicate installed it stays empty and costs nothing.
+  let hiddenSpans: readonly Span[] = [];
+  // The offsets at which a TOP-LEVEL block opens, for the same generation. A hole runs from its
+  // own block's marker to the next top-level marker, so a delete piece that begins right after a
+  // hole always begins at one of these -- which is exactly the marker `carveDeleteSpans` must
+  // preserve. Deriving both from one walk keeps the answer consistent by construction.
+  let topLevelStarts: ReadonlySet<number> = new Set();
+  // A top-level child's own model offset: its marker's, or -- for a `shadow` container, which
+  // corresponds to no run and so has no id of its own (ADR 025) -- its first real descendant's.
+  const childOffset = (c: ChildNode, d: Doc): number | null => {
+    if (c.kind === "block") return offsetOf(d, c.id);
+    for (const child of c.children) {
+      const off = offsetOf(d, child.id);
+      if (off !== null) return off;
+    }
+    return null;
+  };
+  const visibleTree = (t: ProjTree, d: Doc): ProjTree => {
     const show = opts?.showBlock;
     if (show === undefined) return t;
     const kept = t.children.filter((b) => show(b.blockType));
-    return kept.length === t.children.length ? t : { kind: "root", children: kept };
+    if (kept.length === t.children.length) {
+      hiddenSpans = [];
+      topLevelStarts = new Set();
+      return t;
+    }
+    const offsets = t.children.map((c) => childOffset(c, d));
+    const starts = new Set<number>();
+    for (const off of offsets) if (off !== null) starts.add(off);
+    const holes: Span[] = [];
+    for (const [i, c] of t.children.entries()) {
+      if (show(c.blockType)) continue;
+      const from = offsets[i];
+      if (from === null) continue; // a shadow with no live descendant occupies nothing to protect
+      // The block's whole footprint, nested children and all: up to wherever the NEXT top-level
+      // block begins, or the document's end for the last one.
+      let to = positionCount(d);
+      for (let j = i + 1; j < offsets.length; j++) {
+        const next = offsets[j];
+        if (next !== null) { to = next; break; }
+      }
+      if (to > from) holes.push({ lo: from, hi: to });
+    }
+    hiddenSpans = holes;
+    topLevelStarts = starts;
+    return { kind: "root", children: kept };
   };
   // The Ctrl/Cmd+K gesture's URL source -- defaults to the browser's native
   // window.prompt (prefilled with the current link, if any), injectable so
@@ -777,6 +825,33 @@ export const mount = (
       } catch {
         return false;
       }
+    };
+
+    // THE ONE DOOR EVERY SPLICING EDIT GOES THROUGH (hidden-span.ts). An edit range read from
+    // the DOM is contiguous in MODEL space, and under `showBlock` that space contains regions
+    // this view does not paint -- so a selection whose two ends are both perfectly visible can
+    // still cover a comment region nobody can see. Left unguarded, the splice tombstones it;
+    // measured on a real record, that turned five live conversations into "[retracted by
+    // julian]" over an ordinary prose delete.
+    //
+    // Returns `undefined` -- meaning "take the path you always took, unchanged" -- whenever
+    // nothing is hidden or nothing hidden lies inside this range, which is every edit on the
+    // document surface and almost every edit on the conversation one. Only a range that
+    // genuinely crosses a hole is carved, so the guard cannot quietly alter ordinary editing.
+    const carveFor = (lo: number, hi: number): readonly Span[] | undefined => {
+      // ROOT BINDING ONLY, and this is a correctness gate rather than an optimisation.
+      // `hiddenSpans` is measured in the ROOT doc's offset space, because `visibleTree` -- the
+      // only thing that fills it -- runs solely in the root binding's `project` (a nested host
+      // projects its own SLOT doc through the pure `project`, where the consumer's body-text
+      // rule has no meaning). Handing root offsets to a cell binding's slot-space range would
+      // carve at numerically-equal offsets that refer to entirely different runs: a
+      // wrong-referent bug of exactly the kind an id-shaped API exists to prevent. A slot has no
+      // hidden top-level blocks of its own, so the honest answer for a nested host is "no holes".
+      if (ctx.pathPrefix.length > 0) return undefined;
+      if (hiddenSpans.length === 0) return undefined;
+      const pieces = carveDeleteSpans(lo, hi, hiddenSpans, (off) => topLevelStarts.has(off));
+      const untouched = pieces.length === 1 && pieces[0]!.lo === lo && pieces[0]!.hi === hi;
+      return untouched ? undefined : pieces;
     };
 
     // --- Coalescing burst state (§C.1): a coalesced typing burst is contiguous
@@ -1629,7 +1704,7 @@ export const mount = (
     const commitInsertAt = (range: Sel, str: string): boolean => {
       const doc = ctx.getDoc();
       const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
-      const plan = planEdit(doc, alloc, intent); // no group: commitOps mints its own
+      const plan = planEdit(doc, alloc, intent, undefined, carveFor(range.lo, range.hi)); // no group: commitOps mints its own
       if (!plan) return false;
       return commitOps(plan.txn.ops, plan.caretAfter, range);
     };
@@ -1643,7 +1718,7 @@ export const mount = (
     const commitAtomicDelete = (range: Sel): boolean => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group);
+      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group, carveFor(range.lo, range.hi));
       if (!plan) return false;
       ctx.commit(plan.txn, "edit");
       syncDom();
@@ -3341,7 +3416,7 @@ export const mount = (
       // untested.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
-      const plan = planEdit(doc, alloc, intent, group);
+      const plan = planEdit(doc, alloc, intent, group, carveFor(lo, hi));
       if (!plan) {
         // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
         // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
@@ -3984,7 +4059,7 @@ export const mount = (
     // The ROOT tree only: a nested host (a table cell) projects its own slot doc, where the
     // consumer's body-text rule has no meaning -- `makeHostBinding` below deliberately keeps
     // the pure `project`.
-    project: (d) => visibleTree(p.project(d, currentDecorations())),
+    project: (d) => visibleTree(p.project(d, currentDecorations()), d),
     pathPrefix: [],
     commit: applyTxn,
     applyHistory: applyHistoryShared,

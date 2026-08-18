@@ -10,6 +10,35 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.23.0
+
+- **A prose delete no longer sweeps the comment region, and no longer reports itself as a
+  retraction.** A comment thread lives in a hidden `marginalia` block that occupies real model
+  positions while the editor renders no DOM for it. That is safe only while the region is the
+  LAST thing in the document — and `zettel append` used to write at the document's true end,
+  which is behind it. One append after one comment stranded the region mid-body, and from then
+  on any selection crossing that invisible seam deleted the threads along with the prose.
+  Measured on a real record: five conversations in `weird-machines-thesis.zettel` went out with
+  an ordinary edit. Three changes, all permanent:
+  - **`append`, the structured blocks door, and `image` now place at the end of the BODY**, not
+    the end of the document — before the comment region when a record has one, unchanged at
+    `positionCount` when it does not. A new comment still files itself at the very end; only
+    body writes are held in front of the region. **An `append` on a commented record therefore
+    lands in a different place than it used to.**
+  - **The editor carves a delete range around any region it does not paint.** Every position the
+    reader could see inside their selection is deleted and nothing they could not. Two visible
+    blocks separated by a hidden region consequently DO NOT MERGE when a selection spanning them
+    is deleted — they cannot, something is between them — so the reader keeps two blocks where
+    they would otherwise get one.
+  - **`read --show-deleted` distinguishes a retraction from a sweep.** `retract` is a verb
+    somebody speaks; a sweep is an accident, and the reading was minting the first from the
+    second because `livenessId` names only whose splice removed a run. A thread whose tombstone
+    came from a splice that ALSO removed body text now prints
+    `[removed with surrounding text by <agent>]` instead of `[retracted by <agent>]`. **A script
+    matching `retracted by` will no longer match those threads.** Retracted replies are
+    unchanged — a reply is spliced inside the thread's own body slot, which no prose delete can
+    reach.
+
 ## 0.22.0
 
 - **`zettel serve` now opens the Newsprint shelf and reports startup as one compact, coloured
