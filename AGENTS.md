@@ -39,16 +39,24 @@ A delete is a **bid**, not an instruction. Liveness is a last-writer-wins regist
 whoever last wrote that position's liveness. Losing is not a race you can retry — it is permanent,
 at every counter, for the life of the record.
 
-Two facts that follow, neither of them designed. They fell out of a sort order:
+**The rule: the seat that sorts highest is the universal repair path — and in THIS repo that is the
+bare human seat `julian`.** Keep those two clauses apart. The first is the rule and travels; the
+second is a fact about this repo's naming and does not. What follows from them here:
 
-- **Humans are the universal repair path.** Every agent seat here is namespaced (`advisor/…`,
-  `agent/…`, `cc/…`, `import/…`) and every namespace sorts below the bare human seat `julian`. So a
-  human can always clear a stamp that blocks you — including one they laid themselves, because a
-  seat is never blocked by its own stamp (same agent falls through to the counter).
+- **A human can clear any agent's blocked stamp**, because every agent seat here is namespaced
+  (`advisor/…`, `agent/…`, `cc/…`, `import/…`) and every namespace sorts below `julian`.
+- **A seat is never blocked by its own stamp** — same agent falls through to the counter, and a
+  fresh counter always wins. That clause *is* general; it holds under any grammar.
 - **Agents cannot repair each other.** If another agent's seat outranks yours, you cannot delete
   what it has stamped, and no amount of re-running changes that. Ask a human; do not mint a
   higher-sorting seat to win the comparison — that files the work under a fabricated identity, which
   ADR 012 rejected on attribution grounds.
+
+**Do not carry "humans always outrank agents" to another repo.** It is a naming accident, and it
+inverts under a **person-first** seat grammar: `julian` sorts *below* `julian/claude-advisor`, so
+there a human loses to their own agent — and that is general, since every human sorts below their own
+namespace (`nik` < `nik/claude`). With two humans it fails again: `julian` < `nik`. Work out the
+ordering for the repo you are in; it is plain string comparison on the seat name.
 
 You will normally meet this as a **refusal**, not as damage: `revise` and `remove` refuse
 whole-write when a delete cannot win, naming the holder and the remedy, before anything is minted.
@@ -56,6 +64,10 @@ That guard exists because on 2026-08-18 its absence let a `revise` lose all 227 
 every insert landed, weaving old and new text together character by character under a receipt that
 said `replaced:`. If you ever see a `NOT REMOVED:` line on stderr instead, that is the second layer
 reporting a stamp that landed between your read and your write — re-read before trusting the block.
+
+**In the browser editor there is no refusal**, because a throw would abort a keypress and lose
+typing. That surface announces instead: a **"not removed"** banner meaning the record now holds both
+your text and the text you tried to remove. Reload to see what the record actually holds.
 
 Background: `docs/mark-lww-atemporality-finding.md` § "Field corruption 1".
 

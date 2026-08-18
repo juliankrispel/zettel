@@ -10,6 +10,35 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.28.0
+
+- **The browser editor now announces a delete that did not take.** 0.27.0 refused unwinnable deletes
+  at every CLI door but deliberately left the live editor alone, because a throw on the keystroke
+  path would abort a keypress and lose typing. That surface now gets an **oracle** instead of a
+  guard: after a local commit integrates, it checks whether the deletes actually took and raises a
+  `not removed` banner naming how many characters survived, who holds them, and that the text on
+  screen may now mix both versions. It never blocks the edit. Same two-layer shape as the CLI, minus
+  the refusal typing cannot afford.
+  **Precisely: on this surface the failure was never silent, it was unexplained** — the doc keeps the
+  text and the repaint brings it back, so the writer already saw a deletion that would not stick.
+  What they could not see was *why*, that it is permanent, and that they are not the one who can
+  repair it. An editor that looks like it drops keystrokes invites pressing harder; this says what
+  actually happened.
+- **Correcting the scope of 0.27.0's stated reasoning.** That entry justified leaving the editor
+  unguarded partly on "the editor's seat is the human one, which outranks every agent seat". That is
+  true of *this* repo's naming and does not travel: under a person-first seat grammar every human
+  sorts **below** their own agents (`julian` < `julian/claude-advisor`, `nik` < `nik/claude`), and
+  with two humans in one record `julian` < `nik` — so one human's browser can be silently barred by
+  the other's stamps. The guidance in `AGENTS.md` is restated as the rule it actually is: *the seat
+  that sorts highest is the universal repair path, and in this repo that happens to be the bare
+  human seat.*
+- **New:** `docs/two-browser-liveness-risk.md` — a pre-session risk note for shared live editing:
+  the worked sort order between two humans, who is exposed in which direction, what the banner
+  means, and who can repair.
+- Internal: the liveness check is now one pass over the runs rather than a walk per deleted id, so
+  its cost is independent of how much a commit deletes — it runs on every keystroke commit now.
+  Pinned by a shape assertion, not a stopwatch.
+
 ## 0.27.0
 
 - **A delete that cannot win is now REFUSED before it is written, instead of written and then

@@ -15,6 +15,7 @@ import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts
 import { h } from "preact";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
+import { lostDeleteNotice, type BlockedDelete } from "../../collab-proto/src/liveness-guard.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
@@ -1711,6 +1712,34 @@ const reportImageFailure = (error: Error): void => {
   renderStatusNotice($("alarm"), { label: "image not added", detail: `${error.message}.` });
 };
 
+// THE THIRD FAILURE THIS BANNER CAN MEAN, and the one the writer cannot otherwise detect.
+//
+// `setFailing` means "the record does not have what you typed". This means the opposite and is
+// worse: the record has what you typed AND what you tried to remove. Liveness is decided by agent
+// NAME (ADR 012), so a delete from a seat sorting below whoever last stamped those positions never
+// takes -- while the insert beside it always does. The result is not the old text and not the new
+// one but both, woven together at the edit's own boundaries, which reads as damaged prose rather
+// than as a failed write. That is exactly how it went unnoticed in the field on 2026-08-18.
+//
+// The CLI refuses this write outright. This surface cannot: it is the keystroke path, and a
+// refusal here would abort a keypress and lose typing. So the browser gets an ORACLE -- it does
+// not block the edit, it explains it.
+//
+// NOTE THE FAILURE IS NOT SILENT HERE, IT IS UNEXPLAINED -- a different problem needing a
+// different fix. `applyExternal` fires the repaint ping and the doc still holds the text, so the
+// writer DOES see something: a deletion that would not stick, or text back after a reload. What
+// they cannot see is why, that it is permanent, or that they are not the one who can fix it. An
+// editor that appears to drop keystrokes is the wrong story and invites exactly the wrong response
+// (press it again, harder). This banner supplies the missing half.
+//
+// Deliberately does NOT set `data-writes="failing"`: that dims the editor, which is the register
+// for "the record cannot be reached at all". Everything here DID reach the record. Like
+// `reportRefusal`, it needs no explicit un-set -- the next successful write drains through
+// `setHealthy`, which clears `#alarm`.
+const reportLostDeletes = (lost: readonly BlockedDelete[]): void => {
+  renderStatusNotice($("alarm"), lostDeleteNotice(lost));
+};
+
 const post = (file: WireFile): void => {
   if (!poster) throw new Error("newsprint: writer is not ready");
   poster.post(file);
@@ -1945,6 +1974,7 @@ const load = async (): Promise<void> => {
   });
   attentionReadFiles = attentionReadLedger.readFiles;
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
+  client.onLostDeletes(reportLostDeletes);
   rememberWorkMandates(files);
   for (const agent of agentsFromFiles(files)) seatsInRecord.add(agent);
   seedAttentionFromRecord(files);

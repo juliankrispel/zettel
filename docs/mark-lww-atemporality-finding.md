@@ -290,14 +290,42 @@ wording is hereby replaced with:
 Reachability loss is what this was. The next incident should not have to relitigate whether it
 qualifies.
 
-**What the guard does NOT cover, and why it is a boundary rather than a gap.** Every CLI write door
+**What the guard does NOT cover, and why the browser gets an oracle instead.** Every CLI write door
 routes through `Client.commit` and is guarded. The **live browser editor does not**: it writes via
 `commitLocal`, handing over an already-built transaction, and a throw on that path would abort a
-keypress and lose the user's typing — a worse failure than the weave. Carrying the guard there needs
-a *visible refusal surface* (a way to decline a keystroke) before it needs a check. It is
-low-consequence today because the editor's seat is the human one, which outranks every agent seat and
-so is never blocked; layer 2 still covers it. Pinned as a decision by
-`tools/collab-proto/test/liveness-guard.test.ts` ("the guard's SEAM") so it cannot drift silently.
+keypress and lose the user's typing — a worse failure than the weave. Carrying the *refusal* there
+needs a visible refusal surface (a way to decline a keystroke) first.
+
+But it does not need the refusal in order to stop being a mystery. Shipped in **0.28.0**:
+`commitLocal` runs the same predicate *after* integration and **announces** the divergence in the
+page chrome — the `#alarm` banner, a new "not removed" label — without blocking anything.
+Detect-and-announce is the Gboard move.
+
+**Say what it converts, precisely.** On this surface the failure was never *silent* the way the CLI's
+was — `applyExternal` fires the repaint ping and the doc still holds the text, so the writer already
+saw a deletion that would not stick, or text back after a reload. It was **unexplained**, which is a
+different defect with a different fix: they could not see *why*, that it is permanent, or that they
+are not the one who can repair it. An editor that appears to drop keystrokes invites pressing harder.
+So: **unexplained weave → explained weave**, not silent → announced. (The CLI's was genuinely silent
+— exit 0 under a cheerful `replaced:` — which is why that surface needed the refusal and this one
+needs the sentence.)
+
+> ⚠️ **The old justification for leaving this path alone was scoped to one repo's seat grammar, and
+> that assessment expires outside it.** "The editor's seat is the human one, which outranks every
+> agent seat and so is never blocked" is true *here*, where human seats are bare and agent seats are
+> namespaced. It fails in **both** directions elsewhere, and neither case is hypothetical:
+>
+> - **Person-first grammar** (the zettels repo): `julian` < `julian/claude-advisor`, so a human's own
+>   browser deletes can lose to stamps **his own agent** laid. This is general, not incidental —
+>   under person-first naming *every* human sorts below their own agents (`nik` < `nik/claude`).
+> - **Two humans in one record:** `julian` < `nik`, so one human's browser can be barred by the
+>   other's stamps — silently, on the surface that has no refusal.
+>
+> The second case is live: two-browser editing over a tunnel, on a record an agent seat has already
+> stamped. That is what re-priced this from "document the gap" to "land the oracle".
+
+Pinned as a decision by `tools/collab-proto/test/liveness-guard.test.ts` ("the guard's SEAM", plus
+the oracle's own tests) so neither the boundary nor its premises drift silently.
 
 **Governance corollary, emergent and undesigned.** Nobody chose this; it fell out of a sort order:
 **humans are currently the universal repair path, and agents cannot repair each other.** Every agent
