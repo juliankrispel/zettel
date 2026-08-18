@@ -22,6 +22,7 @@ test("the left-pane fold always names the action that gets you back", () => {
 
   const shell = createLeftPaneShell({ paneEl: pane, handleEl: handle, toggleEl: toggle, storage });
   expect(shell.collapsed()).toBe(false);
+  expect(handle.getAttribute("aria-label")).toBe("Resize the navigation pane");
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(toggle.getAttribute("aria-label")).toBe("Collapse contents");
   expect(toggle.title).toBe("Collapse contents");

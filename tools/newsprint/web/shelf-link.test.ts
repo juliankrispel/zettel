@@ -111,3 +111,9 @@ test("the documents drawer starts inert rather than display-none, so opening and
   expect(pane.getAttribute("aria-hidden")).toBe("true");
   expect(pane.hasAttribute("inert")).toBe(true);
 });
+
+test("the left separator controls whichever navigation occupant is visible", () => {
+  document.documentElement.innerHTML = html;
+  expect(document.getElementById("contents-resize")?.getAttribute("aria-controls")?.split(/\s+/))
+    .toEqual(["contents", "left-pane"]);
+});

@@ -107,10 +107,11 @@
          the transition short. It is a sibling of `.measure`, because an open pane claims real
          space from the page rather than floating over the prose. -->
     <aside id="left-pane" aria-label="documents on this server" aria-hidden="true" inert></aside>
-    <!-- The contents pane's own edge and its fold. The handle sits OUTSIDE the outline so it can
-         span the viewport below the masthead whatever the outline's own height is -- the same
-         reason `#pane-resize` sits outside the right pane's scroll box. -->
-    <div id="contents-resize"></div>
+    <!-- The left navigation pane's shared edge and its contents fold. The handle sits OUTSIDE
+         both occupants so it can span the viewport below the masthead and continue resizing when
+         document navigation replaces the outline -- the same reason `#pane-resize` sits outside
+         the right pane's scroll box. -->
+    <div id="contents-resize" aria-controls="contents left-pane"></div>
     <button id="contents-toggle" type="button" aria-controls="contents" aria-expanded="true"
       aria-label="Collapse contents" title="Collapse contents">
       <span aria-hidden="true">‹</span>

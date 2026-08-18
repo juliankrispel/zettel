@@ -80,7 +80,7 @@ export const createLeftPaneShell = (opts: {
     opts.handleEl.setAttribute("role", "separator");
     opts.handleEl.setAttribute("aria-orientation", "vertical");
     if (!opts.handleEl.hasAttribute("aria-label")) {
-      opts.handleEl.setAttribute("aria-label", "Resize the contents pane");
+      opts.handleEl.setAttribute("aria-label", "Resize the navigation pane");
     }
     opts.handleEl.setAttribute("aria-valuemin", String(min));
     opts.handleEl.setAttribute("aria-valuemax", String(max));

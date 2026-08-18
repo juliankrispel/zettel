@@ -1835,6 +1835,9 @@ body {
   /* Compact by default; the reader's own width once there is a lane for it and they have not
      folded it away (the `@media (min-width: 72rem)` block). */
   --left-outline-width: var(--contents-compact-width);
+  /* One physical edge for the left pane's two occupants. Contents supplies its expanded or
+     compact width; document navigation substitutes the same stored full width while it is up. */
+  --left-visible-width: var(--left-outline-width);
   --measure-floor: 26rem;
   --right-reserve: 0px;
   --left-reserve: 0px;
@@ -1860,6 +1863,7 @@ body.is-dock-open {
   );
 }
 body.is-left-open {
+  --left-visible-width: min(var(--left-pane-width, 16rem), 100vw);
   --left-reserve: clamp(
     0px,
     calc((100vw - var(--measure-floor) - var(--left-pane-width, 16rem)) * 1000),
@@ -2123,8 +2127,10 @@ body.is-resizing-pane {
   position: fixed;
   top: var(--masthead-height, 3.25rem);
   bottom: 0;
-  left: calc(var(--left-outline-width, 0px) - 0.35rem);
-  z-index: 15;
+  left: calc(var(--left-visible-width, 0px) - 0.35rem);
+  /* Above the document occupant (22), below the masthead (30): the shared edge must remain
+     grabbable when the drawer, rather than the outline, fills the pane. */
+  z-index: 23;
   width: 0.7rem;
   cursor: col-resize;
 }
@@ -2142,8 +2148,12 @@ body.is-resizing-pane {
 #contents-resize:focus-visible::after,
 body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accent-rgb) / 0.45); }
 #contents-resize:focus-visible { outline: none; }
-/* Below the width where the outline has a lane of its own there is nothing to drag. */
-@media (max-width: 72rem) { #contents-resize, #contents-toggle { display: none; } }
+/* Below the width where the OUTLINE has a lane of its own there is nothing to drag. Document
+   navigation is a real pane even in the overlay band, so its shared edge stays available. */
+@media (max-width: 72rem) {
+  body:not(.is-left-open) #contents-resize,
+  #contents-toggle { display: none; }
+}
 
 #contents-toggle {
   position: fixed;
@@ -2172,8 +2182,16 @@ body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accen
 #contents:hover ~ #contents-toggle { opacity: 1; }
 #contents-toggle:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 1px; }
 #contents-toggle[aria-expanded="false"] span { display: inline-block; transform: rotate(180deg); }
-body.is-left-open #contents-toggle,
-body.is-left-open #contents-resize { opacity: 0; pointer-events: none; }
+body.is-left-open #contents-toggle { opacity: 0; pointer-events: none; }
+
+/* DRAGGING IS DIRECT MANIPULATION. The open/close and fold transitions are useful between
+   discrete states; during a pointer drag they make every sampled width chase the cursor for
+   another 240ms, which reads as a rubber pane. The shell owns this class for exactly the drag's
+   lifetime, so keyboard resizing keeps its small stepped transition. */
+body.is-resizing-left-pane { transition: none; }
+body.is-resizing-left-pane .measure,
+body.is-resizing-left-pane #contents,
+body.is-resizing-left-pane #contents-toggle { transition: none; }
 
 /* ---- the anchor preview -------------------------------------------------------------
    What the rail's cards did, done by the document itself: hover an inline anchor and its thread

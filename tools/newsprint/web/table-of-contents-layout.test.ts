@@ -73,6 +73,24 @@ test("the fold control stays visible and reachable in both directions", () => {
   expect(css).not.toMatch(/\.measure:hover ~ #contents-toggle/);
 });
 
+test("pointer resizing is direct rather than easing the outline toward the cursor", () => {
+  expect(css).toMatch(/body\.is-resizing-left-pane\s*\{[^}]*transition:\s*none;/s);
+  expect(css).toMatch(
+    /body\.is-resizing-left-pane \.measure,[^}]*body\.is-resizing-left-pane #contents,[^}]*body\.is-resizing-left-pane #contents-toggle\s*\{[^}]*transition:\s*none;/s,
+  );
+});
+
+test("the same resize edge serves the contents and document-navigation occupants", () => {
+  const resize = /#contents-resize\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
+  expect(resize).toMatch(/left:\s*calc\(var\(--left-visible-width/);
+  expect(resize).toMatch(/z-index:\s*23;/);
+  expect(css).toMatch(/body\.is-left-open\s*\{[^}]*--left-visible-width:\s*min\(var\(--left-pane-width/s);
+  expect(css).not.toMatch(/body\.is-left-open #contents-resize\s*\{[^}]*pointer-events:\s*none/s);
+  expect(css).toMatch(
+    /@media \(max-width: 72rem\)\s*\{[^}]*body:not\(\.is-left-open\) #contents-resize[^}]*display:\s*none;/s,
+  );
+});
+
 test("wide contents makes vertical overflow explicit", () => {
   const wideRules = css.slice(css.indexOf("@media (min-width: 72rem)"));
   expect(wideRules).toMatch(/\.contents-scroll-cues\s*\{[^}]*display:\s*flex;/s);

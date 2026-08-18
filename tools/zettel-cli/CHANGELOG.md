@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.24.1
+
+- **The left navigation divider now directly tracks pointer drags and resizes both occupants.**
+  Opening the document list no longer disables or buries the divider, including in the overlay
+  width band; returning to contents keeps the chosen width. TOC geometry no longer eases toward
+  every intermediate pointer position while a drag is active.
+
 ## 0.24.0
 
 - **The shelf JSON now names each document's configured `root`.** `GET /` rows are
