@@ -201,6 +201,34 @@ export const saveMetrics = (storage: Storage | null, metrics: PaneMetrics): void
   }
 };
 
+/**
+ * Change one shell's fields without putting its startup snapshot back over the other shell.
+ *
+ * Both panes deliberately share one atomic storage value, but they are independent live
+ * controllers. Reading once at construction and later saving that whole object creates a lost
+ * update: resize right, then resize left, and the left controller writes the old right width it
+ * remembers. Re-read immediately before the write, merge the owner's change, then publish the
+ * merged value back to the caller so its DOM update is based on the same snapshot.
+ *
+ * `fallback` keeps resizing functional when storage is unavailable. In that mode there is no
+ * cross-controller durable state to merge, so the caller's current in-memory value is the only
+ * honest base.
+ */
+export const updateMetrics = (
+  storage: Storage | null,
+  fallback: PaneMetrics,
+  viewportWidth: number,
+  rootFontSize: number,
+  update: (latest: PaneMetrics) => PaneMetrics,
+): PaneMetrics => {
+  const latest = storage === null
+    ? fallback
+    : loadMetrics(storage, viewportWidth, rootFontSize);
+  const next = update(latest);
+  saveMetrics(storage, next);
+  return next;
+};
+
 const px = (value: number, fallback: number): string =>
   `${Math.round(Number.isFinite(value) ? value : fallback)}px`;
 

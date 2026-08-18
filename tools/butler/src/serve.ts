@@ -129,7 +129,7 @@ const WELL_KNOWN = "/.well-known/zettel";
 const STOP = `${WELL_KNOWN}/stop`;
 
 /** Everything the shelf knows about one document, for `GET /`. */
-interface ShelfEntry { readonly name: string; readonly path: string }
+interface ShelfEntry { readonly name: string; readonly path: string; readonly root: string }
 
 export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): Server => {
   const idle = idleWatch(opts.idleExit);
@@ -248,7 +248,18 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   };
 
   const shelfJson = (): string => {
-    const entries: ShelfEntry[] = refreshed().docs.map((doc) => ({ name: doc.name, path: doc.path }));
+    const shelf = refreshed();
+    // Longest first makes nested configured roots honest: a document beneath `/notes/work` is
+    // grouped there, not under an earlier `/notes` prefix. `cachedRoots` and this shelf come from
+    // the same refresh immediately above.
+    const roots = [...cachedRoots].sort((a, b) => b.length - a.length);
+    const rootFor = (path: string): string => roots.find((root) =>
+      path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)) ?? "";
+    const entries: ShelfEntry[] = shelf.docs.map((doc) => ({
+      name: doc.name,
+      path: doc.path,
+      root: rootFor(doc.path),
+    }));
     return JSON.stringify(entries);
   };
 

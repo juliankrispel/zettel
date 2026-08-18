@@ -47,8 +47,8 @@ const answering = (over: {
 };
 
 const shelf = [
-  { name: "margin", path: "/Users/j/notes/margin.zettel" },
-  { name: "roadmap", path: "/Users/j/projects/roadmap.zettel" },
+  { name: "margin", path: "/Users/j/notes/margin.zettel", root: "/Users/j/notes" },
+  { name: "roadmap", path: "/Users/j/projects/roadmap.zettel", root: "/Users/j/projects" },
 ];
 
 describe("fetchDocuments", () => {
@@ -64,6 +64,27 @@ describe("fetchDocuments", () => {
     expect(got.docs).toHaveLength(2);
     expect(got.docs.map((doc) => doc.name)).toEqual(["margin", "roadmap"]);
     expect(got.docs[0]!.path).toBe("/Users/j/notes/margin.zettel");
+    expect(got.docs.map((doc) => doc.root)).toEqual(["/Users/j/notes", "/Users/j/projects"]);
+  });
+
+  test("an already-running older server is enriched from its handshake roots", async () => {
+    const legacyShelf = shelf.map(({ name, path }) => ({ name, path }));
+    const urls: string[] = [];
+    const doFetch = (async (input: unknown) => {
+      const url = String(input);
+      urls.push(url);
+      const body = url.endsWith("/.well-known/zettel")
+        ? { roots: ["/Users/j/notes", "/Users/j/projects"] }
+        : legacyShelf;
+      return { ok: true, status: 200, json: async () => body } as Response;
+    }) as typeof fetch;
+
+    const got = await fetchDocuments("http://127.0.0.1:4321", doFetch);
+    expect(urls).toEqual([
+      "http://127.0.0.1:4321/",
+      "http://127.0.0.1:4321/.well-known/zettel",
+    ]);
+    expect(got.docs.map((doc) => doc.root)).toEqual(["/Users/j/notes", "/Users/j/projects"]);
   });
 
   test("an origin carrying a path still asks for the ROOT", async () => {

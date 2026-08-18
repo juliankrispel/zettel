@@ -25,7 +25,7 @@ import { shelfFromEntries } from "./record-links.ts";
 import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { anchorPreviewHost, attachAnchorPreview, type AnchorPreviewState } from "./anchor-preview.tsx";
-import { clearDocumentsPane, documentsPaneHost, hrefFor, renderDocumentsPane } from "./documents-pane.tsx";
+import { documentsPaneHost, hrefFor, renderDocumentsPane } from "./documents-pane.tsx";
 import { installRecordLinks } from "./record-links-adapter.ts";
 import { createRecordLinkOfferPresenter } from "./record-links-offer.tsx";
 import { type BacklinkRow } from "./backlinks-view.tsx";
@@ -274,11 +274,9 @@ const paintDocuments = (): void => {
   trigger?.setAttribute("aria-expanded", documentsOpen ? "true" : "false");
   document.body.classList.toggle("is-left-open", documentsOpen);
   if (leftEl === null) return;
-  leftEl.hidden = !documentsOpen;
-  if (!documentsOpen) {
-    clearDocumentsPane(leftEl);
-    return;
-  }
+  leftEl.setAttribute("aria-hidden", documentsOpen ? "false" : "true");
+  leftEl.toggleAttribute("inert", !documentsOpen);
+  if (!documentsOpen && leftEl.querySelector("#pane-documents") === null) return;
   renderDocumentsPane(documentsPaneHost(leftEl), {
     docs: shelfDocs,
     current: currentDocumentName(location.pathname),
@@ -287,13 +285,17 @@ const paintDocuments = (): void => {
     search: location.search,
     ...(shelfError === undefined ? {} : { error: shelfError }),
     loading: shelfLoading,
+    onBack: closeDocuments,
   });
 };
 
-const toggleDocuments = (): void => {
-  documentsOpen = !documentsOpen;
+function closeDocuments(): void {
+  documentsOpen = false;
   paintDocuments();
-  if (!documentsOpen) return;
+}
+
+const openDocuments = (): void => {
+  documentsOpen = true;
   shelfLoading = true;
   paintDocuments();
   void fetchDocuments(location.origin).then((answer) => {
@@ -302,6 +304,11 @@ const toggleDocuments = (): void => {
     shelfLoading = false;
     paintDocuments();
   });
+};
+
+const toggleDocuments = (): void => {
+  if (documentsOpen) closeDocuments();
+  else openDocuments();
 };
 
 document.getElementById("shelf-link")?.addEventListener("click", toggleDocuments);

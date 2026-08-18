@@ -46,6 +46,7 @@ const ContentsView = ({ entries, hrefFor, onNavigate }: ContentsViewProps) => {
   };
 
   return <>
+    <h2 className="contents-heading">In this document</h2>
     <ol className="contents-list" ref={listRef}>
       {entries.map((entry) =>
         <li className="contents-item" data-level={entry.level} key={entry.key}>

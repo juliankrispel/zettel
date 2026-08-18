@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.24.0
+
+- **The shelf JSON now names each document's configured `root`.** `GET /` rows are
+  `{name, path, root}` rather than `{name, path}` so navigation can group documents by the root
+  that owns them. Scripts validating the exact row shape must accept the new field.
+- **Newsprint's left side is now one continuous navigation surface.** The document outline uses
+  the app's editorial pane typography, folds through a persistent reversible control, and
+  transitions into a document drawer with a back action and root-grouped rows. Resizing either
+  side pane now preserves a resize made to the other.
+- **Dark-mode passage arrivals use a quieter warm highlight.** The cue remains range-accurate but
+  no longer paints wrapped headings as opaque purple slabs over active comment anchors.
+
 ## 0.23.0
 
 - **A prose delete no longer sweeps the comment region, and no longer reports itself as a
