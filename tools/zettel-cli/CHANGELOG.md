@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.24.4
+
+- **A `serve` killed outright no longer leaves its link sweeper running.** The sweep happens in a
+  process of its own, and SIGKILL is not passed to children: a server killed while a sweep was in
+  flight left the sweeper replaying a shelf for nobody, still going after its record had been
+  deleted. It now checks, at every record boundary, whether the process it was born under is still
+  there, and abandons the sweep if it is not. Nothing about the answer to a backlinks question
+  changes.
+
 ## 0.24.3
 
 - **The document list no longer leaves the document's attribution gutter open beside it.** Once
