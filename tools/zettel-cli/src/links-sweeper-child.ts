@@ -21,7 +21,7 @@
 // THE CACHE LIVES HERE, not in the butler. One sweeper per server, held for the life of the
 // process, so the second question about any record is answered from the same warm `createSweep`
 // map the design already gates (`sweeps()`, gate 6). Nothing on disk; reading never writes.
-import { backlinksTo, createSweep, diskIo } from "./links-verb.ts";
+import { backlinksTo, createSweep, diskIo, type Sweep } from "./links-verb.ts";
 import { shelve } from "./shelf-names.ts";
 
 /**
@@ -73,7 +73,37 @@ if (process.send === undefined) {
 }
 
 const send = process.send.bind(process);
-const sweep = createSweep(diskIo);
+
+// WHO THIS PROCESS WAS BORN UNDER, read once, at the only moment it is still true. Everything
+// below asks "am I still that process's child?" — and asks it that way, rather than `ppid === 1`,
+// because the reaper a dead parent's children are handed to is the platform's business (launchd
+// here, an init or a subreaper elsewhere) and none of it is this program's business to predict.
+const BORN_UNDER = process.ppid;
+const orphaned = (): boolean => process.ppid !== BORN_UNDER;
+
+/**
+ * THE SWEEP, WITH ITS PARENT CHECKED AT EVERY RECORD.
+ *
+ * `disconnect` below is an EVENT, and a sweep is not an await — it is seconds of synchronous CRDT
+ * replay (9.1s cold on this repository's own shelf; see links-verb.ts). Nothing can be delivered
+ * to a loop that is not turning, so a child whose server is SIGKILLed mid-sweep finishes the whole
+ * shelf first, as an orphan, for a record that may already have been deleted underneath it.
+ * Measured 2026-08-18: three of them in one afternoon, `PPID 1` (task board row 71).
+ *
+ * The record boundary is where that becomes checkable without a loop, because it is the one place
+ * this program is between two pieces of arithmetic. It bounds the orphan at ONE record's replay
+ * rather than the shelf's — the honest limit of what a process can promise about a signal its
+ * parent never got the chance to act on.
+ */
+const abandonIfOrphaned = (inner: Sweep): Sweep => ({
+  outboundFor: (shelved) => {
+    if (orphaned()) process.exit(0);
+    return inner.outboundFor(shelved);
+  },
+  sweeps: () => inner.sweeps(),
+});
+
+const sweep = abandonIfOrphaned(createSweep(diskIo));
 
 process.on("message", (raw: unknown) => {
   const request = raw as SweepRequest;
@@ -106,4 +136,8 @@ process.on("message", (raw: unknown) => {
 // includes the parent being killed outright — so this cannot become one of the orphans this
 // repository has counted before (38 butlers, 55 surface processes). The parent kills it too; this
 // is the half that survives the parent not getting the chance.
+//
+// It is HALF of that half, and saying so is the correction row 71 bought: this line covers an IDLE
+// sweeper, which is the only kind that can hear it. A sweeping one hears nothing until the
+// arithmetic yields, and `abandonIfOrphaned` above is what watches for it there.
 process.on("disconnect", () => { process.exit(0); });
