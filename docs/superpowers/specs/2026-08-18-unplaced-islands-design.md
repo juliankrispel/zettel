@@ -408,3 +408,28 @@ built here. Branches and structured-writes slice two wait for this slice, not in
 supersession migration for living records: available in principle, built never in this slice.
 Homepage: retires at Revision 4, frozen, untouched. Sequencing: next major, after record-links
 clears.
+
+---
+
+## 13 · Approval ruling (PR #147) — appended, supersedes §5's open hazard and §11 where they differ
+
+Approved 2026-08-18. All four §11 judgment calls accepted. Four pins, carried into the plan as
+named tasks or gate clauses, never prose:
+
+1. **Retirement on `markOps`, accepted, with the raw-surface clause.** "No reader resolves them"
+   is true only of the resolving readers — the *listing* readers are type-agnostic. The plan
+   enumerates every surface that walks `markOps` by shape and decides, deliberately and gated,
+   what each shows for an `island-retire` op (showing it honestly is probably correct — it *is*
+   provenance).
+2. **§5's hazard is ruled, not planned: `reMint` owns the anchor add; the base-diff is scoped to
+   exclude the retired anchor.** Only the facet knows the new handle; the base-diff structurally
+   cannot mint a correct anchor — the only value it can restore is the *old* handle, which is the
+   resurrection ADR 019 §5 forbids arriving through the diff layer. G6's cardinality clause is
+   proven red-first against the naive both-layers version, which will mint two.
+3. **Row order accepted, honesty rider extended to the CLI.** The default `read --comments` order
+   for a mixed record is storage-form first, anchor second — *not* document order — and no
+   surface, including the CLI's own listing, may present list position as document order. A
+   global order, if ever wanted, is a flag; never a re-sort of the default.
+4. **G3 carries its positive control in the same gate**: the absence assertion (no island inside
+   any splice) shares a gate with value-level positive clauses (the `unplaced-add` and anchor
+   mark the filing *does* mint), so an empty or misread transaction cannot go green.
