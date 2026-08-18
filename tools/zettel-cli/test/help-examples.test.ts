@@ -433,15 +433,34 @@ test("example: zettel serve comes up on loopback serving the shelf, and SIGINT t
   const { child, out, exited } = spawnVerb(argv);
   let port = 0;
   try {
+    // The receipt is COLOURED, so every match here runs on the plain text. It is also a receipt
+    // rather than a sentence, which is the correction board row 69 records: this gate used to look
+    // for "serving http://127.0.0.1:PORT" and went red at 0.22.0, when that prose became the
+    // compact startup receipt the help text now describes. `serve` was never broken — the phrase
+    // it was matched on had moved to --status, where the assertion below now finds it.
+    const plain = (): string => out().replace(/\[[0-9;]*m/gu, "");
     const found = await waitFor(() => {
-      const m = out().match(/serving http:\/\/127\.0\.0\.1:(\d+)/);
+      const m = plain().match(/^\s*ready\s+\S+\s+http:\/\/127\.0\.0\.1:(\d+)\//mu);
       return m ? Number(m[1]) : null;
     }, 60_000);
     assert.ok(found, `serve never printed a bound origin. Output:\n${out()}`);
     port = found!;
     assert.equal(await isListening(port), true, `nothing is listening on ${port}\n${out()}`);
-    // The banner's second claim: it says what is on the shelf, by name.
-    assert.match(out(), /\bkitchen\b/, `the banner must name the document it is serving:\n${out()}`);
+    // The banner's second claim, as the prose now words it: the receipt carries a document COUNT,
+    // and "the full document-by-document inventory remains in --status". Both halves are checked,
+    // and against each other -- a count that disagrees with the inventory is the one failure a
+    // pinned number could never catch. The count is NOT pinned: what is on this shelf depends on
+    // the fixture, and a magic number here would be the same defect row 69's other half was about.
+    const counted = plain().match(/^\s*documents\s+(\d+) documents?\b/mu);
+    assert.ok(counted, `the receipt must state a document count:\n${out()}`);
+    const status = zettel(["serve", "--status"]).replace(/\[[0-9;]*m/gu, "");
+    const inventory = [...status.matchAll(/^\s{2}(\S+)\s+http:\/\/127\.0\.0\.1:\d+\/\S*\/$/gmu)].map((m) => m[1]!);
+    assert.match(status, /\bserving http:\/\/127\.0\.0\.1:\d+/u, `--status must say where the server is:\n${status}`);
+    assert.ok(inventory.includes("kitchen"), `--status must name the document it is serving:\n${status}`);
+    assert.equal(
+      Number(counted![1]), inventory.length,
+      `the receipt counted ${counted![1]} documents but --status lists ${inventory.length}:\n${out()}\n${status}`,
+    );
     // ...and the note it promises to write really is written, with the BOUND port in it.
     const note = JSON.parse(readFileSync(join(ROOT, "state", "zettel", "server.json"), "utf8")) as { port: number };
     assert.equal(note.port, port, "the discovery file must carry the port that was actually bound");
