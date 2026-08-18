@@ -10,7 +10,7 @@ import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
-  buildQuestionRuling,
+  buildQuestionRuling, bodyEndOffset,
   type Thread, type ReplyInputBlock, type RulingInput,
 } from "@zettel/marginalia";
 import { parse as parseMarkdown, type Block as MdBlock, type Inline, type ListItem as MdListItem } from "@zettel/markdown";
@@ -282,7 +282,7 @@ const buildAppendOps = (
     readonly adopt?: readonly PositionId[];
   } = {},
 ): { ops: Op[]; adopted: Adoption | undefined } => {
-  const base = opts.at ?? positionCount(doc);
+  const base = opts.at ?? bodyEndOffset(doc);
   const deleteCount = opts.deleteCount ?? 0;
   const emitter = createRunEmitter(alloc, base);
 
@@ -393,7 +393,7 @@ const buildBlocksOps = (
   blocks: readonly InputBlockSpec[],
   opts: { readonly at?: number; readonly parent?: PositionId } = {},
 ): { ops: Op[] } => {
-  const base = opts.at ?? positionCount(doc);
+  const base = opts.at ?? bodyEndOffset(doc);
   const emitter = createRunEmitter(alloc, base);
   // Local label -> minted id, built incrementally as blocks are emitted. A block's `parent` may
   // name a label defined earlier in THIS write (resolved here) or a live handle from BEFORE this
@@ -789,7 +789,7 @@ export class Client {
       return {
         txn: tx(
           { origin: "append", agent: this.agent },
-          spliceAt(doc, at ?? positionCount(doc), 0, [
+          spliceAt(doc, at ?? bodyEndOffset(doc), 0, [
             marker(blockId, "paragraph"),
             island(figureId, "figure", { asset: imageBlock.src, alt: imageBlock.alt }, { caption }),
           ]),
