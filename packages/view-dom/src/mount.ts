@@ -531,14 +531,18 @@ export const mount = (
     const holes: Span[] = [];
     for (const [i, c] of t.children.entries()) {
       if (show(c.blockType)) continue;
+      // `undefined` alongside `null` is `noUncheckedIndexedAccess`, not a second meaning: `offsets`
+      // is `t.children.map(...)` so index `i` is always in range. Both are spelled out because a
+      // `!== null` alone does not narrow the index type, and this loop shipped in 0.23.0 with
+      // `tsc -b` red for exactly that reason.
       const from = offsets[i];
-      if (from === null) continue; // a shadow with no live descendant occupies nothing to protect
+      if (from === null || from === undefined) continue; // a shadow with no live descendant occupies nothing to protect
       // The block's whole footprint, nested children and all: up to wherever the NEXT top-level
       // block begins, or the document's end for the last one.
       let to = positionCount(d);
       for (let j = i + 1; j < offsets.length; j++) {
         const next = offsets[j];
-        if (next !== null) { to = next; break; }
+        if (next !== null && next !== undefined) { to = next; break; }
       }
       if (to > from) holes.push({ lo: from, hi: to });
     }
