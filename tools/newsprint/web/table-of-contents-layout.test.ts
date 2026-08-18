@@ -85,10 +85,12 @@ test("pointer resizing is direct rather than easing the outline toward the curso
 test("the same resize edge serves the contents and document-navigation occupants", () => {
   const resize = /#contents-resize\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
   const documentsOpen = /body\.is-left-open\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
+  const documentMeasure = /body\.is-left-open \.measure\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
   expect(resize).toMatch(/left:\s*calc\(var\(--left-visible-width/);
   expect(resize).toMatch(/z-index:\s*23;/);
   expect(documentsOpen).toMatch(/--left-outline-width:\s*0px;/);
   expect(documentsOpen).toMatch(/--left-visible-width:\s*min\(var\(--left-pane-width/);
+  expect(documentMeasure).toMatch(/padding-left:\s*var\(--measure-xpad\);/);
   expect(css).not.toMatch(/body\.is-left-open #contents-resize\s*\{[^}]*pointer-events:\s*none/s);
   expect(css).toMatch(
     /@media \(max-width: 72rem\)\s*\{[^}]*body:not\(\.is-left-open\) #contents-resize[^}]*display:\s*none;/s,
