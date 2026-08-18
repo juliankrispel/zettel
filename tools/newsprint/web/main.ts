@@ -26,7 +26,7 @@ import { shelfFromEntries } from "./record-links.ts";
 import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { anchorPreviewHost, attachAnchorPreview, type AnchorPreviewState } from "./anchor-preview.tsx";
-import { documentsPaneHost, hrefFor, renderDocumentsPane } from "./documents-pane.tsx";
+import { documentsPaneHost, focusDocumentsQuery, hrefFor, renderDocumentsPane } from "./documents-pane.tsx";
 import { installRecordLinks } from "./record-links-adapter.ts";
 import { createRecordLinkOfferPresenter } from "./record-links-offer.tsx";
 import { type BacklinkRow } from "./backlinks-view.tsx";
@@ -85,6 +85,7 @@ import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
+import { matchShortcut } from "./shortcuts.ts";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { installImageZoom } from "./image-zoom.ts";
@@ -268,6 +269,8 @@ let documentsOpen = false;
 let shelfDocs: readonly ShelfDocument[] = [];
 let shelfError: string | undefined;
 let shelfLoading = false;
+let documentsReturnFocus: HTMLElement | null = null;
+let documentsRead = 0;
 
 const paintDocuments = (): void => {
   const leftEl = document.getElementById("left-pane");
@@ -291,15 +294,33 @@ const paintDocuments = (): void => {
 };
 
 function closeDocuments(): void {
+  if (!documentsOpen) return;
   documentsOpen = false;
   paintDocuments();
+  const target = documentsReturnFocus;
+  documentsReturnFocus = null;
+  if (target?.isConnected) {
+    try { target.focus({ preventScroll: true }); }
+    catch { target.focus(); }
+  }
 }
 
 const openDocuments = (): void => {
+  if (documentsOpen) {
+    const leftEl = document.getElementById("left-pane");
+    if (leftEl !== null) focusDocumentsQuery(documentsPaneHost(leftEl));
+    return;
+  }
+  documentsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   documentsOpen = true;
+  shelfError = undefined;
   shelfLoading = true;
   paintDocuments();
+  const leftEl = document.getElementById("left-pane");
+  if (leftEl !== null) focusDocumentsQuery(documentsPaneHost(leftEl));
+  const read = ++documentsRead;
   void fetchDocuments(location.origin).then((answer) => {
+    if (read !== documentsRead) return;
     shelfDocs = answer.docs;
     shelfError = answer.error;
     shelfLoading = false;
@@ -313,6 +334,12 @@ const toggleDocuments = (): void => {
 };
 
 document.getElementById("shelf-link")?.addEventListener("click", toggleDocuments);
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || !matchShortcut("quick-find", event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openDocuments();
+});
 
 /**
  * THE ANCHOR PREVIEW: what the rail's cards did, done by the document itself.

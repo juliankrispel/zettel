@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.29.0
+
+- **Newsprint now quick-finds documents with Cmd/Ctrl+P.** The shortcut opens the existing
+  Documents pane, focuses its search field, and ranks case-insensitive exact, prefix, segment,
+  substring and sparse-name matches across the server's live shelf. Root and path provenance are
+  searchable at lower priority, so a remembered project folder can find a document without
+  outranking a match on the document's own name.
+- Arrow keys move through navigable matches, Enter follows the active result, and Escape closes
+  back to the control or editor that opened Quick Find. Results remain real links and carry the
+  current `?as=` seat; the current document stays marked but is never selected as a reload target.
+  Searching, dismissing and following a result are reader-local and write no record transaction.
+
 ## 0.28.0
 
 - **The browser editor now announces a delete that did not take.** 0.27.0 refused unwinnable deletes

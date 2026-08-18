@@ -20,6 +20,7 @@ import {
   clearDocumentsPane,
   DOCUMENTS_HOST_ID,
   documentsPaneHost,
+  focusDocumentsQuery,
   renderDocumentsPane,
   type DocumentsPaneState,
 } from "./documents-pane.tsx";
@@ -34,6 +35,8 @@ const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => 
   docs: over.docs ?? shelf,
   current: over.current ?? null,
   loading: over.loading ?? false,
+  ...(over.search === undefined ? {} : { search: over.search }),
+  ...(over.onBack === undefined ? {} : { onBack: over.onBack }),
   ...(over.error === undefined ? {} : { error: over.error }),
 });
 
@@ -170,6 +173,104 @@ describe("the rows", () => {
     expect(rows(host)).toHaveLength(3);
     expect(host.querySelectorAll(".documents-pane")).toHaveLength(1);
     expect(host.querySelectorAll(".documents-row.is-current")).toHaveLength(1);
+  });
+});
+
+describe("Quick Find", () => {
+  const typeQuery = async (host: HTMLElement, query: string): Promise<HTMLInputElement> => {
+    const input = host.querySelector<HTMLInputElement>(".documents-query")!;
+    input.value = query;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await Promise.resolve();
+    return input;
+  };
+
+  test("the document browser is a labelled combobox and an empty query keeps the grouped shelf", () => {
+    const { host } = paint();
+    const input = host.querySelector<HTMLInputElement>(".documents-query");
+    expect(input).not.toBeNull();
+    expect(input!.getAttribute("role")).toBe("combobox");
+    expect(input!.getAttribute("aria-label")).toBe("Quick find a document");
+    expect(input!.getAttribute("aria-controls")).toBe("documents-results");
+    expect(host.querySelectorAll(".documents-group")).toHaveLength(2);
+    expect(rows(host).map((row) => row.textContent?.trim())).toEqual(["margin", "notes/margin", "roadmap"]);
+  });
+
+  test("typing filters into one ranked result list without replacing anchors with buttons", async () => {
+    const { host } = paint();
+    const input = await typeQuery(host, "margin");
+
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelectorAll(".documents-group"), "search results are ranked, not root-grouped").toHaveLength(0);
+    const filtered = rows(host);
+    expect(filtered.map((row) => row.querySelector(".documents-row-name")?.textContent))
+      .toEqual(["margin", "notes/margin"]);
+    expect(filtered.every((row) => row.tagName === "A"), "every navigable match stays a real link").toBe(true);
+  });
+
+  test("a shelf response does not replace the query typed while that response was in flight", async () => {
+    const { host } = paint({ docs: [], loading: true });
+    const input = await typeQuery(host, "road");
+
+    renderDocumentsPane(host, stateOf({ docs: shelf, loading: false }));
+    await Promise.resolve();
+
+    expect(host.querySelector<HTMLInputElement>(".documents-query")).toBe(input);
+    expect(input.value).toBe("road");
+    expect(rows(host).map((row) => row.querySelector(".documents-row-name")?.textContent))
+      .toEqual(["roadmap"]);
+  });
+
+  test("the current document is never the keyboard navigation target", async () => {
+    const { host } = paint({ current: "margin" });
+    const input = await typeQuery(host, "margin");
+    const activeId = input.getAttribute("aria-activedescendant");
+    const active = activeId === null ? null : host.querySelector<HTMLElement>(`#${activeId}`);
+    expect(active?.querySelector(".documents-row-name")?.textContent).toBe("notes/margin");
+    expect(active?.tagName).toBe("A");
+
+    let followed = "";
+    active!.addEventListener("click", (event) => {
+      event.preventDefault();
+      followed = (event.currentTarget as HTMLAnchorElement).getAttribute("href") ?? "";
+    });
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(followed).toBe("/notes/margin/");
+  });
+
+  test("arrow keys move through navigable matches and Enter follows the active real anchor", async () => {
+    const { host } = paint({ current: "margin" });
+    const input = host.querySelector<HTMLInputElement>(".documents-query")!;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    const activeId = input.getAttribute("aria-activedescendant");
+    const active = activeId === null ? null : host.querySelector<HTMLAnchorElement>(`#${activeId}`);
+    expect(active?.querySelector(".documents-row-name")?.textContent).toBe("notes/margin");
+
+    let followed = false;
+    active!.addEventListener("click", (event) => { event.preventDefault(); followed = true; });
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(followed).toBe(true);
+  });
+
+  test("no matches is different from an empty shelf, and Escape asks the owner to close", async () => {
+    let closes = 0;
+    const { host } = paint({ onBack: () => { closes += 1; } });
+    const input = await typeQuery(host, "not-on-this-shelf");
+    expect(host.querySelector(".documents-no-matches")?.textContent).toContain("not-on-this-shelf");
+    expect(host.querySelectorAll(".documents-empty")).toHaveLength(0);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(closes).toBe(1);
+  });
+
+  test("the owner can focus and select the live query when Cmd/Ctrl+P opens the pane again", async () => {
+    const { host } = paint();
+    const input = await typeQuery(host, "road");
+    expect(focusDocumentsQuery(host)).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(4);
   });
 });
 

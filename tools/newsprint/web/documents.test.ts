@@ -13,7 +13,7 @@
 // about a server it never reached. So every failure gate below asserts the error sentence as well
 // as the empty list: the list being empty is not the finding, the reason is.
 import { describe, expect, test } from "vitest";
-import { currentDocumentName, fetchDocuments } from "./documents.ts";
+import { currentDocumentName, fetchDocuments, matchingDocuments } from "./documents.ts";
 
 /**
  * A stub `fetch`, recording what it was asked for.
@@ -184,5 +184,43 @@ describe("currentDocumentName", () => {
 
   test("a pathname that cannot be decoded is null, not a guess", () => {
     expect(currentDocumentName("/%zz/")).toBeNull();
+  });
+});
+
+describe("matchingDocuments", () => {
+  const docs = [
+    { name: "roadmap", path: "/Users/j/projects/roadmap.zettel", root: "/Users/j/projects" },
+    { name: "notes/roadmap", path: "/Users/j/notes/archive/roadmap.zettel", root: "/Users/j/notes" },
+    { name: "margin", path: "/Users/j/notes/margin.zettel", root: "/Users/j/notes" },
+    { name: "weekly-review", path: "/Users/j/journal/weekly-review.zettel", root: "/Users/j/journal" },
+  ] as const;
+
+  test("an empty query preserves the shelf's own order", () => {
+    expect(matchingDocuments(docs, "").map((doc) => doc.name))
+      .toEqual(["roadmap", "notes/roadmap", "margin", "weekly-review"]);
+    expect(matchingDocuments(docs, "   ").map((doc) => doc.name))
+      .toEqual(["roadmap", "notes/roadmap", "margin", "weekly-review"]);
+  });
+
+  test("exact and prefix name matches outrank nested, substring, and path matches", () => {
+    expect(matchingDocuments(docs, "roadmap").map((doc) => doc.name))
+      .toEqual(["roadmap", "notes/roadmap"]);
+    expect(matchingDocuments(docs, "road").map((doc) => doc.name))
+      .toEqual(["roadmap", "notes/roadmap"]);
+    expect(matchingDocuments(docs, "journal").map((doc) => doc.name))
+      .toEqual(["weekly-review"]);
+  });
+
+  test("matching is case-insensitive and tolerates a sparse nested-name query", () => {
+    expect(matchingDocuments(docs, "WEEK").map((doc) => doc.name))
+      .toEqual(["weekly-review"]);
+    expect(matchingDocuments(docs, "weekly review").map((doc) => doc.name))
+      .toEqual(["weekly-review"]);
+    expect(matchingDocuments(docs, "nrm").map((doc) => doc.name))
+      .toEqual(["notes/roadmap"]);
+  });
+
+  test("documents that do not match any shelf identity are absent", () => {
+    expect(matchingDocuments(docs, "there-is-no-such-document")).toEqual([]);
   });
 });

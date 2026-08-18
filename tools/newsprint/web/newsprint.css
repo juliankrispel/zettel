@@ -2296,18 +2296,20 @@ body.is-left-open #left-pane {
 /* The left pane's reservation is declared with the right one, above, so the two are one piece of
    arithmetic rather than two rules that have to agree. */
 .documents-pane { display: flex; min-height: 100%; flex-direction: column; }
-.documents-header {
+.documents-top {
   position: sticky;
   top: 0;
   z-index: 2;
+  background: rgb(var(--paper-soft-rgb) / 0.97);
+  backdrop-filter: blur(8px);
+}
+.documents-header {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   box-sizing: border-box;
   padding: 0.72rem 0.9rem 0.62rem;
   border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
-  background: rgb(var(--paper-soft-rgb) / 0.97);
-  backdrop-filter: blur(8px);
 }
 .documents-back {
   flex: none;
@@ -2338,7 +2340,42 @@ body.is-left-open #left-pane {
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
+.documents-query-wrap {
+  padding: 0.72rem 0.9rem 0.65rem;
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.1);
+}
+.documents-query-label {
+  display: block;
+  margin: 0 0 0.28rem 0.12rem;
+  color: var(--ink-muted);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.54rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.documents-query {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.38rem 0.5rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.2);
+  border-radius: 3px;
+  background: rgb(var(--paper-rgb) / 0.62);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  outline: none;
+}
+.documents-query::placeholder { color: var(--ink-muted); }
+.documents-query:focus {
+  border-color: rgb(var(--accent-rgb) / 0.48);
+  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.1);
+}
 .documents-list { display: flex; flex-direction: column; padding: 0.55rem 0.9rem 1.2rem; }
+#documents-results { display: flex; flex-direction: column; }
 .documents-group + .documents-group { margin-top: 0.85rem; }
 .documents-root {
   margin: 0 0 0.28rem;
@@ -2365,8 +2402,24 @@ body.is-left-open #left-pane {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-a.documents-row:hover { background: rgb(var(--accent-rgb) / 0.08); color: var(--ink); }
+a.documents-row:hover,
+a.documents-row.is-active { background: rgb(var(--accent-rgb) / 0.08); color: var(--ink); }
 a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -1px; }
+.documents-row-name,
+.documents-row-root {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.documents-row-root {
+  margin-top: 0.1rem;
+  color: var(--ink-muted);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.56rem;
+  font-weight: 400;
+  line-height: 1.35;
+}
 /* The document you are already reading is NOT a link to itself -- it is where you are. Marked
    rather than clickable, so the menu answers "which one is this" without offering a no-op. */
 .documents-row.is-current {
@@ -2377,7 +2430,8 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 }
 .documents-error,
 .documents-empty,
-.documents-loading {
+.documents-loading,
+.documents-no-matches {
   margin: 0.3rem 0.4rem;
   font-size: 0.72rem;
   line-height: 1.45;
@@ -2388,6 +2442,7 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 .documents-error { color: var(--danger); }
 .documents-empty { color: var(--ink-caption); font-style: italic; }
 .documents-loading { color: var(--ink-caption); }
+.documents-no-matches { color: var(--ink-caption); }
 
 /* ---- the pane stack ---------------------------------------------------------------
    ONE header for every root and every depth: [back] Title [close]. If you find yourself adding
