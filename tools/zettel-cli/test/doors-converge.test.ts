@@ -141,6 +141,12 @@ const CASES: readonly (readonly [string, string, unknown[]])[] = [
   ["an inline code span", "a `code` b", [
     { kind: "paragraph", text: "a code b", spans: [{ type: "code", from: 2, to: 6 }] },
   ]],
+  ["an underline span", "<u>under</u>", [
+    { kind: "paragraph", text: "under", spans: [{ type: "underline", from: 0, to: 5 }] },
+  ]],
+  ["a strikethrough span", "~~gone~~", [
+    { kind: "paragraph", text: "gone", spans: [{ type: "strikethrough", from: 0, to: 4 }] },
+  ]],
 
   // FIX ROUND 2: the boundary the nesting ceiling sits at -- one level of nesting is the
   // deepest EITHER door writes, so it is the one shape both doors must still agree on now that

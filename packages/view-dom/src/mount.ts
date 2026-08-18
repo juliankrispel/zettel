@@ -2,7 +2,7 @@ import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf
 import { project, projector, type Decoration, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
-import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
+import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import { zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
@@ -60,11 +60,13 @@ interface UndoUnit {
 
 // The inline marks a toggle gesture turns on and off, at a caret or over a range. `link`
 // is deliberately not one of them: it carries a value, so it has its own entry point.
-export type ToggleMark = "bold" | "italic" | "code";
+export { TOGGLE_MARKS } from "./input.js";
+export type { ToggleMark } from "./input.js";
 // The view-side pending set (see `pendingMarks`): which toggles are armed for the next
 // typed characters. Keyed by ToggleMark so a new toggle cannot be added to one and
 // forgotten in the other.
 type PendingMarks = Partial<Record<ToggleMark, true>>;
+export type ActiveMarks = PendingMarks & { link?: string; blockType?: string };
 
 // `BlockInfo` is now THE MODEL'S -- `Reading.blockInfo` returns it, and this file used to
 // declare a structurally identical twin next to the function that built one by hand. Two
@@ -239,7 +241,7 @@ export interface MountHandle {
   // reconcile the DOM right now (tools/newsprint/web's boundary-render.ts, via
   // Editor.isComposing) reads THIS, never a tracker of its own.
   isComposing(): boolean;
-  activeMarks(): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string };
+  activeMarks(): ActiveMarks;
   // Presentation refresh outside the transaction path: recomputes projection/decorations and
   // reconciles the DOM without changing Doc, History, allocator, or onCommit stream.
   refresh(): void;
@@ -1943,17 +1945,15 @@ export const mount = (
       writeSelection(before.lo <= count && before.hi <= count ? before : { ...before, lo: clamp(before.lo), hi: clamp(before.hi) });
     };
 
-    // The caret's current bold/italic marks, projected from attributesAt (which
-    // returns the FULL Attrs record, including e.g. link) down to just the two
+    // The caret's current toggle marks, projected from attributesAt (which
+    // returns the FULL Attrs record, including e.g. link) down to just the
     // pending-eligible mark types -- the seed setPendingToggle starts from when
     // there's no pending set active yet (init-from-caret, see the design spec).
     const marksAtCaret = (o: number): PendingMarks => {
       const doc = ctx.getDoc();
       const a = attributesAt(doc, o);
       const out: PendingMarks = {};
-      if (a["bold"] === true) out.bold = true;
-      if (a["italic"] === true) out.italic = true;
-      if (a["code"] === true) out.code = true;
+      for (const mark of TOGGLE_MARKS) if (a[mark] === true) out[mark] = true;
       return out;
     };
 
@@ -1969,7 +1969,7 @@ export const mount = (
       const next: PendingMarks = { ...base };
       if (next[markType]) delete next[markType];
       else next[markType] = true;
-      pendingMarks = next.bold || next.italic || next.code ? next : null;
+      pendingMarks = Object.keys(next).length > 0 ? next : null;
       pendingCaret = caret;
       // Arm the expected caret at this same offset: a selectionchange that
       // fires here (the DOM Selection hasn't actually moved -- this gesture
@@ -1989,7 +1989,7 @@ export const mount = (
     // actually invoked doMark (the other signal may have already won the
     // guard); an unrecognized/collapsed gesture is a genuine bail, same
     // contract as intentOf's null case.
-    const tryFormat = (markType: "bold" | "italic", targetRanges: readonly StaticRangeLike[]): boolean => {
+    const tryFormat = (markType: ToggleMark, targetRanges: readonly StaticRangeLike[]): boolean => {
       const doc = ctx.getDoc();
       const selRange = readSelectionRange();
       const { range, source } = chooseRange(targetRanges, selRange);
@@ -2844,9 +2844,9 @@ export const mount = (
       redoStack = []; resetBurst();
     };
 
-    const activeMarks = (): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string } => {
+    const activeMarks = (): ActiveMarks => {
       const doc = ctx.getDoc();
-      const out: { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string } = {};
+      const out: ActiveMarks = {};
       const r = resolveRange();
       if (r === null) return Object.freeze(out);
       // blockType is orthogonal to bold/italic/link and to the pending-toggle
@@ -2883,13 +2883,11 @@ export const mount = (
         }
         // no pending toggle at this caret: marks AT the caret, straight from the Doc
         const a = attributesAt(doc, r.lo);
-        if (a["bold"] === true) out.bold = true;
-        if (a["italic"] === true) out.italic = true;
+        for (const mark of TOGGLE_MARKS) if (a[mark] === true) out[mark] = true;
         if (typeof a["link"] === "string") out.link = a["link"];
         return Object.freeze(out);
       }
-      if (rangeFullyMarked(doc, r.lo, r.hi, "bold")) out.bold = true;
-      if (rangeFullyMarked(doc, r.lo, r.hi, "italic")) out.italic = true;
+      for (const mark of TOGGLE_MARKS) if (rangeFullyMarked(doc, r.lo, r.hi, mark)) out[mark] = true;
       const lv = uniformLinkValue(doc, r.lo, r.hi);
       if (lv !== undefined) out.link = lv;
       return Object.freeze(out);
@@ -3056,12 +3054,17 @@ export const mount = (
         else loop.runExclusive(doUndo);
         return;
       }
-      if (key === "b" || key === "i") {
+      const plainMarkKey: Partial<Record<string, ToggleMark>> = {
+        b: "bold", i: "italic", u: "underline",
+      };
+      const markType = !e.altKey && !e.shiftKey
+        ? plainMarkKey[key]
+        : !e.altKey && e.shiftKey && key === "x" ? "strikethrough" : undefined;
+      if (markType !== undefined) {
         // KeyboardEvent has no getTargetRanges() -- the live Selection is the
         // only span source available on this signal (the accompanying
         // beforeinput, if the browser fires one for this gesture, supplies the
         // authoritative getTargetRanges() span on its own dispatch instead).
-        const markType = key === "b" ? "bold" : "italic";
         if (tryFormat(markType, [])) e.preventDefault();
         return;
       }
@@ -3106,13 +3109,19 @@ export const mount = (
         }
         return;
       }
-      if (e.inputType === "formatBold" || e.inputType === "formatItalic") {
+      const inputMark: Partial<Record<string, ToggleMark>> = {
+        formatBold: "bold",
+        formatItalic: "italic",
+        formatUnderline: "underline",
+        formatStrikeThrough: "strikethrough",
+      };
+      const markType = inputMark[e.inputType];
+      if (markType !== undefined) {
         // The mark route (Task 4): resolved via the SAME valve (getTargetRanges
         // + getSelection fallback) the typing edit path below uses, but
         // deliberately NOT run through that path's coalescing/burst-group
         // logic -- a format toggle is never part of a typing burst, and
         // doMark above always mints its own fresh undoGroup.
-        const markType = e.inputType === "formatBold" ? "bold" : "italic";
         const targetRanges: readonly StaticRangeLike[] =
           typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
         if (tryFormat(markType, targetRanges)) {
@@ -3487,9 +3496,9 @@ export const mount = (
         const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
         const postInsert = ctx.getDoc();
         const ops = [];
-        if (pendingMarks.bold) ops.push(addMark(postInsert, lo, plan.caretAfter, "bold", alloc.alloc(1)[0]!, true));
-        if (pendingMarks.italic) ops.push(addMark(postInsert, lo, plan.caretAfter, "italic", alloc.alloc(1)[0]!, true));
-        if (pendingMarks.code) ops.push(addMark(postInsert, lo, plan.caretAfter, "code", alloc.alloc(1)[0]!, true));
+        for (const mark of TOGGLE_MARKS) {
+          if (pendingMarks[mark]) ops.push(addMark(postInsert, lo, plan.caretAfter, mark, alloc.alloc(1)[0]!, true));
+        }
         if (ops.length > 0) {
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
           ctx.commit(mtx, "edit");

@@ -18,12 +18,14 @@ import { canContain } from "@zettel/projection";
 
 // M2.5 § 4: `Client.append` takes the vocabulary -- paragraphs, three heading levels, bullet and
 // ordered lists with ONE level of nesting, fenced code, blockquote, and inline
-// bold/italic/link/code. Widened from M1's paragraphs-and-headings subset.
+// bold/italic/underline/strikethrough/link/code. Widened from M1's paragraphs-and-headings subset.
 // Validated BEFORE any op is minted: an unsupported construct must not leave the record
 // half-written -- see `Client.append` below, which calls this first and only then starts
 // allocating ids. In an append-only record a half-written refusal is not a failed write, it is
 // a permanent one.
-export const APPEND_ALLOWED_MARKS = new Set(["bold", "italic", "link", "code"] as const);
+export const APPEND_ALLOWED_MARKS = new Set([
+  "bold", "italic", "underline", "strikethrough", "link", "code",
+] as const);
 export type AppendAllowedMark = typeof APPEND_ALLOWED_MARKS extends ReadonlySet<infer Mark> ? Mark : never;
 
 export const APPEND_ALLOWED_BLOCKS = new Set(["paragraph", "heading", "blockquote", "code", "image", "list"] as const);
@@ -55,7 +57,10 @@ const refuseTables = (markdown: string): void => {
 const validateInline = (inline: { spans: readonly { type: string }[] }): void => {
   for (const s of inline.spans) {
     if (!includes(APPEND_ALLOWED_MARKS, s.type)) {
-      throw new Error(`zettel append: unsupported inline mark '${s.type}' (M2.5 subset: bold, italic, link, code)`);
+      throw new Error(
+        `zettel append: unsupported inline mark '${s.type}' ` +
+        `(supported: ${[...APPEND_ALLOWED_MARKS].join(", ")})`,
+      );
     }
   }
 };

@@ -24,15 +24,19 @@ const chipHtml = (seat: string, self: boolean): string =>
 const SAFE_URL = /^(https?:|mailto:)/i;
 
 // Wrap a single already-escaped text segment in every active mark (deterministic order:
-// link outermost, then bold, italic, code — so nesting is stable).
+// link outermost, then bold, italic, underline, strikethrough, code — so nesting is stable).
 const wrap = (escaped: string, active: readonly ReplyMarkSpan[]): string => {
-  const order: Record<string, number> = { link: 0, bold: 1, italic: 2, code: 3 };
+  const order: Record<string, number> = {
+    link: 0, bold: 1, italic: 2, underline: 3, strikethrough: 4, code: 5,
+  };
   const sorted = [...active].sort((a, b) => (order[a.type] ?? 9) - (order[b.type] ?? 9));
   let out = escaped;
   for (let i = sorted.length - 1; i >= 0; i--) {
     const m = sorted[i]!;
     if (m.type === "bold") out = `<strong>${out}</strong>`;
     else if (m.type === "italic") out = `<em>${out}</em>`;
+    else if (m.type === "underline") out = `<u>${out}</u>`;
+    else if (m.type === "strikethrough") out = `<s>${out}</s>`;
     else if (m.type === "code") out = `<code class="z-code-inline">${out}</code>`;
     else if (m.type === "link") {
       const href = String(m.value ?? "").trim();

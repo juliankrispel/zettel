@@ -18,6 +18,8 @@ export interface Editor {
   type(text: string): void;
   bold(): void;
   italic(): void;
+  underline(): void;
+  strikethrough(): void;
   // Toggles the inline `code` mark over the selection, or arms it at a collapsed
   // caret so the next typed characters carry it — the same contract as bold()
   // and italic(), which is why it is named for the mark rather than for the
@@ -446,6 +448,8 @@ export const createEditor = (opts?: {
     type(text) { need().insertText(text); },
     bold() { need().toggleMark("bold"); },
     italic() { need().toggleMark("italic"); },
+    underline() { need().toggleMark("underline"); },
+    strikethrough() { need().toggleMark("strikethrough"); },
     code() { need().toggleMark("code"); },
     link(url) { need().link(url); },
     toggleList() { need().toggleList(); },

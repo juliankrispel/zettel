@@ -66,7 +66,6 @@ const UNSUPPORTED = [
   "insertUnorderedList",
   "formatIndent",
   "formatOutdent",
-  "formatUnderline",      // Cmd+U -- a mark this vocabulary does not have
   "insertTranspose",      // Ctrl+T on macOS
   "insertHorizontalRule",
   "aTypeInventedInABrowserWeHaveNotSeen", // the open-world case
@@ -89,6 +88,24 @@ for (const inputType of UNSUPPORTED) {
     expect(skips).toHaveLength(1);
     expect(skips[0]!.code).toBe("unsupported-input");
     expect(skips[0]!.detail).toContain(inputType);
+  });
+}
+
+for (const [inputType, mark] of [
+  ["formatUnderline", "underline"],
+  ["formatStrikeThrough", "strikethrough"],
+] as const) {
+  test(`${inputType} is a supported pending mark, not an unsupported-input refusal`, () => {
+    handle = mount(root, paraDoc(), { onSkip: (s) => skips.push(s) });
+    caretAtEnd();
+
+    const event = fire(inputType);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(handle.activeMarks()).toEqual({ [mark]: true });
+    expect(materialize(handle.getDoc())).toBe(" hello");
+    expect(handle.bailed()).toBe(0);
+    expect(skips).toEqual([]);
   });
 }
 

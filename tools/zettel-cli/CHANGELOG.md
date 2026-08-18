@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.25.0
+
+- **Underline and strikethrough are now first-class inline marks in documents and replies.**
+  Newsprint offers both in the floating selection toolbar; Cmd/Ctrl+U toggles underline and
+  Cmd/Ctrl+Shift+X toggles strikethrough, including pending formatting at a collapsed caret.
+- **Markdown and structured write doors preserve the new marks.** Underline uses
+  `<u>…</u>` and strikethrough uses `~~…~~`; append, reply, import, export and comment rendering
+  carry them without flattening the text.
+
 ## 0.24.4
 
 - **A `serve` killed outright no longer leaves its link sweeper running.** The sweep happens in a

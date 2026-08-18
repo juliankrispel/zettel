@@ -7,6 +7,9 @@ import { canonicalizeSpans, compareSpans } from "./span-order.ts";
 // round-trip.test.ts is only meaningful because there is exactly ONE spelling per construct.
 const BOLD = "**";
 const ITALIC = "_";
+const UNDERLINE_OPEN = "<u>";
+const UNDERLINE_CLOSE = "</u>";
+const STRIKETHROUGH = "~~";
 
 // A code span is fenced with the SHORTEST backtick run that does not appear inside it, per
 // CommonMark. `x` needs one; a body containing a backtick needs two, and so on.
@@ -43,7 +46,7 @@ const codeFence = (body: string): string => {
 // the widened round-trip property, Critical 2): a link whose own label TEXT starts with a
 // literal `]` — e.g. `[](u)`'s label being the text "]a" — lets `s.indexOf("]", ...)` find that
 // literal bracket before the real closing one, shadowing the link's own delimiter search.
-const ESCAPABLE_INLINE = new Set(["`", "[", "]", "*", "_"]);
+const ESCAPABLE_INLINE = new Set(["`", "[", "]", "*", "_", "~", "<", ">"]);
 
 const isAlnumChar = (c: string | undefined): boolean => c !== undefined && /[A-Za-z0-9]/.test(c);
 
@@ -98,10 +101,18 @@ const inlineTextRaw = (inline: Inline, escapeSpecials: boolean): string => {
     // contribute nothing via this generic ternary (their own emission is the fence, below), so
     // running this unconditionally is safe even when i === some code span's own `from`/`to`.
     for (const s of (closes.get(i) ?? []).slice().reverse()) {
-      out += s.type === "bold" ? BOLD : s.type === "italic" ? italicDelim(spans, inline, s) : s.type === "link" ? `](${s.value ?? ""})` : "";
+      out += s.type === "bold" ? BOLD
+        : s.type === "italic" ? italicDelim(spans, inline, s)
+          : s.type === "underline" ? UNDERLINE_CLOSE
+            : s.type === "strikethrough" ? STRIKETHROUGH
+              : s.type === "link" ? `](${s.value ?? ""})` : "";
     }
     for (const s of opens.get(i) ?? []) {
-      out += s.type === "bold" ? BOLD : s.type === "italic" ? italicDelim(spans, inline, s) : s.type === "link" ? "[" : "";
+      out += s.type === "bold" ? BOLD
+        : s.type === "italic" ? italicDelim(spans, inline, s)
+          : s.type === "underline" ? UNDERLINE_OPEN
+            : s.type === "strikethrough" ? STRIKETHROUGH
+              : s.type === "link" ? "[" : "";
     }
     // A code span swallows its own interior — emit it whole and skip past it.
     const code = codeSpans.find((s) => s.from === i);

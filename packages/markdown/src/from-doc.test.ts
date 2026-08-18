@@ -69,13 +69,15 @@ test("task-list checked state exports from marks on list-item markers", () => {
   expect(collect(d).md).toBe("- [ ] open\n- [x] done\n");
 });
 
-test("marks fold back into spans: bold, italic, code and a link", () => {
-  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcd"));
+test("marks fold back into spans: bold, italic, underline, strikethrough, code and a link", () => {
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdef"));
   d = applyOp(d, addMark(d, 1, 2, "bold", pid("m", 1), true));
   d = applyOp(d, addMark(d, 2, 3, "italic", pid("m", 2), true));
-  d = applyOp(d, addMark(d, 3, 4, "code", pid("m", 3), true));
-  d = applyOp(d, addMark(d, 4, 5, "link", pid("m", 4), "https://x.test"));
-  expect(collect(d).md).toBe("**a**_b_`c`[d](https://x.test)\n");
+  d = applyOp(d, addMark(d, 3, 4, "underline", pid("m", 3), true));
+  d = applyOp(d, addMark(d, 4, 5, "strikethrough", pid("m", 4), true));
+  d = applyOp(d, addMark(d, 5, 6, "code", pid("m", 5), true));
+  d = applyOp(d, addMark(d, 6, 7, "link", pid("m", 6), "https://x.test"));
+  expect(collect(d).md).toBe("**a**_b_<u>c</u>~~d~~`e`[f](https://x.test)\n");
 });
 
 test("a mark spanning an ISLAND coalesces into ONE span, not two", () => {

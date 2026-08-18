@@ -39,16 +39,22 @@ const selectRange = (from: number, to: number): void => {
   sel.addRange(range);
 };
 
-const fireFormatBeforeInput = (inputType: "formatBold" | "formatItalic"): void => {
+const fireFormatBeforeInput = (
+  inputType: "formatBold" | "formatItalic" | "formatUnderline" | "formatStrikeThrough",
+): void => {
   const event = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true });
   root.dispatchEvent(event);
 };
 
-const fireFormatKeydown = (key: "b" | "i", opts?: { metaKey?: boolean; ctrlKey?: boolean }): void => {
+const fireFormatKeydown = (
+  key: "b" | "i" | "u" | "x",
+  opts?: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean },
+): void => {
   const event = new KeyboardEvent("keydown", {
     key,
     metaKey: opts?.metaKey ?? true,
     ctrlKey: opts?.ctrlKey ?? false,
+    shiftKey: opts?.shiftKey ?? false,
     cancelable: true,
     bubbles: true,
   });
@@ -114,6 +120,32 @@ test("Ctrl+I keydown toggles italic over a range", () => {
   const d = handle.getDoc();
   expect(attributesAt(d, 1)["italic"]).toBe(true);
   expect(root.querySelector("em")).not.toBeNull();
+});
+
+test("Ctrl+U keydown toggles underline over a range", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  fireFormatKeydown("u", { ctrlKey: true, metaKey: false });
+
+  expect(attributesAt(handle.getDoc(), 1)["underline"]).toBe(true);
+  expect(root.querySelector("u")?.textContent).toBe("hello");
+});
+
+test("exactly-once: Cmd+Shift+X plus formatStrikeThrough applies one strikethrough undo unit", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  fireFormatKeydown("x", { shiftKey: true });
+  fireFormatBeforeInput("formatStrikeThrough");
+
+  expect(attributesAt(handle.getDoc(), 1)["strikethrough"]).toBe(true);
+  expect(root.querySelector("s")?.textContent).toBe("hello");
+
+  handle.undo();
+  expect(attributesAt(handle.getDoc(), 1)["strikethrough"]).toBeUndefined();
+  expect(root.querySelector("s")).toBeNull();
+  const afterOneUndo = materialize(handle.getDoc());
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(afterOneUndo);
 });
 
 test("exactly-once: a formatBold beforeinput AND a Cmd+B keydown for the SAME gesture only apply ONE mark op", () => {

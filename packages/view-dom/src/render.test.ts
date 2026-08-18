@@ -179,6 +179,28 @@ test("renders an italic-only run as <em> (no <strong>)", () => {
   expect(em.textContent).toBe("hi");
 });
 
+test("renders underline and strikethrough as live semantic <u>/<s> wrappers", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "us"));
+  d = applyOp(d, addMark(d, 1, 2, "underline", pid("base", 5), true));
+  d = applyOp(d, addMark(d, 2, 3, "strikethrough", pid("base", 6), true));
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+
+  expect(p.innerHTML).toBe("<u>u</u><s>s</s>");
+  expect(p.querySelector("del"), "strikethrough is presentation, not a record deletion").toBeNull();
+});
+
+test("canonical mark nesting keeps code innermost after underline and strikethrough", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "x"));
+  d = applyOp(d, addMark(d, 1, 2, "bold", pid("base", 5), true));
+  d = applyOp(d, addMark(d, 1, 2, "underline", pid("base", 6), true));
+  d = applyOp(d, addMark(d, 1, 2, "strikethrough", pid("base", 7), true));
+  d = applyOp(d, addMark(d, 1, 2, "code", pid("base", 8), true));
+  const { root } = render(d, project(d));
+
+  expect(root.children[0]!.innerHTML).toBe("<strong><u><s><code>x</code></s></u></strong>");
+});
+
 test("safeHref allows http/https/mailto/relative, blocks script/data schemes", () => {
   expect(safeHref("https://example.com")).toBe("https://example.com");
   expect(safeHref("http://x")).toBe("http://x");

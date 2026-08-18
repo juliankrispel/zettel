@@ -41,12 +41,15 @@ export interface SplitContainer {
   readonly childType: string;
 }
 
+export const TOGGLE_MARKS = ["bold", "italic", "underline", "strikethrough", "code"] as const;
+export type ToggleMark = (typeof TOGGLE_MARKS)[number];
+
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
   | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling }
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
-  | { kind: "mark"; markType: "bold" | "italic" | "code" | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
+  | { kind: "mark"; markType: ToggleMark | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every
 // insert mints fresh PositionIds from `alloc`, and every delete mints a fresh
@@ -300,15 +303,14 @@ export const rangeFullyMarked = (doc: Doc, lo: number, hi: number, markType: str
   return true;
 };
 
-// Maps a formatBold/formatItalic gesture (beforeinput inputType OR a
-// synthesized "keydown:b"/"keydown:i" from mount's Ctrl/Cmd+B/I handler) to a
+// Maps a boolean-mark gesture (beforeinput inputType OR a synthesized keydown from mount) to a
 // mark Intent. Unlike intentOf, this needs `doc` to decide add vs remove:
 // action is "remove" iff the WHOLE [lo,hi) range is already that mark,
 // otherwise "add" (make the whole range that mark). A collapsed selection
 // has nothing to toggle -> null, same bail contract as intentOf.
 export const markIntentOf = (
   doc: Doc,
-  markType: "bold" | "italic" | "code",
+  markType: ToggleMark,
   lo: number,
   hi: number,
 ): Extract<Intent, { kind: "mark" }> | null => {

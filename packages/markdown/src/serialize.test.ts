@@ -40,6 +40,29 @@ test("blockquote and links", () => {
   expect(serialize(parse("see [docs](https://x.dev)\n"))).toBe("see [docs](https://x.dev)\n");
 });
 
+test("underline and strikethrough use canonical, round-trippable inline spellings", () => {
+  const blocks: import("./blocks.ts").Block[] = [{
+    kind: "paragraph",
+    inline: {
+      text: "under struck",
+      spans: [
+        { type: "underline", from: 0, to: 5 },
+        { type: "strikethrough", from: 6, to: 12 },
+      ],
+    },
+  }];
+  expect(serialize(blocks)).toBe("<u>under</u> ~~struck~~\n");
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});
+
+test("literal underline tags and strike delimiters stay literal on export", () => {
+  const blocks: import("./blocks.ts").Block[] = [{
+    kind: "paragraph",
+    inline: { text: "<u>plain</u> ~~plain~~", spans: [] },
+  }];
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});
+
 test("serialize REFUSES a block type outside the vocabulary rather than emitting something lossy", () => {
   // @ts-expect-error deliberately constructing an out-of-vocabulary block
   expect(() => serialize([{ kind: "table", rows: [] }])).toThrow(/unsupported block/i);

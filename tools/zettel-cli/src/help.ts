@@ -93,6 +93,8 @@ const APPEND_BLOCK_HELP: Record<AppendAllowedBlock, string> = {
 const APPEND_MARK_HELP: Record<AppendAllowedMark, string> = {
   bold: "bold",
   italic: "italic",
+  underline: "underline (`<u>…</u>`)",
+  strikethrough: "strikethrough (`~~…~~`)",
   link: "links",
   code: "`code`",
 };
@@ -349,7 +351,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "separator means one reply, exactly as before. A --- inside a fenced code block\n" +
       "is content, not a separator.\n" +
       "\n" +
-      "Markdown: bold, italic, links, `code`; a blank line starts a new paragraph.\n" +
+      "Markdown: bold, italic, underline (`<u>…</u>`), strikethrough (`~~…~~`), links, `code`; a blank line starts a new paragraph.\n" +
       "@seat mentions a seat that has WRITTEN here; add --server to also mint\n" +
       "mentions for a seat CONNECTED right now, which is the only way to mention an\n" +
       "agent that has never written.\n" +

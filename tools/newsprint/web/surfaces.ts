@@ -21,7 +21,7 @@ export type BlockFeature =
   | "list" | "ordered-list" | "todo-list"
   | "blockquote" | "code-block";
 
-export type MarkFeature = "bold" | "italic" | "code" | "link";
+export type MarkFeature = "bold" | "italic" | "underline" | "strikethrough" | "code" | "link";
 
 export interface SurfaceFeatures {
   readonly blocks: ReadonlySet<BlockFeature>;
@@ -74,7 +74,7 @@ const ALL_BLOCKS: readonly BlockFeature[] = [
   "heading", "heading-2", "heading-3",
   "list", "ordered-list", "todo-list", "blockquote", "code-block",
 ];
-const ALL_MARKS: readonly MarkFeature[] = ["bold", "italic", "code", "link"];
+const ALL_MARKS: readonly MarkFeature[] = ["bold", "italic", "underline", "strikethrough", "code", "link"];
 
 export const DOCUMENT_FEATURES: SurfaceFeatures = {
   blocks: new Set(ALL_BLOCKS),

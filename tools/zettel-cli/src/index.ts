@@ -1577,7 +1577,8 @@ const STRUCTURAL_MARKS = new Set(["blockType", "parent"]);
 // receipt says whether anything in this repo currently folds the name that was written.
 const FOLDED_BY: Readonly<Record<string, string>> = {
   checked: "renders as a task state",
-  bold: "renders as bold", italic: "renders as italic", link: "renders as a link", code: "renders as code",
+  bold: "renders as bold", italic: "renders as italic", underline: "renders as underline",
+  strikethrough: "renders as strikethrough", link: "renders as a link", code: "renders as code",
   kind: "renders the block and its children as a question card",
   recommended: "marks an option as the asker's recommendation on the card",
   chosen: "marks the ruling on the card, with the hand that made it",

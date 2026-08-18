@@ -16,7 +16,7 @@ import type { Block, Inline, ListItem, Span } from "./blocks.js";
 
 // The marks markdown can spell. Anything else on a run — a comment handle, a gloss, a
 // decoration class — is reported, never dropped in silence.
-const SPELLABLE = new Set(["bold", "italic", "link", "code"]);
+const SPELLABLE = new Set(["bold", "italic", "underline", "strikethrough", "link", "code"]);
 
 // Adjacent runs carrying the same mark arrive as separate projection nodes; markdown
 // wants one span. Merge [a,b)+[b,c) of the same type and value into [a,c), or `**a****b**`

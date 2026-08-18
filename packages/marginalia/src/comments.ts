@@ -368,7 +368,9 @@ export interface InlinePara extends ReplyInputBlock {
 }
 
 const REPLY_BLOCK_KIND_SET: ReadonlySet<string> = new Set(REPLY_BLOCK_KINDS);
-const REPLY_MARK_KIND_SET: ReadonlySet<string> = new Set(["bold", "italic", "link", "code"]);
+const REPLY_MARK_KIND_SET: ReadonlySet<string> = new Set([
+  "bold", "italic", "underline", "strikethrough", "link", "code",
+]);
 const ACCEPTED_REPLY_KINDS = REPLY_BLOCK_KINDS.filter((kind) => kind !== "paragraph");
 
 /**

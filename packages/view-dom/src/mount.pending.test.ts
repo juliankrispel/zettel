@@ -64,18 +64,21 @@ const selectRange = (from: number, to: number): void => {
   sel.addRange(range);
 };
 
-const fireFormatKeydown = (key: "b" | "i"): void => {
+const fireFormatKeydown = (key: "b" | "i" | "u" | "x", shiftKey = false): void => {
   const event = new KeyboardEvent("keydown", {
     key,
     ctrlKey: true,
     metaKey: false,
+    shiftKey,
     cancelable: true,
     bubbles: true,
   });
   root.dispatchEvent(event);
 };
 
-const fireFormatBeforeInput = (inputType: "formatBold" | "formatItalic"): void => {
+const fireFormatBeforeInput = (
+  inputType: "formatBold" | "formatItalic" | "formatUnderline" | "formatStrikeThrough",
+): void => {
   const event = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true });
   root.dispatchEvent(event);
 };
@@ -133,6 +136,22 @@ test("both marks: collapsed Ctrl+B then collapsed Ctrl+I -> activeMarks() report
   fireFormatKeydown("i");
 
   expect(handle.activeMarks()).toEqual({ bold: true, italic: true });
+});
+
+test("underline and strikethrough can both be pending and are applied to the next typed run", async () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 0);
+  fireFormatKeydown("u");
+  await Promise.resolve();
+  selectRange(0, 0);
+  fireFormatKeydown("x", true);
+
+  expect(handle.activeMarks()).toEqual({ underline: true, strikethrough: true });
+
+  await Promise.resolve();
+  fireInsertText(0, "x");
+  expect(root.querySelector("u > s")?.textContent).toBe("x");
+  expect(handle.activeMarks()).toEqual({ underline: true, strikethrough: true });
 });
 
 // Post-review regression (exactly-once guard for the COLLAPSED path): on a

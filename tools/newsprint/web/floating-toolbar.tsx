@@ -16,7 +16,9 @@ import {
   Pencil,
   Pilcrow,
   Quote,
+  Strikethrough as StrikethroughIcon,
   SquareCode,
+  Underline as UnderlineIcon,
   X,
 } from "lucide-preact";
 import { render, type ComponentChildren } from "preact";
@@ -173,6 +175,8 @@ interface ToolbarProps extends ToolbarState {
   onList(): void;
   onBold(): void;
   onItalic(): void;
+  onUnderline(): void;
+  onStrikethrough(): void;
   onInlineCode(): void;
   onComment(): void;
   onOpenLink(): void;
@@ -259,6 +263,12 @@ const FloatingToolbar = (props: ToolbarProps) => {
           ) : null}
           {props.features.marks.has("italic") ? (
             <IconButton label="Italic" shortcut="italic" onClick={props.onItalic}><ItalicIcon {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.marks.has("underline") ? (
+            <IconButton label="Underline" shortcut="underline" onClick={props.onUnderline}><UnderlineIcon {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.marks.has("strikethrough") ? (
+            <IconButton label="Strikethrough" shortcut="strikethrough" onClick={props.onStrikethrough}><StrikethroughIcon {...iconProps} /></IconButton>
           ) : null}
           {props.features.marks.has("code") ? (
             <IconButton label="Inline code" shortcut="inline-code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
@@ -386,6 +396,12 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
         }}
         onItalic={() => {
           runEditorCommand((editor) => editor.italic());
+        }}
+        onUnderline={() => {
+          runEditorCommand((editor) => editor.underline());
+        }}
+        onStrikethrough={() => {
+          runEditorCommand((editor) => editor.strikethrough());
         }}
         onInlineCode={() => {
           runEditorCommand((editor) => editor.code());

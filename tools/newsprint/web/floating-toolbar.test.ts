@@ -58,6 +58,8 @@ const setup = () => {
   const editor = {
     setBlockType: vi.fn(),
     todoList: vi.fn(),
+    underline: vi.fn(),
+    strikethrough: vi.fn(),
     code: vi.fn(),
     link: vi.fn(),
   } as unknown as Editor;
@@ -171,10 +173,14 @@ test("formatting buttons run editor commands against the preserved selection", (
 
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Heading 1']")?.click();
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Todo list']")?.click();
+  toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Underline']")?.click();
+  toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Strikethrough']")?.click();
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Inline code']")?.click();
 
   expect(editor.setBlockType).toHaveBeenCalledWith("heading");
   expect(editor.todoList).toHaveBeenCalledOnce();
+  expect(editor.underline).toHaveBeenCalledOnce();
+  expect(editor.strikethrough).toHaveBeenCalledOnce();
   expect(editor.code).toHaveBeenCalledOnce();
 });
 
@@ -194,6 +200,8 @@ test("formatting tooltips show the keyboard gesture beside the action", () => {
   expect(tooltipFor("Bulleted list")).toBe("Bulleted list\n- + Space");
   expect(tooltipFor("Todo list")).toBe("Todo list\n[ ] + Space");
   expect(tooltipFor("Blockquote")).toBe("Blockquote\n> + Space");
+  expect(tooltipFor("Underline")).toBe("Underline\nCmd/Ctrl+U");
+  expect(tooltipFor("Strikethrough")).toBe("Strikethrough\nCmd/Ctrl+Shift+X");
   expect(tooltipFor("Inline code")).toBe("Inline code\nCmd/Ctrl+E");
   expect(tooltipFor("Edit link")).toBe("Edit link\nCmd/Ctrl+K");
   expect(tooltipFor("Comment on selection")).toBe("Comment on selection\nCmd/Ctrl+Shift+M");

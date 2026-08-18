@@ -69,7 +69,10 @@ test("append help states the complete Markdown grammar and its explicit refusals
     prose,
     /Markdown blocks: paragraphs, h1\/h2\/h3 headings, blockquotes, fenced code blocks, images, and bullet and ordered lists with one level of nesting\./,
   );
-  assert.match(prose, /Inline marks: bold, italic, links, and `code`\./);
+  assert.match(
+    prose,
+    /Inline marks: bold, italic, underline \(`<u>…<\/u>`\), strikethrough \(`~~…~~`\), links, and `code`\./,
+  );
   assert.match(prose, /Tables and list nesting deeper than one level are not supported\./);
 });
 

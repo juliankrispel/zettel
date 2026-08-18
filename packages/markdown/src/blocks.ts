@@ -1,5 +1,5 @@
 export interface Span {
-  readonly type: "bold" | "italic" | "link" | "code";
+  readonly type: "bold" | "italic" | "underline" | "strikethrough" | "link" | "code";
   readonly from: number; // inclusive, in the block's local plain-text offset space
   readonly to: number; // exclusive
   readonly value?: string; // link href

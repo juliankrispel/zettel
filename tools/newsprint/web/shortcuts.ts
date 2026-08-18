@@ -22,7 +22,8 @@
 // way to fire, and a registered one cannot drift from the keys it claims.
 //
 // TWO SHORTCUTS ARE MATCHED ELSEWHERE, deliberately, and the seam is stated rather than hidden.
-// The mark and heading keystrokes (Cmd/Ctrl+B/I/K/E and Cmd/Ctrl+Alt+0-3) are read inside
+// The mark and heading keystrokes (Cmd/Ctrl+B/I/U, Cmd/Ctrl+Shift+X, Cmd/Ctrl+K/E and
+// Cmd/Ctrl+Alt+0-3) are read inside
 // `@zettel/view-dom`'s mount and `@zettel/editor`'s `matchHeadingBinding` -- library code, not
 // newsprint's, and out of this slice's scope. Their entries here are therefore CLAIMS about
 // another module, so `shortcuts.test.ts` verifies them by DISPATCHING synthesized events at that
@@ -35,6 +36,8 @@ export type ShortcutId =
   | "send"
   | "bold"
   | "italic"
+  | "underline"
+  | "strikethrough"
   | "link"
   | "inline-code"
   | "paragraph"
@@ -148,6 +151,24 @@ export const SHORTCUTS: readonly Shortcut[] = [
     action: "italic",
     home: "[data-shortcut-home='italic']",
     combo: { key: "i", mod: true },
+    matchedByLibrary: true,
+  },
+  {
+    id: "underline",
+    keys: "Cmd/Ctrl+U",
+    ariaKeyShortcuts: "Meta+U Control+U",
+    action: "underline",
+    home: "[data-shortcut-home='underline']",
+    combo: { key: "u", mod: true },
+    matchedByLibrary: true,
+  },
+  {
+    id: "strikethrough",
+    keys: "Cmd/Ctrl+Shift+X",
+    ariaKeyShortcuts: "Meta+Shift+X Control+Shift+X",
+    action: "strikethrough",
+    home: "[data-shortcut-home='strikethrough']",
+    combo: { key: "x", mod: true, shift: true },
     matchedByLibrary: true,
   },
   {

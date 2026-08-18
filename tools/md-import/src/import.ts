@@ -5,7 +5,7 @@ import { parse as parseMarkdown, type Block, type Inline, type ListItem, type Sp
 // (no @zettel/model runtime). Every position id is minted `{agent, counter}` from
 // one sequential counter space; mark-op ids share it. Block structure becomes
 // marker runs (headings/paragraphs/blockquotes/list containers/items/code);
-// inline bold/italic/link/code become anchored mark ops. Output is canonical per
+// inline bold/italic/underline/strikethrough/link/code become anchored mark ops. Output is canonical per
 // ADR 015 — sorted keys, markOps ordered by id, no undefined/NaN.
 
 interface PositionId { readonly agent: string; readonly counter: number }
@@ -22,12 +22,14 @@ interface MarkOp {
 interface MarkSpec { readonly type: Span["type"]; readonly from: number; readonly to: number; readonly value?: string }
 
 // Mark expansion config, mirroring @zettel/model/marks.ts markConfig: `link` is
-// non-expanding; everything else (bold/italic/code) is the expanding default.
+// non-expanding; every boolean presentation mark is the expanding default.
 const markConfig: Record<string, { startBias: "before" | "after"; endBias: "before" | "after" }> = {
   link: { startBias: "before", endBias: "after" },
 };
 const configFor = (type: string) => markConfig[type] ?? { startBias: "after" as const, endBias: "before" as const };
-const TYPE_ORDER: Record<string, number> = { bold: 0, italic: 1, link: 2, code: 3 };
+const TYPE_ORDER: Record<string, number> = {
+  bold: 0, italic: 1, underline: 2, strikethrough: 3, link: 4, code: 5,
+};
 
 const pidCompare = (a: PositionId, b: PositionId): number =>
   a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : a.counter - b.counter;

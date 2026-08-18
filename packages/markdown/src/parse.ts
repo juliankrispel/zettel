@@ -1,7 +1,7 @@
 // A small, dependency-free CommonMark-SUBSET parser: exactly the constructs the
 // Zettel documentation uses (docs/sneakernet-collab.md §6c). Not a full CommonMark
 // engine — headings, paragraphs, blockquotes, tight lists (nested by indent),
-// fenced code, and inline bold / italic / bold-italic / links / inline-code. Its
+// fenced code, and inline bold / italic / underline / strikethrough / links / inline-code. Its
 // output feeds import.ts, which lays it out as an ADR-015 document.
 
 import type { Span, Inline, Block, ListItem } from "./blocks.ts";
@@ -11,6 +11,11 @@ import { canonicalizeSpans } from "./span-order.ts";
 
 const isSpace = (c: string | undefined): boolean => c === undefined || c === " " || c === "\t";
 const isAlnum = (c: string | undefined): boolean => c !== undefined && /[A-Za-z0-9]/.test(c);
+const isEscaped = (s: string, at: number): boolean => {
+  let slashes = 0;
+  for (let i = at - 1; i >= 0 && s[i] === "\\"; i--) slashes++;
+  return slashes % 2 === 1;
+};
 
 // Skip an entire backtick-delimited code span (opening run at `k`), returning the index right
 // after its closing run — or, if no closing run exists, right after the opening run alone (so
@@ -54,6 +59,24 @@ const nextUnescaped = (s: string, ch: string, from: number): number => {
   return -1;
 };
 
+const matchingTagClose = (s: string, open: string, close: string, from: number): number => {
+  let depth = 1;
+  let k = from;
+  while (k < s.length) {
+    if (s[k] === "\\") { k += 2; continue; }
+    if (s[k] === "`") { k = skipCodeSpan(s, k); continue; }
+    if (s.startsWith(open, k)) { depth++; k += open.length; continue; }
+    if (s.startsWith(close, k)) {
+      depth--;
+      if (depth === 0) return k;
+      k += close.length;
+      continue;
+    }
+    k++;
+  }
+  return -1;
+};
+
 // Find the first closing delimiter run of `ch` repeated `len` times at or after
 // `start`, whose left edge is not preceded by whitespace (right-flanking). For
 // `_`, the closer must also not sit intra-word. Returns the run's start index, or -1.
@@ -63,6 +86,7 @@ const findCloser = (s: string, start: number, ch: string, len: number): number =
     if (s[j] === "\\") { j++; continue; } // skip an escape pair as a unit (loop's own j++ covers the 2nd char)
     if (s[j] === "`") { j = skipCodeSpan(s, j) - 1; continue; } // -1: the loop's own j++ lands exactly past it
     if (s.slice(j, j + len) !== needle) continue;
+    if (ch === "~" && s[j - 1] === ch && !isEscaped(s, j - 1)) continue; // do not consume the tail of a longer tilde run
     if (s[j + len] === ch) continue; // part of a longer run; keep scanning
     if (isSpace(s[j - 1])) continue; // not right-flanking
     if (ch === "_" && isAlnum(s[j + len])) continue; // intra-word underscore
@@ -142,6 +166,43 @@ export const parseInline = (s: string): Inline => {
         text += content;
         spans.push({ type: "code", from, to: text.length });
         i = close + len;
+        continue;
+      }
+    }
+
+    // Underline has no portable CommonMark delimiter, so the canonical spelling is the exact,
+    // deliberately-small inline HTML form <u>...</u>. The body is still parsed recursively so
+    // underline composes with every other mark. A backslash-escaped '<' was consumed by the
+    // literal branch above and can never arrive here, which gives the serializer a lossless way
+    // to preserve prose that merely contains the tag-shaped text.
+    if (s.startsWith("<u>", i)) {
+      const close = matchingTagClose(s, "<u>", "</u>", i + 3);
+      if (close > i + 3) {
+        const inner = parseInline(s.slice(i + 3, close));
+        const from = text.length;
+        text += inner.text;
+        spans.push({ type: "underline", from, to: text.length });
+        shift(inner, from);
+        i = close + 4;
+        continue;
+      }
+    }
+
+    // GFM-style strikethrough. Exactly two tildes form each delimiter; longer runs remain
+    // literal so a user's punctuation is not partially consumed. findCloser already skips
+    // escapes and code spans and applies the same flanking rule as emphasis.
+    if (s.startsWith("~~", i)
+      && (s[i - 1] !== "~" || isEscaped(s, i - 1))
+      && s[i + 2] !== "~"
+      && !isSpace(s[i + 2])) {
+      const closer = findCloser(s, i + 2, "~", 2);
+      if (closer !== -1) {
+        const inner = parseInline(s.slice(i + 2, closer));
+        const from = text.length;
+        text += inner.text;
+        spans.push({ type: "strikethrough", from, to: text.length });
+        shift(inner, from);
+        i = closer + 2;
         continue;
       }
     }

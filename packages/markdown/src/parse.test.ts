@@ -3,7 +3,7 @@ import { parseInline, parseMarkdown, BLOCK_START_CONSTRUCTS } from "./parse.ts";
 
 // ---- inline parser --------------------------------------------------------
 
-test("parseInline: bold, italic, bold-italic, link, and inline code", () => {
+test("parseInline: bold, italic, underline, strikethrough, bold-italic, link, and inline code", () => {
   expect(parseInline("**b**")).toEqual({ text: "b", spans: [{ type: "bold", from: 0, to: 1 }] });
   expect(parseInline("*i*")).toEqual({ text: "i", spans: [{ type: "italic", from: 0, to: 1 }] });
   expect(parseInline("***x***")).toEqual({
@@ -11,7 +11,30 @@ test("parseInline: bold, italic, bold-italic, link, and inline code", () => {
     spans: [{ type: "bold", from: 0, to: 1 }, { type: "italic", from: 0, to: 1 }],
   });
   expect(parseInline("`c`")).toEqual({ text: "c", spans: [{ type: "code", from: 0, to: 1 }] });
+  expect(parseInline("<u>u</u>")).toEqual({ text: "u", spans: [{ type: "underline", from: 0, to: 1 }] });
+  expect(parseInline("~~s~~")).toEqual({ text: "s", spans: [{ type: "strikethrough", from: 0, to: 1 }] });
   expect(parseInline("[t](u)")).toEqual({ text: "t", spans: [{ type: "link", from: 0, to: 1, value: "u" }] });
+});
+
+test("parseInline: underline and strikethrough compose with other marks and escaped lookalikes stay literal", () => {
+  expect(parseInline("<u>~~gone~~</u>")).toEqual({
+    text: "gone",
+    spans: [
+      { type: "underline", from: 0, to: 4 },
+      { type: "strikethrough", from: 0, to: 4 },
+    ],
+  });
+  expect(parseInline("\\<u>plain\\</u> and \\~\\~plain\\~\\~")).toEqual({
+    text: "<u>plain</u> and ~~plain~~",
+    spans: [],
+  });
+  expect(parseInline("<u><u>x</u></u>")).toEqual({
+    text: "x",
+    spans: [
+      { type: "underline", from: 0, to: 1 },
+      { type: "underline", from: 0, to: 1 },
+    ],
+  });
 });
 
 test("parseInline: intra-word underscores are NOT emphasis (identifier safety)", () => {

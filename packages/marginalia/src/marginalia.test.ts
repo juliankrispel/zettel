@@ -63,6 +63,18 @@ test("blockToHtml wraps a bold span in <strong>", () => {
   expect(blockToHtml(block)).toBe("a <strong>b</strong>");
 });
 
+test("blockToHtml renders underline and strikethrough as <u>/<s>", () => {
+  const block: ReplyBlock = {
+    text: "under gone",
+    marks: [
+      { type: "underline", from: 0, to: 5 },
+      { type: "strikethrough", from: 6, to: 10 },
+    ],
+    kind: "paragraph",
+  };
+  expect(blockToHtml(block)).toBe("<u>under</u> <s>gone</s>");
+});
+
 // Task 8's D2 ruling: reopen is a sibling of resolve -- the same setResolved island op with
 // false in place of true, so a resolve -> reopen round trip must leave the thread exactly as
 // buildComment left it: unresolved, open for the rail/pane classify() logic to pick up again.

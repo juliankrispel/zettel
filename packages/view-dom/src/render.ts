@@ -37,10 +37,18 @@ export const syncOrderedListStart = (el: HTMLElement, b: BlockNode, doc?: Doc): 
   }
 };
 
-// Canonical inline-mark nesting: OUTER first. strong wraps em wraps code. `code` is LAST,
+// Canonical inline-mark nesting: OUTER first. strong wraps em wraps u wraps s wraps code. `code` is LAST,
 // and that position is load-bearing: markdown's code span is literal — nothing formats
 // inside it — so the <code> wrapper must be the innermost one (spec § 5.3).
-const MARK_TAGS: readonly (readonly [attr: string, tag: string])[] = [["bold", "strong"], ["italic", "em"], ["code", "code"]];
+const MARK_TAGS: readonly (readonly [attr: string, tag: string])[] = [
+  ["bold", "strong"],
+  ["italic", "em"],
+  ["underline", "u"],
+  // <s> means text that is no longer accurate/relevant. <del> is intentionally not used:
+  // deletion is record liveness in Zettel, while this mark is presentation on live text.
+  ["strikethrough", "s"],
+  ["code", "code"],
+];
 
 // Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
 // Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation).
@@ -59,7 +67,7 @@ export const safeHref = (url: unknown): string | undefined => {
 };
 
 // Wraps `core` (the bare text node) in fresh mark elements per `attrs`, canonically nested
-// (strong outside em). Returns the outermost wrapper, or `core` itself when no marks apply.
+// (strong outside em outside u outside s). Returns the outermost wrapper, or `core` itself when no marks apply.
 // Marks are the INNERMOST layer: both valued wrappers -- the `link` mark's <a> and the
 // decoration's <span class> -- are handled separately by captureInline, which coalesces
 // consecutive runs sharing the same value under one shared element (see below) rather than

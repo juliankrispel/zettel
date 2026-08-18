@@ -24,7 +24,7 @@ Default agent is **`import/md`** — attribution honesty: the record never claim
 | `[text](href)` | a `"link"` mark op (non-expanding), `value:href` |
 | `` `code` `` | a `"code"` mark op |
 
-Every id is minted `{agent, counter}` from **one sequential counter space**; mark-op ids share it (allocated after the position ids, in document order). Inline marks are anchored exactly as `@zettel/model`'s `addMark` would (`bold`/`italic`/`code` expand, `link` does not), computed against the laid-out position ids.
+Every id is minted `{agent, counter}` from **one sequential counter space**; mark-op ids share it (allocated after the position ids, in document order). Inline marks are anchored exactly as `@zettel/model`'s `addMark` would (`bold`/`italic`/`underline`/`strikethrough`/`code` expand, `link` does not), computed against the laid-out position ids.
 
 ## Canonical output (ADR 015)
 

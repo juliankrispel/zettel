@@ -41,7 +41,7 @@ test("REPLY_FEATURES.blocks is exactly what the reply format accepts", () => {
 // Inline marks are unaffected: they ARE representable -- `InlinePara.spans` carries them, and
 // they round-trip through the record intact (gated in writes.test.ts).
 test("the reply keeps every inline mark", () => {
-  for (const m of ["bold", "italic", "code", "link"] as const) {
+  for (const m of ["bold", "italic", "underline", "strikethrough", "code", "link"] as const) {
     expect(REPLY_FEATURES.marks.has(m), `reply must offer ${m}`).toBe(true);
   }
 });

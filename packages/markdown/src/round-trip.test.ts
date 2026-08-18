@@ -38,7 +38,7 @@ import type { Block, Inline, Span } from "./blocks.ts";
 // included (asserted in serialize.test.ts).
 const PROSE_CHARS = [
   ..."abcdefghijklmnopqrstuvwxyz".split(""),
-  " ", "*", "_", "`", "[", "]", "(", ")", "#", ">", "-", "+", ".", "0", "1", "2",
+  " ", "*", "_", "~", "`", "[", "]", "(", ")", "<", ">", "#", "-", "+", ".", "0", "1", "2",
 ];
 // Excludes backtick: a fenced code BLOCK's own body is matched line-by-line against the closing
 // fence (parse.ts's FENCE_RE) — a generated body line that itself starts with "```" would
@@ -51,7 +51,7 @@ const arbLeaf = (chars: readonly string[], min: number, max: number): fc.Arbitra
     .map((cs) => cs.join(""))
     .filter((s) => s.trim() === s && s.length > 0);
 
-const SPAN_TYPES = ["bold", "italic", "link", "code"] as const;
+const SPAN_TYPES = ["bold", "italic", "underline", "strikethrough", "link", "code"] as const;
 type SpanType = (typeof SPAN_TYPES)[number];
 
 interface Piece { readonly text: string; readonly spans: readonly Span[]; readonly type: SpanType | null }
@@ -250,7 +250,7 @@ test("GENERATOR FIXTURE CHECK: 200 samples cover every block kind in the vocabul
 // and at least one markdown-special character in plain text). A generator that must prove it
 // generates is the mutation test for coverage itself; this is that rule's first instance in
 // this codebase (docs/war-stories.md).
-const SPECIAL_CHARS = new Set(["*", "_", "`", "[", "]", "(", ")", "#", ">", "-", "+", "."]);
+const SPECIAL_CHARS = new Set(["*", "_", "~", "`", "[", "]", "(", ")", "<", ">", "#", "-", "+", "."]);
 const allInlinesIn = (blocks: readonly Block[]): Inline[] =>
   blocks.flatMap((b) =>
     b.kind === "list" ? b.items.map((it) => it.inline) : b.kind === "code" || b.kind === "image" ? [] : [b.inline],
@@ -287,7 +287,8 @@ test("GENERATOR COVERAGE SELF-ASSERTION: 500 samples actually build inline spans
   );
 
   expect(totalSpans, "the generator must build at least SOME spans across 500 samples").toBeGreaterThan(0);
-  expect([...spanTypesSeen].sort(), "every span type must appear").toEqual(["bold", "code", "italic", "link"]);
+  expect([...spanTypesSeen].sort(), "every span type must appear")
+    .toEqual(["bold", "code", "italic", "link", "strikethrough", "underline"]);
   expect(sawSpecialChar, "at least one sample must contain a markdown-special character in plain text").toBe(true);
   expect(sawNesting, "at least one sample must contain a nested span pair (one span's range containing another's)").toBe(true);
 });
