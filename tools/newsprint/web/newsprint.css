@@ -1985,60 +1985,6 @@ body.is-resizing-pane {
   color: var(--ink-muted);
   margin: 0 0 1rem;
 }
-.pane-agent-work {
-  --work-accent: var(--accent);
-  margin: 0.9rem 0 1.1rem;
-  padding: 0.8rem 0.9rem;
-  border: 1px solid color-mix(in srgb, var(--work-accent) 24%, transparent);
-  border-left: 3px solid var(--work-accent);
-  background: color-mix(in srgb, var(--work-accent) 5%, rgb(var(--paper-raised-rgb) / 0.82));
-}
-.pane-agent-work.is-needs-input { --work-accent: var(--warning); }
-.pane-agent-work-state {
-  margin-bottom: 0.3rem;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-  font-size: 0.54rem;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--work-accent);
-}
-.pane-agent-work-title {
-  margin: 0;
-  font-size: 0.95rem;
-  font-weight: 600;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-.pane-agent-work-detail {
-  margin: 0.35rem 0 0;
-  font-size: 0.87rem;
-  line-height: 1.48;
-}
-.pane-agent-work-footer {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.45rem 0.8rem;
-  margin-top: 0.65rem;
-}
-.pane-agent-work-next {
-  flex: 1 1 12rem;
-  color: var(--ink-muted);
-  font-size: 0.68rem;
-}
-.pane-agent-work-action {
-  border: none;
-  border-bottom: 1px solid currentColor;
-  background: none;
-  color: var(--work-accent);
-  padding: 0;
-  font: inherit;
-  font-size: 0.7rem;
-  cursor: pointer;
-}
-.pane-agent-work-action:hover { border-bottom-width: 2px; }
-.pane-agent-work-action:focus-visible { outline: 2px solid color-mix(in srgb, var(--work-accent) 35%, transparent); outline-offset: 3px; }
-
 .pane-context, .pane-replies, #pane-composer {
   box-sizing: border-box;
   width: min(100%, 42ch);
@@ -2355,16 +2301,17 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
    the close, so the close stays where the eye expects it whatever else the header carries. */
 .pane-stack-actions { display: flex; align-items: center; gap: 0.15rem; }
 .pane-worker-avatar {
+  --worker-state-color: var(--accent);
   display: inline-grid;
   place-items: center;
   box-sizing: border-box;
   width: 1.55rem;
   height: 1.55rem;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--agent-color) 68%, var(--working));
+  border: 1px solid color-mix(in srgb, var(--agent-color) 68%, var(--worker-state-color));
   border-radius: 999px;
   background: color-mix(in srgb, var(--agent-color) 16%, rgb(var(--paper-raised-rgb) / 0.8));
-  box-shadow: 0 0 0 2px rgb(var(--working-rgb) / 0.13);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--worker-state-color) 13%, transparent);
   color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
   font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
   font-size: 0.58rem;
@@ -2373,9 +2320,11 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   text-transform: uppercase;
   cursor: pointer;
 }
+.pane-worker-avatar[data-state="working"] { --worker-state-color: var(--working); }
+.pane-worker-avatar[data-state="needs-input"] { --worker-state-color: var(--warning); }
 .pane-worker-avatar:hover { background: color-mix(in srgb, var(--agent-color) 24%, rgb(var(--paper-raised-rgb) / 0.8)); }
 .pane-worker-avatar:focus-visible {
-  outline: 2px solid rgb(var(--working-rgb) / 0.48);
+  outline: 2px solid color-mix(in srgb, var(--worker-state-color) 48%, transparent);
   outline-offset: 2px;
 }
 /* The Threads root's open/resolved split, INSIDE the header rather than above the list, so it

@@ -2,7 +2,6 @@
 // this module owns only those hosts because the composer and in-turn editor are opaque DOM
 // implementations whose identity must survive ordinary chrome repaints.
 import { h, render } from "preact";
-import type { AgentWorkView } from "./agent-work.ts";
 import {
   PaneContextView,
   PaneRepliesView,
@@ -14,10 +13,8 @@ import type { ThreadView } from "./threads.ts";
 export interface RenderPaneOpts {
   readonly view: ThreadView | null;
   readonly paneEl: HTMLElement;
-  readonly agentWork?: AgentWorkView | null;
   readonly onResolve: (handle: string) => void;
   readonly onReopen: (handle: string) => void;
-  readonly onAgentWorkAction?: (seat: string) => void;
   readonly onGoToAnchor?: (handle: string) => void;
   readonly onClose: () => void;
   readonly agent?: string;
@@ -84,7 +81,7 @@ export const renderPane = (opts: RenderPaneOpts): void => {
   const sameThread = replies.dataset["thread"] === opts.view.thread.handle;
   const existingHandles = new Set(before.keys());
 
-  render(h(PaneContextView, { view: opts.view, opts }), context);
+  render(h(PaneContextView, { view: opts.view }), context);
   render(h(PaneRepliesView, {
     replies: opts.view.thread.replies,
     opts,

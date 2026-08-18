@@ -239,15 +239,6 @@ test("live agent work is an actionable header avatar whose tooltip names the man
   renderPane({
     view,
     paneEl: el,
-    agentWork: {
-      state: "working",
-      seats: ["cc/codex"],
-      title: "cc/codex is working",
-      detail: "Audit the collaboration states.",
-      nextMove: "cc/codex has the next move.",
-      action: "Steer",
-    },
-    onAgentWorkAction: (seat) => addressed.push(seat),
     onResolve: () => {},
     onReopen: () => {},
     onClose: () => {},
@@ -284,31 +275,86 @@ test("live agent work is an actionable header avatar whose tooltip names the man
   expect(addressed).toEqual(["cc/codex"]);
 });
 
-test("waiting work remains a full card and is not promoted into the sticky header", () => {
+test("waiting work is an actionable header avatar and never a thread-body card", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
   const view = classify(c.doc).open.find((candidate) => candidate.thread.handle === handle)!;
   const el = paneEl();
+  const addressed: string[] = [];
+  const waitingWork = {
+    state: "waiting" as const,
+    seats: ["cc/codex"],
+    title: "Waiting for cc/codex",
+    detail: "Audit the collaboration states.",
+    nextMove: "cc/codex has the next move.",
+    action: "Follow up" as const,
+  };
 
   renderPane({
     view,
     paneEl: el,
-    agentWork: {
-      state: "waiting",
-      seats: ["cc/codex"],
-      title: "Waiting for cc/codex",
-      detail: "Audit the collaboration states.",
-      nextMove: "cc/codex has the next move.",
-      action: "Follow up",
-    },
     onResolve: () => {},
     onReopen: () => {},
     onClose: () => {},
   });
 
-  expect(el.querySelector(".pane-agent-work"), "the full workflow card still explains waiting").not.toBeNull();
-  expect(el.querySelector(".pane-worker-avatar"), "waiting is not falsely presented as active work").toBeNull();
+  expect(el.querySelector(".pane-agent-work"), "waiting must not consume a full workflow card").toBeNull();
+
+  const header = document.createElement("div");
+  document.body.append(header);
+  render(h(PaneThreadActions, {
+    view,
+    work: waitingWork,
+    opts: {
+      onResolve: () => {},
+      onReopen: () => {},
+      onAgentWorkAction: (seat: string) => addressed.push(seat),
+    },
+  }), header);
+
+  const avatar = header.querySelector<HTMLButtonElement>(".pane-worker-avatar");
+  expect(avatar, "waiting belongs in the actual sticky thread header").not.toBeNull();
+  expect(avatar?.getAttribute("data-state")).toBe("waiting");
+  expect(avatar?.parentElement?.querySelector("[role='tooltip']")?.getAttribute("aria-label"))
+    .toBe("Waiting for cc/codex to respond to “Audit the collaboration states.”");
+  avatar?.click();
+  expect(addressed).toEqual(["cc/codex"]);
+});
+
+test("needs-input work is also reduced to a header avatar", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  const view = classify(c.doc).open.find((candidate) => candidate.thread.handle === handle)!;
+  const addressed: string[] = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+
+  render(h(PaneThreadActions, {
+    view,
+    work: {
+      state: "needs-input",
+      seats: ["julian"],
+      title: "julian needs your input",
+      detail: "Choose a direction.",
+      nextMove: "You have the next move.",
+      action: "Reply",
+    },
+    opts: {
+      onResolve: () => {},
+      onReopen: () => {},
+      onAgentWorkAction: (seat: string) => addressed.push(seat),
+    },
+  }), host);
+
+  const avatar = host.querySelector<HTMLButtonElement>(".pane-worker-avatar");
+  expect(avatar?.getAttribute("data-state")).toBe("needs-input");
+  expect(avatar?.getAttribute("aria-label")).toBe("Reply julian");
+  expect(avatar?.parentElement?.querySelector("[role='tooltip']")?.getAttribute("aria-label"))
+    .toBe("julian is waiting for your response to “Choose a direction.”");
+  avatar?.click();
+  expect(addressed).toEqual(["julian"]);
 });
 
 // RULE 1 (owner ruling): the pane must NEVER own or rebuild the composer. A render landing

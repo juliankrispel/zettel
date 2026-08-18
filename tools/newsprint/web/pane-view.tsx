@@ -76,23 +76,29 @@ export interface ThreadActionOpts {
   readonly onAgentWorkAction?: (seat: string) => void;
 }
 
-const respondingTooltip = (seat: string, detail: string): string =>
-  `${seat} is responding to “${detail}”`;
+const workTooltip = (work: AgentWorkView, seat: string): string => {
+  switch (work.state) {
+    case "working": return `${seat} is responding to “${work.detail}”`;
+    case "waiting": return `Waiting for ${seat} to respond to “${work.detail}”`;
+    case "needs-input": return `${seat} is waiting for your response to “${work.detail}”`;
+  }
+};
 
 const ThreadWorkers = ({ work, onAction }: {
   readonly work: AgentWorkView | null | undefined;
   readonly onAction?: (seat: string) => void;
 }) => {
-  if (work?.state !== "working") return null;
+  if (work == null) return null;
   return <>
     {work.seats.map((seat) => {
-      const label = respondingTooltip(seat, work.detail);
+      const label = workTooltip(work, seat);
       return <Button
         key={seat}
         type="button"
         className="pane-worker-avatar"
+        data-state={work.state}
         style={{ "--agent-color": agentColor(seat) }}
-        aria-label={`Steer ${seat}`}
+        aria-label={`${work.action} ${seat}`}
         tooltip={label}
         onClick={() => onAction?.(seat)}
       >{initialOf(seat)}</Button>;
@@ -124,48 +130,10 @@ export const PaneThreadActions = ({ view, work, opts }: {
   />
 </>;
 
-const workLabel = (state: AgentWorkView["state"]): string => {
-  switch (state) {
-    case "waiting": return "Waiting";
-    case "working": return "Working now";
-    case "needs-input": return "Needs you";
-  }
-};
-
-const AgentWork = ({ work, onAction }: {
-  readonly work: AgentWorkView;
-  readonly onAction?: (seat: string) => void;
-}) => {
-  const actionSeats = work.seats.length > 0 ? work.seats : [""];
-  return <section
-    className={`pane-agent-work is-${work.state}`}
-    data-state={work.state}
-    aria-labelledby="pane-agent-work-title"
-    aria-live={work.state === "working" ? "polite" : undefined}
-  >
-    <div className="pane-agent-work-state">{workLabel(work.state)}</div>
-    <h3 id="pane-agent-work-title" className="pane-agent-work-title">{work.title}</h3>
-    <p className="pane-agent-work-detail">{work.detail}</p>
-    <div className="pane-agent-work-footer">
-      <span className="pane-agent-work-next">{work.nextMove}</span>
-      {onAction !== undefined && actionSeats.map((seat) => <button
-        type="button"
-        className="pane-agent-work-action"
-        key={seat}
-        onClick={() => onAction(seat)}
-      >{work.seats.length > 1 ? `${work.action} ${seat}` : work.action}</button>)}
-    </div>
-  </section>;
-};
-
-export const PaneContextView = ({ view, opts }: {
+export const PaneContextView = ({ view }: {
   readonly view: ThreadView;
-  readonly opts: RenderPaneOpts;
 }) => <>
   {view.orphaned && <p className="pane-note">{ORPHAN_SENTENCE}</p>}
-  {opts.agentWork != null && opts.agentWork.state !== "working" && (
-    <AgentWork work={opts.agentWork} onAction={opts.onAgentWorkAction} />
-  )}
 </>;
 
 type Reply = ThreadView["thread"]["replies"][number];

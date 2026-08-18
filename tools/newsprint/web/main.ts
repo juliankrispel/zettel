@@ -1321,7 +1321,6 @@ const paintPane = (): void => {
   renderPane({
     view,
     paneEl: $("pane"),
-    agentWork: view === null ? null : agentWorkFor(view),
     agent: AGENT,
     editingHandle,
     onGoToAnchor: threadActionOpts.onGoToAnchor,
@@ -1365,7 +1364,6 @@ const paintPane = (): void => {
     },
     onResolve: threadActionOpts.onResolve,
     onReopen: threadActionOpts.onReopen,
-    onAgentWorkAction: threadActionOpts.onAgentWorkAction,
     onClose: closeActiveThread,
   });
   // THE DISPLACEMENT IS THE STACK'S. This used to reach across and evict Changes by hand --
