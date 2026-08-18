@@ -188,26 +188,42 @@ test("a throwing listener cannot unwrite an edit that already landed", () => {
   assert.equal(c.files().length, txns.length + 1, "and still on the wire");
 });
 
-test("the oracle's cost does not scale with how much is deleted", () => {
-  // The reason claimsFor scans once instead of per-id. This is a shape assertion, not a
-  // stopwatch: a per-id walk would make the 400-position delete do ~200x the run visits of the
-  // 2-position one, and on a keystroke path that is the difference between free and janky.
+test("the oracle's cost does not scale with how much is deleted: ONE pass, whatever the delete size", () => {
+  // The reason `claimsFor` scans once instead of once per id. This runs on every keystroke commit
+  // now, and a per-id walk would make a 400-position paste-delete do 400 full traversals of the
+  // document per keypress.
+  //
+  // COUNTED, NOT TIMED. The first version of this pin was a stopwatch -- delete 2 positions, delete
+  // 400, assert the second was not ~200x slower. It passed idle and FAILED under the load of the
+  // full suite (load avg ~7), which is the signature of a timing assertion, not of a regression:
+  // green on an idle machine is worthless evidence either way. Loosening the threshold would have
+  // bought silence, not coverage. `runs()` is the honest instrument -- the single-pass shape calls
+  // it exactly ONCE regardless of how many ids are deleted, and a per-id walk calls it once per id,
+  // so counting calls discriminates the two exactly, deterministically, and at any load.
   const baseJson = seedBase();
   const big = new Client(HIGH, baseJson, []);
   const files = [big.append("x".repeat(400), "test", 1)];
   const c = new Client(LOW, baseJson, files.map((f) => ({ name: f.name, json: f.json })));
-  const ids = (n: number) => Array.from({ length: n }, (_, i) => pid("julian", 2 + i));
-  const time = (n: number) => {
-    const t0 = process.hrtime.bigint();
-    for (let k = 0; k < 200; k++) {
-      blockedDeletes(c.doc, tx({ origin: "delete", agent: LOW },
-        { op: "splice", deleteIds: ids(n), livenessId: pid(LOW, 0) }));
-    }
-    return Number(process.hrtime.bigint() - t0);
+
+  // A plain wrapper, not a Proxy: `runs` is a read-only non-configurable own property on the real
+  // store, so a Proxy `get` trap is required to hand back the actual value and cannot substitute.
+  // `blockedDeletes` reads nothing but `runs`, so delegating the rest by spread is enough here.
+  let passes = 0;
+  const real = c.doc.store;
+  const counting = {
+    ...c.doc,
+    store: { ...real, runs: () => { passes += 1; return real.runs(); } } as typeof real,
   };
-  time(2); // warm
-  const small = time(2), large = time(400);
-  assert.ok(large < small * 50, `cost grew ~${(large / small).toFixed(1)}x for 200x the deletes -- per-id walk?`);
+  const bid = (n: number) => tx({ origin: "delete", agent: LOW },
+    { op: "splice", deleteIds: Array.from({ length: n }, (_, i) => pid("julian", 2 + i)), livenessId: pid(LOW, 0) });
+
+  passes = 0;
+  blockedDeletes(counting, bid(2));
+  assert.equal(passes, 1, "two deleted positions must cost exactly one traversal");
+
+  passes = 0;
+  blockedDeletes(counting, bid(400));
+  assert.equal(passes, 1, "and 200x the deletes must still cost exactly one -- not 400 traversals");
 });
 
 test("a position already dead under the holder's stamp does not block a re-delete", () => {
