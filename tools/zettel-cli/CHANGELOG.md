@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.24.3
+
+- **The document list no longer leaves the document's attribution gutter open beside it.** Once
+  Documents has reserved the left pane, the reading measure keeps only its normal page inset
+  instead of adding the otherwise-useful attribution lane as a large empty column.
+
 ## 0.24.2
 
 - **Collapsing contents now removes it instead of leaving a miniature outline and gutter.** The

@@ -1871,6 +1871,11 @@ body.is-left-open #contents {
   pointer-events: none;
   transform: translateX(calc(-100% - var(--zattrib-gap) - 2rem));
 }
+/* The body has already moved the document clear of the Documents occupant. The measure's normal
+   desktop padding also reserves an attribution/outline gutter; keeping that while the occupant is
+   up produces the conspicuous empty column between its edge and the prose. Retain only the page's
+   ordinary inset, just as an open right dock retains only ordinary right inset below. */
+body.is-left-open .measure { padding-left: var(--measure-xpad); }
 /* The dock already removes its width from body's content box; the measure must not charge for it
    a second time. */
 body.is-dock-open .measure { padding-right: var(--measure-xpad); }
