@@ -1,9 +1,9 @@
 // tools/zettel-cli/test/links-round-trip.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shelfFor } from "../src/shelf.ts";
 import { outcomeFor } from "../src/links.ts";
@@ -29,8 +29,9 @@ import { digestOf } from "./txn-digest.ts"; // created in Task 5 — do not rede
 // The lesson the second failure teaches that the first did not: the problem was never the counts,
 // it was reading bytes we do not own. So the specimen now lives here, at the state that carries
 // its links — base.json plus the two transactions that build it (seq 1 anchors position 0, seq 2
-// is the import). Four files, 44K. The sibling is present as a bare record because what gate 4's
-// second half needs from it is that it EXISTS under that name, not what it says.
+// is the import). The sibling rides along as a MINIMAL record — its base.json and its birth
+// transaction — because what gate 4's second half needs from it is that it EXISTS under that
+// name, not what it says. Five files, 44K.
 //
 // Frozen bytes are also why the counts are back and exact. A magic number pinned against a living
 // document fails on the day its author adds a link; pinned against bytes in this repository it can
@@ -44,6 +45,24 @@ const SIBLING = join(FIXTURES, "terradon-game-thesis.zettel");
 const OCCURRENCES = 6;
 const DISTINCT = 3;
 const SIBLING_CITATIONS = 3;
+
+// A fixture record needs at least one TRANSACTION, not just a base.json — and this is a gate
+// rather than a comment because the first cut of this fixture shipped the sibling as a bare
+// base.json beside an EMPTY `txns/` directory. It passed in the worktree that wrote it and failed
+// the moment it was read anywhere else: git does not track empty directories, so the commit
+// carried four files and no `txns/`, and `digestOf` died on `scandir ... ENOENT` two callers deep.
+// Green on state the repository could not carry is not green. Checked here so the next fixture
+// added to this directory fails by NAME instead.
+for (const record of [SPECIMEN, SIBLING]) {
+  test(`fixture: ${basename(record)} is a whole record, transactions included`, () => {
+    assert.ok(existsSync(join(record, "base.json")), `${record} has no base.json`);
+    const txns = join(record, "txns");
+    assert.ok(existsSync(txns), `${record} has no txns/ — an empty one does not survive a commit`);
+    const files = (readdirSync(txns, { recursive: true }) as string[])
+      .filter((n) => n.endsWith(".json"));
+    assert.ok(files.length > 0, `${record}/txns holds no transaction files`);
+  });
+}
 
 test("GATE 4: the corpus that exists today reads as linked, with zero record bytes changed", () => {
   // A COPY. Even a fixture this test owns is read through a copy, so a reading that writes is
