@@ -50,6 +50,7 @@ import {
   blockMarks, markHolderLines, renderBlockMarks, renderRevisionAnchorImpacts, revisionAnchorImpacts,
 } from "./block-marks.ts";
 import { renderUnanswered, unansweredFor } from "./unanswered.ts";
+import { deleteBids, survivorLines, survivorsOf } from "./write-survivors.ts";
 import { serverBaseFor } from "./server-address.ts";
 import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots.ts";
 import { cmdServe } from "./serve-verb.ts";
@@ -536,6 +537,23 @@ const cmdComment = async (
   console.log(`commented ${handle} → thread ${thread}${reply ? summoned(reply) : ""}${actingSuffix()}`);
 };
 
+/**
+ * Say what actually survived a deleting write, on STDERR.
+ *
+ * `doc` must be the POST-write document -- the whole point is to look again rather than to
+ * restate the intent. Stderr, not stdout, for two reasons: `remove` and the surgical `revise`
+ * hand EOF to their byte payload on purpose, and a warning that a write partly failed is not
+ * part of that payload; and existing scripts parsing these receipts keep working unchanged.
+ *
+ * Silent when the write took, so the lines themselves are the signal. See `write-survivors.ts`
+ * for why a delete is a bid rather than an instruction.
+ */
+const warnSurvivors = (doc: Doc, file: TxnFile, verb: string): void => {
+  const bid = deleteBids(file).length;
+  if (bid === 0) return;
+  for (const line of survivorLines(survivorsOf(doc, file), bid, verb)) console.error(line);
+};
+
 const cmdRevise = (dir: string, handle: string, newText: string, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
   const range = requireBodyBlock(c.doc, dir, handle, "revise");
@@ -571,6 +589,7 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
   );
   const anchorImpacts = revisionAnchorImpacts(beforeDoc, c.doc);
   writeTxn(dir, withTxnMessage(result.file, message));
+  warnSurvivors(c.doc, result.file, "revise");
   console.log(`revised ${handle}${actingSuffix()}`);
   if (!result.preservedMarker || result.insertedBlocks !== 1) {
     // A RECEIPT MUST NAME THE PROPERTY AT RISK, not the easy one. This line used to read
@@ -659,6 +678,7 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
   const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, "revise/flags", Date.now());
   const anchorImpacts = revisionAnchorImpacts(beforeDoc, client.doc);
   writeTxn(dir, withTxnMessage(raw, opts.message));
+  warnSurvivors(client.doc, raw, "revise");
   const impactReceipt = anchorImpacts.length === 0 ? "" : `\n${renderRevisionAnchorImpacts(anchorImpacts)}`;
   process.stdout.write(
     `revised span ${target.span}${actingSuffix()}${impactReceipt}\nreplaced bytes follow:\n${replacedText}`,
@@ -798,6 +818,7 @@ const cmdBatchRevise = (dir: string, opts: BatchReviseOptions): void => {
     return tx({ origin: "revise", agent: client.agent }, ...ops);
   }, "revise/batch", Date.now());
   writeTxn(dir, withTxnMessage(raw, opts.message));
+  warnSurvivors(client.doc, raw, "revise");
 
   const droppedSuffix = dropped.length > 0 ? ` · ${droppedClause(dropped)}` : "";
   console.log(`${live.length} written${droppedSuffix}${actingSuffix()}`);
@@ -850,6 +871,10 @@ const cmdRemove = (dir: string, handles: readonly string[], message: string | nu
   for (const { block } of removals) {
     const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, "remove", Date.now());
     writeTxn(dir, withTxnMessage(file, message));
+    // `remove` lies in exactly the same way `revise` did, and the field incident proves it: the
+    // block whose removal this receipt announced is still in the reading, because 632 of the 838
+    // positions it bid for were held by a seat that outranks the remover.
+    warnSurvivors(c.doc, file, "remove");
   }
 
   // The payload owns EOF. console.log would append a newline the record did not contain and turn

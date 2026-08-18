@@ -120,7 +120,8 @@ It is a property of **every `pidCompare`-LWW register in the system**. Anything 
   `marksInRange`). Already pinned as characterization: *"mark provenance under a lost LWW tie"*
   ([attribution-exposure-verdict.md:42](attribution-exposure-verdict.md)).
 - **Liveness claims** — `{ deleted, livenessId }` per `Run`, resolved by `pidCompare` (ADR 012,
-  lines 162-198). A lower-agent revive can outlive a later higher-agent delete.
+  lines 162-198). A lower-agent revive can outlive a later higher-agent delete. **No longer
+  hypothetical: this is the one that bit, on 2026-08-18 — see § "Field corruption 1" below.**
 - **Island props / `setResolved`** — comment resolve/unresolve is a `pidCompare` register: one agent
   resolving after another unresolves does not necessarily win.
 - **Reactions** — the toggle is the same register shape; a later un-react can lose to an earlier react.
@@ -134,6 +135,152 @@ It is a property of **every `pidCompare`-LWW register in the system**. Anything 
 
 The pattern: wherever correctness currently holds, it holds because something *other than* the LWW
 order is doing the work (a tombstone, a same-agent counter chain, or the absence of contention).
+
+## Field corruption 1 — a revise that lost every delete and said nothing (2026-08-18)
+
+> **Replica identity.** `docs/threads-leave-the-sequence.zettel`, read in the primary checkout at
+> `6e74d0c2`: `txns=193 · positions=3630 · digest=sha256:0e246de3992592bd`. **The record is
+> untracked** (`?? docs/threads-leave-the-sequence.zettel/`), so the meta-finding below applies to
+> it in full: it exists in one working tree and has never travelled. Do not tidy it — the damaged
+> block is the specimen.
+
+Until this incident every entry in the blast radius above was a *prediction*. This is the first one
+observed damaging a real document, and it was the liveness register — the bullet that had been
+carrying ADR 012's "documented v1 semantic, not a bug" label since 2026-07-20.
+
+**What was reported.** Seat `advisor/claude` ran a legacy whole-block `revise` (zettel-cli 0.23.0)
+over block `18382.YWR2aXNvci9jbGF1ZGU`, a plain-language pass on the compatibility paragraph. The
+CLI printed `revised …` and `replaced:` with the old text, exited 0, and reported nothing else. The
+record ended with the old and new text interleaved run by run.
+
+**What the replay shows.** Replaying the 193 txns in canonical order (`loadDoc`'s sort: `seq`, then
+agent, then first counter) and dumping the block at each boundary puts the corruption at the revise
+transaction **itself** — index 186, `advisor/claude.19917-20382.json`, `seq=187`:
+
+| after | file | block state |
+|---|---|---|
+| #185 | `julian.460-466.json` | 8 runs, all live, all stamped `julian:452` — the intended paragraph |
+| **#186** | **`advisor/claude.19917-20382.json` (the revise)** | **236 runs, `0` dead** — 113 newly inserted (no `livenessId`) woven through 123 old ones still stamped `julian:452` |
+| #187–#190 | `julian.467-478`, `479-490`, `491-745`, `746` | the undo/redo/commit/undo bursts — they churn the block further but did not cause this |
+
+Instrumenting the register write directly, against the pre-revise doc: **the revise bid 227 deletes
+and lost all 227**, every one of them to `julian:452`. `pidCompare({advisor/claude, 19925}, {julian,
+452}) === -1`, so not a single delete's register write was ever applied. Its inserts, which assert no
+liveness and so have nothing to lose, all landed.
+
+**Where `julian:452` came from — and why "concurrent" is the wrong word.** It is not from the
+undo/redo bursts that followed the revise; those are innocent. It was laid **11 minutes earlier** by
+`julian.451.json` + `julian.452.json` (`seq` 182/183): a 2796-position delete, immediately undone.
+Net effect on the reading: **none**. The paragraph was byte-identical before and after. What the pair
+left behind was a permanent liveness watermark on 2796 positions, `advisor/claude` can never outrank.
+Removing that pair in replay does not fix it either — an *earlier* undo, `julian:450`, is underneath
+it. Any undo will do.
+
+So this is not a race. A race is a timing problem and can be retried; this is a **permanent bar**.
+Because `pidCompare` compares agent name first and counter only as a tiebreak, every counter in
+`advisor/claude`'s space — including ones it has not spent — loses to a single `julian` stamp. That
+seat cannot delete those positions again, ever, by any means available to it.
+
+**The single-variable proof.** Three worlds over the same txn set:
+
+| world | change | block after the revise |
+|---|---|---|
+| 0 | none (as it happened) | `"What hapCompens ato existbing lithreads:y nothing,s evper. Old -threads stay stboren-under…"` |
+| 1 | drop `julian.451`+`452` (the no-op delete/undo pair) | still corrupt — `julian:450` is underneath |
+| 2 | **only** the revise's `livenessId.agent`, `advisor/claude` → `zz/claude` | `"What happens to existing threads: nothing, ever. Old threads stay stored the old way, and every reader understands both forms forever…"` — the intended paragraph |
+
+World 2 changes nothing but the *name* stamped on the register writes — same `deleteIds`, same
+anchors, same content ids — and recovers the intended text exactly. The seat name is the cause.
+
+**Verdict: hypothesis (a), with the framing corrected.** Cross-agent liveness LWW, exactly as ADR
+012 §(d) documents it. **Not a defect in the legacy revise door** — its ops are well-formed and it
+would have worked from any seat sorting above `julian`. Hypothesis (b) is ruled out by world 2.
+
+**Second failure, same mechanism: the block is not tombstoned.** The follow-up `remove`
+(`advisor/claude.20994.json`) bid 838 positions and **lost 632 of them** — it killed only the 206 the
+revise had freshly inserted, which carry no `livenessId` and so lose to anything. Of the block's 1091
+body positions, **631 are still live** (332 stamped `julian:452`, 299 stamped `julian:746`) and **the
+marker itself is live**, stamped `julian:452`. `zettel read` still prints the corrupt paragraph today,
+at line 9. Two receipts called that block replaced and then removed; it is neither.
+
+The new receipt was run against these two real transactions as a dry replay, and reports
+`227 of 227` for the revise and `632 of 838` for the remove — the numbers above are its output, not a
+separate derivation. (An earlier draft of this section said "163 of 242" for the remove: that was a
+count of *runs*, which merge and split with attrs and liveness stamps, quoted as though it were
+positions. Runs are a storage detail; positions are the thing a delete bids for.)
+
+**The third outcome nobody had a name for.** `liveness-register.test.ts` pinned this rule one atom at
+a time, where it reads as a curiosity: a single character that refuses to die. At block scale it is
+qualitatively different, because a revise is delete-old **+** insert-new and the two halves obey
+different rules — the inserts always land. So the failure is not "the edit didn't apply" and not "the
+edit applied", but a **weave**: both texts present, interleaved at the diff's own run boundaries,
+neither appearing contiguously anywhere. That is why nothing downstream noticed and why no reader
+could recognise it as a failed write rather than damaged prose. It is unreachable from a one-atom
+fixture — interleaving needs two runs to interleave.
+
+**Reproduced as a fixture:** `packages/model/src/liveness-cross-agent-revise.test.ts` (4 tests: the
+clean baseline, the weave, the re-seated control mirroring world 2, and the permanence of the bar),
+and `tools/zettel-cli/test/write-survivors.test.ts` end to end through the CLI, where the minimal
+record reads back `the replacemeragraph untder texst`.
+
+### The receipt, fixed (shipped, zettel-cli 0.26.0)
+
+Independent of any ruling: a door whose ops can lose an LWW race must not report its intent as its
+outcome. `revise` (all three forms) and `remove` now re-read after writing and print to stderr:
+
+```
+NOT REMOVED: 227 of 227 positions this revise tried to delete are still live, so the old text is still in the reading.
+  Their liveness is held by: julian -- and liveness is decided by agent NAME, not
+  by who wrote last, so a seat sorting below the holder cannot delete them at any counter.
+```
+
+This is `mark --set`'s `now holds:` line (ADR 019's read-then-write receipt) applied to the liveness
+register, for the same reason: an append-only record has no compare-and-swap, so the only honest
+receipt is to look again. The check is mechanism-level — *is every position I bid to delete actually
+dead?* — rather than comparing rendered text, so it also covers the structural revise path, where the
+marker's own delete can lose and leave the old block intact beside a new copy. Silent when the write
+took; stdout unchanged in both verbs. **This does not fix the corruption, it makes it audible.**
+
+### Ruling request — does cross-agent delete need more than a receipt?
+
+ADR 012 reserved an escalation and named its trigger precisely: *"if a future consumer demonstrates
+the cross-agent edge actually biting as a genuine divergence (not just a surprising-but-consistent
+outcome)"*. **The trigger's letter is not met and its spirit is.** There is no divergence here — every
+replica agrees on this corrupt document, which is exactly what makes it worse than a divergence: it
+converged, permanently, on text nobody wrote. The reserved escalation was scoped to a convergence
+bug, and this is a *reachability* bug. That gap is what needs a ruling.
+
+The retire-by-name treatment that fixed marks (ADR 019) **cannot** be ported here. A mark is a claim
+that can be superseded by a later op naming it; liveness is a property of a position, and there is no
+"retire this delete" op because the register holds a value, not a claim with an identity to name.
+Options, in the order I would defend them:
+
+- **Which repair does the liveness register get?**
+  - **A — stale-guard on liveness (recommended).** Extend the `--require-fresh` posture to the
+    register: a deleting door refuses when the target's liveness was written since the reading it is
+    editing against. Cheap, local to the doors, no model change, and it converts a silent permanent
+    corruption into a refusal a human can act on. It does **not** make the write possible — a
+    low-sorting seat still cannot delete — so it must refuse with the holder's name, not retry.
+  - **B — counter-first compare with Lamport-seeded counters for the liveness-op family**, the
+    escalation ADR 012 pre-committed. Restores causal ordering and makes the write actually succeed;
+    changes convergence semantics for every existing record, and every liveness stamp already written
+    was seeded under the old rule.
+  - **C — receipt only** (what shipped). The corruption stays possible; it just stops being silent.
+    Defensible only if cross-agent deletes are rare enough that a loud failure is sufficient — which
+    the two verbs in this one incident argue against.
+  - **D — do nothing further**, and treat "seats must sort favourably" as a naming convention.
+    Recorded because it is what the system does today, not because it is defensible.
+
+- **Is `advisor/claude` sorting below `julian` a naming accident worth fixing on its own?** Every
+  agent seat in this repo is namespaced (`advisor/…`, `agent/…`, `cc/…`, `import/…`) and every one of
+  them sorts below the bare human seat `julian`. So **every agent in this repository is permanently
+  unable to delete anything a human undo has touched** — the incident is the general case, not bad
+  luck. A convention that agent seats sort above human ones would mask this class without fixing it,
+  and would silently invert who wins; noted as a hazard, not proposed.
+
+This question is docket-grade and belongs beside [first-principles](first-principles.md) docket 002
+(the same atemporality, on the mark register). It is **not** scheduled work and nothing here has been
+executed beyond the receipt.
 
 ## Record state — audited against the committed record
 
@@ -443,6 +590,15 @@ freeze is free insurance that keeps the ordering question from being answered by
   now carrying a measured correction section: its Context §1 premise, its migration rationale, and its
   prediction about which cases diverge are each wrong about the running system.
 - [first-principles](first-principles.md) docket 002 — where the principle question lives.
+- `packages/model/src/liveness-cross-agent-revise.test.ts` — the field mechanism at model scale:
+  the weave, the re-seated single-variable control, and the permanence of the bar. Proved live by
+  removing the register's strict-outrank guard (`ops.ts`), which reddens the two mechanism tests and
+  correctly leaves the two controls green.
+- `tools/zettel-cli/test/write-survivors.test.ts` — the same failure end to end through the CLI, plus
+  the receipt that now reports it and the no-watermark control proving the receipt stays silent on a
+  clean write.
+- `tools/zettel-cli/src/write-survivors.ts` — the re-read receipt itself, and why it asks about
+  positions rather than rendered text.
 
 ## Note on Landing 3's brief
 
