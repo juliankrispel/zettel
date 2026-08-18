@@ -97,6 +97,9 @@ export const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {})
     env: {
       ...process.env, ZETTEL_AGENT: "",
       XDG_CONFIG_HOME: configHomeOf(cwd), XDG_STATE_HOME: stateHomeOf(cwd),
+      // Belt and braces with the `serve` spawn's own copy below: any verb reached through this
+      // helper is automation, and no automation may open the developer's browser.
+      ZETTEL_NO_BROWSER: "1",
       ...env,
     },
   });
@@ -332,6 +335,13 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
     env: {
       ...process.env, ZETTEL_AGENT: "",
       XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home),
+      // AND A REAL TAB IN THE DEVELOPER'S BROWSER, WITHOUT THIS. `serve`'s human-friendly startup
+      // (0.22.0) opens the shelf in the machine's browser unless suppressed, and this harness
+      // starts one server PER TEST -- so a full run of this directory opened a tab per session on
+      // the laptop watching it. Measured 2026-08-18, on a temp record that no longer existed by
+      // the time the tab was read. Every other automated spawn in this repository sets this;
+      // `startSession` was the one that predated the behaviour it needed to suppress.
+      ZETTEL_NO_BROWSER: "1",
     },
   });
   const collect = (chunk: Buffer): void => { output += chunk.toString(); };
@@ -351,6 +361,12 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
     rmSync(home, { recursive: true, force: true });
     throw err;
   }
+
+  // PROVEN PER SESSION, not assumed once. The banner is the only observable that says no tab was
+  // opened, and `ZETTEL_NO_BROWSER` is passed per spawn -- so a suppression that stops working
+  // (a renamed variable, a copied spawn that omits it) shows up here, on the first session, rather
+  // than as a pile of tabs on whichever laptop happens to be running the suite.
+  expect(say(), "an automated session must not open the developer's browser").toContain("not opened");
 
   return {
     rec, home, seat, origin, port, server, output: say,
