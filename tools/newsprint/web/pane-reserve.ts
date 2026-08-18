@@ -239,10 +239,10 @@ const px = (value: number, fallback: number): string =>
  * reservation and the rail displacement band the CSS carries a war story about -- is keyed off it,
  * and renaming a property that several rules quietly depend on is a rename that fails silently.
  *
- * A COLLAPSED LEFT PANE STILL REPORTS ITS FULL WIDTH. Collapsed is the compact outline, not zero
- * width, and the width published here is the one the reader returns to when they expand. Zeroing
- * it would make collapse destructive: the chosen width would be gone the moment it was used.
- * Which state is rendered is a class on the element, and that is the caller's to set.
+ * A COLLAPSED LEFT PANE STILL REPORTS ITS REMEMBERED WIDTH. CSS removes the collapsed occupant's
+ * rendered geometry; this value is the width it returns to when expanded and the width Documents
+ * uses when it temporarily occupies the same pane. Zeroing the stored value would make collapse
+ * destructive. Which state is rendered is a class on the element, and that is the caller's to set.
  */
 export const cssVariablesFor = (metrics: PaneMetrics): Readonly<Record<string, string>> => Object.freeze({
   "--left-pane-width": px(metrics.leftWidth, DEFAULT_METRICS.leftWidth),

@@ -3,11 +3,10 @@
 // THE LEFT PANE'S EDGE AND ITS COLLAPSE, the mirror of what `pane-shell.ts` does on the right.
 //
 // It is a separate module rather than a second `createPaneShell` because the two panes are not
-// the same shape and pretending otherwise would cost more than it saves. The right pane's
-// collapsed state is BEING ABSENT -- close it and there is nothing there. The left pane has a
-// tenant that never goes away (the contents outline), so its collapsed state is a real one: the
-// compact rule-per-heading form that already existed, which is why "collapsed" and "expanded" are
-// two states of one component here and a presence question there.
+// the same shape and pretending otherwise would cost more than it saves. Both collapsed states
+// mean BEING ABSENT, but only the left remembers an expanded width because its fold control stays
+// at the viewport edge. The rule-per-heading form is a responsive presentation for narrow
+// windows, not its reader-selected collapsed state.
 //
 // WHAT IS SHARED IS THE ARITHMETIC, not the chrome: both sides clamp through
 // `pane-reserve.ts`'s bands, both persist through its one key, and neither stores a bound --
@@ -27,7 +26,7 @@ import {
 } from "./pane-reserve.ts";
 
 export interface LeftPaneShell {
-  /** Fold the outline into its compact form, or unfold it. Reader-local, never recorded. */
+  /** Remove the outline, or restore it at its remembered width. Reader-local, never recorded. */
   setCollapsed(next: boolean): void;
   collapsed(): boolean;
   metrics(): PaneMetrics;

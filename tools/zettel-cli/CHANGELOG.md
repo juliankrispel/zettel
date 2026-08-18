@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.24.2
+
+- **Collapsing contents now removes it instead of leaving a miniature outline and gutter.** The
+  document list replaces that same left-side geometry rather than reserving a second pane-width
+  gap. The redundant “In this document” heading is gone, and outline rows use the document
+  navigator's tighter inset rhythm.
+
 ## 0.24.1
 
 - **The left navigation divider now directly tracks pointer drags and resizes both occupants.**

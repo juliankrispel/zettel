@@ -55,10 +55,9 @@ test("the apparatus stays absent without headings and renders a navigable outlin
   frames.shift()!(1);
 
   expect(host.hidden).toBe(false);
-  expect(host.children).toHaveLength(3);
-  expect(host.firstElementChild?.classList.contains("contents-heading")).toBe(true);
-  expect(host.firstElementChild?.textContent).toBe("In this document");
-  expect(host.children[1]?.tagName).toBe("OL");
+  expect(host.children).toHaveLength(2);
+  expect(host.firstElementChild?.tagName).toBe("OL");
+  expect(host.querySelector(".contents-heading")).toBeNull();
   expect(host.querySelector("summary, details, .contents-count")).toBeNull();
   expect([...host.querySelectorAll(".contents-link")].map((el) => el.textContent))
     .toEqual(["Working title", "First section"]);

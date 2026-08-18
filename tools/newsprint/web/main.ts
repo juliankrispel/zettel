@@ -1082,9 +1082,9 @@ const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
 /**
  * THE LEFT PANE'S EDGE AND FOLD.
  *
- * Its collapsed form is the compact outline that already existed -- one rule per heading,
- * revealing its title on hover -- so `collapsed` and `expanded` are two states of one component
- * rather than a new one. Reader-local, never recorded.
+ * Explicit collapse removes the outline and returns its gutter to the document. The miniature
+ * rule-per-heading outline is only a responsive presentation at narrower viewport widths, not a
+ * halfway collapsed state. Reader-local, never recorded.
  *
  * CONSTRUCTED HERE, AFTER `scheduleConversationLayoutRefresh`, and that is load-bearing rather
  * than tidy. `createLeftPaneShell` publishes its metrics SYNCHRONOUSLY on construction -- it has

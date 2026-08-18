@@ -366,11 +366,13 @@ header#masthead {
   white-space: nowrap;
 }
 
-/* The record's outline is presentation, never document content, and it always occupies the left
-   gutter. Its compact form is a literal miniature outline: one horizontal rule per heading. A
-   rule reveals its title on hover/focus and follows the same link on activation. Enough gutter
-   space promotes the SAME list into readable titles below -- no second widget, count, or heading. */
+/* The record's outline is presentation, never document content. At compact viewport widths it is
+   a literal miniature outline: one horizontal rule per heading. A rule reveals its title on
+   hover/focus and follows the same link on activation. Enough gutter space promotes the SAME
+   list into readable titles below -- no second widget, count, or heading. An explicit reader
+   collapse is different from that responsive compact form: collapse removes the outline. */
 #contents[hidden] { display: none; }
+body.is-left-collapsed #contents { display: none; }
 #contents {
   position: sticky;
   /* Sticky WITHIN the document's own scroller now: `body` reserves the masthead's height, so this
@@ -393,7 +395,6 @@ header#masthead {
     opacity 160ms ease,
     transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.contents-heading { display: none; }
 .contents-list {
   display: flex;
   flex-direction: column;
@@ -494,26 +495,12 @@ header#masthead {
   #contents {
     transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
   }
-  .contents-heading {
-    display: block;
-    box-sizing: border-box;
-    margin: 0 0 0.35rem;
-    padding: 0 0.45rem 0.42rem;
-    border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
-    color: var(--ink-muted);
-    font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-    font-size: 0.6rem;
-    font-weight: 500;
-    line-height: 1.3;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-  }
-  body.is-left-collapsed .contents-heading { display: none; }
   body:not(.is-left-collapsed) .contents-list {
     display: block;
-    max-height: calc(100dvh - var(--masthead-height, 3.25rem) - 4rem);
+    box-sizing: border-box;
+    max-height: calc(100dvh - var(--masthead-height, 3.25rem) - 2.4rem);
     overflow-y: auto;
-    padding: 0;
+    padding: 0.55rem 0.9rem 1.2rem;
     /* Reset the body leading on the list itself: the link's inline strut otherwise keeps
        wrapped titles at the document's 1.72 rhythm even when the label has tighter leading. */
     line-height: 1em;
@@ -528,7 +515,7 @@ header#masthead {
     box-sizing: border-box;
     width: 100%;
     min-height: 1.35rem;
-    padding: 0.2rem 0.3rem 0;
+    padding: 0.2rem 0.9rem 0;
   }
   .contents-scroll-cues[hidden],
   body:not(.is-left-collapsed) .contents-scroll-cue[hidden] { display: none; }
@@ -557,7 +544,7 @@ header#masthead {
   body:not(.is-left-collapsed) .contents-link {
     height: auto;
     border-left: 1px solid transparent;
-    padding: 0.32rem 0.45rem;
+    padding: 0.28rem 0.4rem;
     text-align: left;
   }
   body:not(.is-left-collapsed) .contents-link::before { display: none; }
@@ -1758,6 +1745,7 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
     --measure-xpad: 1rem;
     padding-left: 3.25rem;
   }
+  body.is-left-collapsed .measure { padding-left: var(--measure-xpad); }
   #contents {
     transform: translateX(calc(-100% - 0.55rem));
   }
@@ -1832,8 +1820,8 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
    See the step-not-taper note on `--right-reserve` below for why this is not a `min()`. */
 body {
   --contents-compact-width: 1.5rem;
-  /* Compact by default; the reader's own width once there is a lane for it and they have not
-     folded it away (the `@media (min-width: 72rem)` block). */
+  /* Responsively compact by default; the reader's own width once there is a lane for it and they
+     have not removed it (the `@media (min-width: 72rem)` block). */
   --left-outline-width: var(--contents-compact-width);
   /* One physical edge for the left pane's two occupants. Contents supplies its expanded or
      compact width; document navigation substitutes the same stored full width while it is up. */
@@ -1845,6 +1833,10 @@ body {
   padding-left: var(--left-reserve);
   transition: padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+/* COLLAPSED MEANS ABSENT. The responsive miniature above is useful when the viewport decides
+   there is no title lane; it is not what the reader asked for when they explicitly folded the
+   pane. Zero the geometry as well as the paint so the document gets every pixel back. */
+body.is-left-collapsed { --left-outline-width: 0px; }
 /* A STEP, NOT A TAPER, and the difference is a defect I shipped for one run.
    Written as `min(paneWidth, spaceLeft)` the reservation SHRANK as the window narrowed while the
    pane kept its own width -- so at 760px the page reserved 344px for a 352px pane and the prose
@@ -1863,6 +1855,10 @@ body.is-dock-open {
   );
 }
 body.is-left-open {
+  /* Documents REPLACES contents in the left navigation pane. Body padding below already reserves
+     the document occupant, so leaving the hidden outline's width in `.measure` charges for the
+     same pane twice and creates a pane-wide blank lane. */
+  --left-outline-width: 0px;
   --left-visible-width: min(var(--left-pane-width, 16rem), 100vw);
   --left-reserve: clamp(
     0px,
@@ -2154,6 +2150,7 @@ body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accen
   body:not(.is-left-open) #contents-resize,
   #contents-toggle { display: none; }
 }
+body.is-left-collapsed:not(.is-left-open) #contents-resize { display: none; }
 
 #contents-toggle {
   position: fixed;

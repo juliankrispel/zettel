@@ -221,8 +221,8 @@ describe("collapse belongs to the left pane alone", () => {
   });
 
   test("a collapsed left pane still reports the width it will return to", () => {
-    // Collapsed is a rendering state (the compact outline), not a width of zero. Zeroing the
-    // custom property here would lose the reader's chosen width the moment they collapsed.
+    // Collapsed is absent from the rendered geometry, but the preference still remembers the
+    // width to restore. Zeroing this custom property would lose the reader's chosen width.
     const collapsed: PaneMetrics = { leftWidth: 300, rightWidth: 352, leftCollapsed: true };
     expect(cssVariablesFor(collapsed)).toEqual({ "--left-pane-width": "300px", "--pane-width": "352px" });
   });
