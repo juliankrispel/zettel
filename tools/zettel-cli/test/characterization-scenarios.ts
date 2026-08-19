@@ -71,6 +71,21 @@ const PNG_1X1_BASE64 =
 // Buffer.from("hello").toString("base64") -- an ordinary text file, for image's bad-format refusal.
 const TEXT_HELLO_BASE64 = "aGVsbG8=";
 
+// A question posed via the structured door: an outer list, the question list-item (kind=question
+// applied separately, by `mark`, below), a nested list, and two option list-items. Mirrors
+// question-rule.test.ts's own `seeded()` fixture literally (same labels, same text) -- born via
+// `append --blocks -` since the markdown door flattens nesting and cannot express this shape.
+// Birth order under `init`'s own paragraph (block 0): L=1 (list), Q=2 (question list-item),
+// OPTS=3 (list), "Ship now"=4 (option), "Wait a week"=5 (sibling option) -- confirmed empirically
+// against a real record before being relied on here as $BLOCK:2/$BLOCK:4.
+const QUESTION_BLOCKS = JSON.stringify([
+  { kind: "list", id: "L" },
+  { kind: "list-item", id: "Q", parent: "L", text: "Ship it now, or wait?" },
+  { kind: "list", id: "OPTS", parent: "Q" },
+  { kind: "list-item", parent: "OPTS", text: "Ship now" },
+  { kind: "list-item", parent: "OPTS", text: "Wait a week" },
+]);
+
 const DIR = "record.zettel";
 
 // ---- tiny CliStep builders, kept local (plain data, no magic) -------------------------------
@@ -568,13 +583,81 @@ const MARK: readonly Scenario[] = [
   },
 ];
 
-// ---- rule -- DEFERRED TO TASK 3 ----------------------------------------------------------------
-// Per the Task 2 brief: "the brief defers its scenarios to Task 3 -- leave SCENARIOS with the
-// other eleven verbs' scenarios complete and a clearly marked empty slot/comment for rule (do
-// not guess its flags)." Task 3 Step 1's mini-census (spec Q1) reads cmdRule/Client.rule/
-// buildQuestionRuling and question-rule.test.ts, records the door value, refusal set, and
-// receipt template, and appends `rule`'s scenarios (>= success-basic + one refusal) here.
-const RULE: readonly Scenario[] = [];
+// ---- rule (4) --------------------------------------------------------------------------------
+// Task 3 Step 1 mini-census (cmdRule -- index.ts ~1624-1639; Client.rule -- client-core.ts:1110;
+// buildQuestionRuling -- packages/marginalia/src/comments.ts:271-324; question-rule.test.ts):
+//
+//   * door value: "rule", a literal threaded cmdRule -> Client.rule("rule") -> commit("rule").
+//     No door forking (unlike append's markdown/blocks split) -- one call site, one door string.
+//   * txn count: exactly ONE file per successful rule. `buildQuestionRuling` composes all three
+//     acts (chosen on the option, status=decided on the question, a comment thread + mentioning
+//     reply summoning the asker) into a SINGLE `tx()` (comments.ts:321), and `cmdRule` calls
+//     `writeTxn` once (index.ts:1637) -- confirmed empirically (one new txn file per rule) and
+//     independently asserted by question-rule.test.ts's own "writes ONE transaction" test.
+//   * refusals, door vs builder:
+//       - requireBodyBlock (DOOR, index.ts:92, door="rule") -- the ordinary "no such handle" /
+//         wrong-grain refusals every other verb's addressing choke shares.
+//       - requireQuestionParent (DOOR, index.ts:122) -- two further refusals, both door-side,
+//         before any allocator touch: "is not an option of a question — it has no two-hop
+//         parent chain ..." (either of the two hops -- option's parent, that list's own parent
+//         -- is missing or resolves to nothing), and "'s effective parent ... does not carry a
+//         live kind=question mark ..." (both hops resolve to a real block, but that block's own
+//         `kind=question` claim is absent or was retired).
+//       - buildQuestionRuling itself (BUILDER, comments.ts:280/285/293) -- "not in the same
+//         document slot" (question/option paths diverge -- a cell-question cross-slot case),
+//         "was removed from this record" / "was never seen in this record" (isDeleted / dead
+//         offset on a caller-supplied target that passed the door's own liveness check moments
+//         earlier but died before the builder re-resolved it). Reaching these needs either a
+//         table-cell path or genuine cross-replica staleness between the door's read and the
+//         builder's own re-resolution -- out of scope for this harness's sequential CliStep
+//         model (question-rule.test.ts's own "refused rule leaves txns byte-for-byte" case for a
+//         REMOVED option never reaches this layer either -- requireBodyBlock's grain-generic
+//         "no such handle" refusal fires first, from the dead handle, before requireQuestionParent
+//         or the builder ever run).
+//   * receipt template (success): "ruled <option-handle> → <question-handle> decided, summoned
+//     <asker> in thread <thread-handle>" + actingSuffix().
+//   * flags: none beyond the `-m <message>` every write verb shares; `rest[0]` (the option
+//     handle) is required or `usage()` fires (index.ts:1893).
+const RULE: readonly Scenario[] = [
+  {
+    verb: "rule", name: "success-basic",
+    seed: [
+      init(),
+      step(["append", "--blocks", "-", DIR], "julian", { input: QUESTION_BLOCKS }),
+      markSet("$BLOCK:2", "kind=question"),
+    ],
+    act: step(["rule", DIR, "$BLOCK:4"], "julian"),
+    expectedDoors: ["rule"],
+  },
+  {
+    verb: "rule", name: "refuse-no-structure",
+    // init's own birth block: no declared parent at all -- the first of the two hops has
+    // nothing to walk. Mirrors question-rule.test.ts's "rule refuses a plain paragraph" case.
+    seed: [init()],
+    act: step(["rule", DIR, "$BLOCK:0"], "julian"),
+    expectedDoors: [],
+  },
+  {
+    verb: "rule", name: "refuse-kind-retired",
+    // Both hops resolve -- the option's parent chain genuinely leads to `question` -- but the
+    // kind=question claim that made it a question is gone (set, then unset). Exercises the
+    // SECOND requireQuestionParent refusal, not the structural one above.
+    seed: [
+      init(),
+      step(["append", "--blocks", "-", DIR], "julian", { input: QUESTION_BLOCKS }),
+      markSet("$BLOCK:2", "kind=question"),
+      step(["mark", DIR, "$BLOCK:2", "--unset", "kind"], "julian"),
+    ],
+    act: step(["rule", DIR, "$BLOCK:4"], "julian"),
+    expectedDoors: [],
+  },
+  {
+    verb: "rule", name: "refuse-no-such-handle",
+    seed: [init()],
+    act: step(["rule", DIR, "9999.bogusAgentHandle"], "julian"),
+    expectedDoors: [],
+  },
+];
 
 export const SCENARIOS: readonly Scenario[] = [
   ...IMAGE, ...INIT, ...COMMENT, ...REVISE_LEGACY, ...REMOVE,
