@@ -192,12 +192,27 @@ test("table insertion and structural tools are reachable without a pointer", asy
       window.getSelection()?.setPosition(text, 2);
     });
     await page.keyboard.press("ArrowDown");
+    await expect(table.locator("td[data-z-table-cell]").first()).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(table.locator("td.is-cell-selected")).toHaveCount(1);
+    await page.keyboard.press("ArrowDown");
     await expect(table.locator("td[data-z-table-cell]").nth(3)).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await expect(table.locator("td[data-z-table-cell]").first()).toBeFocused();
     await page.keyboard.press("ArrowRight");
     await expect(table.locator("td[data-z-table-cell]").nth(1)).toBeFocused();
     await page.keyboard.press("ArrowLeft");
+    await expect(table.locator("td[data-z-table-cell]").first()).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(table.locator("td.is-cell-selected")).toHaveCount(0);
+    await table.locator("td[data-z-table-cell]").first().evaluate((cell) => {
+      const text = cell.querySelector("p")?.firstChild;
+      if (!(text instanceof Text)) throw new Error("first table cell has no text");
+      window.getSelection()?.setPosition(text, 2);
+    });
+    await page.keyboard.press("ArrowRight");
     await expect(table.locator("td[data-z-table-cell]").first()).toBeFocused();
 
     await page.keyboard.press("Alt+F10");

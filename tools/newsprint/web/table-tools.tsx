@@ -167,57 +167,7 @@ const rangeIds = (live: readonly PositionId[], a: PositionId, b: PositionId): re
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
-type ArrowDirection = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
-
-const editableHostAt = (cell: HTMLTableCellElement, node: Node | null): HTMLElement | null => {
-  const element = elementFrom(node);
-  const nested = element?.closest<HTMLElement>("[data-z-slot][contenteditable='true']") ?? null;
-  if (nested !== null && cell.contains(nested)) return nested;
-  return cell.matches("[data-z-slot][contenteditable='true']") ? cell : null;
-};
-
-/**
- * Keep ordinary text editing inside a cell. An unmodified arrow becomes spatial navigation only
- * at the corresponding text/visual-line edge. Chromium supplies client rects for the vertical
- * case; the document-edge fallback keeps the same rule deterministic in layout-free DOMs.
- */
-export const caretAtCellEdge = (cell: HTMLTableCellElement, direction: ArrowDirection): boolean => {
-  const doc = cell.ownerDocument;
-  const selection = doc.defaultView?.getSelection() ?? null;
-  if (selection === null || !selection.isCollapsed || selection.rangeCount !== 1) return false;
-  const caret = selection.getRangeAt(0);
-  const editable = editableHostAt(cell, caret.startContainer);
-  if (editable === null) return false;
-
-  const before = doc.createRange();
-  before.selectNodeContents(editable);
-  const after = before.cloneRange();
-  try {
-    before.setEnd(caret.startContainer, caret.startOffset);
-    after.setStart(caret.endContainer, caret.endOffset);
-  } catch {
-    return false;
-  }
-  const atStart = before.toString().length === 0;
-  const atEnd = after.toString().length === 0;
-  if (direction === "ArrowLeft") return atStart;
-  if (direction === "ArrowRight") return atEnd;
-  if ((direction === "ArrowUp" && atStart) || (direction === "ArrowDown" && atEnd)) return true;
-
-  // A one-line cell should move vertically from any character column. In multi-line rich text,
-  // only the first/last visual line crosses the cell boundary. Range#getClientRects is absent in
-  // jsdom, so layout-free callers conservatively keep native movement unless at a document edge.
-  if (typeof before.getClientRects !== "function" || typeof after.getClientRects !== "function") return false;
-  const beforeRects = [...before.getClientRects()].filter((rect) => rect.width > 0 || rect.height > 0);
-  const afterRects = [...after.getClientRects()].filter((rect) => rect.width > 0 || rect.height > 0);
-  const line = direction === "ArrowUp"
-    ? (afterRects[0] ?? beforeRects[beforeRects.length - 1])
-    : (beforeRects[beforeRects.length - 1] ?? afterRects[0]);
-  if (line === undefined) return false;
-  return direction === "ArrowUp"
-    ? !beforeRects.some((rect) => rect.top < line.top - 1)
-    : !afterRects.some((rect) => rect.top > line.top + 1);
-};
+type CellMode = "editing" | "selecting";
 
 export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   const { host } = opts;
@@ -231,11 +181,13 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   const schedule = opts.schedule ?? ((run: () => void) => requestAnimationFrame(run));
   let context: TableContext | null = null;
   let selected: CellSelection | null = null;
+  let cellMode: CellMode = "editing";
   let preservingFocus = false;
   let preservingTableSelection = false;
   let draggingCells = false;
   let focusRequest = 0;
   let selectedTable: PositionId | null = null;
+  let editingArrowGuard: { cell: HTMLTableCellElement; range: Range; focused: HTMLElement } | null = null;
 
   const fail = (error: unknown): void => {
     if (opts.onError !== undefined) opts.onError(error);
@@ -288,7 +240,9 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       cell.classList.remove("is-cell-selected", "is-cell-active");
     }
     const axes = selectedAxes(next);
-    for (const row of axes.rows) for (const column of axes.columns) cellWith(host, next.island, row, column)?.classList.add("is-cell-selected");
+    if (cellMode === "selecting") {
+      for (const row of axes.rows) for (const column of axes.columns) cellWith(host, next.island, row, column)?.classList.add("is-cell-selected");
+    }
     cellWith(host, next.island, selected?.focusRow ?? next.row, selected?.focusColumn ?? next.column)?.classList.add("is-cell-active");
   };
   const position = (cell: HTMLTableCellElement): void => {
@@ -304,6 +258,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   const hide = (): void => {
     context = null;
     selected = null;
+    cellMode = "editing";
     selectedTable = null;
     shell.classList.remove("is-open");
     render(null, shell);
@@ -329,6 +284,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       onSelectTable={() => {
         focusRequest++;
         selected = null;
+        cellMode = "editing";
         selectedTable = next.island;
         for (const cell of host.querySelectorAll("td.is-cell-selected, td.is-cell-active")) cell.classList.remove("is-cell-selected", "is-cell-active");
         writeTableSelection(next.table);
@@ -409,6 +365,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       const cell = cellWith(host, island, row, column);
       if (cell === null) { hide(); return; }
       preservingFocus = true;
+      cellMode = "editing";
       writeCaret(cell, atEnd);
       queueMicrotask(() => { preservingFocus = false; });
       selected = { island, anchorRow: row, anchorColumn: column, focusRow: row, focusColumn: column };
@@ -416,6 +373,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     });
   };
   const extendTo = (next: TableContext): void => {
+    cellMode = "selecting";
     if (selected === null || !same(selected.island, next.island)) {
       selected = { island: next.island, anchorRow: context?.row ?? next.row, anchorColumn: context?.column ?? next.column, focusRow: next.row, focusColumn: next.column };
     } else selected = { ...selected, focusRow: next.row, focusColumn: next.column };
@@ -450,7 +408,11 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     if (!(event.target instanceof Node)) return;
     const editor = opts.editor();
     const next = editor === null ? null : tableContextAt(editor.doc, event.target);
-    if (next !== null) { show(next.cell, !preservingFocus); return; }
+    if (next !== null) {
+      if (!preservingFocus) cellMode = "editing";
+      show(next.cell, !preservingFocus);
+      return;
+    }
     if (!shell.contains(event.target)) hide();
   };
   const onSelectionChange = (): void => {
@@ -459,6 +421,9 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     const next = editor === null ? null : tableContextAt(editor.doc, node);
     if (next !== null) {
       selectedTable = null;
+      if (!preservingFocus && cellMode === "editing") {
+        selected = { island: next.island, anchorRow: next.row, anchorColumn: next.column, focusRow: next.row, focusColumn: next.column };
+      }
       show(next.cell, selected === null);
     }
   };
@@ -472,6 +437,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     selectedTable = null;
     draggingCells = true;
     if (!event.shiftKey) {
+      cellMode = "editing";
       selected = { island: next.island, anchorRow: next.row, anchorColumn: next.column, focusRow: next.row, focusColumn: next.column };
       show(next.cell);
       return;
@@ -490,6 +456,40 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     extendTo(next);
   };
   const stopDragging = (): void => { draggingCells = false; };
+  const rememberEditingSelection = (cell: HTMLTableCellElement): void => {
+    if (editingArrowGuard !== null) return;
+    const selection = doc.defaultView?.getSelection() ?? null;
+    if (selection === null || selection.rangeCount !== 1) return;
+    editingArrowGuard = {
+      cell,
+      range: selection.getRangeAt(0).cloneRange(),
+      focused: doc.activeElement instanceof HTMLElement ? doc.activeElement : cell,
+    };
+  };
+  const restoreEscapedEditingSelection = (): void => {
+    const guard = editingArrowGuard;
+    editingArrowGuard = null;
+    if (guard === null || !guard.cell.isConnected) return;
+    const selection = doc.defaultView?.getSelection() ?? null;
+    if (selection === null || selection.rangeCount !== 1) return;
+    const anchorStayed = selection.anchorNode !== null && guard.cell.contains(selection.anchorNode);
+    const focusStayed = selection.focusNode !== null && guard.cell.contains(selection.focusNode);
+    if (anchorStayed && focusStayed) return;
+
+    // Chromium's native arrow handling can jump between adjacent contenteditables. Editing
+    // mode owns one cell, so keep useful native movement within it and reject only that leak.
+    preservingFocus = true;
+    (guard.cell.contains(guard.focused) ? guard.focused : guard.cell).focus({ preventScroll: true });
+    selection.removeAllRanges();
+    selection.addRange(guard.range);
+    const editor = opts.editor();
+    const restored = editor === null ? null : tableContextAt(editor.doc, guard.cell);
+    if (restored !== null) {
+      selected = { island: restored.island, anchorRow: restored.row, anchorColumn: restored.column, focusRow: restored.row, focusColumn: restored.column };
+      show(guard.cell);
+    }
+    queueMicrotask(() => { preservingFocus = false; });
+  };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && event.target instanceof Node && shell.contains(event.target)) {
       const cell = context?.cell ?? null;
@@ -502,6 +502,22 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     if (from === null) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
       focusCell(from.island, from.row, from.column);
+      return;
+    }
+    if (event.key === "Escape" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      cellMode = "selecting";
+      selected = { island: from.island, anchorRow: from.row, anchorColumn: from.column, focusRow: from.row, focusColumn: from.column };
+      show(from.cell);
+      return;
+    }
+    if (cellMode === "selecting" && event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      cellMode = "editing";
+      selected = { island: from.island, anchorRow: from.row, anchorColumn: from.column, focusRow: from.row, focusColumn: from.column };
+      show(from.cell);
       return;
     }
     if (event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -536,7 +552,13 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       && (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight")
       ? event.key
       : null;
-    if (plainArrow !== null && caretAtCellEdge(from.cell, plainArrow)) {
+    const editingArrow = !event.altKey && !event.ctrlKey && !event.metaKey
+      && (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight");
+    if (cellMode === "editing" && editingArrow) {
+      rememberEditingSelection(from.cell);
+      return;
+    }
+    if (cellMode === "selecting" && plainArrow !== null) {
       const ri = from.rows.findIndex((id) => same(id, from.row));
       const ci = from.columns.findIndex((id) => same(id, from.column));
       let row = ri, column = ci;
@@ -544,14 +566,14 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       else if (plainArrow === "ArrowDown") row += from.merge?.rowSpan ?? 1;
       else if (plainArrow === "ArrowLeft") column--;
       else column += from.merge?.colSpan ?? 1;
+      event.preventDefault();
+      event.stopPropagation();
       if (row >= 0 && column >= 0 && row < from.rows.length && column < from.columns.length) {
-        event.preventDefault();
-        event.stopPropagation();
         moveFocus(from, from.rows[row]!, from.columns[column]!, false, plainArrow === "ArrowLeft" || plainArrow === "ArrowUp");
       }
       return;
     }
-    if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (cellMode !== "selecting" || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
     const ri = from.rows.findIndex((id) => same(id, selected?.focusRow ?? from.row));
     const ci = from.columns.findIndex((id) => same(id, selected?.focusColumn ?? from.column));
     let row = ri, column = ci;
@@ -560,10 +582,15 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     else if (event.key === "ArrowLeft") column--;
     else if (event.key === "ArrowRight") column++;
     else return;
-    if (row < 0 || column < 0 || row >= from.rows.length || column >= from.columns.length) return;
     event.preventDefault();
     event.stopPropagation();
+    if (row < 0 || column < 0 || row >= from.rows.length || column >= from.columns.length) return;
     moveFocus(from, from.rows[row]!, from.columns[column]!, true);
+  };
+  const onKeyUp = (event: KeyboardEvent): void => {
+    if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      restoreEscapedEditingSelection();
+    }
   };
   const reposition = (): void => { if (context !== null) position(context.cell); };
   let mutationQueued = false;
@@ -592,6 +619,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   doc.addEventListener("pointerup", stopDragging, true);
   doc.addEventListener("pointercancel", stopDragging, true);
   doc.addEventListener("keydown", onKeyDown, true);
+  doc.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("resize", reposition);
   window.addEventListener("scroll", reposition, true);
 
@@ -604,6 +632,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     doc.removeEventListener("pointerup", stopDragging, true);
     doc.removeEventListener("pointercancel", stopDragging, true);
     doc.removeEventListener("keydown", onKeyDown, true);
+    doc.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("resize", reposition);
     window.removeEventListener("scroll", reposition, true);
     render(null, shell);

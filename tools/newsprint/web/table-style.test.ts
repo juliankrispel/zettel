@@ -12,3 +12,7 @@ test("merged source documents read as one continuous cell rather than nested min
   expect(adjacentSlots).not.toMatch(/padding(?:-top)?:/);
   expect(adjacentSlots).not.toMatch(/margin(?:-top)?:/);
 });
+
+test("selected-cell mode hides the dormant editing caret", () => {
+  expect(css).toMatch(/td\.is-cell-selected[^}]*caret-color:\s*transparent/s);
+});
