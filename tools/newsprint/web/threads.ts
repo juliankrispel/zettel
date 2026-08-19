@@ -29,6 +29,7 @@ export interface ThreadClassification {
 interface ThreadCacheEntry {
   readonly lineage: symbol;
   readonly markOps: Doc["markOps"];
+  readonly unplaced: Doc["unplaced"];
   readonly store: Doc["store"];
   readonly liveLength: number;
   readonly fullLength: number;
@@ -130,8 +131,17 @@ const viewOf = (t: Thread): ThreadView => {
   return { thread: t, orphaned, resolved: t.resolved, open: !t.resolved && !orphaned };
 };
 
+// Spec unplaced-islands §1.2/§2: an `island-file` (a new filing) or an `island`-change
+// (resolve/reopen/react) on an UNPLACED thread touches NEITHER `d.store` NOR `d.markOps` -- it
+// only replaces `d.unplaced` with a fresh `Map` (`applyOp`'s unplaced branches always mint one,
+// even for a single changed entry, so reference equality is exact, matching the `markOps` check
+// beside it). Before this thread could exist, EVERY thread-relevant op touched the store (a
+// splice) or `markOps` (a mark), so this key never needed a third field. Without it, resolving
+// or reacting to an unplaced thread is invisible to this cache: `entry.markOps === d.markOps`
+// still matches the pre-resolve entry, and the STALE classification (still "open", still
+// unreacted) is returned outright -- `pureEditFromPrevious` is never even reached to decline it.
 const cacheEntryFor = (d: Doc): ThreadCacheEntry | undefined =>
-  threadCache.get(d.store.lineage)?.find((entry) => entry.markOps === d.markOps);
+  threadCache.get(d.store.lineage)?.find((entry) => entry.markOps === d.markOps && entry.unplaced === d.unplaced);
 
 const atomText = (run: Run, index: number): string => {
   if (run.kind === "text") return run.text[index] ?? "";
@@ -185,10 +195,12 @@ const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | De
   // `mark-log-changed` for an unrelated document, whose mark log also differs. Neither clause
   // alone separates them; the store-identity test does.
   //
-  // SAME STORE OBJECT ⇒ the mark log, and only the mark log, moved. A doc matching on `markOps`
-  // too would have been served by `cacheEntryFor` above and never reached here — and
-  // `previousThreadEntry` is always the most recently remembered entry, which is the last thing
-  // the LRU evicts, so "cached entry gone but store identical" is not a state this can be in.
+  // SAME STORE OBJECT ⇒ the mark log or the unplaced-island map (or both) moved. A doc matching
+  // on `markOps` AND `unplaced` too would have been served by `cacheEntryFor` above and never
+  // reached here — and `previousThreadEntry` is always the most recently remembered entry, which
+  // is the last thing the LRU evicts, so "cached entry gone but store+markOps+unplaced identical"
+  // is not a state this can be in. Either cause gets the identical, correct treatment: decline
+  // and force a full re-read, so this reason string covers both without needing a third.
   if (d.store.lineage === previous.lineage) return declined("mark-log-changed");
   // The store moved, but not by exactly one step from the entry we hold: an unrelated document, or
   // a batch / multi-op arrival (audit row 6, note 2).
@@ -354,6 +366,7 @@ const remember = (
   const entry: ThreadCacheEntry = {
     lineage: d.store.lineage,
     markOps: d.markOps,
+    unplaced: d.unplaced,
     store: d.store,
     liveLength: d.store.liveLength(),
     fullLength: d.store.fullLength(),

@@ -213,7 +213,7 @@ const arbIncBaseRuns: fc.Arbitrary<Run[]> = fc
 // mechanisms shows up as ONE of the two suites failing, not both silently
 // agreeing on a shared bug.
 const runPositionIndexedSequence = (storeFactory: (runs: readonly Run[]) => RunStore, base: readonly Run[], specs: readonly IncOpSpec[]): void => {
-  let d: Doc = { store: storeFactory(base), markOps: [] };
+  let d: Doc = { store: storeFactory(base), markOps: [], unplaced: new Map() };
   const idx = createPositionIndexedMarkIndex(d);
   let prevMarkOpCount = 0;
 
@@ -265,7 +265,7 @@ test("property: position-indexed attrsAt matches attributesAt with a genuine dup
       fc.record({ from: fc.nat({ max: 15 }), span: fc.nat({ max: 5 }), type: fc.constantFrom("bold", "link"), value: fc.constantFrom("x", "y", true) }),
       fc.record({ at: fc.nat({ max: 15 }), len: fc.nat({ max: 3 }) }), // a splice between the two addMarks
       (base, first, second, splice) => {
-        let d: Doc = { store: sumTree(base), markOps: [] };
+        let d: Doc = { store: sumTree(base), markOps: [], unplaced: new Map() };
         const idx = createPositionIndexedMarkIndex(d);
         const dupId = pid("dup", 0);
 
@@ -318,7 +318,7 @@ test("property: position-indexed attrsAt matches attributesAt with a genuine dup
 // requires the live +1 "after" bias, which is what this witness pins.)
 test("overlap: resolved-value inversion inside an orderKey tie group (after/before bias neighbors) is not omitted", () => {
   // Base a,b,c,d,e,f (base:0..5).
-  let d: Doc = { store: sumTree([text(pid("base", 0), "abcdef")]), markOps: [] };
+  let d: Doc = { store: sumTree([text(pid("base", 0), "abcdef")]), markOps: [], unplaced: new Map() };
   const idx = createPositionIndexedMarkIndex(d);
   // mx: a leading mark (orderKey 0) whose only job is to shift indices so the strict
   //     binary search's mid lands on the after-biased start and moves LEFT past mb.

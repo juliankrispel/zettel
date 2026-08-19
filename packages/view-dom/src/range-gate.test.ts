@@ -58,7 +58,7 @@ const flatRuns = (agentId: string, n = BLOCK_COUNT): Run[] => {
   }
   return runs;
 };
-const flatDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [] });
+const flatDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [], unplaced: new Map() });
 const blockText = (i: number): string => " " + charFor(i).repeat(LEAF - 1); // marker (literal space) + this block's text
 
 // The cross-block span shared by Gates 1 & 2: starts mid-block-2's text (block 2's OWN

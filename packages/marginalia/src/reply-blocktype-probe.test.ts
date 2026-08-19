@@ -1,7 +1,7 @@
 import { test, expect, beforeAll } from "vitest";
 import {
   doc, marker, text, spliceAt, tx, createAllocator, apply, positionCount, offsetOf,
-  turnInto, blockTypeAt, type Doc, type PositionId,
+  turnInto, blockTypeAt, parsePositionId, requireIsland, emptyDoc, type Doc, type PositionId,
 } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { buildComment, buildReplyRich, readThreads, type InlinePara } from "./index.js";
@@ -23,15 +23,12 @@ const seedThread = () => {
   return { doc: apply(base, txn), handle };
 };
 
-// The thread's body slot, found the way comments.ts's own `bodyDocOf` finds it.
-const bodyOf = (d: Doc, threadHandle: string): Doc => {
-  const [counter, agentB64] = threadHandle.split(".");
-  const agent = Buffer.from(agentB64!, "base64url").toString("utf8");
-  for (const r of d.store.runs())
-    if (r.kind === "island" && r.id.agent === agent && r.id.counter === Number(counter))
-      return r.slots["body"]!;
-  throw new Error("body slot not found");
-};
+// The thread's body slot, found the way comments.ts's own `bodyDocOf` finds it: through the
+// resolution seam (spec §2), which checks `doc.unplaced` before falling back to the placed
+// store walk -- `buildComment` now files unplaced, so a hand-rolled `store.runs()` scan would
+// never find the island at all.
+const bodyOf = (d: Doc, threadHandle: string): Doc =>
+  requireIsland(d, parsePositionId(threadHandle)).island.slots["body"] ?? emptyDoc();
 
 const para = (t: string): InlinePara[] => [{ text: t, spans: [] }];
 

@@ -2,6 +2,12 @@ import { test, expect, type Page } from "@playwright/test";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { readDir, writeTxn } from "../../zettel-cli/src/doc-io.ts";
 import { startSession as start, txnNames, waitUntilReady, zettel, type Session } from "./harness.ts";
+import {
+  anchorAt, doc as emptyDoc, marker, materialize, positionCount, serializePositionId, spliceAt, tx,
+  type Doc, type Op, type PositionId,
+} from "@zettel/model";
+import { MARGINALIA } from "@zettel/marginalia";
+import { COMMENT_MARK, commentThreadIsland } from "@zettel/island-comment";
 
 // ROW 68: THE HIDDEN-REGION CARVE, ON THE ARM jsdom CANNOT REACH.
 //
@@ -23,11 +29,24 @@ import { startSession as start, txnNames, waitUntilReady, zettel, type Session }
 // FRONT of the region. The records this guard exists for are the ones already written — so the
 // fixture reproduces exactly how they were made, by appending prose at the document's true end
 // (`positionCount`) after a comment existed, through the same `Client` door the CLI writes
-// through. A hand-forged transaction would prove nothing about a record anyone actually has.
+// through. A hand-forged transaction would prove nothing about a record anyone actually has —
+// UNLESS the shape it forges is no longer reachable any other way, which is exactly what
+// happened next (see `buildScene`'s comment below): a hand-forged transaction became the only
+// way to build this fixture at all.
 const startSession = (): Promise<Session> => start({ prefix: "newsprint-hidden-region-e2e-", seat: "agent" });
 
 /** The thread's opening reply, asserted verbatim by the CLI read-back. */
 const THREAD_TEXT = "a thread that must survive an ordinary prose delete";
+
+// The offset range of `text`'s first occurrence in `d`'s materialized reading — `zettel comment`'s
+// own resolution (`requireBodyBlock`) spans a whole block the same way; this mirrors it for a
+// fixture that never goes through that CLI path. Named for what it does, not what it stands in
+// for: this is not a hidden-span search, just an anchor-range lookup.
+const anchorRangeFor = (d: Doc, text: string): { from: number; to: number } => {
+  const from = materialize(d).indexOf(text);
+  if (from === -1) throw new Error(`fixture doc does not contain ${JSON.stringify(text)}`);
+  return { from, to: from + text.length };
+};
 
 /**
  * Build the scene: paragraph "hello", a comment on it, paragraph "world".
@@ -40,6 +59,26 @@ const THREAD_TEXT = "a thread that must survive an ordinary prose delete";
  *             region stays where `buildComment` put it: last. Nothing hidden lies between the
  *             two paragraphs, and the control below proves the ordinary merge still happens.
  *
+ * FIXTURE-VS-VERB (fix round 1, Task 13's e2e finding): `strand: true` used to file its comment
+ * through the live `zettel comment` verb, same as `strand: false`. That verb now runs through
+ * `buildComment` (spec unplaced-islands §4), which files EVERY new thread unplaced — no
+ * position, no splice, no marginalia region, by construction (G3). For `strand: false` that is
+ * fine: the CONTROL never wanted a region between "hello" and "world" in the first place, and an
+ * unplaced thread produces that exact "nothing hidden" shape for a different, equally valid
+ * reason. For `strand: true` it is fatal: the whole point of THIS shape is a thread that DOES
+ * occupy a body position, stranded behind later prose, which is what `carveFor` exists to step
+ * around. A verb that can no longer place anything cannot build that fixture anymore, at all —
+ * so `strand: true` now hand-forges the placed shape directly (marginalia marker + island,
+ * spliced into the body, plus the SAME anchor-mark composition the pre-migration `buildComment`
+ * used — see `tools/collab-proto/test/append-body-end.test.ts`'s `withPlacedComment`, the
+ * reference this mirrors), then replies into it through the ordinary, placement-agnostic reply
+ * seam (`Client.replyMarkdown` — Task 7's migration made `bodyDocOf`/`applyToSlot` resolve a
+ * reply identically whether the thread they target is placed or not, so this is not a special
+ * path, just the normal one pointed at a placed island). This is not a step down in fidelity:
+ * "the records this guard exists for are the ones already written" is now true in the strongest
+ * sense available — nothing running today can write one, so nothing but a hand-forged
+ * transaction can prove the guard still protects it.
+ *
  * The legacy write uses its own seat (`legacy-writer`), never the session's: two writers minting
  * counters on ONE seat is the double-spend hazard `CLAUDE.md` names, and a fixture has no
  * business manufacturing it.
@@ -51,19 +90,48 @@ const buildScene = (s: Session, strand: boolean): void => {
   };
   append("hello");
 
-  const handles = zettel(["read", s.rec, "--handles"], s.home).stdout;
-  const line = handles.split("\n").find((l) => l.includes("hello"));
-  if (line === undefined) throw new Error(`no --handles line contains "hello":\n${handles}`);
-  const handle = line.trim().split(/\s+/)[0]!;
-  const commented = zettel(["comment", "--agent", s.seat, s.rec, handle, THREAD_TEXT], s.home);
-  expect(commented.status, `comment: ${commented.stderr || commented.stdout}`).toBe(0);
-
   if (!strand) {
+    const handles = zettel(["read", s.rec, "--handles"], s.home).stdout;
+    const line = handles.split("\n").find((l) => l.includes("hello"));
+    if (line === undefined) throw new Error(`no --handles line contains "hello":\n${handles}`);
+    const handle = line.trim().split(/\s+/)[0]!;
+    const commented = zettel(["comment", "--agent", s.seat, s.rec, handle, THREAD_TEXT], s.home);
+    expect(commented.status, `comment: ${commented.stderr || commented.stdout}`).toBe(0);
     append("world");
     return;
   }
+
   const { baseJson, txns } = readDir(s.rec);
   const legacy = new Client("legacy-writer", baseJson, txns);
+
+  // File the PLACED thread: a `marginalia` marker + an empty `comment-thread` island, spliced at
+  // the body's true end, plus the anchor mark over "hello" — the exact two-op composition
+  // pre-migration `buildComment` minted in one transaction (`insert` + `mark`), just built by
+  // hand because the live door can no longer produce it.
+  let threadId!: PositionId;
+  const filed = legacy.edit((doc, alloc) => {
+    threadId = alloc.alloc(1)[0]!;
+    const { from, to } = anchorRangeFor(doc, "hello");
+    const insert = spliceAt(doc, positionCount(doc), 0, [marker(alloc.alloc(1)[0]!, MARGINALIA), commentThreadIsland(threadId, emptyDoc())]);
+    const mark: Op = {
+      op: "mark",
+      markOp: {
+        id: alloc.alloc(1)[0]!, type: COMMENT_MARK, action: "add",
+        start: anchorAt(doc, from, "before"), end: anchorAt(doc, to, "after"),
+        value: serializePositionId(threadId),
+      },
+    };
+    return tx({ origin: "comment", agent: "legacy-writer" }, insert, mark);
+  }, "e2e-legacy-fixture");
+  writeTxn(s.rec, filed);
+
+  // The opening reply — through the ordinary, placement-agnostic reply seam, so this exercises
+  // the exact same builder a live `zettel comment ... THREAD_TEXT` call would have, just aimed
+  // at a thread that already has a body position.
+  const handle = serializePositionId(threadId);
+  writeTxn(s.rec, legacy.replyMarkdown(handle, THREAD_TEXT, "e2e-legacy-fixture"));
+
+  // "world" lands at the document's true end, behind the region — unchanged from before.
   writeTxn(s.rec, legacy.appendAt("world", legacy.positionCount(), undefined, "e2e-legacy-fixture"));
 };
 

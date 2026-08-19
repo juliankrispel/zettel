@@ -205,6 +205,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "stays in the record, so stdout is only ever the document.\n" +
       "--comments adds the threads; --authors attributes each block;\n" +
       "--show-deleted also reveals retracted threads and replies.\n" +
+      "Threads print stored-placed first (document order), then unplaced\n" +
+      "threads by anchor; list position is not document order in a mixed\n" +
+      "record.\n" +
       "--block reads one named block plus optional neighbouring blocks; --thread\n" +
       "reads one whole conversation. --handles --json gives you one stable block\n" +
       "object per line, including one frozen reading token shared by the snapshot,\n" +

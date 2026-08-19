@@ -89,7 +89,7 @@ const agedRecord = (blocks: number): Doc => {
     runs.push(marker(pid("aged", base), "paragraph"));
     runs.push(text(pid("aged", base + 1), "x".repeat(BLOCK_TEXT_LEN)));
   }
-  return { store: sumTree(runs), markOps: [] };
+  return { store: sumTree(runs), markOps: [], unplaced: new Map() };
 };
 const blockOffset = (index: number): number => index * POSITIONS_PER_BLOCK + 1;
 

@@ -13,6 +13,7 @@ const bodyDoc = (text: string): Doc => ({
     { kind: "text", startId: pid("cc", 1), text, attrs: {} },
   ]),
   markOps: [],
+  unplaced: new Map(),
 });
 
 describe("gloss island — model facet", () => {
@@ -23,7 +24,7 @@ describe("gloss island — model facet", () => {
   });
   test("variant prop round-trips through serialize/deserialize", () => {
     const isl = glossIsland(pid("cc", 10), bodyDoc("slip"), "xrefgloss");
-    const doc: Doc = { store: arrayStore([isl]), markOps: [] };
+    const doc: Doc = { store: arrayStore([isl]), markOps: [], unplaced: new Map() };
     const back = deserialize(serialize(doc));
     const run = [...back.store.runs()].find((r) => r.kind === "island")!;
     expect((run as any).props.variant).toBe("xrefgloss");

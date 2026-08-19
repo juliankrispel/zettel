@@ -21,6 +21,7 @@ const threeParagraphDoc = (): Doc => ({
     marker(pid("base", 128), "paragraph"), text(pid("base", 129), "c".repeat(63)),
   ]),
   markOps: [],
+  unplaced: new Map(),
 });
 
 test("reference-skip: editing block 2's text only touches block 2; blocks 1 and 3 keep their elements", () => {

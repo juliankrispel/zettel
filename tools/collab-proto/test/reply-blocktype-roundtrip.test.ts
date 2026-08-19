@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { serialize, doc, marker, text, pid, tx, turnInto, blockTypeAt, offsetOf, type Doc, type PositionId } from "@zettel/model";
+import {
+  serialize, doc, marker, text, pid, tx, turnInto, blockTypeAt, offsetOf, findIsland,
+  type Doc, type PositionId,
+} from "@zettel/model";
 import { Client } from "../src/client-core.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads } from "@zettel/marginalia";
@@ -19,18 +22,21 @@ const seed = (): string => serialize(doc(
   marker(pid("import/md", 0), "paragraph"), text(pid("import/md", 1), "The quick brown fox jumps"),
 ));
 
-const bodyOf = (d: Doc, threadHandle: string): Doc => {
-  const [counter, agentB64] = threadHandle.split(".");
-  const agent = Buffer.from(agentB64!, "base64url").toString("utf8");
-  for (const r of d.store.runs())
-    if (r.kind === "island" && r.id.agent === agent && r.id.counter === Number(counter))
-      return r.slots["body"]!;
-  throw new Error("body slot not found");
-};
-
 const idOf = (handle: string): PositionId => {
   const [c, agB64] = handle.split(".");
   return { agent: Buffer.from(agB64!, "base64url").toString("utf8"), counter: Number(c) } as PositionId;
+};
+
+// TASK 7/8 FIX: was a hand-rolled `d.store.runs()` scan, which only ever found a PLACED island
+// -- `buildComment` files unplaced now (spec unplaced-islands §4), so the thread this test seeds
+// lives in `doc.unplaced`, never the store, and the scan threw "body slot not found" before the
+// actual claim under test (does a path-scoped mark on an unplaced body slot survive the wire) was
+// ever reached. Routed through `findIsland` -- THE resolution seam (spec §2) -- instead of
+// re-deriving placement-awareness locally; it already returns the right slot for either form.
+const bodyOf = (d: Doc, threadHandle: string): Doc => {
+  const hit = findIsland(d, idOf(threadHandle));
+  if (hit === undefined) throw new Error("body slot not found");
+  return hit.island.slots["body"]!;
 };
 
 test("a blockType mark on a reply block survives serialize -> reload, boundary intact", () => {

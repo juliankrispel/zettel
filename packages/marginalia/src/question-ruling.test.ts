@@ -12,7 +12,7 @@ import { expect, test } from "vitest";
 const seed = (agent: string): { doc: Doc; markerId: PositionId } => {
   const alloc = createAllocator(agent);
   const markerId = alloc.alloc(1)[0]!;
-  const doc: Doc = { store: arrayStore([marker(markerId, "list-item"), text(alloc.alloc(3)[0]!, "opt")]), markOps: [] };
+  const doc: Doc = { store: arrayStore([marker(markerId, "list-item"), text(alloc.alloc(3)[0]!, "opt")]), markOps: [], unplaced: new Map() };
   return { doc, markerId };
 };
 
@@ -76,6 +76,7 @@ const seedQuestion = (agent: string) => {
   const doc: Doc = {
     store: arrayStore([marker(qId, "paragraph"), text(qText, "ask"), marker(oId, "list-item"), text(oText, "yes")]),
     markOps: [],
+    unplaced: new Map(),
   };
   return { doc, alloc, question: { markerOffset: 0, markerId: qId }, option: { markerOffset: 4, markerId: oId } };
 };
@@ -193,6 +194,7 @@ const seedQuestionWithTwoOptions = (agent: string) => {
       marker(oIdB, "list-item", {}, listId), text(oTextB, "no"),
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   return {
     doc, alloc,

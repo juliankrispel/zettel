@@ -77,7 +77,7 @@ const leafOfLiveOffset = (store: RunStore, offset: number): number => {
 const headroomDoc = (): Doc => {
   const runs: Run[] = [marker(pid("b", 0), "paragraph")];
   for (let i = 0; i < 4; i++) runs.push(text(pid("b", 1 + i * 8), "x".repeat(8)));
-  return { store: sumTree(runs), markOps: [] };
+  return { store: sumTree(runs), markOps: [], unplaced: new Map() };
 };
 
 // THE SEAM FIXTURE. marker(1) + text(64): 1 + 64 = 65 > 64, so `chunkRuns` closes the leaf after
@@ -103,6 +103,7 @@ const seamDoc = (): Doc => ({
     marker(pid("b", 65), "paragraph"), text(pid("b", 66), "y".repeat(64)),
   ]),
   markOps: [],
+  unplaced: new Map(),
 });
 
 // LEAF-FULL, and this repo's own realistic prose fixture: marker(1) + text(63) = 64 = LEAF_TARGET

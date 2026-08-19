@@ -7,6 +7,7 @@ const seedThread = (): { doc: Doc; handle: string } => {
   const base: Doc = {
     store: arrayStore([marker(alloc.alloc(1)[0]!, "paragraph"), text(alloc.alloc(4)[0]!, "body")]),
     markOps: [],
+    unplaced: new Map(),
   };
   const built = buildComment(base, "seed", alloc, 1, 5);
   return { doc: apply(base, built.txn), handle: built.handle };

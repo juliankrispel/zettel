@@ -17,7 +17,7 @@ const populated = (): Doc => {
   const markOps: MarkOp[] = [
     { id: pid("a", 6), type: "bold", action: "add", start: { ref: "doc-start", bias: "after" }, end: { ref: "doc-end", bias: "before" } },
   ];
-  return { store: arrayStore([live, dead, para]), markOps };
+  return { store: arrayStore([live, dead, para]), markOps, unplaced: new Map() };
 };
 
 test("allRuns returns exactly what the raw door returns -- the wrapper renames, it does not filter", () => {

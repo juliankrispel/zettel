@@ -11,6 +11,7 @@ export * from "./reading.js";
 export * from "./reading-index.js";
 export * from "./block-link.js";
 export * from "./islands.js";
+export * from "./resolve-island.js";
 // Frozen — see ADR 004.
 export * from "./island-registry.js";
 export * from "./fixtures.js";

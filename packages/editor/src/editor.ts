@@ -147,7 +147,7 @@ export interface Editor {
 const genAgent = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `agent-${Math.random().toString(36).slice(2)}`;
 
-const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, counter: 0 }, "paragraph")]), markOps: [] });
+const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, counter: 0 }, "paragraph")]), markOps: [], unplaced: new Map() });
 
 // One block's identity (its marker's serialized PositionId -- stable across
 // edits, since an edit never changes a live marker's own id), effective

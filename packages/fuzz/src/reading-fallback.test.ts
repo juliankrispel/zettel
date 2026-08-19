@@ -73,7 +73,7 @@ test("probe traffic does not evict the live document's entry", () => {
 test("mark-log-changed: same store, a new markOps array", () => {
   const base = buildAgedRecord(8);
   readingOf(base).blockSpanAt(1); // prime the memo for base.store, uncollected
-  const markOnly: Doc = { store: base.store, markOps: [] };
+  const markOnly: Doc = { store: base.store, markOps: [], unplaced: base.unplaced };
   expect(base.markOps).not.toBe(markOnly.markOps);
   expect(collect(() => { readingOf(markOnly).blockSpanAt(1); })).toEqual(["mark-log-changed"]);
 });

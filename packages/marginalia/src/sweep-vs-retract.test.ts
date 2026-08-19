@@ -18,10 +18,19 @@ import { buildComment, buildRetractThread, readThreads } from "./index.js";
 // edit in which Julian never used the word. The record was honest throughout this incident; the
 // reading was the only thing that lied.
 //
-// THE DISTINCTION IS MECHANISM-DERIVABLE, from the materialized doc and nothing else. A retract
-// splices exactly one position -- the island -- and touches no prose (see buildRetractThread). A
-// sweep is a text delete, so the SAME livenessId also tombstones body text runs. That is the
-// whole test, and it needs no provenance, no txn log, and no trust in a `meta.origin` field.
+// THE DISTINCTION WAS MECHANISM-DERIVABLE, from the materialized doc and nothing else. A retract
+// spliced exactly one position -- the island -- and touched no prose (see buildRetractThread). A
+// sweep was a text delete, so the SAME livenessId also tombstoned body text runs.
+//
+// TASK 7 (spec unplaced-islands, 2026-08-19): the whole SWEEP HALF of that distinction is now
+// unconstructible for a freshly-filed thread, not merely correctly labelled. `buildComment`
+// stopped placing the island in the store at all (spec §4) -- it lives in `doc.unplaced`, which
+// holds no position, so no splice's `deleteIds` can ever name it (this is the writer-side G4
+// this file's own fixtures now prove; the reader-side frozen-fixture version is
+// unplaced-threads.test.ts's G4). "a prose delete that also covers the island is reported as a
+// removal" below is REWRITTEN, not deleted: the claim it makes is now false (there is nothing
+// left to cover), and a stale assertion of the old shape would be exactly the kind of drift this
+// file exists to catch in OTHER code.
 
 beforeAll(() => { registerCommentIsland(); });
 
@@ -66,25 +75,28 @@ const sweepFromProse = (d: Doc, alloc: Allocator): Doc => apply(d, tx(
   spliceAt(d, 3, positionCount(d) - 3, undefined, undefined, undefined, alloc.alloc(1)[0]!),
 ));
 
-test("a prose delete that also covers the island is reported as a removal, not a retraction", () => {
+test("a prose delete that used to reach the island now cannot -- an unplaced thread survives a whole-body sweep untouched", () => {
   const { doc: d, alloc } = seed();
   const t = only(sweepFromProse(d, alloc));
-  expect(t.deleted).toBe(true);
-  expect(t.deletedBy).toBe(AUTHOR);
-  // The honest label: it went with the text around it. Nobody withdrew this conversation.
-  expect(t.removedWithText).toBe(true);
+  // No position, no splice target: the incident's shape is unconstructible for a thread
+  // `buildComment` filed today, not merely mislabelled if it happened.
+  expect(t.deleted).toBe(false);
+  expect(t.removedWithText).toBe(false);
 });
 
-test("the two are told apart by what ELSE the splice removed, not by who ran it", () => {
-  // Same agent, same record, same `deletedBy`. If the reading keyed on the actor -- which is all
-  // `livenessId` carries -- these two would be indistinguishable, which is exactly the defect.
+test("retract and a covering prose sweep are no longer confusable: only retract marks the thread deleted", () => {
+  // Same agent, same record. Before this slice these two were told apart ONLY by
+  // `removedWithText` (both tombstoned the island; the speech act vs. the accident was the only
+  // difference visible in the reading). Now the accident cannot happen at all: the sweep leaves
+  // the thread live, and only the spoken retraction ever marks it deleted.
   const a = seed();
   const retracted = only(apply(a.doc, buildRetractThread(a.doc, AUTHOR, a.alloc, a.handle)));
   const b = seed();
   const swept = only(sweepFromProse(b.doc, b.alloc));
 
-  expect(retracted.deletedBy).toBe(swept.deletedBy);      // same actor
-  expect(retracted.deleted).toBe(swept.deleted);          // same tombstone
-  expect(retracted.removedWithText).toBe(false);          // different ACT
-  expect(swept.removedWithText).toBe(true);
+  expect(retracted.deleted).toBe(true);
+  expect(retracted.deletedBy).toBe(AUTHOR);
+  expect(swept.deleted, "the sweep can no longer reach an unplaced thread").toBe(false);
+  expect(retracted.removedWithText).toBe(false);
+  expect(swept.removedWithText).toBe(false);
 });
