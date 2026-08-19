@@ -122,7 +122,10 @@ test("invert of a path-scoped splice is invertible — the inverse carries the s
   const t = tx({ origin: "a", agent: "a" }, { ...spliceAt(doc(text(pid("b", 0), "x")), 1, 0, [text(pid("a", 0), "Y")]), path });
   const inv = invert(t, d);
   expect(inv.barrier).toBe(false);
-  if (inv.barrier === false) expect(inv.tx.ops[0]!.path).toEqual(path);
+  if (inv.barrier === false) {
+    expect(inv.tx.ops[0]!.op).toBe("splice");
+    if (inv.tx.ops[0]!.op === "splice") expect(inv.tx.ops[0]!.path).toEqual(path);
+  }
 });
 
 // FLIPPED (island-op-undo-barrier, ADR 016): a MIXED transaction is a whole-txn barrier only

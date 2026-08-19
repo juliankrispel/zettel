@@ -226,8 +226,10 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
     const islandType = islandTypeAt(doc, op.path, op.islandId);
     const facet = islandType ? getIslandModel(islandType) : undefined;
     if (facet?.idsInChange) ids.push(...facet.idsInChange(op.change));
+  } else if (op.op === "unplaced-add") {
+    // Unplaced islands carry no position ids; nothing for the allocator.
   }
-  if (op.path) for (const step of op.path) ids.push(step.islandId);
+  if (op.op !== "unplaced-add" && op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;
 };
 

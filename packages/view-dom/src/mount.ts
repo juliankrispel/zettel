@@ -4097,7 +4097,9 @@ export const mount = (
       commit: (txn, origin) => {
         const prefixed: Transaction = {
           meta: txn.meta,
-          ops: txn.ops.map((op): Op => ({ ...op, path: [...prefix, ...(op.path ?? [])] })),
+          // Unplaced-add is doc-level and carries no path; no nested surface mints one today, and if one ever does,
+          // passing it through targets the root doc's collection — the doc-level meaning.
+          ops: txn.ops.map((op): Op => op.op === "unplaced-add" ? op : ({ ...op, path: [...prefix, ...(op.path ?? [])] })),
         };
         applyTxn(prefixed, origin);
       },

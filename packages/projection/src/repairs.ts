@@ -61,7 +61,7 @@ const liveSlots = (r: IslandRun): { slotId: string; slotDoc: Doc }[] =>
 
 const prefixPath = (t: Transaction, path: Path): Transaction => ({
   ...t,
-  ops: t.ops.map((op): Op => ({ ...op, path: [...path, ...(op.path ?? [])] })),
+  ops: t.ops.map((op): Op => op.op === "unplaced-add" ? op : ({ ...op, path: [...path, ...(op.path ?? [])] })),
 });
 
 const cycleOrInvalid = (b: RawBlock, byId: ReadonlyMap<string, RawBlock>): string => {
