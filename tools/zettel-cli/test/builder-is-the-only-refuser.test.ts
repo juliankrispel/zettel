@@ -144,8 +144,11 @@ import { bodyReadings } from "../src/reading.ts";
 // ends in `.zettel`) while being a different string from `foo.zettel` to the case-sensitive
 // `endsWith` `scan()` uses to find records later -- refusing is the only way to never construct
 // that ambiguity. Byte-identity of the move itself is `char-init.test.ts`'s job (4/4 replay,
-// including `meta.time: 0`, unaffected by the swap since `Client.edit` already delegated straight
-// to `commit` -- `birth` calling `commit` directly produces the identical envelope).
+// unaffected by the swap since `Client.edit` already delegated straight to `commit` -- `birth`
+// calling `commit` directly produces the identical envelope). The replay comparison strips
+// `meta.time` for every verb, so it does not by itself pin the spec's literal `meta.time: 0`
+// claim; that pin is asserted separately, raw off disk pre-normalization, by the same file's
+// "init's birth txn claims the literal time 0" test.
 //
 // Task 8's mutation round (`shelf.ts:98`, `if (!base.endsWith(RECORD_SUFFIX) && ...)` ->
 // `if (false && !base.endsWith(RECORD_SUFFIX) && ...)`, 1 match for that anchor confirmed by

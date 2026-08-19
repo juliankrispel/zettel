@@ -846,7 +846,10 @@ export class Client {
   // an otherwise-empty doc. Same origin, same single marker, same caller-claimed time. Routes
   // through `commit` exactly like `edit` does, so the envelope (seq, range token, filename) is
   // unchanged from the `edit`-based path this replaces — verified by char-init's byte-exact
-  // replay, which includes the claimed `meta.time: 0` init never normalizes.
+  // replay. Note the replay comparison strips `meta.time` for every verb (init included), so it
+  // does NOT pin the literal `meta.time: 0` the spec claims init always writes; that pin is
+  // asserted separately, raw off disk pre-normalization, by char-init.test.ts's
+  // "init's birth txn claims the literal time 0" test.
   birth(door: string, time?: number): TxnFile {
     return this.commit((doc: Doc, alloc: Allocator) => {
       const id = alloc.alloc(1)[0]!;
