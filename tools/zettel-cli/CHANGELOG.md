@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.33.3
+
+- A question's Other response now becomes a visible new option and the question's single chosen
+  answer, preserving the asker's existing choices. The append, ruling, attributed reply, and
+  asker mention land atomically, including for questions inside table cells.
+- The Other form now labels its action “Add & choose” so submitting no longer reads like a hidden
+  discussion-only action.
+
 ## 0.33.2
 
 - Newsprint's caret plus now waits for 600 ms of typing-caret stillness before fading in as a

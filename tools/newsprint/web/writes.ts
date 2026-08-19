@@ -43,7 +43,7 @@ import { boundaryAfterBlock } from "@zettel/editor";
 import {
   tableIsland,
 } from "@zettel/island-table";
-import { bodyEndOffset, buildComment, buildReplyRich, parseMentions, RulingRefusedError, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
+import { bodyEndOffset, buildQuestionRuling, parseMentions, RulingRefusedError, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
 import {
   apply,
   marker,
@@ -53,12 +53,14 @@ import {
   pidEquals,
   serializePositionId,
   spliceAt,
+  text,
   tx,
   type Doc,
   type IslandRun,
   type PositionId,
   type Transaction,
 } from "@zettel/model";
+import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import type { PeerRenderBoundary } from "./boundary-render.ts";
@@ -143,9 +145,18 @@ export interface Writer {
   // (@zettel/marginalia's comments.ts) for why they cannot be three separate write-door calls.
   // Returns the thread handle, same shape as `comment` above.
   rule(question: RulingTarget, option: RulingTarget, asker: string, optionText: string): string;
-  /** Store an attributed unlisted answer without changing the question's decision state. */
+  /** Append an attributed unlisted option and choose it without replacing the asker's choices. */
   answerOther(question: RulingTarget, asker: string, answer: string): string;
 }
+
+const questionBlock = (nodes: readonly ChildNode[], question: PositionId): BlockNode | null => {
+  for (const node of nodes) {
+    if (node.kind === "block" && pidEquals(node.id, question)) return node;
+    const found = questionBlock(node.children, question);
+    if (found !== null) return found;
+  }
+  return null;
+};
 
 export const createWriter = (deps: WriteDeps): Writer => {
   const { client, editor, scheduler, post } = deps;
@@ -334,22 +345,41 @@ export const createWriter = (deps: WriteDeps): Writer => {
         if (questionOffset === null) {
           throw new RulingRefusedError("zettel: the question block was never seen in this record — nothing was written.");
         }
-        const anchorOffset = path.length === 0 ? questionOffset : offsetOf(doc, path[0]!.islandId);
-        if (anchorOffset === null) {
-          throw new RulingRefusedError("zettel: the question's containing block was removed — nothing was written.");
+        const questionNode = questionBlock(project(targetDoc).children, question.markerId);
+        const optionsList = questionNode?.children.find((child) => child.blockType === "list" || child.blockType === "ordered-list") ?? null;
+        if (optionsList === null) {
+          throw new RulingRefusedError("zettel: the question's option list is no longer available — nothing was written.");
         }
-        const built = buildComment(doc, client.agent, alloc, anchorOffset, anchorOffset + 1);
-        handle = built.handle;
-        const postComment = apply(doc, built.txn);
-        const reply = buildReplyRich(postComment, client.agent, alloc, built.handle, [{
-          text: `${value} `,
-          spans: [],
-          objects: [{ offset: value.length + 1, seat: asker }],
-        }]);
+        const options = optionsList.children.filter((child) => child.blockType === "list-item");
+        const tail = options[options.length - 1] ?? optionsList;
+        const at = boundaryAfterBlock(targetDoc, serializePositionId(tail.id));
+        if (at === null) {
+          throw new RulingRefusedError("zettel: the question's option boundary could not be resolved — nothing was written.");
+        }
+        const optionId = alloc.alloc(1)[0]!;
+        const textId = alloc.alloc(value.length)[0]!;
+        const insert = spliceAt(targetDoc, at, 0, [
+          marker(optionId, "list-item", {}, optionsList.id),
+          text(textId, value),
+        ], undefined, path);
+        const postInsert = apply(doc, tx({ origin: "question-other", agent: client.agent }, insert));
+        const postTarget = path.length === 0 ? postInsert : docAtPath(postInsert, path);
+        const postQuestionOffset = offsetOf(postTarget, question.markerId);
+        const optionOffset = offsetOf(postTarget, optionId);
+        if (postQuestionOffset === null || optionOffset === null) {
+          throw new RulingRefusedError("zettel: the custom option could not be resolved — nothing was written.");
+        }
+        const ruled = buildQuestionRuling(postInsert, client.agent, alloc, {
+          question: { markerId: question.markerId, markerOffset: postQuestionOffset, ...(path.length > 0 ? { path } : {}) },
+          option: { markerId: optionId, markerOffset: optionOffset, ...(path.length > 0 ? { path } : {}) },
+          asker,
+          optionText: value,
+        });
+        handle = ruled.thread;
         return tx(
           { origin: "question-other", agent: client.agent },
-          ...built.txn.ops,
-          ...reply.ops,
+          insert,
+          ...ruled.txn.ops,
         );
       }, "editor/question-other");
       postAndApply(file);

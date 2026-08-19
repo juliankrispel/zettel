@@ -22,7 +22,7 @@ const OtherAnswerForm = (props: {
     }
   };
   return (
-    <form className="question-other-form" aria-label="Another answer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+    <form className="question-other-form" aria-label="Add and choose another answer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <input
         ref={input}
         type="text"
@@ -39,7 +39,7 @@ const OtherAnswerForm = (props: {
           if (event.key === "Escape") { event.preventDefault(); props.onCancel(); }
         }}
       />
-      <button type="submit" disabled={value.trim() === ""}>Submit</button>
+      <button type="submit" disabled={value.trim() === ""}>Add &amp; choose</button>
       <button type="button" onClick={props.onCancel}>Cancel</button>
     </form>
   );

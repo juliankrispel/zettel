@@ -14,6 +14,7 @@ test("Other expands and submits inline without navigating to the comments pane",
   openQuestionOtherForm(slot, { onSubmit: submit });
   const input = slot.querySelector<HTMLInputElement>('[aria-label="Other answer"]')!;
   expect(input).toBe(document.activeElement);
+  expect(slot.querySelector<HTMLButtonElement>('button[type="submit"]')?.textContent).toBe("Add & choose");
   input.value = "Try later";
   input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "Try later" }));
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));

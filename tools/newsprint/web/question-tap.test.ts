@@ -199,9 +199,9 @@ test("writer.rule flushes, mints through the write door, posts, and the editor's
   editor.destroy();
 });
 
-test("writer.answerOther stores the custom answer without deciding the card", () => {
-  const client = seedQuestionRecord();
-  const editor = mountSeeded(client);
+test("writer.answerOther appends the custom option and chooses it without replacing the asker's choices", () => {
+  const client = seedRuledQuestionRecord();
+  const { editor, root } = mountSeededWithRoot(client);
   const { question, option } = rulingTargets(client);
   const posted: { name: string }[] = [];
   const writer = createWriter({
@@ -211,14 +211,24 @@ test("writer.answerOther stores the custom answer without deciding the card", ()
     boundary: immediateBoundary(editor, client),
   });
 
+  writer.rule(question, option, "asker", "Ship now");
+  posted.length = 0;
   const thread = writer.answerOther(question, "asker", "Try later");
   const found = readThreads(client.doc).find((candidate) => candidate.handle === thread)!;
-  expect(posted).toHaveLength(1);
+  expect(posted, "one custom answer is one atomic write").toHaveLength(1);
   expect(found.replies).toHaveLength(1);
   expect(found.replies[0]!.blocks[0]!.text).toContain("Try later");
   expect(found.replies[0]!.blocks[0]!.objects?.[0]?.seat).toBe("asker");
-  expect(attributesAt(client.doc, question.markerOffset)["status"]).toBeUndefined();
-  expect(attributesAt(client.doc, option.markerOffset)["chosen"]).toBeUndefined();
+  const blocks = walkBlocks(client.doc);
+  expect(blocks.filter((block) => ["Ship now", "Wait", "Try later"].includes(block.text)).map((block) => block.text))
+    .toEqual(["Ship now", "Wait", "Try later"]);
+  const custom = blocks.find((block) => block.text === "Try later")!;
+  const customId = parsePositionId(custom.key);
+  expect(attributesAt(client.doc, offsetOf(client.doc, question.markerId)!)["status"]).toBe("decided");
+  expect(attributesAt(client.doc, offsetOf(client.doc, option.markerId)!)["chosen"]).toBeUndefined();
+  expect(attributesAt(client.doc, offsetOf(client.doc, customId)!)["chosen"]).toBe(true);
+  expect(root.querySelector('[data-z-option="true"]:last-child')?.textContent).toContain("Try later");
+  expect(root.querySelectorAll('[data-z-chosen="true"]')).toHaveLength(1);
   editor.destroy();
 });
 
