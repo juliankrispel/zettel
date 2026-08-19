@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.34.0
+
+- Merged table-cell documents now read as one continuous content flow instead of appearing as
+  stacked mini-cells. Their separate rich documents remain intact and editable so split, undo,
+  and redo still restore every source cell exactly.
+- Unmodified arrow keys now move spatially between table cells at the corresponding text or
+  visual-line edge, while retaining ordinary arrow-key editing within multi-line cell content.
+  Navigation crosses merged spans to the next visible cell.
+- Table tools now include a Preact “Select table” action. It creates one visible atomic selection,
+  so Delete or Backspace removes the table as one undoable block.
+- Deleting a table from its tools now restores the surrounding typing caret before the click
+  returns, so immediate typing no longer drops its first character.
+
 ## 0.33.3
 
 - A question's Other response now becomes a visible new option and the question's single chosen

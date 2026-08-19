@@ -914,11 +914,6 @@ body.is-left-collapsed #contents { display: none; }
   min-height: 1.45em;
   outline: none;
 }
-#editor table[data-z-island] .z-table-merged-slot + .z-table-merged-slot {
-  margin-top: 0.28rem;
-  padding-top: 0.28rem;
-  border-top: 1px solid rgb(var(--ink-soft-rgb) / 0.14);
-}
 
 /* Presentation-only block/table doors. They live on body, outside #editor, because anything
    inside the editor is record DOM owned by reconcile. They are Preact roots fixed to measured
@@ -1140,6 +1135,10 @@ body.is-left-collapsed #contents { display: none; }
 }
 #editor table[data-z-island] td.is-cell-active {
   box-shadow: inset 0 0 0 2px rgb(var(--accent-rgb) / 0.58);
+}
+#editor table[data-z-island].is-table-selected {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.72);
+  outline-offset: 3px;
 }
 
 .floating-toolbar-shell {

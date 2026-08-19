@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
 import { applyTableChange, cellKey, tableIsland } from "@zettel/island-table";
 import { doc, marker, pid, text, type PositionId } from "@zettel/model";
-import { attachTableTools, tableContextAt, type TableToolsCommands } from "./table-tools.tsx";
+import { attachTableTools, caretAtCellEdge, tableContextAt, type TableToolsCommands } from "./table-tools.tsx";
 
 const T = pid("table", 0);
 const R0 = pid("row", 0), R1 = pid("row", 1);
@@ -44,6 +44,19 @@ const selectInside = (element: HTMLElement): void => {
   const textNode = element.querySelector("p")?.firstChild ?? element.firstChild ?? element;
   const range = document.createRange();
   range.setStart(textNode, textNode.nodeType === Node.TEXT_NODE ? 0 : 0);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+};
+
+const placeCaret = (element: HTMLElement, offset: number): void => {
+  const textNode = element.querySelector("p")?.firstChild;
+  if (!(textNode instanceof Text)) throw new Error("cell fixture has no text node");
+  element.focus();
+  const range = document.createRange();
+  range.setStart(textNode, offset);
   range.collapse(true);
   const selection = window.getSelection()!;
   selection.removeAllRanges();
@@ -94,10 +107,43 @@ test("a caret in a cell shows contextual axis controls", () => {
     "Add column right",
     "Delete row",
     "Delete column",
+    "Select table",
     "Delete table",
   ]);
   document.querySelector<HTMLButtonElement>('[aria-label="Add row below"]')!.click();
   expect(calls).toEqual(["add-row:0"]);
+});
+
+test("Select table establishes one atomic model selection", () => {
+  const { host } = fixture();
+  detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
+  const table = host.querySelector<HTMLTableElement>("table")!;
+  selectInside(table.querySelector<HTMLTableCellElement>("td")!);
+
+  document.querySelector<HTMLButtonElement>('[aria-label="Select table"]')!.click();
+
+  const range = window.getSelection()!.getRangeAt(0);
+  expect(range.collapsed).toBe(false);
+  expect(range.startContainer.childNodes[range.startOffset]).toBe(table);
+  expect(range.endOffset).toBe(range.startOffset + 1);
+  expect(table.classList.contains("is-table-selected")).toBe(true);
+});
+
+test("Delete table restores an editable caret before the next animation frame", () => {
+  const { host } = fixture();
+  const calls: string[] = [];
+  const queued: Array<() => void> = [];
+  detach = attachTableTools({ host, editor: () => editor, commands: commands(calls), schedule: (run) => { queued.push(run); } });
+  const cell = host.querySelector<HTMLTableCellElement>("td")!;
+  cell.focus();
+  selectInside(cell);
+
+  document.querySelector<HTMLButtonElement>('[aria-label="Delete table"]')!.click();
+
+  expect(calls).toEqual(["delete-table"]);
+  expect(document.activeElement).toBe(host);
+  expect(window.getSelection()?.getRangeAt(0).collapsed).toBe(true);
+  expect(queued).toHaveLength(1);
 });
 
 test("a one by one table keeps delete-row and delete-column absent as actions", () => {
@@ -169,6 +215,65 @@ test("Tab and Shift+Tab move through visible cells in row-major order", () => {
   cells[1]!.dispatchEvent(backward);
   expect(backward.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(cells[0]);
+});
+
+test("plain arrows cross cell boundaries while arrows inside text remain native", () => {
+  const { host } = fixture();
+  detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
+  const cells = host.querySelectorAll<HTMLTableCellElement>("td");
+
+  placeCaret(cells[0]!, 1);
+  expect(caretAtCellEdge(cells[0]!, "ArrowRight")).toBe(true);
+  const right = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+  cells[0]!.dispatchEvent(right);
+  expect(right.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(cells[1]);
+
+  const left = new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true });
+  cells[1]!.dispatchEvent(left);
+  expect(left.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(cells[0]);
+
+  placeCaret(cells[0]!, 0);
+  const inside = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+  cells[0]!.dispatchEvent(inside);
+  expect(inside.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(cells[0]);
+
+  placeCaret(cells[0]!, 1);
+  const down = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  cells[0]!.dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(cells[2]);
+});
+
+test("plain ArrowRight crosses a merged span to the next visible cell", () => {
+  const C2 = pid("column", 2);
+  const cell = (agent: string, value: string) => doc(marker(pid(agent, 0), "paragraph"), text(pid(agent, 1), value));
+  const table = applyTableChange(
+    tableIsland(T, [R0, R1], [C0, C1, C2], {
+      [cellKey(R0, C0)]: cell("a", "A"),
+      [cellKey(R0, C1)]: cell("b", "B"),
+      [cellKey(R0, C2)]: cell("c", "C"),
+      [cellKey(R1, C0)]: cell("d", "D"),
+      [cellKey(R1, C1)]: cell("e", "E"),
+      [cellKey(R1, C2)]: cell("f", "F"),
+    }),
+    { kind: "mergeCells", id: pid("merge", 5), anchorRow: R0, anchorCol: C0, rows: [R0], cols: [C0, C1] },
+  );
+  const host = document.createElement("div");
+  document.body.append(host);
+  editor = createEditor({ agent: "me", doc: doc(marker(pid("base", 0), "paragraph"), table) }).mount(host);
+  detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
+  const rendered = host.querySelectorAll<HTMLTableCellElement>("td");
+  const sourceHosts = rendered[0]!.querySelectorAll<HTMLElement>(":scope > [data-z-slot]");
+  placeCaret(sourceHosts[1]!, 1);
+
+  const event = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+  sourceHosts[1]!.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(rendered[1]);
 });
 
 test("Tab from the final cell appends a row instead of placing a caret beside the table", () => {
