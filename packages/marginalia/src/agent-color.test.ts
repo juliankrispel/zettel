@@ -2,9 +2,9 @@ import { test, expect } from "vitest";
 import { agentColor } from "./agent-color.js";
 
 // Characterization of the Finding 1 move: agentColor came down from
-// tools/homepage/web/attribution.ts, where it was already load-bearing for reply attribution,
-// the roster and showDeleted. These hexes were captured from the tools implementation BEFORE
-// the move, so a changed colour is a red test here rather than a silently redecorated page.
+// the former homepage attribution surface, where it was already load-bearing for reply
+// attribution, the roster and showDeleted. These hexes were captured BEFORE the move, so a
+// changed colour is a red test here rather than a silently redecorated page.
 const BASELINE: readonly (readonly [string, string])[] = [
   ["julian", "#7a5a2e"],
   ["claude-cowork", "#4a6a5a"],

@@ -133,9 +133,9 @@ answer`. A fuller local daemon remains the only speed rung beyond, in scope but 
   currently a boundary with nothing on the other side. Because the boundary lives in a
   type name and not in machinery, the day a publish surface exists again a gloss is just
   a new type name on the same mechanism. Composting and promote-to-gloss stay down with it.
-- **The homepage**: retires as a finished artifact after Julian publishes Revision 4
-  (clause 4 is lift-ready; his act alone). Its record stays as the first collaboration's
-  memory. No further slices target it.
+- **The homepage**: retired as a tooling surface on 2026-08-19. Its static page and record stay as
+  the first collaboration's memory; the planned Revision 4 publish ceremony was superseded rather
+  than performed. No further slices target it.
 - **ADR 019 implementation**: shipped after all (retirement-by-name merged, `a0ffa78`);
   the freeze clauses bind only the retiring homepage record.
 - **Readings in motion (row 11)**: re-awakens as an editor feature (the scrubber gets

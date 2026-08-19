@@ -3,9 +3,8 @@ import type { GlossProps } from "@zettel/island-gloss";
 import { readThreads, type Thread } from "./comments.js";
 
 // The unified annotation reader: comments (comments.ts's Thread) and glosses (this file's
-// Gloss), read through one surface for the homepage rail/panel. marginalia is DOM-free AND
-// tools-free, so the gloss mark-type strings are defined LOCALLY here (mirroring how
-// comments.ts defines COMMENT_MARK locally) rather than imported from tools/homepage.
+// Gloss). marginalia is DOM-free AND tools-free, so the gloss mark-type strings are defined
+// LOCALLY here, mirroring how comments.ts defines COMMENT_MARK locally.
 const GLOSS_MARK_TYPES = new Set(["gloss", "xrefgloss"]); // record.ts's GLOSS_TYPES, mirrored
 
 export type AnnotationType = "comment" | "gloss";

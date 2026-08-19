@@ -3,7 +3,7 @@
 // unstamped write does not compile") is only as real as someone remembering which of several
 // `tsc` invocations to run. The root `tsc -b` (package.json's own `typecheck`) only references
 // `packages/*` and `tools/newsprint` -- it has never once compiled `tools/collab-proto` (where
-// `envelopeOf` itself lives), `tools/zettel-cli`, or `tools/homepage`. This script is the ONE
+// `envelopeOf` itself lives) or `tools/zettel-cli`. This script is the ONE
 // command that runs every package's own typecheck script, so "the compiler is the gate" stops
 // depending on which of six commands a human happens to type.
 //
@@ -35,8 +35,6 @@ const TARGETS = [
   { label: "zettel-cli", args: ["tsc", "--noEmit", "-p", "tools/zettel-cli/tsconfig.json"] },
   { label: "collab-proto (src+test)", args: ["tsc", "--noEmit", "-p", "tools/collab-proto/tsconfig.json"] },
   { label: "collab-proto (web)", args: ["tsc", "--noEmit", "-p", "tools/collab-proto/web/tsconfig.json"] },
-  { label: "homepage (src+test)", args: ["tsc", "--noEmit", "-p", "tools/homepage/tsconfig.json"] },
-  { label: "homepage (web)", args: ["tsc", "--noEmit", "-p", "tools/homepage/web/tsconfig.json"] },
 ];
 
 const countErrors = (output) => (output.match(/error TS\d+/g) ?? []).length;

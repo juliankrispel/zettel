@@ -363,8 +363,8 @@ test("needs-input work is also reduced to a header avatar", () => {
 });
 
 // RULE 1 (owner ruling): the pane must NEVER own or rebuild the composer. A render landing
-// mid-compose once ate a half-typed draft on this project's other surface (tools/homepage/
-// web) -- the gate against that regression here is cheap; in Task 7, wiring the real composer
+// mid-compose once ate a half-typed draft on this project's retired homepage surface — the gate
+// against that regression here is cheap; in Task 7, wiring the real composer
 // in, it becomes load-bearing. A pre-existing `#pane-composer` child must be the SAME NODE
 // after any number of `renderPane` calls, including ones that toggle `view` between a real
 // thread and `null`.

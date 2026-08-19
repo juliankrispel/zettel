@@ -1,17 +1,10 @@
 // tools/newsprint/web/reactions.ts
 //
-// A COPY of tools/homepage/web/panel.ts's `reactionRow` + `PICKER` (itself ported from
-// seam-demo.ts), and deliberately a copy rather than an extraction.
+// Descended from the retired homepage panel's `reactionRow` + `PICKER` (itself ported from
+// seam-demo.ts). Newsprint owns the maintained implementation now.
 //
-// WHY NOT EXTRACT. panel.ts's version is bound to the homepage: it takes `PanelHandlers`, and
-// its call sites are gated on that surface's affordance matrix (`a.affordances.react`). A
-// shared module would drag `tools/homepage`'s types into `tools/newsprint` and couple two
-// surfaces ADR 023 separated on purpose -- homepage folds peer transactions in ARRIVAL order
-// and retires at Revision 4; newsprint derives from the Store. Thirty duplicated lines is the
-// cheaper debt, and it is the kind that stays cheap.
-//
-// IF THIS DRIFTS FROM panel.ts, THAT IS ALLOWED. They answer to different surfaces now. Do not
-// "resync" them by extracting a shared module without re-checking the coupling above.
+// The duplicate ceased to be debt when the homepage tool retired. Do not reconstruct a shared
+// module around an implementation that no longer exists.
 import type { ReactionSummary } from "@zettel/island-comment";
 import { h, render } from "preact";
 import {

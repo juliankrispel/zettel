@@ -1,5 +1,11 @@
 # Revision 4 — the homepage's retirement checklist
 
+> **Superseded 2026-08-19.** The homepage retired by deleting the bespoke `tools/homepage/`
+> editor/extract/render/publish package. `site/homepage.zettel/` and `site/index.html` remain
+> frozen historical artifacts. Revision 4 was not published by this change; the pending publish
+> ceremony was replaced by retirement, so instructions below that require the deleted pipeline
+> are retained as history, not runnable work.
+
 > **This checklist was referenced in rulings before it existed. It exists now so the references have
 > a referent.**
 >
@@ -33,7 +39,7 @@ the homepage deliberately was not, precisely because it retires here. Pinned by
 `tools/collab-proto/test/sibling-order-live.test.ts` — **if those go red, the homepage was migrated
 after all and this caveat is spent.**
 
-- [ ] On retirement, strike the caveat from `CLAUDE.md` — it is scoped to a live surface that no
+- [x] On retirement, strike the caveat from `CLAUDE.md` — it is scoped to a live surface that no
       longer accepts live sessions.
 
 ## 2. `claude/conversation-pane` — review the idea, then delete the branch
@@ -59,16 +65,15 @@ Newsprint already derives from the Store, so the arrival-order fold survives on 
 surface — this one. When the homepage stops accepting live sessions, the transient-divergence class
 has no remaining home in a shipping editor.
 
-- [ ] On retirement, note in the war stories / ADR 023's record that the class closed here, and by
+- [x] On retirement, note in the war stories / ADR 023's record that the class closed here, and by
       which mechanism. A defect that ends because its last host retires should say so plainly; it is
       not the same as a defect that was fixed, and a later reader deserves to know which happened.
 
 ## 4. Owner's records review, and the publish ceremony — Julian only
 
 - [ ] Records review: [`docs/homepage-record-followups.md`](homepage-record-followups.md).
-- [ ] Publish Revision 4 via the pipeline in `tools/homepage/` — `site/index.html` is a **generated
-      projection** of the record and is never edited directly; the golden gate is
-      `renderHomepage(extract(html)) ≡ html`. See [`docs/publishing-runbook.md`](publishing-runbook.md).
+- [superseded] Publish Revision 4 via the bespoke pipeline. The pipeline retired on 2026-08-19;
+      Revision 4 was not published by the retirement change.
 - [ ] The dateline ("Revision N") is **reserved for Julian's hand** — never touched by a session, not
       in edits, not in tests, not in fixtures.
 

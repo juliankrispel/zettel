@@ -23,15 +23,15 @@ import { importMarkdown } from "../../md-import/src/import.ts";
 // so it converges: two replicas that integrate the same peer file land byte-identical on
 // each other and on the `loadDoc` oracle. This row is expected to hold indefinitely.
 //
-// ROWS 2 and 3, the editor leg, are what the unmigrated surfaces -- tools/homepage/web/main.ts,
-// tools/homepage/web/region-editors.ts, and tools/collab-proto/web/seam-demo.ts -- still do:
+// ROWS 2 and 3, the editor leg, are what the remaining unmigrated surface —
+// tools/collab-proto/web/seam-demo.ts — still does:
 // `MountHandle.applyExternal` (packages/editor-core/src/txn-loop.ts's `doc = apply(doc, t)`)
 // folds peer files in raw ARRIVAL ORDER, the precise rule the Store was built to avoid. Row 2
 // shows the two screens diverging from each other; row 3 shows one replica's own screen
 // diverging from its own reload (the on-screen fold and the canonical record disagree).
 //
-// EXPECTED RESOLUTION: homepage retires at Revision 4. When someone migrates or removes these
-// callers, rows 2 and 3 go red -- that is the tripwire firing correctly, and the right response
+// EXPECTED RESOLUTION: when someone migrates or removes that caller, rows 2 and 3 go red —
+// that is the tripwire firing correctly, and the right response
 // is to DELETE those rows (or the file), never to adjust an assertion to keep them green.
 
 // Model-level mirror of the editor's integration path, same convention as

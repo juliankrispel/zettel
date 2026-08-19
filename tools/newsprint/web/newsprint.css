@@ -1,9 +1,9 @@
-/* Newsprint typography — extracted verbatim from tools/homepage/chrome.html
+/* Newsprint typography — descended from the retired homepage chrome
    (M1 § D "the design language the name protects"). Homepage-specific
    selectors (contents list, figure grid, monograph furniture, ornaments,
    inscriptions) are deliberately NOT copied here — this file is what
    newsprint IS, not what the homepage was.
-   Copies only; homepage stays byte-identical (G-D3). */
+   The copied design language now lives here. */
 
 @property --passage-highlight-alpha {
   syntax: "<number>";
