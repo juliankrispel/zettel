@@ -45,9 +45,15 @@ import { serializePositionId, type PositionId } from "@zettel/model";
 // says so rather than pretending otherwise:
 //
 //   - `resolve` / `react`: `requireHandle`'s wrong-grain refusal (handles.ts:94-115) — resolve
-//     and react both take THREAD or REPLY, never a BLOCK. Addressing is DOOR policy by the
-//     spec's own ruling (docs/superpowers/specs/2026-08-11-one-handle-grammar-design.md, §3);
-//     the row still belongs here because it proves the same shape of claim the builder rows
+//     and react both take THREAD or REPLY, never a BLOCK. Addressing is DOOR policy: the
+//     slice-two spec's own per-verb table lists `requireHandle` under "stays at the door" for
+//     both rows (docs/superpowers/specs/2026-08-19-structured-writes-slice-two-design.md,
+//     "## 3 · The per-verb table" — resolve's row: "choke point(s): none ... choke point for
+//     addressing is requireHandle"; react's row: "addressing choke = requireHandle ×2 + the
+//     cross-thread refusal"), consistent with the grain law the one-handle-grammar spec sets
+//     once for every door (docs/superpowers/specs/2026-08-11-one-handle-grammar-design.md,
+//     "## The refusal/courtesy table — decided once" — that document has no numbered sections).
+//     The row still belongs here because it proves the same shape of claim the builder rows
 //     prove — ONE shared choke, not a private per-verb re-implementation of "wrong grain."
 //     react's OTHER refusal — the four-argument form's cross-thread check (index.ts:1178-1187,
 //     "not a target in <thread>") — is also door-side, hand-written after `requireHandle`
@@ -71,6 +77,30 @@ import { serializePositionId, type PositionId } from "@zettel/model";
 //     "was never seen") are reached only through a cross-slot (table-cell) path or genuine
 //     cross-replica staleness, neither constructible by this harness's sequential `CliStep`
 //     model — a known, already-explained gap, not something this task re-discovers.
+//
+// Task 5's mutation round (each applied alone, restored with `git checkout --` before the next,
+// diffed byte-identical to the primary checkout afterward — full evidence in
+// .superpowers/sdd/2026-08-19-structured-writes-slice-two/task-5-report.md):
+//
+//   - `handles.ts:88` (`if (found === null) { throw ... }` -> `if (false && found === null)`)
+//     — predicted {retract} (the only row passing an unresolvable handle; the other 10 all use
+//     valid handles that fail a later check), observed {retract} exactly (pass 10 / fail 1).
+//   - `comments.ts:629` (`replyBlockRange`'s continuation-id not-found throw, guarded with
+//     `if (false && ...)`) — predicted {} (empty: the `retract` disposition above already
+//     establishes this line is unreachable through the door for every row in the table),
+//     observed {} exactly (pass 11 / fail 0) — confirms the disposition rather than contradicting
+//     it; a direct (door-bypassing) call to `buildRetractReply` proved the mutation was live.
+//   - `index.ts:124` (`requireQuestionParent`'s `noStructure` throw, guarded with `if (false)`)
+//     — predicted {rule} (the only row calling `requireQuestionParent`), observed {rule} exactly
+//     (pass 10 / fail 1).
+//   - **Fix round 1** — `handles.ts:94` (`if (opts.accept.includes(found.kind)) return found;`
+//     -> `if (true) return found;`), the grain-mismatch throw `resolve`/`react`'s OWN rows
+//     actually name as their choke, never mutated in the original round (only handles.ts:88's
+//     *sibling* branch had been silenced, which cannot touch a wrong-grain call) — predicted
+//     {resolve, react} (the only two rows constructing a wrong-grain call against
+//     `requireHandle`), observed {resolve, react} exactly (pass 9 / fail 2). Liveness: pre-mutation
+//     `resolve <dir> <block-handle>` refuses; post-mutation it succeeds (`resolved ... as julian`,
+//     exit 0) — the addressing check is bypassed entirely, not merely re-worded.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
