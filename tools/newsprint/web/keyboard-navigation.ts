@@ -80,7 +80,7 @@ export const keyboardRegions = (doc: Document): readonly KeyboardRegion[] => {
   // The slash/plus menu and structural controls live outside #editor so reconcile never
   // mistakes presentation furniture for record content. They still join the region cycle while
   // visible; Tab inside the document remains an editing gesture.
-  for (const toolbar of doc.querySelectorAll<HTMLElement>(".block-menu.is-open, .table-tools.is-open")) add(toolbar);
+  for (const toolbar of doc.querySelectorAll<HTMLElement>(".block-menu.is-open, .table-tools.is-open, .question-tools.is-open")) add(toolbar);
 
   // THE RAIL WAS A REGION AND IS NOT ONE ANY MORE. Its cards are rows in the Comments root now,
   // which lives INSIDE `#pane` -- so they are reached by the pane's own stop below rather than by

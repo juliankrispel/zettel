@@ -123,7 +123,7 @@ structural, so none needs an exemption and none may acquire one.
 ## The card
 
 When a block carries `kind=question`, newsprint renders that block and its option children as a
-card: the question text, the options as buttons, the recommended one first and labeled, the
+card: the question text, the options in authored order with the recommended one labeled, the
 asker's hand and the time they asked.
 
 A decided card stays visible and honest: the chosen option marked, the hand that chose it, when.

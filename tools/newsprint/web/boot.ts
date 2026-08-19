@@ -31,6 +31,7 @@ registerCommentIsland();
 registerFigureIsland();
 
 import { createEditor, type Editor } from "@zettel/editor";
+import type { QuestionTarget } from "@zettel/view-dom";
 import { isBodyBlock } from "@zettel/marginalia";
 import type { Allocator, Doc, PositionId, Skip, SkipCode, SkipSink } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
@@ -155,10 +156,11 @@ export const mountConversation = (opts: {
   // QUESTION's and the chosen OPTION's own markers. Omitted -> a tap does nothing beyond the
   // preventDefault mount's own click handler already applies.
   readonly onOptionTap?: (
-    question: { markerId: PositionId; markerOffset: number },
-    option: { markerId: PositionId; markerOffset: number },
+    question: QuestionTarget,
+    option: QuestionTarget,
     optionText: string,
   ) => void;
+  readonly onQuestionOther?: (question: QuestionTarget, asker: string) => void;
 }): Editor => {
   const editor = createEditor({
     agent: opts.agent,
@@ -166,6 +168,7 @@ export const mountConversation = (opts: {
     ...(opts.alloc !== undefined ? { alloc: opts.alloc } : {}),
     ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
     ...(opts.onOptionTap !== undefined ? { onOptionTap: opts.onOptionTap } : {}),
+    ...(opts.onQuestionOther !== undefined ? { onQuestionOther: opts.onQuestionOther } : {}),
     showBlock: isBodyBlock,
     decorations: (doc) => [
       ...decorationsFor(doc),

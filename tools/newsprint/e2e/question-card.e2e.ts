@@ -93,16 +93,61 @@ const seedQuestionSession = async (): Promise<Session & {
   const markedKind = zettel(["mark", s.rec, question, "--set", "kind=question", "--agent", "cc/asker"], s.home);
   expect(markedKind.status, markedKind.stderr || markedKind.stdout).toBe(0);
   const options = [blockHandleFor(s.rec, s.home, "Ship now"), blockHandleFor(s.rec, s.home, "Wait a week")];
-  // options[1] ("Wait a week"), NOT options[0] -- fix round 1 (Finding 3). options[0] is already
-  // FIRST in record order, so marking IT recommended makes render.ts's "recommendation renders
-  // first" reorder a no-op: the reconcile-survival gate's `firstOptionText` assertion would pass
-  // whether that reorder ran, survived a reconcile, or was never written at all. Marking the
-  // SECOND record option recommended instead makes "renders first" an actual claim -- the DOM
-  // order must diverge from record order for the assertion to mean anything.
+  // Mark the SECOND record option so the browser gate can prove recommendation is labeled while
+  // the author's order remains unchanged.
   const markedRec = zettel(["mark", s.rec, options[1]!, "--set", "recommended", "--agent", "cc/asker"], s.home);
   expect(markedRec.status, markedRec.stderr || markedRec.stdout).toBe(0);
   return Object.assign(s, { question, options });
 };
+
+test("a question can be authored, configured, undone, and answered through the shared menu", async ({ page }) => {
+  const s = await startQuestionSession();
+  try {
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    const editor = page.locator("#editor");
+    await editor.focus();
+    await page.keyboard.press("/");
+    await expect(page.getByLabel("Search blocks")).toBeFocused();
+    await page.keyboard.type("question");
+    await page.keyboard.press("Enter");
+
+    const card = editor.locator('[data-z-question="open"]');
+    await expect(card).toBeVisible();
+    await expect(card.locator('[data-z-option-tap="true"]')).toHaveText(["Choose", "Choose"]);
+    await page.keyboard.type("Where should we eat?", { delay: 20 });
+    await expect(card).toContainText("Where should we eat?");
+    await expect(card).not.toContainText("What should we decide?");
+
+    const second = card.locator('[data-z-option="true"]').nth(1);
+    const box = await second.boundingBox();
+    if (box === null) throw new Error("second question option has no box");
+    await page.mouse.click(box.x + 20, box.y + box.height / 2);
+    const tools = page.getByRole("toolbar", { name: "Edit question" });
+    await expect(tools).toBeVisible();
+    await tools.getByLabel("Recommend selected option").click();
+    await expect(second).toHaveAttribute("data-z-recommended", "true");
+
+    await tools.getByLabel("Add option").click();
+    await expect(card.locator('[data-z-option="true"]')).toHaveCount(3);
+    const undo = process.platform === "darwin" ? "Meta+z" : "Control+z";
+    const redo = process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z";
+    await page.keyboard.press(undo);
+    await expect(card.locator('[data-z-option="true"]')).toHaveCount(2);
+    // The browser's paired historyUndo signal can arrive in a later task; let the editor's
+    // dedupe window close before issuing a distinct redo gesture.
+    await page.waitForTimeout(25);
+    await page.keyboard.press(redo);
+    await expect(card.locator('[data-z-option="true"]')).toHaveCount(3);
+
+    const beforeOther = txnNames(s.rec).length;
+    await card.getByRole("button", { name: "Answer in a comment" }).click();
+    await expect(page.locator(".composer-input")).toBeFocused();
+    await expect.poll(() => txnNames(s.rec).length).toBeGreaterThan(beforeOther);
+    await expect(card).toHaveAttribute("data-z-question", "open");
+    await expect(card.locator('[data-z-chosen="true"]')).toHaveCount(0);
+  } finally { await s.stop(); }
+});
 
 // ---- GATE 5 -- THE WAKE FIRES, END TO END --------------------------------------------------
 //
@@ -229,7 +274,11 @@ test("tapping an option neither moves the caret into it nor changes its text", a
       .toContain("an unrelated paragraph, appended to force a reconcile");
     await expect(options).toHaveCount(2); // the card is still whole after the reconcile
 
-    const textBefore = await options.first().textContent();
+    const optionWords = () => options.first().evaluate((option) =>
+      [...option.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.textContent ?? "").join(""));
+    const textBefore = await optionWords();
 
     // A REAL prior caret, established in the QUESTION's own tracked words (never the decorative
     // "Asked by ..." span render.ts prepends, which is DOM-only content with no backing
@@ -258,7 +307,7 @@ test("tapping an option neither moves the caret into it nor changes its text", a
 
     await page.locator("[data-z-option-tap]").first().click();
 
-    expect(await options.first().textContent()).toBe(textBefore);
+    expect(await optionWords()).toBe(textBefore);
     // FIX ROUND 2 (Medium): `opt.contains(sel.anchorNode)` alone is satisfied by TOTAL CARET
     // LOSS -- `Node.contains(null)` is `false`, so a selection that has been destroyed entirely
     // (no ranges, null anchor) passes the exact same as a caret correctly restored elsewhere.
@@ -287,8 +336,7 @@ test("tapping an option neither moves the caret into it nor changes its text", a
 
 // The arm that proves the first is a CONSTRAINT and not just read-only options.
 //
-// Targets options[0] in DOM order (`.first()`) -- which, since `seedQuestionSession` marks
-// options[1] recommended, is the RECOMMENDED option after render.ts's reorder. Fix round 1
+// Targets the recommended option directly. Fix round 1
 // (Finding 4) closed the actual defect this test used to be steered around: the "Recommended"
 // label render.ts prepends now carries `contenteditable="false"`, same as the tap button beside
 // it, so a click landing on the label snaps to the nearest EDITABLE boundary (standard
@@ -301,16 +349,24 @@ test("an option's words are still editable", async ({ page }) => {
   try {
     await page.goto(s.url);
     await waitUntilReady(page);
-    const option = page.locator('[data-z-option="true"]').first();
+    const option = page.locator('[data-z-option="true"][data-z-recommended="true"]');
     await expect(option).toBeVisible();
     // Click the WORDS, not the button, and NOT through harness.ts's `typeInto` -- that helper
     // unconditionally clicks `#editor` itself before typing (`typeInto`'s own body), which would
     // discard this click's placement and land the caret wherever `#editor`'s bounding-box center
     // happens to be instead of inside the option. Clicking near the option's own top-left keeps
     // the point off the tap button (appended as the LAST child, after the words).
-    const box = await option.boundingBox();
-    expect(box, "the option has no box to click into").not.toBeNull();
-    await page.mouse.click(box!.x + 4, box!.y + 4);
+    const wordPoint = await option.evaluate((element) => {
+      const node = [...element.childNodes].find((candidate) =>
+        candidate.nodeType === Node.TEXT_NODE && candidate.textContent?.includes("Wait a week"));
+      if (node === undefined) return null;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    expect(wordPoint, "the option's editable words have no hit target").not.toBeNull();
+    await page.mouse.click(wordPoint!.x, wordPoint!.y);
     await page.keyboard.type("X", { delay: 30 });
     await expect(option).toContainText("X");
   } finally { await s.stop(); }
@@ -341,19 +397,17 @@ test("the card survives a reconcile pass triggered by an edit elsewhere in the d
       .toContain("an unrelated paragraph, appended to force a reconcile");
 
     // THE CARD IS STILL WHOLE, by count and by content: both tap buttons, the asker's hand, and
-    // the recommended option still rendered first -- "Wait a week" (options[1]), the record's
-    // SECOND option, marked recommended precisely so this is a real claim: it renders first only
-    // if render.ts's reorder both ran AND survived the reconcile pass just forced above (fix
-    // round 1, Finding 3 -- options[0] is already first in record order, so recommending IT
-    // would make this assertion pass whether the reorder code ran at all).
+    // the authored option order and recommendation label both survive.
     await expect(page.locator("[data-z-option-tap]")).toHaveCount(2);
     await expect(page.locator("[data-z-question-asked]")).toHaveCount(1);
     await expect(page.locator('[data-z-option="true"]')).toHaveCount(2);
-    const firstOption = page.locator('[data-z-option="true"]').first();
-    await expect(firstOption).toContainText("Wait a week");
+    const options = page.locator('[data-z-option="true"]');
+    await expect(options.first()).toContainText("Ship now");
+    const recommended = options.nth(1);
+    await expect(recommended).toContainText("Wait a week");
     // The recommended label itself survives too, not merely the text ordering around it.
-    await expect(firstOption).toHaveAttribute("data-z-recommended", "true");
-    await expect(firstOption.locator("[data-z-option-recommended-label]")).toHaveText("Recommended");
+    await expect(recommended).toHaveAttribute("data-z-recommended", "true");
+    await expect(recommended.locator("[data-z-option-recommended-label]")).toHaveText("Recommended");
   } finally { await s.stop(); }
 });
 
@@ -487,8 +541,7 @@ const cardState = async (page: Page) => {
 test("the card shows exactly what read --marks reports -- CLI-produced state", async ({ page }) => {
   const s = await seedQuestionSession();
   try {
-    // Rules the NON-recommended option, options[0] -- options[1] is the fixture's own
-    // recommended option, which render.ts's reorder renders FIRST in the DOM. Ruling THAT one
+    // Rules the NON-recommended option, options[0]. Ruling the recommended one
     // would make chosen == recommended == first-in-DOM everywhere below, confounding "the card
     // read the winning `chosen` mark" with "the card decorated the recommended option" -- a
     // CONFOUNDED FIXTURE (fix round 1, HIGH): proved by mutating render.ts to decorate the
@@ -523,11 +576,8 @@ test("the card shows exactly what read --marks reports -- tap-produced state", a
     await waitUntilReady(page);
     await expect(page.locator("[data-z-option-tap]")).toHaveCount(2);
 
-    // Tap DOM index 1, the NON-recommended option -- render.ts's reorder renders the recommended
-    // option (options[1]) FIRST, so `.first()` would tap chosen == recommended == first-in-DOM,
-    // the same CONFOUNDED FIXTURE gate 6's CLI-produced arm avoids above (fix round 1, HIGH).
-    // `.nth(1)` lands on options[0], which recommendation never touches.
-    await page.locator("[data-z-option-tap]").nth(1).click();
+    // Tap the first, non-recommended record option; authored order is preserved in the DOM.
+    await page.locator("[data-z-option-tap]").first().click();
     // The DOM can show "decided" the instant the local write applies; `zettel read` reads the
     // record on DISK, so wait for the write to actually land there before comparing surfaces --
     // otherwise this could read a stale, pre-write CLI state and pass by accident.

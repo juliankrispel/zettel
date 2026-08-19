@@ -43,9 +43,11 @@ import { boundaryAfterBlock } from "@zettel/editor";
 import {
   tableIsland,
 } from "@zettel/island-table";
-import { bodyEndOffset, parseMentions, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
+import { bodyEndOffset, buildComment, parseMentions, RulingRefusedError, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
 import {
   marker,
+  docAtPath,
+  isDeleted,
   offsetOf,
   pidEquals,
   serializePositionId,
@@ -140,6 +142,8 @@ export interface Writer {
   // (@zettel/marginalia's comments.ts) for why they cannot be three separate write-door calls.
   // Returns the thread handle, same shape as `comment` above.
   rule(question: RulingTarget, option: RulingTarget, asker: string, optionText: string): string;
+  /** Open an ordinary discussion for an unlisted answer to this question. */
+  questionThread(question: RulingTarget): string;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -313,6 +317,31 @@ export const createWriter = (deps: WriteDeps): Writer => {
       const { file, thread } = client.rule({ question, option, asker, optionText }, "editor/rule");
       postAndApply(file);
       return thread;
+    },
+    questionThread(question) {
+      ensureFlushed();
+      let handle: string | null = null;
+      const file = client.edit((doc, alloc) => {
+        const path = question.path ?? [];
+        const targetDoc = path.length === 0 ? doc : docAtPath(doc, path);
+        if (isDeleted(targetDoc, question.markerId)) {
+          throw new RulingRefusedError("zettel: the question block was removed from this record — nothing was written.");
+        }
+        const questionOffset = offsetOf(targetDoc, question.markerId);
+        if (questionOffset === null) {
+          throw new RulingRefusedError("zettel: the question block was never seen in this record — nothing was written.");
+        }
+        const anchorOffset = path.length === 0 ? questionOffset : offsetOf(doc, path[0]!.islandId);
+        if (anchorOffset === null) {
+          throw new RulingRefusedError("zettel: the question's containing block was removed — nothing was written.");
+        }
+        const built = buildComment(doc, client.agent, alloc, anchorOffset, anchorOffset + 1);
+        handle = built.handle;
+        return built.txn;
+      }, "editor/question-other");
+      postAndApply(file);
+      if (handle === null) throw new Error("question: discussion produced no handle");
+      return handle;
     },
   };
 };

@@ -32,6 +32,7 @@ const slash = (target: Element): KeyboardEvent => {
   target.dispatchEvent(event);
   return event;
 };
+const insertQuestion = () => ({ question: pid("question", 0), questionKey: "0.cXVlc3Rpb24", optionsList: pid("options", 0), options: [pid("option", 0), pid("option", 1)] });
 
 test("slash at a block start opens the shared Preact menu without inserting a slash", () => {
   const host = document.createElement("div");
@@ -44,6 +45,7 @@ test("slash at a block start opens the shared Preact menu without inserting a sl
     editor: () => editor,
     alloc,
     commands: {
+      insertQuestion,
       insertTable: (rows, columns, after) => {
         calls.push(`${rows}x${columns}:${after}`);
         return { block: "inserted", island: pid("new-table", 0), rows: [pid("new-row", 0)], columns: [pid("new-column", 0)] };
@@ -60,8 +62,35 @@ test("slash at a block start opens the shared Preact menu without inserting a sl
   expect(document.querySelector('[role="menu"]')).not.toBeNull();
   expect(host.textContent).toBe("");
 
-  document.querySelector<HTMLButtonElement>('[role="menuitem"]:last-of-type')!.click();
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((item) => item.textContent === "Table")!.click();
   expect(calls).toEqual([`3x3:${walkBlocks(editor.doc)[0]!.key}`]);
+});
+
+test("Question in the shared menu delegates creation after the active block", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const alloc = createAllocator("me", 20);
+  editor = createEditor({ agent: "me", alloc, doc: doc(marker(pid("base", 0), "paragraph")) }).mount(host);
+  const calls: (string | undefined)[] = [];
+  detach = attachBlockMenu({
+    host,
+    editor: () => editor,
+    alloc,
+    commands: {
+      insertQuestion: (after) => { calls.push(after); return insertQuestion(); },
+      insertTable: () => ({ block: "x", island: pid("t", 9), rows: [pid("r", 9)], columns: [pid("c", 9)] }),
+    },
+    schedule: (run) => run(),
+  });
+  const paragraph = host.querySelector("p")!;
+  select(paragraph);
+  slash(paragraph);
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((item) => item.textContent === "Question")!.click();
+
+  expect(calls).toEqual([paragraph.id]);
+  expect(document.querySelector('[aria-label="Search blocks"]')).toBeNull();
 });
 
 test("the plus affordance stays put while the pointer moves toward it", () => {
@@ -73,7 +102,7 @@ test("the plus affordance stays put while the pointer moves toward it", () => {
     host,
     editor: () => editor,
     alloc,
-    commands: { insertTable: () => ({ block: "x", island: pid("t", 9), rows: [pid("r", 9)], columns: [pid("c", 9)] }) },
+    commands: { insertQuestion, insertTable: () => ({ block: "x", island: pid("t", 9), rows: [pid("r", 9)], columns: [pid("c", 9)] }) },
   });
 
   expect(document.querySelector(".block-menu-plus")).toBeNull();
@@ -105,7 +134,7 @@ test("inside a cell the menu offers every prose block but never a nested table",
     host,
     editor: () => editor,
     alloc,
-    commands: { insertTable: () => { throw new Error("nested table command must be absent"); } },
+    commands: { insertQuestion, insertTable: () => { throw new Error("nested table command must be absent"); } },
     schedule: (run) => run(),
   });
   const paragraph = host.querySelector("td p")!;
@@ -115,7 +144,7 @@ test("inside a cell the menu offers every prose block but never a nested table",
   const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
   expect(labels).toEqual([
     "Paragraph", "Heading 1", "Heading 2", "Heading 3", "Bulleted list",
-    "Numbered list", "Todo list", "Blockquote", "Code block",
+    "Numbered list", "Todo list", "Blockquote", "Code block", "Question",
   ]);
   document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[2]!.click();
   expect(host.querySelector("td h2")?.textContent).toBe("Cell");
@@ -136,7 +165,7 @@ test("slash opens after an implicit empty cell is materialised by its first poin
     host,
     editor: () => editor,
     alloc,
-    commands: { insertTable: () => { throw new Error("nested table command must be absent"); } },
+    commands: { insertQuestion, insertTable: () => { throw new Error("nested table command must be absent"); } },
     schedule: (run) => run(),
   });
   const cell = host.querySelector<HTMLTableCellElement>("td")!;
@@ -162,7 +191,7 @@ test("the Numbered list command builds ordered structure inside a cell", () => {
     host,
     editor: () => editor,
     alloc,
-    commands: { insertTable: () => { throw new Error("nested table command must be absent"); } },
+    commands: { insertQuestion, insertTable: () => { throw new Error("nested table command must be absent"); } },
     schedule: (run) => run(),
   });
   const paragraph = host.querySelector("td p")!;

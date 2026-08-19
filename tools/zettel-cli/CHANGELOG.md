@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.33.0
+
+- Newsprint can now create Question cards from the shared plus/slash menu, including inside table
+  cells. New cards start with an editable prompt and two editable options.
+- Question cards now have visible Choose, Chosen, Choose instead, and Other controls; keep options
+  in authored order; and show recommendation, decision, attribution, and contested state clearly.
+- Askers get contextual Preact controls to add or remove options, mark one Recommended, or convert
+  the card back to its lossless ordinary-list form. These structural edits participate in undo and
+  redo.
+- Choosing an option inside a table cell path-scopes the decision to that cell while filing its
+  attributed discussion on the containing table. Other opens a normal undecided discussion.
+
 ## 0.32.1
 
 - Newsprint's hover-only plus affordance now stays where it first appears for a block instead of
