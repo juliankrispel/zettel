@@ -924,7 +924,8 @@ body.is-left-collapsed #contents { display: none; }
    inside the editor is record DOM owned by reconcile. They are Preact roots fixed to measured
    document geometry, the same containment rule as the selection toolbar. */
 .block-menu-shell,
-.table-tools {
+.table-tools,
+.question-tools {
   z-index: 40;
   max-width: calc(100vw - 1rem);
   opacity: 0;
@@ -934,7 +935,8 @@ body.is-left-collapsed #contents { display: none; }
   transition: opacity 120ms ease, transform 120ms ease, visibility 120ms step-end;
 }
 .block-menu-shell.is-open,
-.table-tools.is-open {
+.table-tools.is-open,
+.question-tools.is-open {
   opacity: 1;
   pointer-events: auto;
   visibility: visible;
@@ -1034,6 +1036,36 @@ body.is-left-collapsed #contents { display: none; }
   box-shadow: 0 0.65rem 1.6rem rgb(var(--shadow-rgb) / 0.2);
   color: var(--ink);
 }
+.question-tools-inner {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 3px;
+  border: 1px solid rgb(var(--accent-rgb) / 0.24);
+  border-radius: 5px;
+  background: rgb(var(--paper-raised-rgb) / 0.97);
+  box-shadow: 0 0.65rem 1.6rem rgb(var(--shadow-rgb) / 0.2);
+}
+.question-tools-inner button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.question-tools-inner button:hover,
+.question-tools-inner button:focus-visible {
+  background: rgb(var(--accent-rgb) / 0.09);
+  color: var(--ink);
+  outline: none;
+}
+.question-tools-inner button:disabled { opacity: 0.32; cursor: default; }
 .table-tools-size {
   min-width: 2.8rem;
   padding-inline: 0.35rem;
@@ -1283,6 +1315,113 @@ a.floating-link-target:focus-visible {
 /* one nested level, no extra air */
 #editor li > ul, .composer-input li > ul,
 #editor li > ol, .composer-input li > ol { margin: 0.15rem 0; }
+
+/* Questions keep ordinary list structure in the record, but read as a compact decision card.
+   The words remain contenteditable; only the explicit buttons act. Recommendation never changes
+   DOM order, so the card reads in exactly the sequence its author wrote. */
+#editor li.z-question-card {
+  display: grid;
+  gap: 0.52rem;
+  box-sizing: border-box;
+  margin: 1.05rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.28);
+  border-left: 3px solid rgb(var(--accent-rgb) / 0.58);
+  border-radius: 6px;
+  background: rgb(var(--paper-raised-rgb) / 0.58);
+  box-shadow: 0 0.3rem 1.2rem rgb(var(--shadow-rgb) / 0.06);
+  list-style: none;
+  line-height: 1.48;
+}
+#editor li.z-question-card::marker,
+#editor li.z-question-card > ul::marker,
+#editor li.z-question-card > ol::marker { content: ""; }
+#editor li.z-question-card > [data-z-question-asked],
+#editor li.z-question-card > [data-z-question-ruled] {
+  display: block;
+  color: var(--ink-muted);
+  font: 0.66rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.025em;
+}
+#editor li.z-question-card > [data-z-question-ruled] { color: var(--success); }
+#editor li.z-question-card[data-z-question-contested] > [data-z-question-ruled] { color: var(--warning); }
+#editor li.z-question-card > ul,
+#editor li.z-question-card > ol {
+  display: grid;
+  gap: 0.38rem;
+  margin: 0.15rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+#editor li.z-question-card [data-z-option="true"] {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  min-height: 2.15rem;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.38rem 0.45rem 0.38rem 0.62rem;
+  border: 1px solid rgb(var(--ink-soft-rgb) / 0.18);
+  border-radius: 4px;
+  background: rgb(var(--paper-rgb) / 0.54);
+  list-style: none;
+}
+#editor li.z-question-card [data-z-option="true"]:focus-within {
+  border-color: rgb(var(--accent-rgb) / 0.46);
+  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.1);
+}
+#editor li.z-question-card[data-z-question="decided"] [data-z-option="true"]:not([data-z-chosen]) {
+  color: var(--ink-subtle);
+  background: rgb(var(--paper-rgb) / 0.34);
+}
+#editor li.z-question-card [data-z-chosen="true"] {
+  border-color: rgb(var(--success-rgb) / 0.48);
+  background: rgb(var(--success-rgb) / 0.07);
+}
+#editor .z-option-recommended-label {
+  flex: 0 0 auto;
+  padding: 0.12rem 0.28rem;
+  border-radius: 999px;
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--accent);
+  font: 600 0.58rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+#editor .z-option-tap,
+#editor .z-question-other {
+  flex: 0 0 auto;
+  border: 1px solid rgb(var(--accent-rgb) / 0.28);
+  border-radius: 4px;
+  background: rgb(var(--paper-raised-rgb) / 0.9);
+  color: var(--accent);
+  cursor: pointer;
+  font: 0.64rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+}
+#editor .z-option-tap {
+  margin-left: auto;
+  padding: 0.3rem 0.48rem;
+}
+#editor .z-question-other {
+  justify-self: start;
+  padding: 0.28rem 0.48rem;
+}
+#editor .z-option-tap:hover,
+#editor .z-option-tap:focus-visible,
+#editor .z-question-other:hover,
+#editor .z-question-other:focus-visible {
+  border-color: rgb(var(--accent-rgb) / 0.62);
+  background: rgb(var(--accent-rgb) / 0.09);
+  color: var(--ink);
+  outline: 2px solid rgb(var(--accent-rgb) / 0.14);
+  outline-offset: 1px;
+}
+#editor .z-option-tap:disabled {
+  border-color: rgb(var(--success-rgb) / 0.32);
+  background: rgb(var(--success-rgb) / 0.08);
+  color: var(--success);
+  cursor: default;
+}
 /* A list item's paragraph must not re-indent: `p + p`'s text-indent is for running
    prose, and inside an item it reads as a wobble. */
 #editor li p, .composer-input li p,

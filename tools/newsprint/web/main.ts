@@ -86,7 +86,9 @@ import { selectorFor } from "./thread-class.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { attachBlockMenu } from "./block-menu.tsx";
 import { attachTableTools } from "./table-tools.tsx";
+import { attachQuestionTools } from "./question-tools.tsx";
 import { createTableStructureCommands } from "./table-commands.ts";
+import { createQuestionStructureCommands } from "./question-commands.ts";
 import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { matchShortcut } from "./shortcuts.ts";
 import { installImageIngest } from "./image-ingest.ts";
@@ -2201,6 +2203,18 @@ const load = async (): Promise<void> => {
           throw err;
         }
       },
+      onQuestionOther: (question) => {
+        try {
+          if (writer === null) return;
+          const handle = writer.questionThread(question);
+          goToThread(handle, false);
+          requestAnimationFrame(() => { if (activeHandle === handle) composer.focus(); });
+        } catch (err) {
+          if (err instanceof MintRefusedError) { reportRefusal(); return; }
+          if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
+          throw err;
+        }
+      },
     });
     // THE PREVIEW IS ATTACHED PER MOUNT, and torn down with it. It listens on the editor host, so
     // a detach that outlived its editor would keep a dead node's listeners alive and hand the next
@@ -2414,10 +2428,23 @@ const load = async (): Promise<void> => {
     host: $("editor"),
     editor: () => editor,
     alloc,
-    commands: { insertTable: (...args) => writer!.insertTable(...args) },
+    commands: {
+      insertTable: (...args) => writer!.insertTable(...args),
+      ...createQuestionStructureCommands({ editor: () => editor, alloc }),
+    },
     onError: (error) => {
       if (error instanceof MintRefusedError) { reportRefusal(); return; }
       reportTableFailure(error);
+    },
+  });
+
+  attachQuestionTools({
+    host: $("editor"),
+    editor: () => editor,
+    alloc,
+    onError: (error) => {
+      if (error instanceof MintRefusedError) { reportRefusal(); return; }
+      throw error;
     },
   });
 

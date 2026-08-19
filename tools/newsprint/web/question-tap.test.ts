@@ -199,6 +199,27 @@ test("writer.rule flushes, mints through the write door, posts, and the editor's
   editor.destroy();
 });
 
+test("writer.questionThread opens an ordinary, empty discussion without deciding the card", () => {
+  const client = seedQuestionRecord();
+  const editor = mountSeeded(client);
+  const { question, option } = rulingTargets(client);
+  const posted: { name: string }[] = [];
+  const writer = createWriter({
+    editorReady: () => true,
+    client, editor, post: (file) => posted.push(file),
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+
+  const thread = writer.questionThread(question);
+  const found = readThreads(client.doc).find((candidate) => candidate.handle === thread)!;
+  expect(posted).toHaveLength(1);
+  expect(found.replies).toEqual([]);
+  expect(attributesAt(client.doc, question.markerOffset)["status"]).toBeUndefined();
+  expect(attributesAt(client.doc, option.markerOffset)["chosen"]).toBeUndefined();
+  editor.destroy();
+});
+
 // THE WRITE-DOOR GATE (Step 6's mutation target #1): deleting `ensureFlushed()` from
 // `rule` must make THIS test fail -- see task-6-report.md for the mutation proof.
 test("writer.rule refuses to mint when the editor is not mounted: nothing is minted, nothing is posted", () => {

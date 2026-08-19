@@ -1,5 +1,5 @@
 import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
-import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks } from "@zettel/view-dom";
+import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks, type QuestionTarget } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
 import { registerFigureIsland } from "@zettel/island-figure";
@@ -348,10 +348,11 @@ export const createEditor = (opts?: {
   // option button; mints nothing itself (see mount.ts's doc comment for why). Omitted -> a tap
   // does nothing beyond the preventDefault that stops the browser placing a caret in it.
   onOptionTap?: (
-    question: { markerId: PositionId; markerOffset: number },
-    option: { markerId: PositionId; markerOffset: number },
+    question: QuestionTarget,
+    option: QuestionTarget,
     optionText: string,
   ) => void;
+  onQuestionOther?: (question: QuestionTarget, asker: string) => void;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
@@ -436,10 +437,11 @@ export const createEditor = (opts?: {
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;
         onOptionTap?: (
-          question: { markerId: PositionId; markerOffset: number },
-          option: { markerId: PositionId; markerOffset: number },
+          question: QuestionTarget,
+          option: QuestionTarget,
           optionText: string,
         ) => void;
+        onQuestionOther?: (question: QuestionTarget, asker: string) => void;
       } = { agent, decorations };
       if (opts?.alloc !== undefined) mountOpts.alloc = opts.alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
@@ -447,6 +449,7 @@ export const createEditor = (opts?: {
       if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
       if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
       if (opts?.onOptionTap !== undefined) mountOpts.onOptionTap = opts.onOptionTap;
+      if (opts?.onQuestionOther !== undefined) mountOpts.onQuestionOther = opts.onQuestionOther;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       return editor;

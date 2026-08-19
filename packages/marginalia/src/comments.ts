@@ -2,7 +2,7 @@ import {
   marker, text, inlineObject, spliceAt, tx, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
   pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals, liveClaimsCovering, retirerMap, requireIsland, emptyDoc,
-  retireIsland,
+  retireIsland, docAtPath,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
   type Path, type Op,
 } from "@zettel/model";
@@ -131,7 +131,11 @@ export const buildComment = (
 };
 
 /** The block a ruling act addresses: its live offset and its permanent marker id. */
-export interface RulingTarget { readonly markerOffset: number; readonly markerId: PositionId }
+export interface RulingTarget {
+  readonly markerOffset: number;
+  readonly markerId: PositionId;
+  readonly path?: Path;
+}
 
 /**
  * ONE MARK CHANGE, RETIRE-THEN-ADD (row 47's ruling, ADR 019). The (type, span) register takes
@@ -149,8 +153,8 @@ export const questionMarkOps = (
 ): Op[] => {
   const incumbents = liveClaimsCovering(doc, type, [target.markerOffset]);
   const ids = alloc.alloc(incumbents.length + 1);
-  const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!));
-  ops.push(addMark(doc, target.markerOffset, target.markerOffset + 1, type, ids[incumbents.length]!, value));
+  const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!, target.path));
+  ops.push(addMark(doc, target.markerOffset, target.markerOffset + 1, type, ids[incumbents.length]!, value, target.path));
   return ops;
 };
 
@@ -233,8 +237,8 @@ const chosenMarkOps = (doc: Doc, alloc: Allocator, question: RulingTarget, optio
   siblings.add(option.markerOffset); // belt and suspenders: the tapped option itself, always
   const incumbents = liveClaimsCovering(doc, "chosen", siblings);
   const ids = alloc.alloc(incumbents.length + 1);
-  const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!));
-  ops.push(addMark(doc, option.markerOffset, option.markerOffset + 1, "chosen", ids[incumbents.length]!, true));
+  const ops: Op[] = incumbents.map((op, at) => retireMark(op, ids[at]!, question.path));
+  ops.push(addMark(doc, option.markerOffset, option.markerOffset + 1, "chosen", ids[incumbents.length]!, true, question.path));
   return ops;
 };
 
@@ -267,30 +271,43 @@ const chosenMarkOps = (doc: Doc, alloc: Allocator, question: RulingTarget, optio
 export const buildQuestionRuling = (
   doc: Doc, agent: AgentId, alloc: Allocator, input: RulingInput,
 ): { txn: Transaction; thread: string } => {
+  const path = input.question.path ?? [];
+  const optionPath = input.option.path ?? [];
+  const samePath = path.length === optionPath.length && path.every((step, index) => {
+    const other = optionPath[index];
+    return other !== undefined && step.slotId === other.slotId && pidEquals(step.islandId, other.islandId);
+  });
+  if (!samePath) throw new RulingRefusedError("zettel: the question and option are not in the same document slot — nothing was written.");
+  const targetDoc = path.length === 0 ? doc : docAtPath(doc, path);
+
   const live = (name: string, t: RulingTarget): RulingTarget => {
-    if (isDeleted(doc, t.markerId)) {
+    if (isDeleted(targetDoc, t.markerId)) {
       throw new RulingRefusedError(
         `zettel: the ${name} block was removed from this record — nothing was written. ` +
         "Re-read the record for a live handle.",
       );
     }
-    const markerOffset = offsetOf(doc, t.markerId);
+    const markerOffset = offsetOf(targetDoc, t.markerId);
     if (markerOffset === null) {
       throw new RulingRefusedError(
         `zettel: the ${name} block was never seen in this record — nothing was written. ` +
         "Re-read the record for a live handle.",
       );
     }
-    return { markerOffset, markerId: t.markerId };
+    return { markerOffset, markerId: t.markerId, ...(path.length > 0 ? { path } : {}) };
   };
 
   const question = live("question", input.question);
   const option = live("option", input.option);
 
-  const chosenOps = chosenMarkOps(doc, alloc, question, option);
-  const statusOps = questionMarkOps(doc, alloc, question, "status", "decided");
+  const chosenOps = chosenMarkOps(targetDoc, alloc, question, option);
+  const statusOps = questionMarkOps(targetDoc, alloc, question, "status", "decided");
 
-  const comment = buildComment(doc, agent, alloc, question.markerOffset, question.markerOffset + 1);
+  // Threads still live in the outer record. For a cell question, anchor the discussion to the
+  // containing table island while the chosen/status marks remain precisely path-scoped.
+  const anchorOffset = path.length === 0 ? question.markerOffset : offsetOf(doc, path[0]!.islandId);
+  if (anchorOffset === null) throw new RulingRefusedError("zettel: the question's containing block was removed — nothing was written.");
+  const comment = buildComment(doc, agent, alloc, anchorOffset, anchorOffset + 1);
   const postComment = apply(doc, comment.txn);
 
   const body: ReplyInputBlock = {

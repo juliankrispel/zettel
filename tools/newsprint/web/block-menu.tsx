@@ -4,6 +4,7 @@ import { cellKey } from "@zettel/island-table";
 import { docAtPath, readingOf, type Allocator, type PositionId } from "@zettel/model";
 import {
   CheckSquare,
+  CircleHelp,
   Heading1,
   Heading2,
   Heading3,
@@ -19,8 +20,9 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { inputRuleOps } from "../../../packages/editor/src/input-rule-ops.ts";
 import type { InsertedTable, Writer } from "./writes.ts";
+import type { QuestionStructureCommands } from "./question-commands.ts";
 
-export interface BlockMenuCommands extends Pick<Writer, "insertTable"> {}
+export interface BlockMenuCommands extends Pick<Writer, "insertTable">, QuestionStructureCommands {}
 
 export interface BlockMenuOpts {
   readonly host: HTMLElement;
@@ -128,6 +130,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
   let hovered: HTMLElement | null = null;
   let savedRange: Range | null = null;
   let afterBlock: string | null = null;
+  let afterLeaf: string | null = null;
   let inCell = false;
   let menuOpen = false;
   let hideTimer: number | null = null;
@@ -188,6 +191,13 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       { id: "todo-list", label: "Todo list", keywords: "task checkbox", icon: <CheckSquare {...iconProps} />, run: () => run((e) => e.todoList()) },
       { id: "blockquote", label: "Blockquote", keywords: "quote", icon: <Quote {...iconProps} />, run: () => run((e) => e.setBlockType("blockquote")) },
       { id: "code", label: "Code block", keywords: "fence pre", icon: <SquareCode {...iconProps} />, run: () => run((e) => e.setBlockType("code")) },
+      {
+        id: "question",
+        label: "Question",
+        keywords: "decision poll options ask",
+        icon: <CircleHelp {...iconProps} />,
+        run: () => run(() => opts.commands.insertQuestion(afterLeaf ?? undefined)),
+      },
     ];
     if (!inCell && afterBlock !== null && editor !== null) {
       base.push({
@@ -216,6 +226,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     const alreadyShownForBlock = hovered === block && shell.classList.contains("shows-plus");
     hovered = block;
     inCell = insideCell;
+    afterLeaf = block.id || null;
     afterBlock = insideCell ? null : insertionOwner(opts.host, block)?.id || null;
     // Place the affordance near the pointer that discovered this block, then make it a stable
     // target. Repositioning on every pointermove preserves the pointer/button gap forever and
@@ -301,6 +312,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       ? placeCaret(block, false)
       : native.getRangeAt(0).cloneRange();
     hovered = block;
+    afterLeaf = block.id || null;
     inCell = selection?.path.length
       ? true
       : cellHost !== null;

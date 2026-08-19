@@ -109,6 +109,21 @@ test("with no onOptionTap supplied, a tap does nothing -- no throw", () => {
   expect(handle.getDoc()).toBe(before);
 });
 
+test("Other is a separate named control that resolves the question without choosing an option", () => {
+  const d = questionDoc("asker");
+  const calls: { markerId: PositionId; asker: string }[] = [];
+  handle = mount(root, d, {
+    agent: "user",
+    onQuestionOther: (question, asker) => calls.push({ markerId: question.markerId, asker }),
+  });
+
+  root.querySelector<HTMLButtonElement>('[data-z-question-other="true"]')!
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+  expect(calls).toEqual([{ markerId: pid("asker", 1), asker: "asker" }]);
+  expect(root.querySelector('[data-z-chosen="true"]')).toBeNull();
+});
+
 // THE GLOBAL RECONCILE CONSTRAINT (task-6-brief.md): a rendering gate that never reconciles
 // tests the birth, not the life -- Task 5 shipped seven green tests over a card destroyed by
 // the first keystroke, and not one caught it because not one reconciled. `handle.refresh()` is

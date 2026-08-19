@@ -80,6 +80,13 @@ export interface ActiveSelection {
   readonly path: Path;
 }
 
+/** A question block resolved in the offset space of the host that rendered it. */
+export interface QuestionTarget {
+  readonly markerId: PositionId;
+  readonly markerOffset: number;
+  readonly path?: Path;
+}
+
 // `BlockInfo` is now THE MODEL'S -- `Reading.blockInfo` returns it, and this file used to
 // declare a structurally identical twin next to the function that built one by hand. Two
 // identical declarations of the same fact is a drift waiting to happen, and the hand-built
@@ -482,10 +489,11 @@ export const mount = (
     // (tools/newsprint/web/writes.ts's `Writer.rule`). Omitted -> a tap on the button does
     // nothing beyond the `preventDefault` that stops the browser from placing a caret in it.
     onOptionTap?: (
-      question: { markerId: PositionId; markerOffset: number },
-      option: { markerId: PositionId; markerOffset: number },
+      question: QuestionTarget,
+      option: QuestionTarget,
       optionText: string,
     ) => void;
+    onQuestionOther?: (question: QuestionTarget, asker: string) => void;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -1925,8 +1933,10 @@ export const mount = (
       const before = resolveRange() ?? caretFallback(doc);
 
       opts.onOptionTap(
-        { markerId: questionEntry.markerId, markerOffset: offsetOf(doc, questionEntry.markerId) ?? 0 },
-        { markerId: optionEntry.markerId, markerOffset: offsetOf(doc, optionEntry.markerId) ?? 0 },
+        { markerId: questionEntry.markerId, markerOffset: offsetOf(doc, questionEntry.markerId) ?? 0,
+          ...(ctx.pathPrefix.length > 0 ? { path: ctx.pathPrefix } : {}) },
+        { markerId: optionEntry.markerId, markerOffset: offsetOf(doc, optionEntry.markerId) ?? 0,
+          ...(ctx.pathPrefix.length > 0 ? { path: ctx.pathPrefix } : {}) },
         blockTextOf(optionEntry),
       );
 
@@ -1961,6 +1971,20 @@ export const mount = (
       const count = positionCount(ctx.getDoc());
       const clamp = (n: number): number => Math.max(0, Math.min(n, count));
       writeSelection(before.lo <= count && before.hi <= count ? before : { ...before, lo: clamp(before.lo), hi: clamp(before.hi) });
+    };
+
+    const handleQuestionOther = (btn: HTMLElement): void => {
+      if (opts?.onQuestionOther === undefined) return;
+      const questionEl = btn.closest<HTMLElement>("[data-z-question]");
+      if (questionEl === null || !hostEl.contains(questionEl)) return;
+      const entry = map.blocks.get(questionEl);
+      if (entry === undefined) return;
+      const doc = ctx.getDoc();
+      opts.onQuestionOther({
+        markerId: entry.markerId,
+        markerOffset: offsetOf(doc, entry.markerId) ?? 0,
+        ...(ctx.pathPrefix.length > 0 ? { path: ctx.pathPrefix } : {}),
+      }, entry.markerId.agent);
     };
 
     // The caret's current toggle marks, projected from attributesAt (which
@@ -3597,6 +3621,11 @@ export const mount = (
       if (target instanceof HTMLElement && target.getAttribute("data-z-option-tap") === "true") {
         if (isForeign(target)) return;
         loop.runExclusive(() => handleOptionTap(target));
+        return;
+      }
+      if (target instanceof HTMLElement && target.getAttribute("data-z-question-other") === "true") {
+        if (isForeign(target)) return;
+        loop.runExclusive(() => handleQuestionOther(target));
         return;
       }
     };

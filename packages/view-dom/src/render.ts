@@ -122,6 +122,7 @@ const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
 const QUESTION_TAP_ATTR = "data-z-option-tap";
 const QUESTION_ASKED_ATTR = "data-z-question-asked";
 const QUESTION_RULED_ATTR = "data-z-question-ruled";
+const QUESTION_OTHER_ATTR = "data-z-question-other";
 // Fix round 1's amendment (Finding 1, concurrent half): set on the QUESTION when more than one
 // sibling option carries a live `chosen` claim at once -- two hands ruled concurrently, a union
 // merge neither writer could have prevented (see `resolveAmongSiblings`, @zettel/model). A
@@ -137,14 +138,32 @@ const OPTION_RECOMMENDED_LABEL_ATTR = "data-z-option-recommended-label";
 // "data-z-task-checkbox", which IS duplicated across both files -- that precedent was fine when
 // there was exactly one such string; four made a shared export worth it).
 export const CARD_PART_ATTR = "data-z-card-part";
-const appendOptionTap = (el: HTMLElement, label: string): void => {
+const appendOptionTap = (
+  el: HTMLElement,
+  state: { readonly label: string; readonly pressed: boolean; readonly disabled?: boolean },
+): void => {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "z-option-tap";
   btn.setAttribute(QUESTION_TAP_ATTR, "true");
   btn.setAttribute(CARD_PART_ATTR, "true");
   btn.setAttribute("contenteditable", "false"); // the words stay editable; the control does not
-  btn.setAttribute("aria-label", label);
+  btn.setAttribute("aria-label", state.label);
+  btn.setAttribute("aria-pressed", String(state.pressed));
+  btn.textContent = state.label;
+  btn.disabled = state.disabled === true;
+  el.appendChild(btn);
+};
+
+const appendOtherAnswer = (el: HTMLElement): void => {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "z-question-other";
+  btn.setAttribute(QUESTION_OTHER_ATTR, "true");
+  btn.setAttribute(CARD_PART_ATTR, "true");
+  btn.setAttribute("contenteditable", "false");
+  btn.textContent = "Other…";
+  btn.setAttribute("aria-label", "Answer in a comment");
   el.appendChild(btn);
 };
 
@@ -182,6 +201,7 @@ const clearQuestionDecoration = (el: HTMLElement, b: BlockNode): void => {
   el.removeAttribute(QUESTION_CONTESTED_ATTR);
   directChildWithAttr(el, QUESTION_ASKED_ATTR)?.remove();
   directChildWithAttr(el, QUESTION_RULED_ATTR)?.remove();
+  directChildWithAttr(el, QUESTION_OTHER_ATTR)?.remove();
   for (const optionsList of b.children) {
     for (const opt of optionsList.children) {
       if (opt.blockType !== "list-item") continue; // Finding 2 bonus -- see decorateQuestion.
@@ -204,13 +224,10 @@ const clearQuestionDecoration = (el: HTMLElement, b: BlockNode): void => {
 // function does, rather than a second derivation that has to agree with it by hand. Per
 // spec: absent `status`, or any value other than `decided`, is OPEN -- no third state.
 //
-// `doc` is OPTIONAL on `renderBlock`/`reconcileBlockInto`, and one live call site passes
-// none: `islandRenderCtx.renderBlock` (below) -- the renderer handed to an island VIEW facet
-// for content inside an island's own slots (a table cell, a comment reply body). A card is a
-// BODY-DOCUMENT affordance, not something that renders inside a table cell or a reply body,
-// so this decoration silently doing nothing there (guarded by every call site's own
-// `if (doc !== undefined)`) is correct, not an oversight -- said here so the next reader does
-// not "fix" islandRenderCtx to thread a doc through it (real blast radius, out of scope).
+// `doc` is OPTIONAL on `renderBlock`/`reconcileBlockInto`: an island facet's first shell render
+// has only projected children. Editable slot hosts are subsequently reconciled by their nested
+// binding with the slot Doc, so table-cell questions gain the same decoration and callbacks as
+// root questions. An inert island interior with no binding keeps the lossless list shape.
 //
 // Finds its options by walking the BlockNode TREE (b.children, then THEIR children) -- not
 // by threading extra state through renderBlock's own recursion, and not by re-deriving
@@ -292,7 +309,6 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   // arrival order decide which one a reader saw as "the" winner -- DOM order wearing a truth
   // costume. This loop only COLLECTS candidates; the winner is resolved once, after it, by
   // `resolveAmongSiblings` (the SAME pidCompare-max fold `zettel read --marks` uses).
-  let recommendedEl: HTMLElement | undefined;
   const optionCandidates: { el: HTMLElement; markerId: PositionId; markerOffset: number }[] = [];
   for (const optionsList of b.children) {
     for (const opt of optionsList.children) {
@@ -313,9 +329,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
         label.className = "z-option-recommended-label";
         label.textContent = "Recommended";
         optEl.insertBefore(label, optEl.firstChild);
-        recommendedEl = optEl;
       }
-      appendOptionTap(optEl, "Choose this option");
     }
   }
 
@@ -327,12 +341,14 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   // option: the resolved winner, never every option that happens to carry a live claim.
   const resolved = resolveAmongSiblings(doc, "chosen", optionCandidates.map((c) => ({ markerId: c.markerId, markerOffset: c.markerOffset })));
   let chosenAgent: string | undefined;
+  let chosenEl: HTMLElement | undefined;
   let contested = false;
   if (resolved !== undefined) {
     contested = resolved.contested;
     const winnerEntry = optionCandidates.find((c) => pidEquals(c.markerId, resolved.winner));
     if (winnerEntry !== undefined) {
       winnerEntry.el.setAttribute("data-z-chosen", "true");
+      chosenEl = winnerEntry.el;
       // The CHOOSING hand is the winning `chosen` claim's OWN author -- markAuthorOf folds
       // doc.markOps with the identical LWW rule attributesAt itself uses
       // (packages/model/src/attribution.ts:42-54), so this is the SAME derivation
@@ -342,13 +358,18 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   }
   if (contested) el.setAttribute(QUESTION_CONTESTED_ATTR, "true");
 
-  // THE RECOMMENDATION RENDERS FIRST -- reordered in the RENDERING only. This moves an
-  // already-built DOM node inside its already-built parent; it never touches b.children or
-  // writes anything back to doc. Re-ordering the record to suit a view is exactly the
-  // "second truth" this slice exists to prevent.
-  if (recommendedEl !== undefined && recommendedEl.parentElement !== null) {
-    recommendedEl.parentElement.insertBefore(recommendedEl, recommendedEl.parentElement.firstChild);
+  // Choice is an explicit control, never the editable prose itself. Keep the author's option
+  // order intact: recommendation is metadata, not permission for the view to rewrite sequence.
+  for (const candidate of optionCandidates) {
+    const isChosen = candidate.el === chosenEl;
+    appendOptionTap(candidate.el, status === "open"
+      ? { label: "Choose", pressed: false }
+      : isChosen
+        ? { label: "Chosen", pressed: true, disabled: true }
+        : { label: "Choose instead", pressed: false });
   }
+
+  appendOtherAnswer(el);
 
   // ONCE DECIDED, THE CHOOSING HAND. An open question has no ruling to show and must not
   // invent one, so this only fires when status is "decided" AND a live `chosen` claim was

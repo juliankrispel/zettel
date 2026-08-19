@@ -129,14 +129,35 @@ test("status=decided renders as decided", () => {
   expect(root.querySelector("[data-z-question]")?.getAttribute("data-z-question")).toBe("decided");
 });
 
-// "the recommended one first and labeled" -- the spec's card, literally.
-test("the recommended option renders first, and says so", () => {
-  // Marked on the SECOND option in document order, so passing by luck is impossible.
+test("a recommendation is labeled without changing the author's option order", () => {
+  // Marked on the SECOND option in document order: presentation must not silently reorder prose.
   const d = docWithSecondOptionRecommended();
   const { root } = render(d, project(d));
   const options = [...root.querySelectorAll('[data-z-option="true"]')];
-  expect(options[0]!.getAttribute("data-z-recommended")).toBe("true");
-  expect(options[0]!.textContent).toMatch(/recommended/i);
+  expect(options.map((option) => option.getAttribute("data-z-recommended"))).toEqual([null, "true"]);
+  expect(options.map((option) => option.textContent)).toEqual([
+    expect.stringContaining("Ship now"),
+    expect.stringMatching(/recommended.*wait a week/i),
+  ]);
+});
+
+test("an open card exposes visible, named choice and Other controls", () => {
+  const d = docWithMark("kind", "question");
+  const { root } = render(d, project(d));
+  const choices = [...root.querySelectorAll<HTMLButtonElement>('[data-z-option-tap="true"]')];
+  expect(choices.map((button) => button.textContent)).toEqual(["Choose", "Choose"]);
+  expect(choices.map((button) => button.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
+  expect(root.querySelector<HTMLButtonElement>('[data-z-question-other="true"]')?.textContent).toBe("Other…");
+});
+
+test("a decided card names the winner and offers an explicit re-answer", () => {
+  const d = docRuledBy("cc/asker", "julian");
+  const { root } = render(d, project(d));
+  const choices = [...root.querySelectorAll<HTMLButtonElement>('[data-z-option-tap="true"]')];
+  expect(choices.map((button) => button.textContent)).toEqual(["Chosen", "Choose instead"]);
+  expect(choices.map((button) => button.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+  expect(choices[0]!.disabled).toBe(true);
+  expect(choices[1]!.disabled).toBe(false);
 });
 
 // THE HANDS. Both are read from ids in the record, never from anything ambient.
@@ -160,7 +181,7 @@ test("an open card shows no ruled hand at all", () => {
 // FIRST reconcile after a fresh render destroyed the card (nothing rebuilt it, and
 // partitionChildren swept its nodes as ordinary stale inline content). These two tests use
 // `reconcile()` directly -- exactly the entry point mount.ts calls on every edit -- and assert
-// the card's full contract (taps, hands, label, recommended-first ordering) survives, first
+// the card's full contract (taps, hands, label, authored ordering) survives, first
 // across a reconcile where NOTHING changed, then across one where something else did.
 
 // A fully-decorated fixture -- kind=question, status=decided, option1 chosen by a distinct
@@ -180,8 +201,8 @@ const assertCardWhole = (root: HTMLElement, askerAgent: string, rulerAgent: stri
   expect(root.querySelector("[data-z-question-ruled]")?.textContent).toContain(rulerAgent);
   const options = [...root.querySelectorAll('[data-z-option="true"]')];
   expect(options).toHaveLength(2);
-  expect(options[0]!.getAttribute("data-z-recommended")).toBe("true"); // recommended-first
-  expect(options[0]!.textContent).toMatch(/recommended/i);
+  expect(options[1]!.getAttribute("data-z-recommended")).toBe("true");
+  expect(options[1]!.textContent).toMatch(/recommended/i);
 };
 
 // THE ESCAPE-BRANCH PROOF. `assertCardWhole`'s end-state checks (text/attributes present)
@@ -199,8 +220,8 @@ test("an unchanged option's own text node is the SAME node after reconcile, not 
   const root = document.createElement("div");
   const gen1 = reconcile(root, project(d), undefined, d);
   const options = [...root.querySelectorAll('[data-z-option="true"]')];
-  const recommendedOption = options[0]!;
-  expect(recommendedOption.textContent).toBe("RecommendedWait a week");
+  const recommendedOption = options[1]!;
+  expect(recommendedOption.textContent).toBe("RecommendedWait a weekChoose instead");
   const ownTextNode = [...recommendedOption.childNodes].find(
     (n) => n.nodeType === Node.TEXT_NODE && n.textContent === "Wait a week",
   );
@@ -209,14 +230,14 @@ test("an unchanged option's own text node is the SAME node after reconcile, not 
   reconcile(root, project(d), gen1.nodeMap, d); // unchanged tree
 
   const optionsAfter = [...root.querySelectorAll('[data-z-option="true"]')];
-  const recommendedAfter = optionsAfter[0]!;
-  expect(recommendedAfter.textContent).toBe("RecommendedWait a week"); // still reads correctly...
+  const recommendedAfter = optionsAfter[1]!;
+  expect(recommendedAfter.textContent).toBe("RecommendedWait a weekChoose instead"); // still reads correctly...
   // ...AND it is the SAME Text node instance, not a repurposed one -- a live caret anchored in
   // it (selection.ts resolves through exactly this kind of node reference) survives.
   expect(recommendedAfter.contains(ownTextNode)).toBe(true);
 });
 
-test("the card survives a reconcile of an UNCHANGED tree -- taps, hands, label, and recommended-first ordering all intact", () => {
+test("the card survives a reconcile of an UNCHANGED tree -- taps, hands, label, and authored ordering all intact", () => {
   const d = fullyDecoratedQuestionDoc("cc/asker", "julian");
   const root = document.createElement("div");
   const gen1 = reconcile(root, project(d), undefined, d);

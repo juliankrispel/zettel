@@ -143,6 +143,32 @@ test("table insertion and structural tools are reachable without a pointer", asy
   }
 });
 
+test("a question authored inside a table cell can be decided without leaving the cell document", async ({ page }) => {
+  const session = await open(page);
+  try {
+    const editor = page.locator("#editor");
+    await editor.focus();
+    await page.keyboard.press("/");
+    await page.keyboard.type("table");
+    await page.keyboard.press("Enter");
+
+    const firstCell = editor.locator("td[data-z-table-cell]").first();
+    await expect(firstCell).toBeFocused();
+    await page.keyboard.press("/");
+    await page.keyboard.type("question");
+    await page.keyboard.press("Enter");
+    const card = firstCell.locator("[data-z-question]");
+    await expect(card).toBeVisible();
+    await expect(card).toHaveAttribute("data-z-question", "open");
+    await page.keyboard.type("Which route?");
+    await expect(card).toContainText("Which route?");
+
+    await card.locator('[data-z-option-tap="true"]').first().click();
+    await expect(card).toHaveAttribute("data-z-question", "decided");
+    await expect(card.locator('[data-z-chosen="true"]')).toHaveCount(1);
+  } finally { await session.stop(); }
+});
+
 test("Tab from the final table cell appends an editable row", async ({ page }) => {
   const session = await open(page);
   try {
