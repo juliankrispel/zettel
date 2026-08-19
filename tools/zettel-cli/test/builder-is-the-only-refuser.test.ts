@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serializePositionId, type PositionId } from "@zettel/model";
 
 // Task 9: the per-verb mutation table's instrument. Every migrated write path (this slice
 // migrated `append/markdown`, `append/blocks`, `revise/flags`, `revise/batch` onto the canonical
@@ -38,6 +39,38 @@ import { fileURLToPath } from "node:url";
 // AGENTS.md § "Worktrees And Branches" and the `worktree-stale-node-modules` memory — this
 // instance is a new variant (whole-dir symlinks, not missing per-package links) worth flagging
 // for tasks 5-12, which will hit the same trap the moment they mutate another package.
+//
+// Task 5 (structured-writes slice two) joined `resolve`, `react`, `retract`, `rule` to this
+// table — but all four rows land on a DOOR-side choke, never a builder, and each row's comment
+// says so rather than pretending otherwise:
+//
+//   - `resolve` / `react`: `requireHandle`'s wrong-grain refusal (handles.ts:94-115) — resolve
+//     and react both take THREAD or REPLY, never a BLOCK. Addressing is DOOR policy by the
+//     spec's own ruling (docs/superpowers/specs/2026-08-11-one-handle-grammar-design.md, §3);
+//     the row still belongs here because it proves the same shape of claim the builder rows
+//     prove — ONE shared choke, not a private per-verb re-implementation of "wrong grain."
+//     react's OTHER refusal — the four-argument form's cross-thread check (index.ts:1178-1187,
+//     "not a target in <thread>") — is also door-side, hand-written after `requireHandle`
+//     already accepted both handles, and gets no row of its own for the same reason.
+//   - `retract`: the brief's original target was `replyBlockRange`'s not-found throw
+//     (packages/marginalia/src/comments.ts:629), reached (in theory) by a continuation block's
+//     marker id. Empirically that choke is UNREACHABLE through this CLI: `readReplies` never
+//     hands a continuation marker's id out as any `Reply.handle` (comments.ts:1112-1113 —
+//     "continuation blocks join with a '\n' and contribute no separate handle"), so
+//     `resolveHandle` (handles.ts:61-70) returns `null` for it and `requireHandle`'s own
+//     no-such-handle branch (handles.ts:88-93) refuses FIRST. Confirmed by hand: `retract <dir>
+//     <thread> <continuation-marker-id>` prints `retract: no REPLY ... in this record`, and
+//     never reaches comments.ts:629. So the row targets the choke retract actually hits —
+//     `requireHandle`'s shared no-such-handle branch — not the hoped-for builder line. This is
+//     the same *class* of finding as `rule`'s, below: a plausible-looking choke that a fresh
+//     read of the source suggests, which the CLI's own door surface turns out to make
+//     unconstructible.
+//   - `rule`: targets `requireQuestionParent`'s "no structure" refusal (index.ts:122-129), per
+//     Task 3's mini-census (task-3-report.md § Step 1): `buildQuestionRuling`'s own three
+//     refusals (comments.ts:280/285/293 — "not in the same document slot" / "was removed" /
+//     "was never seen") are reached only through a cross-slot (table-cell) path or genuine
+//     cross-replica staleness, neither constructible by this harness's sequential `CliStep`
+//     model — a known, already-explained gap, not something this task re-discovers.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -77,10 +110,38 @@ const seedThread = (dir: string): string => {
   return m![1]!;
 };
 
+// Post a two-paragraph reply (one `reply` marker, one `paragraph`/continuation marker — no `---`
+// beat separator, which mints a SECOND reply instead) and return the CONTINUATION marker's own
+// handle, labelled the same way every other handle is (serializePositionId) — a shape `read`
+// itself never emits: `readReplies` folds a continuation marker into the reply's `text` and
+// hands out no separate `Reply.handle` for it (comments.ts:1112-1113). Reads the just-written
+// txn file directly because there is no reading surface that prints this id.
+const continuationHandle = (dir: string, thread: string): string => {
+  cli(["reply", dir, thread, "para one\n\npara two"]);
+  const files = readdirSync(join(dir, "txns")).sort();
+  const file = files.at(-1);
+  assert.ok(file, `continuationHandle: no txn files in ${dir}`);
+  const env = JSON.parse(readFileSync(join(dir, "txns", file!), "utf8"));
+  const content: Array<{ kind: string; markerType?: string; id?: PositionId }> = env.ops[0].insert.content;
+  const marker = content.find((c) => c.kind === "marker" && c.markerType === "paragraph");
+  assert.ok(marker?.id, `continuationHandle: no continuation marker found in ${file}`);
+  return serializePositionId(marker!.id!);
+};
+
 // One row per path THIS SLICE migrated onto the canonical builder. The other CLI/browser paths
 // in docs/superpowers/audits/2026-08-15-builder-refusal-table.md are slice two's — their gate
 // cells are deliberately blank, not omitted.
-const MIGRATED: ReadonlyArray<{ readonly path: string; readonly run: (dir: string) => void }> = [
+// `match` defaults to the shared `/Nothing was written\./` receipt every builder refusal in this
+// file carries. Task 5's four rows land on DOOR-side chokes (see the file header) whose messages
+// were never written to include that phrase — each supplies its own regex, anchored to the exact
+// text the choke it actually hits throws, confirmed by hand against a real CLI run.
+const DEFAULT_MATCH = /Nothing was written\./;
+
+const MIGRATED: ReadonlyArray<{
+  readonly path: string;
+  readonly run: (dir: string) => void;
+  readonly match?: RegExp;
+}> = [
   {
     path: "append/markdown",
     // `refuseTables` (tools/collab-proto/src/client-core.ts) refuses BEFORE the markdown parser
@@ -131,13 +192,55 @@ const MIGRATED: ReadonlyArray<{ readonly path: string; readonly run: (dir: strin
     // thread unconditionally, but the opening reply's blocks still go through this validator).
     run: (dir) => { const b = seededBlock(dir, "prose").handle; cli(["comment", dir, b, "# heading opener"]); },
   },
+  {
+    path: "resolve",
+    // `requireHandle`'s wrong-grain branch (handles.ts:94-115): `resolve` accepts a THREAD or a
+    // REPLY, never a BLOCK. DOOR-side per the addressing ruling (see file header) — this row
+    // proves resolve's addressing goes through the one shared `requireHandle`, not a hand-rolled
+    // grain check of its own.
+    match: /resolve: .+ names a BLOCK, and resolve takes a THREAD or REPLY/,
+    run: (dir) => { const b = seededBlock(dir, "prose for resolve").handle; cli(["resolve", dir, b]); },
+  },
+  {
+    path: "react",
+    // Same shared `requireHandle`, same DOOR-side addressing ruling as `resolve`. React's OTHER
+    // refusal — the four-argument form's cross-thread check (index.ts:1178-1187, "not a target
+    // in <thread>") — is also door-side, hand-written after `requireHandle` already accepted
+    // both handles; it gets no row of its own for the same reason `resolve`'s doesn't need one.
+    match: /react: .+ names a BLOCK, and react takes a THREAD or REPLY/,
+    run: (dir) => { const b = seededBlock(dir, "prose for react").handle; cli(["react", dir, b, "👍"]); },
+  },
+  {
+    path: "retract",
+    // NOT `replyBlockRange`'s not-found throw (comments.ts:629) — see the file header's
+    // "retract" paragraph for why that choke is unreachable through this CLI. This row targets
+    // the choke retract actually hits when handed a continuation block's marker id: the shared
+    // door-side `requireHandle`'s own no-such-handle branch (handles.ts:88-93), confirmed by
+    // hand against a real CLI run.
+    match: /retract: no REPLY .+ in this record/,
+    run: (dir) => {
+      const t = seedThread(dir);
+      const contId = continuationHandle(dir, t);
+      cli(["retract", dir, t, contId]);
+    },
+  },
+  {
+    path: "rule",
+    // `requireQuestionParent`'s "no structure" refusal (index.ts:122-129) — DOOR-side, per Task
+    // 3's mini-census (task-3-report.md § Step 1): `buildQuestionRuling`'s own three refusals
+    // (comments.ts:280/285/293) are reached only through a cross-slot (table-cell) path or
+    // genuine cross-replica staleness, neither constructible by this harness's sequential
+    // `CliStep` model — a known, already-explained gap, not something this row re-discovers.
+    // Uses the shared DEFAULT_MATCH: this refusal's message does end "... Nothing was written."
+    run: (dir) => { const { handle } = seededBlock(dir, "prose for rule"); cli(["rule", dir, handle]); },
+  },
 ];
 
-for (const { path, run } of MIGRATED) {
+for (const { path, run, match } of MIGRATED) {
   test(`${path} refuses through the canonical builder, not a private branch`, () => {
     const dir = init();
     try {
-      assert.throws(() => run(dir), /Nothing was written\./);
+      assert.throws(() => run(dir), match ?? DEFAULT_MATCH);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
