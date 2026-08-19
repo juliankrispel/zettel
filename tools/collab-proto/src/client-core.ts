@@ -841,6 +841,19 @@ export class Client {
     return this.commit((doc, alloc) => ({ txn: build(doc, alloc), extra: null }), door, time).file;
   }
 
+  // `zettel init`'s birth transaction, verbatim the op init.ts used to hand-roll (Class C move,
+  // structured-writes slice two, spec 9 Q3 ruling): one paragraph marker spliced at offset 0 of
+  // an otherwise-empty doc. Same origin, same single marker, same caller-claimed time. Routes
+  // through `commit` exactly like `edit` does, so the envelope (seq, range token, filename) is
+  // unchanged from the `edit`-based path this replaces — verified by char-init's byte-exact
+  // replay, which includes the claimed `meta.time: 0` init never normalizes.
+  birth(door: string, time?: number): TxnFile {
+    return this.commit((doc: Doc, alloc: Allocator) => {
+      const id = alloc.alloc(1)[0]!;
+      return { txn: tx({ origin: "init", agent: this.agent }, spliceAt(doc, 0, 0, [marker(id, "paragraph")])), extra: null };
+    }, door, time).file;
+  }
+
   // Fold an ALREADY-BUILT local transaction into the full doc and the wire (web/main.ts's
   // region editors and record-level gloss creation, whose ids come from a caller-owned
   // allocator, not this Store's own `commit()`-mediated one -- see `ownRangeOf` above for why

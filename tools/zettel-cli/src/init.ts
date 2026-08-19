@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
-import { doc as emptyDocOf, marker, tx, spliceAt, serialize, positionCount, type Doc, type Allocator } from "@zettel/model";
+import { doc as emptyDocOf, serialize, positionCount } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { withTxnMessage, writeTxn } from "./doc-io.ts";
 import { recordDirName } from "./shelf.ts";
@@ -40,15 +40,11 @@ export const cmdInit = (typed: string, seat: string, message: string | null = nu
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "base.json"), EMPTY_BASE);
 
-  // Load the empty base into a Client and use its `edit` path to mint the
+  // Load the empty base into a Client and use its `birth` builder to mint the
   // birth marker -- same allocator + range-token filename shape every other
   // write verb produces (row 1's allocator rule inherited for free).
   const client = new Client(seat, EMPTY_BASE);
-  const file = client.edit((doc: Doc, alloc: Allocator) => {
-    const id = alloc.alloc(1)[0]!;
-    return tx({ origin: "init", agent: seat },
-      spliceAt(doc, 0, 0, [marker(id, "paragraph")]));
-  }, "init", 0); // time=0 is a claimed timestamp; init has no meaningful wall-time claim
+  const file = client.birth("init", 0); // time=0 is a claimed timestamp; init has no meaningful wall-time claim
   writeTxn(dir, withTxnMessage(file, message));
 
   const doc = client.doc;

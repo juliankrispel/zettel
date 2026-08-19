@@ -131,6 +131,33 @@ import { bodyReadings } from "../src/reading.ts";
 // `git checkout -- tools/collab-proto/src/client-core.ts`; `git status`/`git diff --stat` after
 // showed only this test file modified.
 
+// Task 8 (structured-writes slice two) joined `init` to this table -- the slice's one genuine
+// CODE MOVE (Class C, spec 9 Q3 ruling), not a door pointed at an existing builder: `init.ts`'s
+// hand-rolled `client.edit(cb, "init", 0)` call became `client.birth("init", 0)`, a new method on
+// `Client` (client-core.ts) that is `edit`'s body with the one-marker transaction baked in. Row's
+// choke is DOOR-side, same disposition as Task 5/6's rows -- the birth op itself
+// (`spliceAt(doc, 0, 0, [marker(id, "paragraph")])`) refuses nothing; there is no vocabulary or
+// addressing check to fail against an empty doc at offset 0. `init`'s only refusals live in
+// `recordDirName` (shelf.ts) -- the door's own record-naming policy, decided before a `Client` is
+// even constructed. This row targets the wrong-suffix (case-variant) branch (shelf.ts:98-106):
+// `Foo.ZETTEL` passes every check on the RESULT (non-empty, no leading dot, case-insensitively
+// ends in `.zettel`) while being a different string from `foo.zettel` to the case-sensitive
+// `endsWith` `scan()` uses to find records later -- refusing is the only way to never construct
+// that ambiguity. Byte-identity of the move itself is `char-init.test.ts`'s job (4/4 replay,
+// including `meta.time: 0`, unaffected by the swap since `Client.edit` already delegated straight
+// to `commit` -- `birth` calling `commit` directly produces the identical envelope).
+//
+// Task 8's mutation round (`shelf.ts:98`, `if (!base.endsWith(RECORD_SUFFIX) && ...)` ->
+// `if (false && !base.endsWith(RECORD_SUFFIX) && ...)`, 1 match for that anchor confirmed by
+// `grep -c` before editing) -- predicted {init} alone (the only row in this table that reaches
+// `recordDirName` at all; every other row seeds its fixture through `init()`'s success path and
+// never re-exercises init's own naming refusal), observed {init} exactly (pass 16 / fail 1).
+// Liveness: pre-mutation `init <dir>/Foo.ZETTEL` refuses with the "ends in '.zettel' exactly"
+// message, exit 1, no directory created; post-mutation the same invocation succeeds (creates
+// `Foo.ZETTEL/` verbatim, `zettel init ...` receipt, exit 0) -- the naming guard is bypassed
+// entirely. Restored with `git checkout -- tools/zettel-cli/src/shelf.ts`; `git diff --stat`
+// after showed only this test file modified.
+
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
@@ -403,6 +430,17 @@ const MIGRATED: ReadonlyArray<{
       const { handle } = seededBlock(dir, "prose for mark unset");
       cli(["mark", dir, handle, "--unset", "nonexistent-mark-name"]);
     },
+  },
+  {
+    path: "init",
+    // Class C (structured-writes slice two spec, the one code move): `Client.birth` -- the new
+    // method `init.ts` now calls instead of hand-rolling `client.edit(cb, "init", 0)` -- refuses
+    // nothing itself; there is no vocabulary or addressing check on a one-marker splice at offset
+    // 0 of an empty doc. `init`'s only refusals are DOOR-side, in `recordDirName` (shelf.ts),
+    // decided before a `Client` is ever constructed. This row targets the wrong-suffix
+    // (case-variant) branch, shelf.ts:98-106 -- see the file header's "Task 8" paragraph.
+    match: /a record directory ends in '\.zettel' exactly/,
+    run: (dir) => { cli(["init", join(dir, "Foo.ZETTEL")]); },
   },
 ];
 
