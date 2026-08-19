@@ -10,16 +10,16 @@ import {
   tx,
   defineIslandModel,
   type IslandChange,
-  type UnplacedAdd,
+  type IslandFile,
   type PositionId,
 } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
 // G12 (spec §2, Task 4): the allocator-observation gap for the unplaced-island collection.
-// `idsInOp`'s `op:"unplaced-add"` arm (txn-loop.ts) is what makes `applyExternal`/`commit`
+// `idsInOp`'s `op:"island-file"` arm (txn-loop.ts) is what makes `applyExternal`/`commit`
 // advance the session allocator past every id a brand-new, not-yet-placed island carries --
 // exactly the same clock-advance obligation an INSERTED, already-populated island run gets via
-// `idsInRun`'s recursion into its slots. Without it, a peer's unplaced-add integrates the
+// `idsInRun`'s recursion into its slots. Without it, a peer's island-file integrates the
 // island into `doc.unplaced` just fine (that's ops.ts, untouched here) but the ids inside its
 // slots are never observed -- so this editor's OWN next same-agent mint can land at or under a
 // counter the peer already used, a silent duplicate PositionId in an append-only record.
@@ -41,7 +41,7 @@ test("G12: applyExternal observes ids inside an unplaced island's slots (no doub
   const islandId = pid("peer", 2);
   const bodySlot = doc(marker(pid("peer", 0), "paragraph"), text(pid("peer", 5), "x"));
   const isl = island(islandId, TYPE, {}, { body: bodySlot });
-  const op: UnplacedAdd = { op: "unplaced-add", island: isl };
+  const op: IslandFile = { op: "island-file", island: isl };
   const t = tx({ origin: "remote", agent: "peer" }, op);
 
   const loop = createTxnLoop(emptyDoc(), { agent: "peer" });
@@ -66,7 +66,7 @@ test("an island op targeting an UNPLACED island reports the facet's idsInChange 
   // facet's idsInChange ids still get observed.
   const islandId = pid("peer", 20);
   const isl = island(islandId, TYPE, {}, {});
-  const addTx = tx({ origin: "remote", agent: "peer" }, { op: "unplaced-add", island: isl } satisfies UnplacedAdd);
+  const addTx = tx({ origin: "remote", agent: "peer" }, { op: "island-file", island: isl } satisfies IslandFile);
 
   const changeId = pid("peer", 99);
   const changeOp: IslandChange = { op: "island", islandId, change: { id: changeId } };

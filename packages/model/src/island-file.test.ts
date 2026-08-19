@@ -8,10 +8,10 @@ const island = (agent: string, counter: number): IslandRun => ({
 });
 const meta = { origin: "test", agent: "t" };
 
-describe("unplaced-add (spec §1.2)", () => {
-  test("applying unplaced-add puts the island in doc.unplaced under its serialized id", () => {
+describe("island-file (spec §1.2)", () => {
+  test("applying island-file puts the island in doc.unplaced under its serialized id", () => {
     const isl = island("a", 0);
-    const d = apply(emptyDoc(), { meta, ops: [{ op: "unplaced-add", island: isl }] });
+    const d = apply(emptyDoc(), { meta, ops: [{ op: "island-file", island: isl }] });
     expect(d.unplaced.get(serializePositionId(isl.id))).toEqual(isl);
     expect(d.store.liveLength()).toBe(0); // no position taken
   });
@@ -19,14 +19,14 @@ describe("unplaced-add (spec §1.2)", () => {
     const skips: Skip[] = [];
     const first = island("a", 0);
     const dupe = { ...island("a", 0), props: { hostile: true } };
-    let d = apply(emptyDoc(), { meta, ops: [{ op: "unplaced-add", island: first }] });
-    d = apply(d, { meta, ops: [{ op: "unplaced-add", island: dupe }] }, (s) => skips.push(s));
-    expect(skips).toEqual([expect.objectContaining({ code: "unplaced-duplicate" })]);
+    let d = apply(emptyDoc(), { meta, ops: [{ op: "island-file", island: first }] });
+    d = apply(d, { meta, ops: [{ op: "island-file", island: dupe }] }, (s) => skips.push(s));
+    expect(skips).toEqual([expect.objectContaining({ code: "island-file-duplicate" })]);
     expect(d.unplaced.get(serializePositionId(first.id))!.props).toEqual({});
   });
   test("two adds of different islands commute", () => {
-    const a = { op: "unplaced-add", island: island("a", 0) } as const;
-    const b = { op: "unplaced-add", island: island("b", 0) } as const;
+    const a = { op: "island-file", island: island("a", 0) } as const;
+    const b = { op: "island-file", island: island("b", 0) } as const;
     const ab = apply(apply(emptyDoc(), { meta, ops: [a] }), { meta, ops: [b] });
     const ba = apply(apply(emptyDoc(), { meta, ops: [b] }), { meta, ops: [a] });
     expect([...ab.unplaced.keys()].sort()).toEqual([...ba.unplaced.keys()].sort());

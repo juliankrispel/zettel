@@ -17,7 +17,7 @@ const stableStringify = (v: unknown): string => {
 const deps = (t: Transaction): (PositionId | "doc-start")[] => {
   const out: (PositionId | "doc-start")[] = [];
   for (const op of t.ops) {
-    if (op.op !== "unplaced-add" && op.path?.length) out.push(op.path[0]!.islandId);
+    if (op.op !== "island-file" && op.path?.length) out.push(op.path[0]!.islandId);
     if (op.op === "splice") {
       out.push(...op.deleteIds);
       if (op.insert && op.insert.after !== "doc-start") out.push(op.insert.after);

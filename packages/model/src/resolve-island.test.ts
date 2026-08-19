@@ -11,7 +11,7 @@ const isl = (agent: string, c: number): IslandRun => ({
 });
 const meta = { origin: "test", agent: "t" };
 const placedDoc = (i: IslandRun) => ({ store: arrayStore([i]), markOps: [], unplaced: new Map() });
-const unplacedDoc = (i: IslandRun) => apply(emptyDoc(), { meta, ops: [{ op: "unplaced-add", island: i }] });
+const unplacedDoc = (i: IslandRun) => apply(emptyDoc(), { meta, ops: [{ op: "island-file", island: i }] });
 
 describe("the resolution seam (spec §2)", () => {
   test("finds a placed island, placement 'placed'", () => {

@@ -224,12 +224,12 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
     const islandType = islandTypeAt(doc, op.path, op.islandId);
     const facet = islandType ? getIslandModel(islandType) : undefined;
     if (facet?.idsInChange) ids.push(...facet.idsInChange(op.change));
-  } else if (op.op === "unplaced-add") {
+  } else if (op.op === "island-file") {
     // A brand-new island entering the record via the doc-level collection — same clock-advance
     // obligation as an inserted island run: observe its id and every id its slots carry.
     ids.push(...idsInRun(op.island));
   }
-  if (op.op !== "unplaced-add" && op.path) for (const step of op.path) ids.push(step.islandId);
+  if (op.op !== "island-file" && op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;
 };
 

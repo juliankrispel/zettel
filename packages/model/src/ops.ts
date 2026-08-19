@@ -34,13 +34,13 @@ export interface IslandChange {
   // (e.g. the table island's change type, in the reference module).
   readonly change: unknown;
 }
-export interface UnplacedAdd {
-  readonly op: "unplaced-add";
+export interface IslandFile {
+  readonly op: "island-file";
   // The island being minted into the doc-level collection. No position, no path, no livenessId:
   // an unplaced island is outside the liveness register by construction (spec §1.2).
   readonly island: IslandRun;
 }
-export type Op = Splice | MarkChange | IslandChange | UnplacedAdd;
+export type Op = Splice | MarkChange | IslandChange | IslandFile;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
   r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
@@ -51,11 +51,11 @@ export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
     onSkip?.({ code, detail });
     return doc;
   };
-  // Unplaced-add has no path and cannot be path-scoped.
-  if (op.op === "unplaced-add") {
+  // Island-file has no path and cannot be path-scoped.
+  if (op.op === "island-file") {
     const k = serializePositionId(op.island.id);
     if (doc.unplaced.has(k))
-      return skip("unplaced-duplicate", `unplaced-add for ${k}: id already present`);
+      return skip("island-file-duplicate", `island-file for ${k}: id already present`);
     const unplaced = new Map(doc.unplaced);
     unplaced.set(k, op.island);
     return { store: doc.store, markOps: doc.markOps, unplaced };

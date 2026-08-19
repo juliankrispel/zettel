@@ -47,7 +47,7 @@ const placedFixture = (): Doc => {
 const unplacedFixture = (): Doc => {
   const base = prose();
   const withMark: Doc = { ...base, markOps: [anchorOp(base)] };
-  return apply(withMark, tx({ origin: "test", agent: "t" }, { op: "unplaced-add", island: commentThreadIsland(THREAD, mkDoc()) }));
+  return apply(withMark, tx({ origin: "test", agent: "t" }, { op: "island-file", island: commentThreadIsland(THREAD, mkDoc()) }));
 };
 
 const only = (rows: readonly Thread[]): Thread => {
@@ -152,8 +152,8 @@ test("ordering: two unplaced threads on ONE span order by pidCompare(handle); Pi
   let d: Doc = { ...base, markOps: [markFor(pid("k1", 0), h1), markFor(pid("k2", 0), h2)] };
   // Insert the HIGHER-sorting thread into the map FIRST — Map iteration order would put it
   // first if the fold trusted insertion order instead of sorting by pidCompare(handle).
-  d = apply(d, tx({ origin: "test", agent: "z" }, { op: "unplaced-add", island: commentThreadIsland(t1, mkDoc()) }));
-  d = apply(d, tx({ origin: "test", agent: "a" }, { op: "unplaced-add", island: commentThreadIsland(t2, mkDoc()) }));
+  d = apply(d, tx({ origin: "test", agent: "z" }, { op: "island-file", island: commentThreadIsland(t1, mkDoc()) }));
+  d = apply(d, tx({ origin: "test", agent: "a" }, { op: "island-file", island: commentThreadIsland(t2, mkDoc()) }));
 
   const rows = readThreads(d);
   expect(rows.map((r) => r.handle)).toEqual([h2, h1]); // pidCompare("a",...) < pidCompare("z",...)

@@ -226,8 +226,8 @@ const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m
 };
 
 const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: Op): void => {
-  // Unplaced-add inserts no positions into the sequence — nothing for this index.
-  if (op.op === "unplaced-add") return;
+  // Island-file inserts no positions into the sequence — nothing for this index.
+  if (op.op === "island-file") return;
   // A PATH-SCOPED op edits a nested slot Doc, never this doc's runs or mark log (`applyOp`
   // recurses into the island and hands the outer doc back its OWN `markOps`). Indexing it here
   // would invent claims and markers the oracle -- which reads only `doc.store.runs()` and
