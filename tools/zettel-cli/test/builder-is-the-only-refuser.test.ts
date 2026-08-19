@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,6 +101,32 @@ import { serializePositionId, type PositionId } from "@zettel/model";
 //     `requireHandle`), observed {resolve, react} exactly (pass 9 / fail 2). Liveness: pre-mutation
 //     `resolve <dir> <block-handle>` refuses; post-mutation it succeeds (`resolved ... as julian`,
 //     exit 0) — the addressing check is bypassed entirely, not merely re-worded.
+//
+// Task 6 (structured-writes slice two) joined `image` and `revise/legacy` to this table, both
+// against `refuseTables` (client-core.ts:48-57) — the SAME choke slice one's `append/markdown`
+// row already covers, reached through two more doors rather than a private branch of either
+// verb's own. `image`'s row needed a live check first: `cmdImage` (image.ts:17-34) builds a
+// FIXED `![alt](path)` wrapper and hands it to `cmdAppend` with `door: "image"` — the practical
+// question was whether `alt` (free CLI text) can ever make the generated markdown contain a
+// line that is itself a GFM table delimiter. It can: this harness calls `execFileSync` with an
+// argv array (no shell in between), so a single alt argument can carry a real newline, and
+// `text(1)` (`rest.slice(1).join(" ")` in index.ts) passes it through unmangled. An alt of
+// `"caption\n|---|---|\nmore"` makes the wrapper's second line an exact delimiter match, and
+// `refuseTables` scans every line, not just the first — so the row is real, not a Task-5-style
+// door-side disposition. `revise/legacy` was the straightforward one: the whole-block form
+// (`cmdRevise`, index.ts:556-593) reparses its replacement text as markdown through
+// `Client.replaceBlockMarkdown` (client-core.ts:947-961), which calls the identical
+// `refuseTables`.
+//
+// Task 6's mutation round (`client-core.ts:49`, `if (markdown.split("\n").some(...))` ->
+// `if (false && markdown.split("\n").some(...))`, 1 match for that anchor confirmed by `grep -n`
+// before editing) — predicted {append/markdown, image, revise/legacy} (the three rows whose
+// `run()` reaches `refuseTables`; every other row uses a different choke), observed exactly that
+// set (pass 10 / fail 3). Liveness: pre-mutation `image <dir> <png> "caption\n|---|---|\nmore"`
+// refuses with the table message, exit 1, no assets/ directory created; post-mutation the same
+// invocation succeeds (`appended 1 block ... asset=assets/<hash>.png`, exit 0). Restored with
+// `git checkout -- tools/collab-proto/src/client-core.ts`; `git status`/`git diff --stat` after
+// showed only this test file modified.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -156,6 +182,16 @@ const continuationHandle = (dir: string, thread: string): string => {
   const marker = content.find((c) => c.kind === "marker" && c.markerType === "paragraph");
   assert.ok(marker?.id, `continuationHandle: no continuation marker found in ${file}`);
   return serializePositionId(marker!.id!);
+};
+
+// A throwaway image source for the `image` row. `imageExt` (src/image.ts) only checks the
+// extension and `cmdImage` only checks existsSync/isFile, so four magic bytes under a `.png`
+// name are a complete fixture -- no real PNG decoder ever runs.
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+const imageFile = (): string => {
+  const path = join(mkdtempSync(join(tmpdir(), "zettel-builder-refuser-img-")), "pixel.png");
+  writeFileSync(path, PNG);
+  return path;
 };
 
 // One row per path THIS SLICE migrated onto the canonical builder. The other CLI/browser paths
@@ -263,6 +299,35 @@ const MIGRATED: ReadonlyArray<{
     // `CliStep` model — a known, already-explained gap, not something this row re-discovers.
     // Uses the shared DEFAULT_MATCH: this refusal's message does end "... Nothing was written."
     run: (dir) => { const { handle } = seededBlock(dir, "prose for rule"); cli(["rule", dir, handle]); },
+  },
+  {
+    path: "image",
+    // `cmdImage` (src/image.ts:17-34) builds a fixed `![alt](assets/<hash>.<ext>)` wrapper and
+    // hands it to `cmdAppend` with `door: "image"` -- `blocksInput` is null (no `--blocks`), so
+    // `cmdAppend` (append.ts:139-140) reaches the exact same `client.append` -> `appendAt` ->
+    // `refuseTables` choke slice one's `append/markdown` row already proves (client-core.ts:742).
+    // The `![...](...)` shell is fixed, but `alt` is free CLI text handed through verbatim
+    // (`text(1)` in index.ts, `rest.slice(1).join(" ")`) with no shell in between -- this harness
+    // calls `execFileSync` with an argv array, so a single alt argument can carry a real newline.
+    // An alt of "caption\n|---|---|\nmore" makes the generated markdown's SECOND line an exact
+    // GFM table delimiter; `refuseTables` scans every line of the string it's handed, not just
+    // the first, so it refuses before the image's asset is ever copied. Confirmed by hand against
+    // a real CLI run before this row was written: same "markdown tables are not yet supported"
+    // message, exit 1, no assets/ directory created. Uses the shared DEFAULT_MATCH.
+    run: (dir) => { cli(["image", dir, imageFile(), "caption\n|---|---|\nmore"]); },
+  },
+  {
+    path: "revise/legacy",
+    // The legacy whole-block form (`cmdRevise`, index.ts:556-593) reparses its replacement text
+    // as markdown through `Client.replaceBlockMarkdown` (client-core.ts:947-961) with door
+    // `"revise/legacy"` -- the same `refuseTables` call slice one's `append/markdown` row already
+    // proves, reached through the whole-block revise door instead of append. Confirmed by hand:
+    // `revise <dir> <handle> "| a | b |\n|---|---|"` against a seeded block refuses with the same
+    // table message before any replacement is minted. Uses the shared DEFAULT_MATCH.
+    run: (dir) => {
+      const { handle } = seededBlock(dir, "alpha beta gamma");
+      cli(["revise", dir, handle, "| a | b |\n|---|---|"]);
+    },
   },
 ];
 
