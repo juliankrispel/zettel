@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.33.4
+
+- Internal: twelve write paths (image, init, comment, revise/legacy, remove, reply, answer,
+  resolve, react, retract, mark, rule) consolidated onto named, mutation-gated canonical
+  builders. No behaviour change — characterized at the merge base across ~50 scenarios and
+  held byte-identical (receipts, refusals, doors, transaction bytes). init now births through
+  Client.birth. Five pre-existing defects found by the survey are frozen bug-for-bug and
+  filed as board rows.
+
 ## 0.33.3
 
 - A question's Other response now becomes a visible new option and the question's single chosen
