@@ -118,7 +118,7 @@ export const buildMigration = (doc: Doc, alloc: Allocator): Transaction | null =
     const slip = op.value as string;
     const bodyRuns: Run[] = [{ kind: "marker", id: alloc.alloc(1)[0]!, markerType: "paragraph", attrs: {} }];
     if (slip.length > 0) bodyRuns.push({ kind: "text", startId: alloc.alloc(slip.length)[0]!, text: slip, attrs: {} });
-    const body: Doc = { store: arrayStore(bodyRuns), markOps: [] };
+    const body: Doc = { store: arrayStore(bodyRuns), markOps: [], unplaced: new Map() };
     islandRuns.push(glossIsland(islandId, body, op.type as "gloss" | "xrefgloss"));
 
     markOps.push(retireMark(op, alloc.alloc(1)[0]!)); // ADR 019: names `op` — no ordering can revive it

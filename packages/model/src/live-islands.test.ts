@@ -32,6 +32,7 @@ test("topLevelIslands returns frozen plain identities in document order, live an
       later,
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
 
   const found = islandReadingOf(d).topLevelIslands();
@@ -50,7 +51,7 @@ test("topLevelIslands returns frozen plain identities in document order, live an
 
 test("an island-free SumTree enters zero leaves regardless of surrounding prose size", () => {
   for (const blocks of [8, 64, 512]) {
-    const d = { store: sumTree(paragraphRuns(`plain-${blocks}`, blocks)), markOps: [] };
+    const d = { store: sumTree(paragraphRuns(`plain-${blocks}`, blocks)), markOps: [], unplaced: new Map() };
     debugResetLiveIslandLeafVisits();
 
     expect(islandReadingOf(d).topLevelIslands()).toEqual([]);
@@ -65,7 +66,7 @@ test("sparse island lookup visits island-bearing leaves, not every prose leaf", 
   const measured = [8, 64, 512].map((blocks) => {
     const runs = paragraphRuns(`sparse-${blocks}`, blocks);
     runs.push(island(pid(`sparse-island-${blocks}`, 0), "figure"));
-    const d = { store: sumTree(runs), markOps: [] };
+    const d = { store: sumTree(runs), markOps: [], unplaced: new Map() };
     debugResetLiveIslandLeafVisits();
     const found = islandReadingOf(d).topLevelIslands();
     return { blocks, found, visits: debugLiveIslandLeafVisits() };
@@ -78,7 +79,7 @@ test("sparse island lookup visits island-bearing leaves, not every prose leaf", 
 });
 
 test("islandReadingOf does not consult or report through the unrelated marker-index fallback", () => {
-  const d = { store: sumTree(paragraphRuns("no-index", 64)), markOps: [] };
+  const d = { store: sumTree(paragraphRuns("no-index", 64)), markOps: [], unplaced: new Map() };
   const fallbacks: string[] = [];
   const restore = debugSetReadingFallbackSinkForTest((fallback) => fallbacks.push(fallback.reason));
   try {

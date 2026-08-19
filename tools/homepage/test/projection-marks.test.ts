@@ -207,7 +207,7 @@ test("projection marks: a mark straddling a block boundary is CLIPPED into both 
   // live offsets: 0=marker1, 1..5="hello", 6=marker2, 7..11="world" — the mark below spans [3,9),
   // straddling marker2 at offset 6.
   const cross = addMark(straddling, 3, 9, "em", { agent: "z", counter: 0 }).markOp;
-  const synthetic: Doc = { store: straddling.store, markOps: [cross] };
+  const synthetic: Doc = { store: straddling.store, markOps: [cross], unplaced: straddling.unplaced };
 
   const blocks = jsonToBlocks(serialize(synthetic));
   assert.equal(blocks.length, 2, "two blocks projected");

@@ -35,6 +35,7 @@ const setupPage = (): { doc: Doc; span: HTMLElement } => {
   const docModel: Doc = {
     store: arrayStore([marker(MARKER_ID, "para"), text({ agent: "r", counter: 1 }, "the quick fox")]),
     markOps: [],
+    unplaced: new Map(),
   };
   return { doc: docModel, span: document.querySelector("span")! };
 };
@@ -142,6 +143,7 @@ test("onComment refuses a selection spanning two blocks, mirroring resolveSelect
       marker({ agent: "r", counter: 20 }, "para"), text({ agent: "r", counter: 21 }, "jumps"),
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   const deps = spyDeps(doc);
   const actions = createSelectionActions(deps);

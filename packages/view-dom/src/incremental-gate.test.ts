@@ -48,8 +48,8 @@ const flatRuns = (agentId: string, n = BLOCK_COUNT): Run[] => {
   return runs;
 };
 
-const sumTreeDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [] });
-const arrayStoreDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: arrayStore(flatRuns(agentId, n)), markOps: [] });
+const sumTreeDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [], unplaced: new Map() });
+const arrayStoreDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: arrayStore(flatRuns(agentId, n)), markOps: [], unplaced: new Map() });
 
 const CHECKED_TASK_COUNT = 40;
 const TASK_TEXT = "x".repeat(LEAF - 2);
@@ -60,7 +60,7 @@ const checkedTaskDoc = (): Doc => {
     runs.push(marker(pid("tasks", 1 + i * LEAF), "list-item", {}, listId));
     runs.push(text(pid("tasks", 2 + i * LEAF), TASK_TEXT));
   }
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   for (let i = 0; i < CHECKED_TASK_COUNT; i++) {
     const itemOffset = 1 + i * LEAF;
     d = applyOp(d, addMark(d, itemOffset, itemOffset + 1, "checked", pid("checked", i), i % 2 === 0));
@@ -288,7 +288,7 @@ test("Gate 5 -- non-successor full fallback: reconciling an unrelated doc B agai
     marker(pid("other", 20), "paragraph"), text(pid("other", 21), "one"),
     marker(pid("other", 40), "paragraph"), text(pid("other", 41), "two"),
   ];
-  const docB: Doc = { store: sumTree(otherRuns), markOps: [] };
+  const docB: Doc = { store: sumTree(otherRuns), markOps: [], unplaced: new Map() };
 
   const treeB = p.project(docB);
   expect(treeB.children.length).toBe(3);

@@ -52,6 +52,8 @@ const bodyToDoc = (b: Partial<DocBody>): Doc => {
   return {
     store: sumTree((b.runs ?? []).map(serToRun)),
     markOps: (b.markOps ?? []) as Doc["markOps"],
+    // Task 8 finishes the wire format for unplaced; for now every deserialized Doc starts empty.
+    unplaced: new Map(),
   };
 };
 

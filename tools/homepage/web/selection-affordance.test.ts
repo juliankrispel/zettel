@@ -38,6 +38,7 @@ const setupPage = (): { doc: Doc; span: HTMLElement } => {
   const docModel: Doc = {
     store: arrayStore([marker(MARKER_ID, "para"), text({ agent: "r", counter: 1 }, "the quick fox")]),
     markOps: [],
+    unplaced: new Map(),
   };
   return { doc: docModel, span: document.querySelector("span")! };
 };
@@ -88,6 +89,7 @@ test("resolveSelectionRange clamps to a single block, mirroring the old comment-
       marker({ agent: "r", counter: 20 }, "para"), text({ agent: "r", counter: 21 }, "jumps"),
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   const spans = document.querySelectorAll("span");
   const range = document.createRange();

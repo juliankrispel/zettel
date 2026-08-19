@@ -45,11 +45,11 @@ const IMPORT = "import/html";
 const MIGRATE = "cc/gloss-migrate"; // sorts BELOW import/html
 
 const runs = () => [marker(pid(IMPORT, 0), "para", { holeKey: 0 }), text(pid(IMPORT, 1), "abc")];
-const bare = (): Doc => ({ store: arrayStore(runs()), markOps: [] });
+const bare = (): Doc => ({ store: arrayStore(runs()), markOps: [], unplaced: new Map() });
 const start = anchorAt(bare(), 2, "before"); // marker at 0, "abc" at 1..3 -> "b" = [2,3)
 const end = anchorAt(bare(), 3, "after");
 
-const blocksOf = (ops: MarkOp[]) => jsonToBlocks(serialize({ store: arrayStore(runs()), markOps: ops }));
+const blocksOf = (ops: MarkOp[]) => jsonToBlocks(serialize({ store: arrayStore(runs()), markOps: ops, unplaced: new Map() }));
 
 const original: MarkOp = { id: pid(IMPORT, 50), type: "gloss", action: "add", start, end, value: "a slip" };
 const retire: MarkOp = { id: pid(MIGRATE, 0), type: "gloss", action: "remove", start, end, target: original.id };
@@ -64,7 +64,7 @@ test("fixture: an un-retired gloss mark really does reach the block reading", ()
 test("fixture: serialize really does put import/html LAST, which is the failure path", () => {
   // Prove the mechanism the pin below defends against, so a future change to serialize's
   // canonical order cannot quietly make that pin vacuous.
-  const round = JSON.parse(serialize({ store: arrayStore(runs()), markOps: [original, retire, replacement] })) as
+  const round = JSON.parse(serialize({ store: arrayStore(runs()), markOps: [original, retire, replacement], unplaced: new Map() })) as
     { markOps: { id: PositionId }[] };
   assert.equal(round.markOps[round.markOps.length - 1]!.id.agent, IMPORT);
 });

@@ -239,7 +239,7 @@ const nestedSumTreeDoc = (): Doc => {
     marker(pid("a", 200), "list-item", {}, listId),
     text(pid("a", 201), "CCC" + "c".repeat(60)), // 63 chars: item 2 alone fills leaf 2 exactly
   ];
-  return { store: sumTree(runs), markOps: [] };
+  return { store: sumTree(runs), markOps: [], unplaced: new Map() };
 };
 
 // THE MEASUREMENT (real numbers, verified by direct instrumentation before

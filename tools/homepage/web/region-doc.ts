@@ -55,7 +55,7 @@ export const extractRegion = (full: Doc, markerId: PositionId): { subDoc: Doc; r
         const e = resolveAnchor(full, m.end);
         return s >= recordStart && e <= end;
       });
-      return { subDoc: { store: arrayStore(subRuns), markOps: marks }, recordStart };
+      return { subDoc: { store: arrayStore(subRuns), markOps: marks, unplaced: new Map() }, recordStart };
     }
   }
   return null;

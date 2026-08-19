@@ -79,12 +79,12 @@ const seedDir = (): string => {
 
   // global offsets: marker at 0, "abc" starts at 1 -> "a"=[1,2), "b"=[2,3), "c"=[3,4).
   const runs: Run[] = [marker(pid(IMPORT, 0), "para", { holeKey: 0 }), text(pid(IMPORT, 1), "abc")];
-  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [] };
+  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [], unplaced: new Map() };
   const glossOp: MarkOp = {
     id: pid(IMPORT, 50), type: "gloss", action: "add",
     start: anchorAt(docNoMarks, 2, "before"), end: anchorAt(docNoMarks, 3, "after"), value: SLIP,
   };
-  const baseJson = serialize({ store: arrayStore(runs), markOps: [glossOp] });
+  const baseJson = serialize({ store: arrayStore(runs), markOps: [glossOp], unplaced: new Map() });
   writeFileSync(join(dir, "base.json"), baseJson);
   return dir;
 };
@@ -161,7 +161,7 @@ test("mechanism: serialize() reorders markOps into pidCompare order, and last-on
   // (agent-name string comparison: 'c' < 'i'). Two ops share the exact same (type, s, e) key
   // so a dedup step must pick between them.
   const runs: Run[] = [marker(pid(IMPORT, 0), "para", { holeKey: 0 }), text(pid(IMPORT, 1), "abc")];
-  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [] };
+  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [], unplaced: new Map() };
   const start = anchorAt(docNoMarks, 2, "before");
   const end = anchorAt(docNoMarks, 3, "after");
 
@@ -174,7 +174,7 @@ test("mechanism: serialize() reorders markOps into pidCompare order, and last-on
 
   // APPEND order: original first, then the migration's remove+add — exactly the shape
   // buildMigration produces, and exactly the order the script's own comment relies on.
-  const inMemory: Doc = { store: arrayStore(runs), markOps: [originalAdd, migrationRemove, migrationAdd] };
+  const inMemory: Doc = { store: arrayStore(runs), markOps: [originalAdd, migrationRemove, migrationAdd], unplaced: new Map() };
 
   // Sanity: in APPEND order, the migration's add IS last — the script's claimed invariant
   // holds for the in-memory, never-serialized doc.

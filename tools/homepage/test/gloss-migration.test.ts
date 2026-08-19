@@ -64,12 +64,12 @@ const seedDir = (): string => {
   // global offsets: the marker occupies offset 0, so the text run "abc" starts at offset 1 —
   // "a"=[1,2), "b"=[2,3), "c"=[3,4). The gloss is on "b"; the comment (below) is on "c".
   const runs: Run[] = [marker(pid(IMPORT, 0), "para", { holeKey: 0 }), text(pid(IMPORT, 1), "abc")];
-  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [] };
+  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [], unplaced: new Map() };
   const glossOp = {
     id: pid(IMPORT, 50), type: "gloss", action: "add" as const,
     start: anchorAt(docNoMarks, 2, "before"), end: anchorAt(docNoMarks, 3, "after"), value: SLIP,
   };
-  const baseJson = serialize({ store: arrayStore(runs), markOps: [glossOp] });
+  const baseJson = serialize({ store: arrayStore(runs), markOps: [glossOp], unplaced: new Map() });
   writeFileSync(join(dir, "base.json"), baseJson);
 
   const julian = new Client("julian", baseJson);

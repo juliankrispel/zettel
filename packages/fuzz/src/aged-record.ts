@@ -36,7 +36,7 @@ export const buildAgedRecord = (blocks: number): Doc => {
     runs.push(marker(pid("aged", base), "paragraph"));
     runs.push(text(pid("aged", base + 1), "x".repeat(BLOCK_TEXT_LEN)));
   }
-  return { store: sumTree(runs), markOps: [] };
+  return { store: sumTree(runs), markOps: [], unplaced: new Map() };
 };
 
 // The doc-order text offset of the FIRST character of block `index` (0-based) in a doc built by

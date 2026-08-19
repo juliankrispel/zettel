@@ -51,13 +51,13 @@ export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
     const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
     if (idx < 0) return skip("island-absent", `path step names island ${step!.islandId.agent}@${step!.islandId.counter}, not in doc`);
     const isl = runs[idx] as IslandRun;
-    const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [] };
+    const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [], unplaced: new Map() };
     const newSlot = applyOp(slot, { ...op, path: rest }, onSkip);
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
     // replaceRun (Task 5): path-copies only the island's own chunk/leaf — the outer store
     // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version
     // (M2 verdict §5). Do NOT rebuild via arrayStore(runs) — that flattens the whole store.
-    return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps };
+    return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps, unplaced: doc.unplaced };
   }
 
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
@@ -70,13 +70,13 @@ export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
     const facet = getIslandModel(islandType);
     if (!facet) return skip("unregistered-island-type", islandType);
     const updatedIsland = facet.applyChange(runs[idx] as IslandRun, op.change);
-    return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps };
+    return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps, unplaced: doc.unplaced };
   }
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
   // out, then insert content — see spliceRuns for the full rationale.
   const insert = op.insert;
-  return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], op.livenessId, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps };
+  return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], op.livenessId, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps, unplaced: doc.unplaced };
 };
 
 // Expand runs to a flat position list (FULL space), mark `deleteIds` dead as

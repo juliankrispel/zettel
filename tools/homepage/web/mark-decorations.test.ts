@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { arrayStore, marker, text, addMark, removeMark, apply, tx, type Doc, type PositionId } from "@zettel/model";
 import { markDecorations } from "./mark-decorations.ts";
 const pid = (a: string, c: number): PositionId => ({ agent: a, counter: c });
-const para = (t: string): Doc => ({ store: arrayStore([marker(pid("r",0),"para"), text(pid("r",1), t)]), markOps: [] });
+const para = (t: string): Doc => ({ store: arrayStore([marker(pid("r",0),"para"), text(pid("r",1), t)]), markOps: [], unplaced: new Map() });
 
 test("a live gloss mark yields one gloss Decoration over its range", () => {
   let d = para("hello world");

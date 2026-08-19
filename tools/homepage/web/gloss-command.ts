@@ -21,6 +21,7 @@ const glossBody = (alloc: Allocator, slip: string): Doc => ({
     ...(slip.length > 0 ? [text(alloc.alloc(slip.length)[0]!, slip)] : []),
   ]),
   markOps: [],
+  unplaced: new Map(),
 });
 
 // Build the ONE transaction that files a gloss over [from, to): a fresh `gloss` island

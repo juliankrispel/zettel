@@ -59,7 +59,7 @@ export const commentThreadIsland = (id: PositionId, body: Doc): IslandRun => ({
   slots: { [BODY]: body },
 });
 
-const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
+const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
 const bodyDoc = (island: IslandRun): Doc => island.slots[BODY] ?? emptyDoc();
 
 // The reaction register's map key. Never parsed back — used only for Map identity — so

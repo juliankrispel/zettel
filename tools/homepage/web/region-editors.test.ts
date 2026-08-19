@@ -46,6 +46,7 @@ const setup = () => {
   let full: Doc = {
     store: arrayStore([marker(MARKER_ID, "para"), text({ agent: "r", counter: 1 }, "hello world")]),
     markOps: [],
+    unplaced: new Map(),
   };
   return { get: (): Doc => full, set: (d: Doc): void => { full = d; } };
 };
@@ -65,6 +66,7 @@ const setupTwoRegions = () => {
       marker(M2, "para"), text({ agent: "r", counter: 21 }, "second block"),
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   return { get: (): Doc => full, set: (d: Doc): void => { full = d; } };
 };
@@ -209,6 +211,7 @@ const setupJulian = () => {
   let full: Doc = {
     store: arrayStore([marker(JMARK, "para"), text({ agent: "julian", counter: 6 }, "hello world")]),
     markOps: [],
+    unplaced: new Map(),
   };
   return { get: (): Doc => full, set: (d: Doc): void => { full = d; } };
 };
@@ -257,6 +260,7 @@ test("CRITICAL: editing region A then region B yields DISTINCT ids (no cross-reg
       marker(B, "para"), text({ agent: "julian", counter: 21 }, "second block"), // 21..32
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   const get = (): Doc => full;
   const txns: Transaction[] = [];

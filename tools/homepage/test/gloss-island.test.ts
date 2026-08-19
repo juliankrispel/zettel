@@ -15,7 +15,7 @@ test("gloss island slip text (with entities) resolves into data-g via the handle
   const body: Doc = { store: arrayStore([
     { kind: "marker", id: pid("cc", 101), markerType: "paragraph", attrs: {} },
     { kind: "text", startId: pid("cc", 102), text: slip, attrs: {} },
-  ]), markOps: [] };
+  ]), markOps: [], unplaced: new Map() };
 
   // a para block "abc", a gloss mark over "b" whose value = the island handle, then the gloss island
   const runs = [
@@ -23,7 +23,7 @@ test("gloss island slip text (with entities) resolves into data-g via the handle
     { kind: "text", startId: pid("import/html", 1), text: "abc", attrs: {} },
     glossIsland(islandId, body, "gloss"),
   ];
-  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [] };
+  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [], unplaced: new Map() };
   const markOp = { id: pid("import/html", 50), type: "gloss", action: "add",
     start: anchorAt(docNoMarks, 2, "before"), end: anchorAt(docNoMarks, 3, "after"), value: handle };
   const json = serialize({ store: arrayStore(runs), markOps: [markOp] });
@@ -41,14 +41,14 @@ test("gloss island slip text excludes tombstoned runs", () => {
     { kind: "marker", id: pid("cc", 201), markerType: "paragraph", attrs: {} },
     { kind: "text", startId: pid("cc", 202), text: "live text", attrs: {} },
     { kind: "text", startId: pid("cc", 203), text: "dead text", attrs: {}, deleted: true },
-  ]), markOps: [] };
+  ]), markOps: [], unplaced: new Map() };
 
   const runs = [
     { kind: "marker", id: pid("import/html", 0), markerType: "para", attrs: { holeKey: 0 } },
     { kind: "text", startId: pid("import/html", 1), text: "abc", attrs: {} },
     glossIsland(islandId, body, "gloss"),
   ];
-  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [] };
+  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [], unplaced: new Map() };
   const markOp = { id: pid("import/html", 50), type: "gloss", action: "add",
     start: anchorAt(docNoMarks, 2, "before"), end: anchorAt(docNoMarks, 3, "after"), value: handle };
   const json = serialize({ store: arrayStore(runs), markOps: [markOp] });

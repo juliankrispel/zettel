@@ -14,6 +14,7 @@ const full = (): Doc => {
       text(pid("import/html", 21), "Rev 4"),
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   d = apply(d, tx({ origin: "test", agent: "import/html" }, addMark(d, 1, 6, "gloss", pid("import/html", 100), "slip")));
   return d;
@@ -65,6 +66,7 @@ const tombstoneBeforeBlock = (): Doc => {
       text(pid("import/html", 21), "New content"),
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   // gloss mark over "New" — LIVE offsets 2..5 (h1 at live 0, para at live 1, content starts at 2)
   d = apply(d, tx({ origin: "test", agent: "import/html" }, addMark(d, 2, 5, "gloss", pid("import/html", 100), "slip")));
@@ -92,6 +94,7 @@ test("a tombstoned marker WITHIN the block's run sequence doesn't truncate the g
       text(pid("import/html", 41), "World"),
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   const r = extractRegion(d, pid("import/html", 30))!;
   const runs = [...r.subDoc.store.runs()];

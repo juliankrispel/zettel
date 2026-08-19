@@ -10,7 +10,7 @@ import { buildGloss, buildEditGlossBody, buildRetractGloss } from "./gloss-comma
 // Unit tests for the words behind a gloss span inside a mounted region editor. Mirrors
 // mark-decorations.test.ts's seed pattern (a hand-built one-paragraph Doc, no Client, no DOM).
 const pid = (a: string, c: number): PositionId => ({ agent: a, counter: c });
-const para = (t: string): Doc => ({ store: arrayStore([marker(pid("r", 0), "para"), text(pid("r", 1), t)]), markOps: [] });
+const para = (t: string): Doc => ({ store: arrayStore([marker(pid("r", 0), "para"), text(pid("r", 1), t)]), markOps: [], unplaced: new Map() });
 
 test("the LEGACY gloss form: the mark's value IS the slip text", () => {
   let d = para("hello world");
@@ -61,7 +61,7 @@ const mountRegion = (slip = "the slip words", now?: () => number) => {
   installDom();
   document.getElementById("glosscard")?.remove();
   document.body.innerHTML = `<div id="page"><p><span data-pos="${TOKEN}">hello world</span></p></div>`;
-  let full: Doc = { store: arrayStore([marker(MARKER_ID, "para"), text(pid("r", 1), "hello world")]), markOps: [] };
+  let full: Doc = { store: arrayStore([marker(MARKER_ID, "para"), text(pid("r", 1), "hello world")]), markOps: [], unplaced: new Map() };
   full = apply(full, tx({ origin: "test", agent: "r" }, addMark(full, 1, 6, "gloss", pid("r", 100), slip)));
   const page = document.getElementById("page")!;
   const regions = new RegionEditors(page, () => full, () => {}, "julian", 500);
@@ -134,7 +134,7 @@ test("crossing formatting inside one gloss does not blink the slip", () => {
   installDom();
   document.getElementById("glosscard")?.remove();
   document.body.innerHTML = `<div id="page"><p><span data-pos="${TOKEN}">hello world</span></p></div>`;
-  let full: Doc = { store: arrayStore([marker(MARKER_ID, "para"), text(pid("r", 1), "hello world")]), markOps: [] };
+  let full: Doc = { store: arrayStore([marker(MARKER_ID, "para"), text(pid("r", 1), "hello world")]), markOps: [], unplaced: new Map() };
   full = apply(full, tx({ origin: "test", agent: "r" }, addMark(full, 1, 6, "gloss", pid("r", 100), "the slip words")));
   full = apply(full, tx({ origin: "test", agent: "r" }, addMark(full, 2, 4, "em", pid("r", 101), "")));
   const page = document.getElementById("page")!;
@@ -178,7 +178,7 @@ const mountIslandGloss = (words: string) => {
   document.getElementById("glosscard")?.remove();
   document.body.innerHTML = `<div id="page"><p><span data-pos="${TOKEN}">hello world</span></p></div>`;
   const alloc = createAllocator("julian", 900);
-  let full: Doc = { store: arrayStore([marker(MARKER_ID, "para"), text(pid("r", 1), "hello world")]), markOps: [] };
+  let full: Doc = { store: arrayStore([marker(MARKER_ID, "para"), text(pid("r", 1), "hello world")]), markOps: [], unplaced: new Map() };
   const { txn, handle } = buildGloss(full, "julian", alloc, 1, 6, words);
   full = apply(full, txn);
   const page = document.getElementById("page")!;

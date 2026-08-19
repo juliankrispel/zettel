@@ -182,7 +182,7 @@ export const replyBlocksToDoc = (blocks: readonly ReplyBlock[], agent = "reply/d
   const markOps: MarkOp[] = marks.map((spec) =>
     addMark(base, spec.from, spec.to, spec.type, alloc.alloc(1)[0]!, spec.value).markOp,
   );
-  return { store: base.store, markOps };
+  return { store: base.store, markOps, unplaced: base.unplaced };
 };
 
 /** Textual source for mention discovery only; never used to write or seed an editor. */

@@ -5,7 +5,7 @@ import { registerGlossIsland } from "@zettel/island-gloss";
 import { readGlosses } from "@zettel/marginalia";
 import { buildGloss, buildRetractGloss, buildEditGlossBody } from "./gloss-command.ts";
 registerGlossIsland();
-const doc: Doc = { store: arrayStore([marker({agent:"r",counter:0},"para"), text({agent:"r",counter:1},"the quick fox")]), markOps: [] };
+const doc: Doc = { store: arrayStore([marker({agent:"r",counter:0},"para"), text({agent:"r",counter:1},"the quick fox")]), markOps: [], unplaced: new Map() };
 
 test("buildGloss produces ONE txn: island-first, then a handle-valued gloss mark over the range", () => {
   const alloc = createAllocator("cc/gloss");

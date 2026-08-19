@@ -71,7 +71,7 @@ test("a fresh editor owns exactly one block", () => {
 // mounting a document that already has zero blocks: the state a peer's tombstone can produce
 // legitimately, and the state the backspace produces accidentally.
 
-const zeroBlockDoc = (): Doc => ({ store: sumTree([]), markOps: [] });
+const zeroBlockDoc = (): Doc => ({ store: sumTree([]), markOps: [], unplaced: new Map() });
 
 test("mounting a document with zero blocks mints one, so there is always a block to type into", () => {
   editor = createEditor({ agent: "seat", doc: zeroBlockDoc() }).mount(el);

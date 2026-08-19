@@ -63,13 +63,13 @@ export const blocksToJson = (blocks: readonly Block[]): string => {
     const body: Doc = { store: arrayStore([
       { kind: "marker", id: mId, markerType: "paragraph", attrs: {} },
       ...((mark.value ?? "").length ? [{ kind: "text", startId: tId, text: mark.value!, attrs: {} } as Run] : []),
-    ]), markOps: [] };
+    ]), markOps: [], unplaced: new Map() };
     glossIslands.push(glossIsland(islandId, body, mark.type as "gloss" | "xrefgloss"));
     handleFor.set(mark, serializePositionId(islandId));
   }
   const allRuns = [...runs, ...glossIslands];
 
-  const docNoMarks: Doc = { store: arrayStore(allRuns), markOps: [] };
+  const docNoMarks: Doc = { store: arrayStore(allRuns), markOps: [], unplaced: new Map() };
   const anchor = (offset: number, bias: "before" | "after"): Anchor => anchorAt(docNoMarks, offset, bias);
   const markOps: MarkOp[] = pending.map(({ from, to, mark }) => {
     const value = handleFor.get(mark) ?? mark.value;
@@ -78,7 +78,7 @@ export const blocksToJson = (blocks: readonly Block[]): string => {
       : { id: id(), type: mark.type, action: "add", start: anchor(from, "before"), end: anchor(to, "after"), value };
     return op;
   });
-  return serialize({ store: arrayStore(allRuns), markOps });
+  return serialize({ store: arrayStore(allRuns), markOps, unplaced: docNoMarks.unplaced });
 };
 
 // ---- read blocks back out of a Doc ----

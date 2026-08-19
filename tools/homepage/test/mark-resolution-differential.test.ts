@@ -302,7 +302,7 @@ test("mark-resolution differential: diffDoc DETECTS a disagreement on a syntheti
   const base = buildDoc(marker({ agent: "s", counter: 0 }, "para"), text({ agent: "s", counter: 1 }, "abcdefghij"));
   const markA = addMark(base, 1, 7, "em", { agent: "a", counter: 0 }).markOp; // block-local [0,6)
   const markB = addMark(base, 4, 10, "em", { agent: "z", counter: 0 }).markOp; // block-local [3,9), "z" > "a"
-  const synthetic: Doc = { store: base.store, markOps: [markA, markB] };
+  const synthetic: Doc = { store: base.store, markOps: [markA, markB], unplaced: base.unplaced };
 
   const result = diffDoc(synthetic);
   assert.ok(result.disagreements.length > 0, "the two-different-overlapping-ranges scenario produces at least one disagreement");

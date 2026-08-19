@@ -1118,4 +1118,4 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   return replies;
 };
 
-const emptyBody = (): Doc => ({ store: arrayStore([]), markOps: [] });
+const emptyBody = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
