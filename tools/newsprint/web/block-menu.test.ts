@@ -64,7 +64,7 @@ test("slash at a block start opens the shared Preact menu without inserting a sl
   expect(calls).toEqual([`3x3:${walkBlocks(editor.doc)[0]!.key}`]);
 });
 
-test("the plus affordance only appears on hover and opens that same menu near the pointer", () => {
+test("the plus affordance stays put while the pointer moves toward it", () => {
   const host = document.createElement("div");
   document.body.append(host);
   const alloc = createAllocator("me", 20);
@@ -80,7 +80,15 @@ test("the plus affordance only appears on hover and opens that same menu near th
   host.querySelector("p")!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 120, clientY: 80 }));
   const plus = document.querySelector<HTMLButtonElement>('[aria-label="Open block menu"]')!;
   expect(plus).not.toBeNull();
-  expect((plus.closest<HTMLElement>(".block-menu-shell")!.style.left)).toBe("130px");
+  const shell = plus.closest<HTMLElement>(".block-menu-shell")!;
+  expect(shell.style.left).toBe("130px");
+
+  // This is the user's actual path: moving right/down toward the newly visible control still
+  // dispatches pointermove on the editor until the pointer reaches the button. The target must
+  // not maintain the same offset by following each of those intermediate events.
+  host.querySelector("p")!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 126, clientY: 85 }));
+  expect(shell.style.left).toBe("130px");
+  expect(shell.style.top).toBe("88px");
   plus.click();
   expect(document.querySelector('[aria-label="Search blocks"]')).not.toBeNull();
 });

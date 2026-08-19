@@ -213,9 +213,14 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
   };
   const showPlus = (block: HTMLElement, x: number, y: number, insideCell: boolean): void => {
     if (menuOpen) return;
+    const alreadyShownForBlock = hovered === block && shell.classList.contains("shows-plus");
     hovered = block;
     inCell = insideCell;
     afterBlock = insideCell ? null : insertionOwner(opts.host, block)?.id || null;
+    // Place the affordance near the pointer that discovered this block, then make it a stable
+    // target. Repositioning on every pointermove preserves the pointer/button gap forever and
+    // makes the button literally impossible to reach with a mouse.
+    if (alreadyShownForBlock) return;
     shell.classList.add("is-open", "shows-plus");
     position(x + 10, y + 8, 34, 34);
     render(

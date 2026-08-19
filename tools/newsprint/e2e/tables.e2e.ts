@@ -17,7 +17,17 @@ const open = async (page: Page): Promise<Session> => {
 
 const insertFromPlus = async (page: Page, block: Locator): Promise<void> => {
   await block.hover();
-  await page.getByRole("button", { name: "Open block menu" }).click();
+  const plus = page.getByRole("button", { name: "Open block menu" });
+  await expect(plus).toBeVisible();
+  const target = await plus.boundingBox();
+  if (target === null) throw new Error("block plus did not render");
+  // Travel like a person rather than letting Locator.click teleport to the target. Every
+  // intermediate point crosses the editor and emits the pointermove events that used to make
+  // the affordance chase the mouse indefinitely.
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 6 });
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(page.getByLabel("Search blocks")).toBeFocused();
   await page.getByRole("menuitem", { name: "Table" }).click();
 };
 

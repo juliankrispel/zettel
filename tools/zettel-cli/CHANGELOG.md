@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.31.2
+
+- Newsprint's hover-only plus affordance now stays where it first appears for a block instead of
+  following every pointer movement and making itself impossible to reach.
+
 ## 0.31.1
 
 - Repeated `Tab` no longer strands the caret beside a table. Tabbing from the final visible cell
