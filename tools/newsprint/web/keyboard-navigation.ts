@@ -59,14 +59,28 @@ export const keyboardRegions = (doc: Document): readonly KeyboardRegion[] => {
     // These controls live INSIDE the contenteditable, whose plain Tab is intentionally an edit
     // gesture. Without explicit stops they are valid DOM controls that a keyboard can never
     // reach. DOM order makes repeated F6 predictable even in a document with several islands.
+    const tableRegions = new Set<HTMLElement>();
     for (const embedded of editor.querySelectorAll<HTMLElement>([
       "input[data-z-task-checkbox='true']",
       "figure[tabindex]",
       "[data-z-slot][contenteditable]",
       "a[href]",
-    ].join(","))) add(embedded);
+    ].join(","))) {
+      const table = embedded.matches("[data-z-slot][contenteditable]")
+        ? embedded.closest<HTMLElement>("table[data-z-island]")
+        : null;
+      // A table may have hundreds of cells, but it is one major region. F6 enters its first
+      // cell and treats any focused cell as owning that same stop; Alt+F10 reaches its tools.
+      if (table !== null) {
+        if (!tableRegions.has(table)) { tableRegions.add(table); add(table, embedded); }
+      } else add(embedded);
+    }
   }
   for (const toolbar of doc.querySelectorAll<HTMLElement>(".floating-toolbar.is-open")) add(toolbar);
+  // Table insertion and structural controls live outside #editor so reconcile never mistakes
+  // presentation furniture for record content. They still join the region cycle while visible;
+  // Tab inside the document remains an editing gesture.
+  for (const toolbar of doc.querySelectorAll<HTMLElement>(".table-insert-shell.is-open, .table-tools.is-open")) add(toolbar);
 
   // THE RAIL WAS A REGION AND IS NOT ONE ANY MORE. Its cards are rows in the Comments root now,
   // which lives INSIDE `#pane` -- so they are reached by the pane's own stop below rather than by
@@ -102,6 +116,11 @@ const focusRegion = (region: KeyboardRegion): void => {
 };
 
 const toolbarForActiveSurface = (doc: Document): HTMLElement | null => {
+  const active = doc.activeElement;
+  if (active instanceof Element && active.closest("td[data-z-slot]") !== null) {
+    const tableTools = doc.querySelector<HTMLElement>(".table-tools.is-open");
+    if (tableTools !== null) return tableTools;
+  }
   const activeSurface = surfaceAt(doc.activeElement);
   if (activeSurface === null) return null;
   for (const toolbar of doc.querySelectorAll<HTMLElement>(".floating-toolbar.is-open")) {

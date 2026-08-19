@@ -84,6 +84,7 @@ import { openAttentionReadLedger, type AttentionReadLedger } from "./attention-p
 import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { attachTableTools } from "./table-tools.tsx";
 import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { matchShortcut } from "./shortcuts.ts";
 import { installImageIngest } from "./image-ingest.ts";
@@ -1738,6 +1739,11 @@ const reportImageFailure = (error: Error): void => {
   renderStatusNotice($("alarm"), { label: "image not added", detail: `${error.message}.` });
 };
 
+const reportTableFailure = (error: unknown): void => {
+  const detail = error instanceof Error ? error.message : String(error);
+  renderStatusNotice($("alarm"), { label: "table not changed", detail: `${detail}.` });
+};
+
 // THE THIRD FAILURE THIS BANNER CAN MEAN, and the one the writer cannot otherwise detect.
 //
 // `setFailing` means "the record does not have what you typed". This means the opposite and is
@@ -2392,6 +2398,28 @@ const load = async (): Promise<void> => {
     editor: () => editor,
     getSelection: () => editor?.selectionOffsets() ?? null,
     onComment: commentOnSelection,
+  });
+
+  // Tables are already real editable islands in @zettel/editor; this is Newsprint's missing
+  // product surface. A caret in prose gets one compact insertion door beside its block. A caret
+  // in a cell gets contextual row/column controls beside the table. The callbacks deliberately
+  // dereference the module-level `writer` on every gesture rather than capturing the first
+  // mount's Writer: `mountEditor` rebuilds that object whenever it rebuilds the Editor.
+  attachTableTools({
+    host: $("editor"),
+    editor: () => editor,
+    commands: {
+      insertTable: (...args) => writer!.insertTable(...args),
+      addTableRow: (...args) => writer!.addTableRow(...args),
+      addTableColumn: (...args) => writer!.addTableColumn(...args),
+      removeTableRow: (...args) => writer!.removeTableRow(...args),
+      removeTableColumn: (...args) => writer!.removeTableColumn(...args),
+      deleteTable: (...args) => writer!.deleteTable(...args),
+    },
+    onError: (error) => {
+      if (error instanceof MintRefusedError) { reportRefusal(); return; }
+      reportTableFailure(error);
+    },
   });
 
   // Composition safety (gate 4): compositionstart/compositionend BUBBLE (unlike blur), so
