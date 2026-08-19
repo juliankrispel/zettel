@@ -65,13 +65,14 @@ const RECLASSIFY_ON_EXPIRY =
   "of the fallback), but conservative: it forces a future look rather than forgiving them silently";
 
 const MARKOPS_SPLIT =
-  "9 sites split 5 read-path / 4 write-path. READ (downstream of readThreads, row 1's actual " +
-  "fallback body): readThreads itself (3 sites: retiredSet(doc.markOps) + the for-of over it + " +
-  "Task 6's retirerOf(doc.markOps, k), which names the pidCompare-max retirer for an unplaced " +
-  "thread's `deletedBy` field) and resolveLiveMarks, which feeds blockMarks <- readReplies <- " +
-  "readThreads (2 sites). WRITE (once per user action, not per keystroke): liveMarkClaimsOn, " +
-  "feeding buildEditReply (2 sites), and anchorAddOp, feeding buildRetractThread (2 sites). " +
-  RECLASSIFY_ON_EXPIRY;
+  "8 sites split 4 read-path / 4 write-path. READ (downstream of readThreads, row 1's actual " +
+  "fallback body): readThreads itself (2 sites: retirerMap(doc.markOps) -- ONE fold giving both " +
+  "the retired-membership set and the pidCompare-max retirer per target, so Task 6's unplaced " +
+  "fold reads deletedBy off the resulting map with zero extra doc.markOps reads -- and the " +
+  "for-of over doc.markOps building markByHandle) and resolveLiveMarks, which feeds blockMarks " +
+  "<- readReplies <- readThreads (2 sites). WRITE (once per user action, not per keystroke): " +
+  "liveMarkClaimsOn, feeding buildEditReply (2 sites), and anchorAddOp, feeding " +
+  "buildRetractThread (2 sites). " + RECLASSIFY_ON_EXPIRY;
 
 const RUNS_SPLIT =
   "4 sites split 2 read-path / 2 write-path. Task 6 paid one write-path site: bodyDocOf's own " +
@@ -89,7 +90,7 @@ export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/editor/src/editor.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "audit row 2" },
   { file: "packages/marginalia/src/annotations.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "swept in by the directory fence; not in the audit's keypress discussion -- migrate is the honest default until someone reads it" },
   { file: "packages/marginalia/src/annotations.ts", callee: "store.runs()", count: 2, rowClass: "migrate", receipt: "swept in by the directory fence; see above" },
-  { file: "packages/marginalia/src/comments.ts", callee: "doc.markOps", count: 9, rowClass: "by-design", receipt: MARKOPS_SPLIT, expiresWith: "audit-row-1-fallback" },
+  { file: "packages/marginalia/src/comments.ts", callee: "doc.markOps", count: 8, rowClass: "by-design", receipt: MARKOPS_SPLIT, expiresWith: "audit-row-1-fallback" },
   { file: "packages/marginalia/src/comments.ts", callee: "store.runs()", count: 4, rowClass: "by-design", receipt: RUNS_SPLIT, expiresWith: "audit-row-1-fallback" },
   { file: "packages/marginalia/src/mentions.ts", callee: "doc.markOps", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; mentionableSeats is ADR 022's own named exemplar" },
   { file: "packages/marginalia/src/mentions.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; see above" },

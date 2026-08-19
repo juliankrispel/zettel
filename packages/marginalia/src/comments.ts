@@ -1,7 +1,7 @@
 import {
   marker, text, inlineObject, spliceAt, tx, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
-  pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals, liveClaimsCovering, retirerOf, requireIsland, emptyDoc,
+  pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals, liveClaimsCovering, retirerMap, requireIsland, emptyDoc,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
   type Path, type Op,
 } from "@zettel/model";
@@ -834,7 +834,12 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   const showDeleted = opts?.showDeleted === true;
   // ADR 019: a retired anchor is gone from this lookup, so a retracted thread's anchor is
   // dropped by NAME rather than rescued by the island tombstone (see buildRetractThread).
-  const retired = retiredSet(doc.markOps);
+  // ONE fold gets both the membership test AND the pidCompare-max retirer for display
+  // (retirerMap's keyset IS retiredSet's set -- both collect every id-form remove's target) --
+  // the unplaced fold below reads `retirers` instead of a second doc.markOps walk, so this
+  // file's fenced `doc.markOps` count does not grow for it (scripts/whole-record-fence.test.ts).
+  const retirers = retirerMap(doc.markOps);
+  const retired = new Set(retirers.keys());
   const markByHandle = new Map<string, MarkOp>();
   for (const op of doc.markOps)
     if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
@@ -909,20 +914,23 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   // to decide differently is in the `ThreadDeath` argument, and every difference is a
   // SUBTRACTION (spec §3, the probe's central positive result):
   //   · `deletedBy` is always undefined — retirement is set membership (ADR 019's retired-set,
-  //     the SAME `retired` this function already computed above for the anchor mark lookup), not
-  //     an LWW winner a livenessId records. `retirerOf` names the pidCompare-max retiring op's
-  //     agent for display, when one exists.
+  //     the SAME `retirers`/`retired` this function already computed above for the anchor mark
+  //     lookup), not an LWW winner a livenessId records. `retirers.get(k)` names the
+  //     pidCompare-max retiring op's agent for display, when one exists — O(1) per row, the SAME
+  //     map, never a second per-row doc.markOps walk (that was fix round 1's finding: a per-row
+  //     `retirerOf(doc.markOps, k)` call is a new unbounded read on this fenced file, which the
+  //     plan's Global Constraints forbid regardless of what the brief's own sketch showed).
   //   · `removedWithText` is always false, and not "false because we didn't check" — an unplaced
   //     island holds no position, so no splice's `deleteIds` can ever name it, so the state this
   //     field exists to describe is UNCONSTRUCTIBLE.
   const unplacedRows: Thread[] = [];
   for (const [k, r] of doc.unplaced) {
     if (r.islandType !== "comment-thread") continue;
-    const dead = retired.has(k); // the SAME retiredSet computed at the top of readThreads
+    const dead = retired.has(k); // the SAME retiredSet-equivalent computed at the top of readThreads
     if (dead && !showDeleted) continue;
     unplacedRows.push(rowFor(r, {
       deleted: dead,
-      deletedBy: dead ? retirerOf(doc.markOps, k)?.id.agent : undefined,
+      deletedBy: dead ? retirers.get(k)?.id.agent : undefined,
       removedWithText: false, // no position ⇒ no splice can name it ⇒ unconstructible (spec §3)
     }));
   }
