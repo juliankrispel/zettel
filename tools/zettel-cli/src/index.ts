@@ -1126,6 +1126,9 @@ const cmdResolve = (dir: string, handle: string, message: string | null): void =
   console.log(`resolved ${thread}${target.kind === "reply" ? ` via reply=${target.handle}` : ""}${actingSuffix()}`);
 };
 
+const reactReceipt = (off: boolean, emoji: string, handle: string): string =>
+  `${off ? "unreacted" : "reacted"} ${emoji} on ${handle}${actingSuffix()}`;
+
 const cmdReact = (
   dir: string,
   handle: string,
@@ -1159,7 +1162,7 @@ const cmdReact = (
     }
     const thread = first.kind === "reply" ? first.thread.handle : first.handle;
     writeTxn(dir, withTxnMessage(c.react(thread, first.handle, emoji, !off, "react", Date.now()), message));
-    console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${first.handle}${actingSuffix()}`);
+    console.log(reactReceipt(off, emoji, first.handle));
     return;
   }
 
@@ -1186,7 +1189,7 @@ const cmdReact = (
     );
   }
   writeTxn(dir, withTxnMessage(c.react(first.handle, inner.handle, emoji, !off, "react", Date.now()), message));
-  console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${inner.handle}${actingSuffix()}`);
+  console.log(reactReceipt(off, emoji, inner.handle));
 };
 
 const cmdRetract = (dir: string, first: string, second: string | undefined, message: string | null): void => {
