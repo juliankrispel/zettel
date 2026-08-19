@@ -14,10 +14,10 @@ now does what its help already said — visible bug fixes included. When in doub
 
 - Internal: twelve write paths (image, init, comment, revise/legacy, remove, reply, answer,
   resolve, react, retract, mark, rule) consolidated onto named, mutation-gated canonical
-  builders. No behaviour change — characterized at the merge base across ~50 scenarios and
+  builders. No behaviour change — characterized at the merge base across 62 scenarios and
   held byte-identical (receipts, refusals, doors, transaction bytes). init now births through
   Client.birth. Five pre-existing defects found by the survey are frozen bug-for-bug and
-  filed as board rows.
+  filed as board rows 78–82.
 
 ## 0.33.3
 

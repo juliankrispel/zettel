@@ -284,16 +284,22 @@ const REMOVE: readonly Scenario[] = [
   },
   {
     verb: "remove", name: "refuse-liveness-blocked",
-    // Per the plan's own license (spec §3, "if constructing this stamp takes more than two seed
-    // steps, the recorder's capture of whatever refusal DOES fire is still the golden -- the
-    // scenario freezes reality, not the plan's guess"): julian removes the block, stamping its
-    // positions; cc/agent's act then names the SAME (now-dead) handle via $MINTED:1, captured
-    // BEFORE julian's own remove ran, so cc/agent's attempt is against a handle its own fresh
-    // read would no longer show. Whatever refusal this produces (a stale-handle "not found",
-    // or the commit-level liveness guard itself) is the golden; true CONCURRENT construction
-    // (two replicas racing, neither seeing the other -- see mark-verb.test.ts's fork recipe)
-    // would need a filesystem-fork primitive this harness's CliStep model does not have, and
-    // is out of scope for reproducing here.
+    // Per the PLAN's own license (docs/superpowers/plans/2026-08-19-structured-writes-slice-two.md,
+    // the remove corpus bullet: "if constructing this stamp takes more than two seed steps, the
+    // recorder's capture of whatever refusal DOES fire is still the golden -- the scenario
+    // freezes reality, not the plan's guess"; NOT spec §3, which never licenses this): julian
+    // removes the block, stamping its positions; cc/agent's act then names the SAME (now-dead)
+    // handle via $MINTED:1, captured BEFORE julian's own remove ran, so cc/agent's attempt is
+    // against a handle its own fresh read would no longer show. The name is aspirational, not
+    // descriptive of what actually fires here: this single-process seed can only make the
+    // handle genuinely gone, so the frozen refusal is `requireBodyBlock`'s plain no-such-handle
+    // throw (index.ts) -- NOT `commit`'s `blockedDeletes` liveness guard, whose
+    // `blockedDeleteRefusal` text ("liveness stamp held by ... which outranks this seat") is
+    // exercised nowhere in this file. That text's only gate is
+    // builder-is-the-only-refuser.test.ts's `remove` row, matched by its own regex against the
+    // seat-"zzz"-outranks-"julian" watermark trick (a real concurrent-stamp construction this
+    // sequential CliStep model cannot build) -- see mark-verb.test.ts's fork recipe for what
+    // TRUE concurrent construction would need, out of scope for reproducing here.
     seed: [init(), append("text"), remove("$BLOCK:1")],
     act: step(["remove", DIR, "$MINTED:1"], "cc/agent"),
     expectedDoors: [],

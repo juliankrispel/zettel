@@ -10,6 +10,14 @@ import type { CliStep, ForkMergeStep, Scenario, SeedStep } from "./characterizat
 // Idioms cribbed from test/builder-is-the-only-refuser.test.ts and test/doors-converge.test.ts
 // (execFileSync CLI invocation, temp record dirs, meta.time/staleness stripping).
 //
+// HONEST NOTE on `normalizeTxnBody` (below): deleting `meta.time` requires `JSON.parse` then
+// `JSON.stringify` the whole txn body, not a string-level splice -- so the comparison this
+// produces is value-and-structure-exact (same JSON tree, `meta.time` aside), not formatting-exact
+// (identical bytes: whitespace, key order). That is a deliberate, narrow side effect of removing
+// one key the intended way, not a third normalization layered on top of Pin 1's two -- the CLI
+// itself only ever emits one canonical serialization, so no real body has exercised the
+// distinction, but a reader should not mistake this for a byte-for-byte comparison on faith.
+//
 // ---- WHY spawnSync, not execFileSync, for the measured act/seed steps ----------------------
 // The brief's Step 3 sketch says "run each step via execFileSync ... with refusals caught
 // (non-zero exit captured, not thrown)". Verified empirically before trusting it (the same
