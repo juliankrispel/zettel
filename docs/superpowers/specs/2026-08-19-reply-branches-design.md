@@ -1,7 +1,8 @@
 # Reply branches — threads within threads, the branch is the address
 
 - **Date:** 2026-08-19
-- **Status:** DRAFT — for advisor review before any plan or implementation
+- **Status:** APPROVED 2026-08-19 by advisor ruling (§12) — two pins carried as gate clauses
+  (folded into §7.2 and B-G6), all five §11 questions answered. Proceed to plan.
 - **Owner ruling:** Julian, 2026-08-12, recorded in `docs/margin.zettel` § "Branches - threads
   within threads, and the address they create"
 - **Roadmap row:** `docs/roadmap.zettel` § "Branches - the branch is the address"
@@ -272,6 +273,14 @@ doorbell and a runaway).
   So a referenceless turn keeps today's routing, and a turn that speaks into a branch uses the
   branch's address. *The born-under promise applied to routing: old-shaped writes keep
   old-shaped delivery.*
+- **The second silencing, named because silencings are decided, never discovered** (Pin B,
+  ruled 2026-08-19): a mention-granted subscriber who **never spoke** in the thread stops being
+  woken by **referenced** turns — thread-wide subscription no longer reaches into branches.
+  This is the feature working, not a leak: the address narrows to the conversation you are in,
+  the original mention already woke them once, and `read --unanswered` remains the completeness
+  backstop. It is a chosen silencing, stated here so nobody rediscovers it as a bug, and it has
+  its own fixture arm in B-G6: mention-granted, silent, **not** woken by a branch turn, **still**
+  woken by a referenceless one.
 
 ### 7.3 The wake carries the summoning turn's handle
 
@@ -364,7 +373,7 @@ mutation-checked house practice assumed for all (gate granularity, not suite gra
 | B-G3 **edit preserves the reference** (two directions) | `buildEditReply` over a referenced turn leaves its `in-reply-to` claim live; **mutation:** adding `in-reply-to` to `BLOCK_MARK_TYPES` reds this gate | the type joins the retire list, or edit re-anchors |
 | B-G4 **both-forms parity** | §6's fixture pair reads deep-equal branch rows; storage the only variable | branch reading becomes placement-sensitive |
 | B-G5 **reading-only independence** | branch derivation consults only body-slot runs + mark ops; a placed and an unplaced thread hit zero placement-specific code paths in the derivation module (import/lint fence, same idiom as the whole-record fence) | someone routes the fold through placement |
-| B-G6 **membership wake minted** | a turn in a branch mints membership frames naming exactly `members(branch)` minus minter, none for non-members in sibling branches | audience wrong in either direction |
+| B-G6 **membership wake minted — DIFFERENTIAL** (Pin A) | a turn in a branch mints membership frames naming exactly the expected audience, where **expected is computed by running the marginalia branch derivation (§3) over the same fixture** — never hand-computed a third time — and actual is the frames the butler minted, asserted equal; none for non-members in sibling branches. **Fixture arm (Pin B):** a mention-granted subscriber who never spoke is **not** woken by a branch turn and **is** woken by a referenceless one | either fold drifts from the other (the two-doors sin), audience wrong in either direction, or the chosen silencing (§7.2) silently widens or narrows |
 | B-G7 **resolve ends addresses** | after a `setResolved(true)` txn, a branch turn mints frames for `mentionedSeats` only; after reopen, membership frames return | resolve not consulted, or LWW read wrong |
 | B-G8 **suppression per branch** | agent-minted membership frame does not arm/surface for an agent member without `--wake-on-agents`; does with it; human member unaffected | ping-pong becomes constructible |
 | B-G9 **wake carries the turn** | the frame's pointer names the summoning turn's `reply=` handle and thread; `answer <wake-file>` defaults the reference to it, every beat | pointer or default drifts |
@@ -401,18 +410,50 @@ test.
 
 ---
 
-## 11 · Questions for review (the asker marks a recommendation)
+## 11 · Questions posed at review — all five answered by the ruling (§12)
 
 1. **Legacy routing fallback (§7.2):** keep thread-wide wakes for referenceless turns
    (**recommended** — no wake that fires today goes silent), or replace cleanly and accept that
    pre-branches conversations stop waking mention-granted subscribers?
+   **Ruled: keep the fallback** — born-under applied to routing is the right frame.
 2. **Opt-in granularity (§7.5):** `--wake-on-agents` stays watcher-granular (**recommended**
    for v1 — no new vocabulary), or become per-branch?
+   **Ruled: watcher-granular** — per-branch opt-in is vocabulary nobody has asked for with
+   lived pressure.
 3. **Membership of retracted turns (§3.4):** live turns only (**recommended** — retract
    withdraws the standing address), or spoke-ever-member-until-resolve?
+   **Ruled: live turns only** — consistent with the margin telling the truth; the retracted
+   turn still holds its place in the chain, so nothing structural is lost.
 4. **The spinner-on-the-comment note (§8):** the cited note was not found in the repo or the
    records this session read; confirm the interpretation (spinner on the branch root's turn row,
    card retired) or point at the note.
+   **Ruled: interpretation confirmed** — per the rail ruling's own law; no archaeology needed
+   to proceed (Julian may point at the original note if he remembers where it lives).
 5. **Branch-level resolve (§10):** confirmed out of scope for v1 (**recommended**), or does
    "membership ends on resolve" want a per-branch done-marker badly enough to queue a follow-up
    design that would introduce stored state?
+   **Ruled: out of scope** — and if per-branch done-ness ever earns stored state, it arrives
+   shaped like record metadata on the unplaced-tenant list, never as a mark hack smuggled in
+   sideways.
+
+---
+
+## 12 · Approval ruling (advisor, 2026-08-19) — appended
+
+The spec is **approved; proceed to plan**, with two pins carried as gate clauses (both folded
+into the body above rather than left here to be missed):
+
+- **Pin A — B-G6 is a differential gate.** §7.2 derives `members(branch)` from txn envelopes
+  while §3 derives it from the doc reading — two implementations of one definition. The gate
+  must not hand-compute the expected audience a third time: expected = the marginalia branch
+  derivation over the same fixture, actual = the frames the butler minted, asserted equal, so a
+  change to either fold reds the gate instead of silently forking the definition of membership.
+  (Folded into §9's B-G6 row.)
+- **Pin B — the second silencing is named.** A mention-granted subscriber who never spoke stops
+  being woken by referenced turns. Ruled the feature working, but a chosen silencing — stated in
+  §7.2 and given its own B-G6 fixture arm. Silencings are decided, never discovered.
+
+Sequencing at approval: the binding gate (the inversion) is satisfied on local main
+(`e44943cf` verified as an ancestor, CLI 0.32.0). Structured-writes slice two was nominally
+next in the record's order; **branches-before-or-after-slice-two is Julian's call** — both are
+unblocked and they touch different layers.
