@@ -222,13 +222,12 @@ test("Escape enters spatial cell selection and Enter returns every arrow to text
   detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
   const cells = host.querySelectorAll<HTMLTableCellElement>("td");
 
-  placeCaret(cells[0]!, 1);
+  placeCaret(cells[0]!, 0);
   expect(host.querySelectorAll("td.is-cell-selected")).toHaveLength(0);
   const right = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
   cells[0]!.dispatchEvent(right);
   expect(right.defaultPrevented).toBe(false);
   expect(document.activeElement).toBe(cells[0]);
-  cells[0]!.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
 
   const select = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   cells[0]!.dispatchEvent(select);
@@ -247,30 +246,30 @@ test("Escape enters spatial cell selection and Enter returns every arrow to text
   expect(edit.defaultPrevented).toBe(true);
   expect(host.querySelectorAll("td.is-cell-selected")).toHaveLength(0);
 
+  placeCaret(cells[1]!, 1);
   const left = new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true });
   cells[1]!.dispatchEvent(left);
   expect(left.defaultPrevented).toBe(false);
   expect(document.activeElement).toBe(cells[1]);
-  cells[1]!.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
 });
 
-test("editing arrows retain native movement within a cell but restore a browser leak into another cell", () => {
+test("editing arrows cancel known cell boundaries without a delayed focus rollback", () => {
   const { host } = fixture();
   detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
   const cells = host.querySelectorAll<HTMLTableCellElement>("td");
 
   placeCaret(cells[0]!, 0);
-  cells[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-  placeCaret(cells[0]!, 1);
-  cells[0]!.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
-  expect(document.getSelection()?.anchorOffset).toBe(1);
-
-  cells[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-  placeCaret(cells[2]!, 0);
-  cells[2]!.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowDown", bubbles: true }));
+  const up = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+  cells[0]!.dispatchEvent(up);
+  expect(up.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(cells[0]);
-  expect(cells[0]!.contains(document.getSelection()?.anchorNode ?? null)).toBe(true);
-  expect(document.getSelection()?.anchorOffset).toBe(1);
+
+  const right = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+  cells[0]!.dispatchEvent(right);
+  expect(right.defaultPrevented).toBe(false);
+  placeCaret(cells[2]!, 0);
+  cells[2]!.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
+  expect(document.activeElement).toBe(cells[2]);
 });
 
 test("selected-cell ArrowRight crosses a merged span to the next visible cell", () => {
@@ -342,7 +341,6 @@ test("Shift+Arrow extends only in selected-cell mode", () => {
   cells[0]!.dispatchEvent(editing);
   expect(editing.defaultPrevented).toBe(false);
   expect(host.querySelectorAll("td.is-cell-selected")).toHaveLength(0);
-  cells[0]!.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", shiftKey: true, bubbles: true }));
 
   cells[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   const selecting = new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true });

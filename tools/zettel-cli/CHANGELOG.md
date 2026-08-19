@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.35.1
+
+- Editing-mode arrow keys now stop at a table-cell boundary before Chromium can move focus away
+  and snap it back. Movement between visual lines inside the same rich cell remains native.
+
 ## 0.35.0
 
 - Table-cell arrows now use an explicit editing/selection mode instead of invisible caret-edge
