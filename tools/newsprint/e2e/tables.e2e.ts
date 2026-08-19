@@ -369,6 +369,48 @@ test("table outline, gutter, and Shift+Down select the table without a text rang
   }
 });
 
+test("Shift+Down extends an existing prose selection through the table but not the following document", async ({ page }) => {
+  const session = await open(page);
+  try {
+    const editor = page.locator("#editor");
+    await editor.click();
+    await page.keyboard.type("Before");
+    await insertFromPlus(page, editor.locator("p").first());
+    const table = editor.locator("table[data-z-island]");
+    await page.getByRole("toolbar", { name: "Table tools" })
+      .getByRole("button", { name: "Select table" })
+      .click();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("After");
+
+    await table.evaluate((node) => {
+      const block = document.querySelector<HTMLElement>("#editor > [data-z]");
+      if (block === null) throw new Error("preceding paragraph is missing");
+      const text = block.firstChild;
+      if (!(text instanceof Text)) throw new Error("preceding paragraph has no text");
+      (block.parentElement as HTMLElement).focus();
+      const parent = node.parentNode;
+      if (parent === null) throw new Error("table has no parent");
+      window.getSelection()?.setBaseAndExtent(text, 0, parent, [...parent.childNodes].indexOf(node));
+    });
+    await page.keyboard.press("Shift+ArrowDown");
+
+    await expect.poll(() => table.evaluate((node) => {
+      const selection = window.getSelection();
+      if (selection === null || selection.rangeCount !== 1) return null;
+      const range = selection.getRangeAt(0);
+      const owner = node.closest<HTMLElement>("[data-z]");
+      const after = owner?.nextElementSibling ?? null;
+      return {
+        includesTable: range.intersectsNode(node),
+        includesAfter: after === null ? true : range.intersectsNode(after),
+      };
+    })).toEqual({ includesTable: true, includesAfter: false });
+  } finally {
+    await session.stop();
+  }
+});
+
 test("a custom question answer inside a table cell becomes the visible chosen option", async ({ page }) => {
   const session = await open(page);
   try {

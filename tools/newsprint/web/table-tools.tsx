@@ -520,22 +520,48 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     extendTo(next);
   };
   const stopDragging = (): void => { draggingCells = false; };
-  const tableAfterCaret = (): TableContext | null => {
+  const tableAfterSelectionFocus = (): TableContext | null => {
     const selection = doc.defaultView?.getSelection() ?? null;
-    if (selection === null || selection.rangeCount !== 1 || !selection.isCollapsed || selection.anchorNode === null) return null;
-    const element = elementFrom(selection.anchorNode);
+    if (selection === null || selection.rangeCount !== 1 || selection.focusNode === null) return null;
+    const element = elementFrom(selection.focusNode);
     if (element === null || !host.contains(element) || element.closest("table[data-z-island]") !== null) return null;
     const block = element.closest<HTMLElement>("[data-z]");
     if (block === null) return null;
     const ownTable = block.querySelector<HTMLTableElement>("table[data-z-island]");
-    if (ownTable !== null) return contextForTable(ownTable);
+    if (ownTable !== null) {
+      const tableRange = doc.createRange();
+      tableRange.selectNode(ownTable);
+      try {
+        return tableRange.comparePoint(selection.focusNode, selection.focusOffset) <= 0
+          ? contextForTable(ownTable)
+          : null;
+      } catch {
+        return null;
+      }
+    }
     const tail = doc.createRange();
     tail.selectNodeContents(block);
-    try { tail.setStart(selection.anchorNode, selection.anchorOffset); }
+    try { tail.setStart(selection.focusNode, selection.focusOffset); }
     catch { return null; }
     if (tail.toString().length > 0) return null;
     const next = block.nextElementSibling?.querySelector<HTMLTableElement>("table[data-z-island]") ?? null;
     return next === null ? null : contextForTable(next);
+  };
+  const extendSelectionThroughTable = (selection: Selection, table: HTMLTableElement): boolean => {
+    if (selection.anchorNode === null || table.parentNode === null) return false;
+    const tableIndex = [...table.parentNode.childNodes].indexOf(table);
+    if (tableIndex < 0) return false;
+    try {
+      selection.setBaseAndExtent(
+        selection.anchorNode,
+        selection.anchorOffset,
+        table.parentNode,
+        tableIndex + 1,
+      );
+      return true;
+    } catch {
+      return false;
+    }
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && event.target instanceof Node && shell.contains(event.target)) {
@@ -573,8 +599,15 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       }
     }
     if (event.key === "ArrowDown" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const next = tableAfterCaret();
+      const selection = doc.defaultView?.getSelection() ?? null;
+      const next = tableAfterSelectionFocus();
       if (next !== null) {
+        if (selection !== null && !selection.isCollapsed) {
+          if (!extendSelectionThroughTable(selection, next.table)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         show(next.cell, true);
