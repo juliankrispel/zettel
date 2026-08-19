@@ -634,7 +634,80 @@ its fixtures).
 
 ## Baselines (measured)
 
-*(Task 1 appends the numbers and the five board-row numbers here.)*
+**Environment note first, because it nearly poisoned the numbers below.** A fresh worktree's
+symlinked `node_modules` only covers what a previous session mirrored; `realpath` on a
+*non-existent* path is not a liveness check on this platform — macOS `/usr/bin/realpath`
+canonicalizes a string whether or not anything is there, so `realpath X 2>/dev/null || ln -s …`
+silently skips the `ln -s` even when `X` does not exist. The brief's own Step 1 command has this
+shape. Caught by `ls -la` after the fact: `tools/zettel-cli/node_modules` and
+`tools/collab-proto/node_modules` did not exist despite `realpath` reporting success on both.
+Rebuilt the check as `[ -e "$path" ] || ln -s …` (existence, not resolution) and re-verified with
+`ls -la` before trusting anything downstream — per `AGENTS.md`'s own rule ("verify with realpath
+that the workspace packages under test resolve inside the worktree, not the primary"), which
+still holds once existence is confirmed first. Every `@zettel/*` symlink resolves to the
+**primary's `packages/*` sources**, which is correct and expected: `packages/*` is untouched by
+this slice and identical across trees (brief, Step 1).
+
+With only the two links the brief names, the full `zettel-cli` suite ran but reported 212/474 as
+`ERR_MODULE_NOT_FOUND` on `@zettel/model` from `tools/collab-proto/src/txn-io.ts` — the
+`tools/collab-proto/node_modules` link genuinely was missing (not a false positive this time) and
+was added. That still left 11 failures on the first honestly-verified full run: `zettel serve`
+never answered inside its 20s/40s window in `edit.test.ts` (×3), `ensure-server.test.ts` (×1),
+`help-examples.test.ts` (×2, one of them the executed-README gate), and `serve-page.test.ts`
+(×3), plus `pack-install.test.ts`'s packed-tarball end-to-end (×1) — all eleven traced to the
+same root cause: `zettel serve` builds the Newsprint web bundle on demand, and esbuild's
+resolution starting from each importing file's own directory hit `Could not resolve
+"@zettel/model"`/`"@zettel/projection"` from `packages/editor/src/input-rule-ops.ts`, because
+`packages/editor/node_modules` (and, transitively, the other `packages/*` and
+`tools/newsprint/node_modules`) were not yet mirrored. Additively mirrored every `packages/*` and
+`tools/newsprint` package's `node_modules` the same way (existence-checked, symlinked to the
+primary, nothing removed) — after which the full suite matched the primary checkout exactly, run
+for run.
+
+**`tools/zettel-cli` full suite (`node --import tsx --test test/*.test.ts`, serial, worktree,
+post-mirroring): 965 tests, 965 pass, 0 fail.** Cross-checked against the primary checkout at
+`main` `e862ccf2` with the identical command: also 965/965. No pre-existing failures to record —
+the 11 seen mid-investigation were a worktree-mirroring artifact, not a code defect, and did not
+survive a correctly verified symlink set.
+
+**Typecheck debt (`node scripts/typecheck-all.mjs`), worktree post-mirroring — matches the
+primary checkout exactly:**
+```
+root (packages/* + tools/newsprint): 0 errors
+zettel-cli: 0 errors
+collab-proto (src+test): 16 errors
+collab-proto (web): 0 errors
+TOTAL: 16 errors
+```
+Not this task's to fix or hide. One correction to the board's own record while measuring:
+`docs/task-board.md` row 63 last recorded collab-proto at 17 (measured `590234b4`,
+2026-08-18); this run — worktree and primary, both on current `main` `e862ccf2` — reads 16. A
+one-error drift downward since that measurement, not investigated further here; row 63 is not
+this task's row to update. (The 17-vs-16 discrepancy in the *raw* per-command output is a
+counting artifact worth naming precisely: several `collab-proto/test/*.test.ts` files import
+`tools/md-import/src/import.ts` by relative path, and `tools/md-import/node_modules` was
+initially unmirrored too, so its `Cannot find module '@zettel/markdown'` error was double-counted
+— once under `root`'s `tsc -b` via `tools/newsprint/web/reply-doc.test.ts`'s own relative import
+of the same file, once under `collab-proto`. Mirroring `tools/md-import/node_modules` collapsed
+both to the true count above.)
+
+**`vitest run packages/marginalia`, worktree: 21 test files, 165 tests, all pass.**
+
+**Board rows filed (Step 3, `docs/task-board.md`): 78–82**, the next free numbers after the
+existing table's highest (77). Each row's `image.ts:24`, `client-core.ts:496-499`, `index.ts:866-877`,
+`append.ts:90`, `client-core.ts:744`, `client-core.ts:963`, `index.ts:496`, `index.ts:989`, and
+`client-core.ts:678` citations were re-read against the worktree's current source before filing
+and match verbatim.
+
+- 78 — `zettel image` bypasses `imageMarkdown`'s sanitizer.
+- 79 — `remove` is not whole-write across multiple handles.
+- 80 — `"zettel append: empty markdown"` duplicated, near-dup in `revise`.
+- 81 — Duplicated/near-dup receipt templates (`printInteractionReceipt` vs `cmdSettle`).
+- 82 — Builder refusal texts name the wrong verb through some doors.
+
+All five are filed **OPEN — unclaimed**, claimant `—`, deps `—`, frozen per the spec's intent:
+later tasks in this slice (S2-G1/G2 in particular) characterize these behaviors bug-for-bug
+rather than fixing them, and cite these row numbers.
 
 ## Self-review notes (writing-time)
 
