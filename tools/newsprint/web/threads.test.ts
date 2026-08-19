@@ -1,6 +1,7 @@
 import { test, expect } from "vitest";
-import { doc, marker, pid, text, serialize } from "@zettel/model";
+import { apply, createAllocator, doc, marker, pid, text, serialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { buildComment } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { classify, decorationsFor, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
 
@@ -77,4 +78,28 @@ test("a retracted thread is in neither list", () => {
   const r = classify(c.doc);
   expect(r.open).toEqual([]);
   expect(r.group.some((v) => v.thread.handle === open)).toBe(false);
+});
+
+// Ruling 4 / Pin 3: the rail (this pane's list) must never present its render order as time.
+// `readThreads` (packages/marginalia) already carries the ordering property -- unplaced rows
+// with a tied anchor sort by `pidCompare(handle)`, never by which one was filed first -- but
+// nothing in this package pinned that the rail's own read path (`classify`, with its lineage
+// cache sitting in front of `readThreads`) actually delivers that order to a reader rather than
+// silently reshuffling or memoizing around it. File the HIGHER-sorting agent's thread FIRST: if
+// either layer trusted filing order instead of the tiebreak, this thread would render first.
+test("Ruling 4 / Pin 3: two threads anchored to one span render in pidCompare(handle) order, not filing order", () => {
+  const allocSeed = createAllocator("seed", 0);
+  const ids = allocSeed.alloc(2); // 1 paragraph marker + 1 text run: "hello world"
+  const base = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, "hello world"));
+
+  const allocZ = createAllocator("z", 0); // higher-sorting agent name
+  const { txn: txnZ, handle: handleZ } = buildComment(base, "z", allocZ, 1, 6); // "hello"
+  const afterZ = apply(base, txnZ);
+
+  const allocA = createAllocator("a", 0); // lower-sorting agent name, filed SECOND
+  const { txn: txnA, handle: handleA } = buildComment(afterZ, "a", allocA, 1, 6); // same "hello" span
+  const afterA = apply(afterZ, txnA);
+
+  const rows = classify(afterA).open;
+  expect(rows.map((v) => v.thread.handle)).toEqual([handleA, handleZ]);
 });

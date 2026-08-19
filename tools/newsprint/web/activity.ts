@@ -81,6 +81,15 @@ const threadFromInsert = (op: Record<string, unknown>): string | undefined => {
   return undefined;
 };
 
+/** A newly opened UNPLACED thread (spec §9): an island-file is not a splice, and a noticing
+ *  seam must learn a new op shape the day that op ships. */
+const threadFromIslandFile = (op: Record<string, unknown>): string | undefined => {
+  if (op["op"] !== "island-file") return undefined;
+  const island = op["island"];
+  if (!isRecord(island) || island["islandType"] !== "comment-thread") return undefined;
+  return handleOf(island["id"]);
+};
+
 /** A path-scoped reply's inserted reply-boundary marker is the durable handle of that turn. */
 const replyFromInsert = (op: Record<string, unknown>): string | undefined => {
   const insert = op["insert"];
@@ -147,7 +156,7 @@ export const classifyTxnActivity = (ops: readonly unknown[]): TxnActivity => {
   for (const raw of ops) {
     if (!isRecord(raw)) continue;
 
-    const opened = threadFromInsert(raw);
+    const opened = threadFromInsert(raw) ?? threadFromIslandFile(raw);
     if (opened !== undefined) return { kind: "comment", thread: opened };
 
     const inThread = threadFromPath(raw);
