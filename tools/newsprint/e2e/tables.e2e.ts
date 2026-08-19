@@ -195,7 +195,7 @@ test("table insertion and structural tools are reachable without a pointer", asy
   }
 });
 
-test("a question authored inside a table cell can be decided without leaving the cell document", async ({ page }) => {
+test("a custom question answer inside a table cell becomes the visible chosen option", async ({ page }) => {
   const session = await open(page);
   try {
     const editor = page.locator("#editor");
@@ -215,9 +215,13 @@ test("a question authored inside a table cell can be decided without leaving the
     await page.keyboard.type("Which route?");
     await expect(card).toContainText("Which route?");
 
-    await card.locator('[data-z-option-tap="true"]').first().click();
+    await card.getByRole("button", { name: "Give another answer" }).click();
+    const other = card.getByRole("textbox", { name: "Other answer" });
+    await other.fill("Take the tunnel");
+    await other.press("Enter");
     await expect(card).toHaveAttribute("data-z-question", "decided");
     await expect(card.locator('[data-z-chosen="true"]')).toHaveCount(1);
+    await expect(card.locator('[data-z-chosen="true"]')).toContainText("Take the tunnel");
   } finally { await session.stop(); }
 });
 
