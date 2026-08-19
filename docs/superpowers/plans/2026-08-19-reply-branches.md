@@ -18,6 +18,23 @@ differential gate (Pin A). No new op kind. No storage change to reply blocks.
 test runner for `tools/zettel-cli` (`node --import tsx --test`) and `tools/butler`
 (`node --test`); no new dependencies.
 
+**Plan ruling (advisor, 2026-08-19): APPROVED with one amendment and one rider.**
+- *Amendment (folded into Task 6, step 6):* the plan ships the verb but must also ship the
+  instruction — the bootstrap `block()` in `tools/zettel-cli/src/bootstrap.ts` AND this repo's
+  `AGENTS.md` block (byte-for-byte, the row-53 one-source rule) gain one item teaching the
+  branch grammar, in the SAME commit as the CLI change, 0.33.0 bump, and changelog — the
+  question-cards item-8 precedent exactly. The bootstrap staleness check (0.10.0) propagates it
+  to consumer repos on its own; the every-repo-nags-once cost was accepted when that shipped.
+  Owner's intent, for the record: agents should respond in branches wherever they're answering
+  someone — the wake path does it by default, the instruction makes it true at every door.
+- *Rider (folded into Task 11, step 4):* the Task 7 `--json` deviation is accepted, with the
+  `↩ unresolved: reply=…` text line recognized as the ONLY agent-readable surface for the
+  dangling distinction until the comments-JSON follow-up exists — load-bearing for machines,
+  gated by Task 7's rendering gate. The comments-JSON follow-up is filed as a task-board row
+  BEFORE this branch merges, not left in this plan's margin.
+- Execution: parked until Julian rules on ordering vs structured-writes slice two; when it
+  runs, subagent-driven — fresh subagent per task, review between.
+
 ## Global Constraints
 
 - **Read the spec before Task 1.** Spec sections cited as §N; gates as B-G1…B-G12 (spec §9);
@@ -800,6 +817,9 @@ git commit -m "test(marginalia): B-G4 both-forms branch parity, storage the only
 - Modify: `tools/zettel-cli/src/index.ts` (`buildBeats` line 451 — new `replyTo: string | null`
   param; `cmdReply` line ~899; `cmdAnswer` line ~922)
 - Modify: `tools/zettel-cli/src/help.ts` (reply + answer prose: one sentence each)
+- Modify: `tools/zettel-cli/src/bootstrap.ts` (`block()` at line 42 — item 9, the branch
+  grammar) and `AGENTS.md` (the block between the `zettel:agent-instructions` markers, lines
+  7–33 — byte-identical, per the one-source rule in `bootstrap.ts:31`)
 - Modify: `tools/zettel-cli/package.json` (version minor bump) + `tools/zettel-cli/CHANGELOG.md`
   (same commit)
 - Test: `tools/zettel-cli/test/reply-branches.test.ts`
@@ -872,8 +892,29 @@ node --import tsx --test test/reply-branches.test.ts
 node --import tsx --test test/*.test.ts 2>&1 | tail -5   # count vs Task 1 baseline
 ```
 
-- [ ] **Step 5: Version + changelog + commit (one commit — the novelty test says MINOR: a
-  reader of the help text has something new to learn)**
+- [ ] **Step 5: The instruction ships with the verb (plan-ruling amendment)** — add item 9 to
+  BOTH sources of the agent-instructions block, byte-identical. **Edit `AGENTS.md` first, then
+  copy its block into `block()` verbatim** (the order `bootstrap.ts:40`'s own comment
+  prescribes; mind the backtick escaping in the template literal). The item, exactly:
+
+```markdown
+9. When your turn answers a specific reply, name it: pass that reply's `reply=` handle as the target — `answer` does this for you, every beat. A turn that raises a new point stays top-level; top-level is a deliberate act, not a default you fell into.
+```
+
+  In `block()` the same line reads with escaped backticks (`\`reply=\``, `\`answer\``). No new
+  gate shapes: the existing template-equality gate (`test/bootstrap.test.ts`, "bootstrap does
+  not rewrite the canonical instructions this repository carries") reds while the two copies
+  disagree — run it once with ONLY AGENTS.md edited to see it red for the right reason, then
+  add the `block()` half and see it green. The bootstrap staleness machinery (0.10.0)
+  propagates the item to consumer repos; nothing to build here.
+
+```bash
+cd /Users/juliankrispel/projects/zettel/.worktrees/reply-branches-spec/tools/zettel-cli
+node --import tsx --test test/bootstrap.test.ts    # red with AGENTS.md alone, green with both
+```
+
+- [ ] **Step 6: Version + changelog + commit (ONE commit — the ruling requires the CLI change,
+  the instruction item, the bump, and the entry to land together; the novelty test says MINOR)**
 
 Bump `tools/zettel-cli/package.json` minor (from whatever Task 1 recorded, e.g. 0.32.x → 0.33.0);
 CHANGELOG entry:
@@ -884,11 +925,13 @@ CHANGELOG entry:
   A `thread=` target records nothing, exactly as before; every existing reply remains top-level.
 - `answer <wake-file>` defaults the reference to the summoning turn.
 - Receipts say `(in reply to reply=…)` when a reference was recorded.
+- The installed agent instructions gain item 9: name the reply your turn answers; top-level is
+  a deliberate act. Consumer repos pick it up through the bootstrap staleness check.
 ```
 ```bash
 cd /Users/juliankrispel/projects/zettel/.worktrees/reply-branches-spec
-git add tools/collab-proto/src/client-core.ts tools/zettel-cli/src/index.ts tools/zettel-cli/src/help.ts tools/zettel-cli/package.json tools/zettel-cli/CHANGELOG.md tools/zettel-cli/test/reply-branches.test.ts
-git commit -m "feat(zettel-cli): reply= upgrades from courtesy to semantics; answer defaults in-reply-to (0.33.0)"
+git add tools/collab-proto/src/client-core.ts tools/zettel-cli/src/index.ts tools/zettel-cli/src/help.ts tools/zettel-cli/src/bootstrap.ts AGENTS.md tools/zettel-cli/package.json tools/zettel-cli/CHANGELOG.md tools/zettel-cli/test/reply-branches.test.ts
+git commit -m "feat(zettel-cli): reply= upgrades from courtesy to semantics; answer defaults in-reply-to; instructions teach the branch grammar (0.33.0)"
 ```
 
 ---
@@ -1220,12 +1263,24 @@ recording (new errors are yours; old ones are not, and neither may hide the othe
   `foldBranches`); the `replyTo` threading end-to-end (builder → client → beats → cmd →
   receipt); B-G1 still byte-green LAST (run it again after everything).
 
-- [ ] **Step 4: Report** — completion report on the roadmap record's branches row thread via
+- [ ] **Step 4: File the comments-JSON board row (plan-ruling rider — BEFORE any merge)** —
+  append a row to `docs/task-board.md` (next free number; committed as its own docs commit):
+
+  > **A comments reading for machines — `read --comments --json`.** Filed from the
+  > reply-branches plan ruling (2026-08-19): spec §4 promised the dangling raw value + state
+  > word in `--json`; no comments JSON surface exists (`index.ts:219` refuses the mix), so the
+  > `↩ unresolved: reply=…` TEXT line is currently the only agent-readable surface for the
+  > dangling distinction — load-bearing for machines, gated by the reply-branches rendering
+  > gate. This row is that surface's honest home: one JSON shape for threads/replies
+  > (`Thread`/`Reply`/`InReplyTo` as `readThreads` already returns them), designed beside the
+  > "marks get a reading, then a verb" roadmap row, MINOR bump when it lands.
+
+- [ ] **Step 5: Report** — completion report on the roadmap record's branches row thread via
   `zettel` under this session's seat (append-only; record files in their own `records:`
-  commit), naming: gates with counts, the two pins' gates by name, the one spec deviation
-  (Task 7's --json note), and the sequencing fact that merge order vs structured-writes slice
-  two is Julian's open call. **Nothing merges to main and nothing is pushed without Julian's
-  word.**
+  commit), naming: gates with counts, the two pins' gates by name, the instruction item
+  (Task 6 step 5) and its template-equality gate, the filed board row (step 4), and the
+  sequencing fact that merge order vs structured-writes slice two is Julian's open call.
+  **Nothing merges to main and nothing is pushed without Julian's word.**
 
 ---
 
