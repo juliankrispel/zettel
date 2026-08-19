@@ -132,3 +132,33 @@ export const indent = (doc: Doc, markerId: PositionId, parent: PositionId | "roo
   if (off === null) throw new RangeError("indent: marker not found");
   return addMark(doc, off, off + 1, "parent", id, parent, path);
 };
+
+// Island retirement: anchors are provenance, not machinery — no reader resolves them (spec §1.3);
+// the span, when present, is the retired thread's anchor span.
+export const ISLAND_RETIRE = "island-retire";
+
+export const retireIsland = (islandId: PositionId, opId: MarkOpId, span?: { start: Anchor; end: Anchor }): MarkChange => {
+  const start = span?.start ?? { ref: "doc-start" as const, bias: "after" as const };
+  const end = span?.end ?? { ref: "doc-start" as const, bias: "after" as const };
+  const markOp: MarkOp = {
+    id: opId,
+    type: ISLAND_RETIRE,
+    action: "remove",
+    start,
+    end,
+    target: islandId,
+  };
+  return { op: "mark" as const, markOp };
+};
+
+export const retirerOf = (ops: readonly MarkOp[], targetKey: string): MarkOp | undefined => {
+  let max: MarkOp | undefined;
+  for (const op of ops) {
+    if (op.action === "remove" && op.target !== undefined && serializePositionId(op.target) === targetKey) {
+      if (max === undefined || pidCompare(op.id, max.id) > 0) {
+        max = op;
+      }
+    }
+  }
+  return max;
+};
