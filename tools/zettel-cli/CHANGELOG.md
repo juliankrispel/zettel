@@ -10,7 +10,25 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.28.0
+## 0.29.0
+
+- **`zettel comment` files a new thread unplaced — a new op shape in the txn file, not just a
+  new behaviour.** The comment-thread island no longer lands in a splice's `insert.content`; it
+  arrives on an `island-file` op of its own, with the record's prose sequence untouched. A script
+  reading txn JSON directly (rather than through `read`) has to learn this shape: it is what
+  every NEW thread this build files looks like on disk, alongside older, still-readable threads
+  that a pre-migration build placed the old way. **Retracting** an unplaced thread now retires it
+  *by name* (an id-form remove naming the `island-file` op it retires) instead of splicing it out
+  of the sequence — same `retracted thread ...` receipt, different op shape underneath.
+- **`read <dir> --comments` reads a mixed record correctly, and says so.** A record can now hold
+  both storage forms side by side — some threads placed in the document sequence by an older
+  build, others filed unplaced by this one — and both list with identical treatment: same row
+  shape, same reply/resolve/retract/react verbs. List position is **not** document order for a
+  mixed record: stored-placed threads print first, in document order, then unplaced threads by
+  their anchor position. `read --help` now says this in one sentence, because a reader who
+  assumed list order was arrival order would misattribute which conversation came first.
+
+
 
 - **The browser editor now announces a delete that did not take.** 0.27.0 refused unwinnable deletes
   at every CLI door but deliberately left the live editor alone, because a throw on the keystroke
