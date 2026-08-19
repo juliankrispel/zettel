@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.35.0
+
+- Table-cell arrows now use an explicit editing/selection mode instead of invisible caret-edge
+  heuristics. While editing, arrows remain native and cannot leak into another cell. Press Escape
+  to select the current cell, use arrows to navigate or Shift+Arrow to extend the cell selection,
+  then press Enter to return to editing.
+
 ## 0.34.0
 
 - Merged table-cell documents now read as one continuous content flow instead of appearing as
