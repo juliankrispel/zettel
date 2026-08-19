@@ -123,6 +123,7 @@ const QUESTION_TAP_ATTR = "data-z-option-tap";
 const QUESTION_ASKED_ATTR = "data-z-question-asked";
 const QUESTION_RULED_ATTR = "data-z-question-ruled";
 const QUESTION_OTHER_ATTR = "data-z-question-other";
+const QUESTION_OTHER_SLOT_ATTR = "data-z-question-other-slot";
 // Fix round 1's amendment (Finding 1, concurrent half): set on the QUESTION when more than one
 // sibling option carries a live `chosen` claim at once -- two hands ruled concurrently, a union
 // merge neither writer could have prevented (see `resolveAmongSiblings`, @zettel/model). A
@@ -163,8 +164,17 @@ const appendOtherAnswer = (el: HTMLElement): void => {
   btn.setAttribute(CARD_PART_ATTR, "true");
   btn.setAttribute("contenteditable", "false");
   btn.textContent = "Other…";
-  btn.setAttribute("aria-label", "Answer in a comment");
-  el.appendChild(btn);
+  btn.setAttribute("aria-label", "Give another answer");
+  let slot = directChildWithAttr(el, QUESTION_OTHER_SLOT_ATTR);
+  if (slot === undefined) {
+    slot = document.createElement("div");
+    slot.className = "z-question-other-slot";
+    slot.setAttribute(QUESTION_OTHER_SLOT_ATTR, "true");
+    slot.setAttribute(CARD_PART_ATTR, "true");
+    slot.setAttribute("contenteditable", "false");
+    el.appendChild(slot);
+  }
+  el.insertBefore(btn, slot);
 };
 
 // Finds the already-rendered descendant carrying marker `id`'s `data-z` key, by comparing
@@ -195,13 +205,14 @@ const directChildWithAttr = (el: HTMLElement, attr: string): HTMLElement | undef
 // replacing it -- syncOrderedListStart's `else { el.removeAttribute("start") }` branch is the
 // precedent (render.ts, above): stale state must be actively cleared, not merely left unset,
 // because nothing else will ever remove it once the mark that justified it is retired.
-const clearQuestionDecoration = (el: HTMLElement, b: BlockNode): void => {
+const clearQuestionDecoration = (el: HTMLElement, b: BlockNode, preserveOtherSlot = false): void => {
   el.classList.remove("z-question-card");
   el.removeAttribute("data-z-question");
   el.removeAttribute(QUESTION_CONTESTED_ATTR);
   directChildWithAttr(el, QUESTION_ASKED_ATTR)?.remove();
   directChildWithAttr(el, QUESTION_RULED_ATTR)?.remove();
   directChildWithAttr(el, QUESTION_OTHER_ATTR)?.remove();
+  if (!preserveOtherSlot) directChildWithAttr(el, QUESTION_OTHER_SLOT_ATTR)?.remove();
   for (const optionsList of b.children) {
     for (const opt of optionsList.children) {
       if (opt.blockType !== "list-item") continue; // Finding 2 bonus -- see decorateQuestion.
@@ -279,7 +290,7 @@ export const decorateQuestion = (el: HTMLElement, b: BlockNode, doc: Doc): void 
   // `wasQuestion` also gates clearQuestionDecoration's descendant walk so an ordinary
   // list-item that never was and isn't now a question -- e.g. one with an ordinary nested
   // sub-list, like the negative-arm fixture in question-card.test.ts -- never runs it.
-  if (wasQuestion) clearQuestionDecoration(el, b);
+  if (wasQuestion) clearQuestionDecoration(el, b, isQuestion);
   if (!isQuestion) return;
 
   const status: "open" | "decided" = attrs["status"] === "decided" ? "decided" : "open";

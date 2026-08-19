@@ -16,20 +16,43 @@ const open = async (page: Page): Promise<Session> => {
 };
 
 const insertFromPlus = async (page: Page, block: Locator): Promise<void> => {
-  await block.hover();
+  await block.click();
   const plus = page.getByRole("button", { name: "Open block menu" });
   await expect(plus).toBeVisible();
   const target = await plus.boundingBox();
   if (target === null) throw new Error("block plus did not render");
-  // Travel like a person rather than letting Locator.click teleport to the target. Every
-  // intermediate point crosses the editor and emits the pointermove events that used to make
-  // the affordance chase the mouse indefinitely.
+  // Travel like a person rather than letting Locator.click teleport to the target. The button is
+  // anchored to the typing caret, so crossing the editor cannot retarget or move it.
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 6 });
   await page.mouse.down();
   await page.mouse.up();
   await expect(page.getByLabel("Search blocks")).toBeFocused();
   await page.getByRole("menuitem", { name: "Table" }).click();
 };
+
+test("the plus belongs to the typing caret, not mouse hover", async ({ page }) => {
+  const session = await open(page);
+  try {
+    const paragraph = page.locator("#editor p").first();
+    const plus = page.getByRole("button", { name: "Open block menu" });
+    await paragraph.hover();
+    await expect(plus).toBeHidden();
+
+    await paragraph.click();
+    await expect(plus).toBeVisible();
+    // Let the shell's 120ms reveal transition settle before comparing geometry; otherwise the
+    // same fixed position reports two transient translated y values.
+    await page.waitForTimeout(150);
+    const before = await plus.boundingBox();
+    const editor = await page.locator("#editor").boundingBox();
+    if (before === null || editor === null) throw new Error("caret plus geometry is unavailable");
+    await page.mouse.move(editor.x + editor.width - 10, editor.y + editor.height - 10, { steps: 8 });
+    const after = await plus.boundingBox();
+    expect(after).toEqual(before);
+  } finally {
+    await session.stop();
+  }
+});
 
 test("tables can be inserted, edited, reshaped, and restored from the record", async ({ page }) => {
   const session = await open(page);

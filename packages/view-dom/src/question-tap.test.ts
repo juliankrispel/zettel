@@ -109,19 +109,67 @@ test("with no onOptionTap supplied, a tap does nothing -- no throw", () => {
   expect(handle.getDoc()).toBe(before);
 });
 
-test("Other is a separate named control that resolves the question without choosing an option", () => {
+test("Other exposes an inline card slot without choosing an option", () => {
   const d = questionDoc("asker");
-  const calls: { markerId: PositionId; asker: string }[] = [];
+  const calls: { markerId: PositionId; asker: string; slot: HTMLElement }[] = [];
   handle = mount(root, d, {
     agent: "user",
-    onQuestionOther: (question, asker) => calls.push({ markerId: question.markerId, asker }),
+    onQuestionOther: (question, asker, slot) => calls.push({ markerId: question.markerId, asker, slot }),
   });
 
-  root.querySelector<HTMLButtonElement>('[data-z-question-other="true"]')!
+  const button = root.querySelector<HTMLButtonElement>('[data-z-question-other="true"]')!;
+  button
     .dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
-  expect(calls).toEqual([{ markerId: pid("asker", 1), asker: "asker" }]);
+  expect(button.getAttribute("aria-label")).toBe("Give another answer");
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ markerId: pid("asker", 1), asker: "asker" });
+  expect(calls[0]!.slot.closest('[data-z-question="open"]')).not.toBeNull();
   expect(root.querySelector('[data-z-chosen="true"]')).toBeNull();
+});
+
+test("an input in the Other slot owns its typing and composition events", () => {
+  const d = questionDoc("asker");
+  let input: HTMLInputElement | null = null;
+  handle = mount(root, d, {
+    agent: "user",
+    onQuestionOther: (_question, _asker, slot) => {
+      input = document.createElement("input");
+      slot.append(input);
+    },
+  });
+  root.querySelector<HTMLButtonElement>('[data-z-question-other="true"]')!.click();
+  expect(input).not.toBeNull();
+  const before = handle.getDoc();
+  const typed = new InputEvent("beforeinput", {
+    bubbles: true, cancelable: true, inputType: "insertText", data: "x",
+  });
+  input!.dispatchEvent(typed);
+  input!.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "x" }));
+
+  expect(typed.defaultPrevented).toBe(false);
+  expect(handle.getDoc()).toBe(before);
+  expect(handle.isComposing()).toBe(false);
+});
+
+test("the inline Other slot survives a reconcile so its draft is not discarded", () => {
+  const d = questionDoc("asker");
+  let slot: HTMLElement | null = null;
+  const input = document.createElement("input");
+  input.value = "unfinished answer";
+  handle = mount(root, d, {
+    agent: "user",
+    onQuestionOther: (_question, _asker, target) => {
+      slot = target;
+      target.append(input);
+    },
+  });
+  root.querySelector<HTMLButtonElement>('[data-z-question-other="true"]')!.click();
+  handle.refresh();
+
+  expect(root.querySelector('[data-z-question-other-slot="true"]')).toBe(slot);
+  expect(input.isConnected).toBe(true);
+  expect(input.value).toBe("unfinished answer");
 });
 
 // THE GLOBAL RECONCILE CONSTRAINT (task-6-brief.md): a rendering gate that never reconciles

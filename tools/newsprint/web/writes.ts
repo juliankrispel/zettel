@@ -43,8 +43,9 @@ import { boundaryAfterBlock } from "@zettel/editor";
 import {
   tableIsland,
 } from "@zettel/island-table";
-import { bodyEndOffset, buildComment, parseMentions, RulingRefusedError, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
+import { bodyEndOffset, buildComment, buildReplyRich, parseMentions, RulingRefusedError, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
 import {
+  apply,
   marker,
   docAtPath,
   isDeleted,
@@ -142,8 +143,8 @@ export interface Writer {
   // (@zettel/marginalia's comments.ts) for why they cannot be three separate write-door calls.
   // Returns the thread handle, same shape as `comment` above.
   rule(question: RulingTarget, option: RulingTarget, asker: string, optionText: string): string;
-  /** Open an ordinary discussion for an unlisted answer to this question. */
-  questionThread(question: RulingTarget): string;
+  /** Store an attributed unlisted answer without changing the question's decision state. */
+  answerOther(question: RulingTarget, asker: string, answer: string): string;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -318,7 +319,9 @@ export const createWriter = (deps: WriteDeps): Writer => {
       postAndApply(file);
       return thread;
     },
-    questionThread(question) {
+    answerOther(question, asker, answer) {
+      const value = answer.trim();
+      if (value === "") throw new Error("question: an unlisted answer cannot be empty");
       ensureFlushed();
       let handle: string | null = null;
       const file = client.edit((doc, alloc) => {
@@ -337,10 +340,20 @@ export const createWriter = (deps: WriteDeps): Writer => {
         }
         const built = buildComment(doc, client.agent, alloc, anchorOffset, anchorOffset + 1);
         handle = built.handle;
-        return built.txn;
+        const postComment = apply(doc, built.txn);
+        const reply = buildReplyRich(postComment, client.agent, alloc, built.handle, [{
+          text: `${value} `,
+          spans: [],
+          objects: [{ offset: value.length + 1, seat: asker }],
+        }]);
+        return tx(
+          { origin: "question-other", agent: client.agent },
+          ...built.txn.ops,
+          ...reply.ops,
+        );
       }, "editor/question-other");
       postAndApply(file);
-      if (handle === null) throw new Error("question: discussion produced no handle");
+      if (handle === null) throw new Error("question: unlisted answer produced no handle");
       return handle;
     },
   };

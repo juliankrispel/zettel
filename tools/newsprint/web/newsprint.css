@@ -1406,6 +1406,43 @@ a.floating-link-target:focus-visible {
   justify-self: start;
   padding: 0.28rem 0.48rem;
 }
+#editor .z-question-other-slot:empty { display: none; }
+#editor .z-question-other-slot { min-width: 0; }
+#editor .question-other-form {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding-top: 0.1rem;
+}
+#editor .question-other-form input {
+  flex: 1 1 12rem;
+  min-width: 5rem;
+  box-sizing: border-box;
+  padding: 0.38rem 0.48rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.35);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 0.74rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  outline: none;
+}
+#editor .question-other-form input:focus {
+  border-color: rgb(var(--accent-rgb) / 0.62);
+  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.12);
+}
+#editor .question-other-form button {
+  flex: 0 0 auto;
+  padding: 0.35rem 0.46rem;
+  border: 1px solid rgb(var(--accent-rgb) / 0.28);
+  border-radius: 4px;
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  cursor: pointer;
+  font: 0.64rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+}
+#editor .question-other-form button[type="submit"] { color: var(--accent); }
+#editor .question-other-form button:disabled { opacity: 0.35; cursor: default; }
 #editor .z-option-tap:hover,
 #editor .z-option-tap:focus-visible,
 #editor .z-question-other:hover,

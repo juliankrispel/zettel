@@ -17,7 +17,7 @@ afterEach(() => {
   window.getSelection()?.removeAllRanges();
 });
 
-const select = (element: Element, offset = 0): void => {
+const select = (element: Element, offset = 0): Range => {
   const node = element.firstChild ?? element;
   const range = document.createRange();
   range.setStart(node, node.nodeType === Node.TEXT_NODE ? offset : 0);
@@ -25,6 +25,7 @@ const select = (element: Element, offset = 0): void => {
   const selection = window.getSelection()!;
   selection.removeAllRanges();
   selection.addRange(range);
+  return range;
 };
 
 const slash = (target: Element): KeyboardEvent => {
@@ -93,33 +94,48 @@ test("Question in the shared menu delegates creation after the active block", ()
   expect(document.querySelector('[aria-label="Search blocks"]')).toBeNull();
 });
 
-test("the plus affordance stays put while the pointer moves toward it", () => {
+test("the plus affordance follows the collapsed typing caret, never pointer hover", () => {
   const host = document.createElement("div");
   document.body.append(host);
   const alloc = createAllocator("me", 20);
-  editor = createEditor({ agent: "me", alloc, doc: doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "Hello")) }).mount(host);
+  editor = createEditor({
+    agent: "me",
+    alloc,
+    doc: doc(
+      marker(pid("base", 0), "paragraph"), text(pid("base", 1), "First"),
+      marker(pid("base", 6), "paragraph"), text(pid("base", 7), "Second"),
+    ),
+  }).mount(host);
   detach = attachBlockMenu({
     host,
     editor: () => editor,
     alloc,
     commands: { insertQuestion, insertTable: () => ({ block: "x", island: pid("t", 9), rows: [pid("r", 9)], columns: [pid("c", 9)] }) },
+    schedule: (run) => run(),
   });
 
   expect(document.querySelector(".block-menu-plus")).toBeNull();
-  host.querySelector("p")!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 120, clientY: 80 }));
-  const plus = document.querySelector<HTMLButtonElement>('[aria-label="Open block menu"]')!;
-  expect(plus).not.toBeNull();
-  const shell = plus.closest<HTMLElement>(".block-menu-shell")!;
-  expect(shell.style.left).toBe("130px");
+  const [first, second] = host.querySelectorAll("p");
+  first!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 120, clientY: 80 }));
+  expect(document.querySelector(".block-menu-plus")).toBeNull();
 
-  // This is the user's actual path: moving right/down toward the newly visible control still
-  // dispatches pointermove on the editor until the pointer reaches the button. The target must
-  // not maintain the same offset by following each of those intermediate events.
-  host.querySelector("p")!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 126, clientY: 85 }));
-  expect(shell.style.left).toBe("130px");
-  expect(shell.style.top).toBe("88px");
-  plus.click();
+  const caret = select(second!, 3);
+  Object.defineProperty(caret, "getBoundingClientRect", {
+    value: () => ({ left: 240, right: 240, top: 100, bottom: 120, width: 0, height: 20, x: 240, y: 100, toJSON: () => ({}) }),
+  });
+  document.dispatchEvent(new Event("selectionchange"));
+  const plus = document.querySelector<HTMLButtonElement>('[aria-label="Open block menu"]');
+  expect(plus).not.toBeNull();
+  const shell = plus!.closest<HTMLElement>(".block-menu-shell")!;
+  expect(shell.style.left).toBe("202px");
+  expect(shell.style.top).toBe("96px");
+  first!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 500, clientY: 400 }));
+  expect(shell.style.left).toBe("202px");
+  plus!.click();
   expect(document.querySelector('[aria-label="Search blocks"]')).not.toBeNull();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(window.getSelection()?.anchorNode).toBe(second!.firstChild);
+  expect(window.getSelection()?.anchorOffset).toBe(3);
 });
 
 test("inside a cell the menu offers every prose block but never a nested table", () => {
