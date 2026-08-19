@@ -27,6 +27,9 @@ now does what its help already said — visible bug fixes included. When in doub
   mixed record: stored-placed threads print first, in document order, then unplaced threads by
   their anchor position. `read --help` now says this in one sentence, because a reader who
   assumed list order was arrival order would misattribute which conversation came first.
+- **New skip code: `island-file-duplicate`.** An `island-file` op naming an id the collection
+  already holds — redelivery or hostility, either way — is skipped rather than silently
+  overwriting: the first value stands, and the skip sink is told so by name.
 
 ## 0.28.0
 

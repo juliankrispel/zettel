@@ -5,9 +5,13 @@ import {
 } from "@zettel/model";
 
 // Captures: filing an unplaced island + concurrent body splice must converge.
-// Transaction A = filing (island-file op + anchor mark over [1,6))
+// Transaction A = filing (island-file op + anchor mark over [1,6)) -- BOTH ops live in
+// txA, so the mark rebases through `rebase` alongside the filing (the point of this
+// regression: a mark minted in the SAME transaction as the island-file it anchors must
+// survive a concurrent body edit exactly as the filing itself does).
 // Transaction B = body splice inserting 4 chars at offset 0 by another agent
-// Test: rebase(A, B) preserves A's island-file op, and A-then-B == B-then-A serialization.
+// Test: rebase(A, B) preserves A's island-file op (and its mark op), and A-then-B ==
+// B-then-A serialization.
 test("regression 002: unplaced-rebase-convergence", () => {
   // Base doc: "hello world" (positions 1-5 = "hello", 7-11 = "world")
   const base = doc(
@@ -38,10 +42,12 @@ test("regression 002: unplaced-rebase-convergence", () => {
     value: "thread-handle",
   };
 
-  // Transaction A: file the island + add anchor mark
+  // Transaction A: file the island + add anchor mark (both ops in ONE transaction --
+  // the plan's shape: a filing and the mark that anchors it are minted together).
   const txA = tx(
     { origin: "a", agent: "a" },
     { op: "island-file", island },
+    { op: "mark", markOp: anchorMark },
   );
 
   // Transaction B: insert 4 chars at offset 0 by agent "b"
@@ -51,17 +57,18 @@ test("regression 002: unplaced-rebase-convergence", () => {
     spliceAt(base, 0, 0, [text(allocB.alloc(2)[0]!, "XXXX")]),
   );
 
-  // Apply anchor mark separately (not in transaction - just mark ops)
-  const baseWithMark = { ...base, markOps: [anchorMark] };
-
-  // Test (a): rebase(A, B) returns A's island-file op unchanged
+  // Test (a): rebase(A, B) returns A's island-file op AND its mark op unchanged --
+  // both rebase trivially against a splice (rebase.ts: "mark/island/island-file ops
+  // rebase trivially"), because a mark's anchor is position-id-addressed, not
+  // offset-addressed.
   const rebased = rebase(txA, txB);
-  expect(rebased.ops.length).toBe(1);
+  expect(rebased.ops.length).toBe(2);
   expect(rebased.ops[0]).toEqual(txA.ops[0]);
+  expect(rebased.ops[1]).toEqual(txA.ops[1]);
 
   // Test (b): apply A-then-B and B-then-A from base, serialize must match
-  const dAB = apply(apply(baseWithMark, txA), txB);
-  const dBA = apply(apply(baseWithMark, txB), txA);
+  const dAB = apply(apply(base, txA), txB);
+  const dBA = apply(apply(base, txB), txA);
   expect(serialize(dAB)).toBe(serialize(dBA));
 
   // Test (c): anchor in both orders reflects B's insert (from = 5, to = 10)

@@ -4096,10 +4096,24 @@ export const mount = (
   // often mid-flight tearing this host down anyway -- so the named state is "defunct, render
   // nothing new", never a silently-empty substitute doc (which would be exactly the bug
   // `docAtPath`'s own refusal exists to end, reintroduced one layer up). Catches ONLY
-  // `IslandAbsentError`; anything else is a real bug and must stay loud.
+  // `IslandAbsentError`; anything else is a real bug and must stay loud. ANNOUNCED (spec §2),
+  // not silent: reported through `opts.onSkip` -- the SAME sink `apply()`'s own `island-absent`
+  // skip already uses for a peer op naming a missing island (skip.ts), so a host-gone read and a
+  // host-gone write are the same observable code to any consumer, not two vocabularies for one
+  // state. `opts.onSkip` is omittable (byte-identical silent behavior when absent), exactly like
+  // every other use of this sink in this file.
   const hostDocOr = (getDoc: () => Doc, prefix: Path, last: Doc): Doc => {
     try { return docAtPath(getDoc(), prefix); }
-    catch (e) { if (e instanceof IslandAbsentError) return last; throw e; }
+    catch (e) {
+      if (e instanceof IslandAbsentError) {
+        opts?.onSkip?.({
+          code: "island-absent",
+          detail: `nested host's island at path ${pathKey(prefix)} is gone; serving last-rendered doc until this host is torn down`,
+        });
+        return last;
+      }
+      throw e;
+    }
   };
 
   // Constructs a nested-host binding on `host`, addressing the outer doc's slot at

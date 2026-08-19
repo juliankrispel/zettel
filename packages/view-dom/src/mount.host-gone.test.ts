@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, island, pid, positionCount, spliceAt, tx, type Doc } from "@zettel/model";
+import { doc, marker, text, island, pid, positionCount, spliceAt, tx, type Doc, type Skip } from "@zettel/model";
 import { tableIsland, cellKey, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 import { defineIslandView, type IslandRenderCtx } from "./islands/island-registry.js";
@@ -125,4 +125,22 @@ test("a facet's slotPath naming a since-vanished island: setDoc does not throw, 
 
   // X's own shell survived the doc swap (reused verbatim -- same type+props).
   expect(root.querySelectorAll(`[data-z-island="hgx:0"]`).length).toBe(1);
+});
+
+// ANNOUNCED, not silent (spec §2): `hostDocOr`'s catch used to swallow `IslandAbsentError` and
+// return the last-resolved doc with no observable trace. It now reports through `opts.onSkip` --
+// the same sink `apply()`'s own "island-absent" skip already uses -- so a consumer that wires
+// onSkip sees this state exactly the way it sees a peer op naming a missing island. Same
+// construction as the test above (capturedHost is reused across it and this one, since the
+// module-global facet registry is shared), just with the sink wired and spied on.
+test("the same host-gone read is ANNOUNCED through onSkip, not silent", () => {
+  const skips: Skip[] = [];
+  handle = mount(root, v1(), { onSkip: (skip) => skips.push(skip) });
+  expect(capturedHost).toBeTruthy();
+
+  handle!.setDoc(v2());
+
+  const islandAbsent = skips.filter((s) => s.code === "island-absent");
+  expect(islandAbsent.length).toBeGreaterThan(0);
+  expect(islandAbsent[0]!.detail).toContain("hgghost:0");
 });
