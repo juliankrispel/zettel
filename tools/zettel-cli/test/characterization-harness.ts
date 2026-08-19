@@ -1,10 +1,10 @@
 import { spawnSync, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, cpSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
-import type { CliStep, Scenario } from "./characterization-scenarios.ts";
+import type { CliStep, ForkMergeStep, Scenario, SeedStep } from "./characterization-scenarios.ts";
 
 // Task 2 (slice two): run + normalize + compare, for the twelve-verb characterization corpus.
 // Idioms cribbed from test/builder-is-the-only-refuser.test.ts and test/doors-converge.test.ts
@@ -48,6 +48,31 @@ import type { CliStep, Scenario } from "./characterization-scenarios.ts";
 // All of these reads run against whichever arg in the SAME step already ends in ".zettel" (every
 // step's own record directory), so no separate "which dir" field is needed. None of these
 // resolution reads are measured -- they never touch the returned Capture.
+//
+// ---- fork-and-merge seed steps (FIX ROUND 1) ------------------------------------------------
+// A `ForkMergeStep` (see its doc comment in characterization-scenarios.ts) is the one shape an
+// ordinary sequential `CliStep` cannot express: two (or more) SEATS writing against independent
+// REPLICAS that never see each other, which is the only real way `mark --set`'s retire-then-add
+// (ADR 019) ever leaves two live claims of one name -- every ordinary same-directory `--set`
+// sees and retires the prior write, by design. `runForkMerge` replays
+// `test/mark-verb.test.ts`'s own fixture mechanically: for each branch, copy `dir`'s CURRENT
+// on-disk bytes into a fresh scratch root (a plain recursive directory copy -- NOT a second
+// `runScenario`, so none of it is measured), replay that branch's own `CliStep`s against the
+// copy, then copy back into `dir`'s real `txns/` only the files that copy's own txn history
+// gained that `dir` did not already have. Filenames are `<agent>.<range>.json`, unique per
+// SEAT by construction, so two branches using distinct seats can never collide on the merge --
+// a defensive check throws loudly if they ever do (an authoring bug, not a runtime race, since
+// nothing here is actually concurrent). Every branch CliStep's tokens ($BLOCK/$THREAD/$REPLY/
+// $SEEDFILE/$MINTED) are resolved against the OUTER root/caches BEFORE the fork happens, not
+// against each branch's own copy -- the fork is a byte-identical snapshot of `dir` at that
+// moment, so a handle resolved from either side names the same position, and pre-resolving once
+// means a branch step never needs its own token-resolution reads run against a scratch root
+// that is about to be discarded. Only EXIT CODES are checked for branch steps (a non-zero exit
+// is a scenario-authoring bug -- every branch must actually succeed for the fixture to make
+// sense); branch stdout/stderr are read from disk-adjacent processes but never enter the
+// Capture the leak check or the golden comparison ever sees, so the leak check is not weakened
+// by this -- the ONLY thing that reaches a Capture is the eventual, measured `act` step run
+// against `dir` once the merge has completed.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -253,6 +278,76 @@ const resolveArgs = (root: string, caches: SeedCaches, args: readonly string[]):
   return args.map((a) => resolveToken(root, dir, caches, a));
 };
 
+const isForkMerge = (s: SeedStep): s is ForkMergeStep =>
+  typeof s === "object" && s !== null && "kind" in s && s.kind === "fork-merge";
+
+// See the harness header ("fork-and-merge seed steps") for the full reasoning. Runs every
+// branch against its own throwaway copy of `dir`'s CURRENT bytes, then merges back only the
+// files each branch's own copy gained -- returns them (plus any newly-appeared block handles)
+// so $SEEDFILE:<n>/$MINTED:<n> stay meaningfully defined even for a fork-merge step's own index.
+const runForkMerge = (
+  root: string, caches: SeedCaches, verbName: string, step: ForkMergeStep,
+): { readonly newFiles: readonly string[]; readonly newBlocks: readonly string[] } => {
+  const dirFull = join(root, step.dir);
+  const beforeFiles = new Set(txnFilesIn(dirFull));
+  const beforeBlocks = new Set(resolveBlockHandles(root, step.dir));
+  const merged: string[] = [];
+
+  // PRISTINE SNAPSHOT, TAKEN ONCE, BEFORE ANY BRANCH RUNS. Each branch must fork from the SAME
+  // starting state -- if branch 1's fork were instead copied from the live `dirFull` (mutated in
+  // place by branch 0's own merge, below), branch 1 would inherit branch 0's write and see it,
+  // which is exactly the "never sees the other's write" property this whole mechanism exists to
+  // produce. Forking every branch from one untouched copy, rather than from `dirFull` itself
+  // sequentially, is what keeps the branches genuinely independent.
+  const pristineRoot = mkdtempSync(join(tmpdir(), "zettel-char-fork-pristine-"));
+  const pristineDirFull = join(pristineRoot, step.dir);
+  mkdirSync(dirname(pristineDirFull), { recursive: true });
+  cpSync(dirFull, pristineDirFull, { recursive: true });
+
+  step.branches.forEach((branch, bi) => {
+    const scratchRoot = mkdtempSync(join(tmpdir(), `zettel-char-fork${bi}-`));
+    const forkDirFull = join(scratchRoot, step.dir);
+    mkdirSync(dirname(forkDirFull), { recursive: true });
+    cpSync(pristineDirFull, forkDirFull, { recursive: true }); // the fork: from the PRISTINE snapshot
+
+    for (const branchStep of branch) {
+      writeStepFiles(scratchRoot, branchStep.files);
+      // Tokens resolve against the OUTER root/caches -- the fork is byte-identical to `dir` at
+      // this instant, so a handle resolved from either side names the same position, and this
+      // is what lets branch steps skip their own token-resolution reads against a scratch root
+      // that is about to be discarded.
+      const resolved = resolveArgs(root, caches, branchStep.args);
+      const result = runStep(scratchRoot, resolved, branchStep.seat, branchStep.input);
+      if (result.exit !== 0) {
+        throw new Error(
+          `characterization: fork-merge branch ${bi} of ${verbName} failed (exit ${result.exit}) for ` +
+          `${JSON.stringify(resolved)}: ${result.stderr}`,
+        );
+      }
+    }
+
+    for (const f of txnFilesIn(forkDirFull)) {
+      if (beforeFiles.has(f)) continue; // pre-existing at fork time, not this branch's own write
+      const dest = join(dirFull, "txns", f);
+      if (existsSync(dest)) {
+        throw new Error(
+          `characterization: fork-merge filename collision on ${f} in ${verbName} -- branches ` +
+          "must use distinct seats (txn filenames are seat-unique by construction)",
+        );
+      }
+      mkdirSync(dirname(dest), { recursive: true });
+      cpSync(join(forkDirFull, "txns", f), dest);
+      merged.push(f);
+    }
+  });
+
+  const afterBlocks = resolveBlockHandles(root, step.dir);
+  return {
+    newFiles: merged.sort(),
+    newBlocks: afterBlocks.filter((h) => !beforeBlocks.has(h)),
+  };
+};
+
 // ---- runScenario --------------------------------------------------------------------------
 
 export const runScenario = (s: Scenario): Capture => {
@@ -262,7 +357,14 @@ export const runScenario = (s: Scenario): Capture => {
   const seedMinted: string[][] = [];
   const caches = (): SeedCaches => ({ files: seedFiles, minted: seedMinted });
 
-  s.seed.forEach((step: CliStep, i: number) => {
+  s.seed.forEach((raw: SeedStep, i: number) => {
+    if (isForkMerge(raw)) {
+      const { newFiles, newBlocks } = runForkMerge(root, caches(), `${s.verb}/${s.name}`, raw);
+      seedFiles.push([...newFiles]);
+      seedMinted.push([...newBlocks]);
+      return;
+    }
+    const step: CliStep = raw;
     writeStepFiles(root, step.files);
     const dir = recordDirOf(step.args);
     const full = join(root, dir);

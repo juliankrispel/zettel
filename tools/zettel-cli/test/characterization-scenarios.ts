@@ -31,10 +31,35 @@ export interface CliStep {
   readonly files?: Readonly<Record<string, string>>; // path→base64, written under cwd before the step
 }
 
+// FIX ROUND 1 (mark/refuse-unset-ambiguous): a fork-and-merge seed step, added because ordinary
+// sequential CliSteps cannot manufacture two LIVE claims of one mark name -- `--set` always
+// retires-then-adds (ADR 019), so a second `--set` of the same name, run after the first in the
+// SAME directory, always sees and retires it. Two live claims only arise from two seats writing
+// against independent replicas that never see each other -- exactly the recipe
+// test/mark-verb.test.ts already uses (fork the record dir, write on each copy independently,
+// merge the resulting txn files back). `runScenario` replays that recipe mechanically: `branches`
+// is 2+ independent CliStep lists, each replayed against its OWN throwaway copy of `dir`'s
+// on-disk state as it stood the moment the fork ran; every NEW txn file each branch's own copy
+// produced is then copied back into `dir`'s txns/ afterward. This is a legal merge, not a
+// fabricated record: records are append-only and every txn filename is seat-unique by
+// construction (`<agent>.<range>.json`), so two branches using distinct seats can never collide
+// on a filename, and a plain file copy is indistinguishable from those files having been written
+// directly into `dir` by each seat in turn. See characterization-harness.ts's own header for the
+// exact mechanics (`runForkMerge`) and how this step is excluded from the returned Capture (its
+// branches' own stdout/stderr are read only to confirm exit 0; only the eventual ACT step is
+// measured).
+export interface ForkMergeStep {
+  readonly kind: "fork-merge";
+  readonly dir: string; // relative, same authoring rule as CliStep.args
+  readonly branches: readonly (readonly CliStep[])[]; // each branch's own sequential steps
+}
+
+export type SeedStep = CliStep | ForkMergeStep;
+
 export interface Scenario {
   readonly verb: string; // "image" | "init" | ... | "rule"
   readonly name: string; // unique per verb
-  readonly seed: readonly CliStep[]; // unmeasured setup steps
+  readonly seed: readonly SeedStep[]; // unmeasured setup steps
   readonly act: CliStep; // THE measured invocation
   readonly expectedDoors: readonly string[]; // meta.door per txn the act writes, in write order
 }
@@ -513,20 +538,27 @@ const MARK: readonly Scenario[] = [
   },
   {
     verb: "mark", name: "refuse-unset-ambiguous",
-    // BEST-EFFORT PLACEHOLDER, documented rather than hidden: two live claims of ONE name only
-    // arise from two SEATS racing on independent replicas that never see each other (the fork
-    // recipe test/mark-verb.test.ts uses -- cpSync a second copy, write on each independently,
-    // merge the txn files). `--set` always retires-then-adds (ADR 019), so no sequence of
-    // ordinary same-directory CliSteps can manufacture the ambiguity -- every `--set` here sees
-    // the prior write and retires it. This scenario therefore currently seeds a single ordinary
-    // claim and unsets it, which SUCCEEDS rather than refuses; `expectedDoors` reflects that
-    // actual behaviour rather than the name's aspiration. Extending the harness with a
-    // filesystem-fork seed primitive (out of scope for Task 2 -- CliStep has no such field) is
-    // what true coverage of this refusal would need; left for a later task to pick up if the
-    // ambiguity refusal specifically needs its own gate.
-    seed: [init(), append("block one"), markSet("$BLOCK:1", "checked")],
+    // FIX ROUND 1: real ambiguity, via fork-and-merge (ForkMergeStep, see its doc comment
+    // above). An initial claim is set BEFORE the fork so both branches retire the SAME
+    // original op (from their own independent view) rather than racing an empty state; the
+    // two branches then each ADD their own live claim, under distinct seats ("aaa"/"zzz",
+    // matching test/mark-verb.test.ts's own fixture literally) so their filenames cannot
+    // collide on merge. Neither branch ever sees the other's write, so after the merge BOTH
+    // adds are live and neither retirement reaches the other -- exactly the
+    // `named.length > 1` shape `--unset checked` (by NAME, not by handle) must refuse against:
+    // "names more than one live claim on ... Pass one of those handles."
+    seed: [
+      init(), append("block one"), markSet("$BLOCK:1", "checked=true"),
+      {
+        kind: "fork-merge", dir: DIR,
+        branches: [
+          [markSet("$BLOCK:1", "checked=false", DIR, "aaa")],
+          [markSet("$BLOCK:1", "checked=true", DIR, "zzz")],
+        ],
+      },
+    ],
     act: step(["mark", DIR, "$BLOCK:1", "--unset", "checked"], "julian"),
-    expectedDoors: ["mark"],
+    expectedDoors: [],
   },
   {
     verb: "mark", name: "refuse-both-flags",
