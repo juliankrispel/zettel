@@ -1192,6 +1192,9 @@ const cmdReact = (
   console.log(reactReceipt(off, emoji, inner.handle));
 };
 
+const retractedReplyReceipt = (reply: string, thread: string): string =>
+  `retracted reply ${reply} in ${thread}${actingSuffix()}`;
+
 const cmdRetract = (dir: string, first: string, second: string | undefined, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
 
@@ -1214,7 +1217,7 @@ const cmdRetract = (dir: string, first: string, second: string | undefined, mess
       );
     }
     writeTxn(dir, withTxnMessage(c.retractReply(thread.handle, reply.handle, "retract", Date.now()), message));
-    console.log(`retracted reply ${reply.handle} in ${thread.handle}${actingSuffix()}`);
+    console.log(retractedReplyReceipt(reply.handle, thread.handle));
     return;
   }
 
@@ -1224,7 +1227,7 @@ const cmdRetract = (dir: string, first: string, second: string | undefined, mess
   const target = requireHandle(c.doc, dir, first, { accept: ["thread", "reply"], door: "retract" });
   if (target.kind === "reply") {
     writeTxn(dir, withTxnMessage(c.retractReply(target.thread.handle, target.handle, "retract", Date.now()), message));
-    console.log(`retracted reply ${target.handle} in ${target.thread.handle}${actingSuffix()}`);
+    console.log(retractedReplyReceipt(target.handle, target.thread.handle));
     return;
   }
   writeTxn(dir, withTxnMessage(c.retractThread(target.handle, "retract", Date.now()), message));
