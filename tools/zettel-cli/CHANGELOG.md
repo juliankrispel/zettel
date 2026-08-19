@@ -28,7 +28,7 @@ now does what its help already said — visible bug fixes included. When in doub
   their anchor position. `read --help` now says this in one sentence, because a reader who
   assumed list order was arrival order would misattribute which conversation came first.
 
-
+## 0.28.0
 
 - **The browser editor now announces a delete that did not take.** 0.27.0 refused unwinnable deletes
   at every CLI door but deliberately left the live editor alone, because a throw on the keystroke
