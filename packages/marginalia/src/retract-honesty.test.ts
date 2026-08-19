@@ -1,11 +1,11 @@
 import { test, expect, beforeAll } from "vitest";
 import {
-  doc, marker, text, createAllocator, apply, attributesAt, addMark, retireMark, tx, anchorAt,
-  serialize, deserialize, spliceAt, positionCount, serializePositionId, type Doc, type MarkOp, type MarkChange,
+  doc, marker, text, createAllocator, apply, attributesAt, addMark, retireMark, tx,
+  serialize, deserialize, spliceAt, positionCount, serializePositionId, type Doc, type MarkOp,
 } from "@zettel/model";
-import { registerCommentIsland, commentThreadIsland } from "@zettel/island-comment";
+import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland, glossIsland } from "@zettel/island-gloss";
-import { buildComment, buildRetractThread, readThreads, readGlosses, COMMENT_MARK, MARGINALIA } from "./index.js";
+import { buildComment, buildRetractThread, readThreads, readGlosses, COMMENT_MARK } from "./index.js";
 
 // ADR 019's named gate: "a retract by an agent that sorts BELOW the author now removes the
 // anchor mark in attributesAt's reading, with no island-tombstone rescue required."
@@ -35,29 +35,6 @@ const seed = () => {
   const base = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, "hello world"));
   const { txn, handle } = buildComment(base, AUTHOR, authorAlloc, 1, 6); // over "hello"
   return { doc: apply(base, txn), handle, retractorAlloc: createAllocator(RETRACTOR, 0) };
-};
-
-// A PLACED thread, hand-built the way `buildComment` used to file one (marginalia region +
-// island spliced at doc end, then the anchor mark) -- needed ONLY by the re-anchoring test
-// below, which forces a `serialize`/`deserialize` round trip to exercise the SAME canonical
-// pidCompare ordering every render path applies. `doc.unplaced` is not yet part of the wire
-// form (Task 8's job), so an UNPLACED thread cannot survive that round trip today; this fixture
-// sidesteps that gap rather than muddy the mark-ordering property under test with it.
-const seedPlaced = () => {
-  const authorAlloc = createAllocator(AUTHOR, 0);
-  const ids = authorAlloc.alloc(12); // 1 marker + 11 chars ("hello world")
-  const base = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, "hello world"));
-  const threadId = authorAlloc.alloc(1)[0]!;
-  const handle = serializePositionId(threadId);
-  const withIsland = apply(base, tx(
-    { origin: "comment", agent: AUTHOR },
-    spliceAt(base, positionCount(base), 0, [marker(authorAlloc.alloc(1)[0]!, MARGINALIA), commentThreadIsland(threadId, doc())]),
-  ));
-  const anchor: MarkChange = {
-    op: "mark",
-    markOp: { id: authorAlloc.alloc(1)[0]!, type: COMMENT_MARK, action: "add", start: anchorAt(withIsland, 1, "before"), end: anchorAt(withIsland, 6, "after"), value: handle },
-  };
-  return { doc: apply(withIsland, tx({ origin: "comment", agent: AUTHOR }, anchor)), handle };
 };
 
 test("fixture: the retractor really does sort below the author, and the anchor is live", () => {
@@ -94,12 +71,13 @@ test("the user-visible reading agrees (the tombstone also hides it — see the r
 // the guard the winner is whichever lands last in doc.markOps — which, after serialize's
 // pidCompare canonicalization, is the higher-sorting AGENT. That is the identical defect shape
 // as the gloss migration, in the comment reader. This test forces that canonicalization via a
-// real `serialize`/`deserialize` round trip, so it needs `seedPlaced()` (above) rather than
-// `seed()` — `doc.unplaced` does not survive that round trip yet (Task 8).
+// real `serialize`/`deserialize` round trip — `seed()` (UNPLACED) is fine here now: Task 8 made
+// `doc.unplaced` survive that round trip, so the hand-built PLACED fixture this test used to
+// need (`seedPlaced()`, removed) is gone; the property under test never depended on placement.
 const REANCHOR = "aaa/reanchor"; // sorts BELOW zzz/author, so array order alone would lose
 
 test("re-anchoring: readThreads follows the live anchor, not the retired one", () => {
-  const { doc: d, handle } = seedPlaced();
+  const { doc: d, handle } = seed();
   const alloc = createAllocator(REANCHOR, 0);
   const original = d.markOps.find((op): op is MarkOp =>
     op.type === COMMENT_MARK && op.action === "add" && String(op.value) === handle)!;

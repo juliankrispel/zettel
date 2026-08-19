@@ -60,7 +60,11 @@ const docToBody = (d: Doc): unknown => {
   delete o["v"];
   return o;
 };
-const bodyToDoc = (b: unknown): Doc => deserialize(JSON.stringify({ v: 1, ...(b as object) }));
+// Version-by-key-presence, mirroring serialize.ts's own emission rule (spec §6): a body with an
+// `unplaced` key round-trips at v2, everything else stays v1 — never a fixed constant here
+// either, so this can never drift from what `docToBody` actually produced.
+const bodyToDoc = (b: unknown): Doc =>
+  deserialize(JSON.stringify({ v: (b as { unplaced?: unknown }).unplaced !== undefined ? 2 : 1, ...(b as object) }));
 
 const runToPlain = (r: Run): unknown =>
   r.kind === "island" ? { ...r, slots: mapVals(r.slots, docToBody) } : r;
