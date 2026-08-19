@@ -190,6 +190,8 @@ export interface MountHandle {
   // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
   // undoable, rendering `dispatch` call instead of a full re-mount.
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
+  /** Commit a caller-built op against the outer document even while a nested island slot owns focus. */
+  dispatchRoot(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   // Transactions OUT (ADR 017, the mount transaction seam): fires once per LOCAL commit
   // -- edit, dispatch, undo, or redo -- with the EXACT `Transaction` just committed to
   // history and its `origin`. This is the collab client's broadcast/persist channel;
@@ -4397,6 +4399,7 @@ export const mount = (
     setBlockType: (type) => loop.runExclusive(() => activeBinding().binding.setBlockType(type)),
     insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),
+    dispatchRoot: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
     activeMarks: () => activeBinding().binding.activeMarks(),

@@ -86,6 +86,7 @@ import { selectorFor } from "./thread-class.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { attachBlockMenu } from "./block-menu.tsx";
 import { attachTableTools } from "./table-tools.tsx";
+import { createTableStructureCommands } from "./table-commands.ts";
 import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { matchShortcut } from "./shortcuts.ts";
 import { installImageIngest } from "./image-ingest.ts";
@@ -2429,12 +2430,7 @@ const load = async (): Promise<void> => {
     host: $("editor"),
     editor: () => editor,
     commands: {
-      addTableRow: (...args) => writer!.addTableRow(...args),
-      addTableColumn: (...args) => writer!.addTableColumn(...args),
-      removeTableRow: (...args) => writer!.removeTableRow(...args),
-      removeTableColumn: (...args) => writer!.removeTableColumn(...args),
-      mergeTableCells: (...args) => writer!.mergeTableCells(...args),
-      splitTableMerge: (...args) => writer!.splitTableMerge(...args),
+      ...createTableStructureCommands({ editor: () => editor, alloc }),
       deleteTable: (...args) => writer!.deleteTable(...args),
     },
     onError: (error) => {

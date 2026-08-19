@@ -117,9 +117,11 @@ test("a table is one F6 region and Alt+F10 moves from any cell to its tools", ()
   const first = row.insertCell();
   first.setAttribute("contenteditable", "true");
   first.dataset.zSlot = "table:0|row:0|column:0";
+  first.dataset.zTableCell = first.dataset.zSlot;
   const second = row.insertCell();
   second.setAttribute("contenteditable", "true");
   second.dataset.zSlot = "table:0|row:0|column:1";
+  second.dataset.zTableCell = second.dataset.zSlot;
   s.editor.append(table);
   const tools = document.createElement("div");
   tools.className = "table-tools is-open";

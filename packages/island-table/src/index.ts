@@ -195,6 +195,18 @@ export const idsInTableChange = (c: TableChange): PositionId[] => {
   return ids;
 };
 
+/** IDs allocated by this change itself, excluding references to existing table structure. */
+export const mintedIdsInTableChange = (c: TableChange): PositionId[] => {
+  switch (c.kind) {
+    case "addRow":
+    case "addColumn":
+    case "mergeCells":
+      return [c.id];
+    default:
+      return [c.livenessId];
+  }
+};
+
 // Pin 1 support (mirrors `idsInTableChange` above, for `IslandModelFacet.idsInProps`):
 // every PositionId a FULL `TableProps` object carries — read when an island run is
 // INSERTED wholesale (e.g. a splice bringing in an already-populated `tableIsland(...)`),
@@ -428,9 +440,10 @@ const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] =
 };
 
 // VIEW facet — render: build a fresh `<table>` shell for a "table" IslandNode: one `<tr>`
-// per grid row, one `ce=true` `<td>` per cell keyed `data-z-slot="<islandZid>|<slotId>"`
-// (slotId is cellKey's `<rowZid>|<colZid>`), its interior rendered via `ctx.renderBlock`
-// the same as top-level content. Each cell gets its OWN throwaway OffsetMap
+// per grid row and one visual `<td data-z-table-cell>` per visible cell. An ordinary cell is
+// itself the `ce=true data-z-slot` editing host; a merged cell contains one such host per source
+// document. Each slot interior is rendered via `ctx.renderBlock` like top-level content and gets
+// its OWN throwaway OffsetMap
 // (`ctx.newOffsetMap()`) that render.ts never merges into the root's map — the root records
 // the whole table as ONE opaque inline position, so its caret/offset space never sees a
 // cell-interior node. This is where `data-z-slot` is EMITTED: the attribute name is the
@@ -438,13 +451,11 @@ const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] =
 // `<figcaption>` — carries the same attribute name with a different value format), lives in
 // this facet, both written here and (below) read by `binding.enumerateHosts`.
 //
-// Span-aware (Task 3): reads Task 2's `resolveMerges` off the SAME props the grid was
-// projected from. A cell in `covered` is OMITTED entirely — no `<td>`, so it never becomes a
-// host (binding below reads only rendered `[data-z-slot]` elements, no separate gate needed)
-// — while its slot content stays untouched in `slots` (unmerge restores it later, unchanged
-// by render). A cell that is an effective anchor gets `colspan`/`rowspan` set to the
-// resolved span (attribute OMITTED, not "1", when that dimension is 1 -- keeps a no-merge
-// table's markup byte-identical to pre-Task-3 output).
+// Span-aware: covered coordinates still omit their own `<td>`, but their slot documents are
+// rendered as independent editable hosts inside the merged anchor cell. This makes merging
+// visibly lossless for arbitrary rich cell documents while preserving each original slot
+// verbatim for a later split. `data-z-table-cell` identifies the one visual grid cell;
+// `data-z-slot` continues to identify each independently bound editable document.
 const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const props = node.props;
   const grid = node.grid ?? [];
@@ -471,17 +482,35 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     for (let c = 0; c < row.length; c++) {
       const rowId = rowIds[r], colId = colIds[c];
       const slotId = rowId && colId ? cellKey(rowId, colId) : `${r}:${c}`; // defensive: grid/id-list length mismatch shouldn't happen
-      if (covered.has(slotId)) continue; // hidden under another cell's span -- no <td>; slot content stays in the doc
+      if (covered.has(slotId)) continue; // its document is rendered inside the merged anchor's <td>
       const td = document.createElement("td");
-      td.setAttribute("contenteditable", "true");
-      td.setAttribute("data-z-slot", `${islandZid}|${slotId}`);
+      td.setAttribute("data-z-table-cell", `${islandZid}|${slotId}`);
       const anchor = anchors.get(slotId);
       if (anchor) {
+        td.setAttribute("contenteditable", "false");
+        td.className = "z-table-merged-cell";
         if (anchor.colSpan > 1) td.setAttribute("colspan", String(anchor.colSpan));
         if (anchor.rowSpan > 1) td.setAttribute("rowspan", String(anchor.rowSpan));
+        for (let mr = r; mr < r + anchor.rowSpan; mr++) {
+          for (let mc = c; mc < c + anchor.colSpan; mc++) {
+            const mergedRow = rowIds[mr], mergedColumn = colIds[mc];
+            if (mergedRow === undefined || mergedColumn === undefined) continue;
+            const mergedSlotId = cellKey(mergedRow, mergedColumn);
+            const slot = document.createElement("div");
+            slot.className = "z-table-merged-slot";
+            slot.setAttribute("contenteditable", "true");
+            slot.setAttribute("data-z-slot", `${islandZid}|${mergedSlotId}`);
+            const slotMap = ctx.newOffsetMap();
+            for (const child of grid[mr]?.[mc]?.children ?? []) slot.appendChild(ctx.renderBlock(child, slotMap));
+            td.appendChild(slot);
+          }
+        }
+      } else {
+        td.setAttribute("contenteditable", "true");
+        td.setAttribute("data-z-slot", `${islandZid}|${slotId}`);
+        const cellMap = ctx.newOffsetMap(); // throwaway -- root map never merges this
+        for (const child of row[c]!.children) td.appendChild(ctx.renderBlock(child, cellMap));
       }
-      const cellMap = ctx.newOffsetMap(); // throwaway -- root map never merges this
-      for (const child of row[c]!.children) td.appendChild(ctx.renderBlock(child, cellMap));
       tr.appendChild(td);
     }
     table.appendChild(tr);
@@ -491,7 +520,7 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 
 // VIEW facet — host discovery: the cells a table exposes as nested editing hosts. The
 // facet OWNS the `data-z-slot` selector + the `<islandZid>|<rowZid>|<colZid>` parse: it
-// reads each `<td>`'s `data-z-slot`, strips the leading islandZid, and returns the slot
+// reads each editing host's `data-z-slot`, strips the leading islandZid, and returns the slot
 // `Path` [{islandId, slotId}] (slotId = `<rowZid>|<colZid>`, cellKey's format). Core mount
 // consumes {host, slotPath} generically and never names `data-z-slot`.
 //
@@ -502,9 +531,8 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 // STRICT-PARSE to table's own 3-part `<islandZid>|<rowZid>|<colZid>` shape with a leading
 // zid equal to THIS island's — a figure's 2-part `<figureZid>|caption` value never matches.
 //
-// Span-aware (Task 3): needed NO change here — it queries RENDERED `[data-z-slot]`
-// elements, and `renderTable` above already omits a `<td>` for any covered cell, so a
-// covered cell naturally yields no host. No separate `covered` gate required.
+// A merged visual `<td>` may expose several descendant slot hosts. The same strict key parser
+// binds each one to its original cell document; foreign nested-island hosts remain rejected.
 const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { host: HTMLElement; slotPath: Path }[] => {
   const islandZid = `${islandId.agent}:${islandId.counter}`;
   const out: { host: HTMLElement; slotPath: Path }[] = [];
@@ -530,6 +558,7 @@ export const registerTableIsland = (): void => {
     fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], mergeCells: ["merges"], setRowLiveness: ["rowLiveness"], setColLiveness: ["colLiveness"], setMergeLiveness: ["mergeLiveness"] },
     invertChange: (island, c, alloc) => invertTableChange(island as IslandRun, c as TableChange, alloc),
     idsInChange: (c) => idsInTableChange(c as TableChange),
+    mintedIdsInChange: (c) => mintedIdsInTableChange(c as TableChange),
     idsInProps: (props) => idsInTableProps(props as unknown as TableProps),
   });
   defineIslandProjection("table", {

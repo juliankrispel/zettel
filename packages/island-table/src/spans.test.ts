@@ -195,7 +195,7 @@ const cellDoc = (txt: string, agent: string): ReturnType<typeof doc> =>
 // A table island wrapped in a top-level doc, ready for project()+render().
 const wrap = (island: ReturnType<typeof applyTableChange>) => doc(marker(pid("p", 0), "paragraph"), island);
 
-test("renderTable: a 1x2 merge renders exactly ONE <td colspan=2> in the row; the covered cell's <td> is absent", () => {
+test("renderTable: a 1x2 merge renders one spanning cell with both source documents visible", () => {
   const [r0, c0, c1, mId] = [pid("r", 0), pid("c", 0), pid("c", 1), pid("mg", 0)];
   const t = tableIsland(ISLAND, [r0], [c0, c1], {
     [cellKey(r0, c0)]: cellDoc("A", "a"),
@@ -211,8 +211,9 @@ test("renderTable: a 1x2 merge renders exactly ONE <td colspan=2> in the row; th
   expect(tds).toHaveLength(1); // the covered cell's <td> is omitted
   expect(tds[0]!.getAttribute("colspan")).toBe("2");
   expect(tds[0]!.getAttribute("rowspan")).toBeNull(); // rowSpan 1 -> attribute omitted
-  expect(tds[0]!.textContent).toBe("A");
-  expect(tds[0]!.getAttribute("data-z-slot")).toBe(`${ISLAND.agent}:${ISLAND.counter}|${cellKey(r0, c0)}`);
+  expect(tds[0]!.textContent).toBe("AB");
+  expect(tds[0]!.getAttribute("data-z-table-cell")).toBe(`${ISLAND.agent}:${ISLAND.counter}|${cellKey(r0, c0)}`);
+  expect(tds[0]!.querySelectorAll(":scope > [data-z-slot]")).toHaveLength(2);
 });
 
 test("renderTable: a 2x1 merge renders <td rowspan=2> at the anchor; the covered cell's row lacks that column's <td>", () => {
@@ -231,7 +232,7 @@ test("renderTable: a 2x1 merge renders <td rowspan=2> at the anchor; the covered
   expect(row0Tds).toHaveLength(1);
   expect(row0Tds[0]!.getAttribute("rowspan")).toBe("2");
   expect(row0Tds[0]!.getAttribute("colspan")).toBeNull(); // colSpan 1 -> attribute omitted
-  expect(row0Tds[0]!.textContent).toBe("A");
+  expect(row0Tds[0]!.textContent).toBe("AB");
   const row1Tds = trs[1]!.querySelectorAll("td");
   expect(row1Tds).toHaveLength(0); // the only column in row 1 is covered -> no <td> at all
 });
@@ -257,7 +258,7 @@ test("renderTable: a plain table (no merges) renders identically to before — e
   expect(tds[1]!.textContent).toBe("B");
 });
 
-test("enumerateHosts: returns a host for the merge anchor but NONE for the covered cell (its slot content stays in the doc, un-hosted)", () => {
+test("enumerateHosts: a merged cell keeps every source document independently editable", () => {
   const [r0, c0, c1, mId] = [pid("r", 0), pid("c", 0), pid("c", 1), pid("mg", 0)];
   const t = tableIsland(ISLAND, [r0], [c0, c1], {
     [cellKey(r0, c0)]: cellDoc("A", "a"),
@@ -270,10 +271,12 @@ test("enumerateHosts: returns a host for the merge anchor but NONE for the cover
   expect(tableEl).toBeTruthy();
 
   const hosts = getIslandView("table")!.binding!.enumerateHosts(tableEl, ISLAND);
-  expect(hosts).toHaveLength(1); // only the anchor -- the covered cell has no <td>, hence no host
+  expect(hosts).toHaveLength(2);
   expect(hosts[0]!.slotPath).toEqual([{ islandId: ISLAND, slotId: cellKey(r0, c0) }]);
   expect(hosts[0]!.host.textContent).toBe("A");
+  expect(hosts[1]!.slotPath).toEqual([{ islandId: ISLAND, slotId: cellKey(r0, c1) }]);
+  expect(hosts[1]!.host.textContent).toBe("B");
 
-  // the covered cell's content is still in the doc's slots -- it's un-rendered, not deleted
+  // The covered cell's content remains its own slot rather than being copied or flattened.
   expect(merged.slots[cellKey(r0, c1)]).toBeDefined();
 });

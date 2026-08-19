@@ -171,6 +171,34 @@ test("Tab and Shift+Tab move through visible cells in row-major order", () => {
   expect(document.activeElement).toBe(cells[0]);
 });
 
+test("Tab from the final cell appends a row instead of placing a caret beside the table", () => {
+  const { host } = fixture();
+  const calls: string[] = [];
+  detach = attachTableTools({ host, editor: () => editor, commands: commands(calls), schedule: (run) => run() });
+  const cells = host.querySelectorAll<HTMLTableCellElement>("td");
+  selectInside(cells[3]!);
+  cells[3]!.focus();
+
+  const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  cells[3]!.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(calls).toEqual(["add-row:1"]);
+});
+
+test("pointer dragging across cells extends one rectangular selection", () => {
+  const { host } = fixture();
+  detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
+  const cells = host.querySelectorAll<HTMLTableCellElement>("td");
+
+  cells[0]!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+  cells[3]!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, cancelable: true, buttons: 1 }));
+  document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+
+  expect(host.querySelectorAll("td.is-cell-selected")).toHaveLength(4);
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Merge selected cells"]')?.disabled).toBe(false);
+});
+
 test("Shift+Arrow extends the rectangular cell selection from the keyboard", () => {
   const { host } = fixture();
   detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });

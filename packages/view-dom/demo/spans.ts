@@ -11,7 +11,7 @@ import { registerTableIsland, tableIsland, cellKey, mergeCells, unmergeCells } f
 // (the showDeleted/table lesson -- see .superpowers/sdd/task-5-brief.md). Seeds a plain 3x3
 // table (no merge), and exposes Merge/Unmerge controls -- both DOM buttons and a
 // window.__apply hook -- that DISPATCH a REAL mergeCells/unmergeCells structural transaction
-// through `handle.dispatch()`, the editor's real commit -> history -> render -> selection
+// through `handle.dispatchRoot()`, the editor's real commit -> history -> render -> selection
 // loop (the same path typing/toggleMark/toggleList use) -- one live commit, one undo unit,
 // no remount. See ../e2e/spans.e2e.ts.
 
@@ -52,13 +52,12 @@ const UNMERGE_LIVENESS_ID = pid("unmerge", 0);
 
 // Merges the top row's first two cells, (R0,C0)+(R0,C1), into ONE colspan=2 <td> anchored at
 // (R0,C0). (R0,C1) is the COVERED cell: its slot content ("R0C1") stays untouched in the doc
-// -- render.ts's resolveMerges (island-table/src/index.ts) omits its <td> entirely, so it
-// isn't reachable as an editing host while merged; unmergeCells TOMBSTONES the merge (never
-// prunes it), so unmerging restores the covered cell's original content verbatim.
+// and remains independently editable inside the spanning cell. unmergeCells TOMBSTONES the
+// merge (never prunes it), so unmerging restores both standalone cells verbatim.
 const merge = (): void =>
-  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROWS[0]!, COLS[0]!, [ROWS[0]!], [COLS[0]!, COLS[1]!]));
+  handle.dispatchRoot(mergeCells(ISLAND, MERGE_ID, ROWS[0]!, COLS[0]!, [ROWS[0]!], [COLS[0]!, COLS[1]!]));
 const unmerge = (): void =>
-  handle.dispatch(unmergeCells(ISLAND, MERGE_ID, UNMERGE_LIVENESS_ID));
+  handle.dispatchRoot(unmergeCells(ISLAND, MERGE_ID, UNMERGE_LIVENESS_ID));
 
 document.getElementById("merge-btn")!.addEventListener("click", merge);
 document.getElementById("unmerge-btn")!.addEventListener("click", unmerge);

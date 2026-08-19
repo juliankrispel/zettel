@@ -10,8 +10,8 @@ import { test, expect, type Page } from "@playwright/test";
 //     cells into that one spanning <td>; escapes() === 0.
 //   - UNMERGE: an unmergeCells op restores BOTH cells, the covered one reappearing with its
 //     ORIGINAL text -- proving unmerge is a tombstone (content preserved), not a prune.
-//   - COVERED NOT EDITABLE: while merged, the covered cell has no `data-z-slot` host at all;
-//     clicking in the region it used to occupy lands in the anchor cell's host, not a ghost.
+//   - COVERED EDITABLE: while merged, every source cell keeps an editable `data-z-slot`
+//     host inside the one visual spanning cell, so no content is hidden or flattened.
 
 declare global {
   interface Window {
@@ -42,12 +42,13 @@ const caretHost = (page: Page) =>
     return { host: el?.closest("#spans-editor") ? ("outer" as const) : ("none" as const) };
   });
 
-test("render + merge: a plain 3x3 table's row 0 starts as three <td>s; clicking Merge turns (R0,C0)+(R0,C1) into ONE <td colspan=\"2\">, the covered cell's <td> is absent, content is unchanged; 0 escapes", async ({ page }) => {
+test("render + merge: one spanning cell visibly hosts both source documents; 0 escapes", async ({ page }) => {
   await page.goto("/spans.html");
   const editor = page.locator("#spans-editor");
   await expect(editor).toHaveAttribute("contenteditable", "true");
 
   const row0 = editor.locator("tr").first();
+  const anchorCell = page.locator(`[data-z-table-cell="${KEY_ANCHOR}"]`);
   const anchor = page.locator(`[data-z-slot="${KEY_ANCHOR}"]`);
   const covered = page.locator(`[data-z-slot="${KEY_COVERED}"]`);
   const r0c2 = page.locator(`[data-z-slot="${KEY_R0C2}"]`);
@@ -64,10 +65,12 @@ test("render + merge: a plain 3x3 table's row 0 starts as three <td>s; clicking 
 
   // RENDER: one spanning <td>, covered cell's <td> gone, row count dropped 3 -> 2.
   await expect(row0.locator("td")).toHaveCount(2);
-  await expect(anchor).toHaveAttribute("colspan", "2");
-  await expect(covered).toHaveCount(0);
-  // content is untouched by the merge -- it's a rendering change, not a text edit.
+  await expect(anchorCell).toHaveAttribute("colspan", "2");
+  await expect(covered).toHaveCount(1);
+  await expect(anchorCell.locator("[data-z-slot]")).toHaveCount(2);
+  // Both source documents remain visible inside the spanning cell.
   await expect(anchor).toHaveText("R0C0");
+  await expect(covered).toHaveText("R0C1");
   await expect(r0c2).toHaveText("R0C2"); // uninvolved neighbor unaffected
 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
@@ -77,12 +80,13 @@ test("unmerge: restores BOTH cells, the covered one reappearing with its ORIGINA
   await page.goto("/spans.html");
   const editor = page.locator("#spans-editor");
   const row0 = editor.locator("tr").first();
+  const anchorCell = page.locator(`[data-z-table-cell="${KEY_ANCHOR}"]`);
   const anchor = page.locator(`[data-z-slot="${KEY_ANCHOR}"]`);
   const covered = page.locator(`[data-z-slot="${KEY_COVERED}"]`);
 
   await page.locator("#merge-btn").click();
   await expect(row0.locator("td")).toHaveCount(2);
-  await expect(covered).toHaveCount(0);
+  await expect(anchorCell.locator("[data-z-slot]")).toHaveCount(2);
 
   await page.locator("#unmerge-btn").click();
 
@@ -103,24 +107,23 @@ test("unmerge: restores BOTH cells, the covered one reappearing with its ORIGINA
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });
 
-test("covered cell not editable while merged: no data-z-slot/<td> exists for it, and clicking in the region it used to occupy lands in the anchor's host, not a ghost host", async ({ page }) => {
+test("covered source document remains independently editable while merged", async ({ page }) => {
   await page.goto("/spans.html");
-  const editor = page.locator("#spans-editor");
-  const anchor = page.locator(`[data-z-slot="${KEY_ANCHOR}"]`);
+  const anchorCell = page.locator(`[data-z-table-cell="${KEY_ANCHOR}"]`);
+  const covered = page.locator(`[data-z-slot="${KEY_COVERED}"]`);
 
   await page.locator("#merge-btn").click();
-  await expect(anchor).toHaveAttribute("colspan", "2");
+  await expect(anchorCell).toHaveAttribute("colspan", "2");
+  await expect(covered).toHaveCount(1);
+  await covered.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await expect(covered).toHaveText("R0C1!");
+  await expect.poll(() => caretHost(page)).toEqual({ host: "cell", key: KEY_COVERED });
 
-  // no host at all for the covered cell while merged.
-  await expect(page.locator(`[data-z-slot="${KEY_COVERED}"]`)).toHaveCount(0);
-
-  // click in the RIGHT half of the anchor's (now double-wide) box -- visually where the
-  // covered cell used to sit. It must land in the anchor's own host, since no separate
-  // covered element exists to receive it.
-  const box = (await anchor.boundingBox())!;
-  await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2);
-
-  await expect.poll(() => caretHost(page)).toEqual({ host: "cell", key: KEY_ANCHOR });
+  await page.locator("#unmerge-btn").click();
+  await expect(covered).toHaveText("R0C1!");
+  expect(await covered.evaluate((host) => host.tagName)).toBe("TD");
 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });
@@ -131,13 +134,15 @@ test("covered cell not editable while merged: no data-z-slot/<td> exists for it,
 test("__apply hook: merge/unmerge via window.__apply produce the same render as the buttons", async ({ page }) => {
   await page.goto("/spans.html");
   const row0 = page.locator("#spans-editor tr").first();
+  const anchorCell = page.locator(`[data-z-table-cell="${KEY_ANCHOR}"]`);
   const anchor = page.locator(`[data-z-slot="${KEY_ANCHOR}"]`);
   const covered = page.locator(`[data-z-slot="${KEY_COVERED}"]`);
 
   await page.evaluate(() => window.__apply("merge"));
   await expect(row0.locator("td")).toHaveCount(2);
-  await expect(anchor).toHaveAttribute("colspan", "2");
-  await expect(covered).toHaveCount(0);
+  await expect(anchorCell).toHaveAttribute("colspan", "2");
+  await expect(anchor).toHaveText("R0C0");
+  await expect(covered).toHaveText("R0C1");
 
   await page.evaluate(() => window.__apply("unmerge"));
   await expect(row0.locator("td")).toHaveCount(3);
