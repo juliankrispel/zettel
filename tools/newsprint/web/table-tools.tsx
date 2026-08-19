@@ -4,24 +4,29 @@ import {
   cellKey,
   liveColIds,
   liveRowIds,
+  resolveMerges,
+  type EffectiveMerge,
+  type TableProps,
 } from "@zettel/island-table";
 import { pidEquals, type Doc, type IslandRun, type PositionId } from "@zettel/model";
 import {
   Columns3,
   Rows3,
-  Table2,
+  TableCellsMerge,
+  TableCellsSplit,
   Trash2,
 } from "lucide-preact";
 import { render, type ComponentChildren } from "preact";
 import { Button } from "./ui.tsx";
-import type { InsertedTable, Writer } from "./writes.ts";
+import type { Writer } from "./writes.ts";
 
 export interface TableToolsCommands extends Pick<Writer,
-  | "insertTable"
   | "addTableRow"
   | "addTableColumn"
   | "removeTableRow"
   | "removeTableColumn"
+  | "mergeTableCells"
+  | "splitTableMerge"
   | "deleteTable"
 > {}
 
@@ -42,23 +47,38 @@ interface TableContext {
   readonly column: PositionId;
   readonly rows: readonly PositionId[];
   readonly columns: readonly PositionId[];
+  readonly merges: readonly EffectiveMerge[];
+  readonly merge: EffectiveMerge | null;
+}
+
+interface CellSelection {
+  readonly island: PositionId;
+  readonly anchorRow: PositionId;
+  readonly anchorColumn: PositionId;
+  readonly focusRow: PositionId;
+  readonly focusColumn: PositionId;
 }
 
 const keyOf = (id: PositionId): string => `${id.agent}:${id.counter}`;
+const same = (a: PositionId, b: PositionId): boolean => pidEquals(a, b);
 
 const tableRun = (doc: Doc, key: string): IslandRun | null => {
-  for (const run of doc.store.runs()) {
-    if (run.kind === "island" && run.islandType === "table" && !doc.store.isDeleted(run.id) && keyOf(run.id) === key) {
-      return run;
-    }
-  }
-  return null;
+  const colon = key.lastIndexOf(":");
+  const counter = colon < 0 ? Number.NaN : Number(key.slice(colon + 1));
+  if (colon < 1 || !Number.isSafeInteger(counter) || counter < 0) return null;
+  const id: PositionId = { agent: key.slice(0, colon), counter };
+  if (doc.store.isDeleted(id)) return null;
+  // One direct id-indexed yield, not a whole-record scan on every focus/selection change.
+  const run = doc.store.runsFrom(id)[Symbol.iterator]().next().value;
+  return run !== undefined && run.kind === "island" && run.islandType === "table" && pidEquals(run.id, id)
+    ? run
+    : null;
 };
 
 const elementFrom = (target: EventTarget | Node | null): Element | null =>
   target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
 
-/** Resolve a rendered cell back to the table package's stable row/column ids. */
+/** Resolve a rendered (ordinary or merged-anchor) cell to stable table ids and merge state. */
 export const tableContextAt = (doc: Doc, target: EventTarget | Node | null): TableContext | null => {
   const cell = elementFrom(target)?.closest<HTMLTableCellElement>("td[data-z-slot]") ?? null;
   const table = cell?.closest<HTMLTableElement>("table[data-z-island]") ?? null;
@@ -71,10 +91,11 @@ export const tableContextAt = (doc: Doc, target: EventTarget | Node | null): Tab
   const slotId = slot.slice(tableKey.length + 1);
   const rows = liveRowIds(run);
   const columns = liveColIds(run);
+  const resolved = resolveMerges(run.props as unknown as TableProps);
   for (const row of rows) for (const column of columns) {
-    if (cellKey(row, column) === slotId) {
-      return { table, cell, island: run.id, row, column, rows, columns };
-    }
+    if (cellKey(row, column) !== slotId) continue;
+    const merge = resolved.merges.find((candidate) => same(candidate.anchorRow, row) && same(candidate.anchorCol, column)) ?? null;
+    return { table, cell, island: run.id, row, column, rows, columns, merges: resolved.merges, merge };
   }
   return null;
 };
@@ -100,21 +121,12 @@ const IconButton = ({ label, disabled, danger, children, onClick }: IconButtonPr
 
 const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
 
-const InsertTableButton = ({ onInsert }: { readonly onInsert: () => void }) => (
-  <Button
-    className="table-insert-button"
-    aria-label="Insert 3 by 3 table after this block"
-    tooltip="Insert 3 × 3 table after this block"
-    onMouseDown={(event) => event.preventDefault()}
-    onClick={onInsert}
-  >
-    <Table2 {...iconProps} />
-    <span>Table</span>
-  </Button>
-);
-
-const TableToolbar = ({ context, onAddRow, onAddColumn, onRemoveRow, onRemoveColumn, onDelete }: {
+const TableToolbar = ({ context, selectedCount, canMerge, onMerge, onSplit, onAddRow, onAddColumn, onRemoveRow, onRemoveColumn, onDelete }: {
   readonly context: TableContext;
+  readonly selectedCount: number;
+  readonly canMerge: boolean;
+  onMerge(): void;
+  onSplit(): void;
   onAddRow(): void;
   onAddColumn(): void;
   onRemoveRow(): void;
@@ -123,8 +135,14 @@ const TableToolbar = ({ context, onAddRow, onAddColumn, onRemoveRow, onRemoveCol
 }) => (
   <div className="table-tools-inner">
     <span className="table-tools-size" aria-label={`${context.rows.length} rows and ${context.columns.length} columns`}>
-      {context.rows.length} × {context.columns.length}
+      {selectedCount > 1 ? `${selectedCount} cells` : `${context.rows.length} × ${context.columns.length}`}
     </span>
+    {selectedCount > 1 ? (
+      <IconButton label="Merge selected cells" disabled={!canMerge} onClick={onMerge}><TableCellsMerge {...iconProps} /></IconButton>
+    ) : context.merge !== null ? (
+      <IconButton label="Split merged cell" onClick={onSplit}><TableCellsSplit {...iconProps} /></IconButton>
+    ) : null}
+    <span className="table-tools-separator" aria-hidden="true" />
     <IconButton label="Add row below" onClick={onAddRow}><Rows3 {...iconProps} /><span aria-hidden="true">+</span></IconButton>
     <IconButton label="Add column right" onClick={onAddColumn}><Columns3 {...iconProps} /><span aria-hidden="true">+</span></IconButton>
     <IconButton label="Delete row" disabled={context.rows.length === 1} onClick={onRemoveRow}><Rows3 {...iconProps} /><span aria-hidden="true">−</span></IconButton>
@@ -134,135 +152,112 @@ const TableToolbar = ({ context, onAddRow, onAddColumn, onRemoveRow, onRemoveCol
   </div>
 );
 
-const cellWith = (
-  host: HTMLElement,
-  island: PositionId,
-  row: PositionId,
-  column: PositionId,
-): HTMLTableCellElement | null => {
+const cellWith = (host: HTMLElement, island: PositionId, row: PositionId, column: PositionId): HTMLTableCellElement | null => {
   const key = `${keyOf(island)}|${cellKey(row, column)}`;
   return [...host.querySelectorAll<HTMLTableCellElement>("td[data-z-slot]")]
     .find((cell) => cell.getAttribute("data-z-slot") === key) ?? null;
 };
 
-const blockFrom = (host: HTMLElement, node: Node | null): HTMLElement | null => {
-  const initial = elementFrom(node)?.closest<HTMLElement>("[data-z]") ?? null;
-  if (initial === null || !host.contains(initial) || initial.closest("table[data-z-island]") !== null) return null;
-  let block: HTMLElement = initial;
-  // Nested prose (a list item inside a list, or a paragraph inside a quote) still inserts at
-  // the document level. The outer rendered block owns the stable placement handle; using the
-  // leaf handle would splice a table into the middle of its container's model interval.
-  for (;;) {
-    const parentBlock: HTMLElement | null = block.parentElement?.closest<HTMLElement>("[data-z]") ?? null;
-    if (parentBlock === null || parentBlock === block || !host.contains(parentBlock)) break;
-    if (parentBlock.closest("table[data-z-island]") !== null) return null;
-    block = parentBlock;
-  }
-  return block;
+const rangeIds = (live: readonly PositionId[], a: PositionId, b: PositionId): readonly PositionId[] => {
+  const ai = live.findIndex((id) => same(id, a));
+  const bi = live.findIndex((id) => same(id, b));
+  if (ai < 0 || bi < 0) return [];
+  return live.slice(Math.min(ai, bi), Math.max(ai, bi) + 1);
 };
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   const { host } = opts;
-  const container = host.ownerDocument.body;
-  const insertShell = host.ownerDocument.createElement("div");
-  insertShell.className = "table-insert-shell";
-  insertShell.style.position = "fixed";
-  insertShell.setAttribute("role", "toolbar");
-  insertShell.setAttribute("aria-label", "Block insertion tools");
-  const toolsShell = host.ownerDocument.createElement("div");
-  toolsShell.className = "table-tools";
-  toolsShell.style.position = "fixed";
-  toolsShell.setAttribute("role", "toolbar");
-  toolsShell.setAttribute("aria-label", "Table tools");
-  container.append(insertShell, toolsShell);
-
-  let blockKey: string | null = null;
-  let context: TableContext | null = null;
-  let disposed = false;
+  const doc = host.ownerDocument;
+  const shell = doc.createElement("div");
+  shell.className = "table-tools";
+  shell.style.position = "fixed";
+  shell.setAttribute("role", "toolbar");
+  shell.setAttribute("aria-label", "Table tools");
+  doc.body.append(shell);
   const schedule = opts.schedule ?? ((run: () => void) => requestAnimationFrame(run));
+  let context: TableContext | null = null;
+  let selected: CellSelection | null = null;
+  let preservingFocus = false;
 
   const fail = (error: unknown): void => {
     if (opts.onError !== undefined) opts.onError(error);
     else throw error;
   };
-
   const run = (command: () => void): void => {
     try { command(); }
     catch (error) { fail(error); }
   };
-
-  const positionInsert = (block: HTMLElement): void => {
-    const anchor = block.getBoundingClientRect();
-    const box = insertShell.getBoundingClientRect();
-    const width = box.width || 76;
-    const height = box.height || 32;
-    const viewportWidth = window.innerWidth || 1024;
-    const viewportHeight = window.innerHeight || 768;
-    insertShell.style.left = `${clamp(anchor.right + 10, 8, viewportWidth - width - 8)}px`;
-    insertShell.style.top = `${clamp(anchor.top + Math.max(0, (anchor.height - height) / 2), 8, viewportHeight - height - 8)}px`;
+  const selectedAxes = (next: TableContext): { rows: readonly PositionId[]; columns: readonly PositionId[] } => {
+    if (selected === null || !same(selected.island, next.island)) return { rows: [next.row], columns: [next.column] };
+    const rows = rangeIds(next.rows, selected.anchorRow, selected.focusRow);
+    const columns = rangeIds(next.columns, selected.anchorColumn, selected.focusColumn);
+    return rows.length > 0 && columns.length > 0 ? { rows, columns } : { rows: [next.row], columns: [next.column] };
   };
-
-  const positionTools = (table: HTMLTableElement): void => {
-    const anchor = table.getBoundingClientRect();
-    const box = toolsShell.getBoundingClientRect();
-    const width = box.width || 330;
-    const height = box.height || 38;
-    const viewportWidth = window.innerWidth || 1024;
-    const viewportHeight = window.innerHeight || 768;
-    const left = clamp(anchor.left, 8, viewportWidth - width - 8);
-    const above = anchor.top - height - 8;
-    const top = above >= 8 ? above : clamp(anchor.bottom + 8, 8, viewportHeight - height - 8);
-    toolsShell.style.left = `${left}px`;
-    toolsShell.style.top = `${top}px`;
-  };
-
-  const hideInsert = (): void => {
-    blockKey = null;
-    insertShell.classList.remove("is-open");
-    render(null, insertShell);
-  };
-
-  const hideTools = (): void => {
-    context = null;
-    toolsShell.classList.remove("is-open");
-    render(null, toolsShell);
-  };
-
-  const focusCell = (island: PositionId, row: PositionId, column: PositionId): void => {
-    schedule(() => {
-      const cell = cellWith(host, island, row, column);
-      if (cell === null) { hideTools(); return; }
-      cell.focus({ preventScroll: true });
-      showTools(cell);
+  const intersectsMerge = (next: TableContext, rows: readonly PositionId[], columns: readonly PositionId[]): boolean => {
+    const r0 = next.rows.findIndex((id) => same(id, rows[0]!));
+    const r1 = r0 + rows.length - 1;
+    const c0 = next.columns.findIndex((id) => same(id, columns[0]!));
+    const c1 = c0 + columns.length - 1;
+    return next.merges.some((merge) => {
+      const mr = next.rows.findIndex((id) => same(id, merge.anchorRow));
+      const mc = next.columns.findIndex((id) => same(id, merge.anchorCol));
+      return r0 <= mr + merge.rowSpan - 1 && mr <= r1 && c0 <= mc + merge.colSpan - 1 && mc <= c1;
     });
   };
-
-  const showInsert = (block: HTMLElement): void => {
-    // `data-z` is the view's compact `agent:counter` reconciliation key. Writer placement
-    // accepts the canonical block handle, which render writes to `id` beside it.
-    const key = block.id;
-    if (key === "") return;
-    hideTools();
-    blockKey = key;
-    render(<InsertTableButton onInsert={() => run(() => {
-      const inserted: InsertedTable = opts.commands.insertTable(3, 3, blockKey ?? undefined);
-      focusCell(inserted.island, inserted.rows[0]!, inserted.columns[0]!);
-    })} />, insertShell);
-    insertShell.classList.add("is-open");
-    positionInsert(block);
+  const paintCells = (next: TableContext): void => {
+    for (const cell of host.querySelectorAll("td.is-cell-selected, td.is-cell-active")) {
+      cell.classList.remove("is-cell-selected", "is-cell-active");
+    }
+    const axes = selectedAxes(next);
+    for (const row of axes.rows) for (const column of axes.columns) cellWith(host, next.island, row, column)?.classList.add("is-cell-selected");
+    cellWith(host, next.island, selected?.focusRow ?? next.row, selected?.focusColumn ?? next.column)?.classList.add("is-cell-active");
   };
-
-  const showTools = (target: EventTarget | Node | null): void => {
+  const position = (cell: HTMLTableCellElement): void => {
+    const anchor = cell.getBoundingClientRect();
+    const box = shell.getBoundingClientRect();
+    const width = box.width || 390;
+    const height = box.height || 38;
+    const left = clamp(anchor.left, 8, (window.innerWidth || 1024) - width - 8);
+    const above = anchor.top - height - 7;
+    shell.style.left = `${left}px`;
+    shell.style.top = `${above >= 8 ? above : clamp(anchor.bottom + 7, 8, (window.innerHeight || 768) - height - 8)}px`;
+  };
+  const hide = (): void => {
+    context = null;
+    selected = null;
+    shell.classList.remove("is-open");
+    render(null, shell);
+    for (const cell of host.querySelectorAll("td.is-cell-selected, td.is-cell-active")) cell.classList.remove("is-cell-selected", "is-cell-active");
+  };
+  const show = (target: EventTarget | Node | null, reset = false): void => {
     const editor = opts.editor();
     if (editor === null) return;
     const next = tableContextAt(editor.doc, target);
     if (next === null) return;
-    hideInsert();
     context = next;
+    if (reset || selected === null || !same(selected.island, next.island)) {
+      selected = { island: next.island, anchorRow: next.row, anchorColumn: next.column, focusRow: next.row, focusColumn: next.column };
+    }
+    const axes = selectedAxes(next);
+    const count = axes.rows.length * axes.columns.length;
+    const canMerge = count > 1 && !intersectsMerge(next, axes.rows, axes.columns);
     render(<TableToolbar
       context={next}
+      selectedCount={count}
+      canMerge={canMerge}
+      onMerge={() => run(() => {
+        if (!canMerge) return;
+        opts.commands.mergeTableCells(next.island, axes.rows, axes.columns);
+        selected = { island: next.island, anchorRow: axes.rows[0]!, anchorColumn: axes.columns[0]!, focusRow: axes.rows[0]!, focusColumn: axes.columns[0]! };
+        focusCell(next.island, axes.rows[0]!, axes.columns[0]!);
+      })}
+      onSplit={() => run(() => {
+        if (next.merge === null) return;
+        opts.commands.splitTableMerge(next.island, next.merge.id);
+        focusCell(next.island, next.merge.anchorRow, next.merge.anchorCol);
+      })}
       onAddRow={() => run(() => {
         const row = opts.commands.addTableRow(next.island, next.row);
         focusCell(next.island, row, next.column);
@@ -272,120 +267,198 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
         focusCell(next.island, next.row, column);
       })}
       onRemoveRow={() => run(() => {
-        const at = next.rows.findIndex((id) => pidEquals(id, next.row));
+        const at = next.rows.findIndex((id) => same(id, next.row));
         const destination = next.rows[at + 1] ?? next.rows[at - 1];
         if (destination === undefined) return;
         opts.commands.removeTableRow(next.island, next.row);
         focusCell(next.island, destination, next.column);
       })}
       onRemoveColumn={() => run(() => {
-        const at = next.columns.findIndex((id) => pidEquals(id, next.column));
+        const at = next.columns.findIndex((id) => same(id, next.column));
         const destination = next.columns[at + 1] ?? next.columns[at - 1];
         if (destination === undefined) return;
         opts.commands.removeTableColumn(next.island, next.column);
         focusCell(next.island, next.row, destination);
       })}
       onDelete={() => run(() => {
-        const ownerKey = next.table.closest<HTMLElement>("[data-z]")?.id ?? null;
+        const owner = next.table.closest<HTMLElement>("[data-z]");
         opts.commands.deleteTable(next.island);
-        hideTools();
+        hide();
         schedule(() => {
           host.focus({ preventScroll: true });
-          const owner = ownerKey === null ? null : [...host.querySelectorAll<HTMLElement>("[data-z]")]
-            .find((candidate) => candidate.id === ownerKey) ?? null;
-          const selection = host.ownerDocument.defaultView?.getSelection() ?? null;
-          if (owner === null || selection === null) return;
-          const range = host.ownerDocument.createRange();
+          if (owner === null || !host.contains(owner)) return;
+          const range = doc.createRange();
           range.selectNodeContents(owner);
           range.collapse(false);
-          selection.removeAllRanges();
-          selection.addRange(range);
+          const selection = doc.defaultView?.getSelection() ?? null;
+          selection?.removeAllRanges();
+          selection?.addRange(range);
         });
       })}
-    />, toolsShell);
-    toolsShell.classList.add("is-open");
-    positionTools(next.table);
+    />, shell);
+    shell.classList.add("is-open");
+    paintCells(next);
+    position(next.cell);
   };
-
-  const refreshFromSelection = (): void => {
-    if (disposed) return;
-    const editor = opts.editor();
-    if (editor === null) { hideInsert(); hideTools(); return; }
-    const selection = host.ownerDocument.defaultView?.getSelection() ?? null;
-    const node = selection?.anchorNode ?? host.ownerDocument.activeElement;
-    const inCell = tableContextAt(editor.doc, node);
-    if (inCell !== null) { showTools(inCell.cell); return; }
-    const block = blockFrom(host, node);
-    if (block !== null) { showInsert(block); return; }
-    if (!insertShell.contains(host.ownerDocument.activeElement) && !toolsShell.contains(host.ownerDocument.activeElement)) {
-      hideInsert();
-      hideTools();
-    }
+  const writeCaret = (cell: HTMLTableCellElement, atEnd = false): void => {
+    cell.focus({ preventScroll: true });
+    const range = doc.createRange();
+    range.selectNodeContents(cell);
+    range.collapse(!atEnd);
+    const selection = doc.defaultView?.getSelection() ?? null;
+    selection?.removeAllRanges();
+    selection?.addRange(range);
   };
-
-  const refreshRemembered = (): void => {
-    if (context !== null) {
-      const remembered = cellWith(host, context.island, context.row, context.column);
-      if (remembered !== null) { showTools(remembered); return; }
-      hideTools();
+  const focusCell = (island: PositionId, row: PositionId, column: PositionId, atEnd = false): void => {
+    schedule(() => {
+      const cell = cellWith(host, island, row, column);
+      if (cell === null) { hide(); return; }
+      preservingFocus = true;
+      writeCaret(cell, atEnd);
+      queueMicrotask(() => { preservingFocus = false; });
+      selected = { island, anchorRow: row, anchorColumn: column, focusRow: row, focusColumn: column };
+      show(cell);
+    });
+  };
+  const extendTo = (next: TableContext): void => {
+    if (selected === null || !same(selected.island, next.island)) {
+      selected = { island: next.island, anchorRow: context?.row ?? next.row, anchorColumn: context?.column ?? next.column, focusRow: next.row, focusColumn: next.column };
+    } else selected = { ...selected, focusRow: next.row, focusColumn: next.column };
+    preservingFocus = true;
+    writeCaret(next.cell);
+    queueMicrotask(() => { preservingFocus = false; });
+    show(next.cell);
+  };
+  const moveFocus = (from: TableContext, row: PositionId, column: PositionId): void => {
+    let cell = cellWith(host, from.island, row, column);
+    if (cell === null) {
+      const ri = from.rows.findIndex((id) => same(id, row));
+      const ci = from.columns.findIndex((id) => same(id, column));
+      const merge = from.merges.find((candidate) => {
+        const mr = from.rows.findIndex((id) => same(id, candidate.anchorRow));
+        const mc = from.columns.findIndex((id) => same(id, candidate.anchorCol));
+        return ri >= mr && ri < mr + candidate.rowSpan && ci >= mc && ci < mc + candidate.colSpan;
+      });
+      if (merge !== undefined) cell = cellWith(host, from.island, merge.anchorRow, merge.anchorCol);
     }
-    if (blockKey !== null) {
-      const block = [...host.querySelectorAll<HTMLElement>("[data-z]")]
-        .find((candidate) => candidate.id === blockKey) ?? null;
-      if (block !== null) { positionInsert(block); return; }
-      hideInsert();
+    const next = cell === null || opts.editor() === null ? null : tableContextAt(opts.editor()!.doc, cell);
+    if (next !== null) extendTo(next);
+  };
+  const leaveTable = (table: HTMLTableElement, after: boolean): void => {
+    const owner = table.closest<HTMLElement>("[data-z]");
+    if (owner === null) return;
+    host.focus({ preventScroll: true });
+    const range = doc.createRange();
+    try {
+      if (after) range.setStartAfter(table);
+      else range.setStartBefore(table);
+    } catch {
+      range.selectNodeContents(owner);
+      range.collapse(!after);
     }
+    range.collapse(true);
+    const selection = doc.defaultView?.getSelection() ?? null;
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    hide();
   };
 
   const onFocusIn = (event: FocusEvent): void => {
-    if (event.target instanceof Node && host.contains(event.target)) refreshFromSelection();
-    else if (!(event.target instanceof Node) || (!insertShell.contains(event.target) && !toolsShell.contains(event.target))) {
-      hideInsert();
-      hideTools();
-    }
-  };
-  const onPointerUp = (event: PointerEvent): void => {
-    if (event.target instanceof Node && host.contains(event.target)) queueMicrotask(refreshFromSelection);
-  };
-  const onSelectionChange = (): void => refreshFromSelection();
-  const onReposition = (): void => refreshRemembered();
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key !== "Escape") return;
     if (!(event.target instanceof Node)) return;
-    if (insertShell.contains(event.target)) { hideInsert(); host.focus({ preventScroll: true }); }
-    if (toolsShell.contains(event.target)) {
-      const cell = context?.cell ?? null;
-      hideTools();
-      cell?.focus({ preventScroll: true });
-    }
+    const editor = opts.editor();
+    const next = editor === null ? null : tableContextAt(editor.doc, event.target);
+    if (next !== null) { show(next.cell, !preservingFocus); return; }
+    if (!shell.contains(event.target)) hide();
   };
+  const onSelectionChange = (): void => {
+    const node = doc.defaultView?.getSelection()?.anchorNode ?? null;
+    const editor = opts.editor();
+    const next = editor === null ? null : tableContextAt(editor.doc, node);
+    if (next !== null) show(next.cell, selected === null);
+  };
+  const onPointerDown = (event: PointerEvent): void => {
+    if (event.button !== 0) return;
+    const editor = opts.editor();
+    const next = editor === null ? null : tableContextAt(editor.doc, event.target);
+    if (next === null) return;
+    if (!event.shiftKey) {
+      selected = { island: next.island, anchorRow: next.row, anchorColumn: next.column, focusRow: next.row, focusColumn: next.column };
+      show(next.cell);
+      return;
+    }
+    event.preventDefault();
+    extendTo(next);
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && event.target instanceof Node && shell.contains(event.target)) {
+      const cell = context?.cell ?? null;
+      hide();
+      cell?.focus({ preventScroll: true });
+      return;
+    }
+    const editor = opts.editor();
+    const from = editor === null ? null : tableContextAt(editor.doc, event.target);
+    if (from === null) return;
+    if (event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      const cells = [...from.table.querySelectorAll<HTMLTableCellElement>("td[data-z-slot]")];
+      const at = cells.indexOf(from.cell);
+      const next = cells[at + (event.shiftKey ? -1 : 1)];
+      if (next === undefined) { leaveTable(from.table, !event.shiftKey); return; }
+      const target = tableContextAt(editor!.doc, next);
+      if (target === null) return;
+      selected = { island: target.island, anchorRow: target.row, anchorColumn: target.column, focusRow: target.row, focusColumn: target.column };
+      preservingFocus = true;
+      writeCaret(next, event.shiftKey);
+      queueMicrotask(() => { preservingFocus = false; });
+      show(next);
+      return;
+    }
+    if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const ri = from.rows.findIndex((id) => same(id, selected?.focusRow ?? from.row));
+    const ci = from.columns.findIndex((id) => same(id, selected?.focusColumn ?? from.column));
+    let row = ri, column = ci;
+    if (event.key === "ArrowUp") row--;
+    else if (event.key === "ArrowDown") row++;
+    else if (event.key === "ArrowLeft") column--;
+    else if (event.key === "ArrowRight") column++;
+    else return;
+    if (row < 0 || column < 0 || row >= from.rows.length || column >= from.columns.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    moveFocus(from, from.rows[row]!, from.columns[column]!);
+  };
+  const reposition = (): void => { if (context !== null) position(context.cell); };
   let mutationQueued = false;
   const observer = new MutationObserver(() => {
     if (mutationQueued) return;
     mutationQueued = true;
-    queueMicrotask(() => { mutationQueued = false; refreshRemembered(); });
+    queueMicrotask(() => {
+      mutationQueued = false;
+      if (context === null) return;
+      const remembered = cellWith(host, context.island, context.row, context.column);
+      if (remembered === null) hide();
+      else show(remembered);
+    });
   });
   observer.observe(host, { childList: true, subtree: true });
-
-  host.ownerDocument.addEventListener("focusin", onFocusIn);
-  host.ownerDocument.addEventListener("selectionchange", onSelectionChange);
-  host.ownerDocument.addEventListener("pointerup", onPointerUp);
-  host.ownerDocument.addEventListener("keydown", onKeyDown);
-  window.addEventListener("resize", onReposition);
-  window.addEventListener("scroll", onReposition, true);
+  doc.addEventListener("focusin", onFocusIn);
+  doc.addEventListener("selectionchange", onSelectionChange);
+  doc.addEventListener("pointerdown", onPointerDown, true);
+  doc.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("resize", reposition);
+  window.addEventListener("scroll", reposition, true);
 
   return () => {
-    disposed = true;
     observer.disconnect();
-    host.ownerDocument.removeEventListener("focusin", onFocusIn);
-    host.ownerDocument.removeEventListener("selectionchange", onSelectionChange);
-    host.ownerDocument.removeEventListener("pointerup", onPointerUp);
-    host.ownerDocument.removeEventListener("keydown", onKeyDown);
-    window.removeEventListener("resize", onReposition);
-    window.removeEventListener("scroll", onReposition, true);
-    render(null, insertShell);
-    render(null, toolsShell);
-    insertShell.remove();
-    toolsShell.remove();
+    doc.removeEventListener("focusin", onFocusIn);
+    doc.removeEventListener("selectionchange", onSelectionChange);
+    doc.removeEventListener("pointerdown", onPointerDown, true);
+    doc.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("resize", reposition);
+    window.removeEventListener("scroll", reposition, true);
+    render(null, shell);
+    shell.remove();
   };
 };

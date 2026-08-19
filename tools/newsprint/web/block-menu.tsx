@@ -1,0 +1,337 @@
+/** @jsxImportSource preact */
+import type { Editor } from "@zettel/editor";
+import { cellKey } from "@zettel/island-table";
+import { docAtPath, readingOf, type Allocator, type PositionId } from "@zettel/model";
+import {
+  CheckSquare,
+  Heading1,
+  Heading2,
+  Heading3,
+  List,
+  ListOrdered,
+  Pilcrow,
+  Plus,
+  Quote,
+  SquareCode,
+  Table2,
+} from "lucide-preact";
+import { render, type ComponentChildren } from "preact";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { inputRuleOps } from "../../../packages/editor/src/input-rule-ops.ts";
+import type { InsertedTable, Writer } from "./writes.ts";
+
+export interface BlockMenuCommands extends Pick<Writer, "insertTable"> {}
+
+export interface BlockMenuOpts {
+  readonly host: HTMLElement;
+  editor(): Editor | null;
+  readonly alloc: Allocator;
+  readonly commands: BlockMenuCommands;
+  onError?(error: unknown): void;
+  /** Test seam; production defaults to requestAnimationFrame. */
+  schedule?(run: () => void): void;
+}
+
+interface MenuItem {
+  readonly id: string;
+  readonly label: string;
+  readonly keywords: string;
+  readonly icon: ComponentChildren;
+  run(): void;
+}
+
+const iconProps = { size: 16, strokeWidth: 1.8, "aria-hidden": "true" } as const;
+const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+const elementFrom = (target: EventTarget | Node | null): Element | null =>
+  target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+
+const leafBlockFrom = (host: HTMLElement, node: EventTarget | Node | null): HTMLElement | null => {
+  const block = elementFrom(node)?.closest<HTMLElement>("[data-z]") ?? null;
+  return block !== null && host.contains(block) ? block : null;
+};
+
+/** The root-level owner used by Writer.insertTable; nested list prose inserts after its container. */
+const insertionOwner = (host: HTMLElement, leaf: HTMLElement): HTMLElement | null => {
+  if (leaf.closest("table[data-z-island]") !== null) return null;
+  let block = leaf;
+  for (;;) {
+    const parent = block.parentElement?.closest<HTMLElement>("[data-z]") ?? null;
+    if (parent === null || parent === block || !host.contains(parent)) return block;
+    if (parent.closest("table[data-z-island]") !== null) return null;
+    block = parent;
+  }
+};
+
+const placeCaret = (block: HTMLElement, atEnd: boolean): Range => {
+  const range = block.ownerDocument.createRange();
+  range.selectNodeContents(block);
+  range.collapse(!atEnd);
+  const selection = block.ownerDocument.defaultView?.getSelection() ?? null;
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  return range.cloneRange();
+};
+
+const Menu = ({ items, onClose }: { readonly items: readonly MenuItem[]; onClose(): void }) => {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return needle === "" ? items : items.filter((item) => `${item.label} ${item.keywords}`.toLowerCase().includes(needle));
+  }, [items, query]);
+  useLayoutEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (active >= visible.length) setActive(Math.max(0, visible.length - 1)); }, [active, visible.length]);
+  return (
+    <div className="block-menu is-open" role="dialog" aria-label="Insert or transform block">
+      <input
+        ref={input}
+        className="block-menu-search"
+        aria-label="Search blocks"
+        placeholder="Type to filter…"
+        value={query}
+        onInput={(event) => { setQuery(event.currentTarget.value); setActive(0); }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+          if (event.key === "ArrowDown") { event.preventDefault(); setActive((active + 1) % Math.max(1, visible.length)); return; }
+          if (event.key === "ArrowUp") { event.preventDefault(); setActive((active - 1 + Math.max(1, visible.length)) % Math.max(1, visible.length)); return; }
+          if (event.key === "Enter" && visible[active] !== undefined) { event.preventDefault(); visible[active]!.run(); }
+        }}
+      />
+      <div className="block-menu-items" role="menu">
+        {visible.map((item, index) => (
+          <button
+            type="button"
+            role="menuitem"
+            className={`block-menu-item${index === active ? " is-active" : ""}`}
+            onMouseEnter={() => setActive(index)}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={item.run}
+          >
+            {item.icon}<span>{item.label}</span>
+          </button>
+        ))}
+        {visible.length === 0 ? <div className="block-menu-empty">No matching blocks</div> : null}
+      </div>
+    </div>
+  );
+};
+
+export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
+  const doc = opts.host.ownerDocument;
+  const shell = doc.createElement("div");
+  shell.className = "block-menu-shell";
+  shell.style.position = "fixed";
+  doc.body.append(shell);
+  const schedule = opts.schedule ?? ((run: () => void) => requestAnimationFrame(run));
+  let hovered: HTMLElement | null = null;
+  let savedRange: Range | null = null;
+  let afterBlock: string | null = null;
+  let inCell = false;
+  let menuOpen = false;
+  let hideTimer: number | null = null;
+
+  const fail = (error: unknown): void => {
+    if (opts.onError !== undefined) opts.onError(error);
+    else throw error;
+  };
+  const restore = (): void => {
+    if (savedRange === null) return;
+    const selection = doc.defaultView?.getSelection() ?? null;
+    selection?.removeAllRanges();
+    selection?.addRange(savedRange.cloneRange());
+  };
+  const hide = (): void => {
+    menuOpen = false;
+    render(null, shell);
+    shell.classList.remove("is-open", "shows-plus");
+  };
+  const run = (command: (editor: Editor) => void): void => {
+    try {
+      restore();
+      const editor = opts.editor();
+      if (editor !== null) command(editor);
+      hide();
+    } catch (error) { fail(error); }
+  };
+  const focusInserted = (inserted: InsertedTable): void => {
+    schedule(() => {
+      const slot = `${inserted.island.agent}:${inserted.island.counter}|${cellKey(inserted.rows[0]!, inserted.columns[0]!)}`;
+      const cell = [...opts.host.querySelectorAll<HTMLTableCellElement>("td[data-z-slot]")]
+        .find((candidate) => candidate.getAttribute("data-z-slot") === slot) ?? null;
+      cell?.focus({ preventScroll: true });
+      if (cell !== null) savedRange = placeCaret(cell, false);
+    });
+  };
+  const orderedList = (editor: Editor): void => {
+    const selection = editor.activeSelection();
+    if (selection === null) return;
+    const activeDoc = docAtPath(editor.doc, selection.path);
+    const built = inputRuleOps(activeDoc, opts.alloc, {
+      kind: "block",
+      blockType: "ordered-list-item",
+      consume: 0,
+      start: 1,
+    }, selection.from);
+    if (built !== null) editor.dispatch(built.ops, { select: built.select });
+  };
+  const items = (): readonly MenuItem[] => {
+    const editor = opts.editor();
+    const base: MenuItem[] = [
+      { id: "paragraph", label: "Paragraph", keywords: "text prose", icon: <Pilcrow {...iconProps} />, run: () => run((e) => e.setBlockType("paragraph")) },
+      { id: "heading", label: "Heading 1", keywords: "h1 title", icon: <Heading1 {...iconProps} />, run: () => run((e) => e.setBlockType("heading")) },
+      { id: "heading-2", label: "Heading 2", keywords: "h2 subtitle", icon: <Heading2 {...iconProps} />, run: () => run((e) => e.setBlockType("heading-2")) },
+      { id: "heading-3", label: "Heading 3", keywords: "h3", icon: <Heading3 {...iconProps} />, run: () => run((e) => e.setBlockType("heading-3")) },
+      { id: "list", label: "Bulleted list", keywords: "unordered bullet", icon: <List {...iconProps} />, run: () => run((e) => e.toggleList()) },
+      { id: "ordered-list", label: "Numbered list", keywords: "ordered number", icon: <ListOrdered {...iconProps} />, run: () => run(orderedList) },
+      { id: "todo-list", label: "Todo list", keywords: "task checkbox", icon: <CheckSquare {...iconProps} />, run: () => run((e) => e.todoList()) },
+      { id: "blockquote", label: "Blockquote", keywords: "quote", icon: <Quote {...iconProps} />, run: () => run((e) => e.setBlockType("blockquote")) },
+      { id: "code", label: "Code block", keywords: "fence pre", icon: <SquareCode {...iconProps} />, run: () => run((e) => e.setBlockType("code")) },
+    ];
+    if (!inCell && afterBlock !== null && editor !== null) {
+      base.push({
+        id: "table",
+        label: "Table",
+        keywords: "grid rows columns",
+        icon: <Table2 {...iconProps} />,
+        run: () => run(() => focusInserted(opts.commands.insertTable(3, 3, afterBlock ?? undefined))),
+      });
+    }
+    return base;
+  };
+  const position = (x: number, y: number, width = 280, height = 390): void => {
+    shell.style.left = `${clamp(x, 8, (window.innerWidth || 1024) - width - 8)}px`;
+    shell.style.top = `${clamp(y, 8, (window.innerHeight || 768) - height - 8)}px`;
+  };
+  const openMenu = (x: number, y: number): void => {
+    menuOpen = true;
+    shell.classList.add("is-open");
+    shell.classList.remove("shows-plus");
+    position(x, y);
+    render(<Menu items={items()} onClose={() => { hide(); restore(); opts.host.focus({ preventScroll: true }); }} />, shell);
+  };
+  const showPlus = (block: HTMLElement, x: number, y: number, insideCell: boolean): void => {
+    if (menuOpen) return;
+    hovered = block;
+    inCell = insideCell;
+    afterBlock = insideCell ? null : insertionOwner(opts.host, block)?.id || null;
+    shell.classList.add("is-open", "shows-plus");
+    position(x + 10, y + 8, 34, 34);
+    render(
+      <button
+        type="button"
+        className="block-menu-plus"
+        aria-label="Open block menu"
+        title="Add or transform block"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          if (hovered === null) return;
+          savedRange = placeCaret(hovered, true);
+          const rect = shell.getBoundingClientRect();
+          openMenu(rect.left, rect.bottom + 6);
+        }}
+      ><Plus {...iconProps} /></button>,
+      shell,
+    );
+  };
+  const cancelHide = (): void => {
+    if (hideTimer !== null) window.clearTimeout(hideTimer);
+    hideTimer = null;
+  };
+  const deferHide = (): void => {
+    cancelHide();
+    hideTimer = window.setTimeout(() => { hideTimer = null; if (!menuOpen) hide(); }, 90);
+  };
+  const onPointerMove = (event: PointerEvent): void => {
+    const cell = elementFrom(event.target)?.closest<HTMLTableCellElement>("td[data-z-slot]") ?? null;
+    const found = leafBlockFrom(opts.host, event.target);
+    const block = cell !== null && (found === null || !cell.contains(found))
+      ? cell.querySelector<HTMLElement>("[data-z]") ?? cell
+      : found;
+    if (block === null) { deferHide(); return; }
+    cancelHide();
+    showPlus(block, event.clientX, event.clientY, cell !== null);
+  };
+  const onSlash = (event: KeyboardEvent): void => {
+    if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+    const editor = opts.editor();
+    const native = doc.defaultView?.getSelection() ?? null;
+    if (editor === null || native === null || native.rangeCount === 0 || !native.isCollapsed
+      || native.anchorNode === null || !opts.host.contains(native.anchorNode)) return;
+    const anchorElement = elementFrom(native.anchorNode);
+    const cellHost = anchorElement?.closest<HTMLTableCellElement>("td[data-z-slot]") ?? null;
+    const closestBlock = anchorElement?.closest<HTMLElement>("[data-z]") ?? null;
+    const block = cellHost !== null
+      ? (closestBlock !== null && cellHost.contains(closestBlock) ? closestBlock : cellHost.querySelector<HTMLElement>("[data-z]") ?? cellHost)
+      : leafBlockFrom(opts.host, native.anchorNode);
+    if (block === null) return;
+    const selection = editor.activeSelection();
+    let modelResolved = false;
+    if (selection !== null) {
+      if (selection.from !== selection.to) return;
+      const activeDoc = docAtPath(editor.doc, selection.path);
+      const span = readingOf(activeDoc).blockSpanAt(selection.from);
+      if (span !== null) {
+        if (!/^\s*$/.test(span.text.slice(0, selection.from - span.contentStart))) return;
+        modelResolved = true;
+      }
+    }
+    if (!modelResolved) {
+      // A freshly materialised empty island slot can spend one native click with a valid DOM
+      // caret before its new binding's offset map is observable through the public seam. The DOM
+      // can still answer the only policy question here: is everything before the caret blank?
+      const before = doc.createRange();
+      before.selectNodeContents(block);
+      try { before.setEnd(native.anchorNode, native.anchorOffset); }
+      catch { return; }
+      if (!/^\s*$/.test(before.toString())) return;
+    }
+    event.preventDefault();
+    // Chromium can leave the first caret in an implicit empty cell addressed as `(td, 0)`.
+    // Native typing normalises that point before beforeinput; a programmatic block command does
+    // not get that browser service. Put this exceptional caret on the rendered cell block so the
+    // nested binding can resolve the command through exactly the same map as later typing.
+    savedRange = cellHost !== null && (native.anchorNode === cellHost || !modelResolved)
+      ? placeCaret(block, false)
+      : native.getRangeAt(0).cloneRange();
+    hovered = block;
+    inCell = selection?.path.length
+      ? true
+      : cellHost !== null;
+    afterBlock = insertionOwner(opts.host, block)?.id || null;
+    const fallback = block.getBoundingClientRect();
+    const measured = typeof savedRange.getBoundingClientRect === "function"
+      ? savedRange.getBoundingClientRect()
+      : fallback;
+    openMenu(measured.left || fallback.left, (measured.bottom || fallback.bottom) + 6);
+  };
+  const onDocumentPointerDown = (event: PointerEvent): void => {
+    if (!menuOpen || (event.target instanceof Node && shell.contains(event.target))) return;
+    hide();
+  };
+  const onEscape = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && menuOpen) { event.preventDefault(); hide(); restore(); }
+  };
+
+  opts.host.addEventListener("pointermove", onPointerMove);
+  opts.host.addEventListener("pointerleave", deferHide);
+  shell.addEventListener("pointerenter", cancelHide);
+  shell.addEventListener("pointerleave", deferHide);
+  doc.addEventListener("keydown", onSlash, true);
+  doc.addEventListener("keydown", onEscape);
+  doc.addEventListener("pointerdown", onDocumentPointerDown);
+
+  return () => {
+    cancelHide();
+    opts.host.removeEventListener("pointermove", onPointerMove);
+    opts.host.removeEventListener("pointerleave", deferHide);
+    shell.removeEventListener("pointerenter", cancelHide);
+    shell.removeEventListener("pointerleave", deferHide);
+    doc.removeEventListener("keydown", onSlash, true);
+    doc.removeEventListener("keydown", onEscape);
+    doc.removeEventListener("pointerdown", onDocumentPointerDown);
+    render(null, shell);
+    shell.remove();
+  };
+};

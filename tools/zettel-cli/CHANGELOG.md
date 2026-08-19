@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.31.0
+
+- **Newsprint's persistent Table pill is replaced by one contextual Preact block menu.** Hovering
+  a block reveals a small `+` beside the pointer; typing `/` at a block start opens the same
+  searchable menu at the caret. It offers paragraphs, three heading levels, bulleted, numbered
+  and todo lists, blockquotes, code blocks, and tables. Inside a table cell it offers every prose
+  block but deliberately omits Table, so tables cannot nest.
+- Table cells now participate fully in the editor's formatting and markdown-input-rule seams.
+  `Tab` and `Shift+Tab` move through visible cells in row-major order, while selections inside
+  cells retain the ordinary selection toolbar without exposing the root-only comment action.
+- Shift-click or Shift+Arrow selects a rectangular group of cells. The table toolbar can merge
+  that selection or split a merged cell; merging hides covered cells without deleting their
+  documents, so splitting restores every cell's prior content.
+
 ## 0.30.0
 
 - **Newsprint now supports editable tables.** Put the caret in a prose block and choose Table to

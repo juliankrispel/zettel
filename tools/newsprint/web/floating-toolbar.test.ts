@@ -507,6 +507,24 @@ const bareHost = (): HTMLElement => {
   return host;
 };
 
+test("a nested-host selection keeps formatting tools but omits the root-only comment action", () => {
+  const host = bareHost();
+  selectText(host, rect(100, 100, 80, 16));
+  const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
+    host,
+    editor: () => null,
+    getSelection: () => ({ from: 1, to: 8, commentable: false }),
+    onComment: vi.fn(),
+  });
+
+  host.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  expect(document.querySelector(TOOLBAR)?.classList.contains("is-open")).toBe(true);
+  expect(labelsOnScreen()).toContain("Heading 2");
+  expect(labelsOnScreen()).not.toContain("Comment on selection");
+  detach();
+});
+
 test("a reply toolbar offers no headings and no comment button, but the record's five block kinds", () => {
   const detach = attachFloatingToolbar({
     features: REPLY_FEATURES,

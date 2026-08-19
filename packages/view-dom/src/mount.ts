@@ -68,6 +68,18 @@ export type { ToggleMark } from "./input.js";
 type PendingMarks = Partial<Record<ToggleMark, true>>;
 export type ActiveMarks = PendingMarks & { link?: string; blockType?: string };
 
+// A selection resolved in the offset space of the editing host that owns it. Root prose uses
+// an empty path; an island slot (for example a table cell) carries the path needed to resolve
+// its local Doc with `docAtPath`. Keep this separate from `selectionOffsets()`: comments and
+// presence deliberately speak in outer-document offsets and must continue to decline nested
+// selections rather than accidentally filing a cell-local number against the root Doc.
+export interface ActiveSelection {
+  readonly from: number;
+  readonly to: number;
+  readonly backward?: boolean;
+  readonly path: Path;
+}
+
 // `BlockInfo` is now THE MODEL'S -- `Reading.blockInfo` returns it, and this file used to
 // declare a structurally identical twin next to the function that built one by hand. Two
 // identical declarations of the same fact is a drift waiting to happen, and the hand-built
@@ -255,6 +267,10 @@ export interface MountHandle {
   // through the seam yet. The seam a consumer building a comment op (buildComment's
   // `[from, to)`) reads instead of re-implementing DOM->offset plumbing.
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
+  // The live selection in its owning editing host's LOCAL offset space, together with that
+  // host's path from the outer document. Unlike selectionOffsets(), this resolves selections
+  // inside editable island slots and is the seam for cell-aware formatting and input rules.
+  activeSelection(): ActiveSelection | null;
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // TEST/DEBUG ONLY -- not part of the editing API surface. Real Chromium
@@ -4054,7 +4070,7 @@ export const mount = (
   // the host's slot Path (`pathKey` below). Mount-owned; each entry is a SECOND
   // createBinding instance whose doc-view is one slot's doc and whose commit
   // path-prefixes onto the outer doc.
-  type CellEntry = { binding: ReturnType<typeof createBinding>; cleanup?: () => void };
+  type CellEntry = { binding: ReturnType<typeof createBinding>; prefix: Path; cleanup?: () => void };
   const cellBindings = new Map<string, CellEntry>();
 
   // A stable string key for a slot Path. For a single-step cell path [{islandId, slotId}]
@@ -4141,6 +4157,7 @@ export const mount = (
     host.addEventListener("focusin", ensureEditableSlot);
     return {
       binding,
+      prefix,
       cleanup: () => {
         host.removeEventListener("pointerdown", ensureEditableSlot);
         host.removeEventListener("focusin", ensureEditableSlot);
@@ -4327,6 +4344,22 @@ export const mount = (
   // constructed before observe as well.
   ensureCells();
 
+  // Find the binding that owns the current DOM selection. A cell host is contained by the
+  // root host, so cells must be tested first. The Selection is authoritative; activeElement is
+  // only a fallback for an empty Selection (for example immediately after programmatic focus).
+  const activeBinding = (): { binding: ReturnType<typeof createBinding>; prefix: Path } => {
+    const selection = rootEl.ownerDocument.defaultView?.getSelection() ?? null;
+    const node = selection?.anchorNode ?? rootEl.ownerDocument.activeElement;
+    if (node !== null) {
+      for (const entry of cellBindings.values()) {
+        if (entry.binding.host === node || entry.binding.host.contains(node)) {
+          return { binding: entry.binding, prefix: entry.prefix };
+        }
+      }
+    }
+    return { binding: rootBinding, prefix: [] };
+  };
+
   observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });
 
   return {
@@ -4357,16 +4390,16 @@ export const mount = (
     // site of every commit-producing path, native or API, not just here.
     undo: () => loop.runExclusive(() => rootBinding.undo()),
     redo: () => loop.runExclusive(() => rootBinding.redo()),
-    toggleMark: (markType) => loop.runExclusive(() => rootBinding.toggleMark(markType)),
-    link: (url) => loop.runExclusive(() => rootBinding.link(url)),
-    toggleList: () => loop.runExclusive(() => rootBinding.toggleList()),
-    todoList: () => loop.runExclusive(() => rootBinding.todoList()),
-    setBlockType: (type) => loop.runExclusive(() => rootBinding.setBlockType(type)),
-    insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
-    dispatch: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),
+    toggleMark: (markType) => loop.runExclusive(() => activeBinding().binding.toggleMark(markType)),
+    link: (url) => loop.runExclusive(() => activeBinding().binding.link(url)),
+    toggleList: () => loop.runExclusive(() => activeBinding().binding.toggleList()),
+    todoList: () => loop.runExclusive(() => activeBinding().binding.todoList()),
+    setBlockType: (type) => loop.runExclusive(() => activeBinding().binding.setBlockType(type)),
+    insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
+    dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
-    activeMarks: () => rootBinding.activeMarks(),
+    activeMarks: () => activeBinding().binding.activeMarks(),
     // The caret snapshot/restore here uses the SAME primitives `applyExternal` does
     // (`debugSnapshotCaretAsAnchor` / `debugRestoreCaretFromAnchor`), for the same
     // reason: `rootBinding.update()` reconciles, and reconcileBlockInto removes and
@@ -4424,6 +4457,11 @@ export const mount = (
     // inside a table cell is foreign to the root binding, so this returns null for it (the
     // Minor nested-host limitation -- see the interface doc comment).
     selectionOffsets: () => rootBinding.selectionOffsets(),
+    activeSelection: () => {
+      const active = activeBinding();
+      const range = active.binding.selectionOffsets();
+      return range === null ? null : { ...range, path: active.prefix };
+    },
     divergence: () => rootBinding.divergence(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),

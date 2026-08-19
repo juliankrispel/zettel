@@ -84,6 +84,7 @@ import { openAttentionReadLedger, type AttentionReadLedger } from "./attention-p
 import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { attachBlockMenu } from "./block-menu.tsx";
 import { attachTableTools } from "./table-tools.tsx";
 import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { matchShortcut } from "./shortcuts.ts";
@@ -2396,24 +2397,44 @@ const load = async (): Promise<void> => {
     // resolves here rather than to nothing (surfaces.ts's SURFACE_ATTR).
     ...(documentSurface !== null ? { surfaceId: documentSurface.id } : {}),
     editor: () => editor,
-    getSelection: () => editor?.selectionOffsets() ?? null,
+    getSelection: () => {
+      const selection = editor?.activeSelection() ?? null;
+      return selection === null
+        ? null
+        : { from: selection.from, to: selection.to, commentable: selection.path.length === 0 };
+    },
     onComment: commentOnSelection,
   });
 
-  // Tables are already real editable islands in @zettel/editor; this is Newsprint's missing
-  // product surface. A caret in prose gets one compact insertion door beside its block. A caret
-  // in a cell gets contextual row/column controls beside the table. The callbacks deliberately
+  // One contextual vocabulary powers both entry points: hovering prose reveals a small + near
+  // the pointer, while `/` at a block start opens the same searchable menu at the caret. Tables
+  // are omitted automatically inside table cells; every other block command is cell-aware.
+  attachBlockMenu({
+    host: $("editor"),
+    editor: () => editor,
+    alloc,
+    commands: { insertTable: (...args) => writer!.insertTable(...args) },
+    onError: (error) => {
+      if (error instanceof MintRefusedError) { reportRefusal(); return; }
+      reportTableFailure(error);
+    },
+  });
+
+  // Tables are already real editable islands in @zettel/editor; this is their contextual editing
+  // surface. A caret in a cell gets row/column, merge/split, and delete controls near that cell;
+  // insertion belongs to the shared block menu above. The callbacks deliberately
   // dereference the module-level `writer` on every gesture rather than capturing the first
   // mount's Writer: `mountEditor` rebuilds that object whenever it rebuilds the Editor.
   attachTableTools({
     host: $("editor"),
     editor: () => editor,
     commands: {
-      insertTable: (...args) => writer!.insertTable(...args),
       addTableRow: (...args) => writer!.addTableRow(...args),
       addTableColumn: (...args) => writer!.addTableColumn(...args),
       removeTableRow: (...args) => writer!.removeTableRow(...args),
       removeTableColumn: (...args) => writer!.removeTableColumn(...args),
+      mergeTableCells: (...args) => writer!.mergeTableCells(...args),
+      splitTableMerge: (...args) => writer!.splitTableMerge(...args),
       deleteTable: (...args) => writer!.deleteTable(...args),
     },
     onError: (error) => {
