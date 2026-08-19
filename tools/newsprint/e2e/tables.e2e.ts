@@ -165,6 +165,67 @@ test("deleting a table leaves an editable paragraph behind", async ({ page }) =>
   }
 });
 
+test("editing ArrowUp does not bounce focus out of a top-row cell and back", async ({ page }) => {
+  const session = await open(page);
+  try {
+    const editor = page.locator("#editor");
+    await editor.focus();
+    await page.keyboard.press("/");
+    await page.keyboard.type("table");
+    await page.keyboard.press("Enter");
+
+    const cells = editor.locator("table[data-z-island] td[data-z-table-cell]");
+    for (const [index, value] of ["First", "Second"].entries()) {
+      const cell = cells.nth(index);
+      await cell.click();
+      await page.keyboard.type(value);
+      await cell.evaluate((target) => {
+        const text = target.querySelector("p")?.firstChild;
+        if (!(text instanceof Text)) throw new Error("top-row cell has no text");
+        (target as HTMLElement).focus();
+        window.getSelection()?.setPosition(text, 2);
+        document.body.dataset.tableArrowFocusEscaped = "false";
+        const controller = new AbortController();
+        document.addEventListener("focusin", (event) => {
+          if (event.target instanceof Node && event.target !== target && !target.contains(event.target)) {
+            document.body.dataset.tableArrowFocusEscaped = "true";
+          }
+        }, { capture: true, signal: controller.signal });
+        window.setTimeout(() => controller.abort(), 500);
+      });
+
+      await page.keyboard.press("ArrowUp");
+      await expect(page.locator("body")).toHaveAttribute("data-table-arrow-focus-escaped", "false");
+      await expect(cell).toBeFocused();
+    }
+
+    const first = cells.first();
+    await first.evaluate((cell) => {
+      const text = cell.querySelector("p")?.firstChild;
+      if (!(text instanceof Text)) throw new Error("first cell has no text");
+      (cell as HTMLElement).focus();
+      window.getSelection()?.setPosition(text, text.length);
+    });
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Lower line");
+    await expect(first.locator("p")).toHaveCount(2);
+    await first.evaluate((cell) => {
+      const text = cell.querySelectorAll("p")[1]?.firstChild;
+      if (!(text instanceof Text)) throw new Error("lower line has no text");
+      window.getSelection()?.setPosition(text, 2);
+    });
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(() => first.evaluate((cell) => {
+      const anchor = window.getSelection()?.anchorNode;
+      const element = anchor instanceof Element ? anchor : anchor?.parentElement;
+      return element?.closest("p") === cell.querySelector("p");
+    })).toBe(true);
+    await expect(first).toBeFocused();
+  } finally {
+    await session.stop();
+  }
+});
+
 test("table insertion and structural tools are reachable without a pointer", async ({ page }) => {
   const session = await open(page);
   try {
