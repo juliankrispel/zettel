@@ -14,6 +14,30 @@ import { fileURLToPath } from "node:url";
 // round — every row here reddens when its builder's refusal is silenced. That mutation is not
 // re-applied by CI; it was applied once by hand, all four rows were confirmed to redden, and the
 // mutation was reverted. See the audit doc for the exact mutation and its results.
+//
+// Task 4 (structured-writes slice two) joined `reply`, `answer`, `comment` to this table. Their
+// choke point is `validateReplyBlocks` (packages/marginalia/src/comments.ts:404-451), reached
+// through `Client.replyMarkdown`/`replyBlocks` (tools/collab-proto/src/client-core.ts) from all
+// three CLI doors. Mutation: `if (!REPLY_BLOCK_KIND_SET.has(kind))` at comments.ts:410 (1 match
+// for that exact anchor, confirmed by `grep -c` before editing) rewritten to
+// `if (false && !REPLY_BLOCK_KIND_SET.has(kind))`, silencing the "unsupported kind" refusal.
+// Observed red-set: exactly `reply`, `answer`, `comment` — `pass 4 / fail 3` (all four slice-one
+// rows stayed green; nothing else moved). Restored with `git checkout --
+// packages/marginalia/src/comments.ts`, diffed byte-identical to HEAD afterward.
+//
+// That mutation round almost lied: this worktree's `node_modules` (root, tools/zettel-cli,
+// tools/collab-proto, packages/marginalia — whole-directory symlinks, not the usual per-package
+// `@zettel/*` mirror) pointed at the PRIMARY checkout, so the first two mutation attempts edited
+// this worktree's comments.ts and saw the CLI keep refusing with the exact unmutated message —
+// the primary's copy, unaffected, was what actually ran. Fixed by converting
+// tools/zettel-cli/node_modules, tools/collab-proto/node_modules, and
+// packages/marginalia/node_modules from whole-directory symlinks into real directories holding
+// per-package `@zettel/*` links into THIS worktree (root node_modules left alone: it holds no
+// `@zettel` entries, so third-party sharing with the primary is harmless). Verified with
+// `realpath` landing inside the worktree before trusting the red-set above. See
+// AGENTS.md § "Worktrees And Branches" and the `worktree-stale-node-modules` memory — this
+// instance is a new variant (whole-dir symlinks, not missing per-package links) worth flagging
+// for tasks 5-12, which will hit the same trap the moment they mutate another package.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -39,6 +63,18 @@ const seededBlock = (dir: string, text: string): { handle: string; reading: stri
   const row = rows(dir).find((r) => r["text"] === text);
   assert.ok(row, `seeded block '${text}' has no reading in ${dir}`);
   return { handle: row!["handle"]!, reading: row!["reading"]! };
+};
+
+// Seed a block, open a thread on it with a plain comment, and return the thread handle by
+// scraping `read --comments` — the same `thread=<handle>` token the characterization harness's
+// $THREAD substitution reads (test/characterization-harness.ts).
+const seedThread = (dir: string): string => {
+  const { handle } = seededBlock(dir, "seed for a thread");
+  cli(["comment", dir, handle, "opening comment"]);
+  const out = cli(["read", dir, "--comments"]).toString();
+  const m = /\bthread=(\S+)/.exec(out);
+  assert.ok(m, `seedThread: no thread= handle in 'read --comments' output for ${dir}`);
+  return m![1]!;
 };
 
 // One row per path THIS SLICE migrated onto the canonical builder. The other CLI/browser paths
@@ -77,6 +113,23 @@ const MIGRATED: ReadonlyArray<{ readonly path: string; readonly run: (dir: strin
         input: JSON.stringify([{ block: handle, old: "nowhere", new: "x" }]),
       });
     },
+  },
+  {
+    path: "reply",
+    // `validateReplyBlocks` (packages/marginalia/src/comments.ts) refuses a heading beat's
+    // unsupported kind before the reply's op is minted.
+    run: (dir) => { const t = seedThread(dir); cli(["reply", dir, t, "# heading beat"]); },
+  },
+  {
+    path: "answer",
+    // Same `validateReplyBlocks`, reached through the answer door instead of reply.
+    run: (dir) => { const t = seedThread(dir); cli(["answer", dir, t, "# heading beat"]); },
+  },
+  {
+    path: "comment",
+    // Same `validateReplyBlocks`, reached for a comment's opening reply (buildComment mints the
+    // thread unconditionally, but the opening reply's blocks still go through this validator).
+    run: (dir) => { const b = seededBlock(dir, "prose").handle; cli(["comment", dir, b, "# heading opener"]); },
   },
 ];
 
