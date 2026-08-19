@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
 import { cellKey, liveRowIds, resolveMerges, tableIsland, type TableProps } from "@zettel/island-table";
-import { createAllocator, doc, marker, pid, serialize, text, type IslandRun } from "@zettel/model";
+import { createAllocator, doc, marker, materialize, pid, serialize, text, type IslandRun } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { createTableStructureCommands } from "./table-commands.ts";
@@ -97,4 +97,35 @@ test("structural table history is persisted with the exact newly minted counter 
     "me.4.json",
   ]);
   expect(posted.map((file) => JSON.parse(file.json).meta.door)).toEqual(Array(5).fill("editor/dispatch"));
+});
+
+test("table deletion and paragraph insertion are structural undo units", () => {
+  const island = pid("seed-table", 0);
+  const row = pid("seed-row", 0);
+  const column = pid("seed-column", 0);
+  const seed = doc(
+    marker(pid("before", 0), "paragraph"), text(pid("before", 1), "Before"),
+    marker(pid("owner", 0), "paragraph"), tableIsland(island, [row], [column]),
+  );
+  const alloc = createAllocator("me", 0);
+  const host = document.createElement("div");
+  document.body.append(host);
+  editor = createEditor({ agent: "me", doc: seed, alloc }).mount(host);
+  const commands = createTableStructureCommands({ editor: () => editor, alloc });
+
+  const paragraph = commands.insertParagraphAfterTable(island);
+  expect(host.querySelector(`[data-z="${paragraph.agent}:${paragraph.counter}"]`)).not.toBeNull();
+  expect(host.querySelectorAll("p")).toHaveLength(4);
+  editor.undo();
+  expect(host.querySelectorAll("p")).toHaveLength(3);
+  editor.redo();
+  expect(host.querySelectorAll("p")).toHaveLength(4);
+
+  commands.deleteTable(island);
+  expect(host.querySelector("table")).toBeNull();
+  expect(materialize(editor.doc)).toContain("Before");
+  editor.undo();
+  expect(host.querySelector("table")).not.toBeNull();
+  editor.redo();
+  expect(host.querySelector("table")).toBeNull();
 });

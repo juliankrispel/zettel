@@ -191,6 +191,30 @@ test("toggleList() on a paragraph right after a list-item JOINS that list (one <
   expect(parentA).toEqual(parentB);
 });
 
+test("toggleList() between adjacent bullet lists coalesces them in the same undo unit", () => {
+  handle = mount(root, doc(
+    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a"),
+    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "b"),
+    marker(pid("c", 0), "paragraph"), text(pid("c", 1), "c"),
+  ));
+  let paragraphs = root.querySelectorAll("p");
+  selectIn(paragraphs[0]!, 1);
+  handle.toggleList();
+  paragraphs = root.querySelectorAll("p");
+  selectIn(paragraphs[1]!, 1);
+  handle.toggleList();
+  expect(root.querySelectorAll("ul")).toHaveLength(2);
+
+  selectIn(root.querySelector("p")!, 1);
+  handle.toggleList();
+
+  expect(root.querySelectorAll("ul")).toHaveLength(1);
+  expect([...root.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["a", "b", "c"]);
+  handle.undo();
+  expect(root.querySelectorAll("ul")).toHaveLength(2);
+  expect(root.querySelector("p")?.textContent).toBe("b");
+});
+
 // --- toggle OFF ---
 
 test("toggleList() on a list-item toggles it back to a top-level paragraph", () => {

@@ -5,6 +5,8 @@ export { CONTAINMENT, canContain, DEFAULT_CONTAINER, shadowTypeFor } from "./cor
 export type { Decoration } from "./segment.js";
 export { corrections } from "./repairs.js";
 export type { Repair } from "./repairs.js";
+export { adjacentCompatibleLists, listFamilyOf, mergeListIntoOps } from "./adjacent-lists.js";
+export type { AdjacentCompatibleLists, ListFamily } from "./adjacent-lists.js";
 export { projector } from "./projector.js";
 export type { Projector } from "./projector.js";
 export { setProjPhases, resetProjPhases, projPhaseTimings } from "./projector.js";

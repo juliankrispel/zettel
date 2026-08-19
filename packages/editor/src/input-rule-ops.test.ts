@@ -8,7 +8,7 @@
 // one undo give the literal text back — is a question about ops, and answering it
 // without a browser is what makes it cheap to answer at all.
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, apply, tx, createAllocator, attributesAt, materialize, spliceAt, turnInto, readingOf, type Doc } from "@zettel/model";
+import { addMark, doc, marker, text, pid, apply, tx, createAllocator, attributesAt, materialize, offsetOf, spliceAt, turnInto, readingOf, type Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { inputRuleOps } from "./input-rule-ops.js";
 import { matchInputRule } from "./input-rules.js";
@@ -101,6 +101,55 @@ test("'2. ' makes an ORDERED list whose container preserves the typed start", ()
   expect(tree.children[0]!.blockType).toBe("ordered-list");
   expect(tree.children[0]!.children[0]!.blockType).toBe("list-item");
   expect(attributesAt(after, 0)["start"]).toBe(2);
+});
+
+const listSandwich = (family: "bullet" | "ordered" | "task", trigger: string) => {
+  const containerType = family === "ordered" ? "ordered-list" : "list";
+  const left = pid("left-list", 0);
+  const right = pid("right-list", 0);
+  const leftItem = pid("left-item", 0);
+  const rightItem = pid("right-item", 0);
+  let before = doc(
+    marker(left, containerType),
+    marker(leftItem, "list-item", {}, left), text(pid("left-item", 1), "one"),
+    marker(pid("middle", 0), "paragraph"), text(pid("middle", 1), trigger),
+    marker(right, containerType),
+    marker(rightItem, "list-item", {}, right), text(pid("right-item", 1), "three"),
+  );
+  if (family === "task") {
+    before = apply(before, tx({ origin: "fixture", agent: "fixture" },
+      addMark(before, offsetOf(before, leftItem)!, offsetOf(before, leftItem)! + 1, "checked", pid("checked", 0), false),
+      addMark(before, offsetOf(before, rightItem)!, offsetOf(before, rightItem)! + 1, "checked", pid("checked", 1), false),
+    ));
+  }
+  return {
+    before,
+    caretOffset: 6 + trigger.length,
+  };
+};
+
+test.each([
+  { family: "bullet" as const, trigger: "-" },
+  { family: "ordered" as const, trigger: "1." },
+  { family: "task" as const, trigger: "[ ]" },
+])("a $family item created between matching lists merges all three into one container", ({ family, trigger }) => {
+  const fixture = listSandwich(family, trigger);
+  const { built, after } = attemptRule(fixture.before, trigger, "paragraph", " ", fixture.caretOffset);
+  const tree = project(after!);
+
+  expect(built).not.toBeNull();
+  expect(tree.children).toHaveLength(1);
+  expect(tree.children[0]!.children.map((item) => item.inline.map((run) => run.kind === "text" ? run.text : "").join("")))
+    .toEqual(["one", "", "three"]);
+  expect([...after!.store.runs()].filter((run) => run.kind === "marker" && !run.deleted && (run.markerType === "list" || run.markerType === "ordered-list")))
+    .toHaveLength(1);
+});
+
+test("a bullet item does not merge an adjacent checklist with the same low-level container", () => {
+  const fixture = listSandwich("task", "-");
+  const { after } = attemptRule(fixture.before, "-", "paragraph", " ", fixture.caretOffset);
+
+  expect(project(after!).children.map((block) => block.blockType)).toEqual(["list", "list", "list"]);
 });
 
 test("a list rule inside a blockquote keeps the new list inside that blockquote", () => {

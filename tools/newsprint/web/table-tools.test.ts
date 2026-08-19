@@ -72,6 +72,7 @@ const commands = (calls: string[]): TableToolsCommands => ({
   mergeTableCells: (_table, rows, columns) => { calls.push(`merge:${rows.length}x${columns.length}`); return pid("merge", 0); },
   splitTableMerge: (_table, merge) => { calls.push(`split:${merge.counter}`); },
   deleteTable: () => { calls.push("delete-table"); },
+  insertParagraphAfterTable: () => { calls.push("paragraph-after-table"); return pid("after", 0); },
 });
 
 test("a rendered cell resolves to the table's stable island, row, and column ids", () => {
@@ -114,7 +115,7 @@ test("a caret in a cell shows contextual axis controls", () => {
   expect(calls).toEqual(["add-row:0"]);
 });
 
-test("Select table establishes one atomic model selection", () => {
+test("Select table establishes focus-only application selection without a DOM text range", () => {
   const { host } = fixture();
   detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
   const table = host.querySelector<HTMLTableElement>("table")!;
@@ -122,11 +123,40 @@ test("Select table establishes one atomic model selection", () => {
 
   document.querySelector<HTMLButtonElement>('[aria-label="Select table"]')!.click();
 
-  const range = window.getSelection()!.getRangeAt(0);
-  expect(range.collapsed).toBe(false);
-  expect(range.startContainer.childNodes[range.startOffset]).toBe(table);
-  expect(range.endOffset).toBe(range.startOffset + 1);
+  expect(window.getSelection()!.rangeCount).toBe(0);
+  expect(document.activeElement).toBe(table);
   expect(table.classList.contains("is-table-selected")).toBe(true);
+});
+
+test("clicking the outer outline or nearby gutter selects the table without selecting text", () => {
+  const { host } = fixture();
+  detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
+  const table = host.querySelector<HTMLTableElement>("table")!;
+  table.getBoundingClientRect = () => ({
+    x: 100, y: 100, left: 100, top: 100, right: 300, bottom: 220,
+    width: 200, height: 120, toJSON: () => ({}),
+  });
+
+  host.dispatchEvent(new MouseEvent("pointerdown", {
+    bubbles: true, cancelable: true, button: 0, clientX: 96, clientY: 160,
+  }));
+
+  expect(table.classList.contains("is-table-selected")).toBe(true);
+  expect(document.activeElement).toBe(table);
+  expect(window.getSelection()!.rangeCount).toBe(0);
+});
+
+test("Enter on a selected table inserts a paragraph immediately after it", () => {
+  const { host } = fixture();
+  const calls: string[] = [];
+  detach = attachTableTools({ host, editor: () => editor, commands: commands(calls), schedule: (run) => run() });
+  const table = host.querySelector<HTMLTableElement>("table")!;
+  selectInside(table.querySelector<HTMLTableCellElement>("td")!);
+  document.querySelector<HTMLButtonElement>('[aria-label="Select table"]')!.click();
+
+  table.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+
+  expect(calls).toEqual(["paragraph-after-table"]);
 });
 
 test("Delete table restores an editable caret before the next animation frame", () => {

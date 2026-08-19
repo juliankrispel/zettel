@@ -2460,7 +2460,6 @@ const load = async (): Promise<void> => {
     editor: () => editor,
     commands: {
       ...createTableStructureCommands({ editor: () => editor, alloc }),
-      deleteTable: (...args) => writer!.deleteTable(...args),
     },
     onError: (error) => {
       if (error instanceof MintRefusedError) { reportRefusal(); return; }

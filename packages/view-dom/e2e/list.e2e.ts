@@ -13,11 +13,10 @@ import { test, expect, type Page, type Locator } from "@playwright/test";
 // The playground's starter doc (see ../demo/playground.ts):
 //   block 0: paragraph "Select me and use the toolbar." (unchanged -- so
 //   ../e2e/toolbar.e2e.ts's own scenarios, which select block 0, stay green)
-//   <ul> first item / second item / (empty) -- an UNRELATED fixture list
-//   appended by ../e2e/nested.e2e.ts's Task, always AFTER block 0. Every
-//   scenario below operates on block 0 only; assertions are scoped to the
-//   FIRST <ul>/<li> under #editor (or, once toggled back off, to the absence
-//   of one) so they can never accidentally match the fixture list.
+//   <ul> first item / second item / (empty) -- a fixture list immediately
+//   AFTER block 0. Turning block 0 into the same list family now coalesces it
+//   with that fixture list, so the browser scenarios also pin that there is
+//   one container rather than two adjacent <ul>s.
 
 declare global {
   interface Window {
@@ -56,10 +55,10 @@ test("List: click #tb-list on a paragraph turns it into a bullet list -- <ul><li
 
   await tbList.click();
 
-  // --- DOM: block 0 now renders as the ONLY <li> in the FIRST <ul> under
-  // #editor (the fixture list is a second, later <ul> -- see file header) ---
+  // --- DOM: block 0 joins the immediately following fixture list. ---
   const list0 = host.locator("ul").first();
-  await expect.poll(() => list0.locator("li").count()).toBe(1);
+  await expect.poll(() => host.locator("ul").count()).toBe(1);
+  await expect.poll(() => list0.locator("li").count()).toBe(4);
   await expect.poll(() => list0.locator("li").first().innerText()).toBe(START_TEXT);
 
   // --- toolbar + programmatic API agree ---
@@ -92,17 +91,17 @@ test("List: typing after toggle lands in the <li>; Enter at the item's end grows
   const list0 = host.locator("ul").first();
 
   await clickBlock0End(page, host);
-  await tbList.click(); // -> single-item list, caret at the item's own end
-  await expect.poll(() => list0.locator("li").count()).toBe(1);
+  await tbList.click(); // -> first item of the coalesced list, caret at its own end
+  await expect.poll(() => list0.locator("li").count()).toBe(4);
 
   // --- typed char lands in the (only) item, appended at its end ---
   await page.keyboard.type("X");
   await expect.poll(() => list0.locator("li").first().innerText()).toBe(START_TEXT + "X");
 
-  // --- Enter at the item's end: a SECOND, EMPTY <li> appears (continue,
+  // --- Enter at the item's end: a new SECOND, EMPTY <li> appears (continue,
   // not exit -- the FIRST item still has content) ---
   await page.keyboard.press("Enter");
-  await expect.poll(() => list0.locator("li").count()).toBe(2);
+  await expect.poll(() => list0.locator("li").count()).toBe(5);
   await expect.poll(() => list0.locator("li").nth(0).innerText()).toBe(START_TEXT + "X"); // unaffected
   // textContent (not innerText) for the empty check: the item's only child is
   // a caret-filler <br>, and innerText's line-break normalization around a
@@ -138,15 +137,15 @@ test("List: Enter in an EMPTY list item EXITS the list to a root paragraph -- on
   await page.keyboard.press("Enter"); // item 2: "" (empty), caret there
   await page.keyboard.type("Y"); // item 2: "Y"
   await page.keyboard.press("Enter"); // item 3: "" (empty), caret there
-  await expect.poll(() => list0.locator("li").count()).toBe(3);
+  await expect.poll(() => list0.locator("li").count()).toBe(6);
   await expect.poll(() => list0.locator("li").nth(2).textContent()).toBe("");
 
   // --- Enter again, NOW with the caret in an EMPTY item (item 3): it EXITS
   // the list to a root paragraph instead of growing another sibling ---
   await page.keyboard.press("Enter");
 
-  // --- one fewer <li>: only items 1 and 2 remain, both untouched ---
-  await expect.poll(() => list0.locator("li").count()).toBe(2);
+  // --- one fewer <li>: authored items 1 and 2 plus the three fixture items remain. ---
+  await expect.poll(() => list0.locator("li").count()).toBe(5);
   await expect.poll(() => list0.locator("li").nth(0).innerText()).toBe(START_TEXT + "X");
   await expect.poll(() => list0.locator("li").nth(1).innerText()).toBe("Y");
 
@@ -174,7 +173,7 @@ test("List: Enter in an EMPTY list item EXITS the list to a root paragraph -- on
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
 
-test("List: toggling a single-item list off (#tb-list again) returns it to a plain paragraph -- no <li>, no stray empty <ul> left behind, 0 escapes", async ({
+test("List: toggling the first item of a coalesced list off returns it to a plain paragraph without a stray empty <ul>, 0 escapes", async ({
   page,
 }) => {
   await page.goto("/playground.html");
@@ -185,10 +184,10 @@ test("List: toggling a single-item list off (#tb-list again) returns it to a pla
   await expect.poll(() => host.locator("ul").count()).toBe(1);
 
   await clickBlock0End(page, host);
-  await tbList.click(); // toggle ON: a new single-item list
-  await expect.poll(() => host.locator("ul").count()).toBe(2);
+  await tbList.click(); // toggle ON: joins the immediately following fixture list
+  await expect.poll(() => host.locator("ul").count()).toBe(1);
   const list0 = host.locator("ul").first();
-  await expect.poll(() => list0.locator("li").count()).toBe(1);
+  await expect.poll(() => list0.locator("li").count()).toBe(4);
 
   // --- click the (now only) list-item, then #tb-list again: toggle OFF ---
   await list0.locator("li").first().click();

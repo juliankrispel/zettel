@@ -11,7 +11,7 @@ import {
   unmergeCells,
   type TableProps,
 } from "@zettel/island-table";
-import { pidEquals, type Allocator, type IslandRun, type PositionId } from "@zettel/model";
+import { marker, offsetOf, pidEquals, spliceAt, type Allocator, type IslandRun, type PositionId } from "@zettel/model";
 
 export interface TableStructureCommands {
   addTableRow(island: PositionId, after: PositionId | "start"): PositionId;
@@ -20,6 +20,8 @@ export interface TableStructureCommands {
   removeTableColumn(island: PositionId, column: PositionId): void;
   mergeTableCells(island: PositionId, rows: readonly PositionId[], columns: readonly PositionId[]): PositionId;
   splitTableMerge(island: PositionId, merge: PositionId): void;
+  deleteTable(island: PositionId): void;
+  insertParagraphAfterTable(island: PositionId): PositionId;
 }
 
 const tableRun = (editor: Editor, id: PositionId): IslandRun => {
@@ -134,6 +136,28 @@ export const createTableStructureCommands = (opts: {
         throw new Error("table: this merged cell is no longer available");
       }
       editor.dispatchRoot(unmergeCells(island, merge, opts.alloc.alloc(1)[0]!));
+    },
+    deleteTable(island) {
+      const editor = need();
+      tableRun(editor, island);
+      const at = offsetOf(editor.doc, island);
+      if (at === null) throw new Error("table: the selected table is no longer available");
+      editor.dispatchRoot(
+        spliceAt(editor.doc, at, 1, undefined, undefined, undefined, opts.alloc.alloc(1)[0]!),
+        { select: { lo: at, hi: at } },
+      );
+    },
+    insertParagraphAfterTable(island) {
+      const editor = need();
+      tableRun(editor, island);
+      const at = offsetOf(editor.doc, island);
+      if (at === null) throw new Error("table: the selected table is no longer available");
+      const paragraph = opts.alloc.alloc(1)[0]!;
+      editor.dispatchRoot(
+        spliceAt(editor.doc, at + 1, 0, [marker(paragraph, "paragraph")]),
+        { select: { lo: at + 2, hi: at + 2 } },
+      );
+      return paragraph;
     },
   };
 };
