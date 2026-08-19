@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import {
-  pid, text, doc, marker, spliceAt, tx, apply, rebase, materialize, serialize, anchorAt,
-  createAllocator, resolveAnchor, type Doc, type MarkOp, type IslandRun,
+  pid, text, doc, marker, spliceAt, tx, apply, rebase, serialize, anchorAt,
+  createAllocator, resolveAnchor, type MarkOp, type IslandRun,
 } from "@zettel/model";
 
 // Captures: filing an unplaced island + concurrent body splice must converge.
@@ -75,7 +75,11 @@ test("regression 002: unplaced-rebase-convergence", () => {
   expect({ from: fromAB, to: toAB }).toEqual({ from: 5, to: 10 });
   expect({ from: fromBA, to: toBA }).toEqual({ from: 5, to: 10 });
 
-  // Verify the island exists in both orders (convergence)
+  // Convergence equality alone is blind to a SYMMETRIC drop: if applyOp's island-file
+  // arm is gutted to skip unplaced.set(), both orders A-then-B and B-then-A will
+  // symmetrically fail to add the island, so serialize(dAB) === serialize(dBA) still
+  // holds — the island is absent in both. The size assertions are what make this gate
+  // non-decorative for that mutation class: they verify the island actually exists.
   expect(dAB.unplaced.size).toBe(1);
   expect(dBA.unplaced.size).toBe(1);
 });
