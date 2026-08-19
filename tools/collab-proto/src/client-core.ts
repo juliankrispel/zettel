@@ -1,7 +1,7 @@
 import {
   doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId, parsePositionId,
   blockTypeAt,
-  indent, attributesAt, pidEquals,
+  indent, attributesAt, pidEquals, docAtPath, getIslandModel,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId, type MarkOp,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
@@ -535,15 +535,18 @@ const canonicalizeTxn = (txn: Transaction): Transaction =>
   txnOf(txnFromJson(txnToJson(envelopeOf(txn, "0", CANONICALIZE_DOOR))));
 
 // Walk the FRESH ids a Transaction allocates under `agent` -- a splice's inserted content
-// (recursively through an island run's slots) plus its livenessId, and every markOp's own id.
+// (recursively through an island run's slots) plus its livenessId, every markOp's own id, and
+// an island change's model-declared minted ids.
 // Deliberately excludes deleteIds/reviveIds and a markOp's anchor refs (start/end): those name
 // EXISTING record positions, not ids this transaction minted, and could legitimately belong to
 // `agent` too (e.g. commenting on your own paragraph) -- folding them in would corrupt the
 // range below. Mirrors store.ts's `highestCounter` (same island-recursion shape) but walks a
 // TRANSACTION's ops, not a replayed Doc, because `commitLocal` (below) receives an
-// already-built txn whose ids came from a caller-owned allocator (a region editor's own mount,
-// or gloss-command's freshAlloc) -- never this Store's own counting allocator.
-const ownIdsOf = (op: Op, agent: string, out: number[]): void => {
+// already-built txn whose ids came from a caller-owned allocator (an editor mount or
+// gloss-command's freshAlloc) -- never this Store's own counting allocator. Island facets expose
+// a deliberately NARROW minted-id hook here; the broader idsInChange hook also contains old axis
+// references and would make the envelope claim counters allocated by earlier transactions.
+const ownIdsOf = (doc: Doc, op: Op, agent: string, out: number[]): void => {
   const walkRun = (r: Run): void => {
     if (r.kind === "text") {
       if (r.startId.agent === agent) for (let i = 0; i < r.text.length; i++) out.push(r.startId.counter + i);
@@ -557,19 +560,24 @@ const ownIdsOf = (op: Op, agent: string, out: number[]): void => {
     for (const r of op.insert?.content ?? []) walkRun(r);
   } else if (op.op === "mark") {
     if (op.markOp.id.agent === agent) out.push(op.markOp.id.counter);
+  } else if (op.op === "island") {
+    const target = docAtPath(doc, op.path ?? []);
+    const run = target.store.runsFrom(op.islandId)[Symbol.iterator]().next().value;
+    const facet = run !== undefined && run.kind === "island" && pidEquals(run.id, op.islandId)
+      ? getIslandModel(run.islandType)
+      : undefined;
+    for (const id of facet?.mintedIdsInChange?.(op.change) ?? []) {
+      if (id.agent === agent) out.push(id.counter);
+    }
   }
-  // "island" (structural change to an EXISTING island): `islandId` names an existing island,
-  // not a fresh one, and neither of today's two commitLocal producers (a region editor's
-  // within-block edits, gloss-command's record-level create) emits this op kind -- so its
-  // opaque `change` payload is not walked here.
 };
 
 // The counter RANGE (min..max) a Transaction consumed under `agent`, assuming a monotonic
 // counting allocator minted every id in one contiguous run (true of both commitLocal callers
 // today) -- exactly the `from`/`used` shape `writeFile` needs to name/stamp the txn file.
-const ownRangeOf = (txn: Transaction, agent: string): { from: number; used: number } => {
+const ownRangeOf = (doc: Doc, txn: Transaction, agent: string): { from: number; used: number } => {
   const ids: number[] = [];
-  for (const op of txn.ops) ownIdsOf(op, agent, ids);
+  for (const op of txn.ops) ownIdsOf(doc, op, agent, ids);
   if (ids.length === 0) throw new Error("Client.commitLocal: transaction allocated no ids for this agent");
   const from = Math.min(...ids), to = Math.max(...ids);
   return { from, used: to - from + 1 };
@@ -840,7 +848,7 @@ export class Client {
   // later Store-mediated commit (comment/reply/resolve) never re-mints a counter this txn spent.
   commitLocal(txn: Transaction, door: string, time?: number): TxnFile {
     const seq = this.clock + 1;
-    const { from, used } = ownRangeOf(txn, this.agent);
+    const { from, used } = ownRangeOf(this.doc, txn, this.agent);
     const to = from + used - 1;
     // Canonicalize BEFORE both the log and the wire (mirrors `commit()`/`writeFile`'s own
     // convention -- see canonicalizeTxn's doc comment): applyExternal canonicalizes again

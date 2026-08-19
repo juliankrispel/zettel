@@ -158,8 +158,8 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
   const focusInserted = (inserted: InsertedTable): void => {
     schedule(() => {
       const slot = `${inserted.island.agent}:${inserted.island.counter}|${cellKey(inserted.rows[0]!, inserted.columns[0]!)}`;
-      const cell = [...opts.host.querySelectorAll<HTMLTableCellElement>("td[data-z-slot]")]
-        .find((candidate) => candidate.getAttribute("data-z-slot") === slot) ?? null;
+      const cell = [...opts.host.querySelectorAll<HTMLTableCellElement>("td[data-z-table-cell]")]
+        .find((candidate) => candidate.getAttribute("data-z-table-cell") === slot) ?? null;
       cell?.focus({ preventScroll: true });
       if (cell !== null) savedRange = placeCaret(cell, false);
     });
@@ -244,7 +244,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     hideTimer = window.setTimeout(() => { hideTimer = null; if (!menuOpen) hide(); }, 90);
   };
   const onPointerMove = (event: PointerEvent): void => {
-    const cell = elementFrom(event.target)?.closest<HTMLTableCellElement>("td[data-z-slot]") ?? null;
+    const cell = elementFrom(event.target)?.closest<HTMLTableCellElement>("td[data-z-table-cell]") ?? null;
     const found = leafBlockFrom(opts.host, event.target);
     const block = cell !== null && (found === null || !cell.contains(found))
       ? cell.querySelector<HTMLElement>("[data-z]") ?? cell
@@ -260,7 +260,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     if (editor === null || native === null || native.rangeCount === 0 || !native.isCollapsed
       || native.anchorNode === null || !opts.host.contains(native.anchorNode)) return;
     const anchorElement = elementFrom(native.anchorNode);
-    const cellHost = anchorElement?.closest<HTMLTableCellElement>("td[data-z-slot]") ?? null;
+    const cellHost = anchorElement?.closest<HTMLTableCellElement>("td[data-z-table-cell]") ?? null;
     const closestBlock = anchorElement?.closest<HTMLElement>("[data-z]") ?? null;
     const block = cellHost !== null
       ? (closestBlock !== null && cellHost.contains(closestBlock) ? closestBlock : cellHost.querySelector<HTMLElement>("[data-z]") ?? cellHost)

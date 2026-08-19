@@ -58,6 +58,8 @@ export interface Editor {
   // behavioral diff -- but the old narrower type would silently strip `backward` off a
   // caller that started supplying it, exactly the hazard Pin 1 exists to close.
   dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
+  /** Commit a structural op against the outer document even when focus is inside an island slot. */
+  dispatchRoot(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   // Transactions OUT (ADR 017, the mount transaction seam): re-exposes
   // MountHandle.onCommit -- fires once per LOCAL commit (edit/dispatch/undo/redo)
   // with the exact committed Transaction + its origin. See mount.ts's onCommit doc
@@ -494,6 +496,7 @@ export const createEditor = (opts?: {
     undo() { need().undo(); },
     redo() { need().redo(); },
     dispatch(op, opts) { need().dispatch(op, opts); },
+    dispatchRoot(op, opts) { need().dispatchRoot(op, opts); },
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
     setDoc(next) { need().setDoc(next); },

@@ -19,16 +19,9 @@ import {
 import { render, type ComponentChildren } from "preact";
 import { Button } from "./ui.tsx";
 import type { Writer } from "./writes.ts";
+import type { TableStructureCommands } from "./table-commands.ts";
 
-export interface TableToolsCommands extends Pick<Writer,
-  | "addTableRow"
-  | "addTableColumn"
-  | "removeTableRow"
-  | "removeTableColumn"
-  | "mergeTableCells"
-  | "splitTableMerge"
-  | "deleteTable"
-> {}
+export interface TableToolsCommands extends TableStructureCommands, Pick<Writer, "deleteTable"> {}
 
 export interface TableToolsOpts {
   readonly host: HTMLElement;
@@ -80,11 +73,11 @@ const elementFrom = (target: EventTarget | Node | null): Element | null =>
 
 /** Resolve a rendered (ordinary or merged-anchor) cell to stable table ids and merge state. */
 export const tableContextAt = (doc: Doc, target: EventTarget | Node | null): TableContext | null => {
-  const cell = elementFrom(target)?.closest<HTMLTableCellElement>("td[data-z-slot]") ?? null;
+  const cell = elementFrom(target)?.closest<HTMLTableCellElement>("td[data-z-table-cell]") ?? null;
   const table = cell?.closest<HTMLTableElement>("table[data-z-island]") ?? null;
   if (cell === null || table === null) return null;
   const tableKey = table.getAttribute("data-z-island");
-  const slot = cell.getAttribute("data-z-slot");
+  const slot = cell.getAttribute("data-z-table-cell");
   if (tableKey === null || slot === null || !slot.startsWith(`${tableKey}|`)) return null;
   const run = tableRun(doc, tableKey);
   if (run === null) return null;
@@ -154,8 +147,8 @@ const TableToolbar = ({ context, selectedCount, canMerge, onMerge, onSplit, onAd
 
 const cellWith = (host: HTMLElement, island: PositionId, row: PositionId, column: PositionId): HTMLTableCellElement | null => {
   const key = `${keyOf(island)}|${cellKey(row, column)}`;
-  return [...host.querySelectorAll<HTMLTableCellElement>("td[data-z-slot]")]
-    .find((cell) => cell.getAttribute("data-z-slot") === key) ?? null;
+  return [...host.querySelectorAll<HTMLTableCellElement>("td[data-z-table-cell]")]
+    .find((cell) => cell.getAttribute("data-z-table-cell") === key) ?? null;
 };
 
 const rangeIds = (live: readonly PositionId[], a: PositionId, b: PositionId): readonly PositionId[] => {
@@ -180,6 +173,8 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   let context: TableContext | null = null;
   let selected: CellSelection | null = null;
   let preservingFocus = false;
+  let draggingCells = false;
+  let focusRequest = 0;
 
   const fail = (error: unknown): void => {
     if (opts.onError !== undefined) opts.onError(error);
@@ -301,16 +296,20 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     position(next.cell);
   };
   const writeCaret = (cell: HTMLTableCellElement, atEnd = false): void => {
-    cell.focus({ preventScroll: true });
+    const mergedHosts = [...cell.querySelectorAll<HTMLElement>(":scope > [data-z-slot]")];
+    const editable = (atEnd ? mergedHosts[mergedHosts.length - 1] : mergedHosts[0]) ?? cell;
+    editable.focus({ preventScroll: true });
     const range = doc.createRange();
-    range.selectNodeContents(cell);
+    range.selectNodeContents(editable);
     range.collapse(!atEnd);
     const selection = doc.defaultView?.getSelection() ?? null;
     selection?.removeAllRanges();
     selection?.addRange(range);
   };
   const focusCell = (island: PositionId, row: PositionId, column: PositionId, atEnd = false): void => {
+    const request = ++focusRequest;
     schedule(() => {
+      if (request !== focusRequest) return;
       const cell = cellWith(host, island, row, column);
       if (cell === null) { hide(); return; }
       preservingFocus = true;
@@ -344,25 +343,6 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     const next = cell === null || opts.editor() === null ? null : tableContextAt(opts.editor()!.doc, cell);
     if (next !== null) extendTo(next);
   };
-  const leaveTable = (table: HTMLTableElement, after: boolean): void => {
-    const owner = table.closest<HTMLElement>("[data-z]");
-    if (owner === null) return;
-    host.focus({ preventScroll: true });
-    const range = doc.createRange();
-    try {
-      if (after) range.setStartAfter(table);
-      else range.setStartBefore(table);
-    } catch {
-      range.selectNodeContents(owner);
-      range.collapse(!after);
-    }
-    range.collapse(true);
-    const selection = doc.defaultView?.getSelection() ?? null;
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    hide();
-  };
-
   const onFocusIn = (event: FocusEvent): void => {
     if (!(event.target instanceof Node)) return;
     const editor = opts.editor();
@@ -378,9 +358,12 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   };
   const onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
+    focusRequest++;
+    draggingCells = false;
     const editor = opts.editor();
     const next = editor === null ? null : tableContextAt(editor.doc, event.target);
     if (next === null) return;
+    draggingCells = true;
     if (!event.shiftKey) {
       selected = { island: next.island, anchorRow: next.row, anchorColumn: next.column, focusRow: next.row, focusColumn: next.column };
       show(next.cell);
@@ -389,23 +372,50 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     event.preventDefault();
     extendTo(next);
   };
+  const onPointerMove = (event: PointerEvent): void => {
+    if (!draggingCells) return;
+    if ((event.buttons & 1) === 0) { draggingCells = false; return; }
+    const editor = opts.editor();
+    const next = editor === null ? null : tableContextAt(editor.doc, event.target);
+    if (next === null || selected === null || !same(selected.island, next.island)) return;
+    if (same(selected.focusRow, next.row) && same(selected.focusColumn, next.column)) return;
+    event.preventDefault();
+    extendTo(next);
+  };
+  const stopDragging = (): void => { draggingCells = false; };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && event.target instanceof Node && shell.contains(event.target)) {
       const cell = context?.cell ?? null;
       hide();
-      cell?.focus({ preventScroll: true });
+      if (cell !== null) writeCaret(cell);
       return;
     }
     const editor = opts.editor();
     const from = editor === null ? null : tableContextAt(editor.doc, event.target);
     if (from === null) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+      focusCell(from.island, from.row, from.column);
+      return;
+    }
     if (event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       event.stopPropagation();
-      const cells = [...from.table.querySelectorAll<HTMLTableCellElement>("td[data-z-slot]")];
+      const cells = [...from.table.querySelectorAll<HTMLTableCellElement>("td[data-z-table-cell]")];
       const at = cells.indexOf(from.cell);
       const next = cells[at + (event.shiftKey ? -1 : 1)];
-      if (next === undefined) { leaveTable(from.table, !event.shiftKey); return; }
+      if (next === undefined) {
+        if (event.shiftKey) {
+          selected = { island: from.island, anchorRow: from.row, anchorColumn: from.column, focusRow: from.row, focusColumn: from.column };
+          writeCaret(from.cell);
+          show(from.cell);
+          return;
+        }
+        try {
+          const row = opts.commands.addTableRow(from.island, from.rows[from.rows.length - 1]!);
+          focusCell(from.island, row, from.columns[0]!);
+        } catch (error) { fail(error); }
+        return;
+      }
       const target = tableContextAt(editor!.doc, next);
       if (target === null) return;
       selected = { island: target.island, anchorRow: target.row, anchorColumn: target.column, focusRow: target.row, focusColumn: target.column };
@@ -446,6 +456,9 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   doc.addEventListener("focusin", onFocusIn);
   doc.addEventListener("selectionchange", onSelectionChange);
   doc.addEventListener("pointerdown", onPointerDown, true);
+  doc.addEventListener("pointermove", onPointerMove, true);
+  doc.addEventListener("pointerup", stopDragging, true);
+  doc.addEventListener("pointercancel", stopDragging, true);
   doc.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("resize", reposition);
   window.addEventListener("scroll", reposition, true);
@@ -455,6 +468,9 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     doc.removeEventListener("focusin", onFocusIn);
     doc.removeEventListener("selectionchange", onSelectionChange);
     doc.removeEventListener("pointerdown", onPointerDown, true);
+    doc.removeEventListener("pointermove", onPointerMove, true);
+    doc.removeEventListener("pointerup", stopDragging, true);
+    doc.removeEventListener("pointercancel", stopDragging, true);
     doc.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("resize", reposition);
     window.removeEventListener("scroll", reposition, true);

@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.31.1
+
+- Repeated `Tab` no longer strands the caret beside a table. Tabbing from the final visible cell
+  appends a row and focuses its first editable cell; `Shift+Tab` at the first cell stays put.
+- Merged cells now show every selected cell document as editable content instead of hiding all
+  but the anchor. Merge and split use the editor's structural history, so undo and redo work and
+  preserve the original rich blocks exactly.
+- Dragging the primary pointer across table cells now extends the same rectangular selection used
+  by Shift-click and Shift+Arrow.
+
 ## 0.31.0
 
 - **Newsprint's persistent Table pill is replaced by one contextual Preact block menu.** Hovering

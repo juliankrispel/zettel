@@ -117,7 +117,7 @@ const focusRegion = (region: KeyboardRegion): void => {
 
 const toolbarForActiveSurface = (doc: Document): HTMLElement | null => {
   const active = doc.activeElement;
-  if (active instanceof Element && active.closest("td[data-z-slot]") !== null) {
+  if (active instanceof Element && active.closest("td[data-z-table-cell]") !== null) {
     const tableTools = doc.querySelector<HTMLElement>(".table-tools.is-open");
     if (tableTools !== null) return tableTools;
   }

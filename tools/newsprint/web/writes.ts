@@ -41,17 +41,7 @@
 import type { Editor } from "@zettel/editor";
 import { boundaryAfterBlock } from "@zettel/editor";
 import {
-  addColumn,
-  addRow,
-  liveColIds,
-  liveRowIds,
-  mergeCells,
-  removeColumn,
-  removeRow,
-  resolveMerges,
   tableIsland,
-  unmergeCells,
-  type TableProps,
 } from "@zettel/island-table";
 import { bodyEndOffset, parseMentions, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
 import {
@@ -135,14 +125,6 @@ export interface Writer {
   image(src: string, alt: string, afterBlock?: string): string;
   /** Insert a table as its own paragraph block, after `afterBlock` or at body end. */
   insertTable(rowCount: number, columnCount: number, afterBlock?: string): InsertedTable;
-  addTableRow(island: PositionId, after: PositionId | "start"): PositionId;
-  addTableColumn(island: PositionId, after: PositionId | "start"): PositionId;
-  removeTableRow(island: PositionId, row: PositionId): void;
-  removeTableColumn(island: PositionId, column: PositionId): void;
-  /** Merge one contiguous rectangular selection; cell documents remain intact underneath. */
-  mergeTableCells(island: PositionId, rows: readonly PositionId[], columns: readonly PositionId[]): PositionId;
-  /** Remove an effective merge so every preserved cell document is rendered again. */
-  splitTableMerge(island: PositionId, merge: PositionId): void;
   deleteTable(island: PositionId): void;
   // `target` is the thing being reacted TO -- the thread's own handle for the opening comment,
   // or a reply's handle for that reply. `thread` is always the thread the island op is filed
@@ -312,112 +294,6 @@ export const createWriter = (deps: WriteDeps): Writer => {
       postAndApply(file);
       if (inserted === null) throw new Error("table: insert produced no table");
       return inserted;
-    },
-    addTableRow(island, after) {
-      ensureFlushed();
-      let added: PositionId | null = null;
-      const file = client.edit((doc, alloc) => {
-        tableRun(doc, island);
-        added = alloc.alloc(1)[0]!;
-        return tx({ origin: "table", agent: client.agent }, addRow(island, added, after));
-      }, "editor/table-row");
-      postAndApply(file);
-      if (added === null) throw new Error("table: row insert produced no row");
-      return added;
-    },
-    addTableColumn(island, after) {
-      ensureFlushed();
-      let added: PositionId | null = null;
-      const file = client.edit((doc, alloc) => {
-        tableRun(doc, island);
-        added = alloc.alloc(1)[0]!;
-        return tx({ origin: "table", agent: client.agent }, addColumn(island, added, after));
-      }, "editor/table-column");
-      postAndApply(file);
-      if (added === null) throw new Error("table: column insert produced no column");
-      return added;
-    },
-    removeTableRow(island, row) {
-      ensureFlushed();
-      const file = client.edit((doc, alloc) => {
-        const table = tableRun(doc, island);
-        const rows = liveRowIds(table);
-        if (!rows.some((id) => pidEquals(id, row))) throw new Error("table: this row is no longer live");
-        if (rows.length === 1) throw new Error("table: a table must keep at least one row");
-        return tx(
-          { origin: "table", agent: client.agent },
-          removeRow(island, row, alloc.alloc(1)[0]!),
-        );
-      }, "editor/table-row");
-      postAndApply(file);
-    },
-    removeTableColumn(island, column) {
-      ensureFlushed();
-      const file = client.edit((doc, alloc) => {
-        const table = tableRun(doc, island);
-        const columns = liveColIds(table);
-        if (!columns.some((id) => pidEquals(id, column))) throw new Error("table: this column is no longer live");
-        if (columns.length === 1) throw new Error("table: a table must keep at least one column");
-        return tx(
-          { origin: "table", agent: client.agent },
-          removeColumn(island, column, alloc.alloc(1)[0]!),
-        );
-      }, "editor/table-column");
-      postAndApply(file);
-    },
-    mergeTableCells(island, selectedRows, selectedColumns) {
-      ensureFlushed();
-      let merged: PositionId | null = null;
-      const file = client.edit((doc, alloc) => {
-        const table = tableRun(doc, island);
-        const rows = liveRowIds(table);
-        const columns = liveColIds(table);
-        const selected = (live: readonly PositionId[], requested: readonly PositionId[], label: string): PositionId[] => {
-          const unique = live.filter((id) => requested.some((candidate) => pidEquals(candidate, id)));
-          if (unique.length !== requested.length || unique.length === 0) throw new Error(`table: selected ${label} are no longer live`);
-          const first = live.findIndex((id) => pidEquals(id, unique[0]!));
-          const last = live.findIndex((id) => pidEquals(id, unique[unique.length - 1]!));
-          if (last - first + 1 !== unique.length) throw new Error(`table: selected ${label} must be contiguous`);
-          return unique;
-        };
-        const mergeRows = selected(rows, selectedRows, "rows");
-        const mergeColumns = selected(columns, selectedColumns, "columns");
-        if (mergeRows.length * mergeColumns.length < 2) throw new Error("table: select at least two cells to merge");
-        const rowStart = rows.findIndex((id) => pidEquals(id, mergeRows[0]!));
-        const rowEnd = rowStart + mergeRows.length - 1;
-        const colStart = columns.findIndex((id) => pidEquals(id, mergeColumns[0]!));
-        const colEnd = colStart + mergeColumns.length - 1;
-        const overlaps = resolveMerges(table.props as unknown as TableProps).merges.some((existing) => {
-          const r0 = rows.findIndex((id) => pidEquals(id, existing.anchorRow));
-          const c0 = columns.findIndex((id) => pidEquals(id, existing.anchorCol));
-          return rowStart <= r0 + existing.rowSpan - 1 && r0 <= rowEnd
-            && colStart <= c0 + existing.colSpan - 1 && c0 <= colEnd;
-        });
-        if (overlaps) throw new Error("table: split the existing merged cell before merging this selection");
-        merged = alloc.alloc(1)[0]!;
-        return tx(
-          { origin: "table", agent: client.agent },
-          mergeCells(island, merged, mergeRows[0]!, mergeColumns[0]!, mergeRows, mergeColumns),
-        );
-      }, "editor/table-merge");
-      postAndApply(file);
-      if (merged === null) throw new Error("table: merge produced no merge id");
-      return merged;
-    },
-    splitTableMerge(island, merge) {
-      ensureFlushed();
-      const file = client.edit((doc, alloc) => {
-        const table = tableRun(doc, island);
-        const effective = resolveMerges(table.props as unknown as TableProps).merges;
-        if (!effective.some((candidate) => pidEquals(candidate.id, merge))) {
-          throw new Error("table: this merged cell is no longer available");
-        }
-        return tx(
-          { origin: "table", agent: client.agent },
-          unmergeCells(island, merge, alloc.alloc(1)[0]!),
-        );
-      }, "editor/table-split");
-      postAndApply(file);
     },
     deleteTable(island) {
       ensureFlushed();

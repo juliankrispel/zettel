@@ -133,11 +133,11 @@ test("dispatch(mergeCells(...)) merges the two cells, renders a colspan=2 <td>, 
 
   handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
 
-  // renders: only the anchor cell's <td> remains, colspan=2, the covered cell's host is gone.
+  // One visual cell remains, while both original slot hosts stay visible and editable inside it.
   const tds = root.querySelectorAll("td");
   expect(tds).toHaveLength(1);
   expect(tds[0]!.getAttribute("colspan")).toBe("2");
-  expect(root.querySelector(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)).toBeNull();
+  expect(root.querySelector(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)?.textContent).toBe("BB");
 
   // the table island still occupies exactly one root position -- an unrelated caret
   // elsewhere in the doc is untouched by a structural op that carries no text positions.
@@ -195,7 +195,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
   host.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, cancelable: true, bubbles: true }));
 };
 
-test("a LIVE dispatch(mergeCells(...)) rebinds the surviving anchor cell to its fresh <td> host: debugCell is defined, and a real keystroke lands in the cell slot (not the outer doc)", () => {
+test("a LIVE dispatch(mergeCells(...)) rebinds the surviving anchor slot host and keeps edits routed to it", () => {
   handle = mount(root, twoCellTableDoc());
   const anchorKey = cellDataZ(cellKey(ROW0, COL0));
 
@@ -223,6 +223,23 @@ test("a LIVE dispatch(mergeCells(...)) rebinds the surviving anchor cell to its 
 
   // No browser mutation escaped preventDefault (the tell-tale of mis-routing to the
   // outer doc: isForeign(selAnchor()) fails to recognize the new host as owned).
+  expect(handle.escapes()).toBe(0);
+});
+
+test("a covered slot remains independently editable inside the merged visual cell", () => {
+  handle = mount(root, twoCellTableDoc());
+  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
+  const coveredKey = cellDataZ(cellKey(ROW0, COL1));
+  const covered = root.querySelector<HTMLElement>(`[data-z-slot="${coveredKey}"]`)!;
+
+  expect(covered.textContent).toBe("BB");
+  expect(handle.debugCell!(coveredKey)).toBeDefined();
+  selectInCell(covered, 2);
+  fireInsertTextOn(covered, "Z");
+
+  const slot = docAtPath(handle.getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW0, COL1) }]);
+  expect(materialize(slot)).toContain("BBZ");
+  expect(covered.textContent).toBe("BBZ");
   expect(handle.escapes()).toBe(0);
 });
 

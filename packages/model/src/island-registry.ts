@@ -36,6 +36,9 @@ export interface IslandModelFacet {
   // Both are optional and default to "no ids" — an island type that doesn't implement
   // them just contributes nothing extra to the scan (today's pre-hook behavior).
   readonly idsInChange?: (change: unknown) => readonly PositionId[];
+  // Strictly the ids minted by this change. Wire envelopes use this narrower set to name
+  // the new counter range without pulling existing referenced ids into that range.
+  readonly mintedIdsInChange?: (change: unknown) => readonly PositionId[];
   readonly idsInProps?: (props: Props) => readonly PositionId[];
 }
 

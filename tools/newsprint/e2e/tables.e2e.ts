@@ -34,9 +34,9 @@ test("tables can be inserted, edited, reshaped, and restored from the record", a
 
     const table = editor.locator("table[data-z-island]");
     await expect(table).toBeVisible();
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(9);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(9);
 
-    const firstCell = table.locator("td[data-z-slot]").first();
+    const firstCell = table.locator("td[data-z-table-cell]").first();
     await firstCell.click();
     await page.keyboard.press("/");
     await expect(page.getByRole("menuitem", { name: "Table" })).toHaveCount(0);
@@ -49,19 +49,19 @@ test("tables can be inserted, edited, reshaped, and restored from the record", a
     await expect(tools.getByLabel("3 rows and 3 columns")).toBeVisible();
 
     await tools.getByRole("button", { name: "Add row below" }).click();
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(12);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(12);
     await expect(tools.getByLabel("4 rows and 3 columns")).toBeVisible();
 
     await tools.getByRole("button", { name: "Add column right" }).click();
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(16);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(16);
     await expect(tools.getByLabel("4 rows and 4 columns")).toBeVisible();
 
     await tools.getByRole("button", { name: "Delete row" }).click();
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(12);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(12);
     await expect(tools.getByLabel("3 rows and 4 columns")).toBeVisible();
 
     await tools.getByRole("button", { name: "Delete column" }).click();
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(9);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(9);
     await expect(tools.getByLabel("3 rows and 3 columns")).toBeVisible();
 
     // The structural commands flush the active cell before changing the table. Waiting for
@@ -71,8 +71,8 @@ test("tables can be inserted, edited, reshaped, and restored from the record", a
     await waitUntilReady(page);
 
     const restored = page.locator("#editor table[data-z-island]");
-    await expect(restored.locator("td[data-z-slot]")).toHaveCount(9);
-    await expect(restored.locator("td[data-z-slot]").first().locator("h2")).toHaveText("Name");
+    await expect(restored.locator("td[data-z-table-cell]")).toHaveCount(9);
+    await expect(restored.locator("td[data-z-table-cell]").first().locator("h2")).toHaveText("Name");
   } finally {
     await session.stop();
   }
@@ -88,7 +88,7 @@ test("deleting a table leaves an editable paragraph behind", async ({ page }) =>
 
     const table = editor.locator("table[data-z-island]");
     await expect(table).toBeVisible();
-    await table.locator("td[data-z-slot]").first().click();
+    await table.locator("td[data-z-table-cell]").first().click();
     await page.getByRole("toolbar", { name: "Table tools" })
       .getByRole("button", { name: "Delete table" })
       .click();
@@ -114,20 +114,44 @@ test("table insertion and structural tools are reachable without a pointer", asy
     await page.keyboard.press("Enter");
 
     const table = editor.locator("table[data-z-island]");
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(9);
-    await expect(table.locator("td[data-z-slot]").first()).toBeFocused();
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(9);
+    await expect(table.locator("td[data-z-table-cell]").first()).toBeFocused();
 
     await page.keyboard.press("Tab");
-    await expect(table.locator("td[data-z-slot]").nth(1)).toBeFocused();
+    await expect(table.locator("td[data-z-table-cell]").nth(1)).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    await expect(table.locator("td[data-z-slot]").first()).toBeFocused();
+    await expect(table.locator("td[data-z-table-cell]").first()).toBeFocused();
 
     await page.keyboard.press("Alt+F10");
     const addRow = page.getByRole("toolbar", { name: "Table tools" })
       .getByRole("button", { name: "Add row below" });
     await expect(addRow).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(12);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(12);
+  } finally {
+    await session.stop();
+  }
+});
+
+test("Tab from the final table cell appends an editable row", async ({ page }) => {
+  const session = await open(page);
+  try {
+    const editor = page.locator("#editor");
+    await editor.focus();
+    await page.keyboard.press("/");
+    await page.keyboard.type("table");
+    await page.keyboard.press("Enter");
+
+    const table = editor.locator("table[data-z-island]");
+    const cells = table.locator("td[data-z-table-cell]");
+    await expect(cells).toHaveCount(9);
+    await expect(cells.first()).toBeFocused();
+    for (let index = 0; index < 9; index++) await page.keyboard.press("Tab");
+
+    await expect(cells).toHaveCount(12);
+    await expect(cells.nth(9)).toBeFocused();
+    await page.keyboard.type("Still editable");
+    await expect(cells.nth(9)).toContainText("Still editable");
   } finally {
     await session.stop();
   }
@@ -141,8 +165,8 @@ test("rectangular selection merges cells without losing covered content, and spl
     await page.keyboard.type("Merge fixture");
     await insertFromPlus(page, editor.locator("p").first());
     const table = editor.locator("table[data-z-island]");
-    const first = table.locator("td[data-z-slot]").nth(0);
-    const second = table.locator("td[data-z-slot]").nth(1);
+    const first = table.locator("td[data-z-table-cell]").nth(0);
+    const second = table.locator("td[data-z-table-cell]").nth(1);
     await first.click();
     await page.keyboard.type("Alpha");
     await second.click();
@@ -154,14 +178,60 @@ test("rectangular selection merges cells without losing covered content, and spl
     const tools = page.getByRole("toolbar", { name: "Table tools" });
     await tools.getByRole("button", { name: "Merge selected cells" }).click();
 
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(8);
-    await expect(table.locator("td[data-z-slot]").first()).toHaveAttribute("colspan", "2");
-    await expect(table.locator("td[data-z-slot]").first()).toHaveText("Alpha");
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(8);
+    await expect(table.locator("td[data-z-table-cell]").first()).toHaveAttribute("colspan", "2");
+    await expect(table.locator("td[data-z-table-cell]").first()).toContainText("Alpha");
+    await expect(table.locator("td[data-z-table-cell]").first()).toContainText("Beta");
+
+    const undo = process.platform === "darwin" ? "Meta+z" : "Control+z";
+    const redo = process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z";
+    await table.locator("td[data-z-table-cell]").first().click();
+    await page.keyboard.press(undo);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(9);
+    await expect(table.locator("td[data-z-table-cell]").nth(0)).toHaveText("Alpha");
+    await expect(table.locator("td[data-z-table-cell]").nth(1)).toHaveText("Beta");
+    await page.keyboard.press(redo);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(8);
+    await expect(table.locator("td[data-z-table-cell]").first()).toContainText("Beta");
+
     await tools.getByRole("button", { name: "Split merged cell" }).click();
 
-    await expect(table.locator("td[data-z-slot]")).toHaveCount(9);
-    await expect(table.locator("td[data-z-slot]").nth(0)).toHaveText("Alpha");
-    await expect(table.locator("td[data-z-slot]").nth(1)).toHaveText("Beta");
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(9);
+    await expect(table.locator("td[data-z-table-cell]").nth(0)).toHaveText("Alpha");
+    await expect(table.locator("td[data-z-table-cell]").nth(1)).toHaveText("Beta");
+    await table.locator("td[data-z-table-cell]").first().click();
+    await page.keyboard.press(undo);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(8);
+    await expect(table.locator("td[data-z-table-cell]").first()).toContainText("Beta");
+    await page.keyboard.press(redo);
+    await expect(table.locator("td[data-z-table-cell]")).toHaveCount(9);
+  } finally {
+    await session.stop();
+  }
+});
+
+test("dragging across cells creates a rectangular selection", async ({ page }) => {
+  const session = await open(page);
+  try {
+    const editor = page.locator("#editor");
+    await editor.click();
+    await page.keyboard.type("Drag fixture");
+    await insertFromPlus(page, editor.locator("p").first());
+    const table = editor.locator("table[data-z-island]");
+    const first = table.locator("td[data-z-table-cell]").nth(0);
+    const fifth = table.locator("td[data-z-table-cell]").nth(4);
+    const start = await first.boundingBox();
+    const end = await fifth.boundingBox();
+    if (start === null || end === null) throw new Error("table cells did not render");
+
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 5 });
+    await page.mouse.up();
+
+    await expect(table.locator("td.is-cell-selected")).toHaveCount(4);
+    await expect(page.getByRole("toolbar", { name: "Table tools" })
+      .getByRole("button", { name: "Merge selected cells" })).toBeEnabled();
   } finally {
     await session.stop();
   }
