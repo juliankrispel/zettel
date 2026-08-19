@@ -13,7 +13,7 @@
 import { matchInputRule, type InputRule } from "../../../packages/editor/src/input-rules.ts";
 import { inputRuleOps } from "../../../packages/editor/src/input-rule-ops.ts";
 import { type Editor } from "@zettel/editor";
-import { type Allocator, readingOf } from "@zettel/model";
+import { docAtPath, type Allocator, readingOf } from "@zettel/model";
 import type { BlockFeature, SurfaceFeatures } from "./surfaces.ts";
 
 // `InputRule.blockType` is a RULE name, not a model block type -- see input-rules.ts's own
@@ -72,10 +72,11 @@ export const handleVocabularyKeydown = (e: KeyboardEvent, deps: InputRuleDeps): 
 
   // A rule fires at a caret, never over a selection: with a range selected, the space
   // or Enter is a replace, and the author is editing text rather than opening a block.
-  const sel = editor.selectionOffsets();
+  const sel = editor.activeSelection();
   if (sel === null || sel.from !== sel.to) return false;
 
-  const span = readingOf(editor.doc).blockSpanAt(sel.from);
+  const activeDoc = docAtPath(editor.doc, sel.path);
+  const span = readingOf(activeDoc).blockSpanAt(sel.from);
   if (span === null) return false;
   const textBeforeCaret = span.text.slice(0, sel.from - span.contentStart);
 
@@ -87,7 +88,7 @@ export const handleVocabularyKeydown = (e: KeyboardEvent, deps: InputRuleDeps): 
 
   // Build BEFORE preventing: a refusal here must leave the keystroke alone rather than
   // swallow a character in exchange for nothing.
-  const built = inputRuleOps(editor.doc, deps.alloc, rule, sel.from);
+  const built = inputRuleOps(activeDoc, deps.alloc, rule, sel.from);
   if (built === null) return false;
 
   e.preventDefault();

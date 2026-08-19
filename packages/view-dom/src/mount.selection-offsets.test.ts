@@ -101,3 +101,30 @@ test("selectionOffsets() returns null for a selection inside a table cell (neste
   selectRangeIn(cellP, 0, 2); // select "AA" inside the cell
   expect(handle.selectionOffsets()).toBeNull();
 });
+
+test("activeSelection() resolves table-cell offsets and reports the slot path", () => {
+  registerBuiltinIslandsForTest();
+  handle = mount(root, oneByOneTableDoc());
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
+  selectRangeIn(td.querySelector("p")!, 0, 2);
+
+  expect(handle.activeSelection()).toEqual({
+    from: 1,
+    to: 3,
+    path: [{ islandId: ISLAND, slotId: cellKey(ROW0, COL0) }],
+  });
+  // The root-only seam remains intentionally unchanged for comments/presence.
+  expect(handle.selectionOffsets()).toBeNull();
+});
+
+test("public block commands route to the table-cell binding that owns the selection", () => {
+  registerBuiltinIslandsForTest();
+  handle = mount(root, oneByOneTableDoc());
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ}"]`)!;
+  selectRangeIn(td.querySelector("p")!, 1, 1);
+
+  handle.setBlockType("heading-2");
+
+  expect(td.querySelector("h2")?.textContent).toBe("AA");
+  expect(root.querySelector("table")?.closest("p")).not.toBeNull();
+});

@@ -45,9 +45,13 @@ import {
   addRow,
   liveColIds,
   liveRowIds,
+  mergeCells,
   removeColumn,
   removeRow,
+  resolveMerges,
   tableIsland,
+  unmergeCells,
+  type TableProps,
 } from "@zettel/island-table";
 import { bodyEndOffset, parseMentions, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
 import {
@@ -135,6 +139,10 @@ export interface Writer {
   addTableColumn(island: PositionId, after: PositionId | "start"): PositionId;
   removeTableRow(island: PositionId, row: PositionId): void;
   removeTableColumn(island: PositionId, column: PositionId): void;
+  /** Merge one contiguous rectangular selection; cell documents remain intact underneath. */
+  mergeTableCells(island: PositionId, rows: readonly PositionId[], columns: readonly PositionId[]): PositionId;
+  /** Remove an effective merge so every preserved cell document is rendered again. */
+  splitTableMerge(island: PositionId, merge: PositionId): void;
   deleteTable(island: PositionId): void;
   // `target` is the thing being reacted TO -- the thread's own handle for the opening comment,
   // or a reply's handle for that reply. `thread` is always the thread the island op is filed
@@ -216,10 +224,10 @@ export const createWriter = (deps: WriteDeps): Writer => {
 
   const tableRun = (doc: Doc, id: PositionId): IslandRun => {
     if (doc.store.isDeleted(id)) throw new Error("table: this table is no longer live");
-    const found = [...doc.store.runs()].find(
-      (run): run is IslandRun => run.kind === "island" && pidEquals(run.id, id),
-    );
-    if (found === undefined || found.islandType !== "table") {
+    // Direct id-indexed lookup: `runsFrom` reaches the containing run in O(log n), and taking
+    // exactly its first yield keeps this a one-run read rather than a record walk on a click.
+    const found = doc.store.runsFrom(id)[Symbol.iterator]().next().value;
+    if (found === undefined || found.kind !== "island" || !pidEquals(found.id, id) || found.islandType !== "table") {
       throw new Error("table: the selected table is no longer available");
     }
     return found;
@@ -355,6 +363,60 @@ export const createWriter = (deps: WriteDeps): Writer => {
           removeColumn(island, column, alloc.alloc(1)[0]!),
         );
       }, "editor/table-column");
+      postAndApply(file);
+    },
+    mergeTableCells(island, selectedRows, selectedColumns) {
+      ensureFlushed();
+      let merged: PositionId | null = null;
+      const file = client.edit((doc, alloc) => {
+        const table = tableRun(doc, island);
+        const rows = liveRowIds(table);
+        const columns = liveColIds(table);
+        const selected = (live: readonly PositionId[], requested: readonly PositionId[], label: string): PositionId[] => {
+          const unique = live.filter((id) => requested.some((candidate) => pidEquals(candidate, id)));
+          if (unique.length !== requested.length || unique.length === 0) throw new Error(`table: selected ${label} are no longer live`);
+          const first = live.findIndex((id) => pidEquals(id, unique[0]!));
+          const last = live.findIndex((id) => pidEquals(id, unique[unique.length - 1]!));
+          if (last - first + 1 !== unique.length) throw new Error(`table: selected ${label} must be contiguous`);
+          return unique;
+        };
+        const mergeRows = selected(rows, selectedRows, "rows");
+        const mergeColumns = selected(columns, selectedColumns, "columns");
+        if (mergeRows.length * mergeColumns.length < 2) throw new Error("table: select at least two cells to merge");
+        const rowStart = rows.findIndex((id) => pidEquals(id, mergeRows[0]!));
+        const rowEnd = rowStart + mergeRows.length - 1;
+        const colStart = columns.findIndex((id) => pidEquals(id, mergeColumns[0]!));
+        const colEnd = colStart + mergeColumns.length - 1;
+        const overlaps = resolveMerges(table.props as unknown as TableProps).merges.some((existing) => {
+          const r0 = rows.findIndex((id) => pidEquals(id, existing.anchorRow));
+          const c0 = columns.findIndex((id) => pidEquals(id, existing.anchorCol));
+          return rowStart <= r0 + existing.rowSpan - 1 && r0 <= rowEnd
+            && colStart <= c0 + existing.colSpan - 1 && c0 <= colEnd;
+        });
+        if (overlaps) throw new Error("table: split the existing merged cell before merging this selection");
+        merged = alloc.alloc(1)[0]!;
+        return tx(
+          { origin: "table", agent: client.agent },
+          mergeCells(island, merged, mergeRows[0]!, mergeColumns[0]!, mergeRows, mergeColumns),
+        );
+      }, "editor/table-merge");
+      postAndApply(file);
+      if (merged === null) throw new Error("table: merge produced no merge id");
+      return merged;
+    },
+    splitTableMerge(island, merge) {
+      ensureFlushed();
+      const file = client.edit((doc, alloc) => {
+        const table = tableRun(doc, island);
+        const effective = resolveMerges(table.props as unknown as TableProps).merges;
+        if (!effective.some((candidate) => pidEquals(candidate.id, merge))) {
+          throw new Error("table: this merged cell is no longer available");
+        }
+        return tx(
+          { origin: "table", agent: client.agent },
+          unmergeCells(island, merge, alloc.alloc(1)[0]!),
+        );
+      }, "editor/table-split");
       postAndApply(file);
     },
     deleteTable(island) {

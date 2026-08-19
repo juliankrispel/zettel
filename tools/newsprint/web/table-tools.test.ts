@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
-import { createEditor, walkBlocks, type Editor } from "@zettel/editor";
-import { cellKey, tableIsland } from "@zettel/island-table";
+import { createEditor, type Editor } from "@zettel/editor";
+import { applyTableChange, cellKey, tableIsland } from "@zettel/island-table";
 import { doc, marker, pid, text, type PositionId } from "@zettel/model";
 import { attachTableTools, tableContextAt, type TableToolsCommands } from "./table-tools.tsx";
 
@@ -52,14 +52,12 @@ const selectInside = (element: HTMLElement): void => {
 };
 
 const commands = (calls: string[]): TableToolsCommands => ({
-  insertTable: (rows, columns, after) => {
-    calls.push(`insert:${rows}x${columns}:${after ?? "end"}`);
-    return { block: "new-block", island: T, rows: [R0, R1], columns: [C0, C1] };
-  },
   addTableRow: (_table, after) => { calls.push(`add-row:${after === "start" ? "start" : after.counter}`); return pid("new-row", 0); },
   addTableColumn: (_table, after) => { calls.push(`add-column:${after === "start" ? "start" : after.counter}`); return pid("new-column", 0); },
   removeTableRow: (_table, row) => { calls.push(`remove-row:${row.counter}`); },
   removeTableColumn: (_table, column) => { calls.push(`remove-column:${column.counter}`); },
+  mergeTableCells: (_table, rows, columns) => { calls.push(`merge:${rows.length}x${columns.length}`); return pid("merge", 0); },
+  splitTableMerge: (_table, merge) => { calls.push(`split:${merge.counter}`); },
   deleteTable: () => { calls.push("delete-table"); },
 });
 
@@ -77,52 +75,7 @@ test("a rendered cell resolves to the table's stable island, row, and column ids
   expect(context!.columns).toEqual([C0, C1]);
 });
 
-test("a caret in prose offers a visible 3 by 3 insertion command at that block", () => {
-  const { host } = fixture();
-  const calls: string[] = [];
-  detach = attachTableTools({
-    host,
-    editor: () => editor,
-    commands: commands(calls),
-    schedule: (run) => run(),
-  });
-  const paragraph = host.querySelector<HTMLElement>("p")!;
-  const block = walkBlocks(editor!.doc)[0]!;
-
-  selectInside(paragraph);
-  const button = document.querySelector<HTMLButtonElement>(".table-insert-shell.is-open button")!;
-  expect(button.getAttribute("aria-label")).toMatch(/Insert 3 by 3 table/i);
-  button.click();
-
-  expect(calls).toEqual([`insert:3x3:${block.key}`]);
-});
-
-test("nested prose inserts after its outer document block rather than inside the container", () => {
-  const { host } = fixture();
-  const calls: string[] = [];
-  const list = document.createElement("ul");
-  list.dataset.z = "list:0";
-  list.id = "outer-list-handle";
-  const item = document.createElement("li");
-  item.dataset.z = "item:0";
-  item.id = "inner-item-handle";
-  item.textContent = "Nested item";
-  list.append(item);
-  host.append(list);
-  detach = attachTableTools({
-    host,
-    editor: () => editor,
-    commands: commands(calls),
-    schedule: (run) => run(),
-  });
-
-  selectInside(item);
-  document.querySelector<HTMLButtonElement>(".table-insert-shell.is-open button")!.click();
-
-  expect(calls).toEqual(["insert:3x3:outer-list-handle"]);
-});
-
-test("a caret in a cell replaces the insertion command with contextual axis controls", () => {
+test("a caret in a cell shows contextual axis controls", () => {
   const { host } = fixture();
   const calls: string[] = [];
   detach = attachTableTools({
@@ -143,8 +96,6 @@ test("a caret in a cell replaces the insertion command with contextual axis cont
     "Delete column",
     "Delete table",
   ]);
-  expect(document.querySelector(".table-insert-shell.is-open")).toBeNull();
-
   document.querySelector<HTMLButtonElement>('[aria-label="Add row below"]')!.click();
   expect(calls).toEqual(["add-row:0"]);
 });
@@ -165,4 +116,73 @@ test("a one by one table keeps delete-row and delete-column absent as actions", 
 
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Delete row"]')!.disabled).toBe(true);
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Delete column"]')!.disabled).toBe(true);
+});
+
+test("Shift-click selects a rectangle and exposes one merge command", () => {
+  const { host } = fixture();
+  const calls: string[] = [];
+  detach = attachTableTools({ host, editor: () => editor, commands: commands(calls), schedule: (run) => run() });
+  const cells = host.querySelectorAll<HTMLTableCellElement>("td");
+  selectInside(cells[0]!);
+  cells[3]!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, shiftKey: true }));
+
+  expect(host.querySelectorAll("td.is-cell-selected")).toHaveLength(4);
+  const merge = document.querySelector<HTMLButtonElement>('[aria-label="Merge selected cells"]')!;
+  expect(merge.disabled).toBe(false);
+  merge.click();
+  expect(calls).toEqual(["merge:2x2"]);
+});
+
+test("an effective merged anchor exposes split rather than merge", () => {
+  const cell = (agent: string, value: string) => doc(marker(pid(agent, 0), "paragraph"), text(pid(agent, 1), value));
+  const table = applyTableChange(
+    tableIsland(T, [R0], [C0, C1], {
+      [cellKey(R0, C0)]: cell("a", "A"),
+      [cellKey(R0, C1)]: cell("b", "B"),
+    }),
+    { kind: "mergeCells", id: pid("merge", 4), anchorRow: R0, anchorCol: C0, rows: [R0], cols: [C0, C1] },
+  );
+  const host = document.createElement("div");
+  document.body.append(host);
+  editor = createEditor({ agent: "me", doc: doc(marker(pid("base", 0), "paragraph"), table) }).mount(host);
+  const calls: string[] = [];
+  detach = attachTableTools({ host, editor: () => editor, commands: commands(calls), schedule: (run) => run() });
+
+  selectInside(host.querySelector<HTMLTableCellElement>("td")!);
+  document.querySelector<HTMLButtonElement>('[aria-label="Split merged cell"]')!.click();
+  expect(calls).toEqual(["split:4"]);
+});
+
+test("Tab and Shift+Tab move through visible cells in row-major order", () => {
+  const { host } = fixture();
+  detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
+  const cells = host.querySelectorAll<HTMLTableCellElement>("td");
+  selectInside(cells[0]!);
+  cells[0]!.focus();
+
+  const forward = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  cells[0]!.dispatchEvent(forward);
+  expect(forward.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(cells[1]);
+
+  const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+  cells[1]!.dispatchEvent(backward);
+  expect(backward.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(cells[0]);
+});
+
+test("Shift+Arrow extends the rectangular cell selection from the keyboard", () => {
+  const { host } = fixture();
+  detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
+  const cells = host.querySelectorAll<HTMLTableCellElement>("td");
+  selectInside(cells[0]!);
+  cells[0]!.focus();
+
+  const event = new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true });
+  cells[0]!.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(cells[1]);
+  expect(host.querySelectorAll("td.is-cell-selected")).toHaveLength(2);
+  expect(document.querySelector('[aria-label="Merge selected cells"]')).not.toBeNull();
 });

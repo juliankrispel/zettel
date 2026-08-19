@@ -1,5 +1,5 @@
 import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type PositionId } from "@zettel/model";
-import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel } from "@zettel/view-dom";
+import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel, type ActiveSelection, type ActiveMarks } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
 import { registerFigureIsland } from "@zettel/island-figure";
@@ -100,6 +100,10 @@ export interface Editor {
   // to from === to (never null). A selection inside a table cell returns null -- the same
   // Minor nested-host limitation as applyExternal's caret snapshot (see mount.ts).
   selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
+  /** The selection in its owning host's local offsets; carries a non-empty path in island slots. */
+  activeSelection(): ActiveSelection | null;
+  /** Effective inline marks and block type at the active root or nested-host selection. */
+  activeMarks(): ActiveMarks;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
   // `offset` (the nearest STRICTLY preceding marker -- see @zettel/model's
@@ -498,6 +502,8 @@ export const createEditor = (opts?: {
     subscribe(listener) { return need().subscribe(listener); },
     refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },
+    activeSelection() { return need().activeSelection(); },
+    activeMarks() { return need().activeMarks(); },
     blockHandleAt(offset) {
       const d = need().getDoc();
       const m = d.store.blockAt(offset);

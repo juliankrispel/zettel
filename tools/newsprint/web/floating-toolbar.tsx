@@ -1,6 +1,5 @@
 /** @jsxImportSource preact */
 import { type Editor } from "@zettel/editor";
-import { attributesAt } from "@zettel/model";
 import {
   Bold as BoldIcon,
   Check,
@@ -38,7 +37,7 @@ export interface FloatingToolbarOpts {
   // containment walk from that input finds nothing. See SURFACE_ATTR's own doc comment.
   readonly surfaceId?: string;
   editor(): Editor | null;
-  getSelection(): { from: number; to: number } | null;
+  getSelection(): { from: number; to: number; commentable?: boolean } | null;
   /** Omitted on surfaces without `features.comment` — a draft has nothing to anchor to. */
   onComment?(from: number, to: number): void;
   /** A denser surface can keep its tools closer to the selected text. Defaults to 8px. */
@@ -50,6 +49,8 @@ export const FLOATING_TOOLBAR_CLASS = "floating-toolbar";
 interface ModelRange {
   readonly from: number;
   readonly to: number;
+  /** False for a nested-host range whose local offsets cannot anchor a root comment. */
+  readonly commentable?: boolean;
 }
 
 interface Snapshot {
@@ -107,9 +108,8 @@ const selectionAnchor = (host: HTMLElement): { rect: DOMRect; range: Range | nul
 
 const linkAtSelection = (editor: Editor | null, range: ModelRange | null): string => {
   if (!editor || !range) return "";
-  const offset = Math.max(0, Math.min(range.from, range.to - 1));
   try {
-    const value = attributesAt(editor.doc, offset)["link"];
+    const value = editor.activeMarks().link;
     return typeof value === "string" ? value : "";
   } catch {
     return "";
@@ -378,10 +378,13 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   };
 
   const paint = (): void => {
+    const features = current?.model?.commentable === false && opts.features.comment
+      ? { ...opts.features, comment: false }
+      : opts.features;
     render(
       <FloatingToolbar
         {...state}
-        features={opts.features}
+        features={features}
         onFormat={(type) => {
           runEditorCommand((editor) => editor.setBlockType(type));
         }}
@@ -408,7 +411,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
         }}
         onComment={() => {
           const model = current?.model ?? activateCurrentSelection();
-          if (!model) return;
+          if (!model || model.commentable === false) return;
           opts.onComment?.(model.from, model.to);
           // The range has now been consumed as the thread's durable anchor. Leaving the native
           // selection alive lets the document/pane repaint's later `selectionchange` call

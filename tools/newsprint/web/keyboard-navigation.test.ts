@@ -83,10 +83,10 @@ test("closed, hidden, and actionless regions are absent rather than focus traps"
   expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
 });
 
-test("visible table controls join the F6 cycle without entering the editor's Tab order", () => {
+test("visible block-menu and table controls join the F6 cycle without entering the editor's Tab order", () => {
   const s = scene();
   const insert = document.createElement("div");
-  insert.className = "table-insert-shell is-open";
+  insert.className = "block-menu is-open";
   const insertButton = document.createElement("button");
   insertButton.textContent = "Table";
   insert.append(insertButton);

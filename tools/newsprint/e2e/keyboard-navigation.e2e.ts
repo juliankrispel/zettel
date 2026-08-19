@@ -72,11 +72,8 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     // door of its own, reddens here rather than being discovered by a reader who pressed F6 twice.
     await page.keyboard.press("Shift+F6");
     await expect(page.locator("#editor")).toBeFocused();
-    // ...and forward through the document's visible insertion affordance, then into the pane.
-    // The Table pill lives outside contenteditable so reconcile cannot treat it as prose, but it
-    // is still a real keyboard stop whenever the caret makes it visible.
-    await page.keyboard.press("F6");
-    await expect(page.getByRole("button", { name: "Insert 3 by 3 table after this block" })).toBeFocused();
+    // ...and forward directly into the pane. Block insertion is now invoked contextually with
+    // slash (or a hover-only +), so it no longer adds a persistent stop to the region cycle.
     // The pane's local Tab order exposes its header actions, keyboard separator, and composer;
     // entering the composer reveals its Reply shortcut.
     // THE HEADER IS ONE HEADER NOW, so the pane's local Tab order starts with the way BACK out of

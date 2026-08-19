@@ -9,7 +9,7 @@ import { isBodyBlock, mentionedSeats, readThreads, type ReplyBlock, type ReplyIn
 // island op no facet is registered for (`if (!facet) return doc;`), and `resolved` would read
 // as though the resolve/reopen never happened rather than actually proving the write door.
 import { registerCommentIsland } from "@zettel/island-comment";
-import { liveColIds, liveRowIds } from "@zettel/island-table";
+import { liveColIds, liveRowIds, resolveMerges, type TableProps } from "@zettel/island-table";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { createWriter, MintRefusedError } from "./writes.ts";
@@ -616,12 +616,23 @@ test("writer inserts a table after the active block, then adds and removes axes 
   writer.removeTableColumn(inserted.island, newColumn);
   expect(liveRowIds(table())).toEqual(inserted.rows);
   expect(liveColIds(table())).toEqual(inserted.columns);
+
+  const merge = writer.mergeTableCells(inserted.island, [inserted.rows[0]!], inserted.columns.slice(0, 2));
+  expect(resolveMerges(table().props as unknown as TableProps).merges).toEqual([
+    expect.objectContaining({ id: merge, rowSpan: 1, colSpan: 2 }),
+  ]);
+  expect(document.querySelectorAll("table td"), "one covered cell is hidden, not deleted").toHaveLength(5);
+  writer.splitTableMerge(inserted.island, merge);
+  expect(resolveMerges(table().props as unknown as TableProps).merges).toHaveLength(0);
+  expect(document.querySelectorAll("table td"), "split restores the covered cell host").toHaveLength(6);
   expect(posted.map((file) => JSON.parse(file.json).meta.door)).toEqual([
     "editor/table",
     "editor/table-row",
     "editor/table-column",
     "editor/table-row",
     "editor/table-column",
+    "editor/table-merge",
+    "editor/table-split",
   ]);
   editor.destroy();
 });

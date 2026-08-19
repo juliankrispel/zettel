@@ -7,6 +7,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
 import { attributesAt, createAllocator, doc, spliceAt, positionCount, marker, text, pid } from "@zettel/model";
+import { cellKey, tableIsland } from "@zettel/island-table";
 import { handleVocabularyKeydown, type InputRuleDeps } from "./input-rules-wiring.ts";
 import { DOCUMENT_FEATURES, REPLY_FEATURES, type SurfaceFeatures } from "./surfaces.ts";
 
@@ -192,6 +193,32 @@ test("'# ', '## ', and '### ' convert to h1, h2, and h3", () => {
   const h3 = setup("###");
   expect(handleVocabularyKeydown(key(" "), h3.deps)).toBe(true);
   expect(el.querySelector("h3")).not.toBeNull();
+});
+
+test("markdown block rules resolve and dispatch inside a table cell", () => {
+  const { deps } = setup("");
+  const island = pid("table", 0);
+  const row = pid("row", 0);
+  const column = pid("column", 0);
+  const cell = doc(marker(pid("cell", 0), "paragraph"), text(pid("cell", 1), "#"));
+  editor!.setDoc(doc(
+    marker(pid("outer", 0), "paragraph"),
+    tableIsland(island, [row], [column], { [cellKey(row, column)]: cell }),
+  ));
+  const cellParagraph = el.querySelector<HTMLTableCellElement>("td[data-z-slot]")!.querySelector("p")!;
+  const trigger = cellParagraph.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(trigger, 1);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  expect(el.querySelector("td[data-z-slot] h1")?.textContent).toBe("");
+  expect(el.querySelector("table")?.closest("p")).not.toBeNull();
+  expect(editor!.selectionOffsets()).toBeNull();
+  expect(editor!.activeSelection()?.path).toEqual([{ islandId: island, slotId: cellKey(row, column) }]);
 });
 
 test("a space after a backtick-delimited span converts it to inline code and leaves a plain exit space", () => {
