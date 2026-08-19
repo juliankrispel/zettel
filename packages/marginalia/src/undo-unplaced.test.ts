@@ -16,11 +16,11 @@
 // exactly one thread. Only the count sees it.
 import { test, expect, beforeAll } from "vitest";
 import {
-  doc, marker, text, createAllocator, apply, tx, invert, serializePositionId,
-  retiredSet, isLiveClaim, retireIsland, retireMark, addMark, attributesAt, defineIslandModel,
+  doc, marker, text, createAllocator, apply, tx, invert, serializePositionId, parsePositionId,
+  retiredSet, isLiveClaim, retireIsland, retireMark, addMark, attributesAt, defineIslandModel, emptyDoc,
   type Doc, type MarkOp, type IslandRun, type Transaction, type Inverted,
 } from "@zettel/model";
-import { registerCommentIsland } from "@zettel/island-comment";
+import { commentThreadIsland, registerCommentIsland } from "@zettel/island-comment";
 import {
   buildComment, buildReply, buildResolve, buildRetractThread, readThreads, COMMENT_MARK,
 } from "./index.js";
@@ -203,4 +203,75 @@ test("Pin 2's exclusion is scoped, not blanket: an unrelated mark in the SAME tr
   expect(after).toHaveLength(1);                              // ...and the re-mint still happened
   expect(liveAnchors(undone)).toHaveLength(1);
   expect(liveAnchorsFor(undone, after[0]!.handle)).toHaveLength(1);
+});
+
+// ---- fix round 1: three hazards that each failed SILENTLY ------------------------------------
+
+test("FINDING 1 (order): the re-mint is order-independent — a retract whose anchor-retire comes FIRST inverts identically", () => {
+  const { d, handle, alloc } = seedThread();
+  const beforeAnchor = readThreads(d).find((t) => t.handle === handle)!.anchor;
+  const shipped = buildRetractThread(d, "julian", alloc, handle);
+  // The SWAPPED-ORDER twin of that same retract: the same two id-form removes, other order.
+  // Nothing in the record's grammar makes `buildRetractThread`'s order load-bearing — a peer's
+  // builder, a rebase, or a hand-written transaction need not share it — so the inverse may not
+  // depend on it. Reading the anchor out of `states[i]` did: with the anchor retired FIRST, the
+  // re-mint found no anchor, returned a thread with none, claimed nothing, and let the base-diff
+  // restore the OLD handle. No barrier, cardinality still 1: silent.
+  const anchor = d.markOps.find((op) => op.type === COMMENT_MARK && op.action === "add" && String(op.value) === handle)!;
+  const swapped = tx(
+    { origin: "retract-thread", agent: "julian" },
+    retireMark(anchor, alloc.alloc(1)[0]!),
+    retireIsland(parsePositionId(handle), alloc.alloc(1)[0]!, { start: anchor.start, end: anchor.end }),
+  );
+
+  const undoneAfter = (forward: Transaction, seed: number): Doc =>
+    apply(apply(d, forward), inverseOf(invert(forward, d, createAllocator("julian", seed))));
+
+  for (const [name, undone] of [
+    ["shipped order", undoneAfter(shipped, 6000)],
+    ["swapped order", undoneAfter(swapped, 6200)],
+  ] as const) {
+    const rows = readThreads(undone);
+    expect(rows, name).toHaveLength(1);
+    expect(rows[0]!.handle, name).not.toBe(handle);              // a re-mint, either way
+    expect(rows[0]!.anchor, name).toEqual(beforeAnchor);          // ANCHORED, either way
+    expect(liveAnchors(undone), name).toHaveLength(1);            // exactly one, either way
+    expect(String(liveAnchors(undone)[0]!.value), name).toBe(rows[0]!.handle);
+    expect(liveAnchorsFor(undone, handle), name).toHaveLength(0); // and never the old handle
+  }
+});
+
+test("FINDING 2 (type collision): a retract composed with an UNCLAIMED mark of a CLAIMED type refuses — a barrier, never a silent resurrection", () => {
+  const { d, handle, alloc } = seedThread();
+  const retract = buildRetractThread(d, "julian", alloc, handle);
+  // CONTROL, first: the shipped retract alone still inverts. Without this the gate would pass
+  // just as well against a change that made every retract a barrier.
+  expect(invert(retract, d, createAllocator("julian", 6000)).barrier).toBe(false);
+
+  // THE HAZARD (this file's own report §6.3, reproduced): Pin 2's exclusion works by removing the
+  // claimed ops from the list `diffMarks` derives its type set from. A stray op of a type the
+  // re-mint CLAIMED puts that type straight back in, and the base-diff then restores the OLD
+  // handle's value over the retract's span — a resurrection through the diff layer.
+  const composed = tx(retract.meta, ...retract.ops,
+    addMark(d, 7, 11, COMMENT_MARK, alloc.alloc(1)[0]!, "some-other-handle"));
+  expect(invert(composed, d, createAllocator("julian", 6100)).barrier).toBe(true);
+});
+
+test("FINDING 3 (placed target): a bare island-retire naming a PLACED island refuses, rather than inverting to nothing", () => {
+  const alloc = createAllocator("julian", 0);
+  const ids = alloc.alloc(13);
+  const islandId = ids[12]!;
+  const placed = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, "hello world"), commentThreadIsland(islandId, emptyDoc()));
+  // A placed thread's retract is a SPLICE (the liveness register), which inverts as a revive. A
+  // bare `island-retire` naming a placed island has no defined inverse at all — and used to
+  // produce `barrier: false` with an EMPTY ops list, which is the worst answer available: an
+  // undo that reports success and does nothing.
+  expect(invert(tx({ origin: "test", agent: "julian" }, retireIsland(islandId, alloc.alloc(1)[0]!)), placed,
+    createAllocator("julian", 8500)).barrier).toBe(true);
+
+  // CONTROL: an id-form remove naming a MARK still falls through and inverts, so this gate
+  // cannot pass by turning every id-form remove into a barrier.
+  const seeded = apply(placed, tx({ origin: "test", agent: "julian" }, addMark(placed, 1, 6, "status", alloc.alloc(1)[0]!, "open")));
+  const retireTheMark = tx({ origin: "test", agent: "julian" }, retireMark(seeded.markOps[0]!, alloc.alloc(1)[0]!));
+  expect(invert(retireTheMark, seeded, createAllocator("julian", 8600)).barrier).toBe(false);
 });

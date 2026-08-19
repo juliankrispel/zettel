@@ -211,10 +211,11 @@ const invertCommentChange = (island: IslandRun, c: CommentChange, alloc: Allocat
 // old id stays in it forever. What comes back is a SECOND LIFE — a fresh island id carrying the
 // same conversation, and an anchor over the same span valued with the NEW handle.
 //
-// `doc` is the PRE-retirement doc, so the anchor add is still a live claim there; it is found
-// exactly the way `readThreads`/`anchorAddOp` find it (a live `comment` add whose value is this
-// thread's handle), because a re-mint that re-pointed some OTHER anchor would be worse than
-// none.
+// `doc` is the transaction's overall PRE-doc (never a mid-transaction state — see the hook's own
+// contract in island-registry.ts), so the anchor add is a live claim there no matter where the
+// retirement sat in the op order. It is found exactly the way `readThreads`/`anchorAddOp` find it
+// (a live `comment` add whose value is this thread's handle), because a re-mint that re-pointed
+// some OTHER anchor would be worse than none.
 //
 // PIN 2, stated where the ops are minted: this facet OWNS the anchor add. `claimedTargets`
 // names the retired anchor so `invert` can scope its base-diff to exclude it — only this

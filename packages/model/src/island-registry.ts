@@ -58,9 +58,14 @@ export interface IslandModelFacet {
   // guarantee of §1.3 is that a retired id stays retired forever. It is a RE-MINT — a second
   // life under a new id, carrying the same conversation.
   //
-  // `doc` is the PRE-op doc (the retirement has not been applied), so the anchor a thread type
-  // wants to copy is still a live claim there. Fresh ids come from `alloc` (ADR 012: a
-  // same-agent undo must dominate what it reverses) — never minted ad hoc.
+  // THE TWO ARGUMENTS COME FROM DIFFERENT STATES, on purpose. `doc` is the transaction's overall
+  // PRE-doc — the state before ANY of its ops — so whatever the facet resolves in it (for a
+  // thread: the anchor mark) is found regardless of where the retirement sat in the op order.
+  // `island` is the PRE-OP value, so a same-transaction edit to the island survives into its
+  // second life. Reading both from the pre-op state made the inverse order-dependent: with the
+  // anchor retired first, the facet found none and the base-diff resurrected the old handle.
+  // Fresh ids come from `alloc` (ADR 012: a same-agent undo must dominate what it reverses) —
+  // never minted ad hoc.
   //
   // Absent (or returning null) makes the retirement a graceful barrier, exactly as an absent
   // `invertChange` does for island ops.

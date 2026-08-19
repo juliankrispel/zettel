@@ -204,12 +204,27 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
       // `states` is guaranteed defined here for the same reason the island arm's is: this
       // branch's own predicate is one of the two `needsStates` tests.
       const hit = findIslandAt(states![i]!, path, op.markOp.target!);
-      // PLACED islands fall through untouched (their retract is a splice, inverted above as a
-      // revive). Only the unplaced form re-mints. An unplaced hit is necessarily DOC-LEVEL
-      // whatever `path` said: `island-file` carries no path and `applyOp` handles it before the
-      // path walk, so nothing can ever put an entry in a slot doc's `unplaced` map.
+      // A PLACED island REFUSES. Its retract is a splice (the liveness register), which inverts
+      // above as a revive; a bare `island-retire` naming a placed island has no defined inverse
+      // at all. Falling through used to hand back `barrier:false` with nothing in it — an undo
+      // that reports success and does nothing, which is the one answer worse than refusing.
+      if (hit?.placement === "placed") return { barrier: true };
+      // Only the unplaced form re-mints. An unplaced hit is necessarily DOC-LEVEL whatever
+      // `path` said: `island-file` carries no path and `applyOp` handles it before the path
+      // walk, so nothing can ever put an entry in a slot doc's `unplaced` map.
       if (hit?.placement === "unplaced") {
-        const r = getIslandModel(hit.island.islandType)?.reMint?.(states![i]!, hit.island, a) ?? null;
+        // THE DOC THE FACET RESOLVES IN IS `before`, NOT `states[i]` — and the island VALUE is
+        // still `states[i]`'s. Those two are deliberately different sources. The island must be
+        // the PRE-OP one so a same-transaction edit to the thread survives into its second life;
+        // but the ANCHOR the facet looks up is a live claim only in the transaction's overall
+        // pre-doc. `buildRetractThread` happens to emit [retireIsland, retireMark], which makes
+        // them equal — swap those two ops (a peer's builder, a rebase, a hand-written txn) and
+        // `states[i]` has the anchor already retired, so the facet found none, claimed nothing,
+        // and left the base-diff to restore the OLD handle: a resurrection with no barrier and a
+        // cardinality of exactly one. Order-independence is not an optimisation here, it is the
+        // correctness condition. An anchor retired by an EARLIER transaction is absent from
+        // `before` too, and the facet's no-anchor arm is then honest.
+        const r = getIslandModel(hit.island.islandType)?.reMint?.(before, hit.island, a) ?? null;
         if (r === null) return { barrier: true }; // unregistered type / no reMint -> graceful barrier
         spliceInvs.push(...r.ops);
         claimed.add(serializePositionId(op.markOp.id));
@@ -231,16 +246,28 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // `pnpm typecheck` (2026-07-31, task 1 fix round).
   const D = spliceInvs.reduce((d, op) => applyOp(d, op), after);
   // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3), over the ops the
-  // re-mint did NOT claim (Pin 2). The exclusion works BECAUSE restricted mode derives its
-  // per-type diff domain from the ops list it is handed: drop the retract's own removes and the
-  // comment type is never diffed over the retract's span at all, so the base-diff emits nothing
-  // there and `reMint`'s anchor add is the only one that lands. `claimed` is empty for every
-  // transaction that has no re-mint in it, which is every transaction that existed before Task
-  // 9 — for those this filter removes nothing and the call is byte-for-byte what it was.
-  const opsForDiff = t.ops.filter((o) =>
-    !(o.op === "mark" && o.markOp.action === "remove" && o.markOp.target !== undefined &&
-      (claimed.has(serializePositionId(o.markOp.id)) || claimed.has(serializePositionId(o.markOp.target)))));
-  const markInvs = diffMarks(before, D, opsForDiff, a, mode);
+  // re-mint did NOT claim (Pin 2). The exclusion works BECAUSE `diffMarks` derives BOTH its type
+  // set and its per-type diff domain from the ops list it is handed: drop the retract's own
+  // removes and the comment type is never diffed over the retract's span at all, so the
+  // base-diff emits nothing there and `reMint`'s anchor add is the only one that lands.
+  // `claimed` is empty for every transaction that has no re-mint in it, which is every
+  // transaction that existed before Task 9 — for those this predicate matches nothing and the
+  // call is byte-for-byte what it was.
+  const isClaimed = (o: Op): boolean =>
+    o.op === "mark" && o.markOp.action === "remove" && o.markOp.target !== undefined &&
+    (claimed.has(serializePositionId(o.markOp.id)) || claimed.has(serializePositionId(o.markOp.target)));
+  // ...WHICH IS EXACTLY WHY A SHARED TYPE REFUSES. Removing the claimed ops only keeps a type
+  // out of the diff if NOTHING ELSE in the transaction carries it. One stray unclaimed op of a
+  // claimed type puts that type straight back into the set, and the base-diff then restores the
+  // OLD handle's value over the retract's span — the resurrection ADR 019 §5 forbids arriving
+  // through the diff layer, arriving silently. No builder composes such a transaction today, so
+  // this refuses nothing that exists; it refuses the composition rather than inverting it wrong.
+  // A graceful barrier is a named outcome (spec §2's contract: absence refuses, it never
+  // substitutes) — a silent resurrection is not.
+  const claimedTypes = new Set<string>();
+  for (const o of t.ops) if (o.op === "mark" && isClaimed(o)) claimedTypes.add(o.markOp.type);
+  for (const o of t.ops) if (o.op === "mark" && !isClaimed(o) && claimedTypes.has(o.markOp.type)) return { barrier: true };
+  const markInvs = diffMarks(before, D, t.ops.filter((o) => !isClaimed(o)), a, mode);
 
   return { barrier: false, tx: { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
 };
