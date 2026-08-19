@@ -2,6 +2,7 @@ import {
   marker, text, inlineObject, spliceAt, tx, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
   pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals, liveClaimsCovering, retirerMap, requireIsland, emptyDoc,
+  retireIsland,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
   type Path, type Op,
 } from "@zettel/model";
@@ -105,23 +106,25 @@ const marginaliaOffset = (doc: Doc): number | null => {
 
 const findMarginalia = (doc: Doc): boolean => marginaliaOffset(doc) !== null;
 
-// Build the ONE transaction that files a comment over [from, to): create the marginalia
-// marker if absent + a fresh comment-thread island in the region + the anchoring comment
-// mark over the selection. Returns the thread's ADR-014 handle.
+// Build the ONE transaction that files a comment over [from, to): mint a fresh comment-thread
+// island straight into the doc-level `unplaced` collection + the anchoring comment mark over
+// the selection. Returns the thread's ADR-014 handle.
+//
+// Spec §4: no position, no path, no splice, no marginalia region -- an unplaced island is
+// outside the liveness register by construction (spec §1.2). `findMarginalia`/`marginaliaOffset`/
+// `bodyEndOffset` stay (0.23.0 guards are permanent, for the records that already have a
+// region); this builder is simply not one of their callers anymore, because after ship there is
+// no code path that can file a NEW placed thread (G3).
 export const buildComment = (
   doc: Doc, agent: AgentId, alloc: Allocator, from: number, to: number,
 ): { txn: Transaction; handle: string } => {
   const threadId = alloc.alloc(1)[0]!;
   const handle = serializePositionId(threadId);
   const thread = commentThreadIsland(threadId, emptyDoc());
-
-  const content: Run[] = findMarginalia(doc)
-    ? [thread]
-    : [marker(alloc.alloc(1)[0]!, MARGINALIA), thread];
-  const insert = spliceAt(doc, positionCount(doc), 0, content); // append to the region at doc end
+  const file: Op = { op: "island-file", island: thread };
 
   const mark = commentMark(doc, from, to, alloc.alloc(1)[0]!, handle);
-  return { txn: tx(meta("comment", agent), insert, mark), handle };
+  return { txn: tx(meta("comment", agent), file, mark), handle };
 };
 
 /** The block a ruling act addresses: its live offset and its permanent marker id. */
@@ -753,25 +756,47 @@ const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
   return undefined;
 };
 
-// Retract a thread: ONE transaction = tombstone the island's single position (LWW liveness
-// register, sets IslandRun.deleted/livenessId) + RETIRE the anchor `comment` mark by name
-// (ADR 019). `retireMark` reuses the add op's exact anchors and type, which is what this code
-// already did by hand (buildComment used before/after, non-expanding — removeMark's
-// configFor("comment") default biases would not match). Invert restores both (revive island +
-// base-diff the mark back to an `add` with a FRESH id) as one inverse transaction.
+// Retract a thread: the seam (spec §2) decides which of two shapes fires.
 //
-// The limitation this comment used to record is GONE: the anchor remove was a key-form LWW
-// competitor, so a retractor whose agent sorted below the commenter lost attributesAt and the
-// mark stayed live — correct rendering depended entirely on the tombstoned island dropping the
-// thread. The remove now NAMES the add, so it wins by definition, at any agent rank, with no
-// tombstone rescue. Pinned in retract-honesty.test.ts.
+// PLACED (today's records, and any thread born before this slice): ONE transaction = tombstone
+// the island's single position (LWW liveness register, sets IslandRun.deleted/livenessId) +
+// RETIRE the anchor `comment` mark by name (ADR 019). `retireMark` reuses the add op's exact
+// anchors and type, which is what this code already did by hand (buildComment used
+// before/after, non-expanding — removeMark's configFor("comment") default biases would not
+// match). Invert restores both (revive island + base-diff the mark back to an `add` with a
+// FRESH id) as one inverse transaction. Byte-identical to before this slice.
+//
+// UNPLACED (every thread `buildComment` files now, spec §4): an unplaced island holds no
+// position, so there is nothing for a splice to tombstone. The transaction is
+// `[retireIsland(islandId, span), retireMark(anchorAdd)]` — two id-form removes, no splice, no
+// livenessId. `retireIsland` reuses the anchor mark's own span as provenance (the retract
+// already carries it, §1.3); with no live anchor left to copy, it collapses to `doc-start`.
+// A retirement NAMES what it retires, so — unlike the placed arm's tombstone, which is a BID in
+// the liveness register a lower-sorting seat can permanently lose — it cannot lose: G5 pins a
+// lower-sorting seat's retract of a higher-sorting author's thread landing anyway.
+//
+// The limitation this comment used to record for the placed arm is GONE: the anchor remove was
+// a key-form LWW competitor, so a retractor whose agent sorted below the commenter lost
+// attributesAt and the mark stayed live — correct rendering depended entirely on the tombstoned
+// island dropping the thread. The remove now NAMES the add, so it wins by definition, at any
+// agent rank, with no tombstone rescue. Pinned in retract-honesty.test.ts.
 export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, thread: string): Transaction => {
   const threadId = parsePositionId(thread);
+  const hit = requireIsland(doc, threadId); // refuses (IslandAbsentError) if the thread never existed at all
+  const add = anchorAddOp(doc, thread);
+
+  if (hit.placement === "unplaced") {
+    const span = add ? { start: add.start, end: add.end } : undefined;
+    const retire: MarkChange = retireIsland(threadId, alloc.alloc(1)[0]!, span);
+    if (!add) return tx(meta("retract-thread", agent), retire); // no anchor to remove (already gone)
+    const markRemove: MarkChange = retireMark(add, alloc.alloc(1)[0]!);
+    return tx(meta("retract-thread", agent), retire, markRemove);
+  }
+
   const islandOffset = offsetOf(doc, threadId);
   if (islandOffset === null) throw new Error(`retract-thread: island not found: ${thread}`);
   const tombstone = spliceAt(doc, islandOffset, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!);
 
-  const add = anchorAddOp(doc, thread);
   if (!add) return tx(meta("retract-thread", agent), tombstone); // no anchor to remove (already gone)
 
   const markRemove: MarkChange = retireMark(add, alloc.alloc(1)[0]!);
