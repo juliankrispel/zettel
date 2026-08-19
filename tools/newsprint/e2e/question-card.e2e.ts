@@ -147,7 +147,7 @@ test("a question can be authored, configured, undone, and answered through the s
     expect(txnNames(s.rec)).toHaveLength(beforeOther); // opening a form is not a write
     await other.type("Somewhere / outdoors");
     await expect(page.getByLabel("Search blocks")).toHaveCount(0);
-    await card.getByRole("button", { name: "Submit" }).click();
+    await other.press("Enter");
     await expect.poll(() => txnNames(s.rec).length).toBeGreaterThan(beforeOther);
     await expect(other).toHaveCount(0);
     await expect(page.locator(".composer-input")).not.toBeFocused();

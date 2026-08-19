@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createEditor, walkBlocks, type Editor } from "@zettel/editor";
 import { cellKey, tableIsland } from "@zettel/island-table";
 import { createAllocator, doc, marker, pid, text } from "@zettel/model";
@@ -15,6 +15,7 @@ afterEach(() => {
   editor = null;
   document.body.replaceChildren();
   window.getSelection()?.removeAllRanges();
+  vi.useRealTimers();
 });
 
 const select = (element: Element, offset = 0): Range => {
@@ -95,6 +96,7 @@ test("Question in the shared menu delegates creation after the active block", ()
 });
 
 test("the plus affordance follows the collapsed typing caret, never pointer hover", () => {
+  vi.useFakeTimers();
   const host = document.createElement("div");
   document.body.append(host);
   const alloc = createAllocator("me", 20);
@@ -112,6 +114,7 @@ test("the plus affordance follows the collapsed typing caret, never pointer hove
     alloc,
     commands: { insertQuestion, insertTable: () => ({ block: "x", island: pid("t", 9), rows: [pid("r", 9)], columns: [pid("c", 9)] }) },
     schedule: (run) => run(),
+    idleDelayMs: 600,
   });
 
   expect(document.querySelector(".block-menu-plus")).toBeNull();
@@ -120,18 +123,40 @@ test("the plus affordance follows the collapsed typing caret, never pointer hove
   expect(document.querySelector(".block-menu-plus")).toBeNull();
 
   const caret = select(second!, 3);
+  let caretTop = 100;
   Object.defineProperty(caret, "getBoundingClientRect", {
-    value: () => ({ left: 240, right: 240, top: 100, bottom: 120, width: 0, height: 20, x: 240, y: 100, toJSON: () => ({}) }),
+    value: () => ({ left: 240, right: 240, top: caretTop, bottom: caretTop + 20, width: 0, height: 20, x: 240, y: caretTop, toJSON: () => ({}) }),
   });
   document.dispatchEvent(new Event("selectionchange"));
+  expect(document.querySelector(".block-menu-plus")).toBeNull();
+  vi.advanceTimersByTime(599);
+  expect(document.querySelector(".block-menu-plus")).toBeNull();
+  vi.advanceTimersByTime(1);
   const plus = document.querySelector<HTMLButtonElement>('[aria-label="Open block menu"]');
   expect(plus).not.toBeNull();
   const shell = plus!.closest<HTMLElement>(".block-menu-shell")!;
-  expect(shell.style.left).toBe("202px");
-  expect(shell.style.top).toBe("96px");
+  expect(shell.style.left).toBe("225px");
+  expect(shell.style.top).toBe("62px");
+  expect(shell.classList.contains("is-caret-pin")).toBe(true);
+  const beforeScroll = Number.parseFloat(shell.style.top);
+  caretTop -= 40;
+  document.dispatchEvent(new Event("scroll"));
+  expect(Number.parseFloat(shell.style.top)).toBe(beforeScroll - 40);
+  caretTop = -30;
+  document.dispatchEvent(new Event("scroll"));
+  expect(document.querySelector(".block-menu-plus")).toBeNull();
+  caretTop = 60;
+  document.dispatchEvent(new Event("scroll"));
+  expect(document.querySelector(".block-menu-plus")).not.toBeNull();
+  second!.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+  expect(document.querySelector(".block-menu-plus")).toBeNull();
+  vi.advanceTimersByTime(599);
+  expect(document.querySelector(".block-menu-plus")).toBeNull();
+  vi.advanceTimersByTime(1);
+  const settledPlus = document.querySelector<HTMLButtonElement>('[aria-label="Open block menu"]')!;
   first!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 500, clientY: 400 }));
-  expect(shell.style.left).toBe("202px");
-  plus!.click();
+  expect(shell.style.left).toBe("225px");
+  settledPlus.click();
   expect(document.querySelector('[aria-label="Search blocks"]')).not.toBeNull();
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   expect(window.getSelection()?.anchorNode).toBe(second!.firstChild);

@@ -31,6 +31,11 @@ const OtherAnswerForm = (props: {
         value={value}
         onInput={(event) => setValue(event.currentTarget.value)}
         onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            submit();
+            return;
+          }
           if (event.key === "Escape") { event.preventDefault(); props.onCancel(); }
         }}
       />
