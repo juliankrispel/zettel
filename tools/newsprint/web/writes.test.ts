@@ -91,7 +91,10 @@ const mountSeeded = (client: Client): ReturnType<typeof createEditor> => {
 // EVERY position id `agent` has minted in `d`. A TextRun carries `startId` and spans one
 // counter PER CHARACTER (packages/model/src/runs.ts:10) -- expanding it is what keeps this from
 // crashing on text and, worse, from comparing only a run's first counter and missing the very
-// overlap this file's gates exist to catch.
+// overlap this file's gates exist to catch. ALSO walks `d.unplaced` (spec unplaced-islands
+// §1.2): a freshly-filed comment thread's island id lives there, never in `d.store.runs()` --
+// `writer.comment` mints no store position at all anymore, so a scan that skipped this map
+// would see the mint as a no-op.
 const idsUnder = (d: Doc, agent: string): string[] => {
   const out: string[] = [];
   for (const r of d.store.runs()) {
@@ -100,6 +103,7 @@ const idsUnder = (d: Doc, agent: string): string[] => {
       for (let i = 0; i < r.text.length; i++) out.push(`${agent}/${r.startId.counter + i}`);
     } else if (r.id.agent === agent) out.push(`${agent}/${r.id.counter}`);
   }
+  for (const [, island] of d.unplaced) if (island.id.agent === agent) out.push(`${agent}/${island.id.counter}`);
   return out;
 };
 
@@ -122,6 +126,10 @@ const fingerprintsOf = (d: Doc, agent: string): Map<number, string> => {
       m.set(r.id.counter, r.kind === "marker" ? `marker:${r.markerType}` : r.kind === "island" ? `island:${r.islandType}` : r.kind);
     }
   }
+  // Unplaced islands (spec unplaced-islands §1.2) are outside the store entirely -- an id
+  // collision inside one is exactly as real as a collision in a placed run, so this walk sees
+  // them the same way `idsUnder` (above) does.
+  for (const [, island] of d.unplaced) if (island.id.agent === agent) m.set(island.id.counter, `island:${island.islandType}`);
   return m;
 };
 

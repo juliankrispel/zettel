@@ -34,10 +34,19 @@ const seed = () => {
   // glossBodyText's marker-skip branch below, not just the all-text case).
   const gbody = doc(marker(alloc.alloc(1)[0]!, "paragraph"), text(alloc.alloc(gbodyText.length)[0]!, gbodyText));
   const gislandRun = glossIsland(gid, gbody, "gloss");
-  const insert = spliceAt(afterComment, positionCount(afterComment), 0, [gislandRun]);
-  const glossMark = addMark(afterComment, 7, 12, GLOSS_MARK, alloc.alloc(1)[0]!, glossHandle); // "world"
-  const glossTxn = tx({ origin: "gloss", agent: "julian" }, insert, glossMark);
-  const after = apply(afterComment, glossTxn);
+  // Insert the gloss island FIRST, as its own transaction, before computing the anchor mark's
+  // offsets. `buildComment` no longer occupies any position (spec §1.2 -- an unplaced island is
+  // outside the store entirely), so `afterComment`'s positionCount is back to the bare "hello
+  // world" doc's 12, exactly the gloss mark's own `to` offset. Computing the mark against
+  // `afterComment` and applying the island insert in the SAME transaction would resolve `to`'s
+  // default (expanding) end-bias to a floating `doc-end` anchor (anchor.ts: offset >=
+  // positionCount ⇒ `{ref:"doc-end"}`), which then swallows the newly-inserted island run at
+  // read time -- the mark would silently grow to cover it. Anchoring against the POST-insert
+  // doc instead pins `to` to a REAL position (the island's own id, endBias "before"), the same
+  // way the old placed `buildComment` padding used to do by accident.
+  const afterIsland = apply(afterComment, tx({ origin: "gloss", agent: "julian" }, spliceAt(afterComment, positionCount(afterComment), 0, [gislandRun])));
+  const glossMark = addMark(afterIsland, 7, 12, GLOSS_MARK, alloc.alloc(1)[0]!, glossHandle); // "world"
+  const after = apply(afterIsland, tx({ origin: "gloss", agent: "julian" }, glossMark));
 
   return { doc: after, alloc, commentHandle, glossHandle };
 };

@@ -1,8 +1,17 @@
 // @vitest-environment jsdom
 import { test, expect } from "vitest";
 import { createEditor } from "@zettel/editor";
-import { doc, marker, pid, text, serialize, materialize, type Doc } from "@zettel/model";
-import { isBodyBlock, MARGINALIA } from "@zettel/marginalia";
+import {
+  doc, marker, pid, text, serialize, materialize, createAllocator, apply, tx, spliceAt,
+  positionCount, anchorAt, serializePositionId, type Doc, type MarkChange,
+} from "@zettel/model";
+import { isBodyBlock, MARGINALIA, COMMENT_MARK } from "@zettel/marginalia";
+// Deliberately NOT `registerCommentIsland()`: this whole file exercises the UNREGISTERED path
+// (the file's own header comment) -- `commentThreadIsland(...)` below only needs the factory to
+// build the IslandRun literal, never the registry, and registering it would swap the raw U+FFFC
+// placeholder this file pins for a real projection, hiding the exact defect class it exists to
+// catch.
+import { commentThreadIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 
 // THE [OBJ] BOX. `zettel comment` files a thread as a `comment-thread` island in a `marginalia`
@@ -19,12 +28,35 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 const SENTINEL = "￼";
 const PROSE = "Das ist ein schöner Zettel";
 
-// The record as `zettel init` + `zettel append` + `zettel comment` leave it: prose, then a
-// comment anchored inside it, then a reply — the exact shape the acceptance walk produced.
+// The record as `zettel init` + `zettel append` + `zettel comment` used to leave it, and as
+// every PLACED (pre-migration) record still does today: prose, then a `marginalia` region
+// holding the thread ISLAND itself (the one U+FFFC this whole file exists to keep off screen),
+// then a reply. Hand-built rather than filed through `Client.comment` (spec unplaced-islands
+// §4: `buildComment` now files unplaced -- no store position, no glyph at all -- so a fresh
+// filing can no longer produce the [OBJ]-box hazard this file's own header describes). The carve
+// this file pins is permanent PRECISELY because placed threads are: "per-thread born-under,
+// forever" (spec §8) means every record filed before this slice keeps this exact shape, and this
+// fixture is what keeps that shape under test. Replies are placement-agnostic (both resolve
+// through the same seam, spec §2), so `Client.replyMarkdown` still exercises the real write door.
 const commentedRecord = (): { doc: Doc; handle: string } => {
-  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
-  const c = new Client("julian", base);
-  const { handle } = c.comment(1 + PROSE.indexOf("schöner"), 1 + PROSE.indexOf("schöner") + "schöner".length, "test", 1_785_000_000_000);
+  const alloc = createAllocator("julian", 0);
+  const ids = alloc.alloc(1 + PROSE.length); // 1 marker + PROSE's own characters
+  const base = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, PROSE));
+  const threadId = alloc.alloc(1)[0]!;
+  const handle = serializePositionId(threadId);
+  const withIsland = apply(base, tx(
+    { origin: "comment", agent: "julian" },
+    spliceAt(base, positionCount(base), 0, [marker(alloc.alloc(1)[0]!, MARGINALIA), commentThreadIsland(threadId, doc())]),
+  ));
+  const from = 1 + PROSE.indexOf("schöner");
+  const to = from + "schöner".length;
+  const anchor: MarkChange = {
+    op: "mark",
+    markOp: { id: alloc.alloc(1)[0]!, type: COMMENT_MARK, action: "add", start: anchorAt(withIsland, from, "before"), end: anchorAt(withIsland, to, "after"), value: handle },
+  };
+  const seeded = apply(withIsland, tx({ origin: "comment", agent: "julian" }, anchor));
+
+  const c = new Client("julian", serialize(seeded));
   c.replyMarkdown(handle, "a reply from a summoned agent", "test", 1_785_000_000_001);
   return { doc: c.doc, handle };
 };
@@ -225,10 +257,16 @@ test("a reply's mention stays inside the thread's slot and paints nothing in the
   const { handle } = c.comment(1, 4, "test", 1_785_000_000_000);
   c.replyMarkdown(handle, "hey @advisor/claude look at this", "test", 1_785_000_000_001, ["advisor/claude"]);
 
-  // The record really did mint a mention object (else this gate proves nothing)...
-  const inSlots = [...c.doc.store.runs()]
-    .filter((r) => r.kind === "island")
-    .flatMap((r) => Object.values((r as { slots: Record<string, Doc> }).slots))
+  // The record really did mint a mention object (else this gate proves nothing) -- the thread
+  // island itself now lives in `c.doc.unplaced` (spec unplaced-islands §1.2, `buildComment` no
+  // longer places it in the store), so its slots are gathered from there, alongside any placed
+  // islands' slots (none in this fixture, but the walk stays general).
+  const islandSlots = [
+    ...[...c.doc.store.runs()].filter((r) => r.kind === "island").map((r) => r.slots),
+    ...[...c.doc.unplaced.values()].map((r) => r.slots),
+  ];
+  const inSlots = islandSlots
+    .flatMap((slots) => Object.values(slots as Record<string, Doc>))
     .flatMap((slot) => [...slot.store.runs()]);
   expect(inSlots.some((r) => r.kind === "inline-object"), "the reply minted a mention object").toBe(true);
   // ...and NOT at the top level, which is the property that keeps it off the surface.
