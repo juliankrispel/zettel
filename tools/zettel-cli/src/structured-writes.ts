@@ -273,7 +273,12 @@ export const touchingAgents = (
   for (const { env } of validTxns(txns)) {
     if (env.seq <= target.reading.through) continue;
     for (const op of env.ops) {
-      if (op.path !== undefined && op.path.length > 0) continue;
+      // Island-file is doc-level and carries no `path` at all -- it's always in scope for this
+      // root-doc-positions guard, same as any other op whose `path` is undefined/empty (matches
+      // the mount.ts/repairs.ts twins' `op.op === "island-file" ? op : ...` treatment). It never
+      // matches either branch below (not a splice, not a mark), so this is a no-op in practice --
+      // the narrowing exists so `.path` is never read on the one Op variant that lacks it.
+      if (op.op !== "island-file" && op.path !== undefined && op.path.length > 0) continue;
       if (op.op === "splice") {
         const deleted = op.deleteIds.some((id) => targetIds.has(serializePositionId(id)));
         const insertedInside = op.insert !== undefined && typeof op.insert.after !== "string" &&
