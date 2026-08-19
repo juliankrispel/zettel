@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serializePositionId, type PositionId } from "@zettel/model";
+import { Client } from "../../collab-proto/src/client-core.ts";
+import { readDir, writeTxn } from "../src/doc-io.ts";
+import { bodyReadings } from "../src/reading.ts";
 
 // Task 9: the per-verb mutation table's instrument. Every migrated write path (this slice
 // migrated `append/markdown`, `append/blocks`, `revise/flags`, `revise/batch` onto the canonical
@@ -194,6 +197,27 @@ const imageFile = (): string => {
   return path;
 };
 
+// A liveness watermark for the `remove` row, seat "zzz" — write-survivors.test.ts's own recipe
+// (`recordWith`), reused rather than reinvented. `pidCompare` is agent-NAME-first, and "zzz"
+// sorts ABOVE "julian" (this file's `cli` helper is hardcoded to seat "julian"), so a delete
+// immediately undone by "zzz" changes no text but leaves every position in the block's liveness
+// register held by "zzz" for the life of the record — a stamp seat "julian" can never outrank.
+// Goes around the CLI on purpose: this is SEEDING a pre-existing record state (a genuinely
+// concurrent stamp this single-process harness cannot construct any other way), not the thing
+// the row's `run()` tests. Offsets are computed the same way `cmdRemove` computes them
+// (`block.markerOffset` .. `block.to`), so the watermark covers exactly what a real `remove`
+// would try to delete.
+const watermark = (dir: string, handle: string): void => {
+  const { baseJson, txns } = readDir(dir);
+  const c = new Client("zzz", baseJson, txns);
+  const row = bodyReadings(c.doc).find((r) => r.handle === handle);
+  assert.ok(row, `watermark: no live block ${handle} in ${dir}`);
+  writeTxn(dir, c.deleteRange(row!.markerOffset, row!.to - row!.markerOffset, "test", 1));
+  const undone = c.undo("test", 2);
+  if (undone === null || "barrier" in undone) throw new Error("watermark: the delete must be undoable");
+  writeTxn(dir, undone.file);
+};
+
 // One row per path THIS SLICE migrated onto the canonical builder. The other CLI/browser paths
 // in docs/superpowers/audits/2026-08-15-builder-refusal-table.md are slice two's — their gate
 // cells are deliberately blank, not omitted.
@@ -327,6 +351,57 @@ const MIGRATED: ReadonlyArray<{
     run: (dir) => {
       const { handle } = seededBlock(dir, "alpha beta gamma");
       cli(["revise", dir, handle, "| a | b |\n|---|---|"]);
+    },
+  },
+  {
+    path: "remove",
+    // Class B (structured-writes slice two spec §2/§3): `deleteRange` (client-core.ts, blessed
+    // above `deleteRange`'s own definition) validates nothing itself -- the refusal `remove`
+    // actually depends on is `commit`'s liveness stale-guard (`blockedDeletes`, client-core.ts,
+    // blessed at its call site ~line 677). Constructed via the `watermark` helper above: seat
+    // "zzz" (which OUTRANKS this file's hardcoded "julian") stamps the block's positions with a
+    // delete-then-undo that changes no text, then seat "julian" tries a real `remove` of the same
+    // block. `requireBodyBlock` finds it live (nothing about the block's own reading changed), so
+    // the door builds a normal delete and the refusal comes from `commit`'s guard, not a
+    // door-side check -- this is the one row in the table that is genuinely NOT DEFAULT_MATCH
+    // because it is not the "Nothing was written." door-refusal shape at all, it is the guard's
+    // own `blockedDeleteRefusal` text (liveness-guard.ts).
+    match: /liveness stamp held by zzz, which outranks this seat/,
+    run: (dir) => {
+      const { handle } = seededBlock(dir, "watermarked paragraph");
+      watermark(dir, handle);
+      cli(["remove", dir, handle]);
+    },
+  },
+  {
+    path: "mark --set",
+    // Class B (spec §2/§3): `replaceMarkerMark` (client-core.ts, blessed above its own
+    // definition) is the named choke point for `mark --set`'s retire-then-add policy, but the
+    // structural-mark denylist this row actually exercises is DOOR-side BY DECISION, not
+    // something `replaceMarkerMark` failed to absorb: the spec's §3 closing paragraph rules it
+    // "the one named policy-at-the-door this table does not move" because relocating the check
+    // into `replaceMarkerMark` would change *browser* behaviour (no browser path calls
+    // `replaceMarkerMark` today, so the move is currently invisible -- yet the denylist's text
+    // names CLI verbs as remedies, which a non-CLI caller should never receive). "It stays at the
+    // door, recorded here as a decision rather than an oversight." Uses the shared DEFAULT_MATCH:
+    // the denylist's refusal (`index.ts:1653-1660`) ends "... Nothing was written."
+    run: (dir) => {
+      const { handle } = seededBlock(dir, "prose for mark set");
+      cli(["mark", dir, handle, "--set", "blockType=paragraph"]);
+    },
+  },
+  {
+    path: "mark --unset",
+    // Class B (spec §2/§3): `unsetMarkerMark` (client-core.ts, blessed above its own definition)
+    // refuses nothing itself -- by the time it is called, the door has already resolved a real
+    // `MarkOp` to retire, so there is nothing left to validate. The no-live-claim refusal this
+    // row exercises is DOOR-side per the per-verb table's own row for `mark --unset`: "door owns
+    // the four unset refusals (index.ts:1685-1707, incl. ambiguity refusal + read-before-write)".
+    // Uses the shared DEFAULT_MATCH: the no-live-claim refusal (`index.ts:1692-1697`) ends
+    // "... Nothing was written."
+    run: (dir) => {
+      const { handle } = seededBlock(dir, "prose for mark unset");
+      cli(["mark", dir, handle, "--unset", "nonexistent-mark-name"]);
     },
   },
 ];
