@@ -11,6 +11,9 @@ argument, the sorting rule) and the probe report `docs/threads-unplaced-probe-re
 correction). The probe's code is quarried as evidence throughout; none of it is inherited as an
 obligation.
 
+**Rename (2026-08-19, Julian):** the op kind `unplaced-add` is named `island-file` (pairs with
+`island-retire`); §13's older mentions read accordingly.
+
 **Settled, not re-litigated here:** the anchor carries margin placement and orphan handling.
 Measured in both directions — two records differing only in storage produce byte-identical
 `Thread` rows before an edit, after an anchor-moving edit, and after the anchored prose dies
@@ -52,21 +55,21 @@ export interface Doc {
   those are liveness-register fields, and exiting that register is the change's founding
   argument. Writers never set them on unplaced islands; readers never consult them there.
 
-### 1.2 One new op kind: `unplaced-add`
+### 1.2 One new op kind: `island-file`
 
 ```ts
 // packages/model/src/ops.ts
-export interface UnplacedAdd {
-  readonly op: "unplaced-add";
+export interface IslandFile {
+  readonly op: "island-file";
   readonly island: IslandRun;
 }
-export type Op = Splice | MarkChange | IslandChange | UnplacedAdd;
+export type Op = Splice | MarkChange | IslandChange | IslandFile;
 ```
 
 - No position, no path, no offsets, no `livenessId`. Applying it sets
   `unplaced[key(island.id)] = island`.
 - A duplicate add (id already present) is skipped with a **named receipt**
-  (`skip("unplaced-duplicate", …)` through the existing `SkipSink`). Differing-content
+  (`skip("island-file-duplicate", …)` through the existing `SkipSink`). Differing-content
   duplicates are unconstructible via the allocator (an id is minted once — a post-retirement
   second life mints a *fresh* id, §5); hostile duplicates are the quarantine layer's problem, as
   they already are for every other op.
@@ -155,7 +158,7 @@ treats it as the unmount it is, announced, per the browser-surface rule) and
 already confirmed exist; a throw there is a real bug surfacing, which is the desired behavior).
 
 Allocator observation is part of the seam's blast radius even though it is not a lookup:
-`idsInOp` (`txn-loop.ts`) gains an `unplaced-add` arm reusing `idsInRun` (which already walks
+`idsInOp` (`txn-loop.ts`) gains an `island-file` arm reusing `idsInRun` (which already walks
 island slots recursively). Without it, a live session receiving an unplaced filing **fails to
 observe the island's ids and can double-allocate**. Gated (§10, G12).
 
@@ -209,7 +212,7 @@ remains separately derivable from the op's transaction for any surface that hone
 
 - **`buildComment`** (`comments.ts:111`, the repo's one thread minter — `commentThreadIsland`
   has exactly one caller) stops splicing. New form: one transaction of
-  `[unplaced-add(island), anchor mark add]`. **No marginalia region marker is minted for new
+  `[island-file(island), anchor mark add]`. **No marginalia region marker is minted for new
   filings**; `findMarginalia`/`bodyEndOffset` and the whole 0.23.0 guard set stay, permanently,
   for the records that already have regions. After ship there is **no code path that can file a
   placed thread** — G3 asserts no `buildComment` transaction contains an island inside a splice.
@@ -232,12 +235,12 @@ remains separately derivable from the op's transaction for any surface that hone
 
 ## 5 · Undo — ADR 019 §5, applied to islands
 
-Ruling: *invert of an unplaced-add; retirement inverts per ADR 019 §5 — a fresh re-add, never a
+Ruling: *invert of an island-file; retirement inverts per ADR 019 §5 — a fresh re-add, never a
 resurrection.*
 
-- **`invert(unplaced-add)`** → `retireIsland(island.id, alloc'd id)`. The filing transaction's
+- **`invert(island-file)`** → `retireIsland(island.id, alloc'd id)`. The filing transaction's
   anchor-mark add inverts through the existing mark machinery. Undoing a filing is a retract.
-- **`invert(retire)`** → a **re-mint**: a fresh `unplaced-add` under a **new island id**, deep-
+- **`invert(retire)`** → a **re-mint**: a fresh `island-file` under a **new island id**, deep-
   copying the retired island's slots and props from `before.unplaced` (the map still holds it —
   retirement is a reading), plus a fresh anchor-mark add copying the retired anchor's type and
   span with `value` = the **new** handle. The old id stays in the retired set forever — the
@@ -280,7 +283,7 @@ one byte form (v2-with-empty-map is never emitted). The compaction freeze is unt
 here re-serializes any live record.
 
 **Wire twin** (`tools/collab-proto/src/txn-io.ts`): `opToPlain`/`plainToOp` learn
-`unplaced-add` — the op's `IslandRun` converts its slot `Doc`s through the existing
+`island-file` — the op's `IslandRun` converts its slot `Doc`s through the existing
 `docToBody`/`bodyToDoc`, i.e. `runToPlain`'s island arm applied to the op's island.
 `bodyToDoc`'s hard-coded `{ v: 1, ...body }` becomes version-by-key-presence to match the
 emission rule. Retirement needs nothing: it is a `MarkOp`, already on the wire. Envelope stays
@@ -293,7 +296,7 @@ through serialize/deserialize and through the wire twin to byte-identical re-ser
 
 `rebase.ts:80`'s narrowing (`mark`/`island` return early, everything else falls into
 `rebaseSplice`) stops compiling when the union widens — the compiler forces the arm. The arm is
-trivial (`unplaced-add` carries no offsets; retirement is a mark op, already trivial) and
+trivial (`island-file` carries no offsets; retirement is a mark op, already trivial) and
 **trivial is exactly what "fine by inspection" said, which is not inheritable** (ruling on §5).
 G8 is executable: an unplaced filing rebased over a concurrent body splice is returned
 unchanged *and* both application orders of the two transactions converge to identical docs —
@@ -320,11 +323,11 @@ store, markOps, and `unplaced` map all compared. Placed with the fuzz regression
 
 ## 9 · The changes pane — `tools/newsprint/web/activity.ts:76`
 
-`threadFromInsert` scans splice content for a `comment-thread` island; an unplaced-add is not a
+`threadFromInsert` scans splice content for a `comment-thread` island; an island-file is not a
 splice, so without this task the pane **goes blind to every new thread the day the new form
 ships** — the "resurrection is unannounced" family: a noticing seam must learn a new op shape
 the day that op ships. Mandatory in this slice (scope ruling), not a follow-up: a
-`threadFromUnplacedAdd` twin over the parsed op (`op.op === "unplaced-add"`,
+`threadFromIslandFile` twin over the parsed op (`op.op === "island-file"`,
 `island.islandType === "comment-thread"` → handle). This code reads *parsed JSON*, so the
 compiler cannot force it — the gate (G10) is the only tripwire: a new-form filing fixture must
 produce the same activity row a placed filing produces today.
@@ -340,7 +343,7 @@ apply to any fixture `.zettel` directories (own commit, explicit paths).
 |---|---|---|
 | G1 | Two fixture records differing only in storage → identical `Thread` rows: fresh, after an anchor-moving edit, after anchored-prose death (orphan collapses to a point, `to === from`, never `null`) | the anchor-carries-placement regression class; probe mutations 1–2 |
 | G2 | Vendored frozen pre-ship fixture record → `readThreads` and `read --comments` output **byte-identical** to today | reader-order drift; the born-under promise, read side |
-| G3 | Every `buildComment` transaction post-ship contains no island inside any splice; filing = `unplaced-add` + anchor mark | a placed thread sneaking back in |
+| G3 | Every `buildComment` transaction post-ship contains no island inside any splice; filing = `island-file` + anchor mark | a placed thread sneaking back in |
 | G4 | SWEEP: whole-body prose delete cannot touch an unplaced thread (no id for `deleteIds` to name) — **paired control**: same gesture on the placed fixture tombstones it with `removedWithText: true` | the gate passing for the wrong reason; the weird-machines class |
 | G5 | Retirement: idempotent, order-free, seat-symmetric (`advisor/claude` retiring `julian`'s thread ≡ the reverse); `deletedBy` = `pidCompare`-max retirer, both retirements effective | retirement becoming a liveness register; ruling 3 |
 | G6 | Undo: file→undo retracts; retract→undo re-mints (new handle, same conversation, same anchor span, **exactly one** live anchor mark valued with the new handle); old handle never returns to the default reading; redo retires again | resurrection; the §5 diffMarks/reMint cardinality hazard |
@@ -350,7 +353,7 @@ apply to any fixture `.zettel` directories (own commit, explicit paths).
 | G10 | Activity: new-form filing fixture produces the same changes-pane row as a placed filing | the blind noticing seam |
 | G11 | **The seam gate, ruling 1 verbatim:** a **second** reply carrying an **inline mark** into an unplaced thread — order preserved, mark offsets correct | probe mutations 6 & 8, the two that survived |
 | G12 | Allocator observation: a session applying an external unplaced filing observes the island's ids (no double-allocation) | the `idsInOp` gap |
-| G13 | Skip receipts: an op naming an absent island still skips with `island-absent`; a duplicate add skips with `unplaced-duplicate`; a builder aimed at an absent island throws `IslandAbsentError` | silent absence, all three costumes |
+| G13 | Skip receipts: an op naming an absent island still skips with `island-absent`; a duplicate add skips with `island-file-duplicate`; a builder aimed at an absent island throws `IslandAbsentError` | silent absence, all three costumes |
 
 **Mutation pass, required in fix rounds, not only branch-end** (the prove-the-gate-red-first
 discipline, at gate granularity): re-run the probe's mutations 6 (slot replaced instead of

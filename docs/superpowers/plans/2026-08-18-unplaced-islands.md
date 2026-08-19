@@ -8,7 +8,7 @@ unplaced, in a doc-level collection keyed by its id, anchored by reference to a 
 four pins).
 
 **Architecture:** One non-optional `unplaced: ReadonlyMap<string, IslandRun>` on `Doc`; one new
-op kind `unplaced-add`; retirement rides ADR 019 id-form mark `remove`s targeting the island id
+op kind `island-file`; retirement rides ADR 019 id-form mark `remove`s targeting the island id
 and folds via the existing `retiredSet`; one resolution seam (`findIsland`/`requireIsland`) in
 `packages/model` that every island lookup calls, absence refusing. Reader (`readThreads`) folds
 both storage forms through one row builder forever.
@@ -18,6 +18,8 @@ both storage forms through one row builder forever.
 
 ## Global Constraints
 
+- **Rename (2026-08-19, Julian):** the op kind `unplaced-add` is named `island-file` (pairs with
+  `island-retire`); §13's older mentions read accordingly.
 - **Spec sections are cited as §N; pins as Pin 1–4 (spec §13). Read the spec before Task 1.**
 - **Fixtures only — no live record is written by anything in this plan.** Fixture `.zettel`
   dirs and vendored frozen docs commit in their own commit (`records:`/`fixtures:` prefix),
@@ -136,22 +138,22 @@ gets `unplaced: new Map()` for now (Task 8 finishes it).
 
 ---
 
-### Task 2: the `unplaced-add` op kind
+### Task 2: the `island-file` op kind
 
 **Files:**
 - Modify: `packages/model/src/ops.ts` (Op union + `applyOp` arm), `packages/model/src/skip.ts`
   (new code), `packages/model/src/transaction.ts:37` (`opInvertible` — excluded for now),
   `packages/model/src/rebase.ts:78-84` (trivial arms; the REAL gate is Task 10)
-- Test: `packages/model/src/unplaced-add.test.ts` (create)
+- Test: `packages/model/src/island-file.test.ts` (create)
 
 **Interfaces:**
-- Produces: `interface UnplacedAdd { readonly op: "unplaced-add"; readonly island: IslandRun }`,
-  member of `Op`; `SkipCode` gains `"unplaced-duplicate"`. Consumed by Tasks 3–12.
+- Produces: `interface IslandFile { readonly op: "island-file"; readonly island: IslandRun }`,
+  member of `Op`; `SkipCode` gains `"island-file-duplicate"`. Consumed by Tasks 3–12.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
-// packages/model/src/unplaced-add.test.ts
+// packages/model/src/island-file.test.ts
 import { describe, test, expect } from "vitest";
 import { emptyDoc, apply, serializePositionId, pid, type Skip } from "./index.js";
 import type { IslandRun } from "./runs.js";
@@ -162,10 +164,10 @@ const island = (agent: string, counter: number): IslandRun => ({
 });
 const meta = { origin: "test", agent: "t" };
 
-describe("unplaced-add (spec §1.2)", () => {
-  test("applying unplaced-add puts the island in doc.unplaced under its serialized id", () => {
+describe("island-file (spec §1.2)", () => {
+  test("applying island-file puts the island in doc.unplaced under its serialized id", () => {
     const isl = island("a", 0);
-    const d = apply(emptyDoc(), { meta, ops: [{ op: "unplaced-add", island: isl }] });
+    const d = apply(emptyDoc(), { meta, ops: [{ op: "island-file", island: isl }] });
     expect(d.unplaced.get(serializePositionId(isl.id))).toEqual(isl);
     expect(d.store.liveLength()).toBe(0); // no position taken
   });
@@ -173,14 +175,14 @@ describe("unplaced-add (spec §1.2)", () => {
     const skips: Skip[] = [];
     const first = island("a", 0);
     const dupe = { ...island("a", 0), props: { hostile: true } };
-    let d = apply(emptyDoc(), { meta, ops: [{ op: "unplaced-add", island: first }] });
-    d = apply(d, { meta, ops: [{ op: "unplaced-add", island: dupe }] }, (s) => skips.push(s));
-    expect(skips).toEqual([expect.objectContaining({ code: "unplaced-duplicate" })]);
+    let d = apply(emptyDoc(), { meta, ops: [{ op: "island-file", island: first }] });
+    d = apply(d, { meta, ops: [{ op: "island-file", island: dupe }] }, (s) => skips.push(s));
+    expect(skips).toEqual([expect.objectContaining({ code: "island-file-duplicate" })]);
     expect(d.unplaced.get(serializePositionId(first.id))!.props).toEqual({});
   });
   test("two adds of different islands commute", () => {
-    const a = { op: "unplaced-add", island: island("a", 0) } as const;
-    const b = { op: "unplaced-add", island: island("b", 0) } as const;
+    const a = { op: "island-file", island: island("a", 0) } as const;
+    const b = { op: "island-file", island: island("b", 0) } as const;
     const ab = apply(apply(emptyDoc(), { meta, ops: [a] }), { meta, ops: [b] });
     const ba = apply(apply(emptyDoc(), { meta, ops: [b] }), { meta, ops: [a] });
     expect([...ab.unplaced.keys()].sort()).toEqual([...ba.unplaced.keys()].sort());
@@ -188,25 +190,25 @@ describe("unplaced-add (spec §1.2)", () => {
 });
 ```
 
-- [ ] **Step 2: Run** — Expected: FAIL (TS: `"unplaced-add"` not assignable to `Op`).
+- [ ] **Step 2: Run** — Expected: FAIL (TS: `"island-file"` not assignable to `Op`).
 
 - [ ] **Step 3: Implement**
 
 ```ts
 // ops.ts — after IslandChange:
-export interface UnplacedAdd {
-  readonly op: "unplaced-add";
+export interface IslandFile {
+  readonly op: "island-file";
   // The island being minted into the doc-level collection. No position, no path, no livenessId:
   // an unplaced island is outside the liveness register by construction (spec §1.2).
   readonly island: IslandRun;
 }
-export type Op = Splice | MarkChange | IslandChange | UnplacedAdd;
+export type Op = Splice | MarkChange | IslandChange | IslandFile;
 
 // applyOp — new arm BEFORE the splice fallthrough (after the island arm):
-if (op.op === "unplaced-add") {
+if (op.op === "island-file") {
   const k = serializePositionId(op.island.id);
   if (doc.unplaced.has(k))
-    return skip("unplaced-duplicate", `unplaced-add for ${k}: id already present`);
+    return skip("island-file-duplicate", `island-file for ${k}: id already present`);
   const unplaced = new Map(doc.unplaced);
   unplaced.set(k, op.island);
   return { store: doc.store, markOps: doc.markOps, unplaced };
@@ -216,23 +218,23 @@ if (op.op === "unplaced-add") {
 `skip.ts`: add to the union with this comment:
 
 ```ts
-  // An unplaced-add naming an id the collection already holds. Ids are minted once (one
+  // An island-file naming an id the collection already holds. Ids are minted once (one
   // allocator counter space per agent; a post-retirement second life mints a FRESH id), so a
   // duplicate is redelivery or hostility — either way the first value stands and we say so.
-  | "unplaced-duplicate"
+  | "island-file-duplicate"
 ```
 
 `rebase.ts`: widen both early-returns —
-`if (op.op === "mark" || op.op === "island" || op.op === "unplaced-add") return op;` and the
-same for `o.op` (an `unplaced-add` carries no offsets; nothing to transform — the convergence
+`if (op.op === "mark" || op.op === "island" || op.op === "island-file") return op;` and the
+same for `o.op` (an `island-file` carries no offsets; nothing to transform — the convergence
 gate for this claim is Task 10, not this line). `transaction.ts:37` `opInvertible`: leave
-`unplaced-add` OUT for now — invert barriers whole-txn on it, which is honest until Task 9
-implements the real inverse. Add `// Task 9 adds "unplaced-add"` beside it.
+`island-file` OUT for now — invert barriers whole-txn on it, which is honest until Task 9
+implements the real inverse. Add `// Task 9 adds "island-file"` beside it.
 
 - [ ] **Step 4: Run** — the new file green; then `npx vitest run packages/model` (245+ green,
   no regressions); `tsc -b` clean.
 
-- [ ] **Step 5: Commit** — `git commit -m "model: unplaced-add op kind (spec §1.2), G13 duplicate receipt"`.
+- [ ] **Step 5: Commit** — `git commit -m "model: island-file op kind (spec §1.2), G13 duplicate receipt"`.
 
 ---
 
@@ -270,7 +272,7 @@ const isl = (agent: string, c: number): IslandRun => ({
 });
 const meta = { origin: "test", agent: "t" };
 const placedDoc = (i: IslandRun) => ({ store: arrayStore([i]), markOps: [], unplaced: new Map() });
-const unplacedDoc = (i: IslandRun) => apply(emptyDoc(), { meta, ops: [{ op: "unplaced-add", island: i }] });
+const unplacedDoc = (i: IslandRun) => apply(emptyDoc(), { meta, ops: [{ op: "island-file", island: i }] });
 
 describe("the resolution seam (spec §2)", () => {
   test("finds a placed island, placement 'placed'", () => {
@@ -398,10 +400,10 @@ the barrier behavior above it is unchanged.
   `packages/view-dom/src/mount.host-gone.test.ts` (create)
 
 **Interfaces:**
-- Consumes: `findIslandAt`, `IslandAbsentError`, `UnplacedAdd` (Tasks 2–3).
+- Consumes: `findIslandAt`, `IslandAbsentError`, `IslandFile` (Tasks 2–3).
 
 - [ ] **Step 1: Write the failing tests.** G12 (allocator observation): build a transaction
-  `{ op: "unplaced-add", island }` whose island's `body` slot contains a text run minted at
+  `{ op: "island-file", island }` whose island's `body` slot contains a text run minted at
   `pid("peer", 5)`; feed it through the loop's external-apply path (mirror the fixture style of
   the existing tests in `txn-loop` test files beside it); assert the session allocator's next
   allocation from agent `"peer"`'s observation is > 5 — i.e. `alloc.observe` saw the slot ids.
@@ -418,7 +420,7 @@ the barrier behavior above it is unchanged.
   the observation layer says nothing because there is nothing*). `idsInOp` gains:
 
 ```ts
-} else if (op.op === "unplaced-add") {
+} else if (op.op === "island-file") {
   ids.push(...idsInRun(op.island)); // idsInRun already walks island slots + slot markOps recursively
 }
 ```
@@ -508,7 +510,7 @@ describe("island retirement rides markOps (spec §1.3)", () => {
   `packages/marginalia/src/pre-ship-reading.test.ts` (create)
 
 **Interfaces:**
-- Consumes: `findIsland`, `requireIsland`, `retirerOf`, `retiredSet`, `UnplacedAdd`.
+- Consumes: `findIsland`, `requireIsland`, `retirerOf`, `retiredSet`, `IslandFile`.
 - Produces: `readThreads(doc)` reading both forms; `Thread` row type UNCHANGED. Row order:
   placed rows in document order (today's, byte-stable), then unplaced rows by
   `(anchor.from, pidCompare(parsed handle))`, null-anchor rows last within the unplaced block.
@@ -528,7 +530,7 @@ describe("island retirement rides markOps (spec §1.3)", () => {
 // unplaced-threads.test.ts — fixture vocabulary: two docs, storage the ONLY variable.
 // placedFixture(): body "hello world…" + comment mark [1,6) + placed comment-thread island in a
 //   marginalia region (build with current placed helpers: marker + island splice + commentMark).
-// unplacedFixture(): SAME body, SAME mark bytes, island via {op:"unplaced-add"} instead.
+// unplacedFixture(): SAME body, SAME mark bytes, island via {op:"island-file"} instead.
 // Quarry the probe's fixtures (branch cc/threads-unplaced-probe, probe-unplaced.test.ts) for the
 // exact run/anchor construction, re-typed against the merged model.
 
@@ -597,17 +599,17 @@ out.push(...unplacedRows);
 
 **Interfaces:**
 - Consumes: `requireIsland`, `findIsland`, `retireIsland`, `IslandAbsentError`.
-- Produces: `buildComment` mints `[UnplacedAdd, anchor MarkChange]` — signatures of all
+- Produces: `buildComment` mints `[IslandFile, anchor MarkChange]` — signatures of all
   builders UNCHANGED (callers in mount.ts, editor.ts, client-core.ts, gloss-command.ts compile
   untouched).
 
 - [ ] **Step 1: Write the failing gates**
 
 ```ts
-test("G3 + Pin 4, one gate: filing = unplaced-add + anchor mark, and NO island inside any splice", () => {
+test("G3 + Pin 4, one gate: filing = island-file + anchor mark, and NO island inside any splice", () => {
   const { txn, handle } = buildComment(doc, "cc/t" as AgentId, alloc, 1, 6);
   // POSITIVE control on values only the filing can mint (Pin 4):
-  const adds = txn.ops.filter((o) => o.op === "unplaced-add");
+  const adds = txn.ops.filter((o) => o.op === "island-file");
   expect(adds).toHaveLength(1);
   expect(adds[0]!.island.islandType).toBe("comment-thread");
   expect(serializePositionId(adds[0]!.island.id)).toBe(handle);
@@ -634,7 +636,7 @@ test("setResolved and react reach an unplaced thread (island op through the seam
 - [ ] **Step 2: Run** — FAIL (buildComment still splices).
 - [ ] **Step 3: Implement** per spec §4 (code in spec + §1.3): `buildComment` drops
   `findMarginalia`/marker/`spliceAt`, becomes
-  `tx(meta("comment", agent), { op: "unplaced-add", island }, mark)` — **`findMarginalia`,
+  `tx(meta("comment", agent), { op: "island-file", island }, mark)` — **`findMarginalia`,
   `marginaliaOffset`, `bodyEndOffset` and the placed reading all STAY** (0.23.0 guards are
   permanent). `applyToSlot` body unchanged in shape — with Task 3 in the model, `apply` now
   folds the splice into the unplaced island and `bodyDocOf` (already migrated, Task 6) reads it
@@ -663,7 +665,7 @@ test("setResolved and react reach an unplaced thread (island op through the seam
 **Interfaces:**
 - Produces: `serialize` emits `v:1`/no key when `unplaced.size === 0` (byte-identical to today),
   `v:2` + `unplaced: Record<serializedId, serializedIslandRun>` when non-empty; `deserialize`
-  accepts 1 and 2; `opToPlain`/`plainToOp` carry `unplaced-add`; `bodyToDoc` picks `v` by key
+  accepts 1 and 2; `opToPlain`/`plainToOp` carry `island-file`; `bodyToDoc` picks `v` by key
   presence.
 
 - [ ] **Step 1: Failing gates (G7):**
@@ -675,7 +677,7 @@ test("v1 emission for unplaced-free docs is byte-identical to the frozen fixture
 });
 test("a doc carrying an unplaced island round-trips at v2, canonically (serialize∘deserialize∘serialize is identity)", …);
 test("v2 with no unplaced key deserializes to an empty map; v3 refuses loudly with the version in the message", …);
-test("wire: an unplaced-add op (island with a populated body slot + slot marks) round-trips txnToJson∘txnFromJson to byte-identical re-serialization", …);
+test("wire: an island-file op (island with a populated body slot + slot marks) round-trips txnToJson∘txnFromJson to byte-identical re-serialization", …);
 ```
 
 - [ ] **Step 2: Run** — first test PASSES pre-change (baseline), rest FAIL.
@@ -701,7 +703,7 @@ export const serialize = (d: Doc): string => {
 ```
 
 `txn-io.ts`: `opToPlain` gains
-`op.op === "unplaced-add" ? { ...op, island: runToPlain(op.island) } :` before the splice arm;
+`op.op === "island-file" ? { ...op, island: runToPlain(op.island) } :` before the splice arm;
 `plainToOp` the mirror with `plainToRun`; `bodyToDoc` becomes
 `deserialize(JSON.stringify({ v: (b as {unplaced?: unknown}).unplaced !== undefined ? 2 : 1, ...(b as object) }))`.
 
@@ -741,11 +743,11 @@ test("G6: never a resurrection — the OLD handle stays out of the default readi
 test("a retire of an island whose type lacks reMint inverts as a graceful barrier (existing posture)", …);
 ```
 
-- [ ] **Step 2: Run** — FAIL (invert barriers on unplaced-add).
+- [ ] **Step 2: Run** — FAIL (invert barriers on island-file).
 - [ ] **Step 3: Implement.**
-  - `opInvertible` gains `|| op.op === "unplaced-add"`.
+  - `opInvertible` gains `|| op.op === "island-file"`.
   - Invert loop, new arms:
-    - `op.op === "unplaced-add"` → `spliceInvs.push(retireIsland(op.island.id, a.alloc(1)[0]!))`.
+    - `op.op === "island-file"` → `spliceInvs.push(retireIsland(op.island.id, a.alloc(1)[0]!))`.
     - `op.op === "mark" && op.markOp.action === "remove" && op.markOp.target !== undefined`:
       resolve `findIsland(states[i], op.markOp.target)`; **extend the `states` precondition** so
       the pre-op docs array is built whenever the txn contains an island op OR an id-form remove.
@@ -774,7 +776,7 @@ reMint: (doc, island, alloc) => {
   const anchor = doc.markOps.find((op) =>
     op.type === COMMENT_MARK && op.action === "add" && op.value === oldHandle && isLiveClaim(op, retired));
   const [newId, anchorOpId] = alloc.alloc(2);
-  const ops: Op[] = [{ op: "unplaced-add", island: { ...island, id: newId! } }];
+  const ops: Op[] = [{ op: "island-file", island: { ...island, id: newId! } }];
   const claimedTargets: PositionId[] = [];
   if (anchor) {
     ops.push({ op: "mark", markOp: { id: anchorOpId!, type: COMMENT_MARK, action: "add",
@@ -804,16 +806,16 @@ reMint: (doc, island, alloc) => {
 - Create: `packages/fuzz/src/regressions/002-unplaced-rebase-convergence.test.ts`
   (mirror the harness of `001-coincident-insert-tiebreak.test.ts` in the same directory)
 
-- [ ] **Step 1: Write the gate (G8):** transaction A = an unplaced filing (`unplaced-add` +
+- [ ] **Step 1: Write the gate (G8):** transaction A = an unplaced filing (`island-file` +
   anchor mark over [1,6)); transaction B = a concurrent body splice inserting 4 chars at
-  offset 0 by another agent. Assert: (a) `rebase(A, B)` returns A's `unplaced-add` byte-identical
+  offset 0 by another agent. Assert: (a) `rebase(A, B)` returns A's `island-file` byte-identical
   (`toEqual` on the op); (b) apply A-then-B and B-then-A from the same base:
   `serialize(dAB) === serialize(dBA)` — store, markOps, AND the map, compared as canonical bytes;
   (c) the thread row's anchor in both orders reflects B's insert (from = 5).
 - [ ] **Step 2: Run** — must PASS immediately (the arm landed in Task 2). **This gate must still
-  be proven red, twice, for two different reasons:** (a) delete the `op.op === "unplaced-add"`
+  be proven red, twice, for two different reasons:** (a) delete the `op.op === "island-file"`
   clause from `rebase.ts`'s early-return — the compile error that results is the proof the gate
-  is compiler-backed (record the TS error code); restore. (b) mutate `applyOp`'s `unplaced-add`
+  is compiler-backed (record the TS error code); restore. (b) mutate `applyOp`'s `island-file`
   arm to return `doc` unchanged (skip the map write) — the convergence clause must red because
   neither order carries the thread; restore from pristine. A gate that cannot be made to fail
   is decoration.
@@ -830,7 +832,7 @@ reMint: (doc, island, alloc) => {
   (follow the sibling activity tests' harness), rail-order test beside the threads tests
 
 - [ ] **Step 1: Failing gates:**
-  - **G10:** a parsed txn whose ops are `[{op:"unplaced-add", island:{kind:"island",
+  - **G10:** a parsed txn whose ops are `[{op:"island-file", island:{kind:"island",
     islandType:"comment-thread", id:{agent:"cc/t",counter:0}, …}}, {op:"mark", …}]` classifies
     with the SAME activity shape (thread-opened, same handle string) as the vendored placed-form
     filing txn beside it in the fixture — assert both classifications equal each other, not just
@@ -840,10 +842,10 @@ reMint: (doc, island, alloc) => {
 - [ ] **Step 2: Run** — G10 FAILS (pane blind). **Step 3: Implement:**
 
 ```ts
-/** A newly opened UNPLACED thread (spec §9): an unplaced-add is not a splice, and a noticing
+/** A newly opened UNPLACED thread (spec §9): an island-file is not a splice, and a noticing
  *  seam must learn a new op shape the day that op ships. */
-const threadFromUnplacedAdd = (op: Record<string, unknown>): string | undefined => {
-  if (op["op"] !== "unplaced-add") return undefined;
+const threadFromIslandFile = (op: Record<string, unknown>): string | undefined => {
+  if (op["op"] !== "island-file") return undefined;
   const island = op["island"];
   if (!isRecord(island) || island["islandType"] !== "comment-thread") return undefined;
   return handleOf(island["id"]);
@@ -851,12 +853,12 @@ const threadFromUnplacedAdd = (op: Record<string, unknown>): string | undefined 
 ```
 
 wired into `classifyTxnActivity`'s loop at the same precedence as `threadFromInsert`
-(`const opened = threadFromInsert(raw) ?? threadFromUnplacedAdd(raw);`). Rail: append
+(`const opened = threadFromInsert(raw) ?? threadFromIslandFile(raw);`). Rail: append
 `|| pidCompare(parsePositionId(a.handle), parsePositionId(b.handle))` to the anchor sort's
 comparator.
 
 - [ ] **Step 4: Run** — green; newsprint unit suite; e2e with `ZETTEL_NO_BROWSER=1` (only the 3
-  known reds). **Step 5: Red-first** — remove the `?? threadFromUnplacedAdd(raw)`: G10 red;
+  known reds). **Step 5: Red-first** — remove the `?? threadFromIslandFile(raw)`: G10 red;
   restore. Commit.
 
 ---
@@ -875,7 +877,7 @@ comparator.
 
 - [ ] **Step 1: Failing gates:**
   - **G9 (mixed record, write side):** over the vendored mixed record — `zettel comment` files a
-    NEW thread (assert the new txn file's ops contain `"op":"unplaced-add"` and no island in any
+    NEW thread (assert the new txn file's ops contain `"op":"island-file"` and no island in any
     splice — Pin 4 shape again, at the file level); `zettel reply` works against BOTH the old
     placed handle and the new unplaced one; `zettel read <dir> --comments` lists BOTH with
     identical row treatment; `zettel resolve` and the retract verb work on the unplaced one.
@@ -918,7 +920,7 @@ run at GATE granularity (name the exact failing test, not the suite):
 - [ ] Probe mutation 8 re-run — G11 inline-mark clause red.
 - [ ] Delete the unplaced fold in `readThreads` — G1 red, G2 green.
 - [ ] Ignore retirement (make the fold's `dead` always false) — G5 read-half red.
-- [ ] Drop `threadFromUnplacedAdd` wiring — G10 red.
+- [ ] Drop `threadFromIslandFile` wiring — G10 red.
 - [ ] Drop the Pin 2 `opsForDiff` filter — G6 cardinality red with two live anchors.
 - [ ] Drop the `idsInOp` unplaced arm — G12 red.
 - [ ] Always-emit `unplaced: {}` in `docBody` — G2 + G7 byte gates red.
@@ -946,5 +948,5 @@ run at GATE granularity (name the exact failing test, not the suite):
   fallout beyond the census; Pin 1 sweep surplus; fuzz objection to re-mint id recurrence).
 - **Type consistency:** `IslandHit`/`findIsland`/`findIslandAt`/`requireIsland` (T3) match every
   later use; `retireIsland(islandId, opId, span?)` (T5) matches T7/T9 calls; `reMint` signature
-  (T9 hook) matches the facet impl; `UnplacedAdd.island` (T2) matches T8's wire code and T11's
+  (T9 hook) matches the facet impl; `IslandFile.island` (T2) matches T8's wire code and T11's
   untyped reader.
