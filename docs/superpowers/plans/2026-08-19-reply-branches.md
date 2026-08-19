@@ -32,8 +32,12 @@ test runner for `tools/zettel-cli` (`node --import tsx --test`) and `tools/butle
   dangling distinction until the comments-JSON follow-up exists — load-bearing for machines,
   gated by Task 7's rendering gate. The comments-JSON follow-up is filed as a task-board row
   BEFORE this branch merges, not left in this plan's margin.
-- Execution: parked until Julian rules on ordering vs structured-writes slice two; when it
-  runs, subagent-driven — fresh subagent per task, review between.
+- Execution: subagent-driven — fresh subagent per task, review between.
+- **Ordering ruling (Julian, with the advisor, 2026-08-19): PARKED pending structured-writes
+  slice two.** Before executing, rebase-check Tasks 2 and 6 against the canonical builder
+  (`buildReplyRich` and the edit-reply retire path will have migrated) and re-verify every
+  file:line reference in this plan. The spec's decisions are shape-level and survive untouched;
+  only this plan's mechanics need the pass.
 
 ## Global Constraints
 
