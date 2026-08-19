@@ -33,22 +33,51 @@ const insertFromPlus = async (page: Page, block: Locator): Promise<void> => {
 test("the plus belongs to the typing caret, not mouse hover", async ({ page }) => {
   const session = await open(page);
   try {
+    await page.evaluate(() => {
+      document.body.style.minHeight = "180vh";
+      const editor = document.querySelector<HTMLElement>("#editor");
+      if (editor !== null) editor.style.marginTop = "22rem";
+    });
     const paragraph = page.locator("#editor p").first();
     const plus = page.getByRole("button", { name: "Open block menu" });
     await paragraph.hover();
     await expect(plus).toBeHidden();
 
     await paragraph.click();
+    await page.keyboard.type("Caret");
+    await page.waitForTimeout(300);
+    await expect(plus).toBeHidden();
     await expect(plus).toBeVisible();
+    await expect(plus.locator("xpath=..")).toHaveClass(/is-caret-pin/);
     // Let the shell's 120ms reveal transition settle before comparing geometry; otherwise the
     // same fixed position reports two transient translated y values.
     await page.waitForTimeout(150);
     const before = await plus.boundingBox();
     const editor = await page.locator("#editor").boundingBox();
     if (before === null || editor === null) throw new Error("caret plus geometry is unavailable");
+    const caretBefore = await page.evaluate(() => {
+      const range = window.getSelection()?.getRangeAt(0);
+      if (range === undefined) return null;
+      const rect = range.getBoundingClientRect();
+      return { left: rect.left, top: rect.top };
+    });
+    if (caretBefore === null) throw new Error("typing caret geometry is unavailable");
+    expect(Math.abs(before.x + before.width / 2 - caretBefore.left)).toBeLessThan(2);
+    expect(Math.abs(before.y + before.height + 8 - caretBefore.top)).toBeLessThan(3);
+
+    await page.evaluate(() => window.scrollBy(0, 100));
+    await expect.poll(async () => (await plus.boundingBox())?.y).toBeCloseTo(before.y - 100, 0);
+    const afterScroll = await plus.boundingBox();
+    if (afterScroll === null) throw new Error("caret plus disappeared while scrolling");
     await page.mouse.move(editor.x + editor.width - 10, editor.y + editor.height - 10, { steps: 8 });
     const after = await plus.boundingBox();
-    expect(after).toEqual(before);
+    expect(after).toEqual(afterScroll);
+
+    await page.keyboard.press("ArrowLeft");
+    await expect(plus).toBeHidden();
+    await page.waitForTimeout(300);
+    await expect(plus).toBeHidden();
+    await expect(plus).toBeVisible();
   } finally {
     await session.stop();
   }

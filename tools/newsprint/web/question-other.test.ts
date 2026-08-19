@@ -16,7 +16,10 @@ test("Other expands and submits inline without navigating to the comments pane",
   expect(input).toBe(document.activeElement);
   input.value = "Try later";
   input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "Try later" }));
-  slot.querySelector("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+  expect(submit).not.toHaveBeenCalled();
+  expect(slot.querySelector("form")).not.toBeNull();
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 
   expect(submit).toHaveBeenCalledWith("Try later");
   expect(slot.querySelector("form")).toBeNull();

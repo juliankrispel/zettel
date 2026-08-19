@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.33.2
+
+- Newsprint's caret plus now waits for 600 ms of typing-caret stillness before fading in as a
+  pin above the caret. It remeasures while the viewport scrolls or resizes, hides while the caret
+  is offscreen, and returns to the same caret when it comes back into view.
+- Pressing Enter in a question's Other field now explicitly submits the free-text answer while
+  preserving IME composition.
+
 ## 0.33.1
 
 - Newsprint's plus affordance now follows the collapsed typing caret instead of mouse hover, and

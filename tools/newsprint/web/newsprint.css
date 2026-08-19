@@ -922,7 +922,7 @@ body.is-left-collapsed #contents { display: none; }
 
 /* Presentation-only block/table doors. They live on body, outside #editor, because anything
    inside the editor is record DOM owned by reconcile. They are Preact roots fixed to measured
-   document geometry, the same containment rule as the selection toolbar. */
+   viewport geometry, the same containment rule as the selection toolbar. */
 .block-menu-shell,
 .table-tools,
 .question-tools {
@@ -964,6 +964,20 @@ body.is-left-collapsed #contents { display: none; }
   color: var(--ink);
   outline: 2px solid rgb(var(--accent-rgb) / 0.2);
   outline-offset: 2px;
+}
+.block-menu-shell.shows-plus.is-caret-pin::after {
+  content: "";
+  position: absolute;
+  left: var(--caret-pin-x, 15px);
+  top: calc(100% - 1px);
+  width: 1px;
+  height: 9px;
+  background: rgb(var(--accent-rgb) / 0.42);
+  pointer-events: none;
+}
+.block-menu-shell.shows-plus.is-caret-pin.is-below-caret::after {
+  top: auto;
+  bottom: calc(100% - 1px);
 }
 .block-menu {
   box-sizing: border-box;
