@@ -227,7 +227,9 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
     const facet = islandType ? getIslandModel(islandType) : undefined;
     if (facet?.idsInChange) ids.push(...facet.idsInChange(op.change));
   } else if (op.op === "unplaced-add") {
-    // Unplaced islands carry no position ids; nothing for the allocator.
+    // A brand-new island entering the record via the doc-level collection — same clock-advance
+    // obligation as an inserted island run: observe its id and every id its slots carry.
+    ids.push(...idsInRun(op.island));
   }
   if (op.op !== "unplaced-add" && op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;

@@ -61,6 +61,7 @@ const liveSlots = (r: IslandRun): { slotId: string; slotDoc: Doc }[] =>
 
 const prefixPath = (t: Transaction, path: Path): Transaction => ({
   ...t,
+  // Unplaced-add is doc-level: no path to prefix (see mount.ts's host-binding twin).
   ops: t.ops.map((op): Op => op.op === "unplaced-add" ? op : ({ ...op, path: [...path, ...(op.path ?? [])] })),
 });
 
