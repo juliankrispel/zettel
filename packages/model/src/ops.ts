@@ -6,6 +6,7 @@ import type { MarkOp } from "./marks.js";
 import type { Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
 import type { Skip, SkipSink } from "./skip.js";
+import { findIsland } from "./resolve-island.js";
 
 export type InsertRef = PositionId | "doc-start";
 
@@ -63,13 +64,19 @@ export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
   const path = op.path ?? [];
   if (path.length > 0) {
     const [step, ...rest] = path;
-    const runs = [...doc.store.runs()];
-    const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
-    if (idx < 0) return skip("island-absent", `path step names island ${step!.islandId.agent}@${step!.islandId.counter}, not in doc`);
-    const isl = runs[idx] as IslandRun;
+    const hit = findIsland(doc, step!.islandId);
+    if (hit === undefined) return skip("island-absent", `path step names island ${step!.islandId.agent}@${step!.islandId.counter}, not in doc`);
+    const isl = hit.island;
     const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [], unplaced: new Map() };
     const newSlot = applyOp(slot, { ...op, path: rest }, onSkip);
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
+    // An UNPLACED hit folds back into a COPIED unplaced map (the store is untouched — the
+    // island has no position). A PLACED hit keeps the existing replaceRun path-copy.
+    if (hit.placement === "unplaced") {
+      const unplaced = new Map(doc.unplaced);
+      unplaced.set(serializePositionId(isl.id), updatedIsland);
+      return { store: doc.store, markOps: doc.markOps, unplaced };
+    }
     // replaceRun (Task 5): path-copies only the island's own chunk/leaf — the outer store
     // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version
     // (M2 verdict §5). Do NOT rebuild via arrayStore(runs) — that flattens the whole store.
@@ -79,13 +86,16 @@ export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
 
   if (op.op === "island") {
-    const runs = [...doc.store.runs()];
-    const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
-    if (idx < 0) return skip("island-absent", `op targets island ${op.islandId.agent}@${op.islandId.counter}, not in doc`);
-    const islandType = (runs[idx] as IslandRun).islandType;
-    const facet = getIslandModel(islandType);
-    if (!facet) return skip("unregistered-island-type", islandType);
-    const updatedIsland = facet.applyChange(runs[idx] as IslandRun, op.change);
+    const hit = findIsland(doc, op.islandId);
+    if (hit === undefined) return skip("island-absent", `op targets island ${op.islandId.agent}@${op.islandId.counter}, not in doc`);
+    const facet = getIslandModel(hit.island.islandType);
+    if (!facet) return skip("unregistered-island-type", hit.island.islandType);
+    const updatedIsland = facet.applyChange(hit.island, op.change);
+    if (hit.placement === "unplaced") {
+      const unplaced = new Map(doc.unplaced);
+      unplaced.set(serializePositionId(hit.island.id), updatedIsland);
+      return { store: doc.store, markOps: doc.markOps, unplaced };
+    }
     return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps, unplaced: doc.unplaced };
   }
 

@@ -1,11 +1,12 @@
-import { pidEquals, type AgentId, type PositionId, type Allocator } from "./ids.js";
+import type { AgentId, PositionId, Allocator } from "./ids.js";
 import type { Doc } from "./doc.js";
-import type { IslandRun, Run } from "./runs.js";
+import type { Run } from "./runs.js";
 import { applyOp, type Op, type Splice } from "./ops.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
-import { docAtPath, type Path } from "./islands.js";
+import type { Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
 import type { SkipSink } from "./skip.js";
+import { findIslandAt } from "./resolve-island.js";
 
 export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
@@ -38,11 +39,12 @@ export const opInvertible = (op: Op): boolean => op.op === "splice" || op.op ===
 
 // Resolve the IslandRun `islandId` names, walking `path` first (mirrors how `applyOp`
 // reaches a path-scoped island op in ops.ts) — read-only, used by `invert` to fetch the
-// PRE-op island state each island op's inverse is computed against.
-const findIslandRun = (doc: Doc, path: Path | undefined, islandId: PositionId): IslandRun | undefined => {
-  const d = path && path.length ? docAtPath(doc, path) : doc;
-  return [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && pidEquals(r.id, islandId));
-};
+// PRE-op island state each island op's inverse is computed against. Delegates to the
+// resolution seam's non-throwing walk: `invert`'s named outcome for a vanished island
+// (mid-flight delete, or a path step that no longer resolves) is the graceful barrier
+// below, not a thrown IslandAbsentError — so this stays `findIslandAt(...)?.island`.
+const findIslandRun = (doc: Doc, path: Path | undefined, islandId: PositionId) =>
+  findIslandAt(doc, path, islandId)?.island;
 
 // Invert a single splice. The inverse of an INSERT is a delete of the inserted ids;
 // the inverse of a DELETE is a REVIVE of the deleted ids — NOT a re-insertion of
