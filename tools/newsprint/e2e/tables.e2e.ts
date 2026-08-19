@@ -289,10 +289,8 @@ test("table insertion and structural tools are reachable without a pointer", asy
     await expect(table).toHaveClass(/is-table-selected/);
     await expect.poll(() => page.evaluate(() => {
       const selection = window.getSelection();
-      if (selection === null || selection.rangeCount !== 1) return false;
-      const range = selection.getRangeAt(0);
-      return range.endOffset === range.startOffset + 1
-        && range.startContainer.childNodes[range.startOffset] instanceof HTMLTableElement;
+      return document.activeElement instanceof HTMLTableElement
+        && selection?.rangeCount === 0;
     })).toBe(true);
   } finally {
     await session.stop();
@@ -319,6 +317,53 @@ test("a whole-table selection is atomic and Delete removes it as one undoable bl
 
     await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
     await expect(editor.locator("table[data-z-island]")).toBeVisible();
+  } finally {
+    await session.stop();
+  }
+});
+
+test("table outline, gutter, and Shift+Down select the table without a text range; Enter creates prose below", async ({ page }) => {
+  const session = await open(page);
+  try {
+    const editor = page.locator("#editor");
+    await editor.click();
+    await page.keyboard.type("Before");
+    await insertFromPlus(page, editor.locator("p").first());
+    const table = editor.locator("table[data-z-island]");
+    const before = editor.locator(":scope > [data-z]").filter({ hasText: "Before" }).first();
+    await expect(table).toBeVisible();
+
+    await before.evaluate((block) => {
+      const text = block.firstChild;
+      if (!(text instanceof Text)) throw new Error("preceding paragraph has no text");
+      (block.parentElement as HTMLElement).focus();
+      window.getSelection()?.setPosition(text, text.length);
+    });
+    await page.keyboard.press("Shift+ArrowDown");
+    await expect(table).toHaveClass(/is-table-selected/);
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.rangeCount)).toBe(0);
+
+    const box = await table.boundingBox();
+    if (box === null) throw new Error("table outline did not render");
+    await before.click();
+    await page.mouse.click(box.x + 2, box.y + box.height / 2);
+    await expect(table).toHaveClass(/is-table-selected/);
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.rangeCount)).toBe(0);
+
+    await before.click();
+    await page.mouse.click(box.x - 5, box.y + box.height / 2);
+    await expect(table).toHaveClass(/is-table-selected/);
+    await expect.poll(() => page.evaluate(() => ({
+      rangeCount: window.getSelection()?.rangeCount,
+      tableFocused: document.activeElement instanceof HTMLTableElement,
+    }))).toEqual({ rangeCount: 0, tableFocused: true });
+
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("After");
+    await expect.poll(() => table.evaluate((node) => {
+      const owner = node.closest<HTMLElement>("[data-z]");
+      return owner?.nextElementSibling?.textContent;
+    })).toBe("After");
   } finally {
     await session.stop();
   }

@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.36.0
+
+- Tables can now be selected as atomic blocks by clicking their outer outline or nearby gutter,
+  without creating a browser text selection or edge caret. Shift+Down from the preceding block
+  selects the table, and Enter on a selected table inserts an immediately editable paragraph below.
+- Whole-table Delete and Backspace now travel through editor history, so deletion, undo, and redo
+  remain structural operations even though table selection no longer relies on a DOM range.
+- Adjacent lists now coalesce when a matching bullet, numbered, or checklist item bridges them.
+  Bullet lists and checklists remain separate despite sharing the same internal container type.
+
 ## 0.35.1
 
 - Editing-mode arrow keys now stop at a table-cell boundary before Chromium can move focus away

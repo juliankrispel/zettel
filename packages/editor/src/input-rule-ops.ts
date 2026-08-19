@@ -11,7 +11,7 @@ import {
   parsePositionId, spliceAt, turnInto, indent, addMark, marker, text, readingOf,
   type Doc, type Op, type Allocator,
 } from "@zettel/model";
-import { canContain } from "@zettel/projection";
+import { adjacentCompatibleLists, canContain, mergeListIntoOps, type ListFamily } from "@zettel/projection";
 import type { InputRule } from "./input-rules.js";
 
 // `list-item` is the child of BOTH list containers — what makes an item ordered is the
@@ -20,6 +20,9 @@ import type { InputRule } from "./input-rules.js";
 // here to a container choice, and nowhere else.
 const containerFor = (blockType: "list-item" | "ordered-list-item" | "task-list-item"): string =>
   blockType === "ordered-list-item" ? "ordered-list" : "list";
+
+const familyFor = (blockType: "list-item" | "ordered-list-item" | "task-list-item"): ListFamily =>
+  blockType === "ordered-list-item" ? "ordered" : blockType === "task-list-item" ? "task" : "bullet";
 
 type ListRule = Extract<InputRule, { kind: "block" }> & {
   readonly blockType: "list-item" | "ordered-list-item" | "task-list-item";
@@ -129,26 +132,25 @@ export const inputRuleOps = (
     return { ops, select: caretAt(0) };
   }
 
-  // A list item needs a container to live in. This always mints a FRESH one rather
-  // than joining a preceding list the way mount's own toggleList does: joining is a
-  // merge decision that depends on what sits above, and getting it wrong silently
-  // welds two lists together. Adjacent-list merging belongs with the gesture that can
-  // see the neighbourhood — named in the task report as deliberately not done here.
   const checked = rule.blockType === "task-list-item" ? rule.checked ?? false : undefined;
   if (upgradesExistingItem) {
     if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
     return { ops, select: caretAt(0) };
   }
-  const listId = alloc.alloc(1)[0]!;
+  const family = familyFor(rule.blockType);
+  const neighbors = adjacentCompatibleLists(doc, markerId, family);
+  const listId = neighbors.previous ?? alloc.alloc(1)[0]!;
   const listType = containerFor(rule.blockType);
-  ops.push(spliceAt(doc, markerOffset, 0, [
-    info.parent === "root"
-      ? marker(listId, listType)
-      : marker(listId, listType, {}, info.parent),
-  ]));
+  if (neighbors.previous === null) {
+    ops.push(spliceAt(doc, markerOffset, 0, [
+      info.parent === "root"
+        ? marker(listId, listType)
+        : marker(listId, listType, {}, info.parent),
+    ]));
+  }
   ops.push(turnInto(doc, markerId, "list-item", alloc.alloc(1)[0]!));
   ops.push(indent(doc, markerId, listId, alloc.alloc(1)[0]!));
-  if (rule.blockType === "ordered-list-item" && rule.start !== undefined) {
+  if (neighbors.previous === null && rule.blockType === "ordered-list-item" && rule.start !== undefined) {
     // The container is minted by this same compound transaction, so addMark(doc, ...)
     // cannot address it by a pre-transaction offset. Exact id anchors can: once the splice
     // lands they cover precisely the new marker, independent of its eventual offset.
@@ -165,5 +167,6 @@ export const inputRuleOps = (
     });
   }
   if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
-  return { ops, select: caretAt(1) }; // +1 for the container marker inserted before
+  for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc));
+  return { ops, select: caretAt(neighbors.previous === null ? 1 : 0) };
 };

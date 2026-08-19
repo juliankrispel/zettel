@@ -1,5 +1,5 @@
 import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, IslandAbsentError, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
-import { project, projector, type Decoration, type ProjTree, type ChildNode } from "@zettel/projection";
+import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
@@ -2347,18 +2347,22 @@ export const mount = (
           caretShift = un.caretShift;
         }
       } else {
-        // toggle ON: join a PRECEDING list-item's list, else insert a new list marker
-        const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
-        const prevInfo = prev ? infoForMarker(prev) : null;
-        if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
-          ops = [turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, prevInfo.parent, alloc.alloc(1)[0]!)];
+        // toggle ON: join a compatible preceding bullet list, else insert a new list marker.
+        // Any compatible list immediately after this paragraph is folded into the same target
+        // in this transaction, so removing the prose gap cannot strand adjacent <ul>s.
+        const neighbors = adjacentCompatibleLists(doc, bi.markerId, "bullet");
+        let listId: PositionId;
+        if (neighbors.previous !== null) {
+          listId = neighbors.previous;
+          ops = [turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
         } else {
-          const listId = alloc.alloc(1)[0]!;
+          listId = alloc.alloc(1)[0]!;
           // insert a `list` container marker just before this block's marker; the marks below
           // reference bi.markerId by ID (stable across the splice), so order is fine.
           ops = [spliceAt(doc, bi.off, 0, [marker(listId, "list")]), turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
           caretShift = 1; // the inserted list marker shifts every later position +1
         }
+        for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc));
       }
       const txn = tx(meta, ...ops);
       ctx.commit(txn, "edit");
@@ -2646,27 +2650,26 @@ export const mount = (
       let probe = ctx.getDoc();
       const allOps: Op[] = [];
       let caretShift = 0;
+      const family: ListFamily = checked === undefined ? "bullet" : "task";
       for (const id of roots) {
         const info = infoForMarker(id, probe);
         if (info === null) continue;
         const ops: Op[] = [];
         if (info.type !== "list-item") {
-          const prev = info.off > 0 ? probe.store.blockAt(info.off - 1) : null;
-          const prevInfo = prev ? infoForMarker(prev, probe) : null;
-          if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
-            const parentInfo = infoForMarker(prevInfo.parent, probe);
-            if (parentInfo?.type === "list") {
-              ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
-              ops.push(indent(probe, id, prevInfo.parent, alloc.alloc(1)[0]!));
-            }
+          const neighbors = adjacentCompatibleLists(probe, id, family);
+          let listId = neighbors.previous;
+          if (listId !== null) {
+            ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
+            ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
           }
           if (ops.length === 0) {
-            const listId = alloc.alloc(1)[0]!;
+            listId = alloc.alloc(1)[0]!;
             ops.push(spliceAt(probe, info.off, 0, [marker(listId, "list")]));
             ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
             ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
             if (roots.length === 1) caretShift = 1;
           }
+          for (const following of neighbors.following) ops.push(...mergeListIntoOps(probe, following, listId!, alloc));
         }
         if (checked !== undefined) {
           const currentInfo = infoForMarker(id, probe);

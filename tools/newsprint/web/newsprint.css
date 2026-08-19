@@ -1141,7 +1141,10 @@ body.is-left-collapsed #contents { display: none; }
 #editor table[data-z-island].is-table-selected {
   outline: 2px solid rgb(var(--accent-rgb) / 0.72);
   outline-offset: 3px;
+  caret-color: transparent;
+  user-select: none;
 }
+#editor table[data-z-island].is-table-selected * { caret-color: transparent; }
 
 .floating-toolbar-shell {
   z-index: 40;
