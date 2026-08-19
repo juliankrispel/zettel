@@ -247,20 +247,18 @@ rather than folded into a review pass.
   whatever consumes Store transitions.
 - The Store's replay must gain the suffix fast path *before* this is load-bearing, or ADR 022 is
   violated by peer keystrokes. Condition 1 is a gate on shipping, not a follow-up.
-- **Scope (amended 2026-08-03, after implementation).** The divergence class is unconstructible on
-  surfaces that derive from the Store — currently **newsprint only**. It remains constructible on the
-  legacy homepage surface (`tools/homepage/web/main.ts`, `tools/homepage/web/region-editors.ts`) and
-  on `tools/collab-proto/web/seam-demo.ts`, which still fold peer transactions in arrival order
-  through `MountHandle.applyExternal`. That residue is pinned by
+- **Scope (amended 2026-08-03, after implementation; narrowed 2026-08-19 by retirement).**
+  The divergence class is unconstructible on surfaces that derive from the Store — currently
+  **newsprint only**. The bespoke homepage tool retired by deletion on 2026-08-19, closing that
+  surface's copy of the class by retirement rather than repair. It remains constructible only on
+  `tools/collab-proto/web/seam-demo.ts`, which still folds peer transactions in arrival order
+  through `MountHandle.applyExternal`. That remaining residue is pinned by
   `packages/view-dom/src/mount.sibling-order.test.ts` and
   `tools/collab-proto/test/sibling-order-live.test.ts`, which are therefore **kept, not deleted** —
   they stop being characterization of a defect and become tests of a named debt.
-  **Expected resolution: homepage retires at Revision 4.**
 
-  Those pins going red the day someone migrates homepage is the intended tripwire, not a regression:
-  it means the debt was paid and the pins have outlived their subject. The original consequence
-  claimed deletion because it assumed one live surface; the plan and this ADR both treated
-  "newsprint = the live surface" as self-evident and wrote it nowhere, which is how a scope gap
-  survives review. Migrating homepage was considered and rejected: `region-editors.ts` carries its
-  own deferred-transaction queue and homepage has the golden-gate publish pipeline in its blast
-  radius, which is a large rework bought for a surface with a scheduled funeral.
+  Those pins going red when the seam demo migrates or retires is the intended tripwire, not a
+  regression: it means the last debt was paid and the pins have outlived their subject. The
+  original consequence claimed deletion because it assumed one live surface; the plan and this
+  ADR both treated "newsprint = the live surface" as self-evident and wrote it nowhere, which is
+  how the scope gap survived review.

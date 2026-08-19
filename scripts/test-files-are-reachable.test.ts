@@ -16,8 +16,9 @@ import { fileURLToPath } from "node:url";
 //                                          Eight tests, including the only proof that the seat
 //                                          grammar admits every seat the live record has minted.
 //   3. tools/homepage/web/*.test.ts     — found BY THIS GATE on its first run: 114 passing tests
-//                                          of the homepage editing surface, reached by no script
-//                                          at all. (Fixed in the same commit that added this.)
+//                                          of the former homepage editing surface, reached by no
+//                                          script at all. That tool retired in 2026; the incident
+//                                          remains why this repository-wide gate exists.
 //
 // Each of those is worse than having no test, because the suite READS like it has the coverage.
 // A count in a report ("87 passing") is not evidence when the command a person actually types

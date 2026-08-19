@@ -229,8 +229,7 @@ const asFiles = (txns: readonly { name: string; content: unknown }[]) =>
 
 // The SAME causal order the Store/doc-dir.ts replay by (seq, then agent, then the batch's
 // first counter) -- a batch of remote files must be applied to the live editor IN THIS ORDER,
-// or its doc could diverge from a re-derivation of the full doc. Mirrors tools/homepage/web/
-// main.ts's own compareOrder.
+// or its doc could diverge from a re-derivation of the full doc.
 const compareOrder = (a: { json: string }, b: { json: string }): number => {
   const ea = txnFromJson(a.json), eb = txnFromJson(b.json);
   return ea.seq !== eb.seq ? ea.seq - eb.seq

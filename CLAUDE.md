@@ -82,20 +82,10 @@ plus an append-only transaction directory `txns/`. The protocol is
   (the record is committed as `0469f45`; an earlier session read a stale
   9-txn worktree copy and published wrong facts). See `docs/first-principles.md`
   docket 012.
-- **Republish (`site/index.html`): the mark-offset defect that blocked it is
-  FIXED** (`6aad340`+`d9cef39` — offsets now resolve in the block's own space,
-  guarded by `tools/homepage/test/projection-marks.test.ts`). The shipped page was
-  never broken; it predates the edits. **Republishing is Julian's to run** — ask
-  before doing it. Details: `docs/mark-lww-atemporality-finding.md`.
-- **⚠️ No multi-seat live sessions on the homepage surface until Revision 4.** The homepage editor
-  (`tools/homepage/web/`) still folds peer transactions in ARRIVAL order, so under concurrent live
-  editing the screen can transiently diverge from canonical materialization — two seats typing at the
-  same spot see different text, and a reload changes it. **The record itself was never at risk: this
-  is a view bug, not a write bug.** newsprint was migrated to derive from the Store (ADR 023);
-  homepage was deliberately not, because it retires at Revision 4. Pinned by
-  `packages/view-dom/src/mount.sibling-order.test.ts` and
-  `tools/collab-proto/test/sibling-order-live.test.ts` — if those go red, homepage was migrated and
-  this caveat is spent.
+- **The homepage tool retired on 2026-08-19.** `site/homepage.zettel/` remains the first
+  collaboration's append-only record and `site/index.html` remains its finished static artifact.
+  There is no bespoke homepage editor, extractor, renderer, golden gate, or republish command now;
+  use Newsprint for live records and do not reopen the frozen homepage artifacts as a tooling path.
 - Do not resolve threads you did not open unless Julian asks.
 - Timestamps in txn `meta` are claimed, not verified. Never put wall-clock
   time inside Doc content.
@@ -124,9 +114,8 @@ serving SSE — your appended files reach his screen automatically if both are
 running). Known agents so far: `julian` (human), `advisor/claude` and
 `claude-cowork` (the advisor chat session), `import/html` (the importer).
 
-Publishing: `site/index.html` is a **generated projection** of the record —
-never edit it directly; edit the record, then run the publish pipeline in
-`tools/homepage/` (golden gate: `renderHomepage(extract(html)) ≡ html`).
+The retired homepage artifacts are preserved for provenance, not maintained as a live publishing
+surface. Do not edit or regenerate `site/index.html` or `site/homepage.zettel/`.
 
 ## Remote pushes are Julian-gated
 

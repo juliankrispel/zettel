@@ -5,8 +5,8 @@
 //
 // This lives in the package, not in tools/, because `blockToHtml` (reply-render.ts) colours
 // mention chips and a package may never import from tools/ — the same boundary that keeps
-// markdown parsing on the tools side of buildReplyRich. tools/homepage/web/attribution.ts is now
-// a re-export, so every existing call-site keeps its import path.
+// markdown parsing on the tools side of buildReplyRich. The original tools-level implementation
+// was retired with the bespoke homepage surface; this package is now the sole source.
 const KNOWN = new Map<string, string>([["julian", "#7a5a2e"], ["claude-cowork", "#4a6a5a"]]);
 
 const hslToHex = (h: number, s: number, l: number): string => {

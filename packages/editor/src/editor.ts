@@ -294,7 +294,7 @@ export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
 // across sibling editors) and the allocator starts ABOVE every existing same-agent id
 // instead of at counter 1 -- so `{ agent: recordAgent, doc: subDoc, alloc }` is safe
 // where `{ agent: recordAgent, doc: subDoc }` alone is the collision footgun above.
-// See RegionEditors (tools/homepage/web) for the canonical use.
+// See tools/newsprint/web/writes.test.ts for the canonical saved-doc use.
 export const createEditor = (opts?: {
   agent?: string;
   doc?: Doc;

@@ -3,14 +3,11 @@
 //
 // `MountHandle.applyExternal` folds peer transactions in ARRIVAL order, so two replicas holding
 // the same transactions can materialize differently at a coincident anchor. newsprint no longer
-// reaches this path — it derives from the Store (ADR 023). Three surfaces still do:
-// tools/homepage/web/main.ts, tools/homepage/web/region-editors.ts, and
-// tools/collab-proto/web/seam-demo.ts.
+// reaches this path — it derives from the Store (ADR 023). The collab-proto seam demo still does.
 //
-// So this file guards the residue. It is expected to PASS for as long as those surfaces exist.
-// EXPECTED RESOLUTION: homepage retires at Revision 4. When someone migrates or removes these
-// callers, this file goes red — that is the tripwire firing correctly, and the right response is
-// to DELETE this file, never to adjust an assertion to keep it green.
+// So this file guards the remaining residue. It is expected to PASS while that surface exists.
+// When someone migrates or removes the caller, this file goes red — that is the tripwire firing
+// correctly, and the right response is to DELETE this file, never adjust it to stay green.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, tx, spliceAt, materialize, type Doc, type Transaction } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";

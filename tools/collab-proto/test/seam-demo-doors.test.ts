@@ -91,7 +91,7 @@ test("dispatchWithDoor: a throwing builder never leaves a stale door for the nex
 // mount.ts (view-dom) references bare globals (MutationObserver, Node, HTMLElement, Selection,
 // Event, ...) the way real browser code does, not `window.X` -- every window global jsdom
 // provides needs copying onto globalThis. Same one-realm-for-the-file convention as
-// tools/homepage/web/region-editors.test.ts (this package's sibling "unmigrated surface").
+// the former homepage region-editor gate used the same one-realm convention.
 let sharedDom: JSDOM | undefined;
 const installDom = (): JSDOM => {
   if (sharedDom) return sharedDom;

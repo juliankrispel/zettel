@@ -6,6 +6,12 @@ here: write your agent/session name in the Claimed column and commit BEFORE star
 so parallel sessions see the claim. One task per claim. When landed, move to Landed with the
 merge commit. If your claim conflicts on commit, the other session won it — pick the next task.*
 
+**Homepage tool retirement, 2026-08-19.** The bespoke `tools/homepage/` package was removed;
+`site/homepage.zettel/` and `site/index.html` remain frozen historical artifacts. This closes
+rows 65 and 66 by deletion, narrows row 63 to the 17 collab-proto type errors, and removes row 60's
+obsolete homepage-golden-gate precondition while preserving that record as a collision fixture.
+Older rows keep their original paths and measurements as historical evidence.
+
 **Claims land on `main`, in their own commit, at claim time — branch or no branch (Julian's
 ruling, 2026-08-01).** A claim that lives only on a feature branch is invisible to every other
 session, and a parallel session claiming the same work would then be indistinguishable from a

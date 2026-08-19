@@ -7,7 +7,7 @@ import { readMarginalia, readGlosses, affordances } from "./annotations.js";
 
 // Doc-level unit tests for the unified annotation reader (comments + glosses) and the
 // affordance-matrix helper. Mirrors marginalia.test.ts's seed() pattern: a hand-built Doc +
-// a bare createAllocator, no Client, no tools/homepage — proving the package works standalone.
+// a bare createAllocator and no Client — proving the package works standalone.
 
 beforeAll(() => {
   registerCommentIsland();
