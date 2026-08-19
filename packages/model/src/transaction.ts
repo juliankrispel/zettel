@@ -34,7 +34,7 @@ export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc =>
 // every op of a kind `invert` knows how to attempt now passes, and `invert` itself
 // resolves each island op's actual invertibility (falling back to a graceful barrier
 // when the facet or the island is missing).
-export const opInvertible = (op: Op): boolean => op.op === "splice" || op.op === "mark" || op.op === "island";
+export const opInvertible = (op: Op): boolean => op.op === "splice" || op.op === "mark" || op.op === "island"; // Task 9 adds "unplaced-add"
 
 // Resolve the IslandRun `islandId` names, walking `path` first (mirrors how `applyOp`
 // reaches a path-scoped island op in ops.ts) — read-only, used by `invert` to fetch the
