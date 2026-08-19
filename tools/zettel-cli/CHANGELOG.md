@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.33.1
+
+- Newsprint's plus affordance now follows the collapsed typing caret instead of mouse hover, and
+  preserves that caret when opening the shared block menu.
+- A question's Other control now expands a Preact free-text form inside the card. Opening the form
+  writes nothing; submitting stores the attributed answer without navigating to an empty comment
+  thread or deciding the question.
+
 ## 0.33.0
 
 - Newsprint can now create Question cards from the shared plus/slash menu, including inside table

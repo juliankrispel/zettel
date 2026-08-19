@@ -87,6 +87,7 @@ import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { attachBlockMenu } from "./block-menu.tsx";
 import { attachTableTools } from "./table-tools.tsx";
 import { attachQuestionTools } from "./question-tools.tsx";
+import { openQuestionOtherForm } from "./question-other.tsx";
 import { createTableStructureCommands } from "./table-commands.ts";
 import { createQuestionStructureCommands } from "./question-commands.ts";
 import { focusNextRegion, installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
@@ -2203,17 +2204,18 @@ const load = async (): Promise<void> => {
           throw err;
         }
       },
-      onQuestionOther: (question) => {
-        try {
-          if (writer === null) return;
-          const handle = writer.questionThread(question);
-          goToThread(handle, false);
-          requestAnimationFrame(() => { if (activeHandle === handle) composer.focus(); });
-        } catch (err) {
-          if (err instanceof MintRefusedError) { reportRefusal(); return; }
-          if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
-          throw err;
-        }
+      onQuestionOther: (question, asker, slot) => {
+        openQuestionOtherForm(slot, {
+          onSubmit: (answer) => {
+            if (writer === null) return;
+            writer.answerOther(question, asker, answer);
+          },
+          onError: (err) => {
+            if (err instanceof MintRefusedError) { reportRefusal(); return; }
+            if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
+            throw err;
+          },
+        });
       },
     });
     // THE PREVIEW IS ATTACHED PER MOUNT, and torn down with it. It listens on the editor host, so
@@ -2421,9 +2423,9 @@ const load = async (): Promise<void> => {
     onComment: commentOnSelection,
   });
 
-  // One contextual vocabulary powers both entry points: hovering prose reveals a small + near
-  // the pointer, while `/` at a block start opens the same searchable menu at the caret. Tables
-  // are omitted automatically inside table cells; every other block command is cell-aware.
+  // One contextual vocabulary powers both entry points: a collapsed typing caret reveals a
+  // small + beside its line, while `/` at a block start opens the same searchable menu there.
+  // Tables are omitted automatically inside table cells; every other block command is cell-aware.
   attachBlockMenu({
     host: $("editor"),
     editor: () => editor,

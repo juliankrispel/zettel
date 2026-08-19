@@ -127,13 +127,13 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
   shell.style.position = "fixed";
   doc.body.append(shell);
   const schedule = opts.schedule ?? ((run: () => void) => requestAnimationFrame(run));
-  let hovered: HTMLElement | null = null;
+  let activeBlock: HTMLElement | null = null;
   let savedRange: Range | null = null;
   let afterBlock: string | null = null;
   let afterLeaf: string | null = null;
   let inCell = false;
   let menuOpen = false;
-  let hideTimer: number | null = null;
+  let caretUpdateScheduled = false;
 
   const fail = (error: unknown): void => {
     if (opts.onError !== undefined) opts.onError(error);
@@ -221,19 +221,24 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     position(x, y);
     render(<Menu items={items()} onClose={() => { hide(); restore(); opts.host.focus({ preventScroll: true }); }} />, shell);
   };
-  const showPlus = (block: HTMLElement, x: number, y: number, insideCell: boolean): void => {
+  const showPlus = (block: HTMLElement, range: Range, insideCell: boolean): void => {
     if (menuOpen) return;
-    const alreadyShownForBlock = hovered === block && shell.classList.contains("shows-plus");
-    hovered = block;
+    activeBlock = block;
+    savedRange = range.cloneRange();
     inCell = insideCell;
     afterLeaf = block.id || null;
     afterBlock = insideCell ? null : insertionOwner(opts.host, block)?.id || null;
-    // Place the affordance near the pointer that discovered this block, then make it a stable
-    // target. Repositioning on every pointermove preserves the pointer/button gap forever and
-    // makes the button literally impossible to reach with a mouse.
-    if (alreadyShownForBlock) return;
+    const fallback = block.getBoundingClientRect();
+    const measured = typeof range.getBoundingClientRect === "function"
+      ? range.getBoundingClientRect()
+      : fallback;
+    const caretLeft = measured.left || fallback.left;
+    const caretTop = measured.top || fallback.top;
+    // The plus belongs to the TYPING caret, not the mouse pointer. Keep it in the line's left
+    // gutter so it stays close without covering the next character; moving the pointer toward
+    // the button cannot move its target or coordinates.
     shell.classList.add("is-open", "shows-plus");
-    position(x + 10, y + 8, 34, 34);
+    position(caretLeft - 38, caretTop - 4, 34, 34);
     render(
       <button
         type="button"
@@ -242,8 +247,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
         title="Add or transform block"
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
-          if (hovered === null) return;
-          savedRange = placeCaret(hovered, true);
+          if (activeBlock === null || savedRange === null) return;
           const rect = shell.getBoundingClientRect();
           openMenu(rect.left, rect.bottom + 6);
         }}
@@ -251,37 +255,44 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       shell,
     );
   };
-  const cancelHide = (): void => {
-    if (hideTimer !== null) window.clearTimeout(hideTimer);
-    hideTimer = null;
+  const caretContext = (): {
+    readonly native: Selection;
+    readonly anchorNode: Node;
+    readonly range: Range;
+    readonly block: HTMLElement;
+    readonly cell: HTMLTableCellElement | null;
+  } | null => {
+    const native = doc.defaultView?.getSelection() ?? null;
+    const anchorNode = native?.anchorNode ?? null;
+    if (native === null || !native.isCollapsed || native.rangeCount === 0 || anchorNode === null
+      || !opts.host.contains(anchorNode)) return null;
+    const anchorElement = elementFrom(anchorNode);
+    const cell = anchorElement?.closest<HTMLTableCellElement>("td[data-z-table-cell]") ?? null;
+    const closestBlock = anchorElement?.closest<HTMLElement>("[data-z]") ?? null;
+    const block = cell !== null
+      ? (closestBlock !== null && cell.contains(closestBlock) ? closestBlock : cell.querySelector<HTMLElement>("[data-z]") ?? cell)
+      : leafBlockFrom(opts.host, anchorNode);
+    return block === null ? null : { native, anchorNode, range: native.getRangeAt(0), block, cell };
   };
-  const deferHide = (): void => {
-    cancelHide();
-    hideTimer = window.setTimeout(() => { hideTimer = null; if (!menuOpen) hide(); }, 90);
+  const updateFromCaret = (): void => {
+    caretUpdateScheduled = false;
+    if (menuOpen) return;
+    const context = caretContext();
+    if (context === null) { hide(); return; }
+    showPlus(context.block, context.range, context.cell !== null);
   };
-  const onPointerMove = (event: PointerEvent): void => {
-    const cell = elementFrom(event.target)?.closest<HTMLTableCellElement>("td[data-z-table-cell]") ?? null;
-    const found = leafBlockFrom(opts.host, event.target);
-    const block = cell !== null && (found === null || !cell.contains(found))
-      ? cell.querySelector<HTMLElement>("[data-z]") ?? cell
-      : found;
-    if (block === null) { deferHide(); return; }
-    cancelHide();
-    showPlus(block, event.clientX, event.clientY, cell !== null);
+  const scheduleCaretUpdate = (): void => {
+    if (menuOpen || caretUpdateScheduled) return;
+    caretUpdateScheduled = true;
+    schedule(updateFromCaret);
   };
   const onSlash = (event: KeyboardEvent): void => {
     if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+    if (event.target instanceof Element && event.target.closest("[data-z-card-part]") !== null) return;
     const editor = opts.editor();
-    const native = doc.defaultView?.getSelection() ?? null;
-    if (editor === null || native === null || native.rangeCount === 0 || !native.isCollapsed
-      || native.anchorNode === null || !opts.host.contains(native.anchorNode)) return;
-    const anchorElement = elementFrom(native.anchorNode);
-    const cellHost = anchorElement?.closest<HTMLTableCellElement>("td[data-z-table-cell]") ?? null;
-    const closestBlock = anchorElement?.closest<HTMLElement>("[data-z]") ?? null;
-    const block = cellHost !== null
-      ? (closestBlock !== null && cellHost.contains(closestBlock) ? closestBlock : cellHost.querySelector<HTMLElement>("[data-z]") ?? cellHost)
-      : leafBlockFrom(opts.host, native.anchorNode);
-    if (block === null) return;
+    const context = caretContext();
+    if (editor === null || context === null) return;
+    const { native, anchorNode, block, cell: cellHost } = context;
     const selection = editor.activeSelection();
     let modelResolved = false;
     if (selection !== null) {
@@ -299,7 +310,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       // can still answer the only policy question here: is everything before the caret blank?
       const before = doc.createRange();
       before.selectNodeContents(block);
-      try { before.setEnd(native.anchorNode, native.anchorOffset); }
+      try { before.setEnd(anchorNode, native.anchorOffset); }
       catch { return; }
       if (!/^\s*$/.test(before.toString())) return;
     }
@@ -308,10 +319,10 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     // Native typing normalises that point before beforeinput; a programmatic block command does
     // not get that browser service. Put this exceptional caret on the rendered cell block so the
     // nested binding can resolve the command through exactly the same map as later typing.
-    savedRange = cellHost !== null && (native.anchorNode === cellHost || !modelResolved)
+    savedRange = cellHost !== null && (anchorNode === cellHost || !modelResolved)
       ? placeCaret(block, false)
       : native.getRangeAt(0).cloneRange();
-    hovered = block;
+    activeBlock = block;
     afterLeaf = block.id || null;
     inCell = selection?.path.length
       ? true
@@ -324,27 +335,35 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     openMenu(measured.left || fallback.left, (measured.bottom || fallback.bottom) + 6);
   };
   const onDocumentPointerDown = (event: PointerEvent): void => {
-    if (!menuOpen || (event.target instanceof Node && shell.contains(event.target))) return;
-    hide();
+    if (event.target instanceof Node && shell.contains(event.target)) return;
+    if (menuOpen || (event.target instanceof Node && !opts.host.contains(event.target))) hide();
+  };
+  const onFocusIn = (event: FocusEvent): void => {
+    if (event.target instanceof Node && (opts.host.contains(event.target) || shell.contains(event.target))) {
+      scheduleCaretUpdate();
+      return;
+    }
+    if (!menuOpen) hide();
   };
   const onEscape = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && menuOpen) { event.preventDefault(); hide(); restore(); }
   };
 
-  opts.host.addEventListener("pointermove", onPointerMove);
-  opts.host.addEventListener("pointerleave", deferHide);
-  shell.addEventListener("pointerenter", cancelHide);
-  shell.addEventListener("pointerleave", deferHide);
+  doc.addEventListener("selectionchange", scheduleCaretUpdate);
+  opts.host.addEventListener("keyup", scheduleCaretUpdate);
+  opts.host.addEventListener("pointerup", scheduleCaretUpdate);
+  doc.addEventListener("focusin", onFocusIn);
   doc.addEventListener("keydown", onSlash, true);
   doc.addEventListener("keydown", onEscape);
   doc.addEventListener("pointerdown", onDocumentPointerDown);
+  const unsubscribe = opts.editor()?.subscribe(scheduleCaretUpdate) ?? (() => {});
 
   return () => {
-    cancelHide();
-    opts.host.removeEventListener("pointermove", onPointerMove);
-    opts.host.removeEventListener("pointerleave", deferHide);
-    shell.removeEventListener("pointerenter", cancelHide);
-    shell.removeEventListener("pointerleave", deferHide);
+    unsubscribe();
+    doc.removeEventListener("selectionchange", scheduleCaretUpdate);
+    opts.host.removeEventListener("keyup", scheduleCaretUpdate);
+    opts.host.removeEventListener("pointerup", scheduleCaretUpdate);
+    doc.removeEventListener("focusin", onFocusIn);
     doc.removeEventListener("keydown", onSlash, true);
     doc.removeEventListener("keydown", onEscape);
     doc.removeEventListener("pointerdown", onDocumentPointerDown);

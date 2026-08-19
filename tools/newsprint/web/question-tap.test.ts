@@ -199,7 +199,7 @@ test("writer.rule flushes, mints through the write door, posts, and the editor's
   editor.destroy();
 });
 
-test("writer.questionThread opens an ordinary, empty discussion without deciding the card", () => {
+test("writer.answerOther stores the custom answer without deciding the card", () => {
   const client = seedQuestionRecord();
   const editor = mountSeeded(client);
   const { question, option } = rulingTargets(client);
@@ -211,10 +211,12 @@ test("writer.questionThread opens an ordinary, empty discussion without deciding
     boundary: immediateBoundary(editor, client),
   });
 
-  const thread = writer.questionThread(question);
+  const thread = writer.answerOther(question, "asker", "Try later");
   const found = readThreads(client.doc).find((candidate) => candidate.handle === thread)!;
   expect(posted).toHaveLength(1);
-  expect(found.replies).toEqual([]);
+  expect(found.replies).toHaveLength(1);
+  expect(found.replies[0]!.blocks[0]!.text).toContain("Try later");
+  expect(found.replies[0]!.blocks[0]!.objects?.[0]?.seat).toBe("asker");
   expect(attributesAt(client.doc, question.markerOffset)["status"]).toBeUndefined();
   expect(attributesAt(client.doc, option.markerOffset)["chosen"]).toBeUndefined();
   editor.destroy();

@@ -141,9 +141,16 @@ test("a question can be authored, configured, undone, and answered through the s
     await expect(card.locator('[data-z-option="true"]')).toHaveCount(3);
 
     const beforeOther = txnNames(s.rec).length;
-    await card.getByRole("button", { name: "Answer in a comment" }).click();
-    await expect(page.locator(".composer-input")).toBeFocused();
+    await card.getByRole("button", { name: "Give another answer" }).click();
+    const other = card.getByRole("textbox", { name: "Other answer" });
+    await expect(other).toBeFocused();
+    expect(txnNames(s.rec)).toHaveLength(beforeOther); // opening a form is not a write
+    await other.type("Somewhere / outdoors");
+    await expect(page.getByLabel("Search blocks")).toHaveCount(0);
+    await card.getByRole("button", { name: "Submit" }).click();
     await expect.poll(() => txnNames(s.rec).length).toBeGreaterThan(beforeOther);
+    await expect(other).toHaveCount(0);
+    await expect(page.locator(".composer-input")).not.toBeFocused();
     await expect(card).toHaveAttribute("data-z-question", "open");
     await expect(card.locator('[data-z-chosen="true"]')).toHaveCount(0);
   } finally { await s.stop(); }

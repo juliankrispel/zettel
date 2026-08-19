@@ -170,8 +170,10 @@ Two obligations follow, and both are gates:
 A concurrent ruling is not a corruption to repair. It is two people deciding at once, which the
 record is entitled to remember and the reading is obliged to resolve.
 
-"Other" is the existing thread gesture. Every card carries an open-a-thread affordance; it opens
-an ordinary comment thread and nothing else.
+"Other" stays in the card. It expands a small Preact-owned free-text form in a presentation-only
+slot that the document renderer ignores. Opening the form writes nothing. Submitting files one
+ordinary attributed thread and reply under the question, without navigating to the comments pane
+or marking the question decided; cancelling leaves no record.
 
 ### Where the card renders, and how it reads its marks
 
@@ -543,7 +545,8 @@ them.
 
 Stated so that omission reads as decision.
 
-- **Multi-select, forms, free-text widgets.** "Other" is the existing thread gesture.
+- **Multi-select.** A ruling still chooses exactly one authored option; an Other response is an
+  attributed discussion answer, not a second chosen value.
 - **Register rendering for other kinds** (`kind=ruling`, `evidence`, `caveat`). Siblings, own
   slices. This slice ships one kind because the tap is what buys the fatigue back.
 - **The fold / skim mode.** Sibling.

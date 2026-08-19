@@ -160,7 +160,7 @@ export const mountConversation = (opts: {
     option: QuestionTarget,
     optionText: string,
   ) => void;
-  readonly onQuestionOther?: (question: QuestionTarget, asker: string) => void;
+  readonly onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
 }): Editor => {
   const editor = createEditor({
     agent: opts.agent,

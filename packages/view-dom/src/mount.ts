@@ -5,7 +5,7 @@ import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } 
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { CARD_PART_ATTR, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import { getIslandView } from "./islands/island-registry.js";
@@ -493,7 +493,7 @@ export const mount = (
       option: QuestionTarget,
       optionText: string,
     ) => void;
-    onQuestionOther?: (question: QuestionTarget, asker: string) => void;
+    onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -1053,6 +1053,8 @@ export const mount = (
       }
       return hostEl !== rootEl; // reached rootEl with no nested host between: mine iff I AM the root
     };
+    const isCardPartEvent = (target: EventTarget | null): boolean =>
+      target instanceof Element && target.closest(`[${CARD_PART_ATTR}]`) !== null;
 
     // The current selection as a model [lo,hi), or null if there's no resolvable
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
@@ -1977,6 +1979,9 @@ export const mount = (
       if (opts?.onQuestionOther === undefined) return;
       const questionEl = btn.closest<HTMLElement>("[data-z-question]");
       if (questionEl === null || !hostEl.contains(questionEl)) return;
+      const slot = [...questionEl.children].find((child): child is HTMLElement =>
+        child instanceof HTMLElement && child.getAttribute("data-z-question-other-slot") === "true");
+      if (slot === undefined) return;
       const entry = map.blocks.get(questionEl);
       if (entry === undefined) return;
       const doc = ctx.getDoc();
@@ -1984,7 +1989,7 @@ export const mount = (
         markerId: entry.markerId,
         markerOffset: offsetOf(doc, entry.markerId) ?? 0,
         ...(ctx.pathPrefix.length > 0 ? { path: ctx.pathPrefix } : {}),
-      }, entry.markerId.agent);
+      }, entry.markerId.agent, slot);
     };
 
     // The caret's current toggle marks, projected from attributesAt (which
@@ -2936,6 +2941,7 @@ export const mount = (
     };
 
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (isCardPartEvent(e.target)) return;
       // ROUTING: a keydown while the caret is in another binding's host bubbles
       // to rootEl too (structural Tab/Backspace/Delete, Cmd+Z, Cmd+B/I/K). Bail
       // unless the selection is ours -- the owning binding handles it.
@@ -3127,6 +3133,7 @@ export const mount = (
     };
 
     const onInput = (e: InputEvent): void => {
+      if (isCardPartEvent(e.target)) return;
       // ROUTING (carry-in 3): a beforeinput fired at a cell host bubbles to
       // rootEl, so the root binding's listener also fires. Bail unless the
       // selection is inside THIS binding's host -- the owning binding acts (and
@@ -3810,7 +3817,8 @@ export const mount = (
     // mutations reproduced the identical silent stomp (crossBlockDeclines() staying 0).
     // `gate.composing()` is read BEFORE `gate.start()` runs (which would itself flip it to
     // true), so a genuinely NEW composition (composing() false) still clears normally.
-    const onCompositionStart = (): void => {
+    const onCompositionStart = (event: CompositionEvent): void => {
+      if (isCardPartEvent(event.target)) return;
       if (!gate.composing()) dirtiedDuringComposition.clear();
       gate.start();
     };
@@ -3851,7 +3859,8 @@ export const mount = (
       dirtiedDuringComposition = new Set();
       gate.end();
     };
-    const onCompositionEnd = (): void => {
+    const onCompositionEnd = (event: CompositionEvent): void => {
+      if (isCardPartEvent(event.target)) return;
       // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
       // unconditionally (it drains and DISCARDS everything queued, not only its own records),
       // so any composition mutation still pending when our commit reconciles would be wiped
