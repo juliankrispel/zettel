@@ -11,13 +11,14 @@ builder's refusal was silenced and the gates were run.
 
 Gate file: `tools/zettel-cli/test/builder-is-the-only-refuser.test.ts`.
 
-**This document completes at Task 11 of structured-writes slice two (2026-08-19).** All twelve
-previously-blank `its gate` cells in §3 are now filled, a `rule` row this document predated has
+**This document completes at Task 11 of structured-writes slice two (2026-08-19).** Eleven
+previously-blank `its gate` cells in §3 are now filled and a `rule` row this document predated has
 been added, the call-site counts in §2 are recorded against the current HEAD, and every
 choke-point mutation Tasks 4-8 ran is recorded verbatim in §9. Updated headline as of HEAD
-`3ee049bc`: **17/17 rows in `builder-is-the-only-refuser.test.ts` pass**, but only **7 of those
-17** land on an unambiguous builder-level refusal (the four Task-9 rows plus the three
-`validateReplyBlocks` rows Task 4 added) — the other **10** land on a DOOR-side choke. Read §8
+`3ee049bc`: **17/17 rows in `builder-is-the-only-refuser.test.ts` pass**, but only **9 of those
+17** land on an unambiguous builder-level refusal (the four Task-9 rows, the three
+`validateReplyBlocks` rows Task 4 added, and `image`/`revise/legacy`, which land on the same
+`refuseTables` choke — see §9.3's co-red set) — the other **8** land on a DOOR-side choke. Read §8
 before trusting this document's own title.
 
 ---
@@ -273,8 +274,10 @@ survived the mutation round, so there was nothing to fix.
 rows" for slice one's own set. Slice two's twelve new/completed rows push the correction further:
 this document's title and its `its gate` header both still read as if every row measures the same
 kind of thing — a shared, named builder function that owns vocabulary/addressing validation for
-its input shape. That was true for 7 of the table's 17 gated rows (the four slice-one rows plus
-`reply`/`answer`/`comment` through `validateReplyBlocks`). It is not true for the other **10**:
+its input shape. That was true for 9 of the table's 17 gated rows (the four slice-one rows plus
+`reply`/`answer`/`comment` through `validateReplyBlocks`, plus `image`/`revise/legacy` through the
+same `refuseTables` choke — see §9.3's own co-red set `{append/markdown, image, revise/legacy}`).
+It is not true for the other **8**:
 
 - **`resolve`, `react`, `retract`** refuse through `requireHandle` (`tools/zettel-cli/src/handles.ts`)
   — shared addressing-grain policy that sits at the door, before any builder is reached, per the
@@ -297,12 +300,12 @@ its input shape. That was true for 7 of the table's 17 gated rows (the four slic
 The slice-two spec's own corrected definition is the one this document now uses: a row's gate
 proves **"the choke point for that door's input shape,"** wherever that choke actually lives —
 builder, door-shared utility, or door-private policy blessed on purpose — not "the door defers to
-one canonical, packages-level builder function." Ten of the sixteen CLI rows now on the table land
-on a door-side choke under that definition. That is not a defect this slice failed to fix; four of
-those ten (`remove`, `mark --set`, `mark --unset`, `init`) are Class B/C rows the spec explicitly
-rules stay at the door, and the other six (`resolve`, `react`, `retract`, `rule`) were investigated
-and found to have no reachable builder-level choke through the CLI at all (§9.2, §9.6). The title
-and the "canonical builder" language in §1/§4/§5 above are left as originally written — they are
+one canonical, packages-level builder function." Eight of the sixteen CLI rows now on the table
+land on a door-side choke under that definition. That is not a defect this slice failed to fix;
+four of those eight (`remove`, `mark --set`, `mark --unset`, `init`) are Class B/C rows the spec
+explicitly rules stay at the door, and the other four (`resolve`, `react`, `retract`, `rule`) were
+investigated and found to have no reachable builder-level choke through the CLI at all (§9.2, §9.6).
+The title and the "canonical builder" language in §1/§4/§5 above are left as originally written — they are
 slice one's own, correct for slice one's four rows — but a reader relying on this document for
 slice two's rows should read this section first, not infer "builder" from the title.
 
