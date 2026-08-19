@@ -247,7 +247,7 @@ export const reviveMerge = (islandId: PositionId, id: PositionId, livenessId: Po
 // composes a slot id from a (rowId, colId) pair; liveRowIds/liveColIds filter the full
 // id-lists by the dead-set. Consumed by the projection + view facets below and re-exported
 // (via @zettel/test-islands) to the upstream tests/fuzz that author table fixtures.
-const emptyCellDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
+const emptyCellDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
 const pk = (p: PositionId): string => `${p.agent}:${p.counter}`;
 export const cellKey = (rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
 

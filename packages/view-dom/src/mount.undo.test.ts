@@ -292,16 +292,17 @@ test("selection restore: after undoing a collapsed insert, the caret returns to 
 // ---------------------------------------------------------------------------
 // Doc-purity (the hard constraint): no caret/selection field may ever enter
 // the model Doc/Transaction/History. Structural checks, matching the brief:
-// getDoc() carries only {store, markOps}; a HistoryEntry produced by the
-// SAME commit() mount.ts calls carries only {tx, base, undoGroup, kind,
-// invertible, unitId} -- no lo/hi/caret/selection field anywhere.
+// getDoc() carries only {store, markOps, unplaced} (Doc.unplaced, spec
+// 2026-08-18); a HistoryEntry produced by the SAME commit() mount.ts calls
+// carries only {tx, base, undoGroup, kind, invertible, unitId} -- no
+// lo/hi/caret/selection field anywhere.
 // ---------------------------------------------------------------------------
 
-test("doc-purity: getDoc() is structurally just {store, markOps} -- no selection field", () => {
+test("doc-purity: getDoc() is structurally just {store, markOps, unplaced} -- no selection field", () => {
   handle = mount(root, oneBlockDoc());
   fireBeforeInput(0, "insertText", "a");
   const d = handle.getDoc();
-  expect(Object.keys(d).sort()).toEqual(["markOps", "store"]);
+  expect(Object.keys(d).sort()).toEqual(["markOps", "store", "unplaced"]);
 });
 
 test("doc-purity: a HistoryEntry produced by @zettel/model's commit() (the exact function mount.ts calls) carries no caret field", () => {

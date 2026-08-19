@@ -1,6 +1,6 @@
 import { test, expect, beforeAll } from "vitest";
 import { parseMentions, mentionedSeats, seatsInDoc, seatsFromEnvelopes } from "./mentions.js";
-import { doc, marker, text, createAllocator, apply, invert, parsePositionId } from "@zettel/model";
+import { doc, marker, text, createAllocator, apply, invert, parsePositionId, findIsland } from "@zettel/model";
 import type { Doc, Run } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { buildComment, buildReplyRich, readThreads, blockToHtml, agentColor } from "./index.js";
@@ -18,15 +18,11 @@ const seed = () => {
 };
 
 // Every run inside the thread's body slot, in order. `handle` is the thread island's serialized
-// PositionId, so parse it and match the island by id — never "the first comment-thread island",
-// which would quietly read the wrong thread the day a test seeds two.
-const bodyRuns = (d: Doc, handle: string): Run[] => {
-  const id = parsePositionId(handle);
-  for (const r of d.store.runs())
-    if (r.kind === "island" && r.id.agent === id.agent && r.id.counter === id.counter)
-      return [...(r.slots["body"]?.store.runs() ?? [])];
-  return [];
-};
+// PositionId, so parse it and resolve THROUGH THE SEAM (spec §2) — `buildComment` now files
+// unplaced, so the island may live in `d.unplaced` rather than `d.store.runs()`, exactly like
+// comments.ts's own `bodyDocOf`.
+const bodyRuns = (d: Doc, handle: string): Run[] =>
+  [...(findIsland(d, parsePositionId(handle))?.island.slots["body"]?.store.runs() ?? [])];
 
 const SEATS = ["julian", "cc/foo", "cc/foo-bar", "advisor/claude"];
 const para = (text: string, spans: InlinePara["spans"] = []): InlinePara => ({ text, spans });

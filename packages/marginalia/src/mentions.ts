@@ -211,12 +211,19 @@ export const seatsFromEnvelopes = (agents: Iterable<string>): readonly string[] 
 // half, who is connected right now, is the butler's ephemeral roster and reaches the composer as
 // a parameter). Recurses into island slots because a seat that has only ever REPLIED wrote
 // nothing at the top level, and being unmentionable until you edit prose would be a silly gap.
+// That includes REPLIED-INTO-AN-UNPLACED-THREAD: `doc.unplaced` islands hold no position, so
+// `store.runs()` never sees them, and the walk visits `doc.unplaced` on every recursion level
+// for exactly the same reason `findIsland` checks it first (spec §2) — an id is never in both.
 export const seatsInDoc = (doc: Doc): readonly string[] => {
   const seats = new Set<string>();
   const walk = (d: Doc): void => {
     for (const run of d.store.runs() as Iterable<Run>) {
       seats.add(run.kind === "text" ? run.startId.agent : run.id.agent);
       if (run.kind === "island") for (const slot of Object.values(run.slots)) walk(slot);
+    }
+    for (const [, island] of d.unplaced) {
+      seats.add(island.id.agent);
+      for (const slot of Object.values(island.slots)) walk(slot);
     }
     for (const op of d.markOps) seats.add(op.id.agent);
   };

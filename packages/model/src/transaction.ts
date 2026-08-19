@@ -1,11 +1,14 @@
-import { pidEquals, type AgentId, type PositionId, type Allocator } from "./ids.js";
+import type { AgentId, PositionId, Allocator } from "./ids.js";
+import { serializePositionId } from "./ids.js";
 import type { Doc } from "./doc.js";
-import type { IslandRun, Run } from "./runs.js";
+import type { Run } from "./runs.js";
 import { applyOp, type Op, type Splice } from "./ops.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
-import { docAtPath, type Path } from "./islands.js";
+import type { Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
+import { retireIsland } from "./marks.js";
 import type { SkipSink } from "./skip.js";
+import { findIslandAt } from "./resolve-island.js";
 
 export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
@@ -34,15 +37,28 @@ export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc =>
 // every op of a kind `invert` knows how to attempt now passes, and `invert` itself
 // resolves each island op's actual invertibility (falling back to a graceful barrier
 // when the facet or the island is missing).
-export const opInvertible = (op: Op): boolean => op.op === "splice" || op.op === "mark" || op.op === "island";
+// `island-file` joins them (spec §5): undoing a filing is a RETIRE of the filed island by name,
+// which needs nothing from the op but the island's own id — so unlike an `island` op it is
+// unconditionally invertible and needs no facet. The RETIREMENT direction is the contingent one
+// (it needs the type's `reMint`), and like `island` it is resolved inside `invert`, not here.
+export const opInvertible = (op: Op): boolean =>
+  op.op === "splice" || op.op === "mark" || op.op === "island" || op.op === "island-file";
+
+// An id-form `remove` (ADR 019): a retirement, naming the op — or the ISLAND — it retires,
+// rather than competing in the (type, start, end) register. `invert` needs the PRE-op doc for
+// these (to resolve what the name points at), which is why they join `island` ops in the
+// `states` precondition below.
+const isIdFormRemove = (op: Op): boolean =>
+  op.op === "mark" && op.markOp.action === "remove" && op.markOp.target !== undefined;
 
 // Resolve the IslandRun `islandId` names, walking `path` first (mirrors how `applyOp`
 // reaches a path-scoped island op in ops.ts) — read-only, used by `invert` to fetch the
-// PRE-op island state each island op's inverse is computed against.
-const findIslandRun = (doc: Doc, path: Path | undefined, islandId: PositionId): IslandRun | undefined => {
-  const d = path && path.length ? docAtPath(doc, path) : doc;
-  return [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && pidEquals(r.id, islandId));
-};
+// PRE-op island state each island op's inverse is computed against. Delegates to the
+// resolution seam's non-throwing walk: `invert`'s named outcome for a vanished island
+// (mid-flight delete, or a path step that no longer resolves) is the graceful barrier
+// below, not a thrown IslandAbsentError — so this stays `findIslandAt(...)?.island`.
+const findIslandRun = (doc: Doc, path: Path | undefined, islandId: PositionId) =>
+  findIslandAt(doc, path, islandId)?.island;
 
 // Invert a single splice. The inverse of an INSERT is a delete of the inserted ids;
 // the inverse of a DELETE is a REVIVE of the deleted ids — NOT a re-insertion of
@@ -108,10 +124,16 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // when the transaction has no island op at all, and fold straight to `after` instead. The
   // splice/mark base-diff path below (`D`, `diffMarks`) is untouched either way — it only
   // ever consumed `after`, never `states`.
-  const hasIslandOp = t.ops.some((op) => op.op === "island");
+  //
+  // Task 9 EXTENDS that precondition: an id-form remove needs `states[i]` too, because the
+  // retirement arm below must resolve the name against the doc as it stood BEFORE the
+  // retirement landed (that is where the island is still un-retired and its anchor still a live
+  // claim). Only these two op shapes read `states`; a pure splice/mark/key-form-remove
+  // transaction still folds straight to `after`.
+  const needsStates = t.ops.some((op) => op.op === "island" || isIdFormRemove(op));
   let after: Doc;
   let states: Doc[] | undefined;
-  if (hasIslandOp) {
+  if (needsStates) {
     const s: Doc[] = [before];
     for (const op of t.ops) s.push(applyOp(s[s.length - 1]!, op));
     states = s;
@@ -131,8 +153,23 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // 1. Invert splices AND island ops, reverse op order (marks contribute nothing here —
   // they're base-diffed against `before`/`D` in step 3 below).
   const spliceInvs: Op[] = [];
+  // Pin 2 (spec §13 ruling 2): the mark op ids a `reMint` has taken responsibility for — the
+  // retirement's own id, plus every `claimedTargets` entry the facet named. The base-diff below
+  // is scoped to exclude them, because only the facet knows the NEW handle: the sole value the
+  // diff could restore is the OLD one, and that is the resurrection ADR 019 §5 forbids arriving
+  // through the diff layer. Serialized, because PositionId is structural and Set is by
+  // reference.
+  const claimed = new Set<string>();
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
+    if (op.op === "island-file") {
+      // Undoing a filing is a RETRACT: retire the filed island by name. Nothing to un-file —
+      // `doc.unplaced` is not a liveness register, and the retired set is how a filed island
+      // stops being read (spec §1.3). The filing transaction's own anchor-mark add inverts
+      // through the base-diff below, untouched.
+      spliceInvs.push(retireIsland(op.island.id, a.alloc(1)[0]!));
+      continue;
+    }
     if (op.op === "splice") {
       const path = op.path && op.path.length ? op.path : undefined;
       const invS = invertSplice(op as Splice, a);
@@ -145,7 +182,7 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
       // getIslandModel(type).invertChange.
       const path = op.path && op.path.length ? op.path : undefined;
       // `states` is guaranteed defined here: reaching this branch means `op.op === "island"`,
-      // which makes `hasIslandOp` true above, which is what triggers building `states`.
+      // which makes `needsStates` true above, which is what triggers building `states`.
       const islandBefore = findIslandRun(states![i]!, path, op.islandId);
       const facet = islandBefore && getIslandModel(islandBefore.islandType);
       const invChange = facet?.invertChange?.(islandBefore!, op.change, a) ?? null;
@@ -153,7 +190,48 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
       spliceInvs.push({ op: "island", islandId: op.islandId, ...(path ? { path } : {}), change: invChange });
       continue;
     }
-    // mark: handled by diffMarks below, not here.
+    if (op.op === "mark" && isIdFormRemove(op)) {
+      // A RETIREMENT (ADR 019). Two things wear this shape and they invert differently:
+      //   · a remove naming a MARK op (retire-then-add: questionMarkOps, buildEditReply, a
+      //     retracted anchor) — the name resolves to no island, so it falls through to the
+      //     base-diff exactly as it did before Task 9, untouched.
+      //   · a remove naming an ISLAND (`retireIsland`) — spec §5's re-mint.
+      // The seam (spec §2) decides which, on the PRE-op doc. `findIslandAt` walks any path
+      // first and returns undefined rather than throwing, which is `invert`'s named outcome for
+      // a name that no longer resolves: fall through, then the graceful barrier if nothing
+      // restores it.
+      const path = op.path && op.path.length ? op.path : undefined;
+      // `states` is guaranteed defined here for the same reason the island arm's is: this
+      // branch's own predicate is one of the two `needsStates` tests.
+      const hit = findIslandAt(states![i]!, path, op.markOp.target!);
+      // A PLACED island REFUSES. Its retract is a splice (the liveness register), which inverts
+      // above as a revive; a bare `island-retire` naming a placed island has no defined inverse
+      // at all. Falling through used to hand back `barrier:false` with nothing in it — an undo
+      // that reports success and does nothing, which is the one answer worse than refusing.
+      if (hit?.placement === "placed") return { barrier: true };
+      // Only the unplaced form re-mints. An unplaced hit is necessarily DOC-LEVEL whatever
+      // `path` said: `island-file` carries no path and `applyOp` handles it before the path
+      // walk, so nothing can ever put an entry in a slot doc's `unplaced` map.
+      if (hit?.placement === "unplaced") {
+        // THE DOC THE FACET RESOLVES IN IS `before`, NOT `states[i]` — and the island VALUE is
+        // still `states[i]`'s. Those two are deliberately different sources. The island must be
+        // the PRE-OP one so a same-transaction edit to the thread survives into its second life;
+        // but the ANCHOR the facet looks up is a live claim only in the transaction's overall
+        // pre-doc. `buildRetractThread` happens to emit [retireIsland, retireMark], which makes
+        // them equal — swap those two ops (a peer's builder, a rebase, a hand-written txn) and
+        // `states[i]` has the anchor already retired, so the facet found none, claimed nothing,
+        // and left the base-diff to restore the OLD handle: a resurrection with no barrier and a
+        // cardinality of exactly one. Order-independence is not an optimisation here, it is the
+        // correctness condition. An anchor retired by an EARLIER transaction is absent from
+        // `before` too, and the facet's no-anchor arm is then honest.
+        const r = getIslandModel(hit.island.islandType)?.reMint?.(before, hit.island, a) ?? null;
+        if (r === null) return { barrier: true }; // unregistered type / no reMint -> graceful barrier
+        spliceInvs.push(...r.ops);
+        claimed.add(serializePositionId(op.markOp.id));
+        for (const target of r.claimedTargets) claimed.add(serializePositionId(target));
+      }
+    }
+    // mark: otherwise handled by diffMarks below, not here.
   }
   // 2. D = after with splice/island inverses applied → live-atom set + island state equal `before`'s.
   // Same reduce trap as `apply`'s (see the note above), and the same no-sink rationale as the
@@ -167,8 +245,29 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // lines, so a 4th is a hard, enforced failure — confirmed by reverting this line and running
   // `pnpm typecheck` (2026-07-31, task 1 fix round).
   const D = spliceInvs.reduce((d, op) => applyOp(d, op), after);
-  // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3).
-  const markInvs = diffMarks(before, D, t.ops, a, mode);
+  // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3), over the ops the
+  // re-mint did NOT claim (Pin 2). The exclusion works BECAUSE `diffMarks` derives BOTH its type
+  // set and its per-type diff domain from the ops list it is handed: drop the retract's own
+  // removes and the comment type is never diffed over the retract's span at all, so the
+  // base-diff emits nothing there and `reMint`'s anchor add is the only one that lands.
+  // `claimed` is empty for every transaction that has no re-mint in it, which is every
+  // transaction that existed before Task 9 — for those this predicate matches nothing and the
+  // call is byte-for-byte what it was.
+  const isClaimed = (o: Op): boolean =>
+    o.op === "mark" && o.markOp.action === "remove" && o.markOp.target !== undefined &&
+    (claimed.has(serializePositionId(o.markOp.id)) || claimed.has(serializePositionId(o.markOp.target)));
+  // ...WHICH IS EXACTLY WHY A SHARED TYPE REFUSES. Removing the claimed ops only keeps a type
+  // out of the diff if NOTHING ELSE in the transaction carries it. One stray unclaimed op of a
+  // claimed type puts that type straight back into the set, and the base-diff then restores the
+  // OLD handle's value over the retract's span — the resurrection ADR 019 §5 forbids arriving
+  // through the diff layer, arriving silently. No builder composes such a transaction today, so
+  // this refuses nothing that exists; it refuses the composition rather than inverting it wrong.
+  // A graceful barrier is a named outcome (spec §2's contract: absence refuses, it never
+  // substitutes) — a silent resurrection is not.
+  const claimedTypes = new Set<string>();
+  for (const o of t.ops) if (o.op === "mark" && isClaimed(o)) claimedTypes.add(o.markOp.type);
+  for (const o of t.ops) if (o.op === "mark" && !isClaimed(o) && claimedTypes.has(o.markOp.type)) return { barrier: true };
+  const markInvs = diffMarks(before, D, t.ops.filter((o) => !isClaimed(o)), a, mode);
 
   return { barrier: false, tx: { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
 };

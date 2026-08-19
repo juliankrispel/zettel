@@ -33,7 +33,11 @@ export type SkipCode =
   | "no-markdown-spelling"
   // An island run met while exporting prose — a comment thread is not prose. It stays
   // in the record; it does not appear in the file.
-  | "island-not-exportable";
+  | "island-not-exportable"
+  // An island-file naming an id the collection already holds. Ids are minted once (one
+  // allocator counter space per agent; a post-retirement second life mints a FRESH id), so a
+  // duplicate is redelivery or hostility — either way the first value stands and we say so.
+  | "island-file-duplicate";
 
 export interface Skip {
   readonly code: SkipCode;

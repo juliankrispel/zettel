@@ -66,18 +66,23 @@ const RECLASSIFY_ON_EXPIRY =
 
 const MARKOPS_SPLIT =
   "8 sites split 4 read-path / 4 write-path. READ (downstream of readThreads, row 1's actual " +
-  "fallback body): readThreads itself (2 sites: retiredSet(doc.markOps) + the for-of over it) and " +
-  "resolveLiveMarks, which feeds blockMarks <- readReplies <- readThreads (2 sites). WRITE (once " +
-  "per user action, not per keystroke): liveMarkClaimsOn, feeding buildEditReply (2 sites), and " +
-  "anchorAddOp, feeding buildRetractThread (2 sites). " + RECLASSIFY_ON_EXPIRY;
+  "fallback body): readThreads itself (2 sites: retirerMap(doc.markOps) -- ONE fold giving both " +
+  "the retired-membership set and the pidCompare-max retirer per target, so Task 6's unplaced " +
+  "fold reads deletedBy off the resulting map with zero extra doc.markOps reads -- and the " +
+  "for-of over doc.markOps building markByHandle) and resolveLiveMarks, which feeds blockMarks " +
+  "<- readReplies <- readThreads (2 sites). WRITE (once per user action, not per keystroke): " +
+  "liveMarkClaimsOn, feeding buildEditReply (2 sites), and anchorAddOp, feeding " +
+  "buildRetractThread (2 sites). " + RECLASSIFY_ON_EXPIRY;
 
 const RUNS_SPLIT =
-  "5 sites split 2 read-path / 3 write-path. READ (downstream of readThreads): readThreads itself " +
-  "(1 site) and readReplies, called exclusively from readThreads (1 site). WRITE (once per user " +
-  "action, not per keystroke): findMarginalia, feeding buildComment (1 site); replyBlockRange, " +
-  "feeding buildRetractReply and buildEditReply (1 site); bodyDocOf, feeding buildReply / " +
-  "buildReplyRich / applyToSlot / buildRetractReply / buildEditReply -- never readThreads or " +
-  "readReplies (1 site). " + RECLASSIFY_ON_EXPIRY;
+  "4 sites split 2 read-path / 2 write-path. Task 6 paid one write-path site: bodyDocOf's own " +
+  "store.runs() walk is GONE, migrated to the model's requireIsland (packages/model, outside " +
+  "this fence) -- the collection-first, then-placed-store-walk resolution seam (spec §2), which " +
+  "also makes an absent thread REFUSE (IslandAbsentError) instead of silently handing back an " +
+  "empty doc. READ (downstream of readThreads): readThreads itself (1 site) and readReplies, " +
+  "called exclusively from readThreads (1 site). WRITE (once per user action, not per " +
+  "keystroke): findMarginalia, feeding buildComment (1 site); replyBlockRange, feeding " +
+  "buildRetractReply and buildEditReply (1 site). " + RECLASSIFY_ON_EXPIRY;
 
 export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/editor/src/editor.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "audit row 2 -- decorationsProvider / walkBlocks, separately scheduled" },
@@ -86,7 +91,7 @@ export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/marginalia/src/annotations.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "swept in by the directory fence; not in the audit's keypress discussion -- migrate is the honest default until someone reads it" },
   { file: "packages/marginalia/src/annotations.ts", callee: "store.runs()", count: 2, rowClass: "migrate", receipt: "swept in by the directory fence; see above" },
   { file: "packages/marginalia/src/comments.ts", callee: "doc.markOps", count: 8, rowClass: "by-design", receipt: MARKOPS_SPLIT, expiresWith: "audit-row-1-fallback" },
-  { file: "packages/marginalia/src/comments.ts", callee: "store.runs()", count: 5, rowClass: "by-design", receipt: RUNS_SPLIT, expiresWith: "audit-row-1-fallback" },
+  { file: "packages/marginalia/src/comments.ts", callee: "store.runs()", count: 4, rowClass: "by-design", receipt: RUNS_SPLIT, expiresWith: "audit-row-1-fallback" },
   { file: "packages/marginalia/src/mentions.ts", callee: "doc.markOps", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; mentionableSeats is ADR 022's own named exemplar" },
   { file: "packages/marginalia/src/mentions.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; see above" },
   { file: "packages/view-dom/src/mount.ts", callee: "store.runs()", count: 9, rowClass: "migrate", receipt: "audit row 5 -- enumerateHostBindings paid one site via IslandReading.topLevelIslands; the remaining mount reads stay separately migratable" },

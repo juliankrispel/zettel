@@ -1,0 +1,57 @@
+[
+  {
+    "handle": "64.anVsaWFu",
+    "resolved": true,
+    "deleted": false,
+    "removedWithText": false,
+    "replies": [],
+    "reactions": [],
+    "anchor": {
+      "from": 1,
+      "to": 6
+    },
+    "anchorText": "first"
+  },
+  {
+    "handle": "68.anVsaWFu",
+    "resolved": false,
+    "deleted": false,
+    "removedWithText": false,
+    "replies": [
+      {
+        "author": "claude-cowork",
+        "handle": "0.Y2xhdWRlLWNvd29yaw",
+        "text": "first reply",
+        "blocks": [
+          {
+            "text": "first reply",
+            "marks": [],
+            "kind": "paragraph"
+          }
+        ],
+        "reactions": [],
+        "deleted": false
+      },
+      {
+        "author": "julian",
+        "handle": "70.anVsaWFu",
+        "text": "second reply",
+        "blocks": [
+          {
+            "text": "second reply",
+            "marks": [],
+            "kind": "paragraph"
+          }
+        ],
+        "reactions": [],
+        "deleted": false
+      }
+    ],
+    "reactions": [],
+    "anchor": {
+      "from": 22,
+      "to": 28
+    },
+    "anchorText": "second"
+  }
+]

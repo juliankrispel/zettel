@@ -40,7 +40,7 @@ const flatRuns = (agentId: string, n = BLOCK_COUNT): Run[] => {
   }
   return runs;
 };
-const flatDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [] });
+const flatDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [], unplaced: new Map() });
 
 test("Step 1 -- undo of a one-block edit touches <= 1: the counter-op/revive flows through changedChunks into the projector's dirty set", () => {
   const doc1 = flatDoc();

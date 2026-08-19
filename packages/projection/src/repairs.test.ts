@@ -76,7 +76,8 @@ test("corrections recurses into island slot docs", () => {
   const reps = corrections(d);
   const inSlot = reps.find((r) => r.reason === "invalid-nesting");
   expect(inSlot).toBeDefined();
-  expect(inSlot!.tx.ops[0]!.path?.length).toBeGreaterThan(0); // path-scoped into the slot
+  expect(inSlot!.tx.ops[0]!.op).not.toBe("island-file");
+  if (inSlot!.tx.ops[0]!.op !== "island-file") expect(inSlot!.tx.ops[0]!.path?.length).toBeGreaterThan(0); // path-scoped into the slot
 
   // applying the repair fixes the slot doc's nesting — idempotent w.r.t. corrections
   // (ADR 005): the in-slot invalid-nesting is gone after the repair is applied.
@@ -125,5 +126,6 @@ test("repairs.ts wires an island's own corrections facet, path-prefixed into the
   expect(own).toBeDefined(); // LIVE: the facet's own corrections() was actually called
   // PATH-CORRECT: the repair's op was authored with no path (relative to the slot doc);
   // repairs.ts must prefix it with exactly the island's own address before it's usable.
-  expect(own!.tx.ops[0]!.path).toEqual([{ islandId, slotId: SLOT }]);
+  expect(own!.tx.ops[0]!.op).not.toBe("island-file");
+  if (own!.tx.ops[0]!.op !== "island-file") expect(own!.tx.ops[0]!.path).toEqual([{ islandId, slotId: SLOT }]);
 });

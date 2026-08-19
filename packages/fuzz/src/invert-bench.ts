@@ -66,6 +66,7 @@ const fmt = (ms: number): string => `${ms.toFixed(4)} ms`;
 const buildLargeDoc = (n: number): Doc => ({
   store: sumTree([text(pid("base", 0), "x".repeat(n))]),
   markOps: [],
+  unplaced: new Map(),
 });
 
 const runSmallTxnLargeDoc = (docSize: number, spanLen: number, iters: number, warmup: number): { ms: number; touched: number } => {
@@ -116,7 +117,7 @@ const buildHeavyMarkTxn = (
 const runHeavyMarksTxn = (
   docSize: number, opsPerType: number, spanLen: number, iters: number, warmup: number,
 ): { ms: number; markOpCount: number } => {
-  const before: Doc = { store: sumTree([text(pid("base", 0), "x".repeat(docSize))]), markOps: [] };
+  const before: Doc = { store: sumTree([text(pid("base", 0), "x".repeat(docSize))]), markOps: [], unplaced: new Map() };
   const rnd = mulberry32(0xC0FFEE);
   const t = buildHeavyMarkTxn(before, opsPerType, spanLen, rnd);
   const alloc = createAllocator(AGENT, 1_000_000);

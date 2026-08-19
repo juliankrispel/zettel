@@ -25,7 +25,7 @@ test("multi-chunk-block text edit: fast path re-merges inline across ALL provena
   const p = projector();
   // One paragraph block whose 200 chars span ~4 leaves (LEAF_TARGET=64), so it is
   // fed by several chunks. Offset 100 lands in a NON-starting chunk of the block.
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(200))]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(200))]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d)); // cold start → fallback builds the caches
 
   d = backspace(d, 100);
@@ -41,7 +41,7 @@ test("multi-chunk-block text edit: fast path re-merges inline across ALL provena
 
 test("turnInto (fast-path marker case): shape unchanged ⇒ fast path, block renders the CURRENT type", () => {
   const p = projector();
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello")]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello")]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
   expect(p.assembledBlocks()[0]!.blockType).toBe("paragraph");
 
@@ -58,7 +58,7 @@ test("turnInto (fast-path marker case): shape unchanged ⇒ fast path, block ren
 
 test("marker inserted mid-block: shape change ⇒ fallback ⇒ the block splits in two", () => {
   const p = projector();
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
   expect(p.assembledBlocks().length).toBe(1);
 
@@ -72,7 +72,7 @@ test("marker inserted mid-block: shape change ⇒ fallback ⇒ the block splits 
 test("marker deleted: shape change ⇒ fallback ⇒ the two blocks merge", () => {
   const p = projector();
   // Two paragraph blocks; delete the SECOND marker so they merge into one.
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"), marker(pid("m", 0), "paragraph"), text(pid("m", 1), "world")]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"), marker(pid("m", 0), "paragraph"), text(pid("m", 1), "world")]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
   expect(p.assembledBlocks().length).toBe(2);
 
@@ -84,7 +84,7 @@ test("marker deleted: shape change ⇒ fallback ⇒ the two blocks merge", () =>
 
 test("leading emptiness flip: text inserted before a chunk's opening marker ⇒ fallback", () => {
   const p = projector();
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello")]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello")]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
   expect(p.assembledBlocks().length).toBe(1); // leading empty → no IMPLICIT block
 
@@ -98,7 +98,7 @@ test("leading emptiness flip: text inserted before a chunk's opening marker ⇒ 
 
 test("leaf split (chunk-id set change): big insert splits a leaf ⇒ fallback rebuilds the maps", () => {
   const p = projector();
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(60))]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(60))]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
 
   // Insert 200 chars — overflows the ~64-position leaf, forcing a store split. The
@@ -134,7 +134,7 @@ test("clean-block reference stability: an untouched block's AssembledBlock is ==
   const p = projector();
   // Two blocks placed in DIFFERENT chunks: block1 (b:0) fills chunk 0 alone; block2
   // (b:200) lives in later chunks. Editing inside chunk 0 dirties block1 only.
-  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(100)), marker(pid("b", 200), "paragraph"), text(pid("b", 201), "y".repeat(100))]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(100)), marker(pid("b", 200), "paragraph"), text(pid("b", 201), "y".repeat(100))]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d)); // cold start → fallback
 
   d = backspace(d, 10); // offset 10 is in chunk 0, which feeds ONLY block1
@@ -193,7 +193,7 @@ test("cycle formation (A->B, B->A): deep-equal to pure, full rebuild (no stale p
   const A = pid("blk", 0), B = pid("blk", 1), C = pid("blk", 2);
   // Valid containment so the PRE-cycle nesting is real (A nests under B), giving the
   // memoizer a genuine cached subtree it must NOT keep once the cycle promotes both.
-  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "a".repeat(40)), marker(B, "list"), text(pid("t", 40), "b".repeat(40)), marker(C, "list-item"), text(pid("t", 80), "c".repeat(40))]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "a".repeat(40)), marker(B, "list"), text(pid("t", 40), "b".repeat(40)), marker(C, "list-item"), text(pid("t", 80), "c".repeat(40))]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
 
   d = apply(d, tx(meta, indent(d, A, B, pid("m", 0)))); // A -> B (valid: list contains list-item)
@@ -210,7 +210,7 @@ test("cycle formation (A->B, B->A): deep-equal to pure, full rebuild (no stale p
 test("cycle break: the formerly-promoted OUTSIDE block returns to its correct parent (deep-equal to pure)", () => {
   const p = projector();
   const A = pid("blk", 0), B = pid("blk", 1), W = pid("blk", 2);
-  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "aaaa"), marker(B, "list"), text(pid("t", 10), "bbbb"), marker(W, "list-item"), text(pid("t", 20), "wwww")]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "aaaa"), marker(B, "list"), text(pid("t", 10), "bbbb"), marker(W, "list-item"), text(pid("t", 20), "wwww")]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
 
   d = apply(d, tx(meta, indent(d, W, B, pid("m", 0)))); // W -> B (valid: list contains list-item)
@@ -254,7 +254,7 @@ test("deep re-parent identity ripple: every ancestor to root is a NEW node; unto
     ...gTypes.map((type, i) => ({ id: G(i), type, tid: GT(i), txt: "g".repeat(63) })),
     ...sTypes.map((type, i) => ({ id: S(i), type, tid: STid(i), txt: "s".repeat(63) })),
   ]);
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   // Build the nesting (mark ops only — positions unchanged).
   let opN = 0;
   for (let i = 1; i < gTypes.length; i++) d = apply(d, tx(meta, indent(d, G(i), G(i - 1), pid("op", opN++))));
@@ -292,7 +292,7 @@ test("inline-only change reuses structure: forestNodeAllocs() <= 1+depth, siblin
     ...gTypes.map((type, i) => ({ id: G(i), type, tid: GT(i), txt: "g".repeat(63) })),
     ...sTypes.map((type, i) => ({ id: S(i), type, tid: STid(i), txt: "s".repeat(63) })),
   ]);
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   let opN = 0;
   for (let i = 1; i < gTypes.length; i++) d = apply(d, tx(meta, indent(d, G(i), G(i - 1), pid("op", opN++))));
   for (let i = 1; i < sTypes.length; i++) d = apply(d, tx(meta, indent(d, S(i), S(i - 1), pid("op", opN++))));
@@ -340,7 +340,7 @@ test("route-B deep text edit: forestVisits() <= dirty+depth (sibling subtree ski
     ...gTypes.map((type, i) => ({ id: G(i), type, tid: GT(i), txt: "g".repeat(63) })),
     ...sTypes.map((type, i) => ({ id: S(i), type, tid: STid(i), txt: "s".repeat(63) })),
   ]);
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   let opN = 0;
   for (let i = 1; i < gTypes.length; i++) d = apply(d, tx(meta, indent(d, G(i), G(i - 1), pid("op", opN++))));
   for (let i = 1; i < sTypes.length; i++) d = apply(d, tx(meta, indent(d, S(i), S(i - 1), pid("op", opN++))));
@@ -376,7 +376,7 @@ test("orphaned-parent: tombstoning a parent marker reparents the orphan per pure
   const A = pid("blk", 0), B = pid("blk", 1);
   // Small single-chunk doc so deleting A's marker dirties B's chunk too (⇒ B's
   // AssembledBlock refreshes ⇒ its node is genuinely rebuilt, not merely relocated).
-  let d: Doc = { store: sumTree([marker(A, "list"), marker(B, "list-item"), text(pid("t", 0), "bbbb")]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(A, "list"), marker(B, "list-item"), text(pid("t", 0), "bbbb")]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
 
   d = apply(d, tx(meta, indent(d, B, A, pid("m", 0)))); // B -> A (valid: list contains list-item)
@@ -423,7 +423,7 @@ test("route-C leaf turnInto: no corrected parent moves ⇒ fast path, sibling su
     { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
     { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "c".repeat(63) },
   ]);
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   let opN = 0;
   d = apply(d, tx(meta, indent(d, T, BQ, pid("op", opN++)))); // T under BQ (blockquote contains paragraph)
   d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++)))); // S1 under S0
@@ -462,7 +462,7 @@ test("route-C turnInto on a parent WITH children, containment HOLDS ⇒ fast AND
     { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
     { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "d".repeat(63) },
   ]);
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   let opN = 0;
   d = apply(d, tx(meta, indent(d, C, P, pid("op", opN++)))); // C under P (blockquote contains paragraph)
   d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++))));
@@ -499,7 +499,7 @@ test("route-C turnInto that REPARENTS a child (containment FLIPS) ⇒ structural
     { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
     { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "d".repeat(63) },
   ]);
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   let opN = 0;
   d = apply(d, tx(meta, indent(d, C, P, pid("op", opN++)))); // C under P (list contains list-item)
   d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++))));
@@ -532,7 +532,7 @@ test("route-C A→B→A toggle: both keystrokes fast, deep-equal pure, no cached
     { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
     { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "c".repeat(63) },
   ]);
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   let opN = 0;
   d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++))));
   d = apply(d, tx(meta, indent(d, S2, S1, pid("op", opN++))));
@@ -557,7 +557,7 @@ test("route-C cycle-forming indent stays structural (parentMapChanged fast path 
   const A = pid("blk", 0), B = pid("blk", 1), C = pid("blk", 2);
   // Valid pre-cycle nesting (A under B: list contains list-item) so the memoizer holds
   // a real cached subtree the cycle must invalidate.
-  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "a".repeat(40)), marker(B, "list"), text(pid("t", 40), "b".repeat(40)), marker(C, "list-item"), text(pid("t", 80), "c".repeat(40))]), markOps: [] };
+  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "a".repeat(40)), marker(B, "list"), text(pid("t", 40), "b".repeat(40)), marker(C, "list-item"), text(pid("t", 80), "c".repeat(40))]), markOps: [], unplaced: new Map() };
   eq(p.project(d), project(d));
   d = apply(d, tx(meta, indent(d, A, B, pid("m", 0)))); // A -> B
   eq(p.project(d), project(d));
@@ -598,7 +598,7 @@ test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockT
     { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
     { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "c".repeat(63) },
   ]);
-  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let d: Doc = { store: sumTree(runs), markOps: [], unplaced: new Map() };
   let opN = 0;
   d = apply(d, tx(meta, indent(d, T, BQ, pid("op", opN++)))); // T under BQ (blockquote contains paragraph)
   d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++)))); // S1 under S0

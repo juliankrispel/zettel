@@ -11,10 +11,12 @@ import type { AgentId, Doc, Run, IslandRun, Op, Splice, InsertRef, Transaction, 
 // declared version with its own ADR. Do not build anything durable on these bytes.
 //
 // Ground truth reused from the model: a Transaction is `{ ops, meta }` (transaction.ts),
-// ops are `splice | mark | island` (ops.ts). Everything in an op is already JSON-plain
-// EXCEPT the `Doc` slot values of an island run inside a splice's `insert.content` — those
-// are converted to/from ADR-015 bodies via the model's own `serialize`/`deserialize`, so
-// this never re-implements (and never drifts from) the frozen doc canonicalization.
+// ops are `splice | mark | island | island-file` (ops.ts). Everything in an op is already
+// JSON-plain EXCEPT the `Doc` slot values of an island run — carried either inside a splice's
+// `insert.content` (a placed filing) or directly on `island-file` (an unplaced filing, spec
+// unplaced-islands §1.2) — those are converted to/from ADR-015 bodies via the model's own
+// `serialize`/`deserialize`, so this never re-implements (and never drifts from) the frozen doc
+// canonicalization.
 
 const FORMAT_TV = 0;
 
@@ -58,7 +60,11 @@ const docToBody = (d: Doc): unknown => {
   delete o["v"];
   return o;
 };
-const bodyToDoc = (b: unknown): Doc => deserialize(JSON.stringify({ v: 1, ...(b as object) }));
+// Version-by-key-presence, mirroring serialize.ts's own emission rule (spec §6): a body with an
+// `unplaced` key round-trips at v2, everything else stays v1 — never a fixed constant here
+// either, so this can never drift from what `docToBody` actually produced.
+const bodyToDoc = (b: unknown): Doc =>
+  deserialize(JSON.stringify({ v: (b as { unplaced?: unknown }).unplaced !== undefined ? 2 : 1, ...(b as object) }));
 
 const runToPlain = (r: Run): unknown =>
   r.kind === "island" ? { ...r, slots: mapVals(r.slots, docToBody) } : r;
@@ -70,10 +76,21 @@ const plainToRun = (r: unknown): Run => {
   return r as Run;
 };
 
-// Only a splice's inserted island runs carry Docs; mark/island ops are already JSON-plain.
+// A splice's inserted island runs carry Docs, and so does `island-file`'s own `island` (spec
+// unplaced-islands §1.2 — the filing op mints an IslandRun with no position, but its `body`
+// slot is still a live in-memory Doc). Mark/island(-change) ops are already JSON-plain.
+//
+// This is the SAME `island` Doc-slot problem `runToPlain` already solves for a placed island
+// sitting inside a splice's `insert.content` — `island-file` just carries the run directly
+// rather than nested in a splice, so it reuses `runToPlain` rather than re-deriving the walk.
+// Provisional (tv:0, see the module comment): this is txn-io's own plain-JSON encoding, not the
+// model's frozen wire format — full `doc.unplaced` wire support at the SERIALIZE layer (v2 +
+// round-trip, spec §6/§10 G7) is a separate, later task.
 const opToPlain = (op: Op): unknown =>
   op.op === "splice" && op.insert
     ? { ...op, insert: { ...op.insert, content: op.insert.content.map(runToPlain) } }
+    : op.op === "island-file"
+    ? { ...op, island: runToPlain(op.island) }
     : op;
 
 const plainToOp = (o: unknown): Op => {
@@ -81,6 +98,9 @@ const plainToOp = (o: unknown): Op => {
   if (op["op"] === "splice" && op["insert"] !== undefined) {
     const ins = op["insert"] as { after: InsertRef; content: readonly unknown[] };
     return { ...(op as unknown as Splice), insert: { after: ins.after, content: ins.content.map(plainToRun) } };
+  }
+  if (op["op"] === "island-file") {
+    return { ...op, island: plainToRun(op["island"]) as IslandRun } as unknown as Op;
   }
   return o as Op;
 };

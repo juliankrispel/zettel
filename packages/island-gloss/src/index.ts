@@ -14,7 +14,7 @@ export const glossIsland = (id: PositionId, body: Doc, variant: "gloss" | "xrefg
   kind: "island", id, islandType: "gloss", props: { variant }, slots: { [BODY]: body },
 });
 
-const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
+const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
 const bodyDoc = (island: IslandRun): Doc => island.slots[BODY] ?? emptyDoc();
 
 const projectGloss = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): IslandNode => ({

@@ -89,7 +89,8 @@ test("markOps canonicalize by pidCompare but resolve identically (projection-saf
 });
 
 test("unknown version is rejected with a clear error (strict envelope)", () => {
-  const s = serialize(doc(text(pid("a", 0), "x"))).replace('"v":1', '"v":2');
+  // v2 is now an accepted version (Task 8, unplaced islands, spec §6) — bump past it.
+  const s = serialize(doc(text(pid("a", 0), "x"))).replace('"v":1', '"v":3');
   expect(() => deserialize(s)).toThrow(/version/i);
 });
 

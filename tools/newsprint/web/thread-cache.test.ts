@@ -491,6 +491,19 @@ test("a mark-only transaction reports mark-log-changed, not foreign-lineage", ()
 // one mechanism -- `prevLineage` records only the immediately preceding step.
 test("a straggler arrival replayed by the Client reports foreign-lineage", () => {
   const { doc: d, client } = threadedRecord(4);
+  // WHY TWO LOCAL EDITS WERE ADDED HERE (spec unplaced-islands, Task 7, 2026-08-19): a comment no
+  // longer touches the store AT ALL (it files into `doc.unplaced`, no splice -- spec §1.2), so
+  // `threadedRecord`'s four comments alone leave `d.store` byte-identical to the record's
+  // ORIGINAL base -- zero steps, not four. That collapsed this test's own fixture checks below:
+  // a straggler landing one step off `d`'s (unmoved) store used to read as `foreign-lineage`
+  // because `d` itself was already several steps downstream; with `d` back at step zero, the
+  // straggler's replay coincided with it. Two ordinary local text edits (real splices) after
+  // capturing `d` give `client.doc` genuine runway beyond `d` again, restoring the shape this
+  // control exists to exercise -- the same remedy this test's own header describes being applied
+  // once before, for the identical reason: a fixture drifting out from under an assertion that
+  // still reads as green for the wrong shape.
+  client.insertText(0, "A", "test", 1_785_000_000_100);
+  client.insertText(0, "B", "test", 1_785_000_000_101);
   // A peer that has NOT seen this seat's four comments, so its Lamport seq is 1 and its entry
   // sorts BEFORE entries already in the log -- `invalidateFrom` rolls the memo back and replays.
   const lagging = new Client("lag", serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE))));

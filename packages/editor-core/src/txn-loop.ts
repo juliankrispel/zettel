@@ -30,8 +30,7 @@ import {
   commit as historyCommit,
   undo as historyUndo,
   redo as historyRedo,
-  docAtPath,
-  pidEquals,
+  findIslandAt,
   getIslandModel,
   pid,
   recordHint,
@@ -200,17 +199,16 @@ const idsInRun = (r: Run): PositionId[] => {
   return ids;
 };
 
-// Resolves the islandType of the island an `op:"island"` op directly targets: walks
-// `op.path` (the ancestor-island descent, same as `applyOp`'s own recursion in ops.ts) down
-// to the nested Doc the op applies against via `docAtPath`, then finds the run whose id
-// equals `islandId` in THAT doc's own top-level runs. Returns undefined when the island
-// can't be found (deleted mid-flight / never existed) -- `applyOp` is already a no-op in
-// that case, so there is nothing to observe.
-const islandTypeAt = (doc: Doc, path: Path | undefined, islandId: PositionId): string | undefined => {
-  const d = docAtPath(doc, path ?? []);
-  const run = [...d.store.runs()].find((r) => r.kind === "island" && pidEquals(r.id, islandId));
-  return run && run.kind === "island" ? run.islandType : undefined;
-};
+// Resolves the islandType of the island an `op:"island"` op directly targets: delegates to
+// the resolution seam's non-throwing walk (`findIslandAt`, resolve-island.ts), which walks
+// `path` (the ancestor-island descent, same as `applyOp`'s own recursion in ops.ts) and finds
+// `islandId` in either the resolved doc's placed runs OR its unplaced collection -- so an
+// island reached only through `doc.unplaced` (a brand-new one, not yet spliced into any
+// slot) resolves too, not just a placed one. Returns undefined when the island can't be
+// found (deleted mid-flight / never existed, placed or unplaced) -- `applyOp` will skip this
+// op with a receipt; the observation layer says nothing because there is nothing.
+const islandTypeAt = (doc: Doc, path: Path | undefined, islandId: PositionId): string | undefined =>
+  findIslandAt(doc, path, islandId)?.island.islandType;
 
 const idsInOp = (doc: Doc, op: Op): PositionId[] => {
   const ids: PositionId[] = [];
@@ -226,8 +224,12 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
     const islandType = islandTypeAt(doc, op.path, op.islandId);
     const facet = islandType ? getIslandModel(islandType) : undefined;
     if (facet?.idsInChange) ids.push(...facet.idsInChange(op.change));
+  } else if (op.op === "island-file") {
+    // A brand-new island entering the record via the doc-level collection — same clock-advance
+    // obligation as an inserted island run: observe its id and every id its slots carry.
+    ids.push(...idsInRun(op.island));
   }
-  if (op.path) for (const step of op.path) ids.push(step.islandId);
+  if (op.op !== "island-file" && op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;
 };
 

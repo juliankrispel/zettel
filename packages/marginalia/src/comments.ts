@@ -1,11 +1,12 @@
 import {
-  marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
+  marker, text, inlineObject, spliceAt, tx, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
-  pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals, liveClaimsCovering,
+  pidCompare, turnInto, blockTypeAt, isDeleted, pidEquals, liveClaimsCovering, retirerMap, requireIsland, emptyDoc,
+  retireIsland,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
   type Path, type Op,
 } from "@zettel/model";
-import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
+import { commentThreadIsland, setResolved, react, summarizeReactions, COMMENT_MARK } from "@zettel/island-comment";
 import { MENTION_OBJECT } from "./mentions.js";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
@@ -17,7 +18,10 @@ import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 // document's end.
 
 export const MARGINALIA = "marginalia"; // markerType of the end-of-doc comment region
-export const COMMENT_MARK = "comment"; // mark type whose value is a thread handle
+// The mark type whose value is a thread handle. Defined by @zettel/island-comment (the package
+// that owns the thread island, and whose `reMint` must re-point an anchor at a new handle);
+// re-exported here because every reader of a record reaches for it through this package.
+export { COMMENT_MARK };
 const REPLY_FIRST = "reply";       // markerType of a reply's FIRST block — the boundary signal
 const REPLY_CONT = "paragraph";    // continuation blocks within a reply
 
@@ -105,23 +109,25 @@ const marginaliaOffset = (doc: Doc): number | null => {
 
 const findMarginalia = (doc: Doc): boolean => marginaliaOffset(doc) !== null;
 
-// Build the ONE transaction that files a comment over [from, to): create the marginalia
-// marker if absent + a fresh comment-thread island in the region + the anchoring comment
-// mark over the selection. Returns the thread's ADR-014 handle.
+// Build the ONE transaction that files a comment over [from, to): mint a fresh comment-thread
+// island straight into the doc-level `unplaced` collection + the anchoring comment mark over
+// the selection. Returns the thread's ADR-014 handle.
+//
+// Spec §4: no position, no path, no splice, no marginalia region -- an unplaced island is
+// outside the liveness register by construction (spec §1.2). `findMarginalia`/`marginaliaOffset`/
+// `bodyEndOffset` stay (0.23.0 guards are permanent, for the records that already have a
+// region); this builder is simply not one of their callers anymore, because after ship there is
+// no code path that can file a NEW placed thread (G3).
 export const buildComment = (
   doc: Doc, agent: AgentId, alloc: Allocator, from: number, to: number,
 ): { txn: Transaction; handle: string } => {
   const threadId = alloc.alloc(1)[0]!;
   const handle = serializePositionId(threadId);
-  const thread = commentThreadIsland(threadId, emptyBody());
-
-  const content: Run[] = findMarginalia(doc)
-    ? [thread]
-    : [marker(alloc.alloc(1)[0]!, MARGINALIA), thread];
-  const insert = spliceAt(doc, positionCount(doc), 0, content); // append to the region at doc end
+  const thread = commentThreadIsland(threadId, emptyDoc());
+  const file: Op = { op: "island-file", island: thread };
 
   const mark = commentMark(doc, from, to, alloc.alloc(1)[0]!, handle);
-  return { txn: tx(meta("comment", agent), insert, mark), handle };
+  return { txn: tx(meta("comment", agent), file, mark), handle };
 };
 
 /** The block a ruling act addresses: its live offset and its permanent marker id. */
@@ -753,25 +759,47 @@ const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
   return undefined;
 };
 
-// Retract a thread: ONE transaction = tombstone the island's single position (LWW liveness
-// register, sets IslandRun.deleted/livenessId) + RETIRE the anchor `comment` mark by name
-// (ADR 019). `retireMark` reuses the add op's exact anchors and type, which is what this code
-// already did by hand (buildComment used before/after, non-expanding — removeMark's
-// configFor("comment") default biases would not match). Invert restores both (revive island +
-// base-diff the mark back to an `add` with a FRESH id) as one inverse transaction.
+// Retract a thread: the seam (spec §2) decides which of two shapes fires.
 //
-// The limitation this comment used to record is GONE: the anchor remove was a key-form LWW
-// competitor, so a retractor whose agent sorted below the commenter lost attributesAt and the
-// mark stayed live — correct rendering depended entirely on the tombstoned island dropping the
-// thread. The remove now NAMES the add, so it wins by definition, at any agent rank, with no
-// tombstone rescue. Pinned in retract-honesty.test.ts.
+// PLACED (today's records, and any thread born before this slice): ONE transaction = tombstone
+// the island's single position (LWW liveness register, sets IslandRun.deleted/livenessId) +
+// RETIRE the anchor `comment` mark by name (ADR 019). `retireMark` reuses the add op's exact
+// anchors and type, which is what this code already did by hand (buildComment used
+// before/after, non-expanding — removeMark's configFor("comment") default biases would not
+// match). Invert restores both (revive island + base-diff the mark back to an `add` with a
+// FRESH id) as one inverse transaction. Byte-identical to before this slice.
+//
+// UNPLACED (every thread `buildComment` files now, spec §4): an unplaced island holds no
+// position, so there is nothing for a splice to tombstone. The transaction is
+// `[retireIsland(islandId, span), retireMark(anchorAdd)]` — two id-form removes, no splice, no
+// livenessId. `retireIsland` reuses the anchor mark's own span as provenance (the retract
+// already carries it, §1.3); with no live anchor left to copy, it collapses to `doc-start`.
+// A retirement NAMES what it retires, so — unlike the placed arm's tombstone, which is a BID in
+// the liveness register a lower-sorting seat can permanently lose — it cannot lose: G5 pins a
+// lower-sorting seat's retract of a higher-sorting author's thread landing anyway.
+//
+// The limitation this comment used to record for the placed arm is GONE: the anchor remove was
+// a key-form LWW competitor, so a retractor whose agent sorted below the commenter lost
+// attributesAt and the mark stayed live — correct rendering depended entirely on the tombstoned
+// island dropping the thread. The remove now NAMES the add, so it wins by definition, at any
+// agent rank, with no tombstone rescue. Pinned in retract-honesty.test.ts.
 export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, thread: string): Transaction => {
   const threadId = parsePositionId(thread);
+  const hit = requireIsland(doc, threadId); // refuses (IslandAbsentError) if the thread never existed at all
+  const add = anchorAddOp(doc, thread);
+
+  if (hit.placement === "unplaced") {
+    const span = add ? { start: add.start, end: add.end } : undefined;
+    const retire: MarkChange = retireIsland(threadId, alloc.alloc(1)[0]!, span);
+    if (!add) return tx(meta("retract-thread", agent), retire); // no anchor to remove (already gone)
+    const markRemove: MarkChange = retireMark(add, alloc.alloc(1)[0]!);
+    return tx(meta("retract-thread", agent), retire, markRemove);
+  }
+
   const islandOffset = offsetOf(doc, threadId);
   if (islandOffset === null) throw new Error(`retract-thread: island not found: ${thread}`);
   const tombstone = spliceAt(doc, islandOffset, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!);
 
-  const add = anchorAddOp(doc, thread);
   if (!add) return tx(meta("retract-thread", agent), tombstone); // no anchor to remove (already gone)
 
   const markRemove: MarkChange = retireMark(add, alloc.alloc(1)[0]!);
@@ -834,7 +862,12 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   const showDeleted = opts?.showDeleted === true;
   // ADR 019: a retired anchor is gone from this lookup, so a retracted thread's anchor is
   // dropped by NAME rather than rescued by the island tombstone (see buildRetractThread).
-  const retired = retiredSet(doc.markOps);
+  // ONE fold gets both the membership test AND the pidCompare-max retirer for display
+  // (retirerMap's keyset IS retiredSet's set -- both collect every id-form remove's target) --
+  // the unplaced fold below reads `retirers` instead of a second doc.markOps walk, so this
+  // file's fenced `doc.markOps` count does not grow for it (scripts/whole-record-fence.test.ts).
+  const retirers = retirerMap(doc.markOps);
+  const retired = new Set(retirers.keys());
   const markByHandle = new Map<string, MarkOp>();
   for (const op of doc.markOps)
     if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
@@ -865,39 +898,103 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
     if (r.kind === "island" && r.islandType === "comment-thread") islands.push(r);
   }
 
-  const out: Thread[] = [];
-  for (const r of islands) {
-    if (r.deleted && !showDeleted) continue;              // default reading hides deleted threads
+  // THE ROW BUILDER, lifted out of the loop so BOTH folds below (placed, then unplaced) read
+  // rows through the same code. The body is unchanged from before this fold existed — only its
+  // `dead` argument is new, because the two storage forms disagree about exactly THREE fields
+  // (deleted / deletedBy / removedWithText) and nothing else. Everything else — anchor
+  // resolution, replies, reactions, resolved — is read identically regardless of where the
+  // island lives, which is the whole point of the anchor-carries-placement design (spec §1).
+  const rowFor = (r: Extract<Run, { kind: "island" }>, dead: ThreadDeath): Thread => {
     const handle = serializePositionId(r.id);
     const mark = markByHandle.get(handle);
     let anchor: Thread["anchor"] = null;
     let anchorText = "";
-    if (mark && !r.deleted) {                             // a retracted thread's anchor mark was removed
+    if (mark && !dead.deleted) {                          // a retracted thread's anchor mark was removed
       const from = resolveAnchor(doc, mark.start), to = resolveAnchor(doc, mark.end);
       anchor = { from, to };
       anchorText = full.slice(from, to);
     }
     const props = r.props as CommentProps;
-    out.push({
+    return {
       handle,
       resolved: props.resolved === true,
-      deleted: r.deleted === true,
-      deletedBy: r.deleted ? r.livenessId?.agent : undefined,
-      removedWithText: r.deleted === true && r.livenessId !== undefined && tookText.has(serializePositionId(r.livenessId)),
+      deleted: dead.deleted,
+      deletedBy: dead.deletedBy,
+      removedWithText: dead.removedWithText,
       replies: readReplies(r.slots["body"], props, showDeleted),
       reactions: summarizeReactions(props, r.id),   // target = thread island id
       anchor,
       anchorText,
-    });
+    };
+  };
+
+  const out: Thread[] = [];
+  for (const r of islands) {
+    if (r.deleted && !showDeleted) continue;              // default reading hides deleted threads
+    out.push(rowFor(r, {
+      deleted: r.deleted === true,
+      deletedBy: r.deleted ? r.livenessId?.agent : undefined,
+      removedWithText: r.deleted === true && r.livenessId !== undefined && tookText.has(serializePositionId(r.livenessId)),
+    }));
   }
+
+  // THE SECOND FOLD — unplaced islands, read through the same `rowFor`. Everything the fold has
+  // to decide differently is in the `ThreadDeath` argument, and every difference is a
+  // SUBTRACTION (spec §3, the probe's central positive result):
+  //   · `deletedBy` is always undefined — retirement is set membership (ADR 019's retired-set,
+  //     the SAME `retirers`/`retired` this function already computed above for the anchor mark
+  //     lookup), not an LWW winner a livenessId records. `retirers.get(k)` names the
+  //     pidCompare-max retiring op's agent for display, when one exists — O(1) per row, the SAME
+  //     map, never a second per-row doc.markOps walk (that was fix round 1's finding: a per-row
+  //     `retirerOf(doc.markOps, k)` call is a new unbounded read on this fenced file, which the
+  //     plan's Global Constraints forbid regardless of what the brief's own sketch showed).
+  //   · `removedWithText` is always false, and not "false because we didn't check" — an unplaced
+  //     island holds no position, so no splice's `deleteIds` can ever name it, so the state this
+  //     field exists to describe is UNCONSTRUCTIBLE.
+  const unplacedRows: Thread[] = [];
+  for (const [k, r] of doc.unplaced) {
+    if (r.islandType !== "comment-thread") continue;
+    const dead = retired.has(k); // the SAME retiredSet-equivalent computed at the top of readThreads
+    if (dead && !showDeleted) continue;
+    unplacedRows.push(rowFor(r, {
+      deleted: dead,
+      deletedBy: dead ? retirers.get(k)?.id.agent : undefined,
+      removedWithText: false, // no position ⇒ no splice can name it ⇒ unconstructible (spec §3)
+    }));
+  }
+  // Placed rows above keep TODAY's byte-stable document order untouched. Unplaced rows have no
+  // sequence position to order by, so they sort by the one thing every reading DOES resolve for
+  // them — the anchor — with a total tiebreak (pidCompare of the thread's own handle) for two
+  // threads sharing one span, and null-anchor rows (an orphan whose mark is gone entirely — not
+  // reachable via retraction, since retraction never touches an unplaced thread's anchor mark,
+  // but kept total rather than partial) sorted last.
+  unplacedRows.sort((x, y) =>
+    x.anchor === null ? (y.anchor === null ? pidCompare(parsePositionId(x.handle), parsePositionId(y.handle)) : 1)
+    : y.anchor === null ? -1
+    : (x.anchor.from - y.anchor.from) || pidCompare(parsePositionId(x.handle), parsePositionId(y.handle)));
+  out.push(...unplacedRows);
   return out;
 };
 
+/** The three fields of a `Thread` row that PLACEMENT decides. Nothing else. */
+interface ThreadDeath {
+  readonly deleted: boolean;
+  readonly deletedBy: AgentId | undefined;
+  readonly removedWithText: boolean;
+}
+
 // ---- helpers ---------------------------------------------------------------
 
+// THE FOURTH LOOKUP SITE (alongside buildReplyRich/applyToSlot/buildRetractReply/buildEditReply):
+// a BUILDER's read, not a reader's — `buildReplyRich` asks for the thread's body to compute
+// `base = positionCount(slot)`, the offset its splice appends at. `requireIsland` is the model's
+// one resolution seam (spec §2): it checks the doc-level `unplaced` collection first (O(1)), then
+// falls back to the placed store walk, and REFUSES (throws `IslandAbsentError`) rather than
+// silently substituting an empty doc for a thread that simply isn't there — a caller asking for
+// the body of a thread that was never minted is a bug, not "no reply yet".
 const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
-  for (const r of doc.store.runs()) if (r.kind === "island" && r.id.agent === threadId.agent && r.id.counter === threadId.counter) return r.slots["body"] ?? emptyBody();
-  return emptyBody();
+  const hit = requireIsland(doc, threadId);
+  return hit.island.slots["body"] ?? emptyDoc();
 };
 
 // Coalesce inline mark spans over the slot's [start, end) LIVE-offset range by folding
@@ -1117,5 +1214,3 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   flush();
   return replies;
 };
-
-const emptyBody = (): Doc => ({ store: arrayStore([]), markOps: [] });

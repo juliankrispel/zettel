@@ -1,4 +1,4 @@
-import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
+import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, IslandAbsentError, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
@@ -4098,24 +4098,67 @@ export const mount = (
     onCommitted: () => refreshCellLayer(),
   });
 
+  // Host-gone (spec §2): the island a nested host addresses can vanish out from under it --
+  // `docAtPath` (ADR: the resolution seam, model Task 3) now REFUSES a missing island by
+  // throwing `IslandAbsentError`, where it used to silently substitute an empty doc. A
+  // WELL-BEHAVED single-level facet (table, figure) is structurally protected from ever
+  // hitting this from mount's own render loop: `ensureCells` recomputes its `wanted` set from
+  // the SAME doc's `topLevelIslands()` that gates whether a facet's `enumerateHosts` is even
+  // invoked, so a vanished top-level island drops its cell binding before `.update()` ever
+  // calls `getDoc()` again. But that protection is an emergent property of single-level
+  // facets always naming THEMSELVES in their own `slotPath`, not a guarantee core enforces --
+  // a facet whose host discovery names a DIFFERENT (e.g. nested/unplaced) island, or a
+  // `setDoc` (ADR 023) landing between a binding's construction and its next `.update()`, can
+  // still reach a `prefix` whose island genuinely is not in the current doc. The browser
+  // surface may not throw on a keypress or a routine reconcile -- the parent reconcile is
+  // often mid-flight tearing this host down anyway -- so the named state is "defunct, render
+  // nothing new", never a silently-empty substitute doc (which would be exactly the bug
+  // `docAtPath`'s own refusal exists to end, reintroduced one layer up). Catches ONLY
+  // `IslandAbsentError`; anything else is a real bug and must stay loud. ANNOUNCED (spec §2),
+  // not silent: reported through `opts.onSkip` -- the SAME sink `apply()`'s own `island-absent`
+  // skip already uses for a peer op naming a missing island (skip.ts), so a host-gone read and a
+  // host-gone write are the same observable code to any consumer, not two vocabularies for one
+  // state. `opts.onSkip` is omittable (byte-identical silent behavior when absent), exactly like
+  // every other use of this sink in this file.
+  const hostDocOr = (getDoc: () => Doc, prefix: Path, last: Doc): Doc => {
+    try { return docAtPath(getDoc(), prefix); }
+    catch (e) {
+      if (e instanceof IslandAbsentError) {
+        opts?.onSkip?.({
+          code: "island-absent",
+          detail: `nested host's island at path ${pathKey(prefix)} is gone; serving last-rendered doc until this host is torn down`,
+        });
+        return last;
+      }
+      throw e;
+    }
+  };
+
   // Constructs a nested-host binding on `host`, addressing the outer doc's slot at
   // `prefix` (the Path the island's view facet handed back for this host). The
   // path-prefixing lives in THIS commit CLOSURE (carry-in 1): each op the binding built
   // in the SLOT doc's own offset space gets its `path` prefixed here before the shared
   // apply+history runs, so the op lands in the outer doc's slot. getDoc reads the CURRENT
-  // slot doc (docAtPath over the live outer doc) every call; project uses the PURE
-  // `project` (its OWN projection, never the root's session projector, so no
+  // slot doc (docAtPath over the live outer doc) every call, falling back to the last
+  // successfully-resolved slot doc if the island is gone (see `hostDocOr` above); project
+  // uses the PURE `project` (its OWN projection, never the root's session projector, so no
   // lineage-cache collision); applyHistory delegates to the whole-editor shared
   // history; onCommitted re-syncs the root shell + all cells.
   const makeHostBinding = (host: HTMLElement, prefix: Path): CellEntry => {
+    // The doc this host last rendered successfully -- seeded at construction, where
+    // `prefix` is assumed valid (a binding is only ever created for a host `enumerateHosts`
+    // just discovered against the CURRENT doc), so this initial resolution is unguarded.
+    let lastHostDoc: Doc = docAtPath(loop.getDoc(), prefix);
     const binding = createBinding(host, {
-      getDoc: () => docAtPath(loop.getDoc(), prefix),
+      getDoc: () => { lastHostDoc = hostDocOr(() => loop.getDoc(), prefix, lastHostDoc); return lastHostDoc; },
       project: (d) => project(d),
       pathPrefix: prefix,
       commit: (txn, origin) => {
         const prefixed: Transaction = {
           meta: txn.meta,
-          ops: txn.ops.map((op): Op => ({ ...op, path: [...prefix, ...(op.path ?? [])] })),
+          // Island-file is doc-level and carries no path; no nested surface mints one today, and if one ever does,
+          // passing it through targets the root doc's collection — the doc-level meaning.
+          ops: txn.ops.map((op): Op => op.op === "island-file" ? op : ({ ...op, path: [...prefix, ...(op.path ?? [])] })),
         };
         applyTxn(prefixed, origin);
       },
@@ -4131,7 +4174,8 @@ export const mount = (
     // typing then follows the ordinary nested-host path. This is generic for any genuinely
     // empty editable island slot and stays lazy: merely opening a record writes nothing.
     const ensureEditableSlot = (event: Event): void => {
-      const current = docAtPath(loop.getDoc(), prefix);
+      const current = hostDocOr(() => loop.getDoc(), prefix, lastHostDoc);
+      lastHostDoc = current;
       if (positionCount(current) !== 0) return;
       // The native focus action for pointerdown runs after listeners return. If
       // we reconcile the empty slot during that listener and allow the default

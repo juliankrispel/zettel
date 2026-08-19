@@ -51,6 +51,7 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
       marker(C, "paragraph"), text(pid("ct", 0), "c".repeat(63)), // C: unrelated root block
     ]),
     markOps: [],
+    unplaced: new Map(),
   };
   const p = projector();
   eq(p.project(d), project(d)); // cold start warms the caches

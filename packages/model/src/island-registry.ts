@@ -1,6 +1,20 @@
 import type { Allocator, PositionId } from "./ids.js";
 import type { IslandRun } from "./runs.js";
 import type { Props } from "./props.js";
+// Type-only, both of them — erased at runtime, so neither closes a cycle (ops.ts imports THIS
+// module for `getIslandModel`).
+import type { Doc } from "./doc.js";
+import type { Op } from "./ops.js";
+
+// What a `reMint` returns (spec §5). `ops` is the whole inverse of a retirement — a fresh
+// `island-file` under a NEW id, plus whatever the type needs to re-point at it (for a comment
+// thread: the anchor mark add valued with the new handle). `claimedTargets` names the mark op
+// ids this facet has taken RESPONSIBILITY for re-adding, so `invert`'s base-diff can be scoped
+// to exclude them (Pin 2). Anything not claimed is still the base-diff's to restore.
+export interface IslandReMint {
+  readonly ops: readonly Op[];
+  readonly claimedTargets: readonly PositionId[];
+}
 
 // Frozen — see ADR 004.
 //
@@ -40,6 +54,25 @@ export interface IslandModelFacet {
   // the new counter range without pulling existing referenced ids into that range.
   readonly mintedIdsInChange?: (change: unknown) => readonly PositionId[];
   readonly idsInProps?: (props: Props) => readonly PositionId[];
+  // Spec §5 / ADR 019 §5 — the inverse of a RETIREMENT, dispatched exactly as `invertChange`
+  // is (no per-island-type branch in core). `invert` calls this when a transaction's id-form
+  // `remove` names an island that resolves, via the seam, to an UNPLACED island in the PRE-op
+  // doc. The answer is never "un-retire": the retired set is grow-only and the verbatim
+  // guarantee of §1.3 is that a retired id stays retired forever. It is a RE-MINT — a second
+  // life under a new id, carrying the same conversation.
+  //
+  // THE TWO ARGUMENTS COME FROM DIFFERENT STATES, on purpose. `doc` is the transaction's overall
+  // PRE-doc — the state before ANY of its ops — so whatever the facet resolves in it (for a
+  // thread: the anchor mark) is found regardless of where the retirement sat in the op order.
+  // `island` is the PRE-OP value, so a same-transaction edit to the island survives into its
+  // second life. Reading both from the pre-op state made the inverse order-dependent: with the
+  // anchor retired first, the facet found none and the base-diff resurrected the old handle.
+  // Fresh ids come from `alloc` (ADR 012: a same-agent undo must dominate what it reverses) —
+  // never minted ad hoc.
+  //
+  // Absent (or returning null) makes the retirement a graceful barrier, exactly as an absent
+  // `invertChange` does for island ops.
+  readonly reMint?: (doc: Doc, island: IslandRun, alloc: Allocator) => IslandReMint | null;
 }
 
 const models = new Map<string, IslandModelFacet>();

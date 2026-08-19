@@ -39,7 +39,13 @@ test("buildRetractThread tombstones the island + removes the anchor; default rea
   assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);
 });
 
-test("retract thread → undo restores the reading exactly (thread + anchor + replies)", () => {
+// AMENDED BY TASK 9 (spec §5 / ADR 019 §5). It used to say "restores the reading exactly" and
+// look the restored thread up BY ITS OLD HANDLE. That is the one thing undo of a retirement must
+// never do: the retired set is grow-only, so an id, once retired, is retired forever. Undo
+// RE-MINTS — a second life under a NEW handle carrying the same conversation, the same anchor
+// span and the same resolved state — and the old handle stays out of the default reading. So the
+// claim is now "restores the conversation exactly, modulo the handle".
+test("retract thread → undo restores the conversation exactly, modulo the handle (a re-mint, not a resurrection)", () => {
   const { c, handle } = seedWithReplies();
   const readBefore = materialize(c.doc);
   const threadBefore = readThreads(c.doc).find((t) => t.handle === handle)!;
@@ -47,9 +53,17 @@ test("retract thread → undo restores the reading exactly (thread + anchor + re
   const un = c.undo("test", 1005);
   assert.ok(un && "file" in un, "undo produced an inverse txn");
   assert.equal(materialize(c.doc), readBefore);                     // the READING round-trips exactly
-  const after = readThreads(c.doc).find((t) => t.handle === handle)!;
-  assert.deepEqual(after.anchor, threadBefore.anchor);              // anchor mark restored (re-add on undo)
-  assert.equal(after.replies.length, threadBefore.replies.length); // replies restored
+  const rows = readThreads(c.doc);
+  assert.equal(rows.length, 1, "exactly one thread in the reading — the re-mint, not two lives");
+  const after = rows[0]!;
+  assert.notEqual(after.handle, handle);                            // NEW handle: a second life
+  assert.deepEqual(after.anchor, threadBefore.anchor);              // anchor re-added over the same span
+  assert.equal(after.anchorText, threadBefore.anchorText);
+  assert.equal(after.resolved, threadBefore.resolved);
+  assert.deepEqual(after.replies.map((r) => r.text), threadBefore.replies.map((r) => r.text));
+  // The old handle is gone from the default reading and stays retired.
+  assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);
+  assert.equal(readThreads(c.doc, { showDeleted: true }).some((t) => t.handle === handle), true);
 });
 
 test("showDeleted reveals a retracted thread with its deleter; default hides it", () => {

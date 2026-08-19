@@ -86,7 +86,7 @@ test("compositionend wiring: scheduler.setComposing(false) drains its own burst 
   const scheduler = createCommitScheduler({
     commitLocal: (t) => {
       calls.push("commitLocal");
-      clientDoc = { store: clientDoc.store, markOps: clientDoc.markOps }; // stand-in doc bump
+      clientDoc = { store: clientDoc.store, markOps: clientDoc.markOps, unplaced: clientDoc.unplaced }; // stand-in doc bump
       return { name: "x", json: JSON.stringify(t) };
     },
     post: () => { calls.push("post"); },

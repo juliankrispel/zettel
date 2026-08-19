@@ -134,6 +134,10 @@ const highestCounter = (client: Client, editor: ReturnType<typeof createEditor>,
         hi = Math.max(hi, r.startId.counter + r.text.length - 1);
       } else if (r.id.agent === agent) hi = Math.max(hi, r.id.counter);
     }
+    // `writer.rule` mints the summoned thread through `buildComment`, which files it into
+    // `d.unplaced` -- no store position at all (spec unplaced-islands §1.2) -- so a scan of
+    // `d.store.runs()` alone would see the ruling's own thread-mint as a no-op.
+    for (const [, island] of d.unplaced) if (island.id.agent === agent) hi = Math.max(hi, island.id.counter);
     return hi;
   };
   return { clientHigh: highOf(client.doc), editorHigh: highOf(editor.doc) };

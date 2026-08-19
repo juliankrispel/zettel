@@ -14,7 +14,7 @@ export type StoreFactory = (runs: readonly Run[]) => RunStore;
 
 // The `makeDoc` seam: build a Doc whose `.store` comes from an arbitrary storeFactory.
 export const makeDoc = (runs: readonly Run[], storeFactory: StoreFactory): Doc =>
-  ({ store: storeFactory(runs), markOps: [] });
+  ({ store: storeFactory(runs), markOps: [], unplaced: new Map() });
 
 // An abstract, backend-independent description of one splice: interpreted against
 // whatever doc state exists at that point in the sequence (offsets are clamped to

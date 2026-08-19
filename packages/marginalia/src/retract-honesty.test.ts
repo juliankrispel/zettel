@@ -60,14 +60,20 @@ test("the user-visible reading agrees (the tombstone also hides it — see the r
   expect(shown?.deletedBy).toBe(RETRACTOR);
 });
 
-// The pin above does NOT exercise readThreads' own retirement guard: buildRetractThread always
-// tombstones the island too, and readThreads drops a tombstoned island before it ever consults
-// markByHandle. (Measured — deleting the guard left all three tests above green.) The guard's
-// real failure class is RE-ANCHORING: retire a thread's anchor mark and append a new one
-// carrying the SAME handle over a different range, with no tombstone anywhere. Both ops then
-// key markByHandle by the same handle, and without the guard the winner is whichever lands last
-// in doc.markOps — which, after serialize's pidCompare canonicalization, is the higher-sorting
-// AGENT. That is the identical defect shape as the gloss migration, in the comment reader.
+// The pin above does NOT exercise readThreads' own retirement guard: for the PLACED arm,
+// buildRetractThread tombstones the island too, and readThreads drops a tombstoned island
+// before it ever consults markByHandle (measured — deleting the guard left all three tests
+// above green, back when they too were placed fixtures; today's three above use `seed()`,
+// which files UNPLACED, and its retract arm never tombstones anything at all — retirement is
+// by name, not position, spec §1.3). The guard's real failure class is RE-ANCHORING: retire a
+// thread's anchor mark and append a new one carrying the SAME handle over a different range,
+// with no tombstone anywhere. Both ops then key markByHandle by the same handle, and without
+// the guard the winner is whichever lands last in doc.markOps — which, after serialize's
+// pidCompare canonicalization, is the higher-sorting AGENT. That is the identical defect shape
+// as the gloss migration, in the comment reader. This test forces that canonicalization via a
+// real `serialize`/`deserialize` round trip — `seed()` (UNPLACED) is fine here now: Task 8 made
+// `doc.unplaced` survive that round trip, so the hand-built PLACED fixture this test used to
+// need (`seedPlaced()`, removed) is gone; the property under test never depended on placement.
 const REANCHOR = "aaa/reanchor"; // sorts BELOW zzz/author, so array order alone would lose
 
 test("re-anchoring: readThreads follows the live anchor, not the retired one", () => {
