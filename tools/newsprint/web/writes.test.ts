@@ -9,6 +9,7 @@ import { isBodyBlock, mentionedSeats, readThreads, type ReplyBlock, type ReplyIn
 // island op no facet is registered for (`if (!facet) return doc;`), and `resolved` would read
 // as though the resolve/reopen never happened rather than actually proving the write door.
 import { registerCommentIsland } from "@zettel/island-comment";
+import { liveColIds, liveRowIds } from "@zettel/island-table";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { createWriter, MintRefusedError } from "./writes.ts";
@@ -579,6 +580,69 @@ test("writer.image inserts after the active block and preserves multi-image orde
   expect(figures).toHaveLength(2);
   expect(figures.every((figure) => positionCount(figure.slots.caption!) === 1)).toBe(true);
   expect(editor.doc).toBeTruthy(); // both optimistic applyExternal calls completed synchronously
+  editor.destroy();
+});
+
+test("writer inserts a table after the active block, then adds and removes axes through one write door", () => {
+  const client = seedRecord("First block.");
+  client.append("Second block.", "test");
+  const editor = mountSeeded(client);
+  const posted: { name: string; json: string }[] = [];
+  const writer = createWriter({
+    editorReady: () => true,
+    client, editor, post: (file) => posted.push(file),
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+  const firstBlock = walkBlocks(client.doc).find((block) => block.text === "First block.")!;
+
+  const inserted = writer.insertTable(2, 3, firstBlock.key);
+  const blockOrder = walkBlocks(client.doc).map((block) => block.key);
+  expect(blockOrder.indexOf(inserted.block)).toBe(blockOrder.indexOf(firstBlock.key) + 1);
+
+  const table = (): IslandRun => [...client.doc.store.runs()].find(
+    (run): run is IslandRun => run.kind === "island" && run.islandType === "table" && run.id.agent === inserted.island.agent && run.id.counter === inserted.island.counter,
+  )!;
+  expect(liveRowIds(table())).toEqual(inserted.rows);
+  expect(liveColIds(table())).toEqual(inserted.columns);
+  expect(document.querySelectorAll("table td"), "the optimistic render shows every empty cell").toHaveLength(6);
+
+  const newRow = writer.addTableRow(inserted.island, inserted.rows[0]!);
+  const newColumn = writer.addTableColumn(inserted.island, inserted.columns[1]!);
+  expect(liveRowIds(table())).toContainEqual(newRow);
+  expect(liveColIds(table())).toContainEqual(newColumn);
+
+  writer.removeTableRow(inserted.island, newRow);
+  writer.removeTableColumn(inserted.island, newColumn);
+  expect(liveRowIds(table())).toEqual(inserted.rows);
+  expect(liveColIds(table())).toEqual(inserted.columns);
+  expect(posted.map((file) => JSON.parse(file.json).meta.door)).toEqual([
+    "editor/table",
+    "editor/table-row",
+    "editor/table-column",
+    "editor/table-row",
+    "editor/table-column",
+  ]);
+  editor.destroy();
+});
+
+test("writer keeps one row and column, and can delete the whole table without deleting its block", () => {
+  const client = seedRecord("Before.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    editorReady: () => true,
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+  const inserted = writer.insertTable(1, 1);
+
+  expect(() => writer.removeTableRow(inserted.island, inserted.rows[0]!)).toThrow(/at least one row/i);
+  expect(() => writer.removeTableColumn(inserted.island, inserted.columns[0]!)).toThrow(/at least one column/i);
+  writer.deleteTable(inserted.island);
+
+  expect([...client.doc.store.liveIslands()].some((run) => run.islandType === "table")).toBe(false);
+  expect(walkBlocks(client.doc).some((block) => block.key === inserted.block), "deleting the table leaves an editable paragraph in its place").toBe(true);
   editor.destroy();
 });
 

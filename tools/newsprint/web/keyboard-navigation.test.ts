@@ -83,6 +83,63 @@ test("closed, hidden, and actionless regions are absent rather than focus traps"
   expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
 });
 
+test("visible table controls join the F6 cycle without entering the editor's Tab order", () => {
+  const s = scene();
+  const insert = document.createElement("div");
+  insert.className = "table-insert-shell is-open";
+  const insertButton = document.createElement("button");
+  insertButton.textContent = "Table";
+  insert.append(insertButton);
+  const tools = document.createElement("div");
+  tools.className = "table-tools is-open";
+  const addRow = document.createElement("button");
+  addRow.textContent = "Add row";
+  tools.append(addRow);
+  document.body.append(insert, tools);
+
+  const detach = installKeyboardNavigation();
+  s.tool.focus();
+  key("F6");
+  expect(document.activeElement).toBe(insertButton);
+  key("F6");
+  expect(document.activeElement).toBe(addRow);
+
+  detach();
+});
+
+test("a table is one F6 region and Alt+F10 moves from any cell to its tools", () => {
+  const s = scene();
+  s.toolbar.classList.remove("is-open");
+  s.pane.classList.remove("is-open");
+  const table = document.createElement("table");
+  table.dataset.zIsland = "table:0";
+  const row = table.insertRow();
+  const first = row.insertCell();
+  first.setAttribute("contenteditable", "true");
+  first.dataset.zSlot = "table:0|row:0|column:0";
+  const second = row.insertCell();
+  second.setAttribute("contenteditable", "true");
+  second.dataset.zSlot = "table:0|row:0|column:1";
+  s.editor.append(table);
+  const tools = document.createElement("div");
+  tools.className = "table-tools is-open";
+  const addRow = document.createElement("button");
+  addRow.textContent = "Add row";
+  tools.append(addRow);
+  document.body.append(tools);
+
+  const tableStops = keyboardRegions(document).filter(({ root }) => root === table);
+  expect(tableStops).toHaveLength(1);
+
+  const detach = installKeyboardNavigation();
+  second.focus();
+  const event = key("F10", { altKey: true });
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(addRow);
+
+  detach();
+});
+
 // A test stood here for the rail's collapsed resolved group: a `<details>` whose one-pixel native
 // summary was deliberately NOT a major-region destination, so the rail was skipped entirely until
 // the group was opened from a masthead button two regions away. All three of those things retired

@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.30.0
+
+- **Newsprint now supports editable tables.** Put the caret in a prose block and choose Table to
+  insert a 3 × 3 table immediately after it; every cell is directly editable and is stored in the
+  document like the rest of the page.
+- Selecting a cell opens table tools for adding a row below or a column to the right, deleting the
+  active row or column, and deleting the table. A table always keeps at least one row and column,
+  deleting the whole table leaves an editable paragraph in its place, and the controls join the
+  page's F6 keyboard cycle while visible.
+
 ## 0.29.0
 
 - **Newsprint now quick-finds documents with Cmd/Ctrl+P.** The shortcut opens the existing

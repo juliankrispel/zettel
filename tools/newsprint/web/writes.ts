@@ -40,8 +40,28 @@
 //      session.
 import type { Editor } from "@zettel/editor";
 import { boundaryAfterBlock } from "@zettel/editor";
-import { parseMentions, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
-import type { Doc, Transaction } from "@zettel/model";
+import {
+  addColumn,
+  addRow,
+  liveColIds,
+  liveRowIds,
+  removeColumn,
+  removeRow,
+  tableIsland,
+} from "@zettel/island-table";
+import { bodyEndOffset, parseMentions, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
+import {
+  marker,
+  offsetOf,
+  pidEquals,
+  serializePositionId,
+  spliceAt,
+  tx,
+  type Doc,
+  type IslandRun,
+  type PositionId,
+  type Transaction,
+} from "@zettel/model";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import type { PeerRenderBoundary } from "./boundary-render.ts";
@@ -54,6 +74,14 @@ import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
 // that this refusal used to reach a bare DOM listener with no catch at all, so a reader who
 // clicked Resolve mid-composition saw nothing happen.
 export class MintRefusedError extends Error {}
+
+export interface InsertedTable {
+  /** The paragraph block that owns the table, suitable as a later insertion anchor. */
+  readonly block: string;
+  readonly island: PositionId;
+  readonly rows: readonly PositionId[];
+  readonly columns: readonly PositionId[];
+}
 
 export interface WriteDeps {
   readonly client: Client;
@@ -101,6 +129,13 @@ export interface Writer {
   resolve(handle: string): void;
   reopen(handle: string): void;
   image(src: string, alt: string, afterBlock?: string): string;
+  /** Insert a table as its own paragraph block, after `afterBlock` or at body end. */
+  insertTable(rowCount: number, columnCount: number, afterBlock?: string): InsertedTable;
+  addTableRow(island: PositionId, after: PositionId | "start"): PositionId;
+  addTableColumn(island: PositionId, after: PositionId | "start"): PositionId;
+  removeTableRow(island: PositionId, row: PositionId): void;
+  removeTableColumn(island: PositionId, column: PositionId): void;
+  deleteTable(island: PositionId): void;
   // `target` is the thing being reacted TO -- the thread's own handle for the opening comment,
   // or a reply's handle for that reply. `thread` is always the thread the island op is filed
   // against. They differ for every per-reply reaction, which is what makes those addressable.
@@ -179,6 +214,24 @@ export const createWriter = (deps: WriteDeps): Writer => {
     deps.boundary.writeArrived();
   };
 
+  const tableRun = (doc: Doc, id: PositionId): IslandRun => {
+    if (doc.store.isDeleted(id)) throw new Error("table: this table is no longer live");
+    const found = [...doc.store.runs()].find(
+      (run): run is IslandRun => run.kind === "island" && pidEquals(run.id, id),
+    );
+    if (found === undefined || found.islandType !== "table") {
+      throw new Error("table: the selected table is no longer available");
+    }
+    return found;
+  };
+
+  const positiveDimension = (name: string, value: number): number => {
+    if (!Number.isInteger(value) || value < 1 || value > 20) {
+      throw new Error(`table: ${name} must be an integer from 1 to 20`);
+    }
+    return value;
+  };
+
   return {
     comment(from, to) {
       ensureFlushed();
@@ -221,6 +274,101 @@ export const createWriter = (deps: WriteDeps): Writer => {
       const inserted = client.insertImage(src, alt, "editor/image", at);
       postAndApply(inserted.file);
       return inserted.block;
+    },
+    insertTable(rowCount, columnCount, afterBlock) {
+      ensureFlushed();
+      const rows = positiveDimension("row count", rowCount);
+      const columns = positiveDimension("column count", columnCount);
+      let inserted: InsertedTable | null = null;
+      const file = client.edit((doc, alloc) => {
+        const blockId = alloc.alloc(1)[0]!;
+        const islandId = alloc.alloc(1)[0]!;
+        const rowIds = alloc.alloc(rows);
+        const columnIds = alloc.alloc(columns);
+        const requested = afterBlock === undefined ? null : boundaryAfterBlock(doc, afterBlock);
+        const at = requested ?? bodyEndOffset(doc);
+        inserted = {
+          block: serializePositionId(blockId),
+          island: islandId,
+          rows: rowIds,
+          columns: columnIds,
+        };
+        return tx(
+          { origin: "table", agent: client.agent },
+          spliceAt(doc, at, 0, [
+            marker(blockId, "paragraph"),
+            tableIsland(islandId, rowIds, columnIds),
+          ]),
+        );
+      }, "editor/table");
+      postAndApply(file);
+      if (inserted === null) throw new Error("table: insert produced no table");
+      return inserted;
+    },
+    addTableRow(island, after) {
+      ensureFlushed();
+      let added: PositionId | null = null;
+      const file = client.edit((doc, alloc) => {
+        tableRun(doc, island);
+        added = alloc.alloc(1)[0]!;
+        return tx({ origin: "table", agent: client.agent }, addRow(island, added, after));
+      }, "editor/table-row");
+      postAndApply(file);
+      if (added === null) throw new Error("table: row insert produced no row");
+      return added;
+    },
+    addTableColumn(island, after) {
+      ensureFlushed();
+      let added: PositionId | null = null;
+      const file = client.edit((doc, alloc) => {
+        tableRun(doc, island);
+        added = alloc.alloc(1)[0]!;
+        return tx({ origin: "table", agent: client.agent }, addColumn(island, added, after));
+      }, "editor/table-column");
+      postAndApply(file);
+      if (added === null) throw new Error("table: column insert produced no column");
+      return added;
+    },
+    removeTableRow(island, row) {
+      ensureFlushed();
+      const file = client.edit((doc, alloc) => {
+        const table = tableRun(doc, island);
+        const rows = liveRowIds(table);
+        if (!rows.some((id) => pidEquals(id, row))) throw new Error("table: this row is no longer live");
+        if (rows.length === 1) throw new Error("table: a table must keep at least one row");
+        return tx(
+          { origin: "table", agent: client.agent },
+          removeRow(island, row, alloc.alloc(1)[0]!),
+        );
+      }, "editor/table-row");
+      postAndApply(file);
+    },
+    removeTableColumn(island, column) {
+      ensureFlushed();
+      const file = client.edit((doc, alloc) => {
+        const table = tableRun(doc, island);
+        const columns = liveColIds(table);
+        if (!columns.some((id) => pidEquals(id, column))) throw new Error("table: this column is no longer live");
+        if (columns.length === 1) throw new Error("table: a table must keep at least one column");
+        return tx(
+          { origin: "table", agent: client.agent },
+          removeColumn(island, column, alloc.alloc(1)[0]!),
+        );
+      }, "editor/table-column");
+      postAndApply(file);
+    },
+    deleteTable(island) {
+      ensureFlushed();
+      const file = client.edit((doc, alloc) => {
+        tableRun(doc, island);
+        const at = offsetOf(doc, island);
+        if (at === null) throw new Error("table: the selected table is no longer available");
+        return tx(
+          { origin: "table", agent: client.agent },
+          spliceAt(doc, at, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!),
+        );
+      }, "editor/table-delete");
+      postAndApply(file);
     },
     rule(question, option, asker, optionText) {
       ensureFlushed();
