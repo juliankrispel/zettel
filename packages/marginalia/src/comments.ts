@@ -6,7 +6,7 @@ import {
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
   type Path, type Op,
 } from "@zettel/model";
-import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
+import { commentThreadIsland, setResolved, react, summarizeReactions, COMMENT_MARK } from "@zettel/island-comment";
 import { MENTION_OBJECT } from "./mentions.js";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
@@ -18,7 +18,10 @@ import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 // document's end.
 
 export const MARGINALIA = "marginalia"; // markerType of the end-of-doc comment region
-export const COMMENT_MARK = "comment"; // mark type whose value is a thread handle
+// The mark type whose value is a thread handle. Defined by @zettel/island-comment (the package
+// that owns the thread island, and whose `reMint` must re-point an anchor at a new handle);
+// re-exported here because every reader of a record reaches for it through this package.
+export { COMMENT_MARK };
 const REPLY_FIRST = "reply";       // markerType of a reply's FIRST block — the boundary signal
 const REPLY_CONT = "paragraph";    // continuation blocks within a reply
 

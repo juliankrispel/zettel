@@ -12,8 +12,8 @@
 // never a core-internal path, never a `../` escape. Carries the `dom` lib reference so the
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less upstream
 // program (model/projection/fuzz).
-import { arrayStore, defineIslandModel, pidCompare, pidEquals } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, AgentId } from "@zettel/model";
+import { arrayStore, defineIslandModel, isLiveClaim, pidCompare, pidEquals, retiredSet, serializePositionId } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, AgentId, Op, IslandReMint } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -22,6 +22,14 @@ import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
 // A comment thread has exactly one slot: `body`, holding the replies — each reply a block,
 // so replies get attribution, editing, undo, serialization, and convergence for free.
 const BODY: SlotId = "body";
+
+// The mark type whose VALUE is a thread handle — the anchor. It lives HERE, in the package that
+// owns the thread island, because two things need it and only one of them used to have it:
+// `@zettel/marginalia` writes and reads anchors (it imported this package already, so the
+// direction is clean), and `reMint` below must re-point the anchor at a new handle, which it
+// cannot do without naming the type. A second literal beside the second reader is the failure
+// mode this move removes — the same argument `isBodyBlock` makes in marginalia.
+export const COMMENT_MARK = "comment";
 
 // `resolved` is an LWW register (like table's fields): `resolvedBy` records the id of the
 // highest-ranked setResolved op that last wrote it, so concurrent resolves converge.
@@ -198,6 +206,52 @@ const invertCommentChange = (island: IslandRun, c: CommentChange, alloc: Allocat
   return { kind: "setResolved", id: freshId, value: before };
 };
 
+// THE RE-MINT (spec §5, ADR 019 §5, registered below as the model facet's `reMint`) — the
+// inverse of RETIRING this thread. Never an un-retirement: the retired set is grow-only and the
+// old id stays in it forever. What comes back is a SECOND LIFE — a fresh island id carrying the
+// same conversation, and an anchor over the same span valued with the NEW handle.
+//
+// `doc` is the PRE-retirement doc, so the anchor add is still a live claim there; it is found
+// exactly the way `readThreads`/`anchorAddOp` find it (a live `comment` add whose value is this
+// thread's handle), because a re-mint that re-pointed some OTHER anchor would be worse than
+// none.
+//
+// PIN 2, stated where the ops are minted: this facet OWNS the anchor add. `claimedTargets`
+// names the retired anchor so `invert` can scope its base-diff to exclude it — only this
+// function knows the new handle, and the only value the diff could restore is the old one.
+//
+// The slots come across AS-IS (`...island` keeps the same slot Docs). Interior position ids
+// therefore RECUR under the new island's path — which is what a copy is: Docs here are
+// immutable values, and a slot doc reachable from two island ids is one value with two names,
+// not shared mutable state. Re-keying the slot content instead would orphan every mark inside
+// every reply (each anchors on ids the re-key would have changed), which is a strictly worse
+// trade than a recurring id in a distinct slot space.
+const reMintComment = (doc: Doc, island: IslandRun, alloc: Allocator): IslandReMint => {
+  const oldHandle = serializePositionId(island.id);
+  const retired = retiredSet(doc.markOps);
+  const anchor = doc.markOps.find(
+    (op) => op.type === COMMENT_MARK && op.action === "add" && String(op.value) === oldHandle && isLiveClaim(op, retired),
+  );
+  const [newId, anchorOpId] = alloc.alloc(2);
+  const ops: Op[] = [{ op: "island-file", island: { ...island, id: newId! } }];
+  const claimedTargets: PositionId[] = [];
+  // No live anchor to copy is an ORDINARY state, not a failure: a thread whose anchor was
+  // already gone re-mints as a thread with no anchor, exactly as `buildRetractThread`'s own
+  // no-anchor arm retires one. There is nothing to claim, so the base-diff keeps whatever it
+  // would have done.
+  if (anchor) {
+    ops.push({
+      op: "mark",
+      markOp: {
+        id: anchorOpId!, type: COMMENT_MARK, action: "add",
+        start: anchor.start, end: anchor.end, value: serializePositionId(newId!),
+      },
+    });
+    claimedTargets.push(anchor.id);
+  }
+  return { ops, claimedTargets };
+};
+
 // PROJECTION facet — a slots-only (non-grid) IslandNode projecting the single `body` slot
 // via the layer's own `project`/`projectPure` callback (never a projection internal).
 const projectComment = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): IslandNode => ({
@@ -235,6 +289,7 @@ export const registerCommentIsland = (): void => {
     invertChange: (island, c, alloc) => invertCommentChange(island, c as CommentChange, alloc),
     idsInChange: (c) => idsInCommentChange(c as CommentChange),
     idsInProps: (props) => idsInCommentProps(props as CommentProps),
+    reMint: (doc, island, alloc) => reMintComment(doc, island, alloc),
   });
   defineIslandProjection("comment-thread", {
     project: (island, projectSlot) => projectComment(island, projectSlot),
