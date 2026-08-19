@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.36.1
+
+- Shift+Down at a table boundary now clamps an existing prose selection immediately after the
+  table instead of letting Chromium extend it through the rest of the document.
+
 ## 0.36.0
 
 - Tables can now be selected as atomic blocks by clicking their outer outline or nearby gutter,

@@ -33,6 +33,8 @@ const fixture = () => {
       [cellKey(R1, C0)]: cell("c", "C"),
       [cellKey(R1, C1)]: cell("d", "D"),
     }),
+    marker(pid("base", 30), "paragraph"),
+    text(pid("base", 31), "After the table"),
   );
   const host = document.createElement("div");
   document.body.append(host);
@@ -126,6 +128,34 @@ test("Select table establishes focus-only application selection without a DOM te
   expect(window.getSelection()!.rangeCount).toBe(0);
   expect(document.activeElement).toBe(table);
   expect(table.classList.contains("is-table-selected")).toBe(true);
+});
+
+test("Shift+Down clamps an existing prose selection immediately after the table", () => {
+  const { host } = fixture();
+  detach = attachTableTools({ host, editor: () => editor, commands: commands([]), schedule: (run) => run() });
+  const before = host.querySelector<HTMLElement>('[data-z="base:0"]')!;
+  const after = host.querySelector<HTMLElement>('[data-z="base:30"]')!;
+  const table = host.querySelector<HTMLTableElement>("table")!;
+  const textNode = before.firstChild;
+  if (!(textNode instanceof Text)) throw new Error("preceding paragraph has no text");
+  host.focus();
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.setBaseAndExtent(
+    textNode,
+    0,
+    table.parentNode!,
+    [...table.parentNode!.childNodes].indexOf(table),
+  );
+
+  const event = new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true });
+  host.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(selection.getRangeAt(0).intersectsNode(table)).toBe(true);
+  expect(selection.getRangeAt(0).intersectsNode(after)).toBe(false);
+  expect(selection.focusNode).toBe(table.parentNode);
+  expect(selection.focusOffset).toBe([...table.parentNode!.childNodes].indexOf(table) + 1);
 });
 
 test("clicking the outer outline or nearby gutter selects the table without selecting text", () => {
