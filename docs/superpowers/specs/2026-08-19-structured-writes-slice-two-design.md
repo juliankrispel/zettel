@@ -1,7 +1,8 @@
 # Structured writes, slice two — the remaining verbs onto the canonical builder
 
 - **Date:** 2026-08-19
-- **Status:** DRAFT — for advisor review before any plan or implementation
+- **Status:** APPROVED 2026-08-19 by advisor ruling (§10) — all four §9 recommendations
+  accepted; three pins, folded into §4, §6.4, and the task board (row 76). Proceed to plan.
 - **Parent:** `docs/superpowers/specs/2026-08-15-structured-writes-v2-design.md` (slice one,
   merged `4b1464ab`, CLI 0.16.0) and its instrument,
   `docs/superpowers/audits/2026-08-15-builder-refusal-table.md` (the per-verb mutation table)
@@ -155,13 +156,20 @@ differential shape:
 2. **Golden captures, recorded at the merge base and committed frozen** (`fixtures:` commit):
    per scenario — stdout, stderr, exit code, and the full `txns/` listing with each file's
    bytes after normalization.
-3. **Normalizations, exactly two, named and closed:**
+3. **Normalizations, exactly two, named and closed — and ACCOUNTED (Pin 1, ruled
+   2026-08-19):**
    - `meta.time` stripped (wall-clock per process spawn — `doors-converge`'s own reasoning;
      note `init` needs no strip: its time is a claimed literal `0`, so `init` compares
      byte-exact including time);
    - the pre-dispatch `stalenessWarning()` stderr lines stripped (they compare the binary's
      commit to the checkout's and would differ between the merge-base capture and the migrated
-     tree for reasons that are not the verb's behaviour).
+     tree for reasons that are not the verb's behaviour), with the match **anchored tight** to
+     the warning's exact leading token, never a loose contains-match.
+   **Each strip counts and reports what it removed, per scenario, and the count is asserted**:
+   a scenario's golden records how many `meta.time` keys and how many staleness lines its
+   capture normalized away, and the comparison run must normalize away exactly that many. A
+   normalizer that silently eats an unexpected third line is a gate that passed for the wrong
+   reason — the setup-evidence failure in harness form.
    Everything else — refusal texts, receipt templates, `actingSuffix`, `meta.door`,
    `meta.message`, op bytes, file names, file COUNT and ORDER of writes — compares
    **byte-identical**.
@@ -249,7 +257,9 @@ task** — that is the stop-and-report law working ahead of time instead of mid-
    `printInteractionReceipt` vs `cmdSettle`'s near-pair) — extraction into one template
    function per pair is invisible IF byte-identical, so it is *permitted within this slice
    only where S2-G2 stays green with zero normalization changes*; anything needing a wording
-   nudge goes to the row instead.
+   nudge goes to the row instead. **Bisectability (Pin 2, ruled 2026-08-19): every such
+   de-duplication lands as its own commit, never folded into a row's migration commit** — a
+   characterization red must always bisect to exactly one kind of change.
 5. **Builder refusal texts name the wrong verb through some doors** (`zettel append:` via
    `image`; `reply:` via `answer` and `comment`). Frozen; the row notes `commit`'s
    `door.split("/")[0]` precedent (`client-core.ts:678`) as the shape a fix would take.
@@ -307,3 +317,28 @@ When in doubt, patch — and this slice is built to leave no doubt.
    committed frozen** (vendor-it-frozen; re-generation is a new decision with a diff to
    review). Alternative: regenerate-on-demand from a pinned commit, which trades a reviewable
    fixture for a moving one and is not recommended.
+
+---
+
+## 10 · Approval ruling (advisor, 2026-08-19) — appended
+
+**Approved; proceed to plan.** All four §9 recommendations accepted as recommended: `rule` in
+scope (the audit's own 13→11 correction is the precedent for correcting the kickoff's
+"eleven"); invisible de-duplication permitted under §6.4's stated guard; `init` extracts to
+`Client.birth` ("a builder-less path surviving the slice named 'everything onto the builder'
+would be the spec disagreeing with its title"); captures vendored frozen. Two of this spec's
+overrides of the kickoff were adopted as improvements: byte-identity default with
+ops-normalization demoted to a tripwire, and §8's patch-not-minor argument.
+
+Three pins, all folded into the body rather than left here:
+- **Pin 1 — normalization accounting** (→ §4.3): the two strips count and assert what they
+  removed per scenario; the staleness pattern is anchored tight.
+- **Pin 2 — bisectability** (→ §6.4): Q2 de-duplications land as their own commits, never
+  inside a row's migration commit.
+- **Pin 3 — sequencing against the retirement wave** (→ `docs/task-board.md` row 76, landed on
+  local main as `069f4580`): row 76's kernel graduation rehomes the very `client-core.ts` this
+  slice blesses Class B choke points into; this slice lands first, and the row now says so.
+
+Plan requirements from the ruling: twelve rows; the characterization harness as tasks-first
+infrastructure — captures recorded at the merge base **before any migration commit exists, by
+construction**; the five §6 board rows filed in the plan's first task.
