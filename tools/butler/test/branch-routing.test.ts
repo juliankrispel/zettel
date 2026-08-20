@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
@@ -52,6 +52,26 @@ const startWith = async (): Promise<void> => {
   docDir = mkdtempSync(join(tmpdir(), "butler-branches-"));
   writeFileSync(join(docDir, "base.json"), SEED_BASE_JSON);
   mkdirSync(join(docDir, "txns"), { recursive: true });
+  server = createButler(docDir);
+  const port = await listen(server);
+  base = `http://127.0.0.1:${port}/${nameOf(docDir)}`;
+};
+
+// Like `startWith`, but the txn files exist ON DISK BEFORE `createButler` ever runs -- the
+// startup-replay path (server.ts's own loop over `listTxnFiles`, which folds `turnOf` the same
+// way `offerTxn` does) rather than the live one. Every OTHER scene in this file starts against an
+// empty `txns/` and only exercises the live fold; this is the one that proves membership is
+// record-derived, not merely accumulated from traffic this process happened to see.
+const startWithFiles = async (files: readonly TxnFile[]): Promise<void> => {
+  docDir = mkdtempSync(join(tmpdir(), "butler-branches-startup-"));
+  writeFileSync(join(docDir, "base.json"), SEED_BASE_JSON);
+  const txnsDir = join(docDir, "txns");
+  mkdirSync(txnsDir, { recursive: true });
+  for (const f of files) {
+    const target = join(txnsDir, f.name);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, f.json);
+  }
   server = createButler(docDir);
   const port = await listen(server);
   base = `http://127.0.0.1:${port}/${nameOf(docDir)}`;
@@ -395,4 +415,63 @@ test("B-G6/B-G7/B-G8/B-G9/B-G10: branch-derived audience is differential-gated e
   }
   assert.deepEqual(reopenedFrames.map((f) => f.to).sort(), ["julian", "nik"]);
   assert.ok(reopenedFrames.every((f) => f.via === "branch"), "B-G7: membership frames are via=\"branch\" again after reopen");
+});
+
+test("startup replay folds branch membership from the record, not from live traffic seen this process", async (t) => {
+  t.after(cleanup);
+
+  // Build a branch-shaped record as FILES ON DISK, before any butler exists to see them live:
+  // a thread, a referenceless root, two referenced branch turns from distinct seats, and a third
+  // branch turn that gets retracted (liveness folding, not just membership, must survive
+  // restart). None of these are ever POSTed -- there is no server yet.
+  let preFiles: TxnFile[] = [];
+  const cComment = new Client("julian", SEED_BASE_JSON, preFiles);
+  const { file: commentFile, handle: H } = cComment.comment(0, 5, "test", 2000);
+  preFiles = [...preFiles, commentFile];
+
+  const cRoot = new Client("julian", SEED_BASE_JSON, preFiles);
+  const rootFile = cRoot.replyMarkdown(H, "Pre-existing root, written to disk before startup.", "test", 2001, []);
+  const R = latestReplyHandle(cRoot, H);
+  preFiles = [...preFiles, rootFile];
+
+  const cCodex = new Client("cc/codex", SEED_BASE_JSON, preFiles);
+  const codexFile = cCodex.replyMarkdown(H, "Pre-existing branch reply.", "test", 2002, [], R);
+  preFiles = [...preFiles, codexFile];
+
+  const cNik = new Client("nik", SEED_BASE_JSON, preFiles);
+  const nikFile = cNik.replyMarkdown(H, "Also pre-existing.", "test", 2003, [], R);
+  preFiles = [...preFiles, nikFile];
+
+  const cScribe = new Client("cc/scribe", SEED_BASE_JSON, preFiles);
+  const scribeFile = cScribe.replyMarkdown(H, "Pre-existing, soon retracted.", "test", 2004, [], R);
+  const scribeReply = latestReplyHandle(cScribe, H);
+  preFiles = [...preFiles, scribeFile];
+
+  const cRetract = new Client("julian", SEED_BASE_JSON, preFiles);
+  const retractFile = cRetract.retractReply(H, scribeReply, "test", 2005);
+  preFiles = [...preFiles, retractFile];
+
+  // NOW start the butler against the populated directory -- this is the moment the startup
+  // replay loop (server.ts, beside `mkdirSync(txnsDir, ...)`) has to fold every one of the six
+  // files above through `turnOf` for membership to exist when the live txn below arrives.
+  await startWithFiles(preFiles);
+  const watcher = await openObserver();
+  t.after(watcher.close);
+
+  // ONE more branch turn, live, from a seat that authored none of the pre-existing traffic --
+  // if membership were only ever accumulated from txns this process watched arrive, `cc/late`
+  // would see nobody (no live-path event ever recorded R/B1/B2/B3's authors or cc/scribe's
+  // retraction), and Pin A's differential would still expect the real branch.
+  const cLate = new Client("cc/late", SEED_BASE_JSON, preFiles);
+  const liveFile = cLate.replyMarkdown(H, "Arriving after restart.", "test", 2006, [], R);
+  const before = preFiles;
+  const after = [...preFiles, liveFile];
+  await post(liveFile);
+  const frames = await checkAudience(
+    watcher, liveFile, before, after, "cc/late", H,
+    "startup replay: membership derived from the pre-existing record, not accumulated live",
+  );
+  assert.deepEqual(frames.map((f) => f.to).sort(), ["cc/codex", "julian", "nik"]);
+  assert.ok(frames.every((f) => f.via === "branch"), "membership frames are via=\"branch\"");
+  assert.ok(!frames.some((f) => f.to === "cc/scribe"), "the retracted pre-existing turn's author stays excluded (liveness also survives restart)");
 });
