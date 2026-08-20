@@ -10,7 +10,8 @@
       "from": 1,
       "to": 6
     },
-    "anchorText": "first"
+    "anchorText": "first",
+    "replyBoundaries": {}
   },
   {
     "handle": "68.anVsaWFu",
@@ -52,6 +53,7 @@
       "from": 22,
       "to": 28
     },
-    "anchorText": "second"
+    "anchorText": "second",
+    "replyBoundaries": {}
   }
 ]

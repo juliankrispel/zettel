@@ -920,6 +920,14 @@ export interface Thread {
   readonly reactions: readonly ReactionSummary[]; // reactions on the opening comment (target = thread id)
   readonly anchor: { readonly from: number; readonly to: number } | null; // resolved doc offsets (collapse point if the text was deleted)
   readonly anchorText: string; // the commented prose (best-effort; "" if since deleted)
+  /**
+   * Every reply-boundary handle this slot has EVER held, live or tombstoned (spec §3/§4) —
+   * `Reply.inReplyTo`'s own classifier's ground truth, surfaced here for `foldBranches`
+   * (branches.ts) to resolve a dangling/retracted root without re-walking the record. ALWAYS
+   * present (a Map, possibly empty) — a new field on a TypeScript interface, not a rendered
+   * reading, so B-G1's byte-identity gate (which never prints it) is untouched by its addition.
+   */
+  readonly replyBoundaries: ReadonlyMap<string, { readonly deleted: boolean; readonly deletedBy?: AgentId | undefined }>;
 }
 
 // Every comment-thread island in the doc, with its resolved state, replies (each with its
@@ -984,16 +992,18 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
       anchorText = full.slice(from, to);
     }
     const props = r.props as CommentProps;
+    const { replies, replyBoundaries } = readReplies(r.slots["body"], props, showDeleted);
     return {
       handle,
       resolved: props.resolved === true,
       deleted: dead.deleted,
       deletedBy: dead.deletedBy,
       removedWithText: dead.removedWithText,
-      replies: readReplies(r.slots["body"], props, showDeleted),
+      replies,
       reactions: summarizeReactions(props, r.id),   // target = thread island id
       anchor,
       anchorText,
+      replyBoundaries,
     };
   };
 
@@ -1165,8 +1175,10 @@ export const __debugBlockMarks = { perRun: blockMarks, perOffset: blockMarksPerO
 // react/retract target); continuation blocks join with a "\n" and contribute no separate handle.
 // Alongside the joined `text`, tracks each block's own text + its LIVE-offset [start, end) range
 // in the slot (start = just after the block's marker) so `flush()` can fold `blockMarks` per block.
-const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: boolean): Reply[] => {
-  if (!body) return [];
+const readReplies = (
+  body: Doc | undefined, props: CommentProps, showDeleted: boolean,
+): { replies: Reply[]; replyBoundaries: Thread["replyBoundaries"] } => {
+  if (!body) return { replies: [], replyBoundaries: new Map() };
   const replies: Reply[] = [];
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
@@ -1183,7 +1195,7 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   // BEFORE the loop's `showDeleted` early-continue so a retracted target is never invisible to
   // classification even when `showDeleted` is hiding its own row (mirrors `isReplyBoundaryEver`,
   // which also does not filter on showDeleted).
-  const boundaries = new Map<string, { deleted: boolean }>();
+  const boundaries = new Map<string, { deleted: boolean; deletedBy?: AgentId | undefined }>();
   let boundaryAuthor: AgentId | null = null;
 
   // PER-MARKER WINNING IN-REPLY-TO CLAIM, BY NAME (ADR 024: offset reads go blind on a
@@ -1264,7 +1276,10 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
     // into `missing`, when `showDeleted` is false.
     if (r.kind === "marker" && opensNewReply(r, boundaryAuthor)) {
       boundaryAuthor = r.id.agent;
-      boundaries.set(serializePositionId(r.id), { deleted: r.deleted === true });
+      boundaries.set(serializePositionId(r.id), {
+        deleted: r.deleted === true,
+        deletedBy: r.deleted ? r.livenessId?.agent : undefined,
+      });
     }
     if (r.deleted && !showDeleted) continue;             // default: hide tombstoned reply runs
     const live = !r.deleted;                             // Task 1 convention: live-offset space skips tombstones
@@ -1327,5 +1342,5 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
     }
   }
   flush();
-  return replies;
+  return { replies, replyBoundaries: boundaries };
 };
