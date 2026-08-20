@@ -1180,6 +1180,12 @@ const readReplies = (
 ): { replies: Reply[]; replyBoundaries: Thread["replyBoundaries"] } => {
   if (!body) return { replies: [], replyBoundaries: new Map() };
   const replies: Reply[] = [];
+  // The raw reference value for each entry of `replies`, index-aligned, 1:1 with each `flush()`
+  // push -- `null` for a referenceless row. `referenceOf` (below) does not depend on `boundaries`
+  // at all (it resolves the winning live mark claim by pidCompare, nothing else), so recording it
+  // here is safe at walk time; CLASSIFYING it (`classify`, which reads `boundaries`) is deferred
+  // to a pass AFTER the loop -- see the finding this fixes, at the bottom of this function.
+  const refs: (string | null)[] = [];
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
     // `markerOffset` is `null` for a TOMBSTONED marker — see `blockClaims`.
@@ -1254,6 +1260,15 @@ const readReplies = (
     // not computed (absence represented as absence, same discipline as `blockClaims` above).
     const markerOffset = current.blocks[0]?.markerOffset ?? null;
     const ref = markerOffset !== null ? referenceOf(markerOffset) : null;
+    // CLASSIFICATION IS DEFERRED (see `refs` above and the post-loop pass below): pushing the raw
+    // `ref` here, not `classify(ref)`. `boundaries` is built progressively as this SAME walk
+    // proceeds, so at THIS reply's own flush -- which fires when the NEXT reply boundary starts,
+    // not at the end -- it holds only the boundaries seen so far. A reference to a boundary that
+    // exists later in this thread (a forged one; every builder-made reference already points
+    // backward by construction, see `isReplyBoundaryEver`) would misclassify as "missing" here,
+    // contradicting the spec ("names no boundary this slot ever held") for a boundary the slot
+    // plainly does hold, just not-yet-walked. Recorded verbatim; classified after the full walk.
+    refs.push(ref);
     replies.push({
       author: current.author,
       handle: serializePositionId(current.markerId),
@@ -1267,7 +1282,7 @@ const readReplies = (
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
-      ...(ref !== null ? { inReplyTo: classify(ref) } : {}),   // spread-when-present: a referenceless row stays shape-identical to today's
+      // NO inReplyTo HERE -- attached in the post-loop pass below, once `boundaries` is complete.
     });
   };
   for (const r of body.store.runs()) {
@@ -1342,5 +1357,15 @@ const readReplies = (
     }
   }
   flush();
-  return { replies, replyBoundaries: boundaries };
+  // THE DEFERRED HALF: `boundaries` is complete now (every marker in this slot has been walked),
+  // so a reference to ANY boundary this slot ever held -- forward or backward, live or
+  // tombstoned -- classifies correctly. Spread-when-present is preserved (`refs[i] === null`
+  // rows come back unchanged, no `inReplyTo` key), and `inReplyTo` still lands LAST in property
+  // order (spread onto the already-built row), matching the shape byte-identity readers
+  // (pre-ship-reading.test.ts) already expect.
+  const classified = replies.map((r, i) => {
+    const ref = refs[i] ?? null;
+    return ref === null ? r : { ...r, inReplyTo: classify(ref) };
+  });
+  return { replies: classified, replyBoundaries: boundaries };
 };

@@ -18,15 +18,20 @@ export interface Branch {
 const rootOf = (start: Reply, byHandle: ReadonlyMap<string, Reply>, boundaries: Thread["replyBoundaries"]): string => {
   const seen = new Set<string>([start.handle]);
   let cur: Reply = start;
-  // HOP CAP, belt-and-suspenders alongside `seen`: `seen` is what actually detects a revisit
-  // (the fast, correct guard), but a walk can visit at most every reply in the thread once
-  // before it MUST have either terminated or revisited something. Bounding the loop by
-  // `byHandle.size` (== thread.replies.length) means that if `seen`'s own bookkeeping were ever
-  // wrong or removed, the failure mode a battery sees is a red assertion (this returns whatever
-  // the walk reached, which then fails the caller's expectations), never a hung process — proved
-  // by task-4-report.md's red-proof: without this cap, a genuine mutual reference (unreachable
-  // through the shipped scene, which only forges FORWARD references that classify as `missing`
-  // before `seen` is ever consulted) spins `rootOf` forever.
+  // TWO GUARDS, not one belt-and-suspenders pair with a visible difference: seen.has(target) is
+  // the FAST-PATH cycle exit -- the first repeat it meets, mid-walk, it returns. The hop cap
+  // below is the CORRECTNESS BOUND: it guarantees rootOf terminates on ANY topology, including
+  // one a future change to seen's own bookkeeping gets wrong. Both arms quarantine IDENTICALLY,
+  // by design (return start.handle) -- that identity is exactly why this is NOT a mechanism a
+  // test can distinguish by output: no assertion can tell which arm fired by the return value
+  // alone, since they are built to return the same thing. The gate this pair earns is therefore
+  // BEHAVIORAL, not mechanism-level: does a real cycle, self-reference, or mutual-reference
+  // topology quarantine every member to its own root with no member dropped and none
+  // re-parented, and does every turn still appear exactly once across all branches
+  // (cardinality)? See branches.test.ts's self-reference and mutual-cycle cases, and the Task 4
+  // fix report for the proof that removing seen.has alone (cap absent) hangs on a genuine
+  // mutual reference, and that the cap alone (seen.has absent) turns that same hang into a
+  // fast, bounded return.
   const hopCap = byHandle.size + 1;
   let hops = 0;
   while (cur.inReplyTo !== undefined) {

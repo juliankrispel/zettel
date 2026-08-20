@@ -2,7 +2,7 @@ import { test, expect, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { apply, type Doc } from "@zettel/model";
+import { apply, pid, serializePositionId, type Doc } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { buildRetractReply, buildResolve, readThreads } from "./comments.js";
 import { foldBranches, branchMembers } from "./branches.js";
@@ -32,13 +32,65 @@ test("B-G2: sibling branches stay separate; top-level referenceless turns each r
   expect(branches[1]!.turns.map((t) => t.reply.handle)).toEqual([r4]);
 });
 
-test("B-G2/B-G11: cycle, self-reference, and missing target each read TOP-LEVEL, never dropped, never re-parented", () => {
+// FOUR SEPARATELY-NAMED CASES, one mechanism apiece, chosen because `rootOf`'s two guards
+// (`seen.has` the fast-path exit, the hop cap the correctness bound -- see branches.ts) return
+// the IDENTICAL `start.handle` on every arm, so no assertion on the *return value alone* can ever
+// tell which guard fired. What CAN be asserted, and is asserted below: the observable BEHAVIOR --
+// quarantine (every affected turn becomes ITS OWN root: never dropped, never silently re-parented
+// onto a corrupted or ambiguous ancestor) and cardinality (every turn in the thread appears
+// exactly once across all branches, whichever mechanism resolved it). Each case below poisons the
+// scene()'s existing r0 (the chain's true root) a different way; because `rootOf` reruns from
+// EVERY reply and a walker's own `seen` set is seeded with its OWN start handle, a defect planted
+// at r0 makes r1 and r2 -- which walk THROUGH r0 to find their ultimate root -- ALSO revisit or
+// dead-end there and quarantine to THEIR OWN start, not to r0. That cascade is not a bug this
+// slice introduces: it is `rootOf`'s documented policy ("quarantine, never drop, never guess")
+// applied uniformly regardless of where in the chain the defect sits.
+
+test("B-G2/B-G11: a self-reference quarantines the turn to its own root (cardinality holds)", () => {
   const s = scene();
-  const forged = mintRawInReplyTo(s.d(), s.handle, s.r0, s.r2, "mallory"); // r0→r2 closes a cycle
+  const forged = mintRawInReplyTo(s.d(), s.handle, s.r0, s.r0, "mallory"); // r0 -> r0
   const branches = foldBranches(thread(forged, s.handle));
-  // every turn still appears exactly once across all branches (cardinality, not just presence)
+  expect(branches.map((b) => b.rootHandle).sort()).toEqual([s.r0, s.r1, s.r2].sort());
+  for (const b of branches) expect(b.turns).toEqual([]);               // quarantine: nothing nests
   const all = branches.flatMap((b) => [b.rootHandle, ...b.turns.map((t) => t.reply.handle)]);
-  expect(all.sort()).toEqual([s.r0, s.r1, s.r2].sort());
+  expect(all.sort()).toEqual([s.r0, s.r1, s.r2].sort());               // cardinality
+});
+
+test("B-G2/B-G11: a mutual two-node cycle quarantines both turns to their own roots (cardinality holds)", () => {
+  const s = scene();
+  const forged = mintRawInReplyTo(s.d(), s.handle, s.r0, s.r1, "mallory"); // r0 -> r1, r1 already -> r0 (real)
+  const branches = foldBranches(thread(forged, s.handle));
+  expect(branches.map((b) => b.rootHandle).sort()).toEqual([s.r0, s.r1, s.r2].sort());
+  for (const b of branches) expect(b.turns).toEqual([]);               // quarantine: both ends top-level
+  const all = branches.flatMap((b) => [b.rootHandle, ...b.turns.map((t) => t.reply.handle)]);
+  expect(all.sort()).toEqual([s.r0, s.r1, s.r2].sort());               // cardinality
+});
+
+test("B-G2/B-G11: a reference naming no boundary this slot ever held quarantines the turn to its own root (cardinality holds)", () => {
+  const s = scene();
+  const foreign = serializePositionId(pid("nobody", 7));                // never a boundary in this slot
+  const forged = mintRawInReplyTo(s.d(), s.handle, s.r0, foreign, "mallory");
+  const branches = foldBranches(thread(forged, s.handle));
+  expect(branches.map((b) => b.rootHandle).sort()).toEqual([s.r0, s.r1, s.r2].sort());
+  for (const b of branches) expect(b.turns).toEqual([]);
+  const all = branches.flatMap((b) => [b.rootHandle, ...b.turns.map((t) => t.reply.handle)]);
+  expect(all.sort()).toEqual([s.r0, s.r1, s.r2].sort());               // cardinality
+});
+
+test("B-G2/B-G11: a forged reference to a REAL later boundary is a genuine cycle (r0->r2->r1->r0) -- quarantines every member, cardinality holds", () => {
+  const s = scene();
+  // r0 -> r2 forges a THIRD link closing r0->r2->r1->r0. Before the forward-reference fix (see
+  // comments.ts's deferred classification), this read back as "missing" (r2 hadn't been walked
+  // yet when r0's own row classified) and only ever exercised the "missing" arm below, never
+  // `seen.has` -- see task-4-report.md's fix report for the full finding. With classification
+  // deferred to AFTER readReplies' walk completes, r0's reference to r2 now correctly resolves
+  // "resolved" (r2 is a real, live boundary), making this a genuine cycle that reaches `seen.has`.
+  const forged = mintRawInReplyTo(s.d(), s.handle, s.r0, s.r2, "mallory");
+  const branches = foldBranches(thread(forged, s.handle));
+  expect(branches.map((b) => b.rootHandle).sort()).toEqual([s.r0, s.r1, s.r2].sort());
+  for (const b of branches) expect(b.turns).toEqual([]);
+  const all = branches.flatMap((b) => [b.rootHandle, ...b.turns.map((t) => t.reply.handle)]);
+  expect(all.sort()).toEqual([s.r0, s.r1, s.r2].sort());               // cardinality
 });
 
 test("B-G11: retracted root — turns stay in the branch; default view gets the placeholder fields", () => {
