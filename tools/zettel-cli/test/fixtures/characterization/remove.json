@@ -1,0 +1,76 @@
+{
+  "success-single": {
+    "stdout": "removed 1.anVsaWFu as julian\nremoved bytes follow:\ntext to remove",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.16.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"remove\",\"origin\":\"delete\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":1},{\"agent\":\"julian\",\"counter\":2},{\"agent\":\"julian\",\"counter\":3},{\"agent\":\"julian\",\"counter\":4},{\"agent\":\"julian\",\"counter\":5},{\"agent\":\"julian\",\"counter\":6},{\"agent\":\"julian\",\"counter\":7},{\"agent\":\"julian\",\"counter\":8},{\"agent\":\"julian\",\"counter\":9},{\"agent\":\"julian\",\"counter\":10},{\"agent\":\"julian\",\"counter\":11},{\"agent\":\"julian\",\"counter\":12},{\"agent\":\"julian\",\"counter\":13},{\"agent\":\"julian\",\"counter\":14},{\"agent\":\"julian\",\"counter\":15}],\"livenessId\":{\"agent\":\"julian\",\"counter\":16},\"op\":\"splice\"}],\"range\":\"16\",\"seq\":3,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "remove"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "success-multi": {
+    "stdout": "removed 2 blocks as julian\n  1.anVsaWFu\n  7.anVsaWFu\nremoved bytes follow, each block after a line naming it:\n--- 1.anVsaWFu\nfirst\n--- 7.anVsaWFu\nsecond",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.14.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"remove\",\"origin\":\"delete\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":7},{\"agent\":\"julian\",\"counter\":8},{\"agent\":\"julian\",\"counter\":9},{\"agent\":\"julian\",\"counter\":10},{\"agent\":\"julian\",\"counter\":11},{\"agent\":\"julian\",\"counter\":12},{\"agent\":\"julian\",\"counter\":13}],\"livenessId\":{\"agent\":\"julian\",\"counter\":14},\"op\":\"splice\"}],\"range\":\"14\",\"seq\":4,\"tv\":0}"
+      },
+      {
+        "name": "julian.15.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"remove\",\"origin\":\"delete\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":1},{\"agent\":\"julian\",\"counter\":2},{\"agent\":\"julian\",\"counter\":3},{\"agent\":\"julian\",\"counter\":4},{\"agent\":\"julian\",\"counter\":5},{\"agent\":\"julian\",\"counter\":6}],\"livenessId\":{\"agent\":\"julian\",\"counter\":15},\"op\":\"splice\"}],\"range\":\"15\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "remove",
+      "remove"
+    ],
+    "normalized": {
+      "times": 2,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-duplicate-handle": {
+    "stdout": "",
+    "stderr": "zettel: remove: 1.anVsaWFu was given twice — nothing was removed\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-no-such-handle": {
+    "stdout": "",
+    "stderr": "zettel: remove: no BLOCK 9999.bogusAgentHandle in this record — 'zettel read record.zettel --handles' prints one for every block\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-liveness-blocked": {
+    "stdout": "",
+    "stderr": "zettel: remove: no BLOCK 1.anVsaWFu in this record — 'zettel read record.zettel --handles' prints one for every block\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  }
+}

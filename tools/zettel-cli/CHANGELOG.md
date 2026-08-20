@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.36.3
+
+- Internal: twelve write paths (image, init, comment, revise/legacy, remove, reply, answer,
+  resolve, react, retract, mark, rule) consolidated onto named, mutation-gated canonical
+  builders. No behaviour change — characterized at the merge base across 62 scenarios and
+  held byte-identical (receipts, refusals, doors, transaction bytes). init now births through
+  Client.birth. Five pre-existing defects found by the survey are frozen bug-for-bug and
+  filed as board rows 78–82. (Authored on the slice branch as 0.33.4; landed as 0.36.3 atop
+  the versions that shipped while it was in flight.)
+
 ## 0.36.2
 
 - Clicking a document link now keeps its preview open when Chromium delivers the click's trailing

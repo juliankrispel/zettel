@@ -1,0 +1,78 @@
+{
+  "success-reply-one-arg": {
+    "stdout": "retracted reply 13.anVsaWFu in 11.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"retract\",\"origin\":\"retract-reply\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":13},{\"agent\":\"julian\",\"counter\":14},{\"agent\":\"julian\",\"counter\":15},{\"agent\":\"julian\",\"counter\":16},{\"agent\":\"julian\",\"counter\":17},{\"agent\":\"julian\",\"counter\":18},{\"agent\":\"julian\",\"counter\":19},{\"agent\":\"julian\",\"counter\":20},{\"agent\":\"julian\",\"counter\":21},{\"agent\":\"julian\",\"counter\":22},{\"agent\":\"julian\",\"counter\":23},{\"agent\":\"julian\",\"counter\":24},{\"agent\":\"julian\",\"counter\":25},{\"agent\":\"julian\",\"counter\":26},{\"agent\":\"julian\",\"counter\":27},{\"agent\":\"julian\",\"counter\":28}],\"livenessId\":{\"agent\":\"julian\",\"counter\":29},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "retract"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "success-thread-one-arg": {
+    "stdout": "retracted thread 11.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29-30.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"retract\",\"origin\":\"retract-thread\"},\"ops\":[{\"markOp\":{\"action\":\"remove\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":10}},\"id\":{\"agent\":\"julian\",\"counter\":29},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":2}},\"target\":{\"agent\":\"julian\",\"counter\":11},\"type\":\"island-retire\"},\"op\":\"mark\"},{\"markOp\":{\"action\":\"remove\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":10}},\"id\":{\"agent\":\"julian\",\"counter\":30},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":2}},\"target\":{\"agent\":\"julian\",\"counter\":12},\"type\":\"comment\"},\"op\":\"mark\"}],\"range\":\"29-30\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "retract"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "success-two-arg": {
+    "stdout": "retracted reply 13.anVsaWFu in 11.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"retract\",\"origin\":\"retract-reply\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":13},{\"agent\":\"julian\",\"counter\":14},{\"agent\":\"julian\",\"counter\":15},{\"agent\":\"julian\",\"counter\":16},{\"agent\":\"julian\",\"counter\":17},{\"agent\":\"julian\",\"counter\":18},{\"agent\":\"julian\",\"counter\":19},{\"agent\":\"julian\",\"counter\":20},{\"agent\":\"julian\",\"counter\":21},{\"agent\":\"julian\",\"counter\":22},{\"agent\":\"julian\",\"counter\":23},{\"agent\":\"julian\",\"counter\":24},{\"agent\":\"julian\",\"counter\":25},{\"agent\":\"julian\",\"counter\":26},{\"agent\":\"julian\",\"counter\":27},{\"agent\":\"julian\",\"counter\":28}],\"livenessId\":{\"agent\":\"julian\",\"counter\":29},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "retract"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-cross-thread": {
+    "stdout": "",
+    "stderr": "zettel: retract: 35.anVsaWFu is a REPLY in thread 33.anVsaWFu, not in 21.anVsaWFu. Pass 'zettel retract record.zettel 35.anVsaWFu' to retract it where it lives.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-block-sibling": {
+    "stdout": "",
+    "stderr": "zettel: retract: 1.anVsaWFu names a BLOCK, and retract takes a THREAD or REPLY. 'zettel comment' takes a BLOCK — 'zettel read record.zettel --handles' prints one for every block; 'zettel read record.zettel --comments' prints them as thread=…; 'zettel read record.zettel --comments' prints them as reply=…. Try 'zettel remove record.zettel 1.anVsaWFu' instead.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  }
+}

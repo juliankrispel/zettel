@@ -1,0 +1,78 @@
+{
+  "success-thread-handle": {
+    "stdout": "answered 11.anVsaWFu in 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'julian' settle 'record.zettel'\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29-40.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"answer\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":28},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":30},\"text\":\"answer text\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29-40\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "answer"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "success-reply-handle": {
+    "stdout": "answered 13.anVsaWFu in 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'julian' settle 'record.zettel'\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29-40.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"answer\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":28},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":30},\"text\":\"answer text\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29-40\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "answer"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "success-wake-file": {
+    "stdout": "answered julian.29-43.json in 11.anVsaWFu as cc/agent\nconversation ready to settle for cc/agent — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'cc/agent' settle 'record.zettel'\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "cc/agent.12-30.json",
+        "body": "{\"agent\":\"cc/agent\",\"meta\":{\"agent\":\"cc/agent\",\"door\":\"answer\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":43},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"cc/agent\",\"counter\":12},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"cc/agent\",\"counter\":13},\"text\":\"answering the wake\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"12-30\",\"seq\":7,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "answer"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-unresolvable": {
+    "stdout": "",
+    "stderr": "zettel: cannot find a comment thread for totally-bogus-target. Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-builder-kind": {
+    "stdout": "",
+    "stderr": "zettel: reply: block 1 has unsupported kind 'heading'. Replies accept paragraphs plus: list-item, ordered-list-item, task-list-item, blockquote, code. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  }
+}

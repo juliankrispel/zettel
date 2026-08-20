@@ -1,0 +1,71 @@
+{
+  "success-basic": {
+    "stdout": "appended 1 block as julian  txn=julian.1-3.json\n  block=1.anVsaWFu\n  asset=assets/431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460.png\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.1-3.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"image\",\"origin\":\"append\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":0},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":1},\"kind\":\"marker\",\"markerType\":\"paragraph\"},{\"id\":{\"agent\":\"julian\",\"counter\":2},\"islandType\":\"figure\",\"kind\":\"island\",\"props\":{\"alt\":\"Concurrent edits\",\"asset\":\"assets/431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460.png\"},\"slots\":{\"caption\":{\"markOps\":[],\"runs\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":3},\"kind\":\"marker\",\"markerType\":\"paragraph\"}]}}}]},\"op\":\"splice\"}],\"range\":\"1-3\",\"seq\":2,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "image"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "success-after-handle": {
+    "stdout": "appended 1 block as julian after 1.anVsaWFu  txn=julian.13-15.json\n  block=13.anVsaWFu\n  asset=assets/431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460.png\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.13-15.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"image\",\"origin\":\"append\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":12},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":13},\"kind\":\"marker\",\"markerType\":\"paragraph\"},{\"id\":{\"agent\":\"julian\",\"counter\":14},\"islandType\":\"figure\",\"kind\":\"island\",\"props\":{\"alt\":\"a chart\",\"asset\":\"assets/431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460.png\"},\"slots\":{\"caption\":{\"markOps\":[],\"runs\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":15},\"kind\":\"marker\",\"markerType\":\"paragraph\"}]}}}]},\"op\":\"splice\"}],\"range\":\"13-15\",\"seq\":3,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "image"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-file-not-found": {
+    "stdout": "",
+    "stderr": "zettel: zettel image: file not found: missing.png\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-bad-format": {
+    "stdout": "",
+    "stderr": "zettel: zettel image: supported formats are PNG, JPEG, GIF, and WebP\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-before-and-after": {
+    "stdout": "",
+    "stderr": "zettel: zettel image: --before and --after are mutually exclusive. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  }
+}

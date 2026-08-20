@@ -1,0 +1,60 @@
+{
+  "success-thread": {
+    "stdout": "resolved 11.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"resolve\",\"origin\":\"resolve\"},\"ops\":[{\"change\":{\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"setResolved\",\"value\":true},\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"op\":\"island\"}],\"range\":\"29\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "resolve"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "success-via-reply": {
+    "stdout": "resolved 11.anVsaWFu via reply=13.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"resolve\",\"origin\":\"resolve\"},\"ops\":[{\"change\":{\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"setResolved\",\"value\":true},\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"op\":\"island\"}],\"range\":\"29\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "resolve"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-wrong-grain-block": {
+    "stdout": "",
+    "stderr": "zettel: resolve: 1.anVsaWFu names a BLOCK, and resolve takes a THREAD or REPLY. 'zettel comment' takes a BLOCK — 'zettel read record.zettel --handles' prints one for every block; 'zettel read record.zettel --comments' prints them as thread=…; 'zettel read record.zettel --comments' prints them as reply=….\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  },
+  "refuse-no-such-handle": {
+    "stdout": "",
+    "stderr": "zettel: resolve: no THREAD or REPLY 9999.bogusAgentHandle in this record — 'zettel read record.zettel --comments' prints them as thread=…; 'zettel read record.zettel --comments' prints them as reply=…\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0
+    }
+  }
+}

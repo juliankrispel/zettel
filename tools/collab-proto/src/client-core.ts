@@ -672,6 +672,11 @@ export class Client {
     //
     // Placed here, not in each verb, for the reason `assertMintable` lives in `writeTxn`: a new
     // door that forgets to check still cannot mint an unwinnable delete. See `liveness-guard.ts`.
+    //
+    // THIS is `remove`'s refusing choke point (structured-writes slice two, Class B —
+    // docs/superpowers/specs/2026-08-19-structured-writes-slice-two-design.md §2/§3):
+    // `deleteRange` itself validates nothing, so every `remove` refusal actually fires HERE, at
+    // the one seam every door shares, not in a private branch `cmdRemove` kept for itself.
     const { txn, from, used, extra } = this.store.commit(seq, (doc, alloc) => {
       const built = build(doc, alloc);
       const blocked = blockedDeletes(doc, built.txn);
@@ -834,6 +839,22 @@ export class Client {
   // e.g. inserting a marker with attrs (a board card). One transaction, one claimed time.
   edit(build: (doc: Doc, alloc: Allocator) => Transaction, door: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({ txn: build(doc, alloc), extra: null }), door, time).file;
+  }
+
+  // `zettel init`'s birth transaction, verbatim the op init.ts used to hand-roll (Class C move,
+  // structured-writes slice two, spec 9 Q3 ruling): one paragraph marker spliced at offset 0 of
+  // an otherwise-empty doc. Same origin, same single marker, same caller-claimed time. Routes
+  // through `commit` exactly like `edit` does, so the envelope (seq, range token, filename) is
+  // unchanged from the `edit`-based path this replaces — verified by char-init's byte-exact
+  // replay. Note the replay comparison strips `meta.time` for every verb (init included), so it
+  // does NOT pin the literal `meta.time: 0` the spec claims init always writes; that pin is
+  // asserted separately, raw off disk pre-normalization, by char-init.test.ts's
+  // "init's birth txn claims the literal time 0" test.
+  birth(door: string, time?: number): TxnFile {
+    return this.commit((doc: Doc, alloc: Allocator) => {
+      const id = alloc.alloc(1)[0]!;
+      return { txn: tx({ origin: "init", agent: this.agent }, spliceAt(doc, 0, 0, [marker(id, "paragraph")])), extra: null };
+    }, door, time).file;
   }
 
   // Fold an ALREADY-BUILT local transaction into the full doc and the wire (web/main.ts's
@@ -1058,6 +1079,17 @@ export class Client {
   // `pidCompare`, which is why the caller must re-read and report who ended up holding the name:
   // an append-only record has no compare-and-swap, and this read-then-write cannot pretend to be
   // one. See cmdMark's receipt.
+  //
+  // BLESSED AS `mark --set`'s CANONICAL CHOKE POINT (structured-writes slice two, Class B —
+  // spec §2/§3: "ops inline in a `Client` method, no named builder" — retire-then-add is the
+  // whole policy this method owns). The structural-mark denylist (`blockType`/`parent`,
+  // `index.ts:1653-1660`) is deliberately NOT moved in here: the spec's §3 closing paragraph
+  // rules it "the one named policy-at-the-door this table does not move" because relocating it
+  // would change *browser* behaviour (no browser path calls `replaceMarkerMark` today, so the
+  // move is invisible now but the denylist's text names CLI verbs as remedies, which a non-CLI
+  // caller should never receive) — "It stays at the door, recorded here as a decision rather
+  // than an oversight." Extraction of this method itself into `packages/*` is likewise
+  // deliberately NOT this slice (§2): blessing in place, not moving.
   replaceMarkerMark(
     markerOffset: number, type: string, value: unknown, door: string, time?: number,
   ): { file: TxnFile; retired: readonly string[] } {
@@ -1083,6 +1115,14 @@ export class Client {
   // behind a surviving add -- reviving the mark the author just removed. Naming the target takes
   // the claim out of the competition entirely, which is why unset is read-then-write: it cannot
   // be spelled at all without an identity to name.
+  //
+  // BLESSED AS `mark --unset`'s CANONICAL CHOKE POINT (structured-writes slice two, Class B —
+  // spec §2/§3). This method itself refuses nothing: the four unset refusals (no live claim of
+  // the given name/handle, ambiguous name, and the read-before-write that resolves an id to
+  // retire in the first place) all live at the door (`index.ts:1685-1707`, incl. the no-live-
+  // claim branch at `index.ts:1692-1697`) — by the time this is called, the door has already
+  // resolved a real `MarkOp` to retire, so there is nothing left here to validate. Extraction
+  // into `packages/*` is deliberately NOT this slice (§2): blessing in place, not moving.
   unsetMarkerMark(target: MarkOp, door: string, time?: number): TxnFile {
     return this.commit((_doc, alloc) => {
       const id = alloc.alloc(1)[0]!;
@@ -1090,6 +1130,14 @@ export class Client {
     }, door, time).file;
   }
 
+  // BLESSED AS THE CANONICAL CHOKE POINT for `remove` (structured-writes slice two, Class B —
+  // docs/superpowers/specs/2026-08-19-structured-writes-slice-two-design.md §2/§3: "ops inline
+  // in a `Client` method, no named builder"). `deleteRange` itself validates nothing -- the
+  // refusal `remove` actually depends on is `commit`'s liveness stale-guard (`blockedDeletes`,
+  // this file, ~line 677), which wraps every call here including this one, so silencing THAT
+  // guard is what reds `remove`'s gate, not anything in this method's own body. Extraction into
+  // `packages/*` is deliberately NOT this slice (§2): blessing in place, not moving -- movement
+  // without a behaviour need is risk without payoff under the slice's zero-change law.
   deleteRange(offset: number, count: number, door: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: tx({ origin: "delete", agent: this.agent }, spliceAt(doc, offset, count, undefined, undefined, undefined, alloc.alloc(1)[0]!)),
