@@ -123,6 +123,12 @@ describe("what replaced them", () => {
     }
   });
 
+  test("the Preact chrome host is boxless so the sticky header belongs to the pane scroller", () => {
+    const host = /#pane-chrome\s*\{[^}]*\}/.exec(rules)?.[0] ?? "";
+    expect(host, "the durable Preact host needs an explicit layout rule").not.toBe("");
+    expect(host).toMatch(/display:\s*contents/);
+  });
+
   test("a pushed frame hides the root it was pushed from, both ways round", () => {
     // THE RULES WERE A PAIR, AND ONE HALF LEFT CSS. `#pane-body`/`#pane-composer` are the thread's
     // organs, built imperatively so a repaint cannot replace a half-typed draft -- they are

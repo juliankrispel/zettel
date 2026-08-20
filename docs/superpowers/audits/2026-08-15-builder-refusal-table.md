@@ -11,6 +11,16 @@ builder's refusal was silenced and the gates were run.
 
 Gate file: `tools/zettel-cli/test/builder-is-the-only-refuser.test.ts`.
 
+**This document completes at Task 11 of structured-writes slice two (2026-08-19).** Eleven
+previously-blank `its gate` cells in §3 are now filled and a `rule` row this document predated has
+been added, the call-site counts in §2 are recorded against the current HEAD, and every
+choke-point mutation Tasks 4-8 ran is recorded verbatim in §9. Updated headline as of HEAD
+`3ee049bc`: **17/17 rows in `builder-is-the-only-refuser.test.ts` pass**, but only **9 of those
+17** land on an unambiguous builder-level refusal (the four Task-9 rows, the three
+`validateReplyBlocks` rows Task 4 added, and `image`/`revise/legacy`, which land on the same
+`refuseTables` choke — see §9.3's co-red set) — the other **8** land on a DOOR-side choke. Read §8
+before trusting this document's own title.
+
 ---
 
 ## 1. What "canonical builder" means here — and a correction to the plan's premise
@@ -78,6 +88,42 @@ newsprint specifically, the largest single write source — so this table follow
 scope and does not enumerate them as rows. They stamp doors (Task 6b) but are not part of this
 slice's migration surface and are not claimed as covered by anything below.
 
+**Recount at Task 11 (2026-08-19, structured-writes slice two), HEAD `3ee049bc` (`refactor(cli):
+one retracted-reply receipt template -- byte-identical, char-gated (Pin 2: own commit)`):**
+
+```
+grep -rn "writeTxn(dir" tools/zettel-cli/src/*.ts | wc -l
+```
+→ **19** call sites, not 18 — `append.ts:154` (1), `init.ts:48` (1, shifted from `:52`),
+`index.ts` (17: lines 535, 536, 591, 680, 820, 873, 916, 969, 1125, 1164, 1191, 1219, 1229, 1233,
+**1643**, 1672, 1714). The extra site over the original 18 is `index.ts:1643`, `cmdRule`'s write —
+`rule` is not a new verb this slice added (unlike `revise --batch`, which the 13→15 correction
+above already accounts for); `cmdRule` existed in the tree when this document was first written
+and was simply missing from the original enumeration, an omission a document titled "every write
+path in the system" cannot let stand silently once found. Every other `index.ts` line number above
+has shifted from the original 18 (ordinary accretion across Tasks 1-9 of this slice) but the SET of
+verbs each site belongs to is unchanged — re-derived by walking the nearest preceding `const cmd*`
+boundary for every line, not by assuming the old grouping still held:
+
+- `535,536` → `cmdComment` (was `461,462`)
+- `591` → `cmdRevise` / revise-legacy (was `500`)
+- `680` → `cmdSurgicalRevise` / revise/flags (was `588`)
+- `820` → `cmdBatchRevise` / revise/batch (was `713`)
+- `873` → `cmdRemove` (was `765`)
+- `916` → `cmdReply` (was `803`)
+- `969` → `cmdAnswer` (was `855`)
+- `1125` → `cmdResolve` (was `870`)
+- `1164,1191` → `cmdReact` (was `906,933`)
+- `1219,1229,1233` → `cmdRetract` (was `958,968,972`)
+- `1643` → `cmdRule` (new to this recount, not new to the tree)
+- `1672,1714` → `cmdMark` set/unset (was `1372,1414`)
+
+Collapsed to distinct write paths, this makes **16 CLI paths**, not 15 — the `rule` row this
+document predates is added to the table in §3 below. The 10 browser paths are unchanged and were
+not re-verified as part of Task 11 (no browser-side work landed in this slice; the note above that
+they are "unchanged since Task 6b" still stands, now unchanged since Task 6b *and* since this
+recount).
+
 ## 3. The table
 
 `its gate` is filled only for the four paths this slice migrated onto a canonical builder
@@ -86,25 +132,33 @@ is **deliberately blank** — that is slice two's to-do list, not a gap in enume
 door` is filled for every row: door provenance (Task 6b) covers the whole system already, whether
 or not the write path itself has been migrated onto a shared builder yet.
 
-### CLI (15 paths)
+### CLI (16 paths)
+
+`its gate` cells that name a builder-refusal test refer to
+`tools/zettel-cli/test/builder-is-the-only-refuser.test.ts`; cells that name a
+`S2-G1/G2/G3 <verb>/<scenario> ...` pattern refer to the per-verb `char-<verb>.test.ts` byte-replay
+gate (Task 3), one test per scenario named in the golden fixture. "door-side" flags a row whose
+refusal is not a builder's own check — see §8 for what that means and why it does not weaken the
+row.
 
 | write path | site (current tree) | its gate | stamps its door |
 |---|---|---|---|
 | `append` (markdown) | `append.ts:154` (via `cmdAppend`) | `append/markdown refuses through the canonical builder, not a private branch` | `append/markdown` |
 | `append --blocks` | `append.ts:154` (via `cmdAppend`) | `append/blocks refuses through the canonical builder, not a private branch` | `append/blocks` |
-| `image` | `append.ts:154` (via `cmdAppend`, called from `image.ts:24`) | | `image` |
-| `init` | `init.ts:52` | | `init` |
-| `comment` (thread + opening reply) | `index.ts:461,462` | | `comment` |
-| `revise` (legacy whole-block) | `index.ts:500` | | `revise/legacy` |
-| `revise` (surgical / `--old`+`--new`) | `index.ts:588` | `revise/flags refuses through the canonical builder, not a private branch` | `revise/flags` |
-| `revise --batch` | `index.ts:713` | `revise/batch refuses through the canonical builder, not a private branch` | `revise/batch` |
-| `remove` | `index.ts:765` | | `remove` |
-| `reply` | `index.ts:803` | | `reply` |
-| `answer` | `index.ts:855` | | `answer` |
-| `resolve` | `index.ts:870` | | `resolve` |
-| `react` (thread + reply branches) | `index.ts:906,933` | | `react` |
-| `retract` (thread + 2 reply branches) | `index.ts:958,968,972` | | `retract` |
-| `mark` (set + unset) | `index.ts:1372,1414` | | `mark` |
+| `image` | `append.ts:154` (via `cmdAppend`, called from `image.ts:24`) | `image refuses through the canonical builder, not a private branch` (Task 6 — reaches `refuseTables` via the frozen alt-newline sanitizer bypass, board row 78; see §9.3); `char-image.test.ts`: 5× `S2-G1/G2/G3 image/<scenario> replays byte-identical to the merge-base golden` | `image` |
+| `init` | `init.ts:48` | `init refuses through the canonical builder, not a private branch` (Task 8, door-side — `recordDirName`, shelf.ts; see §9.5); `char-init.test.ts`: 4× `S2-G1/G2/G3 init/<scenario> replays byte-identical to the merge-base golden` | `init` |
+| `comment` (thread + opening reply) | `index.ts:535,536` | `comment refuses through the canonical builder, not a private branch` (Task 4, `validateReplyBlocks`); `char-comment.test.ts`: 5× `S2-G1/G2/G3 comment/<scenario> replays byte-identical to the merge-base golden` | `comment` |
+| `revise` (legacy whole-block) | `index.ts:591` | `revise/legacy refuses through the canonical builder, not a private branch` (Task 6, `refuseTables`); `char-revise-legacy.test.ts`: 5× `S2-G1/G2/G3 revise-legacy/<scenario> replays byte-identical to the merge-base golden` | `revise/legacy` |
+| `revise` (surgical / `--old`+`--new`) | `index.ts:680` | `revise/flags refuses through the canonical builder, not a private branch` | `revise/flags` |
+| `revise --batch` | `index.ts:820` | `revise/batch refuses through the canonical builder, not a private branch` | `revise/batch` |
+| `remove` | `index.ts:873` | `remove refuses through the canonical builder, not a private branch` (Task 7, door-side by construction — `commit`'s `blockedDeletes` liveness guard, Class B blessed in place; see §9.4); `char-remove.test.ts`: 5× `S2-G1/G2/G3 remove/<scenario> replays byte-identical to the merge-base golden` | `remove` |
+| `reply` | `index.ts:916` | `reply refuses through the canonical builder, not a private branch` (Task 4, `validateReplyBlocks`); `char-reply.test.ts`: 6× `S2-G1/G2/G3 reply/<scenario> replays byte-identical to the merge-base golden` | `reply` |
+| `answer` | `index.ts:969` | `answer refuses through the canonical builder, not a private branch` (Task 4, `validateReplyBlocks`); `char-answer.test.ts`: 5× `S2-G1/G2/G3 answer/<scenario> replays byte-identical to the merge-base golden` | `answer` |
+| `resolve` | `index.ts:1125` | `resolve refuses through the canonical builder, not a private branch` (Task 5, door-side — `requireHandle`'s wrong-grain branch; see §9.2); `char-resolve.test.ts`: 4× `S2-G1/G2/G3 resolve/<scenario> replays byte-identical to the merge-base golden` | `resolve` |
+| `react` (thread + reply branches) | `index.ts:1164,1191` | `react refuses through the canonical builder, not a private branch` (Task 5, door-side — same `requireHandle` wrong-grain branch as `resolve`; see §9.2); `char-react.test.ts`: 6× `S2-G1/G2/G3 react/<scenario> replays byte-identical to the merge-base golden` | `react` |
+| `retract` (thread + 2 reply branches) | `index.ts:1219,1229,1233` | `retract refuses through the canonical builder, not a private branch` (Task 5, door-side — `requireHandle`'s no-such-handle branch; repositioned off the unreachable `comments.ts:629`, see §9.2); `char-retract.test.ts`: 5× `S2-G1/G2/G3 retract/<scenario> replays byte-identical to the merge-base golden` | `retract` |
+| `rule` | `index.ts:1643` | `rule refuses through the canonical builder, not a private branch` (Task 5, door-side — `requireQuestionParent`'s no-structure refusal; `buildQuestionRuling`'s own builder-level refusals, `comments.ts:280/285/293`, are NOT exercised by this or any scenario, see §9.6); `char-rule.test.ts`: 4× `S2-G1/G2/G3 rule/<scenario> replays byte-identical to the merge-base golden` | `rule` |
+| `mark` (set + unset) | `index.ts:1672,1714` | `mark --set refuses through the canonical builder, not a private branch` + `mark --unset refuses through the canonical builder, not a private branch` (Task 7, both door-side by decision — spec §3's closing paragraph; see §9.4); `char-mark.test.ts`: 8× `S2-G1/G2/G3 mark/<scenario> replays byte-identical to the merge-base golden` | `mark` |
 
 ### Browser — `tools/newsprint` (10 paths)
 
@@ -127,6 +181,10 @@ re-derives 15 CLI rows, one more than the spec's original 14 (13 pre-existing + 
 miscount) plus the one new `revise --batch` row this slice added. Recording the discrepancy here
 rather than quietly matching the brief's number is the point of re-deriving rather than trusting
 inherited counts.
+
+**Note on 15 → 16 (Task 11, 2026-08-19):** the table above now carries 16 CLI rows, not 15 — the
+`rule` row this document predated (§2's recount). `rule` was not a new verb; it was an omission in
+the original enumeration, found and fixed rather than left to decay further.
 
 ## 4. The mutation
 
@@ -207,3 +265,306 @@ survived the mutation round, so there was nothing to fix.
   table does not enumerate (§2). If slice two's scope grows to "every write path in the repo"
   rather than "every write path the spec's table named," those two surfaces will need their own
   rows.
+
+---
+
+## 8. Corrected framing (Task 11, 2026-08-19): "the choke point for that door's input shape," not one universal builder
+
+§1 already walked back "one canonical builder" to "three real choke points behind four migrated
+rows" for slice one's own set. Slice two's twelve new/completed rows push the correction further:
+this document's title and its `its gate` header both still read as if every row measures the same
+kind of thing — a shared, named builder function that owns vocabulary/addressing validation for
+its input shape. That was true for 9 of the table's 17 gated rows (the four slice-one rows plus
+`reply`/`answer`/`comment` through `validateReplyBlocks`, plus `image`/`revise/legacy` through the
+same `refuseTables` choke — see §9.3's own co-red set `{append/markdown, image, revise/legacy}`).
+It is not true for the other **8**:
+
+- **`resolve`, `react`, `retract`** refuse through `requireHandle` (`tools/zettel-cli/src/handles.ts`)
+  — shared addressing-grain policy that sits at the door, before any builder is reached, per the
+  one-handle-grammar spec's grain law
+  (`docs/superpowers/specs/2026-08-11-one-handle-grammar-design.md`, "## The refusal/courtesy table
+  — decided once") and the slice-two spec's own per-verb table
+  (`docs/superpowers/specs/2026-08-19-structured-writes-slice-two-design.md`, "## 3 · The per-verb
+  table").
+- **`rule`** refuses through `requireQuestionParent` (`index.ts:122-129`), also door-side, per Task
+  3's mini-census.
+- **`init`** refuses through `recordDirName` (`tools/zettel-cli/src/shelf.ts`) — record-naming
+  policy decided before a `Client` is even constructed (Task 8, Class C).
+- **`remove`, `mark --set`, `mark --unset`** are Class B rows (spec §2/§3): blessed *in place*, not
+  moved. `remove`'s refusal is `commit`'s shared `blockedDeletes` liveness guard, not `deleteRange`
+  itself. `mark --set`'s structural-mark denylist and `mark --unset`'s no-live-claim refusal are
+  door-side **by decision**, recorded in `client-core.ts`'s blessing comments as "the one named
+  policy-at-the-door this table does not move" (Task 7) rather than an oversight this slice failed
+  to close.
+
+The slice-two spec's own corrected definition is the one this document now uses: a row's gate
+proves **"the choke point for that door's input shape,"** wherever that choke actually lives —
+builder, door-shared utility, or door-private policy blessed on purpose — not "the door defers to
+one canonical, packages-level builder function." Eight of the sixteen CLI rows now on the table
+land on a door-side choke under that definition. That is not a defect this slice failed to fix;
+four of those eight (`remove`, `mark --set`, `mark --unset`, `init`) are Class B/C rows the spec
+explicitly rules stay at the door, and the other four (`resolve`, `react`, `retract`, `rule`) were
+investigated and found to have no reachable builder-level choke through the CLI at all (§9.2, §9.6).
+The title and the "canonical builder" language in §1/§4/§5 above are left as originally written — they are
+slice one's own, correct for slice one's four rows — but a reader relying on this document for
+slice two's rows should read this section first, not infer "builder" from the title.
+
+## 9. Slice two mutation round (2026-08-19)
+
+Every choke-point mutation Tasks 4-8 ran against `builder-is-the-only-refuser.test.ts`'s then-
+current row set, in commit order. Each mutation was applied alone, the full gate file was run, the
+row's disposition observed, then restored with `git checkout -- <file>` and diffed byte-identical
+to the primary checkout before the next mutation — no mutation round below left residue for the
+next. Full run tails and liveness proofs live in the cited task reports
+(`.superpowers/sdd/2026-08-19-structured-writes-slice-two/task-{4,5,6,7,8}-report.md`); this
+section reproduces the predicted/observed red-sets and restore verification verbatim, not a
+paraphrase.
+
+### 9.1 Task 4 — `reply`, `answer`, `comment` (`validateReplyBlocks`)
+
+Anchor: `grep -c "if (!REPLY_BLOCK_KIND_SET.has(kind)) {" packages/marginalia/src/comments.ts` → `1`.
+
+Mutation (`comments.ts:410`): `if (!REPLY_BLOCK_KIND_SET.has(kind)) {` →
+`if (false && !REPLY_BLOCK_KIND_SET.has(kind)) {`.
+
+Predicted red-set: `{reply, answer, comment}` (the three rows whose `run()` posts a heading beat
+through `validateReplyBlocks`; the four slice-one rows use different chokes).
+
+Observed (verbatim tail):
+```
+# Subtest: reply refuses through the canonical builder, not a private branch
+not ok 5
+  error: 'Missing expected exception.'
+# Subtest: answer refuses through the canonical builder, not a private branch
+not ok 6
+  error: 'Missing expected exception.'
+# Subtest: comment refuses through the canonical builder, not a private branch
+not ok 7
+  error: 'Missing expected exception.'
+1..7
+# tests 7
+# pass 4
+# fail 3
+```
+Exactly `{reply, answer, comment}` — matches the prediction; all four slice-one rows stayed green.
+
+Restore: `git checkout -- packages/marginalia/src/comments.ts`; diffed byte-identical to the
+primary checkout's copy; `git status --porcelain -- packages/marginalia/src/comments.ts` clean.
+
+**Environment finding, recorded because it could have produced a false "still passes" green:**
+this worktree's `node_modules` for `tools/zettel-cli`, `tools/collab-proto`, and
+`packages/marginalia` were whole-directory symlinks into the primary checkout, not the usual
+per-package `@zettel/*` mirror — the first mutation attempts edited this worktree's `comments.ts`
+and the CLI kept refusing with the unmutated message because the primary's untouched copy was what
+actually ran. Fixed by converting those three `node_modules` into real directories holding
+per-package `@zettel/*` links into this worktree, verified with `realpath` before trusting any
+result above. Root `node_modules` was left alone (holds no `@zettel` entries).
+
+### 9.2 Task 5 — `resolve`, `react`, `retract`, `rule` (door-side chokes); the `comments.ts:629` empty-set finding
+
+All four rows target a DOOR-side choke, not a builder — including `retract`, whose brief-assigned
+target (`replyBlockRange`'s not-found throw, `comments.ts:629`) was investigated and found
+**unreachable through the CLI**: `readReplies` never hands a continuation marker's id out as any
+`Reply.handle` (comments.ts:1112-1113), so `resolveHandle` returns `null` for it and
+`requireHandle`'s own no-such-handle branch (`handles.ts:88-93`) throws first. Confirmed by hand:
+`retract <dir> <thread> <continuation-marker-id>` prints `retract: no REPLY ... in this record` and
+never reaches `comments.ts:629`. The row was repositioned to the choke `retract` actually hits.
+
+**(a) `handles.ts:88` — `requireHandle`'s no-such-handle branch**
+
+Anchor: `grep -c "if (found === null) {" tools/zettel-cli/src/handles.ts` → `1`.
+Mutation: `if (found === null) {` → `if (false && found === null) {`.
+
+Predicted: `{retract}` alone (the only row passing an unresolvable handle).
+
+Observed: `# tests 11 / # pass 10 / # fail 1` — exactly `{retract}`. Matches.
+
+Restore: `git checkout -- tools/zettel-cli/src/handles.ts`; byte-identical diff against the primary.
+
+**(b) `comments.ts:629` — `replyBlockRange`'s not-found throw (the empty-set finding)**
+
+Anchor: two occurrences of the identical throw text (lines 629 and 645); line 629 targeted via
+surrounding-comment context, confirmed unique before editing.
+Mutation: `if (!opensNewReply(r, openAuthor)) {` → `if (false && !opensNewReply(r, openAuthor)) {`
+(guarding only the line-629 throw).
+
+**Predicted red-set: empty (∅)** — written *before* running, as the direct consequence of the
+retract disposition above: no row in the table can reach this line through the CLI door at all.
+
+**Observed: `# tests 11 / # pass 11 / # fail 0` — empty, exactly as predicted.** This confirms
+`comments.ts:629` (and its after-loop sibling at `:645`) carries **zero table coverage by
+construction**, not by an oversight in mutation technique — the door (`requireHandle`) always
+intercepts first. Liveness of the mutation itself (since the CLI cannot demonstrate it) was proven
+with a direct, door-bypassing call to `buildRetractReply`: pre-mutation this throws
+`retract-reply: reply block not found: 64.anVsaWFu`; post-mutation, same call, `NO THROW -- txn
+ops: [...]`. **These two throws are defense-in-depth with no CLI-reachable path and no coverage
+from this table; genuine coverage would require a builder-level unit test inside
+`packages/marginalia` itself (this repo has no vitest harness there), which is out of this
+slice's scope.** Restored: `git checkout -- packages/marginalia/src/comments.ts`; byte-identical
+diff; the scratch script used for the direct call was never committed.
+
+**(c) `index.ts:123-129` — `requireQuestionParent`'s no-structure throw (`rule`)**
+
+Anchor: `grep -n "is not an option of a question" tools/zettel-cli/src/index.ts` → one match.
+Mutation: wrapped the `throw` in `if (false) throw ...` plus a `return undefined as never;` fallthrough.
+
+Predicted: `{rule}` alone (the only row calling `requireQuestionParent`).
+
+Observed: `# tests 11 / # pass 10 / # fail 1` — exactly `{rule}`. Matches.
+
+Restore: `git checkout -- tools/zettel-cli/src/index.ts`; byte-identical diff.
+
+**Fix round 1 — the grain-mismatch choke `resolve`/`react` actually name was never mutation-tested
+in the original round.** `requireHandle` has two throw sites: `found === null` (mutated in (a)
+above) and the wrong-grain branch behind `if (opts.accept.includes(found.kind)) return found;`
+(`handles.ts:94`). Mutation (a) cannot touch a wrong-grain call — `resolve`/`react`'s own row
+comments claim the wrong-grain branch as their choke, so that branch needed its own mutation.
+
+Anchor: `grep -c "if (opts.accept.includes(found.kind)) return found;" tools/zettel-cli/src/handles.ts`
+→ `1`. Mutation: `if (opts.accept.includes(found.kind)) return found;` → `if (true) return found;`.
+
+Predicted: `{resolve, react}` alone.
+
+Observed (verbatim):
+```
+ok 1 - append/markdown ... ok 7 - comment
+not ok 8 - resolve refuses through the canonical builder, not a private branch
+not ok 9 - react refuses through the canonical builder, not a private branch
+ok 10 - retract ... ok 11 - rule
+# tests 11
+# pass 9
+# fail 2
+```
+Exactly `{resolve, react}`. Liveness: pre-mutation `resolve <dir> <block-handle>` refuses;
+post-mutation the same call succeeds outright (`resolved ... as julian`) — the addressing check is
+bypassed entirely, not merely re-worded.
+
+Restore: `git checkout -- tools/zettel-cli/src/handles.ts`; byte-identical diff against the primary.
+
+### 9.3 Task 6 — `image`, `revise/legacy` (`refuseTables`); the board-row-78 coupling
+
+Both rows target `refuseTables` (`tools/collab-proto/src/client-core.ts:48-57`) — the same choke
+slice one's `append/markdown` row already covers, reached through two more doors.
+
+Anchor: `grep -n 'TABLE_DELIMITER.test(line)' tools/collab-proto/src/client-core.ts` → exactly 1
+match, `client-core.ts:49`.
+Mutation: `if (markdown.split("\n").some((line) => TABLE_DELIMITER.test(line))) {` →
+`if (false && markdown.split("\n").some((line) => TABLE_DELIMITER.test(line))) {`.
+
+Predicted red-set: `{append/markdown, image, revise/legacy}`.
+
+Observed: `not ok 1 (append/markdown)`, `ok 2-11`, `not ok 12 (image)`, `not ok 13 (revise/legacy)`
+— `pass 10 / fail 3`, matching the prediction exactly, set-for-set. Liveness: pre-mutation `image`
+refuses ("markdown tables are not yet supported..."), post-mutation the same invocation succeeds
+and actually copies the asset (`appended 1 block ... asset=assets/<hash>.png`, exit 0) — the
+refusal is bypassed, not re-worded.
+
+Restore: `git checkout -- tools/collab-proto/src/client-core.ts`; `git status`/`git diff --stat`
+afterward showed only the test file modified. Full 13-row set re-run green.
+
+**The image row reaches `refuseTables` via a bypass this codebase already knows is frozen, not via
+a fixed, un-gameable wrapper — recorded here as a coupling, per the run's own ledger
+(`.superpowers/sdd/2026-08-19-structured-writes-slice-two/progress.md`, Task 6 minor note).**
+`cmdImage` builds a fixed `![alt](assets/<hash>.<ext>)` wrapper; only `alt` is free CLI text. The
+row's `run()` passes `alt = "caption\n|---|---|\nmore"` — a literal embedded newline, deliverable
+because this harness calls `execFileSync` with an argv array (no shell in between) and `text(1)`
+passes the argument through unmangled. That is board row 78's frozen alt-newline sanitizer bypass:
+when row 78's fix lands (sanitizing or rejecting a newline inside `alt`), this row's fixture stops
+reaching `refuseTables` through `alt` at all and needs re-aiming (e.g. constructing the table
+delimiter some other way, or moving to a different choke). This is not a defect in the row today —
+it correctly proves `image` shares `append/markdown`'s choke, against the codebase as it currently
+stands — but it is a known, dated expiry, not a permanent guarantee.
+
+### 9.4 Task 7 — `remove`, `mark --set`, `mark --unset` (Class B, blessed in place)
+
+Blessing comments were added to `client-core.ts` naming `commit`'s `blockedDeletes` call as
+`remove`'s refusing choke, `replaceMarkerMark` as `mark --set`'s (with the structural-mark denylist
+explicitly left at the door, spec §3's closing paragraph quoted verbatim in the comment), and
+`unsetMarkerMark` as `mark --unset`'s (with its four refusals explicitly left at the door).
+`git diff | grep -E "^[+-]" | grep -vE "^\+\+\+|^---|^\+\s*//"` returned nothing — every added line
+is a comment, no code line changed.
+
+**(a) `client-core.ts:682` — `blockedDeletes` neutralized** (`const blocked = blockedDeletes(...)`
+→ `const blocked: ReturnType<typeof blockedDeletes> = [];`, 1 match confirmed before editing).
+Predicted: `{remove}` alone (only `remove`'s row constructs a real splice-delete against a
+liveness-blocked position; `mark`'s rows never reach this guard and mark ops are not `splice` ops
+regardless). Observed: `pass 15 / fail 1`, exactly `{remove}`. Liveness: pre-mutation `remove`
+refuses loud with `... liveness stamp held by zzz, which outranks this seat. ... Nothing was
+written.`; post-mutation it exits 0 and claims `removed 1.anVsaWFu as julian` — a **false** claim,
+caught by the second, independent defence layer on stderr: `NOT REMOVED: 22 of 22 positions this
+remove tried to delete are still live ...`. `read` afterward still shows the original text.
+Restored: `git checkout -- tools/collab-proto/src/client-core.ts`; diff empty.
+
+**(b) `index.ts:1653` — structural-mark denylist neutralized** (`if (STRUCTURAL_MARKS.has(name)) {`
+→ `if (false && STRUCTURAL_MARKS.has(name)) {`, 1 match confirmed). Predicted: `{mark --set}`
+alone. Observed: `pass 15 / fail 1`, exactly `{mark --set}`. Liveness: pre-mutation refuses
+(`blockType is a structural mark and is not writable through this verb. ... Nothing was written.`);
+post-mutation exits 0, the mark is genuinely written. Restored: `git checkout -- tools/zettel-cli/src/index.ts`; diff empty.
+
+**(c) `index.ts:1692` — no-live-claim refusal neutralized** (`if (named.length === 0) {` →
+`if (false && named.length === 0) {`, 1 match confirmed). Predicted: `{mark --unset}` alone, with
+the caveat that the failure mode downstream might not be a clean throw. Observed: `pass 15 / fail
+1`, exactly `{mark --unset}` — but the failure is a **message mismatch, not a missing exception**:
+with the guard gone, execution falls through to `chosen = named[0]` (`undefined`), and
+`chosen!.mark` throws `Cannot read properties of undefined (reading 'mark')` — the row still reds
+(this does not match `DEFAULT_MATCH`, so `assert.throws` fails on the mismatch), but for "wrong
+words," not "no refusal at all." Restored: `git checkout -- tools/zettel-cli/src/index.ts`; diff empty.
+
+Zero-behaviour proof after all three mutations reverted (blessing-only state): `builder-is-the-
+only-refuser.test.ts` 16/16 pass; full `char-*.test.ts` 62/62 pass (byte-identical replay survives
+the comment-only blessing); adjacent liveness/mark suites 18/18 pass.
+
+### 9.5 Task 8 — `init` (`Client.birth` / `recordDirName`)
+
+The birth op itself (`spliceAt(doc, 0, 0, [marker(id, "paragraph")])`) refuses nothing; `init`'s
+only refusals live in `recordDirName` (`shelf.ts`), decided before a `Client` is even constructed —
+the same door-side disposition class as Task 5/6's rows. Row targets the wrong-suffix (case-variant)
+branch, `shelf.ts:98-106`.
+
+Anchor: `grep -c` on `if (!base.endsWith(RECORD_SUFFIX) && base.toLowerCase().endsWith(RECORD_SUFFIX)) {`
+→ `1`. Mutation: guarded with `if (false && ...)`.
+
+Predicted: `{init}` alone (the only row that reaches `recordDirName`'s naming refusal at all; every
+other row seeds its fixture through `init()`'s success path).
+
+Observed (verbatim tail):
+```
+ok 16 - mark --unset refuses through the canonical builder, not a private branch
+not ok 17 - init refuses through the canonical builder, not a private branch
+# tests 17
+# pass 16
+# fail 1
+```
+Exactly `{init}`. Liveness: pre-mutation `init <dir>/Foo.ZETTEL` refuses (`a record directory ends
+in '.zettel' exactly, and "Foo.ZETTEL" does not ...`, exit 1, nothing created); post-mutation the
+same call falls through to the generic correction path and creates `Foo.ZETTEL.zettel` — the exact
+filesystem-collision ambiguity (case-insensitive clash with `foo.zettel`) the guard exists to
+prevent, exit 0.
+
+Restore: `git checkout -- tools/zettel-cli/src/shelf.ts`; `git diff --stat` empty; `git status
+--short` showed only the three intended files modified. Re-ran clean afterward: `char-init` 4/4,
+full char suite 62/62, `builder-is-the-only-refuser` 17/17.
+
+### 9.6 `rule`'s builder-level refusals: exercised only partially
+
+Per Task 3's mini-census and Task 5's row (§9.2c): `rule`'s table row proves the DOOR-side
+`requireQuestionParent` choke. `buildQuestionRuling`'s own three builder-level refusals
+(`comments.ts:280/285/293` — "not in the same document slot" / "was removed from this record" /
+"was never seen in this record") are reached only through a cross-slot (table-cell) path or genuine
+cross-replica staleness between the door's read and the builder's own re-resolution — neither is
+constructible by this harness's sequential `CliStep` model. No scenario in `char-rule.test.ts` and
+no mutation in this round exercises those three lines. This is the gated choke's partial coverage,
+named plainly rather than implied complete by the row's presence in the table.
+
+### 9.7 Restore verification (overall)
+
+Every mutation in this section was applied to exactly one file, proven live against the real CLI
+(or, for `comments.ts:629`, against a direct builder call — the one case where the CLI itself
+cannot reach the mutated line), then restored with `git checkout --` and diffed byte-identical to
+the primary checkout before the next mutation began. After the full round, `git status --porcelain`
+against every touched path (`packages/marginalia/src/comments.ts`, `tools/zettel-cli/src/handles.ts`,
+`tools/zettel-cli/src/index.ts`, `tools/collab-proto/src/client-core.ts`, `tools/zettel-cli/src/shelf.ts`)
+showed clean in every task's own report, and the final green counts confirm no mutation's residue
+survived into the committed state: `builder-is-the-only-refuser.test.ts` **17/17 pass**, full
+`char-*.test.ts` **62/62 pass**, both reconfirmed at HEAD `3ee049bc` as part of writing this
+section.

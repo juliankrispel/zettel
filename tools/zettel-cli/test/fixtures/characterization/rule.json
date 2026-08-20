@@ -1,0 +1,57 @@
+{
+  "success-basic": {
+    "stdout": "ruled 25.anVsaWFu → 2.anVsaWFu decided, summoned julian in thread 49.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.47-61.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"rule\",\"origin\":\"ruling\"},\"ops\":[{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":26}},\"id\":{\"agent\":\"julian\",\"counter\":47},\"start\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":24}},\"type\":\"chosen\",\"value\":true},\"op\":\"mark\"},{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":3}},\"id\":{\"agent\":\"julian\",\"counter\":48},\"start\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"type\":\"status\",\"value\":\"decided\"},\"op\":\"mark\"},{\"island\":{\"id\":{\"agent\":\"julian\",\"counter\":49},\"islandType\":\"comment-thread\",\"kind\":\"island\",\"props\":{},\"slots\":{\"body\":{\"markOps\":[],\"runs\":[]}}},\"op\":\"island-file\"},{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":2}},\"id\":{\"agent\":\"julian\",\"counter\":50},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":2}},\"type\":\"comment\",\"value\":\"49.anVsaWFu\"},\"op\":\"mark\"},{\"deleteIds\":[],\"insert\":{\"after\":\"doc-start\",\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":51},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":52},\"text\":\"Ship now \"},{\"id\":{\"agent\":\"julian\",\"counter\":61},\"kind\":\"inline-object\",\"objectType\":\"mention\",\"props\":{\"seat\":\"julian\"}}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":49},\"slotId\":\"body\"}]}],\"range\":\"47-61\",\"seq\":4,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "rule"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-no-structure": {
+    "stdout": "",
+    "stderr": "zettel: rule: 0.anVsaWFu is not an option of a question — it has no two-hop parent chain (a nested list, then that list's own parent) leading to one. Read 'zettel read record.zettel --handles' to see the nesting. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-kind-retired": {
+    "stdout": "",
+    "stderr": "zettel: rule: 25.anVsaWFu's effective parent 2.anVsaWFu does not carry a live kind=question mark. Read 'zettel read record.zettel --block 2.anVsaWFu --marks' to see what is there. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-no-such-handle": {
+    "stdout": "",
+    "stderr": "zettel: rule: no BLOCK 9999.bogusAgentHandle in this record — 'zettel read record.zettel --handles' prints one for every block\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  }
+}

@@ -10,6 +10,86 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.36.3
+
+- Internal: twelve write paths (image, init, comment, revise/legacy, remove, reply, answer,
+  resolve, react, retract, mark, rule) consolidated onto named, mutation-gated canonical
+  builders. No behaviour change — characterized at the merge base across 62 scenarios and
+  held byte-identical (receipts, refusals, doors, transaction bytes). init now births through
+  Client.birth. Five pre-existing defects found by the survey are frozen bug-for-bug and
+  filed as board rows 78–82. (Authored on the slice branch as 0.33.4; landed as 0.36.3 atop
+  the versions that shipped while it was in flight.)
+
+## 0.36.2
+
+- Clicking a document link now keeps its preview open when Chromium delivers the click's trailing
+  selection change.
+- The docked Margin header now stays pinned while its conversation scrolls.
+
+## 0.36.1
+
+- Shift+Down at a table boundary now clamps an existing prose selection immediately after the
+  table instead of letting Chromium extend it through the rest of the document.
+
+## 0.36.0
+
+- Tables can now be selected as atomic blocks by clicking their outer outline or nearby gutter,
+  without creating a browser text selection or edge caret. Shift+Down from the preceding block
+  selects the table, and Enter on a selected table inserts an immediately editable paragraph below.
+- Whole-table Delete and Backspace now travel through editor history, so deletion, undo, and redo
+  remain structural operations even though table selection no longer relies on a DOM range.
+- Adjacent lists now coalesce when a matching bullet, numbered, or checklist item bridges them.
+  Bullet lists and checklists remain separate despite sharing the same internal container type.
+
+## 0.35.1
+
+- Editing-mode arrow keys now stop at a table-cell boundary before Chromium can move focus away
+  and snap it back. Movement between visual lines inside the same rich cell remains native.
+
+## 0.35.0
+
+- Table-cell arrows now use an explicit editing/selection mode instead of invisible caret-edge
+  heuristics. While editing, arrows remain native and cannot leak into another cell. Press Escape
+  to select the current cell, use arrows to navigate or Shift+Arrow to extend the cell selection,
+  then press Enter to return to editing.
+
+## 0.34.0
+
+- Merged table-cell documents now read as one continuous content flow instead of appearing as
+  stacked mini-cells. Their separate rich documents remain intact and editable so split, undo,
+  and redo still restore every source cell exactly.
+- Unmodified arrow keys now move spatially between table cells at the corresponding text or
+  visual-line edge, while retaining ordinary arrow-key editing within multi-line cell content.
+  Navigation crosses merged spans to the next visible cell.
+- Table tools now include a Preact “Select table” action. It creates one visible atomic selection,
+  so Delete or Backspace removes the table as one undoable block.
+- Deleting a table from its tools now restores the surrounding typing caret before the click
+  returns, so immediate typing no longer drops its first character.
+
+## 0.33.3
+
+- A question's Other response now becomes a visible new option and the question's single chosen
+  answer, preserving the asker's existing choices. The append, ruling, attributed reply, and
+  asker mention land atomically, including for questions inside table cells.
+- The Other form now labels its action “Add & choose” so submitting no longer reads like a hidden
+  discussion-only action.
+
+## 0.33.2
+
+- Newsprint's caret plus now waits for 600 ms of typing-caret stillness before fading in as a
+  pin above the caret. It remeasures while the viewport scrolls or resizes, hides while the caret
+  is offscreen, and returns to the same caret when it comes back into view.
+- Pressing Enter in a question's Other field now explicitly submits the free-text answer while
+  preserving IME composition.
+
+## 0.33.1
+
+- Newsprint's plus affordance now follows the collapsed typing caret instead of mouse hover, and
+  preserves that caret when opening the shared block menu.
+- A question's Other control now expands a Preact free-text form inside the card. Opening the form
+  writes nothing; submitting stores the attributed answer without navigating to an empty comment
+  thread or deciding the question.
+
 ## 0.33.0
 
 - Newsprint can now create Question cards from the shared plus/slash menu, including inside table

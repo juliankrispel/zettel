@@ -1,0 +1,81 @@
+{
+  "success-with-text": {
+    "stdout": "commented 1.anVsaWFu → thread 11.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.11-12.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"comment\",\"origin\":\"comment\"},\"ops\":[{\"island\":{\"id\":{\"agent\":\"julian\",\"counter\":11},\"islandType\":\"comment-thread\",\"kind\":\"island\",\"props\":{},\"slots\":{\"body\":{\"markOps\":[],\"runs\":[]}}},\"op\":\"island-file\"},{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":10}},\"id\":{\"agent\":\"julian\",\"counter\":12},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":2}},\"type\":\"comment\",\"value\":\"11.anVsaWFu\"},\"op\":\"mark\"}],\"range\":\"11-12\",\"seq\":3,\"tv\":0}"
+      },
+      {
+        "name": "julian.13-40.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"comment\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":\"doc-start\",\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":13},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":14},\"text\":\"Is this the strongest form?\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"13-40\",\"seq\":4,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "comment",
+      "comment"
+    ],
+    "normalized": {
+      "times": 2,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "success-no-text": {
+    "stdout": "commented 1.anVsaWFu → thread 11.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.11-12.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"comment\",\"origin\":\"comment\"},\"ops\":[{\"island\":{\"id\":{\"agent\":\"julian\",\"counter\":11},\"islandType\":\"comment-thread\",\"kind\":\"island\",\"props\":{},\"slots\":{\"body\":{\"markOps\":[],\"runs\":[]}}},\"op\":\"island-file\"},{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":10}},\"id\":{\"agent\":\"julian\",\"counter\":12},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":2}},\"type\":\"comment\",\"value\":\"11.anVsaWFu\"},\"op\":\"mark\"}],\"range\":\"11-12\",\"seq\":3,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "comment"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-empty-block": {
+    "stdout": "",
+    "stderr": "zettel: zettel: cannot comment an empty block\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-wrong-grain": {
+    "stdout": "",
+    "stderr": "zettel: comment: 11.anVsaWFu names a THREAD, and comment takes a BLOCK. 'zettel reply' / 'zettel resolve' takes a THREAD — 'zettel read record.zettel --comments' prints them as thread=…; 'zettel read record.zettel --handles' prints one for every block.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-no-such-handle": {
+    "stdout": "",
+    "stderr": "zettel: comment: no BLOCK 9999.bogusAgentHandle in this record — 'zettel read record.zettel --handles' prints one for every block\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  }
+}

@@ -12,16 +12,16 @@ import { pidEquals, type Doc, type IslandRun, type PositionId } from "@zettel/mo
 import {
   Columns3,
   Rows3,
+  Table2,
   TableCellsMerge,
   TableCellsSplit,
   Trash2,
 } from "lucide-preact";
 import { render, type ComponentChildren } from "preact";
 import { Button } from "./ui.tsx";
-import type { Writer } from "./writes.ts";
 import type { TableStructureCommands } from "./table-commands.ts";
 
-export interface TableToolsCommands extends TableStructureCommands, Pick<Writer, "deleteTable"> {}
+export interface TableToolsCommands extends TableStructureCommands {}
 
 export interface TableToolsOpts {
   readonly host: HTMLElement;
@@ -114,10 +114,11 @@ const IconButton = ({ label, disabled, danger, children, onClick }: IconButtonPr
 
 const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
 
-const TableToolbar = ({ context, selectedCount, canMerge, onMerge, onSplit, onAddRow, onAddColumn, onRemoveRow, onRemoveColumn, onDelete }: {
+const TableToolbar = ({ context, selectedCount, canMerge, onSelectTable, onMerge, onSplit, onAddRow, onAddColumn, onRemoveRow, onRemoveColumn, onDelete }: {
   readonly context: TableContext;
   readonly selectedCount: number;
   readonly canMerge: boolean;
+  onSelectTable(): void;
   onMerge(): void;
   onSplit(): void;
   onAddRow(): void;
@@ -141,6 +142,7 @@ const TableToolbar = ({ context, selectedCount, canMerge, onMerge, onSplit, onAd
     <IconButton label="Delete row" disabled={context.rows.length === 1} onClick={onRemoveRow}><Rows3 {...iconProps} /><span aria-hidden="true">−</span></IconButton>
     <IconButton label="Delete column" disabled={context.columns.length === 1} onClick={onRemoveColumn}><Columns3 {...iconProps} /><span aria-hidden="true">−</span></IconButton>
     <span className="table-tools-separator" aria-hidden="true" />
+    <IconButton label="Select table" onClick={onSelectTable}><Table2 {...iconProps} /></IconButton>
     <IconButton label="Delete table" danger onClick={onDelete}><Trash2 {...iconProps} /></IconButton>
   </div>
 );
@@ -151,6 +153,10 @@ const cellWith = (host: HTMLElement, island: PositionId, row: PositionId, column
     .find((cell) => cell.getAttribute("data-z-table-cell") === key) ?? null;
 };
 
+const tableWith = (host: HTMLElement, island: PositionId): HTMLTableElement | null =>
+  [...host.querySelectorAll<HTMLTableElement>("table[data-z-island]")]
+    .find((table) => table.getAttribute("data-z-island") === keyOf(island)) ?? null;
+
 const rangeIds = (live: readonly PositionId[], a: PositionId, b: PositionId): readonly PositionId[] => {
   const ai = live.findIndex((id) => same(id, a));
   const bi = live.findIndex((id) => same(id, b));
@@ -159,6 +165,39 @@ const rangeIds = (live: readonly PositionId[], a: PositionId, b: PositionId): re
 };
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+type CellMode = "editing" | "selecting";
+type ArrowKey = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
+
+const caretAtCellBoundary = (cell: HTMLTableCellElement, key: ArrowKey): boolean => {
+  const selection = cell.ownerDocument.defaultView?.getSelection() ?? null;
+  if (selection === null || selection.focusNode === null || !cell.contains(selection.focusNode)) return false;
+  const before = cell.ownerDocument.createRange();
+  before.selectNodeContents(cell);
+  const after = before.cloneRange();
+  try {
+    before.setEnd(selection.focusNode, selection.focusOffset);
+    after.setStart(selection.focusNode, selection.focusOffset);
+  } catch {
+    return false;
+  }
+  const atStart = before.toString().length === 0;
+  const atEnd = after.toString().length === 0;
+  if (key === "ArrowLeft") return atStart;
+  if (key === "ArrowRight") return atEnd;
+  if ((key === "ArrowUp" && atStart) || (key === "ArrowDown" && atEnd)) return true;
+  if (typeof before.getClientRects !== "function" || typeof after.getClientRects !== "function") return false;
+
+  const beforeRects = [...before.getClientRects()].filter((rect) => rect.width > 0 || rect.height > 0);
+  const afterRects = [...after.getClientRects()].filter((rect) => rect.width > 0 || rect.height > 0);
+  const line = key === "ArrowUp"
+    ? (afterRects[0] ?? beforeRects[beforeRects.length - 1])
+    : (beforeRects[beforeRects.length - 1] ?? afterRects[0]);
+  if (line === undefined) return false;
+  return key === "ArrowUp"
+    ? !beforeRects.some((rect) => rect.top < line.top - 1)
+    : !afterRects.some((rect) => rect.top > line.top + 1);
+};
 
 export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   const { host } = opts;
@@ -172,9 +211,12 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   const schedule = opts.schedule ?? ((run: () => void) => requestAnimationFrame(run));
   let context: TableContext | null = null;
   let selected: CellSelection | null = null;
+  let cellMode: CellMode = "editing";
   let preservingFocus = false;
+  let preservingTableSelection = false;
   let draggingCells = false;
   let focusRequest = 0;
+  let selectedTable: PositionId | null = null;
 
   const fail = (error: unknown): void => {
     if (opts.onError !== undefined) opts.onError(error);
@@ -190,6 +232,38 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     const columns = rangeIds(next.columns, selected.anchorColumn, selected.focusColumn);
     return rows.length > 0 && columns.length > 0 ? { rows, columns } : { rows: [next.row], columns: [next.column] };
   };
+  const clearTableSelection = (): void => {
+    for (const table of host.querySelectorAll<HTMLTableElement>("table.is-table-selected")) {
+      table.classList.remove("is-table-selected");
+      table.removeAttribute("tabindex");
+    }
+  };
+  const writeTableSelection = (table: HTMLTableElement): void => {
+    preservingTableSelection = true;
+    clearTableSelection();
+    table.classList.add("is-table-selected");
+    table.tabIndex = -1;
+    table.focus({ preventScroll: true });
+    const selection = doc.defaultView?.getSelection() ?? null;
+    selection?.removeAllRanges();
+    queueMicrotask(() => { preservingTableSelection = false; });
+  };
+  const contextForTable = (table: HTMLTableElement): TableContext | null => {
+    const editor = opts.editor();
+    const firstCell = table.querySelector<HTMLTableCellElement>("td[data-z-table-cell]");
+    return editor === null || firstCell === null ? null : tableContextAt(editor.doc, firstCell);
+  };
+  const tableHitAt = (x: number, y: number): HTMLTableElement | null => {
+    for (const table of host.querySelectorAll<HTMLTableElement>("table[data-z-island]")) {
+      const box = table.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) continue;
+      const halo = 10;
+      if (x < box.left - halo || x > box.right + halo || y < box.top - halo || y > box.bottom + halo) continue;
+      const border = 6;
+      if (x <= box.left + border || x >= box.right - border || y <= box.top + border || y >= box.bottom - border) return table;
+    }
+    return null;
+  };
   const intersectsMerge = (next: TableContext, rows: readonly PositionId[], columns: readonly PositionId[]): boolean => {
     const r0 = next.rows.findIndex((id) => same(id, rows[0]!));
     const r1 = r0 + rows.length - 1;
@@ -202,11 +276,15 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     });
   };
   const paintCells = (next: TableContext): void => {
+    selectedTable = null;
+    clearTableSelection();
     for (const cell of host.querySelectorAll("td.is-cell-selected, td.is-cell-active")) {
       cell.classList.remove("is-cell-selected", "is-cell-active");
     }
     const axes = selectedAxes(next);
-    for (const row of axes.rows) for (const column of axes.columns) cellWith(host, next.island, row, column)?.classList.add("is-cell-selected");
+    if (cellMode === "selecting") {
+      for (const row of axes.rows) for (const column of axes.columns) cellWith(host, next.island, row, column)?.classList.add("is-cell-selected");
+    }
     cellWith(host, next.island, selected?.focusRow ?? next.row, selected?.focusColumn ?? next.column)?.classList.add("is-cell-active");
   };
   const position = (cell: HTMLTableCellElement): void => {
@@ -222,9 +300,48 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
   const hide = (): void => {
     context = null;
     selected = null;
+    cellMode = "editing";
+    selectedTable = null;
     shell.classList.remove("is-open");
     render(null, shell);
+    clearTableSelection();
     for (const cell of host.querySelectorAll("td.is-cell-selected, td.is-cell-active")) cell.classList.remove("is-cell-selected", "is-cell-active");
+  };
+  const selectTable = (next: TableContext): void => {
+    focusRequest++;
+    selected = null;
+    cellMode = "editing";
+    selectedTable = next.island;
+    for (const cell of host.querySelectorAll("td.is-cell-selected, td.is-cell-active")) cell.classList.remove("is-cell-selected", "is-cell-active");
+    writeTableSelection(next.table);
+  };
+  const focusBlock = (id: PositionId, atEnd = false): void => {
+    const block = host.querySelector<HTMLElement>(`[data-z="${keyOf(id)}"]`);
+    host.focus({ preventScroll: true });
+    if (block === null) return;
+    const range = doc.createRange();
+    range.selectNodeContents(block);
+    range.collapse(!atEnd);
+    const selection = doc.defaultView?.getSelection() ?? null;
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  };
+  const deleteSelectedTable = (table: HTMLTableElement, island: PositionId): void => {
+    const owner = table.closest<HTMLElement>("[data-z]");
+    const restoreCaret = (): void => {
+      host.focus({ preventScroll: true });
+      if (owner === null || !host.contains(owner)) return;
+      const range = doc.createRange();
+      range.selectNodeContents(owner);
+      range.collapse(false);
+      const selection = doc.defaultView?.getSelection() ?? null;
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    };
+    opts.commands.deleteTable(island);
+    hide();
+    restoreCaret();
+    schedule(restoreCaret);
   };
   const show = (target: EventTarget | Node | null, reset = false): void => {
     const editor = opts.editor();
@@ -242,6 +359,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       context={next}
       selectedCount={count}
       canMerge={canMerge}
+      onSelectTable={() => selectTable(next)}
       onMerge={() => run(() => {
         if (!canMerge) return;
         opts.commands.mergeTableCells(next.island, axes.rows, axes.columns);
@@ -276,19 +394,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
         focusCell(next.island, next.row, destination);
       })}
       onDelete={() => run(() => {
-        const owner = next.table.closest<HTMLElement>("[data-z]");
-        opts.commands.deleteTable(next.island);
-        hide();
-        schedule(() => {
-          host.focus({ preventScroll: true });
-          if (owner === null || !host.contains(owner)) return;
-          const range = doc.createRange();
-          range.selectNodeContents(owner);
-          range.collapse(false);
-          const selection = doc.defaultView?.getSelection() ?? null;
-          selection?.removeAllRanges();
-          selection?.addRange(range);
-        });
+        deleteSelectedTable(next.table, next.island);
       })}
     />, shell);
     shell.classList.add("is-open");
@@ -313,6 +419,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       const cell = cellWith(host, island, row, column);
       if (cell === null) { hide(); return; }
       preservingFocus = true;
+      cellMode = "editing";
       writeCaret(cell, atEnd);
       queueMicrotask(() => { preservingFocus = false; });
       selected = { island, anchorRow: row, anchorColumn: column, focusRow: row, focusColumn: column };
@@ -320,6 +427,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     });
   };
   const extendTo = (next: TableContext): void => {
+    cellMode = "selecting";
     if (selected === null || !same(selected.island, next.island)) {
       selected = { island: next.island, anchorRow: context?.row ?? next.row, anchorColumn: context?.column ?? next.column, focusRow: next.row, focusColumn: next.column };
     } else selected = { ...selected, focusRow: next.row, focusColumn: next.column };
@@ -328,7 +436,7 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     queueMicrotask(() => { preservingFocus = false; });
     show(next.cell);
   };
-  const moveFocus = (from: TableContext, row: PositionId, column: PositionId): void => {
+  const moveFocus = (from: TableContext, row: PositionId, column: PositionId, extend: boolean, atEnd = false): void => {
     let cell = cellWith(host, from.island, row, column);
     if (cell === null) {
       const ri = from.rows.findIndex((id) => same(id, row));
@@ -341,30 +449,59 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       if (merge !== undefined) cell = cellWith(host, from.island, merge.anchorRow, merge.anchorCol);
     }
     const next = cell === null || opts.editor() === null ? null : tableContextAt(opts.editor()!.doc, cell);
-    if (next !== null) extendTo(next);
+    if (next === null) return;
+    if (extend) { extendTo(next); return; }
+    selected = { island: next.island, anchorRow: next.row, anchorColumn: next.column, focusRow: next.row, focusColumn: next.column };
+    preservingFocus = true;
+    writeCaret(next.cell, atEnd);
+    queueMicrotask(() => { preservingFocus = false; });
+    show(next.cell);
   };
   const onFocusIn = (event: FocusEvent): void => {
+    if (preservingTableSelection) return;
     if (!(event.target instanceof Node)) return;
     const editor = opts.editor();
     const next = editor === null ? null : tableContextAt(editor.doc, event.target);
-    if (next !== null) { show(next.cell, !preservingFocus); return; }
+    if (next !== null) {
+      if (!preservingFocus) cellMode = "editing";
+      show(next.cell, !preservingFocus);
+      return;
+    }
     if (!shell.contains(event.target)) hide();
   };
   const onSelectionChange = (): void => {
     const node = doc.defaultView?.getSelection()?.anchorNode ?? null;
     const editor = opts.editor();
     const next = editor === null ? null : tableContextAt(editor.doc, node);
-    if (next !== null) show(next.cell, selected === null);
+    if (next !== null) {
+      selectedTable = null;
+      if (!preservingFocus && cellMode === "editing") {
+        selected = { island: next.island, anchorRow: next.row, anchorColumn: next.column, focusRow: next.row, focusColumn: next.column };
+      }
+      show(next.cell, selected === null);
+    }
   };
   const onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
     focusRequest++;
     draggingCells = false;
     const editor = opts.editor();
+    const tableHit = tableHitAt(event.clientX, event.clientY);
+    if (tableHit !== null) {
+      const hit = contextForTable(tableHit);
+      if (hit === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      show(hit.cell, true);
+      selectTable(hit);
+      return;
+    }
     const next = editor === null ? null : tableContextAt(editor.doc, event.target);
     if (next === null) return;
+    selectedTable = null;
     draggingCells = true;
     if (!event.shiftKey) {
+      cellMode = "editing";
       selected = { island: next.island, anchorRow: next.row, anchorColumn: next.column, focusRow: next.row, focusColumn: next.column };
       show(next.cell);
       return;
@@ -383,6 +520,49 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     extendTo(next);
   };
   const stopDragging = (): void => { draggingCells = false; };
+  const tableAfterSelectionFocus = (): TableContext | null => {
+    const selection = doc.defaultView?.getSelection() ?? null;
+    if (selection === null || selection.rangeCount !== 1 || selection.focusNode === null) return null;
+    const element = elementFrom(selection.focusNode);
+    if (element === null || !host.contains(element) || element.closest("table[data-z-island]") !== null) return null;
+    const block = element.closest<HTMLElement>("[data-z]");
+    if (block === null) return null;
+    const ownTable = block.querySelector<HTMLTableElement>("table[data-z-island]");
+    if (ownTable !== null) {
+      const tableRange = doc.createRange();
+      tableRange.selectNode(ownTable);
+      try {
+        return tableRange.comparePoint(selection.focusNode, selection.focusOffset) <= 0
+          ? contextForTable(ownTable)
+          : null;
+      } catch {
+        return null;
+      }
+    }
+    const tail = doc.createRange();
+    tail.selectNodeContents(block);
+    try { tail.setStart(selection.focusNode, selection.focusOffset); }
+    catch { return null; }
+    if (tail.toString().length > 0) return null;
+    const next = block.nextElementSibling?.querySelector<HTMLTableElement>("table[data-z-island]") ?? null;
+    return next === null ? null : contextForTable(next);
+  };
+  const extendSelectionThroughTable = (selection: Selection, table: HTMLTableElement): boolean => {
+    if (selection.anchorNode === null || table.parentNode === null) return false;
+    const tableIndex = [...table.parentNode.childNodes].indexOf(table);
+    if (tableIndex < 0) return false;
+    try {
+      selection.setBaseAndExtent(
+        selection.anchorNode,
+        selection.anchorOffset,
+        table.parentNode,
+        tableIndex + 1,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && event.target instanceof Node && shell.contains(event.target)) {
       const cell = context?.cell ?? null;
@@ -390,11 +570,72 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       if (cell !== null) writeCaret(cell);
       return;
     }
+    if (selectedTable !== null) {
+      const table = tableWith(host, selectedTable);
+      if (table === null) { hide(); return; }
+      if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        run(() => {
+          const paragraph = opts.commands.insertParagraphAfterTable(selectedTable!);
+          hide();
+          focusBlock(paragraph);
+        });
+        return;
+      }
+      if ((event.key === "Delete" || event.key === "Backspace") && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        run(() => deleteSelectedTable(table, selectedTable!));
+        return;
+      }
+      if (event.key === "Escape" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = contextForTable(table);
+        hide();
+        if (next !== null) writeCaret(next.cell);
+        return;
+      }
+    }
+    if (event.key === "ArrowDown" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const selection = doc.defaultView?.getSelection() ?? null;
+      const next = tableAfterSelectionFocus();
+      if (next !== null) {
+        if (selection !== null && !selection.isCollapsed) {
+          if (!extendSelectionThroughTable(selection, next.table)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        show(next.cell, true);
+        selectTable(next);
+        return;
+      }
+    }
     const editor = opts.editor();
     const from = editor === null ? null : tableContextAt(editor.doc, event.target);
     if (from === null) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
       focusCell(from.island, from.row, from.column);
+      return;
+    }
+    if (event.key === "Escape" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      cellMode = "selecting";
+      selected = { island: from.island, anchorRow: from.row, anchorColumn: from.column, focusRow: from.row, focusColumn: from.column };
+      show(from.cell);
+      return;
+    }
+    if (cellMode === "selecting" && event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      cellMode = "editing";
+      selected = { island: from.island, anchorRow: from.row, anchorColumn: from.column, focusRow: from.row, focusColumn: from.column };
+      show(from.cell);
       return;
     }
     if (event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -425,7 +666,34 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
       show(next);
       return;
     }
-    if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const plainArrow = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+      && (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight")
+      ? event.key
+      : null;
+    const editingArrow = !event.altKey && !event.ctrlKey && !event.metaKey
+      && (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight")
+      ? event.key
+      : null;
+    if (cellMode === "editing" && editingArrow !== null) {
+      if (caretAtCellBoundary(from.cell, editingArrow)) event.preventDefault();
+      return;
+    }
+    if (cellMode === "selecting" && plainArrow !== null) {
+      const ri = from.rows.findIndex((id) => same(id, from.row));
+      const ci = from.columns.findIndex((id) => same(id, from.column));
+      let row = ri, column = ci;
+      if (plainArrow === "ArrowUp") row--;
+      else if (plainArrow === "ArrowDown") row += from.merge?.rowSpan ?? 1;
+      else if (plainArrow === "ArrowLeft") column--;
+      else column += from.merge?.colSpan ?? 1;
+      event.preventDefault();
+      event.stopPropagation();
+      if (row >= 0 && column >= 0 && row < from.rows.length && column < from.columns.length) {
+        moveFocus(from, from.rows[row]!, from.columns[column]!, false, plainArrow === "ArrowLeft" || plainArrow === "ArrowUp");
+      }
+      return;
+    }
+    if (cellMode !== "selecting" || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
     const ri = from.rows.findIndex((id) => same(id, selected?.focusRow ?? from.row));
     const ci = from.columns.findIndex((id) => same(id, selected?.focusColumn ?? from.column));
     let row = ri, column = ci;
@@ -434,10 +702,10 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     else if (event.key === "ArrowLeft") column--;
     else if (event.key === "ArrowRight") column++;
     else return;
-    if (row < 0 || column < 0 || row >= from.rows.length || column >= from.columns.length) return;
     event.preventDefault();
     event.stopPropagation();
-    moveFocus(from, from.rows[row]!, from.columns[column]!);
+    if (row < 0 || column < 0 || row >= from.rows.length || column >= from.columns.length) return;
+    moveFocus(from, from.rows[row]!, from.columns[column]!, true);
   };
   const reposition = (): void => { if (context !== null) position(context.cell); };
   let mutationQueued = false;
@@ -446,6 +714,12 @@ export const attachTableTools = (opts: TableToolsOpts): (() => void) => {
     mutationQueued = true;
     queueMicrotask(() => {
       mutationQueued = false;
+      if (selectedTable !== null) {
+        const table = tableWith(host, selectedTable);
+        if (table === null) hide();
+        else writeTableSelection(table);
+        return;
+      }
       if (context === null) return;
       const remembered = cellWith(host, context.island, context.row, context.column);
       if (remembered === null) hide();

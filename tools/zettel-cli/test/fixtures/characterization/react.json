@@ -1,0 +1,95 @@
+{
+  "success-on-thread": {
+    "stdout": "reacted 👍 on 11.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"react\",\"origin\":\"react\"},\"ops\":[{\"change\":{\"emoji\":\"👍\",\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"react\",\"target\":{\"agent\":\"julian\",\"counter\":11},\"value\":true},\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"op\":\"island\"}],\"range\":\"29\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "react"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "success-on-reply": {
+    "stdout": "reacted 👍 on 13.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"react\",\"origin\":\"react\"},\"ops\":[{\"change\":{\"emoji\":\"👍\",\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"react\",\"target\":{\"agent\":\"julian\",\"counter\":13},\"value\":true},\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"op\":\"island\"}],\"range\":\"29\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "react"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "success-unreact": {
+    "stdout": "unreacted 👍 on 11.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.30.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"react\",\"origin\":\"react\"},\"ops\":[{\"change\":{\"emoji\":\"👍\",\"id\":{\"agent\":\"julian\",\"counter\":30},\"kind\":\"react\",\"target\":{\"agent\":\"julian\",\"counter\":11},\"value\":false},\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"op\":\"island\"}],\"range\":\"30\",\"seq\":6,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "react"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-misplaced-emoji": {
+    "stdout": "",
+    "stderr": "zettel: react: 1.anVsaWFu names a BLOCK, and react's last argument is the EMOJI — this call has none, so nothing was written. Three arguments react to the handle itself: 'zettel react record.zettel <handle> 👍'. Four name a thread and a separate target within it: 'zettel react record.zettel <thread-handle> <target-handle> 👍'.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-four-arg-thread-first": {
+    "stdout": "",
+    "stderr": "zettel: react: 13.anVsaWFu names a REPLY, and the four-argument form takes a THREAD first. Use 'zettel react record.zettel 13.anVsaWFu 👍' — a reply handle already names its thread.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-cross-thread": {
+    "stdout": "",
+    "stderr": "zettel: react: 35.anVsaWFu is a REPLY in thread 33.anVsaWFu, not a target in 21.anVsaWFu. Pass 'zettel react record.zettel 35.anVsaWFu 👍' to react to it where it lives.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "success-replace": {
+    "stdout": "revised 1.anVsaWFu as julian\nreplaced:\noriginal text\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.15-26.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"revise/legacy\",\"origin\":\"revise\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":2}],\"livenessId\":{\"agent\":\"julian\",\"counter\":15},\"op\":\"splice\"},{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":4},{\"agent\":\"julian\",\"counter\":5},{\"agent\":\"julian\",\"counter\":6}],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":3},\"content\":[{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":16},\"text\":\"eplaceme\"}]},\"livenessId\":{\"agent\":\"julian\",\"counter\":24},\"op\":\"splice\"},{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":8},{\"agent\":\"julian\",\"counter\":9}],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":7},\"content\":[{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":25},\"text\":\"t\"}]},\"livenessId\":{\"agent\":\"julian\",\"counter\":26},\"op\":\"splice\"}],\"range\":\"15-26\",\"seq\":3,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "revise/legacy"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "success-unchanged-early-exit": {
+    "stdout": "unchanged 1.anVsaWFu as julian\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "success-blast-radius": {
+    "stdout": "revised 1.anVsaWFu as julian\nblast radius: replaced 1 block with 2 blocks, at the original block's position\nreplaced:\noriginal text\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.15-33.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"revise/legacy\",\"origin\":\"revise\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":1},{\"agent\":\"julian\",\"counter\":2},{\"agent\":\"julian\",\"counter\":3},{\"agent\":\"julian\",\"counter\":4},{\"agent\":\"julian\",\"counter\":5},{\"agent\":\"julian\",\"counter\":6},{\"agent\":\"julian\",\"counter\":7},{\"agent\":\"julian\",\"counter\":8},{\"agent\":\"julian\",\"counter\":9},{\"agent\":\"julian\",\"counter\":10},{\"agent\":\"julian\",\"counter\":11},{\"agent\":\"julian\",\"counter\":12},{\"agent\":\"julian\",\"counter\":13},{\"agent\":\"julian\",\"counter\":14}],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":0},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":15},\"kind\":\"marker\",\"markerType\":\"paragraph\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":16},\"text\":\"line one\"},{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":24},\"kind\":\"marker\",\"markerType\":\"paragraph\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":25},\"text\":\"line two\"}]},\"livenessId\":{\"agent\":\"julian\",\"counter\":33},\"op\":\"splice\"}],\"range\":\"15-33\",\"seq\":3,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "revise/legacy"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-object-placeholder": {
+    "stdout": "",
+    "stderr": "zettel: zettel revise: block 1.anVsaWFu holds an island or inline object, and the whole-block form would have to reparse its text — which cannot preserve that object's identity. Edit the prose around it instead: --reading <token> --old <text> --new <text>, with the token from 'read --handles --json'. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-table-markdown": {
+    "stdout": "",
+    "stderr": "zettel: zettel append: markdown tables are not yet supported (M2.5 leaves them out; @zettel/island-table exists but its markdown grammar is a slice of its own). Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  }
+}

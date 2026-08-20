@@ -191,7 +191,7 @@ test("clicking a text anchor selects its thread without summoning the pane, and 
     await typeInto(page, sentence);
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
 
-    const handle = blockHandleFor(s.rec, s.home, "anchored text should");
+    const handle = blockHandleFor(s.rec, s.home, sentence);
     const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
     expect(commented.status, commented.stderr || commented.stdout).toBe(0);
     const threadHandle = /thread (\S+)/.exec(commented.stdout)?.[1];

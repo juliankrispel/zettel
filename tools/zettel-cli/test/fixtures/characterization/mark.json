@@ -1,0 +1,119 @@
+{
+  "success-set-fresh": {
+    "stdout": "set checked = true on 1.anVsaWFu as julian — renders as a task state\nnow holds: checked = true  mark=11.anVsaWFu (yours)\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.11.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"mark\",\"origin\":\"mark\"},\"ops\":[{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"id\":{\"agent\":\"julian\",\"counter\":11},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"type\":\"checked\",\"value\":true},\"op\":\"mark\"}],\"range\":\"11\",\"seq\":3,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "mark"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "success-set-retires-prior": {
+    "stdout": "set checked = false on 1.anVsaWFu as julian — renders as a task state\nretired 1 prior claim by name: 11.anVsaWFu\nnow holds: checked = false  mark=13.anVsaWFu (yours)\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.12-13.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"mark\",\"origin\":\"mark\"},\"ops\":[{\"markOp\":{\"action\":\"remove\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"id\":{\"agent\":\"julian\",\"counter\":12},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"target\":{\"agent\":\"julian\",\"counter\":11},\"type\":\"checked\"},\"op\":\"mark\"},{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"id\":{\"agent\":\"julian\",\"counter\":13},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"type\":\"checked\",\"value\":false},\"op\":\"mark\"}],\"range\":\"12-13\",\"seq\":4,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "mark"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "success-unset": {
+    "stdout": "unset checked on 1.anVsaWFu as julian — retired 11.anVsaWFu by name\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.12.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"mark\",\"origin\":\"mark\"},\"ops\":[{\"markOp\":{\"action\":\"remove\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"id\":{\"agent\":\"julian\",\"counter\":12},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":1}},\"target\":{\"agent\":\"julian\",\"counter\":11},\"type\":\"checked\"},\"op\":\"mark\"}],\"range\":\"12\",\"seq\":4,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "mark"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-set-structural": {
+    "stdout": "",
+    "stderr": "zettel: zettel mark: blockType is a structural mark and is not writable through this verb. Structure answers to the containment policy that append and revise consult; changing it here would open a second door around that check. Use revise for the block's type, and placement options for its parent. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-set-no-name": {
+    "stdout": "",
+    "stderr": "zettel: zettel mark: --set needs a mark name. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-unset-no-claim": {
+    "stdout": "",
+    "stderr": "zettel: zettel mark: no live claim of \"checked\" on 1.anVsaWFu. Read 'zettel read record.zettel --block 1.anVsaWFu --marks' to see what is there. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-unset-ambiguous": {
+    "stdout": "",
+    "stderr": "zettel: zettel mark: \"checked\" names more than one live claim on 1.anVsaWFu — 1.YWFh, 1.enp6. Pass one of those handles. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-both-flags": {
+    "stdout": "",
+    "stderr": "zettel: zettel mark: choose exactly one of --set <name[=value]> or --unset <mark-handle|name>\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  }
+}

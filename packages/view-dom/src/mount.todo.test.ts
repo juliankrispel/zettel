@@ -112,3 +112,28 @@ test("todoList() turns every selected paragraph into unchecked task-list items",
     expect(attributesAt(d, off)["checked"]).toBe(false);
   }
 });
+
+test("todoList() between adjacent checklists coalesces them without absorbing bullet lists", () => {
+  handle = mount(root, doc(
+    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "one"),
+    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "two"),
+    marker(pid("c", 0), "paragraph"), text(pid("c", 1), "three"),
+  ));
+  let paragraphs = root.querySelectorAll("p");
+  selectIn(paragraphs[0]!, 1);
+  handle.todoList();
+  paragraphs = root.querySelectorAll("p");
+  selectIn(paragraphs[1]!, 1);
+  handle.todoList();
+  expect(root.querySelectorAll("ul")).toHaveLength(2);
+
+  selectIn(root.querySelector("p")!, 1);
+  handle.todoList();
+
+  expect(root.querySelectorAll("ul")).toHaveLength(1);
+  expect(root.querySelectorAll('input[data-z-task-checkbox="true"]')).toHaveLength(3);
+  expect([...root.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["one", "two", "three"]);
+  handle.undo();
+  expect(root.querySelectorAll("ul")).toHaveLength(2);
+  expect(root.querySelector("p")?.textContent).toBe("two");
+});

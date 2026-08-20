@@ -346,6 +346,11 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   let state = closedState();
   let current: Snapshot | null = null;
   let disposed = false;
+  // A click is an explicit request to keep the preview open. Chromium can deliver the collapsed
+  // selectionchange caused by that click after the click handler has painted the preview; without
+  // remembering the request, refresh() immediately dismisses what the click just opened. Hover
+  // previews remain selection-neutral and are still transient.
+  let clickedLinkPreview = false;
   // Native selection emits `selectionchange` throughout a pointer drag. The toolbar must not
   // enter hit-testing during that gesture: on a backward/upward selection it can otherwise
   // materialize directly under the moving pointer and steal the mouseup that finishes the
@@ -458,6 +463,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
 
   const hide = (): void => {
     cancelLinkHide();
+    clickedLinkPreview = false;
     hoveredLink = null;
     current = null;
     state = closedState();
@@ -498,9 +504,11 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
 
     const next = readSnapshot();
     if (!next || next.model === null) {
+      if (state.linkPreview && clickedLinkPreview) return;
       hide();
       return;
     }
+    clickedLinkPreview = false;
     // Focusing the real URL input can race a trailing selectionchange from the click that
     // opened it. The selected model range is the authority: if it is unchanged, repainting may
     // move the toolbar but must not throw away either link mode (the preview or its editor).
@@ -576,6 +584,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   };
   const showLinkPreview = (event: MouseEvent, link: HTMLAnchorElement): void => {
     cancelLinkHide();
+    clickedLinkPreview = event.type === "click";
     hoveredLink = link;
     const domRange = document.createRange();
     domRange.selectNodeContents(link);

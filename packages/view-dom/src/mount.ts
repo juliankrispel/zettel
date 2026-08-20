@@ -1,11 +1,11 @@
 import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, IslandAbsentError, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
-import { project, projector, type Decoration, type ProjTree, type ChildNode } from "@zettel/projection";
+import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import { zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { CARD_PART_ATTR, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import { getIslandView } from "./islands/island-registry.js";
@@ -493,7 +493,7 @@ export const mount = (
       option: QuestionTarget,
       optionText: string,
     ) => void;
-    onQuestionOther?: (question: QuestionTarget, asker: string) => void;
+    onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -1053,6 +1053,8 @@ export const mount = (
       }
       return hostEl !== rootEl; // reached rootEl with no nested host between: mine iff I AM the root
     };
+    const isCardPartEvent = (target: EventTarget | null): boolean =>
+      target instanceof Element && target.closest(`[${CARD_PART_ATTR}]`) !== null;
 
     // The current selection as a model [lo,hi), or null if there's no resolvable
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
@@ -1977,6 +1979,9 @@ export const mount = (
       if (opts?.onQuestionOther === undefined) return;
       const questionEl = btn.closest<HTMLElement>("[data-z-question]");
       if (questionEl === null || !hostEl.contains(questionEl)) return;
+      const slot = [...questionEl.children].find((child): child is HTMLElement =>
+        child instanceof HTMLElement && child.getAttribute("data-z-question-other-slot") === "true");
+      if (slot === undefined) return;
       const entry = map.blocks.get(questionEl);
       if (entry === undefined) return;
       const doc = ctx.getDoc();
@@ -1984,7 +1989,7 @@ export const mount = (
         markerId: entry.markerId,
         markerOffset: offsetOf(doc, entry.markerId) ?? 0,
         ...(ctx.pathPrefix.length > 0 ? { path: ctx.pathPrefix } : {}),
-      }, entry.markerId.agent);
+      }, entry.markerId.agent, slot);
     };
 
     // The caret's current toggle marks, projected from attributesAt (which
@@ -2342,18 +2347,22 @@ export const mount = (
           caretShift = un.caretShift;
         }
       } else {
-        // toggle ON: join a PRECEDING list-item's list, else insert a new list marker
-        const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
-        const prevInfo = prev ? infoForMarker(prev) : null;
-        if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
-          ops = [turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, prevInfo.parent, alloc.alloc(1)[0]!)];
+        // toggle ON: join a compatible preceding bullet list, else insert a new list marker.
+        // Any compatible list immediately after this paragraph is folded into the same target
+        // in this transaction, so removing the prose gap cannot strand adjacent <ul>s.
+        const neighbors = adjacentCompatibleLists(doc, bi.markerId, "bullet");
+        let listId: PositionId;
+        if (neighbors.previous !== null) {
+          listId = neighbors.previous;
+          ops = [turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
         } else {
-          const listId = alloc.alloc(1)[0]!;
+          listId = alloc.alloc(1)[0]!;
           // insert a `list` container marker just before this block's marker; the marks below
           // reference bi.markerId by ID (stable across the splice), so order is fine.
           ops = [spliceAt(doc, bi.off, 0, [marker(listId, "list")]), turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
           caretShift = 1; // the inserted list marker shifts every later position +1
         }
+        for (const following of neighbors.following) ops.push(...mergeListIntoOps(doc, following, listId, alloc));
       }
       const txn = tx(meta, ...ops);
       ctx.commit(txn, "edit");
@@ -2641,27 +2650,26 @@ export const mount = (
       let probe = ctx.getDoc();
       const allOps: Op[] = [];
       let caretShift = 0;
+      const family: ListFamily = checked === undefined ? "bullet" : "task";
       for (const id of roots) {
         const info = infoForMarker(id, probe);
         if (info === null) continue;
         const ops: Op[] = [];
         if (info.type !== "list-item") {
-          const prev = info.off > 0 ? probe.store.blockAt(info.off - 1) : null;
-          const prevInfo = prev ? infoForMarker(prev, probe) : null;
-          if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
-            const parentInfo = infoForMarker(prevInfo.parent, probe);
-            if (parentInfo?.type === "list") {
-              ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
-              ops.push(indent(probe, id, prevInfo.parent, alloc.alloc(1)[0]!));
-            }
+          const neighbors = adjacentCompatibleLists(probe, id, family);
+          let listId = neighbors.previous;
+          if (listId !== null) {
+            ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
+            ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
           }
           if (ops.length === 0) {
-            const listId = alloc.alloc(1)[0]!;
+            listId = alloc.alloc(1)[0]!;
             ops.push(spliceAt(probe, info.off, 0, [marker(listId, "list")]));
             ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
             ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
             if (roots.length === 1) caretShift = 1;
           }
+          for (const following of neighbors.following) ops.push(...mergeListIntoOps(probe, following, listId!, alloc));
         }
         if (checked !== undefined) {
           const currentInfo = infoForMarker(id, probe);
@@ -2936,6 +2944,7 @@ export const mount = (
     };
 
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (isCardPartEvent(e.target)) return;
       // ROUTING: a keydown while the caret is in another binding's host bubbles
       // to rootEl too (structural Tab/Backspace/Delete, Cmd+Z, Cmd+B/I/K). Bail
       // unless the selection is ours -- the owning binding handles it.
@@ -3127,6 +3136,7 @@ export const mount = (
     };
 
     const onInput = (e: InputEvent): void => {
+      if (isCardPartEvent(e.target)) return;
       // ROUTING (carry-in 3): a beforeinput fired at a cell host bubbles to
       // rootEl, so the root binding's listener also fires. Bail unless the
       // selection is inside THIS binding's host -- the owning binding acts (and
@@ -3810,7 +3820,8 @@ export const mount = (
     // mutations reproduced the identical silent stomp (crossBlockDeclines() staying 0).
     // `gate.composing()` is read BEFORE `gate.start()` runs (which would itself flip it to
     // true), so a genuinely NEW composition (composing() false) still clears normally.
-    const onCompositionStart = (): void => {
+    const onCompositionStart = (event: CompositionEvent): void => {
+      if (isCardPartEvent(event.target)) return;
       if (!gate.composing()) dirtiedDuringComposition.clear();
       gate.start();
     };
@@ -3851,7 +3862,8 @@ export const mount = (
       dirtiedDuringComposition = new Set();
       gate.end();
     };
-    const onCompositionEnd = (): void => {
+    const onCompositionEnd = (event: CompositionEvent): void => {
+      if (isCardPartEvent(event.target)) return;
       // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
       // unconditionally (it drains and DISCARDS everything queued, not only its own records),
       // so any composition mutation still pending when our commit reconciles would be wiped

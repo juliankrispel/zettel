@@ -1,0 +1,64 @@
+{
+  "success-fresh": {
+    "stdout": "zettel init fresh.zettel\n  seat        : julian\n  txns=1 · positions=1 · digest=sha256:c5d805a69310d085\n  note        : if this record misbehaves, keep the directory -- it's evidence, and records are cheap\n  seat stored : no — from ZETTEL_AGENT, which is this session's claim about itself, not a choice about this record\n",
+    "stderr": "zettel: set your human default with 'zettel seat --global <name>' (agent/session seats are never remembered).\n        that default is read back only when stdin is a terminal (never a pipe, a redirect, or a spawned process), so a script, CI step, or test passes --agent <name> or sets ZETTEL_AGENT instead.\n",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.0.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"init\",\"origin\":\"init\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":\"doc-start\",\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":0},\"kind\":\"marker\",\"markerType\":\"paragraph\"}]},\"op\":\"splice\"}],\"range\":\"0\",\"seq\":1,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "init"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "success-name-corrected": {
+    "stdout": "zettel init myrecord.zettel\n  seat        : julian\n  named       : you typed 'myrecord' — records are '*.zettel', so this is 'myrecord.zettel'\n  txns=1 · positions=1 · digest=sha256:c5d805a69310d085\n  note        : if this record misbehaves, keep the directory -- it's evidence, and records are cheap\n  seat stored : no — from ZETTEL_AGENT, which is this session's claim about itself, not a choice about this record\n",
+    "stderr": "zettel: set your human default with 'zettel seat --global <name>' (agent/session seats are never remembered).\n        that default is read back only when stdin is a terminal (never a pipe, a redirect, or a spawned process), so a script, CI step, or test passes --agent <name> or sets ZETTEL_AGENT instead.\n",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.0.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"init\",\"origin\":\"init\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":\"doc-start\",\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":0},\"kind\":\"marker\",\"markerType\":\"paragraph\"}]},\"op\":\"splice\"}],\"range\":\"0\",\"seq\":1,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "init"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-dir-not-empty": {
+    "stdout": "",
+    "stderr": "zettel: zettel init: dupe.zettel is not empty\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-double-suffix": {
+    "stdout": "",
+    "stderr": "zettel: init: a record directory ends in '.zettel' once, and \"foo.zettel.zettel\" ends in it twice — nothing was created. The shelf would find this record and be unable to name it. Did you mean \"foo.zettel\"?\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  }
+}

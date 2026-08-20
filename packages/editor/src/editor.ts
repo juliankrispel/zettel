@@ -352,7 +352,7 @@ export const createEditor = (opts?: {
     option: QuestionTarget,
     optionText: string,
   ) => void;
-  onQuestionOther?: (question: QuestionTarget, asker: string) => void;
+  onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
@@ -441,7 +441,7 @@ export const createEditor = (opts?: {
           option: QuestionTarget,
           optionText: string,
         ) => void;
-        onQuestionOther?: (question: QuestionTarget, asker: string) => void;
+        onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
       } = { agent, decorations };
       if (opts?.alloc !== undefined) mountOpts.alloc = opts.alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;

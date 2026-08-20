@@ -112,8 +112,9 @@ test("a question can be authored, configured, undone, and answered through the s
     await page.keyboard.type("question");
     await page.keyboard.press("Enter");
 
-    const card = editor.locator('[data-z-question="open"]');
+    const card = editor.locator('[data-z-question]');
     await expect(card).toBeVisible();
+    await expect(card).toHaveAttribute("data-z-question", "open");
     await expect(card.locator('[data-z-option-tap="true"]')).toHaveText(["Choose", "Choose"]);
     await page.keyboard.type("Where should we eat?", { delay: 20 });
     await expect(card).toContainText("Where should we eat?");
@@ -141,11 +142,28 @@ test("a question can be authored, configured, undone, and answered through the s
     await expect(card.locator('[data-z-option="true"]')).toHaveCount(3);
 
     const beforeOther = txnNames(s.rec).length;
-    await card.getByRole("button", { name: "Answer in a comment" }).click();
-    await expect(page.locator(".composer-input")).toBeFocused();
+    await card.getByRole("button", { name: "Give another answer" }).click();
+    const other = card.getByRole("textbox", { name: "Other answer" });
+    await expect(other).toBeFocused();
+    await expect(card.getByRole("button", { name: "Add & choose" })).toBeVisible();
+    expect(txnNames(s.rec)).toHaveLength(beforeOther); // opening a form is not a write
+    await other.type("Somewhere / outdoors");
+    await expect(page.getByLabel("Search blocks")).toHaveCount(0);
+    await other.press("Enter");
     await expect.poll(() => txnNames(s.rec).length).toBeGreaterThan(beforeOther);
-    await expect(card).toHaveAttribute("data-z-question", "open");
-    await expect(card.locator('[data-z-chosen="true"]')).toHaveCount(0);
+    await expect(other).toHaveCount(0);
+    await expect(page.locator(".composer-input")).not.toBeFocused();
+    await expect(card).toHaveAttribute("data-z-question", "decided");
+    await expect(card.locator('[data-z-option="true"]')).toHaveCount(4);
+    const custom = card.locator('[data-z-option="true"]').last();
+    await expect(custom).toContainText("Somewhere / outdoors");
+    await expect(custom).toHaveAttribute("data-z-chosen", "true");
+
+    await page.reload();
+    await waitUntilReady(page);
+    const restored = editor.locator('[data-z-question="decided"]');
+    await expect(restored.locator('[data-z-option="true"]').last()).toContainText("Somewhere / outdoors");
+    await expect(restored.locator('[data-z-chosen="true"]')).toHaveCount(1);
   } finally { await s.stop(); }
 });
 

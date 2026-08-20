@@ -1,0 +1,112 @@
+{
+  "success-one-beat": {
+    "stdout": "replied to 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29-45.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"reply\",\"message\":\"logged via -m\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":28},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":30},\"text\":\"single beat text\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29-45\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "reply"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 2
+    }
+  },
+  "success-three-beats": {
+    "stdout": "replied to 11.anVsaWFu · 3 beats as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29-37.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"reply\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":28},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":30},\"text\":\"beat one\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29-37\",\"seq\":5,\"tv\":0}"
+      },
+      {
+        "name": "julian.38-46.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"reply\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":37},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":38},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":39},\"text\":\"beat two\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"38-46\",\"seq\":6,\"tv\":0}"
+      },
+      {
+        "name": "julian.47-57.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"reply\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":46},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":47},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":48},\"text\":\"beat three\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"47-57\",\"seq\":7,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "reply",
+      "reply",
+      "reply"
+    ],
+    "normalized": {
+      "times": 3,
+      "stalenessLines": 0,
+      "selfPaths": 2
+    }
+  },
+  "success-via-reply-handle": {
+    "stdout": "replied to 11.anVsaWFu via 13.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "julian.29-51.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"reply\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":28},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":30},\"text\":\"reply via reply handle\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29-51\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "reply"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 2
+    }
+  },
+  "success-mention": {
+    "stdout": "replied to 11.anVsaWFu · summoned julian as cc/agent\nconversation ready to settle for cc/agent — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'cc/agent' settle 'record.zettel'\n",
+    "stderr": "",
+    "exit": 0,
+    "txns": [
+      {
+        "name": "cc/agent.0-27.json",
+        "body": "{\"agent\":\"cc/agent\",\"meta\":{\"agent\":\"cc/agent\",\"door\":\"reply\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":28},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"cc/agent\",\"counter\":0},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"cc/agent\",\"counter\":1},\"text\":\"Agreed — \"},{\"id\":{\"agent\":\"cc/agent\",\"counter\":10},\"kind\":\"inline-object\",\"objectType\":\"mention\",\"props\":{\"seat\":\"julian\"}},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"cc/agent\",\"counter\":11},\"text\":\", does that land?\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"0-27\",\"seq\":5,\"tv\":0}"
+      }
+    ],
+    "doors": [
+      "reply"
+    ],
+    "normalized": {
+      "times": 1,
+      "stalenessLines": 0,
+      "selfPaths": 2
+    }
+  },
+  "refuse-only-separators": {
+    "stdout": "",
+    "stderr": "zettel: the reply has no text -- only `---` separators. Nothing was written.\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  },
+  "refuse-wrong-grain-block": {
+    "stdout": "",
+    "stderr": "zettel: reply: 1.anVsaWFu names a BLOCK, and reply takes a THREAD or REPLY. 'zettel comment' takes a BLOCK — 'zettel read record.zettel --handles' prints one for every block; 'zettel read record.zettel --comments' prints them as thread=…; 'zettel read record.zettel --comments' prints them as reply=….\n",
+    "exit": 1,
+    "txns": [],
+    "doors": [],
+    "normalized": {
+      "times": 0,
+      "stalenessLines": 0,
+      "selfPaths": 0
+    }
+  }
+}
