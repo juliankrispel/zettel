@@ -38,6 +38,23 @@ test runner for `tools/zettel-cli` (`node --import tsx --test`) and `tools/butle
   (`buildReplyRich` and the edit-reply retire path will have migrated) and re-verify every
   file:line reference in this plan. The spec's decisions are shape-level and survive untouched;
   only this plan's mechanics need the pass.
+- **REBASE-CHECK DONE 2026-08-20** (slice two landed as `449c5bdd`, CLI 0.36.3; main merged
+  into this branch). Verified against the post-merge tree: every marginalia anchor is
+  UNCHANGED (`BLOCK_MARK_TYPES`:46, `buildReply`:327, `buildReplyRich`:479 — signature stable
+  as slice two promised — `opensNewReply`:594, the `replyBlockRange` refusal:629);
+  `index.ts` anchors hold (`wakeContextFromFile`:158, `buildBeats`:451, `cmdReply`:899,
+  `cmdAnswer`:921); `bootstrap.ts` `block()`:42 and AGENTS.md markers 7–33 hold. Only drift:
+  `client-core.ts` `replyMarkdown`/`replyBlocks` → 1170/1177 (corrected inline in Task 6).
+  **One NEW obligation slice two created, binding on Tasks 6 and 7:** the characterization
+  goldens (`tools/zettel-cli/test/fixtures/characterization/reply.json`, `answer.json`, and
+  `comment.json`'s opening-reply arm) now freeze these verbs' receipts and txn bytes.
+  Branches deliberately changes both (the in-reply-to mark op; the `(in reply to reply=…)`
+  receipt suffix) — that is the slice's FEATURE, minor-bumped. So Tasks 6 and 7 each end with
+  a step: re-record the affected goldens via `test/record-characterization.ts` as their own
+  reviewed `fixtures:` commit whose diff shows exactly the intended new mark op and receipt
+  text and nothing else — the gates follow the feature deliberately, never silently, and
+  `builder-is-the-only-refuser`'s reply/answer/comment rows must stay green untouched
+  (refusal behaviour is not changing).
 
 ## Global Constraints
 
@@ -816,8 +833,9 @@ git commit -m "test(marginalia): B-G4 both-forms branch parity, storage the only
 ### Task 6: CLI — `reply=` records the reference; `answer` defaults it; version + changelog
 
 **Files:**
-- Modify: `tools/collab-proto/src/client-core.ts` (`replyMarkdown` line 1122, `replyBlocks`
-  line 1129 — trailing `replyTo?: string` param, threaded to `buildReplyRich`)
+- Modify: `tools/collab-proto/src/client-core.ts` (`replyMarkdown` line 1170, `replyBlocks`
+  line 1177 — trailing `replyTo?: string` param, threaded to `buildReplyRich`; lines re-derived
+  2026-08-20 post-slice-two, shifted by `Client.birth` + the blessing comments)
 - Modify: `tools/zettel-cli/src/index.ts` (`buildBeats` line 451 — new `replyTo: string | null`
   param; `cmdReply` line ~899; `cmdAnswer` line ~922)
 - Modify: `tools/zettel-cli/src/help.ts` (reply + answer prose: one sentence each)
