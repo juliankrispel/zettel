@@ -19,13 +19,13 @@
     }
   },
   "success-reply-handle": {
-    "stdout": "answered 13.anVsaWFu in 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
+    "stdout": "answered 13.anVsaWFu in 11.anVsaWFu (in reply to reply=13.anVsaWFu) as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
       {
-        "name": "julian.29-40.json",
-        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"answer\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":28},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":30},\"text\":\"answer text\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29-40\",\"seq\":5,\"tv\":0}"
+        "name": "julian.29-41.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"answer\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":28},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"julian\",\"counter\":29},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"julian\",\"counter\":30},\"text\":\"answer text\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]},{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"julian\",\"counter\":29}},\"id\":{\"agent\":\"julian\",\"counter\":41},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"julian\",\"counter\":29}},\"type\":\"in-reply-to\",\"value\":\"13.anVsaWFu\"},\"op\":\"mark\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"29-41\",\"seq\":5,\"tv\":0}"
       }
     ],
     "doors": [
@@ -38,13 +38,13 @@
     }
   },
   "success-wake-file": {
-    "stdout": "answered julian.29-43.json in 11.anVsaWFu as cc/agent\nconversation ready to settle for cc/agent — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'cc/agent' settle 'record.zettel'\n",
+    "stdout": "answered julian.29-43.json in 11.anVsaWFu (in reply to reply=29.anVsaWFu) as cc/agent\nconversation ready to settle for cc/agent — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'cc/agent' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
       {
-        "name": "cc/agent.12-30.json",
-        "body": "{\"agent\":\"cc/agent\",\"meta\":{\"agent\":\"cc/agent\",\"door\":\"answer\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":43},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"cc/agent\",\"counter\":12},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"cc/agent\",\"counter\":13},\"text\":\"answering the wake\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"12-30\",\"seq\":7,\"tv\":0}"
+        "name": "cc/agent.12-31.json",
+        "body": "{\"agent\":\"cc/agent\",\"meta\":{\"agent\":\"cc/agent\",\"door\":\"answer\",\"origin\":\"reply\"},\"ops\":[{\"deleteIds\":[],\"insert\":{\"after\":{\"agent\":\"julian\",\"counter\":43},\"content\":[{\"attrs\":{},\"id\":{\"agent\":\"cc/agent\",\"counter\":12},\"kind\":\"marker\",\"markerType\":\"reply\"},{\"attrs\":{},\"kind\":\"text\",\"startId\":{\"agent\":\"cc/agent\",\"counter\":13},\"text\":\"answering the wake\"}]},\"op\":\"splice\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]},{\"markOp\":{\"action\":\"add\",\"end\":{\"bias\":\"after\",\"ref\":{\"agent\":\"cc/agent\",\"counter\":12}},\"id\":{\"agent\":\"cc/agent\",\"counter\":31},\"start\":{\"bias\":\"before\",\"ref\":{\"agent\":\"cc/agent\",\"counter\":12}},\"type\":\"in-reply-to\",\"value\":\"29.anVsaWFu\"},\"op\":\"mark\",\"path\":[{\"islandId\":{\"agent\":\"julian\",\"counter\":11},\"slotId\":\"body\"}]}],\"range\":\"12-31\",\"seq\":7,\"tv\":0}"
       }
     ],
     "doors": [
