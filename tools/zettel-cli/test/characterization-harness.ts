@@ -83,8 +83,10 @@ import type { CliStep, ForkMergeStep, Scenario, SeedStep } from "./characterizat
 // against `dir` once the merge has completed.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+// Exported as a test seam: normalizeSelfPaths' unit gates must assert against the EXACT resolved
+// strings the shipped code replaces, not a re-derivation that could drift.
+export const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+export const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const NODE_ARGS = ["--import", TSX_LOADER, CLI_ENTRY] as const;
 
 const seatEnv = (seat: string): NodeJS.ProcessEnv => ({ ...process.env, ZETTEL_AGENT: seat });
@@ -95,10 +97,21 @@ export interface Capture {
   readonly exit: number;
   readonly txns: readonly { readonly name: string; readonly body: string }[]; // act's new files, sorted by name; body = canonical JSON with meta.time removed
   readonly doors: readonly string[]; // meta.door per txn, write order (from envelope seq)
-  readonly normalized: { readonly times: number; readonly stalenessLines: number }; // Pin 1
+  readonly normalized: { readonly times: number; readonly stalenessLines: number; readonly selfPaths: number }; // Pin 1
 }
 
-// ---- Pin 1: the two normalizers, each ACCOUNTED (counts what it removed) --------------------
+// ---- Pin 1: the normalizers, each ACCOUNTED (counts what it removed) ------------------------
+//
+// THREE, not the spec's original two -- the third was DISCOVERED 2026-08-20 at the first
+// cross-checkout replay (the slice merged; main's replay redded 7 reply/answer scenarios whose
+// txn bytes were byte-identical to the goldens): `reply`/`answer` receipts echo the settle
+// recipe, which embeds `cliInvocation()` -- the ABSOLUTE path of the running loader and entry.
+// That output is location-dependent BY DESIGN (the recipe must be pasteable on the machine that
+// printed it), so a golden recorded in one checkout can never replay in another unless the
+// harness's own invocation strings normalize to fixed tokens. Anchored to the EXACT resolved
+// constants (TSX_LOADER, CLI_ENTRY), never a pattern: any OTHER absolute path in a capture
+// still fails the compare or the temp-root leak check. Counted and asserted like the other two
+// strips. Spec 4.3 carries the same-day amendment.
 
 const STALENESS_PATTERNS: readonly RegExp[] = [
   /^zettel: this binary is /,
@@ -125,6 +138,18 @@ export const normalizeTxnBody = (body: string): { readonly body: string; readonl
     times = 1;
   }
   return { body: JSON.stringify(parsed), times };
+};
+
+export const normalizeSelfPaths = (raw: string): { readonly text: string; readonly replaced: number } => {
+  let replaced = 0;
+  let text = raw;
+  for (const [needle, token] of [[TSX_LOADER, "«TSX_LOADER»"], [CLI_ENTRY, "«CLI_ENTRY»"]] as const) {
+    while (text.includes(needle)) {
+      text = text.replace(needle, token);
+      replaced++;
+    }
+  }
+  return { text, replaced };
 };
 
 // ---- the temp-root leak check -----------------------------------------------------------------
@@ -413,16 +438,19 @@ export const runScenario = (s: Scenario): Capture => {
   const doors = withSeq.map(({ env }) => env.meta.door ?? "");
 
   const { text: stderrText, stripped } = normalizeStderr(result.stderr);
+  const { text: stdoutText, replaced: stdoutPaths } = normalizeSelfPaths(result.stdout);
+  const { text: stderrFinal, replaced: stderrPaths } = normalizeSelfPaths(stderrText);
 
   const capture: Capture = {
-    stdout: result.stdout,
-    stderr: stderrText,
+    stdout: stdoutText,
+    stderr: stderrFinal,
     exit: result.exit,
     txns: [...withNormalized].sort((a, b) => a.name.localeCompare(b.name)).map(({ name, body }) => ({ name, body })),
     doors,
     normalized: {
       times: withNormalized.reduce((n, t) => n + t.times, 0),
       stalenessLines: stripped,
+      selfPaths: stdoutPaths + stderrPaths,
     },
   };
 

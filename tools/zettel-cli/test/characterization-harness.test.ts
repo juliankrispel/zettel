@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeStderr, normalizeTxnBody, compareCaptures, assertNoLeak, type Capture } from "./characterization-harness.ts";
+import { normalizeStderr, normalizeTxnBody, normalizeSelfPaths, compareCaptures, assertNoLeak, CLI_ENTRY, TSX_LOADER, type Capture } from "./characterization-harness.ts";
 
 // Task 2 (slice two): the normalizer's own gates. Pin 1 (ruled 2026-08-19) is a gate before it
 // is code -- these five tests are written FIRST, run to verify failure (module not found), and
@@ -46,15 +46,37 @@ const baseCapture = (overrides: Partial<Capture> = {}): Capture => ({
   exit: 0,
   txns: [{ name: "julian.1.json", body: '{"agent":"julian"}' }],
   doors: ["reply"],
-  normalized: { times: 1, stalenessLines: 2 },
+  normalized: { times: 1, stalenessLines: 2, selfPaths: 0 },
   ...overrides,
+});
+
+test("Pin 1 (third strip): the harness's own loader and entry paths tokenize, exactly and COUNTED", () => {
+  const line = `declare it: node --import ${TSX_LOADER} ${CLI_ENTRY} --agent 'julian' settle 'record.zettel'\n`;
+  const { text, replaced } = normalizeSelfPaths(line);
+  assert.equal(replaced, 2);
+  assert.ok(text.includes("«TSX_LOADER»"));
+  assert.ok(text.includes("«CLI_ENTRY»"));
+  assert.ok(!text.includes(CLI_ENTRY));
+});
+
+test("Pin 1 (third strip): a DIFFERENT absolute path is NOT tokenized (exact constants, not a pattern)", () => {
+  const line = "refused: /Users/someone/else/tools/zettel-cli/src/index.ts stays verbatim\n";
+  const { text, replaced } = normalizeSelfPaths(line);
+  assert.equal(replaced, 0);
+  assert.equal(text, line);
+});
+
+test("Pin 1 (third strip): compareCaptures REDS when selfPaths counts differ even with identical text", () => {
+  const golden = baseCapture({ normalized: { times: 1, stalenessLines: 2, selfPaths: 2 } });
+  const replay = baseCapture({ normalized: { times: 1, stalenessLines: 2, selfPaths: 3 } });
+  assert.throws(() => compareCaptures(golden, replay, "reply/example"));
 });
 
 test("Pin 1: compareCaptures REDS when replay strips a different count than the golden", () => {
   // golden stripped 2 staleness lines; a replay stripping 3 must fail even if text matches --
   // the accounting is part of the comparison, not a detail `assert.deepEqual` might paper over.
-  const golden = baseCapture({ normalized: { times: 1, stalenessLines: 2 } });
-  const replay = baseCapture({ normalized: { times: 1, stalenessLines: 3 } });
+  const golden = baseCapture({ normalized: { times: 1, stalenessLines: 2, selfPaths: 0 } });
+  const replay = baseCapture({ normalized: { times: 1, stalenessLines: 3, selfPaths: 0 } });
   assert.throws(() => compareCaptures(golden, replay, "reply/example"));
 });
 
