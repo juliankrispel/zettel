@@ -1,30 +1,24 @@
 // B-G1 (spec §9): a record with no in-reply-to marks reads back byte-identical, text and rows.
 // The fixture is VENDORED FROZEN (the don't-pin-to-live-data rule) — exact assertions are safe.
+//
+// This file holds only the STRUCTURAL arm (no reply row carries inReplyTo). The RENDERING
+// byte-identity arm lives in tools/zettel-cli/test/reply-branches-compat.test.ts — importing
+// tools/zettel-cli's renderThreads from here broke the root `tsc -b` build: marginalia's
+// tsconfig is an emitting project with rootDir "src" and no allowImportingTsExtensions, so a
+// cross-tree `.ts` import is TS5097 ("Import declaration ... outside the rootDir")/TS6059/
+// TS6307-illegal there, and it emitted stray .js/.d.ts files into tools/zettel-cli/src/ as a
+// side effect of the (broken) build attempt. Keeping this file to `./comments.js` and
+// `@zettel/model` — both already inside marginalia's own rootDir/dependency graph — is what
+// keeps it importable by `tsc -b` at all.
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deserialize } from "@zettel/model";
 import { readThreads } from "./comments.js";
-import { renderThreads } from "../../../tools/zettel-cli/src/reading.ts";
 
 const fixture = () => deserialize(readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "fixtures/pre-branches-record.json"), "utf8"));
-
-const EXPECTED_RENDERING_FROM_MERGE_BASE =
-  "● “Shared”  thread=45.anVsaWFu\n" +
-  "    julian: first turn   reply=47.anVsaWFu\n" +
-  "    julian: second turn\n" +
-  "    \n" +
-  "    with a continuation block   reply=58.anVsaWFu\n" +
-  "    advisor/claude: third turn, other seat   reply=0.YWR2aXNvci9jbGF1ZGU";
-
-test("B-G1: pre-branches record — rendered reading is byte-identical to the vendored snapshot", () => {
-  const rendered = renderThreads(readThreads(fixture()));
-  // Paste the EXACT rendered string observed at merge base as the expectation (run once, copy
-  // verbatim — this is the frozen half of the vendor-it-frozen rule). Then assert equality.
-  expect(rendered).toBe(EXPECTED_RENDERING_FROM_MERGE_BASE);
-});
 
 test("B-G1: no reply row of a referenceless record carries inReplyTo", () => {
   for (const t of readThreads(fixture()))
