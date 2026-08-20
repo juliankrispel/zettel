@@ -878,6 +878,15 @@ export interface ReplyBlock {
   readonly lang?: string;
   readonly checked?: boolean;
 }
+// The raw handle a reply's carrier mark names, plus which of three states that name resolves
+// to in THIS slot (spec §4): `resolved` — a boundary this slot holds, live; `retracted` — a
+// boundary this slot holds, dead; `missing` — a value naming no boundary this slot ever held
+// (a foreign id, a hostile write, or a value from before the target was ever minted). The value
+// is carried verbatim in all three states — classification never rewrites what the mark said.
+export interface InReplyTo {
+  readonly value: string;
+  readonly state: "resolved" | "retracted" | "missing";
+}
 export interface Reply {
   readonly author: AgentId;
   readonly handle: string;                        // the reply block marker's serialized id (react target)
@@ -886,6 +895,7 @@ export interface Reply {
   readonly reactions: readonly ReactionSummary[];
   readonly deleted: boolean;
   readonly deletedBy?: AgentId | undefined;        // the retractor (reply run's livenessId agent), when deleted — exactOptionalPropertyTypes: allow explicit `undefined` writes below
+  readonly inReplyTo?: InReplyTo | undefined;      // present only when a live carrier claim exists on this reply's own marker — exactOptionalPropertyTypes: allow explicit `undefined` writes below
 }
 export interface Thread {
   readonly handle: string;
@@ -1164,6 +1174,39 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
     blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
+
+  // EVERY BOUNDARY THIS SLOT HAS EVER HELD, with liveness — `Reply.inReplyTo`'s classifier's
+  // ground truth (spec §4). Built INSIDE the loop below (its own `boundaryAuthor` tracker,
+  // independent of `current`/`offset`), not as a separate pre-pass over `body.store.runs()`:
+  // this file's `store.runs()` count is fenced (scripts/whole-record-fence.test.ts) and a second
+  // walk here would be a new call site for a read the existing walk already performs. Recorded
+  // BEFORE the loop's `showDeleted` early-continue so a retracted target is never invisible to
+  // classification even when `showDeleted` is hiding its own row (mirrors `isReplyBoundaryEver`,
+  // which also does not filter on showDeleted).
+  const boundaries = new Map<string, { deleted: boolean }>();
+  let boundaryAuthor: AgentId | null = null;
+
+  // PER-MARKER WINNING IN-REPLY-TO CLAIM, BY NAME (ADR 024: offset reads go blind on a
+  // tombstoned marker, so a caller passes a live offset or not at all — see the flush() call
+  // site below, gated on `markerOffset !== null`). `liveMarkClaimsOn` is the existing coverage
+  // lookup (`resolveAnchor`, half-open [start, end)) already used for BLOCK_MARK_TYPES claims —
+  // reusing it here, rather than a fresh `for (const op of body.markOps)`, keeps this file's
+  // fenced `doc.markOps` count from growing for a read this shape already performs. The winner
+  // is the pidCompare-max live claim covering the marker (LWW by NAME, never arrival order) —
+  // IN_REPLY_TO_MARK is non-expanding (markConfig), so a freshly-built carrier's live range is
+  // exactly the marker's own [offset, offset+1).
+  const referenceOf = (markerOffset: number): string | null => {
+    let win: MarkOp | null = null;
+    for (const op of liveMarkClaimsOn(body, markerOffset, [IN_REPLY_TO_MARK])) {
+      if (win === null || pidCompare(op.id, win.id) > 0) win = op;
+    }
+    return win !== null && typeof win.value === "string" ? win.value : null;
+  };
+  const classify = (value: string): InReplyTo => {
+    const hit = boundaries.get(value);
+    return hit === undefined ? { value, state: "missing" } : { value, state: hit.deleted ? "retracted" : "resolved" };
+  };
+
   // WHAT A BLOCK'S MARKER CLAIMS ABOUT IT — the three BLOCK_MARK_TYPES, read back at the marker's
   // own live offset.
   //
@@ -1194,6 +1237,11 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   };
   const flush = () => {
     if (!current) return;
+    // The reply's OWN marker offset (its first block's), or `null` if tombstoned — ADR 024:
+    // never read marks at a dead marker's offset, so a tombstoned referencer's `inReplyTo` is
+    // not computed (absence represented as absence, same discipline as `blockClaims` above).
+    const markerOffset = current.blocks[0]?.markerOffset ?? null;
+    const ref = markerOffset !== null ? referenceOf(markerOffset) : null;
     replies.push({
       author: current.author,
       handle: serializePositionId(current.markerId),
@@ -1207,9 +1255,17 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
+      ...(ref !== null ? { inReplyTo: classify(ref) } : {}),   // spread-when-present: a referenceless row stays shape-identical to today's
     });
   };
   for (const r of body.store.runs()) {
+    // BOUNDARY MAP, recorded BEFORE the showDeleted early-continue below (see the comment on
+    // `boundaries` above): a tombstoned target must still classify as `retracted`, not vanish
+    // into `missing`, when `showDeleted` is false.
+    if (r.kind === "marker" && opensNewReply(r, boundaryAuthor)) {
+      boundaryAuthor = r.id.agent;
+      boundaries.set(serializePositionId(r.id), { deleted: r.deleted === true });
+    }
     if (r.deleted && !showDeleted) continue;             // default: hide tombstoned reply runs
     const live = !r.deleted;                             // Task 1 convention: live-offset space skips tombstones
     if (r.kind === "marker") {

@@ -116,7 +116,7 @@ test("B-G3: buildEditReply preserves the in-reply-to claim, and the type is not 
   const d2 = apply(d1, buildReplyRich(d1, "advisor/claude", agentAlloc, handle, [{ text: "answer", spans: [] }], root));
   const answer = lastReplyHandle(d2, handle);
   const d3 = apply(d2, buildEditReply(d2, "advisor/claude", agentAlloc, handle, answer, [{ text: "answer, reworded", spans: [] }]));
-  // Task 3's Reply.inReplyTo does not exist yet; assert at the mark-op level via the test
-  // helper below, and swap this for the reading in Task 3.
-  expect(countLiveInReplyTo(d3, handle, answer)).toBe(1);
+  // Task 3 landed: assert through the real reading rather than the mark-op-level helper.
+  const row = readThreads(d3, { showDeleted: true }).find((t) => t.handle === handle)!.replies.find((r) => r.handle === answer)!;
+  expect(row.inReplyTo).toEqual({ value: root, state: "resolved" });
 });
