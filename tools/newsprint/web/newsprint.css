@@ -2229,6 +2229,12 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   visibility: visible;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
 }
+#pane-chrome {
+  /* Preact needs a durable host, but layout does not. Giving that host a box bounds its sticky
+     header to the host's own short height, so the header scrolls away with a long conversation.
+     Boxless keeps the header in #pane's scroll context while preserving Preact's ownership seam. */
+  display: contents;
+}
 
 /* AN OPEN PANE CONSUMES REAL LAYOUT SPACE, AT EVERY WIDTH THAT HAS ANY.
    Padding changes the body's content box, so `.measure` re-centres in what is left instead of

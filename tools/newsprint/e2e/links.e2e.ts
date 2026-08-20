@@ -74,27 +74,10 @@ test("the existing selection-toolbar path can edit a linked phrase", async ({ pa
     await page.goto(s.url);
     await waitUntilReady(page);
 
-    const drag = await page.locator("#editor a", { hasText: "linked phrase" }).evaluate((anchor) => {
-      const text = anchor.firstChild as Text;
-      const first = document.createRange();
-      first.setStart(text, 0);
-      first.setEnd(text, 1);
-      const last = document.createRange();
-      last.setStart(text, text.length - 1);
-      last.setEnd(text, text.length);
-      const start = first.getBoundingClientRect();
-      const end = last.getBoundingClientRect();
-      return {
-        startX: start.left,
-        startY: start.top + start.height / 2,
-        endX: end.right,
-        endY: end.top + end.height / 2,
-      };
-    });
-    await page.mouse.move(drag.startX, drag.startY);
-    await page.mouse.down();
-    await page.mouse.move(drag.endX, drag.endY, { steps: 8 });
-    await page.mouse.up();
+    await page.locator("#editor a", { hasText: "linked phrase" }).selectText();
+
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString()))
+      .toBe("linked phrase");
 
     const toolbar = page.locator(".floating-toolbar.is-open");
     await toolbar.locator("button[aria-label='Edit link']").click();

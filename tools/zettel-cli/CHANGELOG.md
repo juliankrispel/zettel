@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.36.2
+
+- Clicking a document link now keeps its preview open when Chromium delivers the click's trailing
+  selection change.
+- The docked Margin header now stays pinned while its conversation scrolls.
+
 ## 0.36.1
 
 - Shift+Down at a table boundary now clamps an existing prose selection immediately after the
