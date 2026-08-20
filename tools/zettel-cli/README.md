@@ -7,6 +7,7 @@ npx zettel init thesis.zettel
 npx zettel append thesis.zettel "The argument begins **here**."
 npx zettel read thesis.zettel --handles
 npx zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"
+npx zettel read thesis.zettel --markdown
 npx zettel edit thesis.zettel
 npx zettel watch thesis.zettel --server SERVER-ORIGIN --next --json
 npx zettel attend --agent agent/session-7f3a thesis.zettel --server SERVER-ORIGIN
@@ -15,7 +16,7 @@ npx zettel attend --agent agent/session-7f3a thesis.zettel --server SERVER-ORIGI
 `init` creates a record and asks your name once. `append` writes into it.
 `read --handles` prints the block handle `comment` needs — a block with no text
 is shown as `(empty)` instead, because `comment` refuses one. `comment` opens a
-thread. `edit` opens the editor in your browser. The editor's Invite agent
+thread. `read --markdown` exports the document body. `edit` opens the editor in your browser. The editor's Invite agent
 button copies the live-session watch command; agents answer with `zettel answer`
 using the wake file printed by `watch --next --json`. For a Codex seat that should
 keep collaborating, an operator starts `attend`: it proves App Server and the Codex

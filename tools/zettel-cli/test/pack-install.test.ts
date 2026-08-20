@@ -62,11 +62,17 @@ test("the packed tarball installs into a bare directory and works end to end", a
   mkdirSync(install, { recursive: true });
   mkdirSync(docs, { recursive: true });
 
-  // BOTH XDG DIRS, INSIDE THE FIXTURE. Config holds roots and seats; state holds the discovery note
-  // that says where the server is. Without the state dir this test would find -- or start, or
-  // stop -- the developer's own live server from a tarball run.
+  // EVERY USER-WRITABLE DIRECTORY, INSIDE THE FIXTURE. Config holds roots and seats; state holds
+  // the discovery note that says where the server is; npm's cache is where `npm pack` and
+  // `npm install` stage their own files. Without the state dir this test would find -- or start,
+  // or stop -- the developer's own live server from a tarball run. Without the cache override a
+  // broken or unwritable global npm cache can stop the supposedly-bare walk before Zettel runs.
   const stateHome = join(tmp, "xdg", "state");
-  const XDG = { XDG_CONFIG_HOME: join(tmp, "xdg", "config"), XDG_STATE_HOME: stateHome };
+  const XDG = {
+    XDG_CONFIG_HOME: join(tmp, "xdg", "config"),
+    XDG_STATE_HOME: stateHome,
+    NPM_CONFIG_CACHE: join(tmp, "npm-cache"),
+  };
   const stateDir = join(stateHome, "zettel");
 
   t.after(async () => {
@@ -76,13 +82,13 @@ test("the packed tarball installs into a bare directory and works end to end", a
 
   // 1-2. Build and pack.
   run("node", ["build.mjs"], PKG);
-  const packed = run("npm", ["pack", "--pack-destination", tmp], PKG).trim().split("\n").pop()!;
+  const packed = run("npm", ["pack", "--pack-destination", tmp], PKG, XDG).trim().split("\n").pop()!;
   const tarball = join(tmp, packed);
   assert.ok(existsSync(tarball), `pack must produce a tarball, got ${packed}`);
 
   // 3. Install into a tree whose node_modules starts empty.
-  run("npm", ["init", "-y"], install);
-  run("npm", ["install", tarball, "--no-audit", "--no-fund"], install);
+  run("npm", ["init", "-y"], install, XDG);
+  run("npm", ["install", tarball, "--no-audit", "--no-fund"], install, XDG);
   const bin = join(install, "node_modules", "zettel", "dist", "zettel.js");
   assert.ok(existsSync(bin), "the tarball must contain dist/zettel.js");
 

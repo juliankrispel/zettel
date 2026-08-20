@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.36.4
+
+- A comment or reply can now mention a newly connected seat through a remote or tunneled server.
+  Roster discovery keeps a bounded 1.5-second budget instead of discarding healthy responses after
+  100 ms; an absent or slower roster still never blocks the underlying write.
+- The package README's quick start now includes the `read --markdown` export step.
+
 ## 0.36.3
 
 - Internal: twelve write paths (image, init, comment, revise/legacy, remove, reply, answer,
