@@ -46,6 +46,12 @@ const CHECKED_MARK = "checked";
 export const BLOCK_MARK_TYPES = [BLOCK_TYPE_MARK, LANG_MARK, CHECKED_MARK] as const;
 export type BlockMarkType = (typeof BLOCK_MARK_TYPES)[number];
 
+// THE ONE REFERENCE A REPLY MAY CARRY (spec 2026-08-19-reply-branches-design.md §2). Value is
+// the TARGET reply's first-block handle. Deliberately NOT a BlockMarkType: that list is what
+// buildEditReply retires from the surviving marker, and editing a reply's wording must never
+// detach it from its branch. B-G3 gates this in both directions.
+export const IN_REPLY_TO_MARK = "in-reply-to";
+
 // THE ONE DEFINITION OF "WHAT COUNTS AS BODY TEXT", shared by every reader of a record.
 //
 // The comment region is a real block at the document's end, and it is NOT prose: it holds one
@@ -324,8 +330,10 @@ export const buildQuestionRuling = (
 };
 
 // Append a reply block (one paragraph) to the thread's `body` slot via a path-scoped splice.
-export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, body: string): Transaction =>
-  buildReplyRich(doc, agent, alloc, handle, [{ text: body, spans: [] }]);
+export const buildReply = (
+  doc: Doc, agent: AgentId, alloc: Allocator, handle: string, body: string, replyTo?: string,
+): Transaction =>
+  buildReplyRich(doc, agent, alloc, handle, [{ text: body, spans: [] }], replyTo);
 
 // A rich reply built from structured blocks. Source parsing stays a door concern; accepted
 // vocabulary and whole-write refusal live below, in the builder. Text contains characters only.
@@ -476,10 +484,19 @@ const appendInlineRuns = (content: Run[], para: InlinePara, alloc: Allocator): n
   return positions;
 };
 
-export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly ReplyInputBlock[]): Transaction => {
+export const buildReplyRich = (
+  doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly ReplyInputBlock[], replyTo?: string,
+): Transaction => {
   const valid = validateReplyBlocks(paras);
   const threadId = parsePositionId(handle);
   const slot = bodyDocOf(doc, threadId);
+  // Whole-write refusal, BEFORE any op is minted (house law): a replyTo naming anything other
+  // than a reply boundary that has EVER existed in this thread — a foreign id, a continuation
+  // block's id, or nothing this thread has ever seen — is refused rather than silently minting
+  // a dangling reference.
+  if (replyTo !== undefined && !isReplyBoundaryEver(slot, parsePositionId(replyTo))) {
+    throw new Error(`reply: in-reply-to target names no reply in this thread: ${replyTo}. Nothing was written.`);
+  }
   const path = [{ islandId: threadId, slotId: "body" }];
   const source = valid.length > 0 ? valid : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
   const base = positionCount(slot);
@@ -500,6 +517,15 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
   const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
 
   markOps.push(...blockKindMarks(postSlot, markerIds, source, alloc, path));
+
+  // THE CARRIER (spec §2): one non-retirable mark on the new reply's OWN first-block marker,
+  // value = the target reply's handle. Minted last among the mark ops (order among adds within
+  // one transaction is immaterial — none of these compete on the same (type, span) key), after
+  // the marker exists in `postSlot` so `offsetOf` can resolve it.
+  if (replyTo !== undefined) {
+    const off2 = offsetOf(postSlot, markerIds[0]!)!; // markerIds[0] was minted into postSlot two lines up
+    markOps.push(addMark(postSlot, off2, off2 + 1, IN_REPLY_TO_MARK, alloc.alloc(1)[0]!, replyTo, path));
+  }
 
   return tx(meta("reply", agent), splice, ...markOps);
 };
@@ -593,6 +619,22 @@ export const buildReact = (
 // (the write side, below).
 const opensNewReply = (r: { readonly markerType: string; readonly id: PositionId }, openAuthor: AgentId | null): boolean =>
   r.markerType === REPLY_FIRST || openAuthor === null || r.id.agent !== openAuthor;
+
+// Has this slot EVER held a reply boundary with this marker id? Tombstoned boundaries count —
+// answering a turn that was (or is being concurrently) retracted is a legitimate state (§4),
+// a continuation block or a foreign id is not. Mirrors readReplies' boundary walk including
+// dead markers (showDeleted semantics).
+const isReplyBoundaryEver = (body: Doc, target: PositionId): boolean => {
+  let openAuthor: AgentId | null = null;
+  for (const r of body.store.runs()) {
+    if (r.kind !== "marker") continue;
+    if (opensNewReply(r, openAuthor)) {
+      openAuthor = r.id.agent;
+      if (pidEquals(r.id, target)) return true;
+    }
+  }
+  return false;
+};
 
 // The live-offset range of a WHOLE reply (all its blocks) whose first-block marker is
 // `replyMarkerId`, within the body slot: from that marker through every run up to (excluding)
