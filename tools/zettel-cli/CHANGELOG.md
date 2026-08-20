@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.37.0
+
+- `reply` (and `answer`) to a `reply=` handle now RECORDS the reference: the new turn carries an
+  `in-reply-to` mark naming its target, and every beat of one invocation carries the same one.
+  A `thread=` target records nothing, exactly as before; every existing reply remains top-level.
+- `answer <wake-file>` defaults the reference to the summoning turn.
+- Receipts say `(in reply to reply=…)` when a reference was recorded.
+- The installed agent instructions gain item 9: name the reply your turn answers; top-level is
+  a deliberate act. Consumer repos pick it up through the bootstrap staleness check.
+
 ## 0.36.3
 
 - Internal: twelve write paths (image, init, comment, revise/legacy, remove, reply, answer,

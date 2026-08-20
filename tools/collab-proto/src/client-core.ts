@@ -1167,15 +1167,20 @@ export class Client {
   // passes the butler's roster unioned with `seatsInDoc`; the CLI passes `seatsInDoc` alone
   // (it holds no connection and cannot see who is present). An empty set means every `@token`
   // stays plain text, which is exactly what an older three-argument call should do.
+  // `replyTo` (structured-writes' reply-branches slice, Task 6): the handle of the reply this
+  // turn answers, forwarded verbatim to `buildReplyRich` -- absent (`undefined`) means "top-level,
+  // exactly as before this slice." Threaded through both the markdown and blocks forms so every
+  // CLI/browser caller of either gets the carrier for free once it starts passing one.
   replyMarkdown(
     handle: string, markdown: string, door: string, time?: number, seats: readonly string[] = [],
+    replyTo?: string,
   ): TxnFile {
     const paras = parseMentions(parseMarkdownToParas(markdown), seats);
-    return this.replyBlocks(handle, paras, door, time);
+    return this.replyBlocks(handle, paras, door, time, replyTo);
   }
 
-  replyBlocks(handle: string, blocks: readonly ReplyInputBlock[], door: string, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, blocks), extra: null }), door, time).file;
+  replyBlocks(handle: string, blocks: readonly ReplyInputBlock[], door: string, time?: number, replyTo?: string): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, blocks, replyTo), extra: null }), door, time).file;
   }
 
   resolve(handle: string, door: string, time?: number): TxnFile {
