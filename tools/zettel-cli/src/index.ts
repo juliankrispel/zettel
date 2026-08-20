@@ -366,12 +366,12 @@ const cmdFind = (dir: string, query: string, json: boolean): void => {
 // behaviour), but an operator who passed `--server` and got no mention now sees WHICH of the
 // five happened, because "unavailable" alone looks identical to "that seat isn't connected".
 
-// Writing a comment/reply must not sit behind a degraded presence service. A roster is an
-// enhancement: it lets a just-connected (and therefore not-yet-authored) seat be mentioned. Give
-// the local snapshot a small optimistic budget, then publish from the record's known seats. The
-// longer default remains for `watch`, where roster accuracy is its whole job. Named so
+// Writing a comment/reply must not sit indefinitely behind a degraded presence service. A roster
+// is an enhancement: it lets a just-connected (and therefore not-yet-authored) seat be mentioned.
+// Give the snapshot the same bounded network budget as `watch`: long enough for the documented
+// tunneled guest path, then publish from the record's known seats. Named so
 // `rosterAbsenceLines`'s timeout message below can quote the SAME number rather than a copy of it.
-const MINT_ROSTER_TIMEOUT_MS = 100;
+const MINT_ROSTER_TIMEOUT_MS = 1500;
 
 // The two `RosterFailure` states this function can never legitimately be handed: `null` (only a
 // SUCCESSFUL read carries that) and `"no-butler"` (mintableSeats's own `butler === null` guard,

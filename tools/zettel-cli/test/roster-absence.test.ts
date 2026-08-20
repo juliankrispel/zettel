@@ -194,7 +194,7 @@ test("a reply against an idle-exited butler is still written, and says what was 
     assert.match(run.stderr, /connection refused/, "name the cause");
     assert.match(run.stderr, /zettel edit/, "name the escape");
     assert.match(run.stderr, /NOT be minted/, "state what was lost, rather than leaving an absence to infer");
-    assert.doesNotMatch(run.stderr, /within 100ms/, "a refused connection never approached the budget");
+    assert.doesNotMatch(run.stderr, /within 1500ms/, "a refused connection never approached the budget");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -231,7 +231,7 @@ test("a butler that answers with an unreadable roster still writes, and says so 
 
     // spawnCli, not spawnSync: this test's own `srv` is an in-process http.Server on THIS event
     // loop, and only an async spawn leaves that loop free to service it while the child waits on
-    // fetchRoster's 100ms budget -- see spawnCli's own comment for what spawnSync did here.
+    // the minting path's bounded roster budget -- see spawnCli's own comment for what spawnSync did here.
     // The flag names the ORIGIN ONLY; the CLI derives the document half of the base from `rec`,
     // the dir it was already given (src/server-address.ts). Which is precisely what the recorded
     // path below is here to prove -- the request still lands on `/<name>/roster`, and that name

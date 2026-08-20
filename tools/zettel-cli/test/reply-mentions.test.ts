@@ -169,13 +169,41 @@ test("comment's inline first reply mints from the roster too — the actual firs
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
 });
 
+test("a tunnel-latency roster still mints the newcomer mention", async () => {
+  const asked: string[] = [];
+  const delayed = createServer((req, res) => {
+    asked.push(routeOf(req.url ?? ""));
+    setTimeout(() => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([{ agent: NEWCOMER }]));
+    }, 250);
+  });
+  await new Promise<void>((resolve) => delayed.listen(0, "127.0.0.1", resolve));
+  const { port } = delayed.address() as { port: number };
+  try {
+    const dir = seed();
+    const r = await run([
+      "--agent", "advisor/cli",
+      "--server", `http://127.0.0.1:${port}`,
+      "comment", dir, serializePositionId(PARA),
+      `@${NEWCOMER} take a look`,
+    ]);
+
+    assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
+    assert.doesNotMatch(r.stderr, /did not answer within/, "the live remote roster must not be discarded as absent");
+    assert.deepEqual(asked, [`/${docName(dir)}/roster`], "the delayed roster was asked for at the wrong path");
+  } finally {
+    delayed.close();
+  }
+});
+
 test("a slow roster does not hold up a reply", async () => {
   // A DEDICATED server, not `?slow` appended to the shared roster base: `fetchRoster` builds its request as
   // `${butler}/roster`, so a query string tacked onto `butler` lands BEFORE that suffix --
   // `http://host:port?slow` + `/roster` parses to path "/" with search "?slow/roster", which
   // never matches this suite's stub `/roster` handler at all. That earlier construction was
   // landing on the stub's 404 branch (fast, not slow) and passing only because the old blanket
-  // "roster unavailable within 100ms" message could not tell a genuine timeout from a fast
+  // "roster unavailable within 1500ms" message could not tell a genuine timeout from a fast
   // "unusable" answer -- exactly the conflation this task's classification exists to end. A
   // private server that always delays, on its own port, tests what the title claims.
   // THE ASSERTION IS AN ORDER, NOT A DURATION (board row 51). This test used to bound the whole
@@ -191,7 +219,7 @@ test("a slow roster does not hold up a reply", async () => {
   // command slower without ever making that false; a reply that waits for the roster fails, and
   // fails by ROSTER_DELAY_MS rather than hanging.
   //
-  // The MAGNITUDE -- that the wait is bounded at 100 ms, not merely bounded -- is pinned by the
+  // The MAGNITUDE -- that the wait is bounded at 1500 ms, not merely bounded -- is pinned by the
   // stderr assertion below rather than by a stopwatch: `MINT_ROSTER_TIMEOUT_MS` (src/index.ts) is
   // both the `AbortSignal.timeout` budget handed to `fetchRoster` and the number quoted in that
   // message, so enforcement and wording cannot drift apart while this matches.
@@ -221,7 +249,7 @@ test("a slow roster does not hold up a reply", async () => {
 
     assert.equal(answered, false, "the reply must publish while the roster answer is still outstanding");
     assert.match(r.stdout, /replied to/);
-    assert.match(r.stderr, /did not answer within 100ms/, "a genuine timeout, not a refused or unusable roster");
+    assert.match(r.stderr, /did not answer within 1500ms/, "a genuine timeout, not a refused or unusable roster");
     assert.deepEqual(seatsSummoned(dir), [], "a roster that missed the send budget cannot mint a fresh-seat mention");
     assert.deepEqual(slowAsked, [`/${docName(dir)}/roster`], "the roster was asked for at the wrong path");
   } finally {
@@ -256,13 +284,13 @@ test("an unreachable server warns on stderr and still writes the reply", async (
   const port = await closedPort();
   const r = await run(["--agent", "advisor/cli", "--server", `http://127.0.0.1:${port}`, "reply", dir, thread, `@${NEWCOMER} hi`]);
   assert.match(r.stdout, /replied to/, "a dead butler costs a mention, not the reply");
-  // The wording changed (task 7, pin 3): "unavailable within 100ms" framed a connection refused
+  // The wording changed (task 7, pin 3): "unavailable within 1500ms" framed a connection refused
   // in under a millisecond as slowness. Idle-exit makes a dead butler the common case, so the
   // message now names the cause (refused, not slow) and the escape -- the degradation is still
   // reported on stderr rather than passing silently, which is what this row was found in for.
   assert.match(r.stderr, /connection refused/, "silent degradation is the failure mode this row was found in");
   assert.match(r.stderr, /zettel edit/, "names the escape back to a live butler");
-  assert.doesNotMatch(r.stderr, /within 100ms/, "a refused connection never approached the budget");
+  assert.doesNotMatch(r.stderr, /within 1500ms/, "a refused connection never approached the budget");
   assert.deepEqual(seatsSummoned(dir), [], "an unreachable roster degrades to the record half — it does not invent seats");
 });
 
