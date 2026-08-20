@@ -365,6 +365,9 @@ test("editor links reveal their preview without opening, while the preview URL r
 
   preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
   expect(preview).not.toBeNull();
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(document.querySelector(".floating-link-preview"), "a trailing native selectionchange must not dismiss an explicitly clicked preview")
+    .not.toBeNull();
   const reopenedTarget = preview.querySelector<HTMLAnchorElement>(".floating-link-target")!;
   expect(reopenedTarget.getAttribute("href")).toBe("https://example.com/initial");
   expect(reopenedTarget.getAttribute("target")).toBe("_blank");
