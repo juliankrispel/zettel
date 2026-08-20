@@ -75,14 +75,30 @@ const MARKOPS_SPLIT =
   "buildRetractThread (2 sites). " + RECLASSIFY_ON_EXPIRY;
 
 const RUNS_SPLIT =
-  "4 sites split 2 read-path / 2 write-path. Task 6 paid one write-path site: bodyDocOf's own " +
+  "5 sites split 2 read-path / 3 write-path. Task 6 paid one write-path site: bodyDocOf's own " +
   "store.runs() walk is GONE, migrated to the model's requireIsland (packages/model, outside " +
   "this fence) -- the collection-first, then-placed-store-walk resolution seam (spec §2), which " +
   "also makes an absent thread REFUSE (IslandAbsentError) instead of silently handing back an " +
   "empty doc. READ (downstream of readThreads): readThreads itself (1 site) and readReplies, " +
   "called exclusively from readThreads (1 site). WRITE (once per user action, not per " +
   "keystroke): findMarginalia, feeding buildComment (1 site); replyBlockRange, feeding " +
-  "buildRetractReply and buildEditReply (1 site). " + RECLASSIFY_ON_EXPIRY;
+  "buildRetractReply and buildEditReply (1 site); isReplyBoundaryEver, feeding buildReplyRich " +
+  "-- reply-branches slice, Task 2 (1 site). isReplyBoundaryEver's walk is SLOT-DOC-BOUNDED, not " +
+  "record-bounded: it takes `body` (the target thread's own body slot, already resolved by its " +
+  "caller via bodyDocOf) and walks only that slot's runs -- bounded by one thread's reply count, " +
+  "the same cost class replyBlockRange already carries and was already admitted at this row. It " +
+  "fires only when a caller supplies `replyTo` (buildReplyRich's short-circuit: " +
+  "`replyTo !== undefined && !isReplyBoundaryEver(...)`), so it is gated behind the same " +
+  "once-per-user-action, never-per-keystroke boundary as its siblings. It cannot be folded into " +
+  "readReplies (the existing read-path site downstream of readThreads): readReplies skips " +
+  "tombstoned boundaries by design (default showDeleted semantics feed a materialized Reply[] " +
+  "for RENDERING), while isReplyBoundaryEver must see a tombstoned boundary as a legitimate " +
+  "in-reply-to target (spec §4 -- answering a turn that was, or is being concurrently, " +
+  "retracted) -- forcing showDeleted:true through the read path for a write-side validity check " +
+  "would change readReplies' own contract for every caller to serve one. Nor can it be folded " +
+  "into replyBlockRange, which explicitly filters `!r.deleted` and throws on a continuation id -- " +
+  "both wrong for this question (a tombstoned or non-open marker is exactly what must be told " +
+  "apart from a live boundary, not skipped or refused). " + RECLASSIFY_ON_EXPIRY;
 
 export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/editor/src/editor.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "audit row 2 -- decorationsProvider / walkBlocks, separately scheduled" },
@@ -91,7 +107,7 @@ export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/marginalia/src/annotations.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "swept in by the directory fence; not in the audit's keypress discussion -- migrate is the honest default until someone reads it" },
   { file: "packages/marginalia/src/annotations.ts", callee: "store.runs()", count: 2, rowClass: "migrate", receipt: "swept in by the directory fence; see above" },
   { file: "packages/marginalia/src/comments.ts", callee: "doc.markOps", count: 8, rowClass: "by-design", receipt: MARKOPS_SPLIT, expiresWith: "audit-row-1-fallback" },
-  { file: "packages/marginalia/src/comments.ts", callee: "store.runs()", count: 4, rowClass: "by-design", receipt: RUNS_SPLIT, expiresWith: "audit-row-1-fallback" },
+  { file: "packages/marginalia/src/comments.ts", callee: "store.runs()", count: 5, rowClass: "by-design", receipt: RUNS_SPLIT, expiresWith: "audit-row-1-fallback" },
   { file: "packages/marginalia/src/mentions.ts", callee: "doc.markOps", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; mentionableSeats is ADR 022's own named exemplar" },
   { file: "packages/marginalia/src/mentions.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; see above" },
   { file: "packages/view-dom/src/mount.ts", callee: "store.runs()", count: 9, rowClass: "migrate", receipt: "audit row 5 -- enumerateHostBindings paid one site via IslandReading.topLevelIslands; the remaining mount reads stay separately migratable" },

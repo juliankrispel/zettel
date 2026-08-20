@@ -89,6 +89,15 @@ export const markConfig: Readonly<Record<string, MarkTypeConfig>> = {
   parent: { startBias: "before", endBias: "after" },
   checked: { startBias: "before", endBias: "after" },
   start: { startBias: "before", endBias: "after" },
+  // A REFERENCE, not a style: like `link`/`parent`/`start`, this mark's value is meaningless if
+  // its anchor drifts onto a neighbour. Under DEFAULT_MARK_CONFIG's expanding bias, a [off,
+  // off+1) mark on a marker whose block is EMPTY resolves its end anchor to "doc-end" (there is
+  // no live position at off+1 yet), so the claim's live range silently GROWS to swallow whatever
+  // gets appended next -- a later, unrelated reply's marker included. Non-expanding pins both
+  // ends to the marker's own position: start.ref and end.ref both resolve to the marker's own
+  // id (verified 2026-08-20, reply-branches slice Task 2 fix round), matching the spec's own
+  // language ("in-reply-to" names ONE reply, never a range that can pick up a second by accident).
+  "in-reply-to": { startBias: "before", endBias: "after" },
 };
 export const configFor = (type: string): MarkTypeConfig => markConfig[type] ?? DEFAULT_MARK_CONFIG;
 
