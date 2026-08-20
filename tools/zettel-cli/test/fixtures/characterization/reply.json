@@ -1,6 +1,6 @@
 {
   "success-one-beat": {
-    "stdout": "replied to 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'julian' settle 'record.zettel'\n",
+    "stdout": "replied to 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
@@ -14,11 +14,12 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 2
     }
   },
   "success-three-beats": {
-    "stdout": "replied to 11.anVsaWFu · 3 beats as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'julian' settle 'record.zettel'\n",
+    "stdout": "replied to 11.anVsaWFu · 3 beats as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
@@ -42,11 +43,12 @@
     ],
     "normalized": {
       "times": 3,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 2
     }
   },
   "success-via-reply-handle": {
-    "stdout": "replied to 11.anVsaWFu via 13.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'julian' settle 'record.zettel'\n",
+    "stdout": "replied to 11.anVsaWFu via 13.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
@@ -60,11 +62,12 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 2
     }
   },
   "success-mention": {
-    "stdout": "replied to 11.anVsaWFu · summoned julian as cc/agent\nconversation ready to settle for cc/agent — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'cc/agent' settle 'record.zettel'\n",
+    "stdout": "replied to 11.anVsaWFu · summoned julian as cc/agent\nconversation ready to settle for cc/agent — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'cc/agent' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
@@ -78,7 +81,8 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 2
     }
   },
   "refuse-only-separators": {
@@ -89,7 +93,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-wrong-grain-block": {
@@ -100,7 +105,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   }
 }

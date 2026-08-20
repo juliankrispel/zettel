@@ -14,7 +14,8 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "success-unchanged-early-exit": {
@@ -25,7 +26,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "success-blast-radius": {
@@ -43,7 +45,8 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-object-placeholder": {
@@ -54,7 +57,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-table-markdown": {
@@ -65,7 +69,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   }
 }

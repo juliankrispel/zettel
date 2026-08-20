@@ -14,7 +14,8 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "success-set-retires-prior": {
@@ -32,7 +33,8 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "success-unset": {
@@ -50,7 +52,8 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-set-structural": {
@@ -61,7 +64,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-set-no-name": {
@@ -72,7 +76,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-unset-no-claim": {
@@ -83,7 +88,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-unset-ambiguous": {
@@ -94,7 +100,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-both-flags": {
@@ -105,7 +112,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   }
 }
