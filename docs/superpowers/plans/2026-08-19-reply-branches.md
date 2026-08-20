@@ -1308,7 +1308,39 @@ recording (new errors are yours; old ones are not, and neither may hide the othe
 
 ## Baselines (measured)
 
-*(Task 1 appends the numbers here.)*
+Measured 2026-08-20 in `.worktrees/reply-branches-spec` (branch `cc/reply-branches-spec`,
+HEAD `62738e91`), after additively mirroring the primary's `node_modules` (top-level symlink
+plus per-package `node_modules` trees rsync'd with relative symlinks intact; every `@zettel/*`
+entry under a tested package verified with `realpath` to resolve inside the worktree, not the
+primary — third-party deps like `preact`/`fast-check` correctly resolve through the shared
+top-level symlink into the primary's pnpm store, which is expected and outside the `@zettel/*`
+constraint).
+
+- `node_modules/.bin/vitest run packages/marginalia` (repo root):
+  **21 test files, 165 tests, all passed.**
+- `tools/zettel-cli`: `node --import tsx --test test/*.test.ts` (121 test files):
+  **1065 tests, 1065 pass, 0 fail.** Duration ~225.5s.
+- `tools/butler`: `node --test test/*.test.ts`:
+  **171 tests, 171 pass, 0 fail.** Duration ~18.7s.
+- `tools/newsprint`: the brief's `cd tools/newsprint; node_modules/.bin/vitest run` does not
+  work as written — `tools/newsprint` has no local `node_modules/.bin/vitest` (true in the
+  primary too, not a mirroring gap) and no local vitest config; the repo's *single* root
+  `vitest.config.ts` already covers `tools/newsprint/web/**/*.test.ts` alongside
+  `packages/*/src/**/*.test.ts` and `scripts/**/*.test.ts`. Ran instead from repo root:
+  `ZETTEL_NO_BROWSER=1 node_modules/.bin/vitest run tools/newsprint` →
+  **100 test files, 982 tests, all passed** (matches `find tools/newsprint/web -name
+  "*.test.ts" | wc -l` = 100 exactly, confirming the path filter actually scoped the run).
+  No reds observed at this (default, unparallelized-by-us) worker count; known pre-existing
+  reds at high worker counts (board row 70) were not provoked and were not chased — recording
+  presence, not fixing.
+- `node scripts/typecheck-all.mjs` (repo root):
+  **16 pre-existing errors, all in `tools/collab-proto` (src+test)** — `root (packages/* +
+  tools/newsprint)`: 0 errors; `zettel-cli`: 0 errors; `collab-proto (src+test)`: 16 errors
+  (implicit-`any` params in `append-vocabulary.test.ts`, an optional/required string mismatch
+  in `id-allocation-reload.test.ts`, an `unknown` alloc-parameter mismatch in
+  `reply-blocktype-roundtrip.test.ts`, and five missing-`kind` `ReplyBlock` literals in
+  `reply-render.test.ts`); `collab-proto (web)`: 0 errors. TOTAL: 16 errors. Pre-existing debt,
+  per the brief — not fixed or hidden here.
 
 ## Self-review notes (writing-time)
 
