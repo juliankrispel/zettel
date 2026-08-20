@@ -19,6 +19,11 @@ now does what its help already said — visible bug fixes included. When in doub
 - Receipts say `(in reply to reply=…)` when a reference was recorded.
 - The installed agent instructions gain item 9: name the reply your turn answers; top-level is
   a deliberate act. Consumer repos pick it up through the bootstrap staleness check.
+- `read --comments` groups a branch under its root: a turn indents one extra level, a deep
+  turn's line gains ` ↳ reply=<immediate-target>`, a reference naming no boundary this slot
+  ever held renders ` ↩ unresolved: reply=<raw>` at top level, and a hidden retracted root
+  renders as a `[retracted by …]  reply=<root>` placeholder with its turns beneath it. A
+  referenceless record's reading is unchanged, byte for byte.
 
 ## 0.36.3
 
