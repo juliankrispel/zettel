@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
+import { pidCompare, serializePositionId } from "../../../packages/model/src/ids.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
 import {
@@ -219,10 +220,19 @@ type ButlerReplayEvent =
       readonly file: string;
       readonly to: string;
       readonly mintingSeat: string | null;
+      // spec §7.2: WHY this seat is in the audience -- a direct @mention, standing branch
+      // membership, or today's thread-wide fallback for a referenceless turn. Lets a client
+      // policy (or a test) tell "you were named" from "you're on this branch" without re-deriving
+      // it from the txn bytes.
+      readonly via: "mention" | "branch" | "thread";
       readonly pointer: {
         readonly kind: "txns";
         readonly seat: string;
         readonly dir: string;
+        // The summoning turn's own serialized first-block marker id, and the thread it lives in
+        // -- both null when this frame carries no turn at all (a mention outside any thread).
+        readonly turn: string | null;
+        readonly threadHandle: string | null;
         readonly wakes: readonly { readonly file: string; readonly from: string | null }[];
         readonly manners: string;
         readonly mandate: string;
@@ -362,6 +372,46 @@ const threadKeysOf = (txn: unknown): readonly string[] => {
     }
   }
   return [...out];
+};
+
+// --- branch-derived routing (spec §7.2) -- the envelope fold, no doc ever materialized --------
+//
+// A turn the fold recognizes in ONE txn: the reply it minted (its own serialized first-block
+// marker id), the thread it lives in -- both the internal key `threadSubscribers` already keys
+// on and the wire-facing serialized handle a reader/CLI expects -- and the reply it answers,
+// null for a fresh, referenceless turn.
+interface Turn {
+  readonly threadKey: string;
+  readonly threadHandle: string;
+  readonly reply: string;
+  readonly parent: string | null;
+}
+// EVERY turn this fold has ever recorded for a thread, live or not: a retracted turn keeps its
+// entry (just `live: false`), which is what lets a later reference THROUGH it still resolve --
+// the same "boundaries this slot has ever held" shape `Thread.replyBoundaries` gives
+// `foldBranches`, without a second set to keep in sync.
+interface StoredTurn { readonly author: string; readonly parent: string | null; live: boolean }
+
+const idOf = (value: unknown): { agent: string; counter: number } | null => {
+  const v = value as { agent?: unknown; counter?: unknown } | null;
+  return typeof v?.agent === "string" && typeof v.counter === "number" ? { agent: v.agent, counter: v.counter } : null;
+};
+
+const islandIdOf = (step: unknown): { agent: string; counter: number } | null =>
+  idOf((step as { islandId?: unknown } | null)?.islandId);
+
+const threadKeyOf = (id: { agent: string; counter: number }): string => `${id.agent}\0${id.counter}`;
+
+// The first run's own leading position: a marker's or inline-object's `id`, or a text run's
+// `startId`. Real builder traffic always opens a reply's content with its marker (the envelope-
+// fold table: "the FIRST marker in that content is the turn's boundary"); this reads whatever
+// kind actually sits there so a malformed/legacy insert (no marker at all -- pre-dating this
+// slice, or a hand-built fixture) still yields a turn rather than silently dropping traffic the
+// record itself already accepted. Same defensive, never-throw posture as `threadKeysOf`.
+const leadingIdOf = (run: unknown): { agent: string; counter: number } | null => {
+  const r = run as { kind?: unknown; id?: unknown; startId?: unknown } | null;
+  if (!r || typeof r !== "object") return null;
+  return idOf(r.kind === "text" ? r.startId : r.id);
 };
 
 const eventFrame = (e: ButlerEvent): string => `event: ${e.event}\ndata: ${JSON.stringify(e)}\n\n`;
@@ -582,6 +632,15 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   // replies in that thread are notifications too. This is derived, ephemeral routing
   // state: the record remains the source of truth and a restart rebuilds it below.
   const threadSubscribers = new Map<string, Set<string>>();
+  // Branch-derived routing state (spec §7.2), folded from the envelope alone. `threadTurns` is
+  // keyed by thread (the same internal key `threadSubscribers` uses); each thread's own map is
+  // keyed by the turn's own serialized reply id, matching `Thread.replyBoundaries`/`Reply.handle`
+  // byte-for-byte so an `in-reply-to` mark's value (a real target handle) and a turn's own
+  // recorded key always compare equal. `threadResolved` mirrors the same pidCompare-LWW register
+  // `readThreads` computes from `props.resolved`, replayed from `setResolved` island ops rather
+  // than read off a materialized doc.
+  const threadTurns = new Map<string, Map<string, StoredTurn>>();
+  const threadResolved = new Map<string, { value: boolean; opId: { agent: string; counter: number } }>();
   const seenEvents = new Set<string>();
   const epoch = opts.epoch;
   let nextEventSeq = 1;
@@ -605,10 +664,12 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     }
   };
 
-  const pointerFor = (file: string, mintingSeat: string | null, seat: string): MentionPointer => ({
+  const pointerFor = (file: string, mintingSeat: string | null, seat: string, turn: Turn | null): MentionPointer => ({
     kind: "txns",
     seat,
     dir: servedDocDir,
+    turn: turn?.reply ?? null,
+    threadHandle: turn?.threadHandle ?? null,
     wakes: [{ file, from: mintingSeat }],
     manners:
       "Respond to the thread(s) named by this summons, then reconcile every thread involving this seat " +
@@ -630,6 +691,125 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     }
   };
 
+  // THE ENVELOPE FOLD (spec §7.2). Mutates `threadTurns`/`threadResolved` as it reads -- folding
+  // IS recording, the same way `subscribe` folds mentions into `threadSubscribers` above. Returns
+  // the turn THIS txn minted (the first new-turn-shaped splice among its ops, matching "one reply
+  // per txn" for every builder), or null when the txn minted none -- a resolve/reopen/retract/
+  // comment txn among them. QUARANTINE, NOT THROW: an op this fold cannot read (missing ids, a
+  // foreign shape) contributes nothing to state and is skipped, never thrown -- `threadKeysOf`'s
+  // own posture.
+  const turnOf = (txn: unknown, mintingSeat: string | null): Turn | null => {
+    const ops = (txn as { ops?: unknown } | null)?.ops;
+    if (!Array.isArray(ops)) return null;
+    let found: Turn | null = null;
+    for (const op of ops) {
+      const o = op as {
+        op?: unknown; path?: unknown; deleteIds?: unknown; reviveIds?: unknown;
+        insert?: { content?: unknown }; islandId?: unknown; change?: unknown;
+      } | null;
+      if (!o || typeof o !== "object") continue;
+
+      if (o.op === "island") {
+        const change = o.change as { kind?: unknown; id?: unknown; value?: unknown } | null;
+        if (change && change.kind === "setResolved") {
+          const islandId = idOf(o.islandId);
+          const opId = idOf(change.id);
+          if (islandId && opId) {
+            const key = threadKeyOf(islandId);
+            const prior = threadResolved.get(key);
+            const candidate = { value: change.value === true, opId };
+            if (!prior || pidCompare(opId, prior.opId) > 0) threadResolved.set(key, candidate);
+          }
+        }
+        continue;
+      }
+
+      // NOT gated on `o.op === "splice"`: `threadKeysOf` (above) never checks that discriminator
+      // either, and a pre-existing hand-built fixture (butler.test.ts's `threadReplyBytes`) omits
+      // it entirely. Anything that is not the "island" shape just handled, and that carries a
+      // `path` naming a known island, is treated as splice-shaped -- a real "mark" op falls
+      // through here harmlessly (no `insert`/`deleteIds`/`reviveIds` of its own to match).
+      const path = o.path;
+      const islandId = Array.isArray(path) && path.length > 0 ? islandIdOf(path[0]) : null;
+      if (!islandId) continue;
+      const key = threadKeyOf(islandId);
+      const turns = threadTurns.get(key) ?? new Map<string, StoredTurn>();
+      threadTurns.set(key, turns);
+
+      // Liveness (Q3 -- live turns only): a deleteIds/reviveIds naming a turn this fold already
+      // knows flips it dead/live again. An id naming anything else (ordinary prose) matches no
+      // stored turn and is a silent no-op, same as `threadKeysOf`'s defensive posture.
+      for (const del of Array.isArray(o.deleteIds) ? o.deleteIds : []) {
+        const id = idOf(del);
+        const stored = id ? turns.get(serializePositionId(id)) : undefined;
+        if (stored) stored.live = false;
+      }
+      for (const rev of Array.isArray(o.reviveIds) ? o.reviveIds : []) {
+        const id = idOf(rev);
+        const stored = id ? turns.get(serializePositionId(id)) : undefined;
+        if (stored) stored.live = true;
+      }
+
+      const content = o.insert?.content;
+      if (found === null && Array.isArray(content) && content.length > 0) {
+        const leading = leadingIdOf(content[0]);
+        if (leading) {
+          const reply = serializePositionId(leading);
+          // The parent: an in-reply-to mark op in the SAME txn, under the SAME path -- bound by
+          // txn locality (spec: every builder mints its carrier alongside the reply's own splice).
+          let parent: string | null = null;
+          for (const op2 of ops) {
+            const m = op2 as { op?: unknown; markOp?: { type?: unknown; value?: unknown }; path?: unknown } | null;
+            if (!m || m.op !== "mark" || m.markOp?.type !== "in-reply-to") continue;
+            const mPath = m.path;
+            const mIslandId = Array.isArray(mPath) && mPath.length > 0 ? islandIdOf(mPath[0]) : null;
+            if (mIslandId && threadKeyOf(mIslandId) === key && typeof m.markOp?.value === "string") {
+              parent = m.markOp.value;
+              break;
+            }
+          }
+          if (!turns.has(reply)) turns.set(reply, { author: mintingSeat ?? "", parent, live: true });
+          found = { threadKey: key, threadHandle: serializePositionId(islandId), reply, parent };
+        }
+      }
+    }
+    return found;
+  };
+
+  // Walk `parent` pointers to this turn's root, quarantining a cycle/self-reference/dangling
+  // reference to the turn itself -- mirrors `branches.ts`'s own `rootOf` (Task 4), minus its
+  // dangling-target special case: a retracted turn's entry SURVIVES in `threadTurns` (just
+  // `live: false`), so walking through it needs no separate "boundaries ever held" set.
+  const rootOf = (threadKey: string, start: string): string => {
+    const turns = threadTurns.get(threadKey);
+    if (!turns) return start;
+    const seen = new Set<string>([start]);
+    let cur = start;
+    const hopCap = turns.size + 1;
+    let hops = 0;
+    for (;;) {
+      const info = turns.get(cur);
+      const parent = info ? info.parent : null;
+      if (parent === null) return cur;
+      if (hops++ > hopCap || seen.has(parent) || !turns.has(parent)) return start;
+      seen.add(parent);
+      cur = parent;
+    }
+  };
+
+  // Seats that authored a LIVE turn anywhere in `root`'s branch, root included -- the envelope
+  // twin of `branchMembers` (spec §3.4/§7.2). The caller gates on `!isResolved`, mirroring
+  // `branches.ts`'s own EMPTY-when-resolved rule, so this stays a pure membership read.
+  const membersOf = (threadKey: string, root: string): readonly string[] => {
+    const turns = threadTurns.get(threadKey);
+    if (!turns) return [];
+    const seats = new Set<string>();
+    for (const [id, info] of turns) if (info.live && rootOf(threadKey, id) === root) seats.add(info.author);
+    return [...seats];
+  };
+
+  const isResolved = (threadKey: string): boolean => threadResolved.get(threadKey)?.value === true;
+
   const offerTxn = (name: string): void => {
     if (!name.endsWith(".json") || seenEvents.has(name)) return;
     if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
@@ -638,14 +818,27 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     const mintingSeat = mintingSeatOf(txn);
     publish({ event: "txn", file: name, mintingSeat });
     const directMentions = mentionedSeats(txn);
-    const recipients = new Set(directMentions);
-    for (const thread of threadKeysOf(txn))
-      for (const seat of threadSubscribers.get(thread) ?? []) recipients.add(seat);
+    const recipients = new Map<string, "mention" | "branch" | "thread">();
+    for (const to of directMentions) recipients.set(to, "mention");
+    const turn = turnOf(txn, mintingSeat); // the envelope fold -- also records this txn's turn state
+    if (turn !== null && !isResolved(turn.threadKey)) {
+      if (turn.parent !== null) {
+        for (const seat of membersOf(turn.threadKey, rootOf(turn.threadKey, turn.reply)))
+          if (!recipients.has(seat)) recipients.set(seat, "branch");
+      } else {
+        // Pin B, ruled: a REFERENCELESS turn keeps today's thread-wide routing (B-G10); a
+        // REFERENCED turn does NOT reach mention-granted subscribers who never spoke -- the
+        // chosen silencing, spec §7.2, gated by B-G6's fixture arm.
+        for (const seat of threadSubscribers.get(turn.threadKey) ?? [])
+          if (!recipients.has(seat)) recipients.set(seat, "thread");
+      }
+    }
+    recipients.delete(mintingSeat ?? ""); // the self-skip -- the one rule against a runaway
     // Subscribe after collecting recipients so a direct mention emits exactly one frame,
     // even though it becomes a subscriber for every later reply in this transaction's thread.
     subscribe(txn, directMentions);
-    for (const to of recipients) {
-      publish({ event: "mention", file: name, to, mintingSeat, pointer: pointerFor(name, mintingSeat, to) });
+    for (const [to, via] of recipients) {
+      publish({ event: "mention", file: name, to, mintingSeat, via, pointer: pointerFor(name, mintingSeat, to, turn) });
     }
   };
 
@@ -654,6 +847,7 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     seenEvents.add(name);
     const txn = parseTxn(txnsDir, name);
     subscribe(txn, mentionedSeats(txn));
+    turnOf(txn, mintingSeatOf(txn)); // fold the same per-txn update -- membership survives restart
   }
   let eventWatcher: FSWatcher | undefined;
   let eventTimer: ReturnType<typeof setInterval> | undefined;
