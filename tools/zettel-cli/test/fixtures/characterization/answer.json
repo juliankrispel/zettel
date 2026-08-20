@@ -1,6 +1,6 @@
 {
   "success-thread-handle": {
-    "stdout": "answered 11.anVsaWFu in 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'julian' settle 'record.zettel'\n",
+    "stdout": "answered 11.anVsaWFu in 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
@@ -14,11 +14,12 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 2
     }
   },
   "success-reply-handle": {
-    "stdout": "answered 13.anVsaWFu in 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'julian' settle 'record.zettel'\n",
+    "stdout": "answered 13.anVsaWFu in 11.anVsaWFu as julian\nconversation ready to settle for julian — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'julian' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
@@ -32,11 +33,12 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 2
     }
   },
   "success-wake-file": {
-    "stdout": "answered julian.29-43.json in 11.anVsaWFu as cc/agent\nconversation ready to settle for cc/agent — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import /Users/juliankrispel/projects/zettel/node_modules/.pnpm/tsx@4.23.1/node_modules/tsx/dist/loader.mjs /Users/juliankrispel/projects/zettel/.worktrees/sw-slice-two-spec/tools/zettel-cli/src/index.ts --agent 'cc/agent' settle 'record.zettel'\n",
+    "stdout": "answered julian.29-43.json in 11.anVsaWFu as cc/agent\nconversation ready to settle for cc/agent — no unanswered turns remain\nafter assigned work is complete, reported, or explicitly deferred, declare it: node --import «TSX_LOADER» «CLI_ENTRY» --agent 'cc/agent' settle 'record.zettel'\n",
     "stderr": "",
     "exit": 0,
     "txns": [
@@ -50,7 +52,8 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 2
     }
   },
   "refuse-unresolvable": {
@@ -61,7 +64,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-builder-kind": {
@@ -72,7 +76,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   }
 }

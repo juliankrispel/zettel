@@ -14,7 +14,8 @@
     ],
     "normalized": {
       "times": 1,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "success-multi": {
@@ -37,7 +38,8 @@
     ],
     "normalized": {
       "times": 2,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-duplicate-handle": {
@@ -48,7 +50,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-no-such-handle": {
@@ -59,7 +62,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   },
   "refuse-liveness-blocked": {
@@ -70,7 +74,8 @@
     "doors": [],
     "normalized": {
       "times": 0,
-      "stalenessLines": 0
+      "stalenessLines": 0,
+      "selfPaths": 0
     }
   }
 }

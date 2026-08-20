@@ -156,8 +156,16 @@ differential shape:
 2. **Golden captures, recorded at the merge base and committed frozen** (`fixtures:` commit):
    per scenario — stdout, stderr, exit code, and the full `txns/` listing with each file's
    bytes after normalization.
-3. **Normalizations, exactly two, named and closed — and ACCOUNTED (Pin 1, ruled
-   2026-08-19):**
+3. **Normalizations, named and closed — and ACCOUNTED (Pin 1, ruled 2026-08-19).**
+   *(Amended 2026-08-20, post-merge: "exactly two" became exactly THREE. The first
+   cross-checkout replay — main's, after the merge — redded 7 reply/answer scenarios whose txn
+   bytes were byte-identical to the goldens: the settle recipe in those receipts embeds
+   `cliInvocation()`'s absolute loader/entry paths, location-dependent output BY DESIGN. The
+   harness now tokenizes its own two invocation strings (`«TSX_LOADER»`, `«CLI_ENTRY»`),
+   anchored to the exact resolved constants, counted as `normalized.selfPaths` and asserted
+   like the other strips. Any other absolute path in a capture still fails. The goldens were
+   regenerated once for this — the reviewed diff shows only tokenization and the new count
+   field, zero txn-byte changes.)*
    - `meta.time` stripped (wall-clock per process spawn — `doors-converge`'s own reasoning;
      note `init` needs no strip: its time is a claimed literal `0`, so `init` compares
      byte-exact including time);
