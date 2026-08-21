@@ -1252,16 +1252,21 @@ const composer = createComposer({
       // Optional chaining here used to turn a pre-ready writer into a silent successful send:
       // the composer cleared its local draft even though no transaction was minted.
       if (writer === null) return false;
-      writer.replyBlocks(handle, blocks);
+      // `replyTarget ?? undefined`, never `?? ""`: `null` (no turn targeted) becomes `undefined`
+      // (top-level, exactly as every send before this slice), which is a real absence -- an
+      // empty string would be a fabricated handle no reply ever carries.
+      writer.replyBlocks(handle, blocks, replyTarget ?? undefined);
     } catch (err) {
       if (!(err instanceof MintRefusedError)) throw err;
       reportRefusal();
       // RE-THROW: `composer.ts`'s `doSend` clears the textarea and refocuses ONLY after this
       // callback returns normally -- letting the refusal escape here (as it always did, silently,
       // before this fix) is what keeps a refused reply's draft on screen instead of clearing a
-      // send that never reached the record.
+      // send that never reached the record. `replyTarget` stays set for the same reason: a
+      // refused send has not answered anything yet.
       throw err;
     }
+    replyTarget = null;
   },
 });
 
@@ -1306,6 +1311,13 @@ const viewFor = (doc: Doc, handle: string): ThreadView | null => {
 let turnEditor: TurnEditor | null = null;
 let editingHandle: string | null = null;
 
+// The composer's target for its NEXT send (Task 9, reply-branches slice): a turn's own "Reply"
+// control sets this to that turn's handle; the thread-bottom composer sends `replyTo=undefined`
+// (top-level, unchanged) whenever this is `null`. Cleared on a successful send and whenever the
+// thread this belongs to stops being the open one (a different thread opens, or the pane
+// closes) -- a target surviving either would answer a turn that is no longer on screen.
+let replyTarget: string | null = null;
+
 const closeTurnEditor = (): void => {
   turnEditor?.destroy();
   turnEditor = null;
@@ -1337,6 +1349,7 @@ const closeTurnEditor = (): void => {
  */
 const showThread = (handle: string): void => {
   activeHandle = handle;
+  replyTarget = null; // a target from whatever thread was open before must not follow the switch
   setPaneStack(pushStack(showRoot(paneStack, "comments"), { kind: "thread", root: "comments", handle }));
   paintPane();
 };
@@ -1345,6 +1358,7 @@ const closeActiveThread = (): void => {
   closeTurnEditor();
   editingHandle = null;
   activeHandle = null;
+  replyTarget = null;
   if (closeThreadInMount !== null) closeThreadInMount();
   else paintPane();
   // POP, NOT CLOSE. Leaving a thread returns to the list it was pushed from -- that is the whole
@@ -1370,6 +1384,7 @@ const paintPane = (): void => {
       catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
     onEdit: (handle) => { closeTurnEditor(); editingHandle = handle; paintPane(); },
+    onReplyTarget: (handle) => { replyTarget = handle; composer.focus(); },
     // BOTH of these DELEGATE to the mounted editor rather than doing the work themselves, and
     // that is a correctness rule, not a tidiness one.
     //

@@ -25,6 +25,8 @@ export interface RenderPaneOpts {
   readonly onSaveEdit?: (handle: string) => void;
   readonly onCancelEdit?: () => void;
   readonly onTurnReplaced?: (handle: string) => void;
+  /** A turn's own "Reply" control fired: the composer's next send should answer THIS handle. */
+  readonly onReplyTarget?: (handle: string) => void;
 }
 
 export { TURN_EDIT_HOST_CLASS } from "./pane-view.tsx";
@@ -56,9 +58,14 @@ const repliesHost = (body: HTMLElement): HTMLElement => {
   return replies;
 };
 
+// NOT `:scope > .turn` any more: a branch's turns (Task 9) nest one level inside
+// `.branch[data-branch-root]`, so a direct-children-only query would miss every one of them --
+// `existingHandles` would never see a branch turn as already-present, and it would replay the
+// arrival transition on it every single repaint. Descendant reach costs nothing here: `.turn` is
+// this component's own row class, painted nowhere else in the pane.
 const replyNodes = (host: HTMLElement): ReadonlyMap<string, HTMLElement> => {
   const nodes = new Map<string, HTMLElement>();
-  for (const node of host.querySelectorAll<HTMLElement>(":scope > .turn[data-reply]")) {
+  for (const node of host.querySelectorAll<HTMLElement>(".turn[data-reply]")) {
     const handle = node.dataset["reply"];
     if (handle !== undefined) nodes.set(handle, node);
   }
@@ -83,7 +90,7 @@ export const renderPane = (opts: RenderPaneOpts): void => {
 
   render(h(PaneContextView, { view: opts.view }), context);
   render(h(PaneRepliesView, {
-    replies: opts.view.thread.replies,
+    thread: opts.view.thread,
     opts,
     existingHandles,
     animateNew: sameThread,

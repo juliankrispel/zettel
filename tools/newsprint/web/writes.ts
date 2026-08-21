@@ -124,7 +124,12 @@ export interface WriteDeps {
 
 export interface Writer {
   comment(from: number, to: number): string;
-  replyBlocks(handle: string, blocks: readonly ReplyInputBlock[]): void;
+  // `replyTo` (reply-branches slice, Task 9): the handle this reply answers, forwarded verbatim
+  // to the Client's own `replyBlocks` -- absent (`undefined`) means "top-level," exactly as
+  // every call site before this slice already sends. Never coerce a caller's "no target" to an
+  // empty string here (house law: absence refuses, never substitutes) -- `undefined` is the only
+  // spelling of absence this door accepts.
+  replyBlocks(handle: string, blocks: readonly ReplyInputBlock[], replyTo?: string): void;
   resolve(handle: string): void;
   reopen(handle: string): void;
   image(src: string, alt: string, afterBlock?: string): string;
@@ -245,9 +250,11 @@ export const createWriter = (deps: WriteDeps): Writer => {
       postAndApply(file);
       return handle;
     },
-    replyBlocks(handle, blocks) {
+    replyBlocks(handle, blocks, replyTo) {
       ensureFlushed();
-      const file = client.replyBlocks(handle, parseMentions(blocks, deps.mentionableSeats?.() ?? []), "editor/replyBlocks");
+      const file = client.replyBlocks(
+        handle, parseMentions(blocks, deps.mentionableSeats?.() ?? []), "editor/replyBlocks", undefined, replyTo,
+      );
       postAndApply(file);
     },
     resolve(handle) {
