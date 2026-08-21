@@ -27,6 +27,14 @@ export interface RenderPaneOpts {
   readonly onTurnReplaced?: (handle: string) => void;
   /** A turn's own "Reply" control fired: the composer's next send should answer THIS handle. */
   readonly onReplyTarget?: (handle: string) => void;
+  /**
+   * The branch root a live working claim named (reply-branches slice, Task 10) -- the caller
+   * (main.ts's `paintPane`) resolves this from `enrichedWorkingClaims`, the same derivation the
+   * pane header's `agentWorkFor` already reads. `undefined`/`null` both mean "no row to place a
+   * spinner on": either nothing is working in this thread, or the claim carried no branch at all
+   * (an older CLI) and the header's own compat spinner speaks for it instead.
+   */
+  readonly workingBranch?: string | null;
 }
 
 export { TURN_EDIT_HOST_CLASS } from "./pane-view.tsx";

@@ -23,7 +23,13 @@ const responseFailure = (action: string, response: Response): Error =>
 
 export const markWorking = async (
   butler: string | null,
-  body: { seat: string; thread: string; file: string },
+  // `branch` is optional and string-or-absent (reply-branches slice, Task 10): the caller resolves
+  // the answered turn's reply= address to its branch ROOT before calling in, and passes nothing
+  // when there is none to resolve (thread-level wake, or a reply the fold could not place) --
+  // `JSON.stringify` below already drops an `undefined` property, so an omitted branch reaches the
+  // butler exactly as it did before this field existed (the compat roundtrip butler.test.ts and
+  // branch-routing.test.ts both pin).
+  body: { seat: string; thread: string; file: string; branch?: string },
   strict = false,
 ): Promise<void> => {
   if (butler === null) return;

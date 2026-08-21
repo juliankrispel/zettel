@@ -266,3 +266,62 @@ test("a referenceless thread renders zero .branch containers and no controls bey
   expect(host.querySelectorAll("[aria-label='Go to the turn this replies to']")).toHaveLength(0);
   expect(host.querySelectorAll("[aria-label='Reply']")).toHaveLength(4);
 });
+
+// Task 10 (reply-branches slice): the per-branch working indicator. `workingBranch` is
+// `RenderPaneOpts`'s own field (the caller resolves a raw claim's `branch` before reaching
+// here) -- these gates own the ROW half of the spinner; pane.test.ts owns the header half (the
+// retired avatar card, and its one compat fallback when no branch is known at all).
+test("a working claim with a known branch renders exactly one spinner, on the branch root's row", () => {
+  const c = seatFixture();
+  const nextTime = timeSeq();
+  const a = c.comment(1, 7, "test", nextTime()).handle;
+  const b = c.comment(20, 26, "test", nextTime()).handle;
+  buildPlain(c, a, nextTime); // control sibling: nothing here should ever spin
+  const { r0 } = buildChain(c, b, nextTime);
+
+  const { host, paneA, paneB } = twoPaneHost();
+  renderPane({ view: viewOf(c, a), paneEl: paneA, workingBranch: null, ...noop });
+  renderPane({ view: viewOf(c, b), paneEl: paneB, workingBranch: r0, ...noop });
+
+  // CARDINALITY across the whole host, exactly like the branch-grouping gates above: the control
+  // sibling (thread A, no working claim at all) proves the spinner is not some ambient "first
+  // turn" default, and the single spinner that IS present must land on thread B's own root row.
+  const spinners = host.querySelectorAll(".working-spinner");
+  expect(spinners).toHaveLength(1);
+  expect(spinners[0]!.closest("[data-reply]")?.getAttribute("data-reply")).toBe(r0);
+});
+
+// A branch turn OTHER than the root can be the one that summoned the claim (any member's mention
+// wakes the same branch), but `markWorking` always resolves to the ROOT (branchRootFor,
+// zettel-cli/src/index.ts) -- so the spinner belongs on r0's row even when r1 is the turn a human
+// would think of as "the latest one". Proves placement follows the claimed branch, not "whichever
+// row is newest".
+test("the spinner follows the claimed branch root even when a later turn exists in that branch", () => {
+  const c = seatFixture();
+  const nextTime = timeSeq();
+  const b = c.comment(20, 26, "test", nextTime()).handle;
+  const { r0, r1 } = buildChain(c, b, nextTime);
+
+  const el = document.createElement("div");
+  document.body.append(el);
+  renderPane({ view: viewOf(c, b), paneEl: el, workingBranch: r0, ...noop });
+
+  expect(el.querySelectorAll(".working-spinner")).toHaveLength(1);
+  expect(el.querySelector(`[data-reply="${r0}"] .working-spinner`)).not.toBeNull();
+  expect(el.querySelector(`[data-reply="${r1}"] .working-spinner`)).toBeNull();
+});
+
+test("a working claim with no branch renders no row spinner at all (the header carries it instead)", () => {
+  const c = seatFixture();
+  const nextTime = timeSeq();
+  const a = c.comment(1, 7, "test", nextTime()).handle;
+  const b = c.comment(20, 26, "test", nextTime()).handle;
+  buildPlain(c, a, nextTime);
+  buildChain(c, b, nextTime);
+
+  const { host, paneA, paneB } = twoPaneHost();
+  renderPane({ view: viewOf(c, a), paneEl: paneA, ...noop }); // workingBranch omitted entirely
+  renderPane({ view: viewOf(c, b), paneEl: paneB, workingBranch: null, ...noop });
+
+  expect(host.querySelectorAll(".working-spinner")).toHaveLength(0);
+});

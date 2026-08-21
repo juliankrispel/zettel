@@ -16,7 +16,7 @@ import { registerGlossIsland } from "@zettel/island-gloss";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
-import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
+import { readThreads, seatsInDoc, mentionedSeats, foldBranches } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
@@ -182,6 +182,25 @@ const wakeContextFromFile = (dir: string, file: string, doc: Doc): WakeContext =
 // THE refusal predicate, stated once. `comment` throws on it; `--handles` still prints the marker
 // handle because the handle names the block, while the write verb owns this refusal.
 const commentable = (r: { readonly from: number; readonly to: number }): boolean => r.to > r.from;
+
+// Resolves a wake's reply= address to the branch it belongs to's ROOT (reply-branches slice, Task
+// 10): `markWorking`'s branch claim has to name the root, not the turn that happened to summon
+// this wake, so a spinner placed on ANY turn in the branch lands on the same row no matter which
+// member's mention woke this seat -- `foldBranches`'s own `rootHandle` is exactly that identity.
+// Null is the "nothing to resolve" state and travels the same way `markWorking`'s own `branch`
+// field does: a thread-level wake (no reply= at all) or a reply the fold can no longer place
+// (thread since deleted, e.g.) sends no branch, which is the pre-Task-10 shape every older CLI
+// still produces.
+const branchRootFor = (doc: Doc, threadHandle: string, replyHandle: string | null): string | null => {
+  if (replyHandle === null) return null;
+  const thread = readThreads(doc, { showDeleted: true }).find((t) => t.handle === threadHandle);
+  if (thread === undefined) return null;
+  for (const branch of foldBranches(thread)) {
+    if (branch.rootHandle === replyHandle) return branch.rootHandle;
+    if (branch.turns.some((turn) => turn.reply.handle === replyHandle)) return branch.rootHandle;
+  }
+  return null;
+};
 
 // ---- verbs -----------------------------------------------------------------
 
@@ -1101,11 +1120,13 @@ const cmdAttend = async (
       const newest = wakes.at(-1);
       if (newest !== undefined) await acknowledgeSeat(server, seat, newest.file);
       for (const wake of wakes) {
-        const context = wakeContextFromFile(recordDir, wake.file, clientFor(recordDir, seat).doc);
+        const wakeDoc = clientFor(recordDir, seat).doc;
+        const context = wakeContextFromFile(recordDir, wake.file, wakeDoc);
         if (context.thread === null) {
           throw new Error(`wake ${wake.file} does not identify a comment thread; no working claim was made`);
         }
-        await markWorking(server, { seat, thread: context.thread, file: wake.file }, true);
+        const branch = branchRootFor(wakeDoc, context.thread, context.reply);
+        await markWorking(server, { seat, thread: context.thread, file: wake.file, ...(branch === null ? {} : { branch }) }, true);
       }
     },
     settlement: async () => settlementStatus(clientFor(recordDir, seat).doc, seat),
@@ -1366,8 +1387,12 @@ const cmdStat = (dir: string): void => {
 const printWake = async (
   dir: string, self: string, wake: Wake, json: boolean, butler: string | null, resume: string | null,
 ): Promise<void> => {
-  const ctx = wakeContextFromFile(dir, wake.file, clientFor(dir, self).doc);
-  if (ctx.thread !== null) await markWorking(butler, { seat: self, thread: ctx.thread, file: wake.file });
+  const doc = clientFor(dir, self).doc;
+  const ctx = wakeContextFromFile(dir, wake.file, doc);
+  if (ctx.thread !== null) {
+    const branch = branchRootFor(doc, ctx.thread, ctx.reply);
+    await markWorking(butler, { seat: self, thread: ctx.thread, file: wake.file, ...(branch === null ? {} : { branch }) });
+  }
   if (json) {
     console.log(JSON.stringify({
       event: "wake", dir, seat: self, file: wake.file, from: wake.from, thread: ctx.thread, reply: ctx.reply,

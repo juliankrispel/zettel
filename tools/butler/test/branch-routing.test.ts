@@ -112,11 +112,18 @@ interface MentionFrame {
 
 // A single, unnamed observer connection: `publish()` broadcasts every frame to every open
 // socket regardless of `?as=`, so one anonymous reader sees the whole audience for every file.
-const openObserver = async (): Promise<{ txns: string[]; frames: MentionFrame[]; close: () => void }> => {
+//
+// `working` (Task 10) collects each `event: working` frame's full snapshot array, same shape
+// butler.test.ts's own observer already uses for the pre-branches claim roundtrip -- this file
+// adds the branch-carrying half of that same roundtrip rather than duplicating a second harness.
+const openObserver = async (): Promise<{
+  txns: string[]; frames: MentionFrame[]; working: unknown[][]; close: () => void;
+}> => {
   const ctrl = new AbortController();
   const res = await fetch(`${base}/events`, { signal: ctrl.signal });
   const txns: string[] = [];
   const frames: MentionFrame[] = [];
+  const working: unknown[][] = [];
   const reader = res.body!.getReader();
   void (async () => {
     const dec = new TextDecoder();
@@ -136,11 +143,13 @@ const openObserver = async (): Promise<{ txns: string[]; frames: MentionFrame[];
           }
           const mentionMatch = /^event: mention\ndata: (.*)$/m.exec(frame);
           if (mentionMatch) frames.push(JSON.parse(mentionMatch[1]!) as MentionFrame);
+          const workingMatch = /^event: working\ndata: (.*)$/m.exec(frame);
+          if (workingMatch) working.push(JSON.parse(workingMatch[1]!) as unknown[]);
         }
       }
     } catch { /* aborted */ }
   })();
-  return { txns, frames, close: () => ctrl.abort() };
+  return { txns, frames, working, close: () => ctrl.abort() };
 };
 
 const post = async (file: TxnFile): Promise<void> => {
@@ -474,4 +483,50 @@ test("startup replay folds branch membership from the record, not from live traf
   assert.deepEqual(frames.map((f) => f.to).sort(), ["cc/codex", "julian", "nik"]);
   assert.ok(frames.every((f) => f.via === "branch"), "membership frames are via=\"branch\"");
   assert.ok(!frames.some((f) => f.to === "cc/scribe"), "the retracted pre-existing turn's author stays excluded (liveness also survives restart)");
+});
+
+// Task 10 (reply-branches slice): `/working`'s `branch` field is advisory placement for the
+// pane's spinner, never something the butler routes on -- so this pair only has to prove the
+// broadcast carries whatever the CLI sent, verbatim, in both directions: present and (the
+// compat arm an older CLI still exercises) entirely absent.
+test("POST /working with branch: the broadcast claim carries it verbatim", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const watcher = await openObserver();
+  t.after(watcher.close);
+
+  const claim = await fetch(`${base}/working`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "cc/codex", thread: "julian.0", file: "cc/codex.0.json", branch: "julian.1" }),
+  });
+  assert.equal(claim.status, 200);
+
+  await until(() => watcher.working.some((w) => w.length === 1));
+  const latest = watcher.working.at(-1) as { seat: string; thread: string; file: string; branch?: string }[];
+  assert.equal(latest.length, 1);
+  assert.equal(latest[0]!.seat, "cc/codex");
+  assert.equal(latest[0]!.thread, "julian.0");
+  assert.equal(latest[0]!.file, "cc/codex.0.json");
+  assert.equal(latest[0]!.branch, "julian.1", "branch travels through the broadcast unchanged");
+});
+
+test("POST /working without branch: the claim still roundtrips (older-CLI compat)", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const watcher = await openObserver();
+  t.after(watcher.close);
+
+  const claim = await fetch(`${base}/working`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "cc/codex", thread: "julian.0", file: "cc/codex.0.json" }),
+  });
+  assert.equal(claim.status, 200);
+
+  await until(() => watcher.working.some((w) => w.length === 1));
+  const latest = watcher.working.at(-1) as { seat: string; thread: string; file: string; branch?: string }[];
+  assert.equal(latest.length, 1);
+  assert.equal(latest[0]!.seat, "cc/codex");
+  assert.equal("branch" in latest[0]!, false, "an omitted branch stays omitted -- never a null or empty-string stand-in");
 });

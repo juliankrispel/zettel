@@ -45,6 +45,31 @@ describe("agent work state", () => {
     });
   });
 
+  test("a seat has the next move in a branch, not in a thread", () => {
+    const { human, handle, wake } = assigned();
+    // `wake` is the thread's root turn (no reply= of its own). A second, REFERENCED turn from
+    // cc/codex roots a branch at it -- `foldBranches`'s own identity, not a handle this test
+    // invents -- and the working claim carries THAT root, exactly as `branchRootFor`
+    // (zettel-cli/src/index.ts, Task 10) resolves it before calling `markWorking`.
+    const rootHandle = readThreads(human.doc)[0]!.replies[0]!.handle;
+    const agent = new Client("cc/codex", base, human.files());
+    agent.replyMarkdown(handle, "On it.", "test", 102, [], rootHandle);
+    const claims: AgentWorkClaim[] = [
+      { seat: "cc/codex", thread: handle, file: wake.name, since: 10, branch: rootHandle },
+    ];
+
+    const view = deriveAgentWork(readThreads(agent.doc)[0]!, claims, "julian");
+    expect(view).toMatchObject({ state: "working", branch: rootHandle });
+  });
+
+  test("a working claim with no branch (older-CLI compat) yields a null branch, not a guess", () => {
+    const { human, handle, wake } = assigned();
+    const claims: AgentWorkClaim[] = [{ seat: "cc/codex", thread: handle, file: wake.name, since: 10 }];
+
+    const view = deriveAgentWork(readThreads(human.doc)[0]!, claims, "julian");
+    expect(view).toMatchObject({ state: "working", branch: null });
+  });
+
   test("an unmarked agent reply is not falsely presented as a completion handoff", () => {
     const { human, handle } = assigned();
     const agent = new Client("cc/codex", base, human.files());

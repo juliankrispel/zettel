@@ -106,13 +106,27 @@ const ThreadWorkers = ({ work, onAction }: {
   </>;
 };
 
+// The WORKING NOW card's retirement (reply-branches slice, Task 10): a `state: "working"` claim
+// no longer draws an avatar here at all -- it draws a spinner on its branch root's own turn row
+// instead (`TurnView` below). This renders NOTHING in the one case a row spinner cannot be
+// placed: `work.branch === null`, an older CLI's claim that never learned branches exist. That
+// is the sole remaining reason the header still has to say anything for "working" -- when the
+// branch IS known, this returns null too, because the row already speaks for the claim and a
+// second signal for one fact is the bug this task's binding constraint forbids.
+const WorkingIndicator = ({ work }: { readonly work: AgentWorkView }) => {
+  if (work.branch !== null) return null;
+  return <span className="working-spinner" aria-hidden="true" title={work.title} />;
+};
+
 export const PaneThreadActions = ({ view, work, opts }: {
   readonly view: ThreadView;
   readonly work?: AgentWorkView | null;
   /** NARROW on purpose: header controls receive only their own handlers, not the pane opts bag. */
   readonly opts: ThreadActionOpts;
 }) => <>
-  <ThreadWorkers work={work} onAction={opts.onAgentWorkAction} />
+  {work != null && work.state === "working"
+    ? <WorkingIndicator work={work} />
+    : <ThreadWorkers work={work} onAction={opts.onAgentWorkAction} />}
   <IconButton
     className="pane-locate"
     label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
@@ -200,6 +214,13 @@ const TurnView = ({ reply, opts, arriving, pointsAt }: {
     <div className="turn-byline">
       {reply.author}
       {dangling !== null && <span className="dangling" title={dangling}>↩</span>}
+      {/* The row half of the working spinner (reply-branches slice, Task 10): `opts.workingBranch`
+          reaches every `TurnView` for free, because it is a field of the SAME `RenderPaneOpts`
+          bag `opts` already is (pane.ts's `renderPane` passes the caller's opts straight through
+          `PaneRepliesView`/`BranchGroup` with no extra prop threading) -- so this is the one row,
+          root or branch turn alike, whose handle matches the claimed branch. */}
+      {opts.workingBranch != null && opts.workingBranch === reply.handle &&
+        <span className="working-spinner" aria-hidden="true" title="Working" />}
     </div>
     {editing ? <>
       <div className={TURN_EDIT_HOST_CLASS} />

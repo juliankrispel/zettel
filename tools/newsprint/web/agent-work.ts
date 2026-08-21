@@ -8,6 +8,15 @@ export interface AgentWorkClaim {
   readonly since: number;
   /** The human-authored words in `file`, recovered from that transaction when available. */
   readonly mandate?: string;
+  /**
+   * The branch this claim's seat has the next move in (reply-branches slice, Task 10) --
+   * `WorkingClaim.branch` (main.ts), passed straight through `enrichedWorkingClaims` unchanged.
+   * Optional AND nullable on purpose: `main.ts` already normalizes the wire's string-or-absent
+   * shape to a real `string | null` at its one parse site, and making the field optional here
+   * too is what lets every claim literal this file's own tests wrote before Task 10 (no `branch`
+   * key at all) keep compiling without a change.
+   */
+  readonly branch?: string | null;
 }
 
 export type AgentWorkState = "waiting" | "working" | "needs-input";
@@ -20,6 +29,14 @@ export interface AgentWorkView {
   readonly detail: string;
   readonly nextMove: string;
   readonly action: "Follow up" | "Steer" | "Reply";
+  /**
+   * A seat has the next move in a BRANCH, not in a thread (reply-branches slice, Task 10): when
+   * `state` is `"working"` and at least one live claim named its branch's root, this is that
+   * root handle, which is what the pane keys the row spinner off (`data-reply === branch`). Null
+   * for every other state, and for a working claim that carried no branch (older-CLI compat --
+   * the pane falls back to a header-line spinner rather than guessing a row).
+   */
+  readonly branch: string | null;
 }
 
 const unique = <T>(values: Iterable<T>): T[] => [...new Set(values)];
@@ -83,6 +100,13 @@ export const deriveAgentWork = (
     const who = joinSeats(seats);
     const explicit = live.map((claim) => claim.mandate?.trim()).find((mandate) => mandate);
     const mandate = explicit ?? latestMandateFor(thread, seats);
+    // Earliest live claim (already `since`-sorted above) that actually named a branch -- the
+    // same "first, not merged" choice `explicit` makes for the mandate a few lines up, and for
+    // the identical reason: several claims can disagree, and there is no honest way to average two
+    // branch roots into one row. `null` is excluded alongside `undefined`: a normalized (main.ts)
+    // claim always carries the key, so a compat claim reads as an explicit `null`, not an absent
+    // one, and it must not shadow a REAL branch a later claim in the same thread did name.
+    const branch = live.find((claim) => claim.branch !== undefined && claim.branch !== null)?.branch ?? null;
     return {
       state: "working",
       seats,
@@ -90,6 +114,7 @@ export const deriveAgentWork = (
       detail: mandate ?? "Working from this thread's latest summons.",
       nextMove: `${who} ${seats.length === 1 ? "has" : "have"} the next move.`,
       action: "Steer",
+      branch,
     };
   }
 
@@ -105,6 +130,7 @@ export const deriveAgentWork = (
       detail: detail || "Respond in this thread.",
       nextMove: "You have the next move.",
       action: "Reply",
+      branch: null,
     };
   }
 
@@ -122,6 +148,7 @@ export const deriveAgentWork = (
       detail: detail || "Mentioned in the latest turn.",
       nextMove: `${who} ${delegated.length === 1 ? "has" : "have"} the next move.`,
       action: "Follow up",
+      branch: null,
     };
   }
 
