@@ -772,7 +772,27 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
               break;
             }
           }
-          if (!turns.has(reply)) turns.set(reply, { author: mintingSeat ?? "", parent, live: true });
+          // AN UNATTRIBUTABLE TURN IS NOT RECORDED. This used to store `author: mintingSeat ?? ""`,
+          // which put the empty string on a MEMBERSHIP path: `membersOf` would hand `""` back as a
+          // seat for every later turn in that branch, and `publish` would emit a mention frame
+          // addressed `to: ""` -- a wake for nobody, delivered as if it were somebody. House law
+          // (docs: "absence refuses; it never substitutes"): a fold that cannot name the author
+          // records nothing, rather than inventing a seat that reads like one. THIS TXN'S OWN
+          // ROUTING IS UNAFFECTED -- `found` is still returned, so the frames it publishes are
+          // exactly what they were; what changes is that it leaves no trace behind it. A later turn
+          // naming this one as its parent therefore finds no entry and quarantines to its own root
+          // (`rootOf`'s `!turns.has(parent)` arm) -- the same posture `branches.ts` takes for a
+          // reference it cannot follow. Not reachable from any builder (every `tx()` envelope
+          // carries `agent`); reachable from anything else POSTed to `/txn`, which is every byte
+          // this relay is designed to accept without reading.
+          if (mintingSeat !== null && !turns.has(reply)) turns.set(reply, { author: mintingSeat, parent, live: true });
+          // PARENT IS BOUND ONCE, TXN-LOCALLY, FOREVER -- and marginalia is not. `readReplies`
+          // takes the pidCompare-max LIVE `in-reply-to` claim on the marker, so a claim minted
+          // LATER (by a higher-sorting seat, or retiring the original by name) would RE-POINT the
+          // reference for every reader while this fold kept the birth-time parent, and routing
+          // would address a branch the reading no longer shows. Dormant, not live: no verb mints a
+          // second carrier on an existing turn, and spec §10 puts re-pointing out of scope. If a
+          // re-pointing verb is ever added, this binding is what has to change with it.
           found = { threadKey: key, threadHandle: serializePositionId(islandId), reply, parent };
         }
       }

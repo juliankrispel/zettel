@@ -792,19 +792,56 @@ export const buildEditReply = (
 // documents for a second retract).
 //
 // Returns the OPS, not their ids: `retireMark` reuses the target's exact anchors and type, and
-// re-deriving anchors from offsets is the drift hazard it exists to remove. The coverage test is
-// `attributesAt`'s, half-open [start, end), so this sees precisely what the reader sees.
-const liveMarkClaimsOn = (body: Doc, markerOffset: number, types: readonly string[]): MarkOp[] => {
+// re-deriving anchors from offsets is the drift hazard it exists to remove.
+//
+// ONE WALK, TWO SELECTIONS. The retirement/coverage question ("which claims does the READER see
+// at this offset") and the reference question ("which claims NAME this marker") differ only in
+// which ops the walk keeps, so they share the walk and split on `selects`. Keeping it one walk is
+// not tidiness: this file's `markOps` reads are FENCED and counted textually
+// (scripts/whole-record-allowlist.ts, row `packages/marginalia/src/comments.ts` × `doc.markOps`,
+// count 8), so a second hand-rolled loop would be a ratchet turn paid for a read this shape
+// already performs.
+const liveMarkClaims = (body: Doc, types: readonly string[], selects: (op: MarkOp) => boolean): MarkOp[] => {
   const retired = retiredSet(body.markOps);
   const out: MarkOp[] = [];
   for (const op of body.markOps) {
     if (op.action !== "add" || !types.includes(op.type)) continue;
     if (!isLiveClaim(op, retired)) continue;
-    if (markerOffset < resolveAnchor(body, op.start) || markerOffset >= resolveAnchor(body, op.end)) continue;
+    if (!selects(op)) continue;
     out.push(op);
   }
   return out;
 };
+
+// BY OFFSET — every live claim of `types` COVERING `markerOffset`. The coverage test is
+// `attributesAt`'s, half-open [start, end), so this sees precisely what the reader sees. Correct
+// for the retirement caller, which is asking about a marker it is about to splice around and which
+// therefore has a live offset by construction; WRONG for anything that must survive a tombstone —
+// a dead marker has no live offset at all (see `liveMarkClaimsAnchoredAt`).
+const liveMarkClaimsOn = (body: Doc, markerOffset: number, types: readonly string[]): MarkOp[] =>
+  liveMarkClaims(body, types, (op) =>
+    markerOffset >= resolveAnchor(body, op.start) && markerOffset < resolveAnchor(body, op.end));
+
+// BY NAME — every live claim of `types` whose START ANCHOR names `markerId` itself (spec §3.1:
+// "Derivation is by name, not by offset ... so a tombstoned (retracted) turn keeps its reference
+// readable and keeps its place in a chain").
+//
+// TOMBSTONE-SAFE BY CONSTRUCTION, not by a guard: it never asks the doc where the marker currently
+// sits, so there is no offset to be `null`, and no neighbouring block's claims to borrow by
+// accident. That is the same failure `blockClaims` represents as absence — except a reference must
+// not go absent, because absence there is a lie the FOLD acts on (it re-roots the branch).
+//
+// The two sentinel refs are excluded rather than compared: `"doc-start"`/`"doc-end"` are anchors
+// that name NO marker (`anchorAt` mints them at the document's ends), so a claim carrying one
+// answers "which marker do you name?" with nothing — never with this one.
+//
+// Anchor-to-marker identity is what makes this exact: `IN_REPLY_TO_MARK` is registered
+// NON-EXPANDING (`markConfig`, packages/model/src/marks.ts), so a carrier built over the marker's
+// own [off, off+1) pins `start` to `{ ref: <the marker's pid>, bias: "before" }` and cannot drift
+// onto a neighbour.
+const liveMarkClaimsAnchoredAt = (body: Doc, markerId: PositionId, types: readonly string[]): MarkOp[] =>
+  liveMarkClaims(body, types, (op) =>
+    op.start.ref !== "doc-start" && op.start.ref !== "doc-end" && pidEquals(op.start.ref, markerId));
 
 // The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
 // uses (by op.value === handle among action:"add" comment ops).
@@ -1204,18 +1241,28 @@ const readReplies = (
   const boundaries = new Map<string, { deleted: boolean; deletedBy?: AgentId | undefined }>();
   let boundaryAuthor: AgentId | null = null;
 
-  // PER-MARKER WINNING IN-REPLY-TO CLAIM, BY NAME (ADR 024: offset reads go blind on a
-  // tombstoned marker, so a caller passes a live offset or not at all — see the flush() call
-  // site below, gated on `markerOffset !== null`). `liveMarkClaimsOn` is the existing coverage
-  // lookup (`resolveAnchor`, half-open [start, end)) already used for BLOCK_MARK_TYPES claims —
-  // reusing it here, rather than a fresh `for (const op of body.markOps)`, keeps this file's
-  // fenced `doc.markOps` count from growing for a read this shape already performs. The winner
-  // is the pidCompare-max live claim covering the marker (LWW by NAME, never arrival order) —
-  // IN_REPLY_TO_MARK is non-expanding (markConfig), so a freshly-built carrier's live range is
-  // exactly the marker's own [offset, offset+1).
-  const referenceOf = (markerOffset: number): string | null => {
+  // PER-MARKER WINNING IN-REPLY-TO CLAIM, BY NAME (spec §3.1). The winner among the live claims
+  // that NAME this marker is the pidCompare-max one (LWW by agent name, never arrival order).
+  //
+  // THE MARKER'S ID, NEVER ITS OFFSET. This used to take a live offset and was gated on
+  // `markerOffset !== null` at the flush() call site — the ADR 024 shape `blockClaims` (below)
+  // still correctly uses — which meant a RETRACTED turn's own reference read back as absent. That
+  // absence is not cosmetic: `foldBranches` reads `inReplyTo`, so a chain running through a
+  // retracted turn stopped AT the tombstone and the whole downstream branch re-rooted onto it,
+  // deriving a branch of one. Spec §4 blesses answering a retracted turn ("a legitimate state"),
+  // `isReplyBoundaryEver` accepts a tombstoned target by design, and `answer` defaults `replyTo`
+  // to the summoning turn — so plain CLI traffic reaches this, and the butler's envelope fold
+  // (which keeps a retracted turn's parent link and walks THROUGH it) disagreed with the reading
+  // about who a wake belongs to. The differential that says so:
+  // tools/butler/test/branch-routing.test.ts, "a reply targeting a RETRACTED turn".
+  //
+  // A REFERENCE IS NOT A BLOCK CLAIM, which is why this diverges from `blockClaims` rather than
+  // matching it: a dead block's *rendering* is genuinely unknowable and absence is the honest
+  // answer, whereas a dead turn's *reference* is a fact the record still holds — the claim is
+  // right there, live, naming the marker — and the fold acts on its absence.
+  const referenceOf = (markerId: PositionId): string | null => {
     let win: MarkOp | null = null;
-    for (const op of liveMarkClaimsOn(body, markerOffset, [IN_REPLY_TO_MARK])) {
+    for (const op of liveMarkClaimsAnchoredAt(body, markerId, [IN_REPLY_TO_MARK])) {
       if (win === null || pidCompare(op.id, win.id) > 0) win = op;
     }
     return win !== null && typeof win.value === "string" ? win.value : null;
@@ -1255,11 +1302,11 @@ const readReplies = (
   };
   const flush = () => {
     if (!current) return;
-    // The reply's OWN marker offset (its first block's), or `null` if tombstoned — ADR 024:
-    // never read marks at a dead marker's offset, so a tombstoned referencer's `inReplyTo` is
-    // not computed (absence represented as absence, same discipline as `blockClaims` above).
-    const markerOffset = current.blocks[0]?.markerOffset ?? null;
-    const ref = markerOffset !== null ? referenceOf(markerOffset) : null;
+    // The reply's OWN marker ID — never its offset. `current.markerId` exists whether or not the
+    // marker is tombstoned, which is exactly the point: a retracted turn's reference is read back
+    // like any other turn's (spec §3.1). `blockClaims` above still takes the OFFSET, and still
+    // gets `null` for a dead block, because those are two different questions — see `referenceOf`.
+    const ref = referenceOf(current.markerId);
     // CLASSIFICATION IS DEFERRED (see `refs` above and the post-loop pass below): pushing the raw
     // `ref` here, not `classify(ref)`. `boundaries` is built progressively as this SAME walk
     // proceeds, so at THIS reply's own flush -- which fires when the NEXT reply boundary starts,

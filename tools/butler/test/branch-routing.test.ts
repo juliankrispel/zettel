@@ -485,6 +485,134 @@ test("startup replay folds branch membership from the record, not from live traf
   assert.ok(!frames.some((f) => f.to === "cc/scribe"), "the retracted pre-existing turn's author stays excluded (liveness also survives restart)");
 });
 
+// THE SCENE THE ORIGINAL B-G6 FIXTURE HAD NO ARM FOR (final whole-branch review, Finding 1):
+// a reply whose target is ITSELF RETRACTED. Spec §4 blesses it in so many words ("answering a
+// turn that was (or is being concurrently) retracted is a legitimate state"), `isReplyBoundaryEver`
+// accepts a tombstoned boundary by design, and `answer` defaults `replyTo` to the summoning turn --
+// so this is plain builder traffic, not a hostile shape. Every other scene in this file replies to
+// a LIVE target, which is exactly why the two folds' divergence on this one traffic pattern was
+// invisible: the butler keeps a retracted turn's parent link (`live: false`, entry survives) and
+// walks THROUGH it to the true root, while marginalia's per-reply reference read was offset-based
+// and went blind on a tombstoned marker -- the retracted turn's own reference vanished from the
+// reading, so the fold rooted the new turn AT the retracted target and derived a branch of one.
+//
+// This scene is the differential that says so, in the file that is allowed to say it (Pin A: the
+// expected side is marginalia's own reading, never a hand-written seat list).
+test("B-G6: a reply targeting a RETRACTED turn routes to the true branch -- both folds agree", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const watcher = await openObserver();
+  t.after(watcher.close);
+
+  let files: TxnFile[] = [];
+  const c0 = new Client("julian", SEED_BASE_JSON, files);
+  const { file: commentFile, handle: H } = c0.comment(0, 5, "test", 3000);
+  files = [...files, commentFile];
+  await post(commentFile);
+
+  // The branch: julian roots it, cc/codex answers into it, nik answers into it.
+  const c1 = new Client("julian", SEED_BASE_JSON, files);
+  const rootFile = c1.replyMarkdown(H, "Rooting the branch.", "test", 3001, []);
+  const R = latestReplyHandle(c1, H);
+  files = [...files, rootFile];
+  await post(rootFile);
+
+  const c2 = new Client("cc/codex", SEED_BASE_JSON, files);
+  const codexFile = c2.replyMarkdown(H, "Branch turn from codex.", "test", 3002, [], R);
+  files = [...files, codexFile];
+  await post(codexFile);
+
+  const c3 = new Client("nik", SEED_BASE_JSON, files);
+  const nikFile = c3.replyMarkdown(H, "Branch turn from nik -- this one gets retracted.", "test", 3003, [], R);
+  const N = latestReplyHandle(c3, H);
+  files = [...files, nikFile];
+  await post(nikFile);
+
+  // nik retracts his own turn. The turn is now a tombstone with a live reference to R.
+  const c4 = new Client("nik", SEED_BASE_JSON, files);
+  const retractFile = c4.retractReply(H, N, "test", 3004);
+  files = [...files, retractFile];
+  await post(retractFile);
+  await until(() => watcher.txns.includes(retractFile.name));
+  await settle();
+
+  // THE TURN UNDER TEST: cc/late answers the RETRACTED turn (`answer`'s own default shape when
+  // the summoning turn has since been retracted). Its chain is late -> N -> R, so its branch is
+  // R's, whose LIVE members are julian and cc/codex (nik's only turn in the branch is dead --
+  // Q3's live-turns-only rule), minus cc/late itself.
+  const c5 = new Client("cc/late", SEED_BASE_JSON, files);
+  const lateFile = c5.replyMarkdown(H, "Answering the retracted turn.", "test", 3005, [], N);
+  const before = files;
+  files = [...files, lateFile];
+  await post(lateFile);
+  const frames = await checkAudience(
+    watcher, lateFile, before, files, "cc/late", H,
+    "reply to a retracted target: reference survives the tombstone, branch roots at R",
+  );
+  assert.deepEqual(frames.map((f) => f.to).sort(), ["cc/codex", "julian"]);
+  assert.ok(frames.every((f) => f.via === "branch"), "a referenced turn routes via=\"branch\"");
+  assert.ok(!frames.some((f) => f.to === "nik"), "the retracted turn's author is not a standing address");
+});
+
+// FINDING 2 (final whole-branch review): a turn whose MINTING SEAT is unrecoverable must leave no
+// membership trace. `turnOf` used to store `author: mintingSeat ?? ""`, so such a turn became a
+// member named by the empty string and the next turn in its branch published a mention frame
+// addressed `to: ""` -- a wake for nobody, reported as a delivery. No builder can produce this
+// (every `tx()` envelope carries `agent`), but `/txn` accepts any bytes by design -- that is what
+// a dumb relay is -- so the shape is one hand-edit away, which is exactly why the fold refuses it
+// rather than trusting its input. NOT differential-gated: the two folds attribute authorship from
+// different places by design (the butler reads the txn ENVELOPE's seat, marginalia reads the
+// POSITION IDS in the doc), so an envelope stripped of its agent is precisely where they are
+// supposed to disagree. The assertion is therefore the direct one: no frame is ever addressed to
+// the empty string.
+test("a turn with no recoverable minting seat is not recorded -- no wake is ever addressed to \"\"", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const watcher = await openObserver();
+  t.after(watcher.close);
+
+  let files: TxnFile[] = [];
+  const c0 = new Client("julian", SEED_BASE_JSON, files);
+  const { file: commentFile, handle: H } = c0.comment(0, 5, "test", 4000);
+  files = [...files, commentFile];
+  await post(commentFile);
+
+  const c1 = new Client("julian", SEED_BASE_JSON, files);
+  const rootFile = c1.replyMarkdown(H, "Rooting the branch.", "test", 4001, []);
+  const R = latestReplyHandle(c1, H);
+  files = [...files, rootFile];
+  await post(rootFile);
+
+  // A REAL branch turn, then its envelope's `agent` removed: turn-shaped in every way the fold
+  // reads (a splice minting a reply marker, an in-reply-to mark op naming R, under this thread's
+  // path), with nothing left to attribute it to.
+  const cGhost = new Client("cc/ghost", SEED_BASE_JSON, files);
+  const ghostFile = cGhost.replyMarkdown(H, "A turn nobody signed.", "test", 4002, [], R);
+  const stripped = JSON.parse(ghostFile.json) as Record<string, unknown>;
+  assert.equal(typeof stripped["agent"], "string", "the builder's envelope really does carry a seat to strip");
+  delete stripped["agent"];
+  const ghostAnon: TxnFile = { name: ghostFile.name, json: JSON.stringify(stripped) };
+  await post(ghostAnon);
+  await until(() => watcher.txns.includes(ghostAnon.name));
+  await settle();
+
+  // A later turn in the SAME branch is where the empty seat used to surface, as a member. Built
+  // from the history WITHOUT the stripped file on purpose: `Client`'s own replay refuses an
+  // envelope missing `agent` outright (txn-io: "envelope missing string `agent`"), which is a
+  // second, independent reason no builder can ever mint this shape -- and a reason the scene has
+  // to route around, since the butler's fold is deliberately more permissive than the client's.
+  const c2 = new Client("cc/codex", SEED_BASE_JSON, files);
+  const codexFile = c2.replyMarkdown(H, "Following the unsigned turn.", "test", 4003, [], R);
+  await post(codexFile);
+  await until(() => watcher.txns.includes(codexFile.name));
+  await settle();
+
+  const frames = watcher.frames.filter((f) => f.file === codexFile.name);
+  assert.ok(!frames.some((f) => f.to === ""), "no frame is addressed to the empty string");
+  assert.deepEqual(frames.map((f) => f.to).sort(), ["julian"], "membership names only turns the fold could attribute");
+  assert.ok(!watcher.frames.some((f) => f.to === ""), "and none was published for any earlier file either");
+});
+
 // Task 10 (reply-branches slice): `/working`'s `branch` field is advisory placement for the
 // pane's spinner, never something the butler routes on -- so this pair only has to prove the
 // broadcast carries whatever the CLI sent, verbatim, in both directions: present and (the

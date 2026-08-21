@@ -24,6 +24,10 @@ now does what its help already said — visible bug fixes included. When in doub
   ever held renders ` ↩ unresolved: reply=<raw>` at top level, and a hidden retracted root
   renders as a `[retracted by …]  reply=<root>` placeholder with its turns beneath it. A
   referenceless record's reading is unchanged, byte for byte.
+- A RETRACTED turn keeps its own reference. Under `--show-deleted` its row still says what it
+  was answering, and a chain that runs through it stays one branch rooted where it always was,
+  rather than splitting into a branch of one at the tombstone. Wake routing and the reading now
+  agree about who a reply to a retracted turn is addressed to.
 
 ## 0.36.3
 

@@ -2,7 +2,7 @@ import { test, expect, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { apply, pid, serializePositionId, type Doc } from "@zettel/model";
+import { apply, createAllocator, pid, serializePositionId, type Doc } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { buildRetractReply, buildResolve, readThreads } from "./comments.js";
 import { foldBranches, branchMembers } from "./branches.js";
@@ -103,6 +103,28 @@ test("B-G11: retracted root — turns stay in the branch; default view gets the 
   expect(b.turns.map((t) => t.reply.handle)).toEqual([s.r1, s.r2]); // never re-parented
   const shown = foldBranches(thread(s.d(), s.handle, true));        // --show-deleted: real row back
   expect(shown.find((x) => x.rootHandle === s.r0)!.root).not.toBeNull();
+});
+
+// THE FOLD HALF of the by-name fix (spec §3.1 + §4). A MID-CHAIN turn is retracted and a fresh
+// turn answers it — the shape `answer` produces whenever the summoning turn has since been
+// retracted, and the one plain-builder traffic pattern every other gate in this file misses
+// because they all answer a LIVE target. Under `showDeleted` the retracted row is present and its
+// reference is readable, so the walk continues THROUGH it to the true root: the branch stays one
+// branch and the new turn is addressed to the branch, not to the tombstone alone. Before the fix
+// `rootOf` stopped at the tombstone (its `inReplyTo` was unreadable at a dead marker's offset) and
+// derived a branch of ONE, whose membership after the self-skip was empty — the divergence from
+// the butler's envelope fold that tools/butler/test/branch-routing.test.ts now gates.
+test("B-G11: a retracted MID-CHAIN turn is walked THROUGH — the branch keeps its true root", () => {
+  const s = scene();
+  s.set(apply(s.d(), buildRetractReply(s.d(), "advisor/claude", s.a, s.handle, s.r1))); // r1: r0 <- r1 <- r2
+  const r3 = s.turn("nik", createAllocator("nik", 0), "answering the retracted turn", s.r1);
+  const t = thread(s.d(), s.handle, true);
+  const branches = foldBranches(t);
+  expect(branches.map((b) => b.rootHandle)).toEqual([s.r0]);            // ONE branch, rooted at the true root
+  expect(branches[0]!.turns.map((x) => x.reply.handle)).toEqual([s.r1, s.r2, r3]);
+  expect(branches[0]!.turns.find((x) => x.reply.handle === r3)!.pointsAt).toBe(s.r1); // pointer preserved
+  // Membership is live turns only (Q3): advisor/claude's single turn is the retracted one.
+  expect(branchMembers(t, branches[0]!)).toEqual(["julian", "nik"]);
 });
 
 test("membership: live turns only, root included; resolve empties it; reopen restores it", () => {

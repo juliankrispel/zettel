@@ -27,6 +27,21 @@ test("B-G11 (states): a retracted target reads 'retracted' — reference never d
   }
 });
 
+// Spec §3.1: "Derivation is by name, not by offset ... so a tombstoned (retracted) turn keeps its
+// reference READABLE and keeps its place in a chain." The sibling test above pins the target half
+// (a reference TO a retracted turn); this pins the REFERENCER half — the retracted turn's OWN row,
+// which an offset-based read could not produce at all, because a dead marker has no live offset.
+// That absence was not cosmetic: `foldBranches` reads `inReplyTo`, so a missing reference on a
+// mid-chain tombstone re-rooted every turn below it (see branches.test.ts's companion gate, and
+// the butler differential that caught the routing half).
+test("B-G11 (states): a RETRACTED turn's own row still carries its inReplyTo under --show-deleted", () => {
+  const s = scene();
+  s.set(apply(s.d(), buildRetractReply(s.d(), "julian", s.j, s.handle, s.r1)));
+  const row = repliesOf(s.d(), s.handle, true).find((r) => r.handle === s.r1)!;
+  expect(row.deleted).toBe(true);
+  expect(row.inReplyTo).toEqual({ value: s.r0, state: "resolved" });
+});
+
 test("B-G11 (states): a value naming no boundary this slot ever held reads 'missing', value verbatim", () => {
   const s = scene();
   const forged = serializePositionId(pid("nobody", 7));

@@ -41,10 +41,20 @@ const rootOf = (start: Reply, byHandle: ReadonlyMap<string, Reply>, boundaries: 
     seen.add(target);
     const next = byHandle.get(target);
     if (next === undefined) {
-      // A boundary the slot held but whose row is hidden (retracted, default view): the chain
-      // continues THROUGH it only if its own reference were readable — it is not on this Thread
-      // view, so the retracted boundary is the branch's root (spec §4: grouped through the
-      // retracted target; the placeholder row carries it).
+      // A boundary the slot held but whose ROW IS NOT ON THIS VIEW — in practice: a retracted
+      // target, read without `showDeleted`. There is no row to read a further reference off, so
+      // the retracted boundary is where this view's branch roots, and `foldBranches` renders it
+      // as the `[retracted by X]` placeholder (spec §4: grouped through the retracted target,
+      // never re-parented onto the thread root).
+      //
+      // THIS IS A PRESENTATION BOUNDARY, NOT A DIFFERENT TRUTH. Under `showDeleted` the retracted
+      // row IS present and — since references are read BY NAME and survive the tombstone
+      // (comments.ts `referenceOf`, spec §3.1) — the walk continues THROUGH it to the true root,
+      // which is what the butler's envelope fold derives for routing. The two folds agree on the
+      // record; they differ only in what a default view chooses to draw. Before the by-name fix
+      // a retracted turn's reference was unreadable in EVERY view, so the showDeleted fold rooted
+      // at the tombstone too, and routing and reading genuinely disagreed
+      // (tools/butler/test/branch-routing.test.ts, "a reply targeting a RETRACTED turn").
       return boundaries.has(target) ? target : start.handle;
     }
     cur = next;
