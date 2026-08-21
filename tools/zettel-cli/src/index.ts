@@ -16,7 +16,7 @@ import { registerGlossIsland } from "@zettel/island-gloss";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
-import { readThreads, seatsInDoc, mentionedSeats, foldBranches } from "@zettel/marginalia";
+import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
@@ -57,6 +57,7 @@ import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import { cmdLinks } from "./links-verb.ts";
 import { clearWorking, markWorking, settlementStatus } from "./interaction-state.ts";
+import { branchRootFor } from "./branch-root.ts";
 import { startAttendLoop } from "./attend.ts";
 import { createCodexAppServerHost } from "./codex-app-server.ts";
 import { recordLifecycleInvocation, type LifecycleDoor } from "./lifecycle-log.ts";
@@ -182,25 +183,6 @@ const wakeContextFromFile = (dir: string, file: string, doc: Doc): WakeContext =
 // THE refusal predicate, stated once. `comment` throws on it; `--handles` still prints the marker
 // handle because the handle names the block, while the write verb owns this refusal.
 const commentable = (r: { readonly from: number; readonly to: number }): boolean => r.to > r.from;
-
-// Resolves a wake's reply= address to the branch it belongs to's ROOT (reply-branches slice, Task
-// 10): `markWorking`'s branch claim has to name the root, not the turn that happened to summon
-// this wake, so a spinner placed on ANY turn in the branch lands on the same row no matter which
-// member's mention woke this seat -- `foldBranches`'s own `rootHandle` is exactly that identity.
-// Null is the "nothing to resolve" state and travels the same way `markWorking`'s own `branch`
-// field does: a thread-level wake (no reply= at all) or a reply the fold can no longer place
-// (thread since deleted, e.g.) sends no branch, which is the pre-Task-10 shape every older CLI
-// still produces.
-const branchRootFor = (doc: Doc, threadHandle: string, replyHandle: string | null): string | null => {
-  if (replyHandle === null) return null;
-  const thread = readThreads(doc, { showDeleted: true }).find((t) => t.handle === threadHandle);
-  if (thread === undefined) return null;
-  for (const branch of foldBranches(thread)) {
-    if (branch.rootHandle === replyHandle) return branch.rootHandle;
-    if (branch.turns.some((turn) => turn.reply.handle === replyHandle)) return branch.rootHandle;
-  }
-  return null;
-};
 
 // ---- verbs -----------------------------------------------------------------
 
