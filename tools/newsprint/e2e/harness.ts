@@ -41,7 +41,6 @@ export const PTY_AVAILABLE = process.platform === "darwin";
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const TOOLS = dirname(dirname(HERE));
 export const CLI_ENTRY = join(TOOLS, "zettel-cli", "src", "index.ts");
-export const BUTLER_ENTRY = join(TOOLS, "butler", "src", "index.ts");
 export const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 /** The seat every gate in this directory writes as. */
