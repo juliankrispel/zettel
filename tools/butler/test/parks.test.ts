@@ -1,11 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import type { AddressInfo } from "node:net";
+import { writeFileSync, rmSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Server } from "node:http";
-import { createButler } from "../src/server.ts";
+import { recordDir, serveOne } from "./one-record.ts";
 import { RELEASE_MARK_TTL_MS } from "../src/clients.ts";
 
 // `grace=<ms>` at the door of `GET /events`: a severed connection that declared grace gets its
@@ -25,8 +23,6 @@ let base: string;
 const BASE_JSON = '{"markOps":[],"runs":[],"v":1}';
 
 // shelf.ts's rule, derived rather than spelled out: the last segment, `.zettel` stripped.
-const nameOf = (dir: string): string => basename(dir, ".zettel");
-
 // A minimal mention envelope, shaped exactly the way `mentionedSeats` (packages/marginalia/src/
 // mentions.ts) reads it: a run with `kind: "inline-object"`, `objectType: "mention"`, and a
 // non-empty `props.seat`. A `meta.mentions` array -- the shape one would naturally reach for --
@@ -38,15 +34,10 @@ const MENTION_TXN = JSON.stringify({
   ops: [{ insert: { content: [{ kind: "inline-object", objectType: "mention", props: { seat: "cc/a" } }] } }],
 });
 
-const listen = (srv: Server): Promise<number> =>
-  new Promise((res) => srv.listen(0, () => res((srv.address() as AddressInfo).port)));
-
-const startWith = async (opts?: Parameters<typeof createButler>[1]): Promise<void> => {
-  docDir = mkdtempSync(join(tmpdir(), "parks-"));
+const startWith = async (opts?: Parameters<typeof serveOne>[1]): Promise<void> => {
+  docDir = recordDir();
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
-  mkdirSync(join(docDir, "txns"), { recursive: true });
-  server = createButler(docDir, opts);
-  base = `http://127.0.0.1:${await listen(server)}/${nameOf(docDir)}`;
+  ({ server, base } = await serveOne(docDir, opts));
 };
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
@@ -269,12 +260,10 @@ test("gate 5c: a release does not disarm a LATER severance of the same connectio
 
 test("gate 7: a park is a reason to exist; expiry lets the butler go", async (t) => {
   t.after(cleanup);
-  docDir = mkdtempSync(join(tmpdir(), "parks-idle-"));
+  docDir = recordDir();
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
-  mkdirSync(join(docDir, "txns"), { recursive: true });
   let exited = 0;
-  server = createButler(docDir, { idleExit: { afterMs: 60, onExit: () => { exited++; } } });
-  base = `http://127.0.0.1:${await listen(server)}/${nameOf(docDir)}`;
+  ({ server, base } = await serveOne(docDir, { idleExit: { afterMs: 60, onExit: () => { exited++; } } }));
 
   const c = await openEventsCapturing({ as: "cc/a", doc: docDir, grace: "400" });
   await settle();

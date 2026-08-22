@@ -1,11 +1,9 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import type { AddressInfo } from "node:net";
+import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { Server } from "node:http";
-import { createButler } from "../src/server.ts";
+import { recordDir, serveOne } from "./one-record.ts";
 import { createHash } from "node:crypto";
 
 // Integration tests against real tmp directories. The butler is a dumb relay: it moves
@@ -17,14 +15,6 @@ let server: Server;
 // EVERY ROUTE LIVES UNDER THE DOCUMENT'S NAME, so `base` is the origin PLUS that name -- the
 // prefix every route in this file hangs off. See name-prefix.test.ts for the naming rule itself.
 let base: string;
-
-const listen = (srv: Server): Promise<number> =>
-  new Promise((res) => srv.listen(0, () => res((srv.address() as AddressInfo).port)));
-
-// The name the butler serves a record under: the directory's last segment with `.zettel`
-// stripped, which is `candidatesFor()[0]` from shelf.ts -- derived here rather than spelled out,
-// so a per-test temp directory names itself.
-const nameOf = (dir: string): string => basename(dir, ".zettel");
 
 // A minimal-but-valid ADR-015 v1 body used purely as opaque payload here.
 const BASE_JSON = '{"markOps":[],"runs":[],"v":1}';
@@ -59,21 +49,19 @@ const threadReplyBytes = (agent: string, threadAgent: string, threadCounter: num
   });
 
 beforeEach(() => {
-  docDir = mkdtempSync(join(tmpdir(), "butler-"));
+  docDir = recordDir();
 });
 
 const startWith = async (
   files: Record<string, string>,
   writeBase = true,
-  opts?: Parameters<typeof createButler>[1],
+  opts?: Parameters<typeof serveOne>[1],
 ): Promise<void> => {
   if (writeBase) writeFileSync(join(docDir, "base.json"), BASE_JSON);
   const txns = join(docDir, "txns");
   mkdirSync(txns, { recursive: true });
   for (const [name, content] of Object.entries(files)) writeFileSync(join(txns, name), content);
-  server = createButler(docDir, opts);
-  const port = await listen(server);
-  base = `http://127.0.0.1:${port}/${nameOf(docDir)}`;
+  ({ server, base } = await serveOne(docDir, opts));
 };
 
 // Read SSE frames from a live connection. Returns a handle that accumulates `presence`
@@ -251,8 +239,8 @@ test("GET /doc returns the base body + txn files ordered by name", async (t) => 
 test("GET /doc with no txns directory returns an empty txn list", async (t) => {
   t.after(cleanup);
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
-  server = createButler(docDir);
-  base = `http://127.0.0.1:${await listen(server)}/${nameOf(docDir)}`;
+  rmSync(join(docDir, "txns"), { recursive: true, force: true });   // the premise: no txns directory
+  ({ server, base } = await serveOne(docDir));
   const res = await fetch(`${base}/doc`);
   assert.equal(res.status, 200);
   const body = (await res.json()) as { txns: unknown[] };
@@ -619,14 +607,16 @@ test("unknown routes return 404", async (t) => {
   assert.equal((await fetch(`${base}/nope`)).status, 404);
 });
 
-test("responses carry permissive CORS and OPTIONS preflight returns 204", async (t) => {
+// The OPTIONS-preflight half of this test died with createButler: the 204 was its own top-router
+// special case, and no browser ever issues the preflight — the one cross-origin consumer (the
+// collab-proto playground) sends CORS-simple requests only (string-body POST, no custom headers).
+// The response headers come from createRecord and survive. Ledger:
+// docs/superpowers/audits/2026-08-22-butler-lifecycle-gate-ledger.md.
+test("responses carry permissive CORS", async (t) => {
   t.after(cleanup);
   await startWith({});
   const doc = await fetch(`${base}/doc`);
   assert.equal(doc.headers.get("access-control-allow-origin"), "*");
-  const pre = await fetch(`${base}/txn?name=julian.0-0.json`, { method: "OPTIONS" });
-  assert.equal(pre.status, 204);
-  assert.equal(pre.headers.get("access-control-allow-methods"), "GET, POST, OPTIONS");
 });
 
 test("presence: a named connection appears in the roster", async () => {
