@@ -234,13 +234,17 @@ test("rich reply markdown renders as typography in the pane", () => {
   expect(link.getAttribute("href")).toBe("https://example.com");
 });
 
-test("live agent work is an actionable header avatar whose tooltip names the mandate", () => {
+// Task 10 (reply-branches slice): the "working" state's header AVATAR retires -- superseded by
+// a spinner placed on the branch root's own turn row (reply-branches-pane.test.ts owns that row
+// half). This gate keeps the RETIREMENT itself pinned: no `.pane-worker-avatar`, ever, for
+// `state: "working"`, and the header falls back to a spinner of its own only in the one case a
+// row spinner cannot be placed at all -- a claim with no branch (an older CLI).
+test("working with no branch renders a header spinner, never a worker avatar (older-CLI compat)", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const el = paneEl();
-  const addressed: string[] = [];
   renderPane({
     view,
     paneEl: el,
@@ -263,21 +267,51 @@ test("live agent work is an actionable header avatar whose tooltip names the man
       detail: "Audit the collaboration states.",
       nextMove: "cc/codex has the next move.",
       action: "Steer",
+      branch: null,
     },
     opts: {
       onResolve: () => {},
       onReopen: () => {},
-      onAgentWorkAction: (seat: string) => addressed.push(seat),
     },
   }), header);
 
-  const avatar = header.querySelector<HTMLButtonElement>(".pane-worker-avatar");
-  expect(avatar, "the live worker belongs in the actual sticky thread header").not.toBeNull();
-  expect(avatar?.textContent).toBe("C");
-  expect(avatar?.parentElement?.querySelector("[role='tooltip']")?.getAttribute("aria-label"))
-    .toBe("cc/codex is responding to “Audit the collaboration states.”");
-  avatar?.click();
-  expect(addressed).toEqual(["cc/codex"]);
+  expect(header.querySelector(".pane-worker-avatar"), "the WORKING NOW card is retired").toBeNull();
+  const spinner = header.querySelector(".working-spinner");
+  expect(spinner, "no branch to place a row spinner on -- the header still has to say SOMETHING").not.toBeNull();
+  expect(spinner?.getAttribute("title")).toBe("cc/codex is working");
+});
+
+// The other half of the same retirement: once a branch IS known, the header renders nothing at
+// all for "working" -- not the old avatar, not even the compat spinner -- because the row
+// spinner (reply-branches-pane.test.ts) already speaks for that claim. A frame that drew BOTH
+// would be exactly the two-signals-for-one-fact bug this task's binding constraint forbids.
+test("working with a known branch renders no header indicator at all", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
+
+  const header = document.createElement("div");
+  document.body.append(header);
+  render(h(PaneThreadActions, {
+    view,
+    work: {
+      state: "working",
+      seats: ["cc/codex"],
+      title: "cc/codex is working",
+      detail: "Audit the collaboration states.",
+      nextMove: "cc/codex has the next move.",
+      action: "Steer",
+      branch: "999999.anVsaWFu",
+    },
+    opts: {
+      onResolve: () => {},
+      onReopen: () => {},
+    },
+  }), header);
+
+  expect(header.querySelector(".pane-worker-avatar")).toBeNull();
+  expect(header.querySelector(".working-spinner")).toBeNull();
 });
 
 test("waiting work is an actionable header avatar and never a thread-body card", () => {
@@ -294,6 +328,7 @@ test("waiting work is an actionable header avatar and never a thread-body card",
     detail: "Audit the collaboration states.",
     nextMove: "cc/codex has the next move.",
     action: "Follow up" as const,
+    branch: null,
   };
 
   renderPane({
@@ -345,6 +380,7 @@ test("needs-input work is also reduced to a header avatar", () => {
       detail: "Choose a direction.",
       nextMove: "You have the next move.",
       action: "Reply",
+      branch: null,
     },
     opts: {
       onResolve: () => {},

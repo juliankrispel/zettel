@@ -1,4 +1,4 @@
-import { agentColor, blocksToHtml } from "@zettel/marginalia";
+import { agentColor, blocksToHtml, foldBranches, type Branch } from "@zettel/marginalia";
 import { useRef } from "preact/hooks";
 import type { AgentWorkView } from "./agent-work.ts";
 import { initialOf } from "./mention-menu.ts";
@@ -106,13 +106,27 @@ const ThreadWorkers = ({ work, onAction }: {
   </>;
 };
 
+// The WORKING NOW card's retirement (reply-branches slice, Task 10): a `state: "working"` claim
+// no longer draws an avatar here at all -- it draws a spinner on its branch root's own turn row
+// instead (`TurnView` below). This renders NOTHING in the one case a row spinner cannot be
+// placed: `work.branch === null`, an older CLI's claim that never learned branches exist. That
+// is the sole remaining reason the header still has to say anything for "working" -- when the
+// branch IS known, this returns null too, because the row already speaks for the claim and a
+// second signal for one fact is the bug this task's binding constraint forbids.
+const WorkingIndicator = ({ work }: { readonly work: AgentWorkView }) => {
+  if (work.branch !== null) return null;
+  return <span className="working-spinner" aria-hidden="true" title={work.title} />;
+};
+
 export const PaneThreadActions = ({ view, work, opts }: {
   readonly view: ThreadView;
   readonly work?: AgentWorkView | null;
   /** NARROW on purpose: header controls receive only their own handlers, not the pane opts bag. */
   readonly opts: ThreadActionOpts;
 }) => <>
-  <ThreadWorkers work={work} onAction={opts.onAgentWorkAction} />
+  {work != null && work.state === "working"
+    ? <WorkingIndicator work={work} />
+    : <ThreadWorkers work={work} onAction={opts.onAgentWorkAction} />}
   <IconButton
     className="pane-locate"
     label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
@@ -159,19 +173,55 @@ const TextControl = ({ label, children, onClick }: {
   }}
 >{children}</button>;
 
-const TurnView = ({ reply, opts, arriving }: {
+// The raw carrier value, ONLY when this reply's own in-reply-to claim names no boundary the
+// thread ever held (spec §4's "missing" state). `foldBranches`'s `rootOf` always quarantines a
+// missing reply to its own root (branches.ts), so this only ever fires on a row rendered at
+// TOP LEVEL -- never on a branch turn -- which is what keeps the glyph honest about where the
+// break is: on the reference itself, not on the row's position in the tree.
+const danglingValue = (reply: Reply): string | null =>
+  reply.inReplyTo !== undefined && reply.inReplyTo.state === "missing" ? reply.inReplyTo.value : null;
+
+// Scrolls to a turn ELSEWHERE in the pane, by the one attribute every turn row already stamps
+// (`data-reply`, pane.ts line ~170). Handles are position ids serialized per-record, so a bare
+// `document` query is safe even with two threads' turns sharing one host (the multi-sibling
+// fixture rule) -- there is nothing to disambiguate.
+const scrollToReply = (handle: string): void => {
+  document.querySelector<HTMLElement>(`[data-reply="${handle}"]`)?.scrollIntoView();
+};
+
+const TurnView = ({ reply, opts, arriving, pointsAt }: {
   readonly reply: Reply;
   readonly opts: RenderPaneOpts;
   readonly arriving: boolean;
+  /**
+   * The immediate target of THIS turn's own carrier, when it names something other than the
+   * branch's root (a "deep" turn -- spec §3, `foldBranches`'s `BranchTurn.pointsAt`). `null` for
+   * every top-level row and for a turn that answers the root directly: the indentation already
+   * says that without a pointer.
+   */
+  readonly pointsAt?: string | null;
 }) => {
   const editing = reply.handle === opts.editingHandle;
+  const dangling = danglingValue(reply);
+  const deepPointer = pointsAt ?? null;
   return <div
     className={`turn${arriving ? " is-arriving" : ""}`}
     data-reply={reply.handle}
     data-rev={replyRevision(reply)}
     data-editing={editing ? "true" : undefined}
+    data-points-at={deepPointer ?? undefined}
   >
-    <div className="turn-byline">{reply.author}</div>
+    <div className="turn-byline">
+      {reply.author}
+      {dangling !== null && <span className="dangling" title={dangling}>↩</span>}
+      {/* The row half of the working spinner (reply-branches slice, Task 10): `opts.workingBranch`
+          reaches every `TurnView` for free, because it is a field of the SAME `RenderPaneOpts`
+          bag `opts` already is (pane.ts's `renderPane` passes the caller's opts straight through
+          `PaneRepliesView`/`BranchGroup` with no extra prop threading) -- so this is the one row,
+          root or branch turn alike, whose handle matches the claimed branch. */}
+      {opts.workingBranch != null && opts.workingBranch === reply.handle &&
+        <span className="working-spinner" aria-hidden="true" title="Working" />}
+    </div>
     {editing ? <>
       <div className={TURN_EDIT_HOST_CLASS} />
       <div className="turn-controls is-editing">
@@ -186,39 +236,107 @@ const TurnView = ({ reply, opts, arriving }: {
         summaries={reply.reactions}
         onReact={opts.onReact}
       />}
-      {opts.agent !== undefined && reply.author === opts.agent && <div className="turn-controls">
-        <IconButton
+      {(deepPointer !== null || opts.onReplyTarget !== undefined
+        || (opts.agent !== undefined && reply.author === opts.agent)) && <div className="turn-controls">
+        {deepPointer !== null && <IconButton
           className="turn-control is-icon"
-          label="Edit reply"
-          icon="edit"
-          onClick={() => opts.onEdit?.(reply.handle)}
-        />
-        <IconButton
-          className="turn-control is-icon"
-          label="Retract reply"
-          icon="retract"
-          onClick={() => opts.onRetractReply?.(reply.handle)}
-        />
+          label="Go to the turn this replies to"
+          icon="locate"
+          onClick={() => scrollToReply(deepPointer)}
+        />}
+        {opts.onReplyTarget !== undefined && <TextControl
+          label="Reply"
+          onClick={() => opts.onReplyTarget?.(reply.handle)}
+        >Reply</TextControl>}
+        {opts.agent !== undefined && reply.author === opts.agent && <>
+          <IconButton
+            className="turn-control is-icon"
+            label="Edit reply"
+            icon="edit"
+            onClick={() => opts.onEdit?.(reply.handle)}
+          />
+          <IconButton
+            className="turn-control is-icon"
+            label="Retract reply"
+            icon="retract"
+            onClick={() => opts.onRetractReply?.(reply.handle)}
+          />
+        </>}
       </div>}
     </>}
   </div>;
 };
 
+// One branch's worth of rows: the root (top level, exactly as an ungrouped reply renders) when
+// it is live, followed by its turns nested inside `div.branch[data-branch-root]` -- ONE level,
+// always, because `Branch.turns` (branches.ts) is flat by construction, never a tree. A branch
+// with no turns draws NO container at all: that is what keeps a referenceless thread (every
+// reply trivially its own root, no turns) byte-identical to the pre-branches flat rendering
+// below, the same discipline `renderThread` (zettel-cli/src/reading.ts) already keeps on the
+// text side.
+const BranchGroup = ({ branch, opts, existingHandles, animateNew }: {
+  readonly branch: Branch;
+  readonly opts: RenderPaneOpts;
+  readonly existingHandles: ReadonlySet<string>;
+  readonly animateNew: boolean;
+}) => {
+  const rootNode = branch.root === null ? null : <TurnView
+    reply={branch.root}
+    opts={opts}
+    arriving={animateNew && !existingHandles.has(branch.root.handle)}
+    key={replyRenderKey(branch.root, opts.editingHandle)}
+  />;
+
+  if (branch.turns.length === 0) return rootNode;
+
+  return <>
+    {rootNode}
+    <div className="branch" data-branch-root={branch.rootHandle}>
+      {branch.root === null && <div className="retracted-root">
+        [retracted by {branch.rootRetractedBy ?? "?"}]
+      </div>}
+      {branch.turns.map((turn) => <TurnView
+        reply={turn.reply}
+        opts={opts}
+        arriving={animateNew && !existingHandles.has(turn.reply.handle)}
+        pointsAt={turn.pointsAt}
+        key={replyRenderKey(turn.reply, opts.editingHandle)}
+      />)}
+    </div>
+  </>;
+};
+
 export const PaneRepliesView = ({
-  replies,
+  thread,
   opts,
   existingHandles,
   animateNew,
 }: {
-  readonly replies: ThreadView["thread"]["replies"];
+  readonly thread: ThreadView["thread"];
   readonly opts: RenderPaneOpts;
   readonly existingHandles: ReadonlySet<string>;
   readonly animateNew: boolean;
-}) => <>
-  {replies.filter((reply) => !reply.deleted).map((reply) => <TurnView
-    reply={reply}
-    opts={opts}
-    arriving={animateNew && !existingHandles.has(reply.handle)}
-    key={replyRenderKey(reply, opts.editingHandle)}
-  />)}
-</>;
+}) => {
+  // The grouping path only engages when some reply actually carries a reference (mirrors
+  // `renderThread`'s own `grouped` guard, zettel-cli/src/reading.ts): a referenceless thread's
+  // every reply is trivially its own root with no turns, and this keeps that path physically
+  // unreachable for the compat arm rather than relying on the fold happening to be a no-op.
+  const grouped = thread.replies.some((reply) => reply.inReplyTo !== undefined);
+  if (!grouped) return <>
+    {thread.replies.filter((reply) => !reply.deleted).map((reply) => <TurnView
+      reply={reply}
+      opts={opts}
+      arriving={animateNew && !existingHandles.has(reply.handle)}
+      key={replyRenderKey(reply, opts.editingHandle)}
+    />)}
+  </>;
+  return <>
+    {foldBranches(thread).map((branch) => <BranchGroup
+      key={branch.rootHandle}
+      branch={branch}
+      opts={opts}
+      existingHandles={existingHandles}
+      animateNew={animateNew}
+    />)}
+  </>;
+};

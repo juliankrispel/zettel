@@ -346,7 +346,8 @@ export const VERBS: Record<string, VerbHelp> = {
     example: `zettel reply thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
       "Replies to a thread. The handle may be thread=... or any reply=... inside it;\n" +
-      "reply canonicalizes to the owning thread before writing.\n" +
+      "reply canonicalizes to the owning thread before writing. A reply= target now also\n" +
+      "records the reference: your turn joins that reply's branch.\n" +
       "\n" +
       "A reply is a turn, and a turn is one point. A deep answer arrives as several\n" +
       "turns: separate them with a line of exactly --- and one invocation files one\n" +
@@ -369,7 +370,8 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Agent-safe reply. The target may be a thread= handle, a reply= handle, or the\n" +
       "wake file printed by 'zettel watch --next --json'. The command finds the\n" +
-      "owning thread and writes a visible reply there.\n" +
+      "owning thread and writes a visible reply there. Answering a wake attaches\n" +
+      "your turns to the summoning turn.\n" +
       "Options come BEFORE the markdown: everything after the target is text,\n" +
       "verbatim.\n" +
       "\n" +

@@ -10,6 +10,25 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.37.0
+
+- `reply` (and `answer`) to a `reply=` handle now RECORDS the reference: the new turn carries an
+  `in-reply-to` mark naming its target, and every beat of one invocation carries the same one.
+  A `thread=` target records nothing, exactly as before; every existing reply remains top-level.
+- `answer <wake-file>` defaults the reference to the summoning turn.
+- Receipts say `(in reply to reply=…)` when a reference was recorded.
+- The installed agent instructions gain item 9: name the reply your turn answers; top-level is
+  a deliberate act. Consumer repos pick it up through the bootstrap staleness check.
+- `read --comments` groups a branch under its root: a turn indents one extra level, a deep
+  turn's line gains ` ↳ reply=<immediate-target>`, a reference naming no boundary this slot
+  ever held renders ` ↩ unresolved: reply=<raw>` at top level, and a hidden retracted root
+  renders as a `[retracted by …]  reply=<root>` placeholder with its turns beneath it. A
+  referenceless record's reading is unchanged, byte for byte.
+- A RETRACTED turn keeps its own reference. Under `--show-deleted` its row still says what it
+  was answering, and a chain that runs through it stays one branch rooted where it always was,
+  rather than splitting into a branch of one at the tombstone. Wake routing and the reading now
+  agree about who a reply to a retracted turn is addressed to.
+
 ## 0.36.4
 
 - A comment or reply can now mention a newly connected seat through a remote or tunneled server.

@@ -57,6 +57,7 @@ import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import { cmdLinks } from "./links-verb.ts";
 import { clearWorking, markWorking, settlementStatus } from "./interaction-state.ts";
+import { branchRootFor } from "./branch-root.ts";
 import { startAttendLoop } from "./attend.ts";
 import { createCodexAppServerHost } from "./codex-app-server.ts";
 import { recordLifecycleInvocation, type LifecycleDoor } from "./lifecycle-log.ts";
@@ -439,6 +440,11 @@ const summoned = (...files: readonly { json: string }[]): string => {
 // Silent when there is one beat, so the ordinary reply's line is exactly what it always was.
 const beatCount = (n: number): string => (n > 1 ? ` · ${n} beats` : "");
 
+// Announces the carrier a write just minted (reply-branches slice, Task 6) -- silent when
+// `replyTo` is null, exactly like `beatCount`'s silence at n <= 1, so an unaffected caller's
+// receipt is byte-identical to before this slice.
+const replyToSuffix = (replyTo: string | null): string => (replyTo === null ? "" : ` (in reply to reply=${replyTo})`);
+
 // ONE INVOCATION, SEVERAL TURNS.
 //
 // `splitBeats` decides where the turns are; this decides that a beat which cannot be built
@@ -454,6 +460,7 @@ const buildBeats = (
   markdown: string,
   seats: readonly string[],
   message: string | null,
+  replyTo: string | null,
   door: string,
 ): TxnFile[] => {
   const beats = splitBeats(markdown);
@@ -462,7 +469,10 @@ const buildBeats = (
       "the reply has no text -- only `---` separators. Nothing was written.",
     );
   }
-  return beats.map((beat) => withTxnMessage(c.replyMarkdown(thread, beat, door, Date.now(), seats), message));
+  // EVERY BEAT, THE SAME REFERENCE (spec §7.4): beats are one answer in several turns, not a
+  // chain of self-replies, so the second beat does not answer the first -- both answer whatever
+  // this invocation itself was answering.
+  return beats.map((beat) => withTxnMessage(c.replyMarkdown(thread, beat, door, Date.now(), seats, replyTo ?? undefined), message));
 };
 
 const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
@@ -912,9 +922,14 @@ const cmdReply = async (
   if (target.kind !== "thread" && target.kind !== "reply") {
     throw new Error(`reply: unreachable — requireHandle's accept guarantees the grain`);
   }
-  const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message, "reply");
+  // A reply= target now RECORDS the reference, not just canonicalizes to its owning thread
+  // (reply-branches slice, Task 6). `target.handle` is already the bare handle (requireHandle
+  // strips the label before resolving); a thread= target carries no reply to point at, so it
+  // stays top-level exactly as before this slice.
+  const replyTo = target.kind === "reply" ? target.handle : null;
+  const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message, replyTo, "reply");
   for (const file of files) writeTxn(dir, file);
-  console.log(`replied to ${target.thread.handle}${target.kind === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
+  console.log(`replied to ${target.thread.handle}${target.kind === "reply" ? ` via ${thread}` : ""}${replyToSuffix(replyTo)}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
   printInteractionReceipt(dir, self, c.doc, butler);
 };
 
@@ -954,6 +969,12 @@ const cmdAnswer = async (
       `Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.`,
     );
   }
+  // An explicit reply= target names its own reference; otherwise default to the summoning
+  // turn -- the wake file's own reply handle (`wakeContextFromFile`'s `reply`), so an agent that
+  // never types a handle still joins the branch it was mentioned in (reply-branches slice, Task
+  // 6). A thread= target or a wake with no recoverable reply marker records nothing, same as
+  // `reply`'s own thread= case.
+  const replyTo = byHandle !== null && byHandle.kind === "reply" ? byHandle.handle : wakeContext.reply;
   // This is the reader's acknowledgement, not the watcher process acknowledging itself. A
   // resident watch can parse SSE while nobody consumes its output; reaching `answer` with the
   // wake file proves a session actually picked the work up. Best-effort so presence can never
@@ -965,9 +986,9 @@ const cmdAnswer = async (
       console.error(`zettel: could not acknowledge presence lease for ${targetArg}: ${(err as Error).message}`);
     }
   }
-  const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message, "answer");
+  const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message, replyTo, "answer");
   for (const file of files) writeTxn(dir, file);
-  console.log(`answered ${targetArg} in ${thread}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
+  console.log(`answered ${targetArg} in ${thread}${replyToSuffix(replyTo)}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
   printInteractionReceipt(dir, self, c.doc, butler);
 };
 
@@ -1081,11 +1102,13 @@ const cmdAttend = async (
       const newest = wakes.at(-1);
       if (newest !== undefined) await acknowledgeSeat(server, seat, newest.file);
       for (const wake of wakes) {
-        const context = wakeContextFromFile(recordDir, wake.file, clientFor(recordDir, seat).doc);
+        const wakeDoc = clientFor(recordDir, seat).doc;
+        const context = wakeContextFromFile(recordDir, wake.file, wakeDoc);
         if (context.thread === null) {
           throw new Error(`wake ${wake.file} does not identify a comment thread; no working claim was made`);
         }
-        await markWorking(server, { seat, thread: context.thread, file: wake.file }, true);
+        const branch = branchRootFor(wakeDoc, context.thread, context.reply);
+        await markWorking(server, { seat, thread: context.thread, file: wake.file, ...(branch === null ? {} : { branch }) }, true);
       }
     },
     settlement: async () => settlementStatus(clientFor(recordDir, seat).doc, seat),
@@ -1346,8 +1369,12 @@ const cmdStat = (dir: string): void => {
 const printWake = async (
   dir: string, self: string, wake: Wake, json: boolean, butler: string | null, resume: string | null,
 ): Promise<void> => {
-  const ctx = wakeContextFromFile(dir, wake.file, clientFor(dir, self).doc);
-  if (ctx.thread !== null) await markWorking(butler, { seat: self, thread: ctx.thread, file: wake.file });
+  const doc = clientFor(dir, self).doc;
+  const ctx = wakeContextFromFile(dir, wake.file, doc);
+  if (ctx.thread !== null) {
+    const branch = branchRootFor(doc, ctx.thread, ctx.reply);
+    await markWorking(butler, { seat: self, thread: ctx.thread, file: wake.file, ...(branch === null ? {} : { branch }) });
+  }
   if (json) {
     console.log(JSON.stringify({
       event: "wake", dir, seat: self, file: wake.file, from: wake.from, thread: ctx.thread, reply: ctx.reply,

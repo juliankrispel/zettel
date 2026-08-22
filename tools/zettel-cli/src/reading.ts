@@ -5,6 +5,8 @@ import {
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 import {
   isBodyBlock,
+  foldBranches,
+  type Reply,
   type Thread,
 } from "@zettel/marginalia";
 import { renderReplyBlocks } from "./reply-blocks.ts";
@@ -348,25 +350,64 @@ const threadDeletionTag = (thread: Thread): string =>
     ? `[removed with surrounding text by ${thread.deletedBy ?? "?"}] `
     : deletionTag(true, thread.deletedBy);
 
+// ONE reply renderer (Task 7, reply-branches slice): a top-level reply and a branch turn both
+// render through this. They differ only by extra indent and an optional pointer/unresolved
+// suffix appended at the CALL SITE below — never a second, branch-flavoured copy of this lambda.
+const renderReply = (reply: Reply): string => {
+  // The reply's block kinds, not its flattened whole-reply string — otherwise a list reply
+  // prints as bare lines with no bullets. Continuation lines get the reply's own indent, or
+  // the second line of a list would not line up under the first.
+  const body = renderReplyBlocks(reply.blocks)
+    .split("\n")
+    .map((line, i) => (i === 0 ? line : `    ${line}`))
+    .join("\n");
+  return `    ${deletionTag(reply.deleted, reply.deletedBy)}${reply.author}: ${body}` +
+    `${reactionChip(reply.reactions)}   reply=${reply.handle}`;
+};
+
+// A reply whose OWN carrier names no boundary this slot ever held (spec §4, "missing"): the raw
+// value rides the text verbatim, on the reply's own line. `rootOf` (branches.ts) always
+// quarantines a "missing" reply to its own root, so this only ever fires for a branch's root —
+// never a turn — which is what keeps the dangling arm at top level, never indented under a
+// branch. No --json surface exists for `read --comments` (index.ts:219 refuses the mix), so this
+// text line is the only agent-readable dangling surface for now (Task 7 brief, named deviation).
+const unresolvedSuffix = (reply: Reply): string => {
+  const irt = reply.inReplyTo;
+  return irt !== undefined && irt.state === "missing" ? ` ↩ unresolved: reply=${irt.value}` : "";
+};
+
+// One branch level (4 spaces), applied to EVERY line so a multi-block turn's continuation lines
+// nest with it rather than past it.
+const indentTurn = (s: string): string => s.split("\n").map((line) => `    ${line}`).join("\n");
+
 export const renderThread = (thread: Thread): string => {
   const state = thread.deleted
     ? threadDeletionTag(thread)
     : thread.resolved ? "[resolved] " : "";
   const head = `● ${state}“${thread.anchorText || "(deleted)"}”  thread=${thread.handle}${reactionChip(thread.reactions)}`;
-  const replies = thread.replies
-    .map((reply) => {
-      // The reply's block kinds, not its flattened whole-reply string — otherwise a list reply
-      // prints as bare lines with no bullets. Continuation lines get the reply's own indent, or
-      // the second line of a list would not line up under the first.
-      const body = renderReplyBlocks(reply.blocks)
-        .split("\n")
-        .map((line, i) => (i === 0 ? line : `    ${line}`))
-        .join("\n");
-      return `    ${deletionTag(reply.deleted, reply.deletedBy)}${reply.author}: ${body}` +
-        `${reactionChip(reply.reactions)}   reply=${reply.handle}`;
-    })
-    .join("\n");
-  return replies ? `${head}\n${replies}` : head;
+
+  // The grouping path only engages when some reply actually carries a reference (B-G1): a
+  // referenceless record's every reply is trivially its own root with no turns, and this keeps
+  // that path physically unreachable for the byte-identity gate rather than relying on the fold
+  // happening to be a no-op.
+  const grouped = thread.replies.some((reply) => reply.inReplyTo !== undefined);
+
+  const body = grouped
+    ? foldBranches(thread)
+        .map((branch) => {
+          const rootLine = branch.root !== null
+            ? renderReply(branch.root) + unresolvedSuffix(branch.root)
+            : `    [retracted by ${branch.rootRetractedBy ?? "?"}]  reply=${branch.rootHandle}`;
+          const turnLines = branch.turns.map((turn) => {
+            const pointer = turn.pointsAt !== null ? ` ↳ reply=${turn.pointsAt}` : "";
+            return indentTurn(renderReply(turn.reply) + pointer);
+          });
+          return [rootLine, ...turnLines].join("\n");
+        })
+        .join("\n")
+    : thread.replies.map(renderReply).join("\n");
+
+  return body ? `${head}\n${body}` : head;
 };
 
 export const renderThreads = (threads: readonly Thread[]): string =>

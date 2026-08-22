@@ -558,6 +558,37 @@ test("writer.replyBlocks shows the new reply locally before the wire post settle
   editor.destroy();
 });
 
+// Task 9 (reply-branches slice): the pane's per-turn "Reply" control sets a target the send
+// path is supposed to forward as `replyTo` -- this is the finding the task brief named by name
+// ("verify the writer wrapper's actual arity... if `writer` is a facade over `Client`, thread
+// the param through the facade"). Before this task `Writer.replyBlocks` took exactly two
+// parameters and silently dropped a third if a caller tried to pass one -- a TypeScript error at
+// the call site, not a runtime absence, but main.ts could not compile `writer.replyBlocks(handle,
+// blocks, replyTarget ?? undefined)` until this door grew the parameter. Proves BOTH halves: an
+// explicit target reaches the record as the carrier mark's value, and OMITTING it (the
+// thread-bottom composer's `replyTarget ?? undefined` when nothing is targeted) leaves the reply
+// exactly as every top-level reply has always landed -- no `inReplyTo` at all.
+test("writer.replyBlocks threads an explicit replyTo through to the carrier mark, and its absence stays absent", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    editorReady: () => true,
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+
+  const handle = writer.comment(1, 7);
+  writer.replyBlocks(handle, blocks("root turn")); // two-arg call must still compile and behave
+  const root = readThreads(editor.doc).find((t) => t.handle === handle)!.replies[0]!;
+  expect(root.inReplyTo, "an omitted replyTo must leave the reply exactly as before this task").toBeUndefined();
+
+  writer.replyBlocks(handle, blocks("an answer"), root.handle);
+  const answer = readThreads(editor.doc).find((t) => t.handle === handle)!.replies[1]!;
+  expect(answer.inReplyTo).toEqual({ value: root.handle, state: "resolved" });
+  editor.destroy();
+});
+
 test("writer.image inserts after the active block and preserves multi-image order", () => {
   const client = seedRecord("First block.");
   client.append("Second block.", "test");

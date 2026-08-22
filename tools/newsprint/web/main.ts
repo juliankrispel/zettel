@@ -1079,6 +1079,13 @@ interface WorkingClaim {
   readonly thread: string;
   readonly file: string;
   readonly since: number;
+  /**
+   * The branch this claim's seat has the next move in (reply-branches slice, Task 10), or `null`
+   * once normalized here (the SSE frame's own `branch` is string-or-ABSENT, matching the butler's
+   * spread-when-present wire shape -- normalizing at the one parse site means every downstream
+   * reader gets a real `string | null` rather than re-deriving "absent means what?" per call site).
+   */
+  readonly branch: string | null;
 }
 let workingClaims: readonly WorkingClaim[] = [];
 
@@ -1252,16 +1259,21 @@ const composer = createComposer({
       // Optional chaining here used to turn a pre-ready writer into a silent successful send:
       // the composer cleared its local draft even though no transaction was minted.
       if (writer === null) return false;
-      writer.replyBlocks(handle, blocks);
+      // `replyTarget ?? undefined`, never `?? ""`: `null` (no turn targeted) becomes `undefined`
+      // (top-level, exactly as every send before this slice), which is a real absence -- an
+      // empty string would be a fabricated handle no reply ever carries.
+      writer.replyBlocks(handle, blocks, replyTarget ?? undefined);
     } catch (err) {
       if (!(err instanceof MintRefusedError)) throw err;
       reportRefusal();
       // RE-THROW: `composer.ts`'s `doSend` clears the textarea and refocuses ONLY after this
       // callback returns normally -- letting the refusal escape here (as it always did, silently,
       // before this fix) is what keeps a refused reply's draft on screen instead of clearing a
-      // send that never reached the record.
+      // send that never reached the record. `replyTarget` stays set for the same reason: a
+      // refused send has not answered anything yet.
       throw err;
     }
+    replyTarget = null;
   },
 });
 
@@ -1306,6 +1318,13 @@ const viewFor = (doc: Doc, handle: string): ThreadView | null => {
 let turnEditor: TurnEditor | null = null;
 let editingHandle: string | null = null;
 
+// The composer's target for its NEXT send (Task 9, reply-branches slice): a turn's own "Reply"
+// control sets this to that turn's handle; the thread-bottom composer sends `replyTo=undefined`
+// (top-level, unchanged) whenever this is `null`. Cleared on a successful send and whenever the
+// thread this belongs to stops being the open one (a different thread opens, or the pane
+// closes) -- a target surviving either would answer a turn that is no longer on screen.
+let replyTarget: string | null = null;
+
 const closeTurnEditor = (): void => {
   turnEditor?.destroy();
   turnEditor = null;
@@ -1337,6 +1356,7 @@ const closeTurnEditor = (): void => {
  */
 const showThread = (handle: string): void => {
   activeHandle = handle;
+  replyTarget = null; // a target from whatever thread was open before must not follow the switch
   setPaneStack(pushStack(showRoot(paneStack, "comments"), { kind: "thread", root: "comments", handle }));
   paintPane();
 };
@@ -1345,6 +1365,7 @@ const closeActiveThread = (): void => {
   closeTurnEditor();
   editingHandle = null;
   activeHandle = null;
+  replyTarget = null;
   if (closeThreadInMount !== null) closeThreadInMount();
   else paintPane();
   // POP, NOT CLOSE. Leaving a thread returns to the list it was pushed from -- that is the whole
@@ -1358,10 +1379,17 @@ const paintPane = (): void => {
   if (!editor) return;
   composer.setThread(activeHandle);
   const view = activeHandle === null ? null : viewFor(editor.doc, activeHandle);
+  // The row half of the working spinner (reply-branches slice, Task 10): the SAME derivation the
+  // pane header already reads (`threadActions()`'s own `agentWorkFor` call), so the header's
+  // retirement and the row's placement can never disagree about which branch is working. `null`
+  // whenever the state is not "working" at all -- `agentWorkFor`'s other states carry `branch:
+  // null` themselves, but this reads defensively rather than trusting that by construction.
+  const work = view === null ? null : agentWorkFor(view);
   renderPane({
     view,
     paneEl: $("pane"),
     agent: AGENT,
+    workingBranch: work?.state === "working" ? work.branch : null,
     editingHandle,
     onGoToAnchor: threadActionOpts.onGoToAnchor,
     onReact: (target, emoji, value) => {
@@ -1370,6 +1398,7 @@ const paintPane = (): void => {
       catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
     onEdit: (handle) => { closeTurnEditor(); editingHandle = handle; paintPane(); },
+    onReplyTarget: (handle) => { replyTarget = handle; composer.focus(); },
     // BOTH of these DELEGATE to the mounted editor rather than doing the work themselves, and
     // that is a correctness rule, not a tidiness one.
     //
@@ -1915,12 +1944,25 @@ const connect = (): void => {
         thread?: unknown;
         file?: unknown;
         since?: unknown;
+        branch?: unknown;
       }[];
-      workingClaims = claims.filter((c): c is WorkingClaim =>
-        typeof c.seat === "string" &&
-        typeof c.thread === "string" &&
-        typeof c.file === "string" &&
-        typeof c.since === "number");
+      workingClaims = claims
+        .filter((c) =>
+          typeof c.seat === "string" &&
+          typeof c.thread === "string" &&
+          typeof c.file === "string" &&
+          typeof c.since === "number")
+        .map((c): WorkingClaim => ({
+          seat: c.seat as string,
+          thread: c.thread as string,
+          file: c.file as string,
+          since: c.since as number,
+          // String-or-absent on the wire (the butler's own spread-when-present shape); an older
+          // butler or CLI that never learned branches exist sends no key at all, which lands here
+          // as `null` -- never a guess, and the same "nothing to resolve" value `branchRootFor`
+          // (zettel-cli/src/index.ts) itself returns.
+          branch: typeof c.branch === "string" ? c.branch : null,
+        }));
       recomputeMentionSeats();
       paintMastheadPresence();
       paintPane();
