@@ -1,11 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import type { AddressInfo } from "node:net";
+import { mkdirSync, writeFileSync, rmSync, readdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Server } from "node:http";
-import { createButler } from "../src/server.ts";
+import { recordDir, serveOne } from "./one-record.ts";
 
 // `GET /roster` is the dispatch table `zettel watch` routes on (spec Part B): a ONE-SHOT read of
 // the same in-memory roster the `presence` SSE frames carry. The watcher must stay
@@ -24,17 +22,10 @@ let base: string;
 const BASE_JSON = '{"markOps":[],"runs":[],"v":1}';
 
 // shelf.ts's rule, derived rather than spelled out: the last segment, `.zettel` stripped.
-const nameOf = (dir: string): string => basename(dir, ".zettel");
-
-const listen = (srv: Server): Promise<number> =>
-  new Promise((res) => srv.listen(0, () => res((srv.address() as AddressInfo).port)));
-
-const startWith = async (opts?: Parameters<typeof createButler>[1]): Promise<void> => {
-  docDir = mkdtempSync(join(tmpdir(), "roster-"));
+const startWith = async (opts?: Parameters<typeof serveOne>[1]): Promise<void> => {
+  docDir = recordDir();
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
-  mkdirSync(join(docDir, "txns"), { recursive: true });
-  server = createButler(docDir, opts);
-  base = `http://127.0.0.1:${await listen(server)}/${nameOf(docDir)}`;
+  ({ server, base } = await serveOne(docDir, opts));
 };
 
 const openEvents = async (

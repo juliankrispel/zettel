@@ -33,8 +33,7 @@
 // (which accepts mints over HTTP) must enforce the SAME rule; two grammars drift into exactly
 // the contradiction one grammar exists to resolve. The butler declares zero npm dependencies
 // deliberately, so this module has zero imports of its own: importing it by relative path adds
-// a source file, not a dependency graph, and the CLI's esbuild bundle inlines it into
-// dist/butler.js at build time. It sits in collab-proto because collab-proto already owns the
+// a source file, not a dependency graph. It sits in collab-proto because collab-proto already owns the
 // other half of the same filename — the counter range (`nextCounterFor`, `TxnFile.name`).
 
 /** Total length cap for a seat, `/` included. */

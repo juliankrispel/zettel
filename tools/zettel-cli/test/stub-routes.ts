@@ -31,7 +31,7 @@ import { candidatesFor } from "../src/shelf.ts";
  *
  * Derived, never spelled out: a fixture directory is `mkdtemp`ed, so its name is not knowable when
  * the test is written, and a hard-coded one would be a second rule that could disagree with the
- * server's. `createButler` names itself through `candidatesFor` (server.ts) and `zettel edit`
+ * server's. The shelf names records through `candidatesFor` (shelf.ts) and `zettel edit`
  * builds its base URL through the same call (edit.ts) -- this is that call, so a test asking
  * `/${docName(dir)}/roster` is asking wherever those two agree to answer.
  */

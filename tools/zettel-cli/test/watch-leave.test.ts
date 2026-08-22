@@ -4,11 +4,9 @@ import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AddressInfo } from "node:net";
-import { createButler } from "../../butler/src/server.ts";
+import { recordDir, serveOne } from "../../butler/test/one-record.ts";
 import { runWatch } from "../src/watch/index.ts";
 import { fetchRoster, routeWake } from "../src/watch/dispatch.ts";
-import { docName } from "./stub-routes.ts";
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -54,20 +52,12 @@ test("awaited leave posts the explicit goodbye before closing presence", async (
 });
 
 test("a real Butler forgets an explicitly leaving seat and the next wake takes the no-holder path", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "zettel-watch-real-leave-"));
-  mkdirSync(join(dir, "txns"));
+  const dir = recordDir();
   writeFileSync(join(dir, "base.json"), JSON.stringify({ markOps: [], runs: [], v: 1 }));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-  const server = createButler(dir, { eventSweepMs: 50 });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    server.closeAllConnections?.();
-    return new Promise<void>((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve());
-    });
-  });
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}/${docName(dir)}`;
+  const { base: origin, stop } = await serveOne(dir, { eventSweepMs: 50 });
+  t.after(stop);
   const seat = "agent/dead-runtime";
   let ready = false;
   const watcher = runWatch(dir, seat, {

@@ -69,8 +69,6 @@ const tsxLoader = (): string => fileURLToPath(import.meta.resolve("tsx"));
 
 // Accessors, not constants, so the branch is evaluated at the call site. A module-level
 // constant would freeze one branch at import time and make the other untestable.
-export const butlerEntry = (): string =>
-  BUNDLED ? join(HERE, "butler.js") : join(TOOLS_DIR, "butler", "src", "index.ts");
 
 // THIS CLI'S OWN ENTRY, for the one thing that starts a copy of itself: `ensureServer` spawns
 // `zettel serve` when no server is running. It cannot go through `cliInvocation()` -- that is a
@@ -83,8 +81,8 @@ export const cliEntry = (): string =>
 // The LINK SWEEPER, the one thing a server starts that is not a server: `links-sweeper.ts` spawns
 // it so that "what links here" -- seconds of CRDT replay, not I/O -- never runs on the thread
 // holding everybody's seats. It sits in `src/` beside its client in source mode and beside
-// `zettel.js` in a tarball, exactly like `butlerEntry` above, and is started through the same
-// `spawnArgsFor`, so there is one story about how this package starts a copy of itself.
+// `zettel.js` in a tarball, and is started through the same `spawnArgsFor` as `cliEntry`, so
+// there is one story about how this package starts a copy of itself.
 export const linksSweeperEntry = (): string =>
   BUNDLED ? join(HERE, "links-sweeper-child.js") : join(HERE, "links-sweeper-child.ts");
 

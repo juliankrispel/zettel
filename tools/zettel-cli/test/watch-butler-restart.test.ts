@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { createButler } from "../../butler/src/server.ts";
+import { recordDir, serveOne } from "../../butler/test/one-record.ts";
 import { runWatch, type Watcher } from "../src/watch/index.ts";
 import { docName } from "./stub-routes.ts";
 
@@ -41,11 +40,10 @@ const until = async (cond: () => boolean | Promise<boolean>, ms = 8000): Promise
   assert.fail("condition not met in time");
 };
 
-const listen = (dir: string, port: number): Promise<{ server: Server; port: number }> =>
-  new Promise((resolve) => {
-    const server = createButler(dir, { eventSweepMs: 50 });
-    server.listen(port, "127.0.0.1", () => resolve({ server, port: (server.address() as AddressInfo).port }));
-  });
+const listen = async (dir: string, port: number): Promise<{ server: Server; port: number }> => {
+  const { server } = await serveOne(dir, { eventSweepMs: 50 }, port);
+  return { server, port: (server.address() as AddressInfo).port };
+};
 
 const closeServer = async (server: Server): Promise<void> => {
   server.closeAllConnections?.();
@@ -71,8 +69,7 @@ const rosterHas = async (base: string, seat: string): Promise<boolean> => {
 };
 
 test("watch survives butler reconnect and restart: archive stays quiet, fresh mention wakes once", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "watch-restart-"));
-  mkdirSync(join(dir, "txns"), { recursive: true });
+  const dir = recordDir();
   writeFileSync(join(dir, "base.json"), '{"markOps":[],"runs":[],"v":1}');
 
   const first = await listen(dir, 0);

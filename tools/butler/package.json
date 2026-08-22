@@ -4,11 +4,7 @@
   "private": true,
   "type": "module",
   "description": "The file butler: a dumb, append-only relay for a Zettel doc directory. Moves opaque JSON; never reads an edit.",
-  "bin": {
-    "butler": "src/index.ts"
-  },
   "scripts": {
-    "start": "node src/index.ts",
     "test": "node --test test/*.test.ts"
   },
   "engines": {

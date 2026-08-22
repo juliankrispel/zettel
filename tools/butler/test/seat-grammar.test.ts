@@ -1,11 +1,9 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import type { AddressInfo } from "node:net";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Server } from "node:http";
-import { createButler } from "../src/server.ts";
+import { recordDir, serveOne } from "./one-record.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 
 // THE BUTLER DERIVES THE GRAMMAR, IT DOES NOT RESTATE IT.
@@ -22,7 +20,7 @@ const BASE_JSON = '{"markOps":[],"runs":[],"v":1}';
 const txnBytes = (n: number) => `{"markOps":[],"ops":[${n}]}`;
 
 beforeEach(() => {
-  docDir = mkdtempSync(join(tmpdir(), "butler-grammar-"));
+  docDir = recordDir();
 });
 
 const start = async (files: Record<string, string> = {}): Promise<void> => {
@@ -34,10 +32,8 @@ const start = async (files: Record<string, string> = {}): Promise<void> => {
     mkdirSync(join(target, ".."), { recursive: true });
     writeFileSync(target, content);
   }
-  server = createButler(docDir);
-  const port = await new Promise<number>((res) => server.listen(0, () => res((server.address() as AddressInfo).port)));
   // Origin PLUS the document's name -- shelf.ts's rule (last segment, `.zettel` stripped).
-  base = `http://127.0.0.1:${port}/${basename(docDir, ".zettel")}`;
+  ({ server, base } = await serveOne(docDir));
 };
 
 const post = (name: string, body: string): Promise<Response> =>
@@ -101,8 +97,7 @@ test("the butler holds no second seat grammar", () => {
 });
 
 // And the butler still declares no npm dependencies: the shared grammar is a source file with
-// no imports of its own, so importing it adds a file, not a graph. (The CLI's esbuild build
-// inlines it into dist/butler.js, so the tarball gains nothing either.)
+// no imports of its own, so importing it adds a file, not a graph.
 test("importing the grammar cost the butler no dependency", () => {
   const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf8")) as Record<string, unknown>;
   assert.equal(pkg["dependencies"], undefined);

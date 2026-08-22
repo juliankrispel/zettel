@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { createButler } from "../../butler/src/server.ts";
+import { recordDir, serveOne } from "../../butler/test/one-record.ts";
 import { runWatch, parseResume, type Watcher } from "../src/watch/index.ts";
 import type { Wake } from "../src/watch/decide.ts";
 import { routeOf, docName } from "./stub-routes.ts";
@@ -14,7 +13,7 @@ import { routeOf, docName } from "./stub-routes.ts";
 // watcher that returns to claim it. `runWatch` seeds `seen` from `listTxnFiles` at startup and
 // used to drop any mention already on disk as "archive" — correct at a cold start, wrong the
 // instant the butler retained and can replay it. Gates 3 and 4c below run a REAL butler
-// (`createButler`) and a REAL `runWatch`: a stub on either side would model the defect away, since
+// (`serveRoots` over one record) and a REAL `runWatch`: a stub on either side would model the defect away, since
 // the bug lives in the seam between the two, not in either process alone. Gate 4b (the over-fire
 // proof) needs the OPPOSITE: a fully controlled stub, because it has to force two back-to-back
 // connections — one anchored, one not — inside a single process and prove the first cannot leak
@@ -57,17 +56,13 @@ const writeMentionTxn = (docDir: string, name: string, to: string, seq = 1): voi
     ops: [{ insert: { content: [{ kind: "inline-object", objectType: "mention", props: { seat: to } }] } }],
   }));
 
-const listen = (dir: string): Promise<{ server: Server; url: string }> =>
-  new Promise((resolvePromise) => {
-    const server = createButler(dir, { eventSweepMs: 50 });
-    server.listen(0, "127.0.0.1", () => {
-      const port = (server.address() as AddressInfo).port;
-      // The document's name is part of the base URL now (butler serves every route under it), so
-      // the restart below hands back a base that still addresses the SAME document -- which is
-      // what makes "same dir, new process" the only thing that changed.
-      resolvePromise({ server, url: `http://127.0.0.1:${port}/${docName(dir)}` });
-    });
-  });
+// The document's name is part of the base URL (the server serves every route under it), so
+// the restart below hands back a base that still addresses the SAME document -- which is
+// what makes "same dir, new process" the only thing that changed.
+const listen = async (dir: string): Promise<{ server: Server; url: string }> => {
+  const { server, base } = await serveOne(dir, { eventSweepMs: 50 });
+  return { server, url: base };
+};
 
 const closeServer = (server: Server): Promise<void> => {
   server.closeAllConnections?.();
@@ -131,8 +126,7 @@ const startButler = async (): Promise<{
   restart: () => Promise<{ url: string }>;
   cleanup: () => Promise<void>;
 }> => {
-  const docDir = mkdtempSync(join(tmpdir(), "watch-resume-"));
-  mkdirSync(join(docDir, "txns"), { recursive: true });
+  const docDir = recordDir();
   writeFileSync(join(docDir, "base.json"), BASE_JSON);
   let current = await listen(docDir);
   const restart = async (): Promise<{ url: string }> => {
@@ -218,7 +212,7 @@ test("gate 4c: the drain is not keyed on a live park", async () => {
 // ---- gate 4b: the over-fire proof ------------------------------------------------------------
 //
 // This is the gate the mutation check in the report is actually about: prove the rule does NOT
-// over-fire. A restart-shaped version of this (further below) cannot prove it: `createButler`
+// over-fire. A restart-shaped version of this (further below) cannot prove it: a real server
 // seeds `seenEvents` from disk at construction without publishing, so a restarted butler's
 // `eventLog` is empty and its drain never runs at all — `assert.deepEqual(wakes, [])` in that
 // shape passes whether `anchored` is wired correctly, hard-coded true, deleted outright, or `w2`

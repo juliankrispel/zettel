@@ -1,20 +1,17 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join, dirname } from "node:path";
+import { writeFileSync, readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AddressInfo } from "node:net";
-import type { Server } from "node:http";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { createButler } from "../../butler/src/server.ts";
+import { recordDir, serveOne } from "../../butler/test/one-record.ts";
 import { importMarkdown } from "../../md-import/src/import.ts";
 import { Client } from "../src/client-core.ts";
 import { layoutRail } from "@zettel/marginalia";
 import type { TxnFile } from "../src/doc-dir.ts";
 
-// The proof gates of the sneakernet prototype, exercised through a REAL butler instance —
-// the actual append-only transport, not an in-memory shortcut.
+// The proof gates of the sneakernet prototype, exercised through a REAL record server
+// (serveRoots over one record) — the actual append-only transport, not an in-memory shortcut.
 
 registerCommentIsland();
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -26,19 +23,15 @@ const smallBase = (): string => importMarkdown("# Title\n\nHello world, this is 
 
 // Start a real butler on an ephemeral port for ONE test, closing it via t.after so no
 // server handle leaks (a leaked listener keeps node:test from draining → the whole run hangs).
+// The document's NAME is part of the base URL: the server serves every route under `/<name>`,
+// and derives that name from the record directory. `B` is used as an opaque base by every caller
+// below (`${B}/txn`, `${B}/txns`), so carrying the name in the base is the whole shape.
 const startButler = async (t: TestContext, baseJson: string): Promise<string> => {
-  const dir = mkdtempSync(join(tmpdir(), "gate-"));
-  mkdirSync(join(dir, "txns"), { recursive: true });
+  const dir = recordDir("gate");
   writeFileSync(join(dir, "base.json"), baseJson);
-  const server: Server = createButler(dir);
-  t.after(() => server.close());
-  const port = await new Promise<number>((res) => server.listen(0, () => res((server.address() as AddressInfo).port)));
-  // The document's NAME is part of the base URL now: butler serves every route under `/<name>`,
-  // and derives that name from the record directory. `B` is used as an opaque base by every caller
-  // below (`${B}/txn`, `${B}/txns`), so carrying the name here is the whole change -- the same
-  // property that made this migration one join in `edit.ts` rather than one per call site.
-  // These fixtures are bare temp dirs rather than `*.zettel`, so the name is the basename as-is.
-  return `http://127.0.0.1:${port}/${basename(dir)}`;
+  const { base, stop } = await serveOne(dir);
+  t.after(stop);
+  return base;
 };
 
 const postTxn = (B: string) => async (f: TxnFile): Promise<void> => {

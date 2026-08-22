@@ -1,11 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import type { AddressInfo } from "node:net";
+import { mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Server } from "node:http";
-import { createButler } from "../src/server.ts";
+import { recordDir, serveOne } from "./one-record.ts";
 import type { Thread, Branch } from "../../../packages/marginalia/src/index.ts";
 import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
 
@@ -43,38 +41,27 @@ let docDir: string;
 let server: Server;
 let base: string;
 
-const listen = (srv: Server): Promise<number> =>
-  new Promise((res) => srv.listen(0, () => res((srv.address() as AddressInfo).port)));
-
-const nameOf = (dir: string): string => basename(dir, ".zettel");
-
 const startWith = async (): Promise<void> => {
-  docDir = mkdtempSync(join(tmpdir(), "butler-branches-"));
+  docDir = recordDir();
   writeFileSync(join(docDir, "base.json"), SEED_BASE_JSON);
-  mkdirSync(join(docDir, "txns"), { recursive: true });
-  server = createButler(docDir);
-  const port = await listen(server);
-  base = `http://127.0.0.1:${port}/${nameOf(docDir)}`;
+  ({ server, base } = await serveOne(docDir));
 };
 
-// Like `startWith`, but the txn files exist ON DISK BEFORE `createButler` ever runs -- the
+// Like `startWith`, but the txn files exist ON DISK BEFORE the server ever runs -- the
 // startup-replay path (server.ts's own loop over `listTxnFiles`, which folds `turnOf` the same
 // way `offerTxn` does) rather than the live one. Every OTHER scene in this file starts against an
 // empty `txns/` and only exercises the live fold; this is the one that proves membership is
 // record-derived, not merely accumulated from traffic this process happened to see.
 const startWithFiles = async (files: readonly TxnFile[]): Promise<void> => {
-  docDir = mkdtempSync(join(tmpdir(), "butler-branches-startup-"));
+  docDir = recordDir();
   writeFileSync(join(docDir, "base.json"), SEED_BASE_JSON);
   const txnsDir = join(docDir, "txns");
-  mkdirSync(txnsDir, { recursive: true });
   for (const f of files) {
     const target = join(txnsDir, f.name);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, f.json);
   }
-  server = createButler(docDir);
-  const port = await listen(server);
-  base = `http://127.0.0.1:${port}/${nameOf(docDir)}`;
+  ({ server, base } = await serveOne(docDir));
 };
 
 const cleanup = (): void => {

@@ -1,11 +1,11 @@
-import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
-import { createHash, randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { pidCompare, serializePositionId } from "../../../packages/model/src/ids.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
-import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
+import type { IdleWatch } from "./idle.ts";
 import {
   acknowledgeLease,
   adoptPark,
@@ -20,7 +20,6 @@ import {
   rosterSeats,
   type SeatBook,
 } from "./clients.ts";
-import { candidatesFor } from "../../zettel-cli/src/shelf.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -39,8 +38,8 @@ import { candidatesFor } from "../../zettel-cli/src/shelf.ts";
 // accepts it" told you nothing about whether anything could write it.
 //
 // This costs the butler NO DEPENDENCY. seat-grammar.ts has zero imports of its own, so this
-// is one more source file, not a graph; package.json still declares nothing, and the CLI's
-// esbuild build inlines it into dist/butler.js. The relay stays dumb: it still never parses a
+// is one more source file, not a graph; package.json still declares nothing. The relay stays
+// dumb: it still never parses a
 // document byte, and this rule is about a FILENAME, which is the one thing it has always had
 // an opinion about.
 //
@@ -270,36 +269,17 @@ type NewButlerEvent =
   | Omit<Extract<ButlerReplayEvent, { event: "txn" }>, "seq">
   | Omit<Extract<ButlerReplayEvent, { event: "mention" }>, "seq">;
 
-interface ButlerOptions {
-  readonly eventSweepMs?: number;
-  readonly eventWatch?: boolean;
-  readonly eventRetentionLimit?: number;
-  readonly eventHeartbeatMs?: number;
-  // Absent means "runs until killed" -- see idle.ts. The CLI decides what exiting means;
-  // the server only decides when there is no longer a reason not to.
-  readonly idleExit?: IdleExit;
-  /**
-   * The document's name in the URL — every route lives under `/<name>/`.
-   *
-   * Defaults to the name this record would carry on a shelf that held only it, derived through
-   * `shelf.ts` rather than re-implemented, so the server and the CLI cannot drift on what a
-   * document is called. One rule, one module: when the server learns roots (and therefore
-   * learns to disambiguate), it reads them from the same place.
-   */
-  readonly name?: string;
-}
-
 /**
- * What ONE RECORD is built from: `ButlerOptions` minus the two things that are facts about the
- * process rather than about the record, plus the two things the process hands it.
+ * What ONE RECORD is built from: the per-record wire settings, plus the two things the owning
+ * process hands it.
  *
- * `name` does not appear because a name is a routing fact — it says where in this process's URL
- * space the record answers, not anything about the record itself; the wrapper owns the prefix
- * split and therefore owns the name.
+ * No `name` appears because a name is a routing fact — it says where in the process's URL space
+ * the record answers, not anything about the record itself; serveRoots owns the shelf split and
+ * therefore owns the name.
  *
- * `idleExit` does not appear because the idle watch is per-process: continued existence is a
- * property of the server, not of any one record it serves. The record is handed the live
- * `IdleWatch` so its connection bookkeeping still reports, and never builds one of its own.
+ * No `idleExit` appears because the idle watch is per-process: continued existence is a property
+ * of the server, not of any one record it serves. The record is handed the live `IdleWatch` so
+ * its connection bookkeeping still reports, and never builds one of its own.
  */
 export interface RecordOptions {
   readonly eventSweepMs?: number;
@@ -1188,56 +1168,4 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
       if (eventTimer) clearInterval(eventTimer);
     },
   };
-};
-
-export const createButler = (docDir: string, opts: ButlerOptions = {}): Server => {
-  const servedDocDir = resolve(docDir);
-  // `candidatesFor` returns every string this path answers to, shortest first; the first is the
-  // bare name a document carries when nothing collides with it. One document per process today,
-  // so nothing can.
-  const name = opts.name ?? candidatesFor(servedDocDir)[0]!;
-  const prefix = `/${name}`;
-  const idle = idleWatch(opts.idleExit);
-  // ONE EPOCH PER PROCESS, not per record. It names this process's memory -- the event log and
-  // the parks live in it and die with it -- so a client's resumed cursor is checked against the
-  // process that issued the numbers, and every record this process serves speaks of the same one.
-  const epoch = randomUUID();
-  // `name` and `idleExit` stop here: the first is a fact about this server's URL space, the
-  // second about this process's lifetime. The record is handed the live `IdleWatch`, never the
-  // settings to build its own -- see RecordOptions.
-  const { name: _name, idleExit: _idleExit, ...recordOpts } = opts;
-  const record = createRecord(docDir, { ...recordOpts, epoch, idle });
-
-  const server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    if (req.method === "OPTIONS") { res.writeHead(204, CORS); return void res.end(); } // CORS preflight
-    // EVERY ROUTE LIVES UNDER THE DOCUMENT'S NAME, and a request for any other name is a 404
-    // rather than a fallthrough to this document. One server will serve many records; a router
-    // that ignored the name would answer for whichever record it happened to hold and hand the
-    // caller another document's bytes while reporting success.
-    //
-    // `startsWith(prefix + "/")` rather than a split on "/": a name may itself contain a
-    // separator once two documents collide (`docs/margin`), so the prefix is matched whole.
-    const named = url.pathname;
-    const path = named === prefix
-      ? "/"
-      : named.startsWith(`${prefix}/`) ? named.slice(prefix.length) : null;
-    if (path === null) {
-      res.writeHead(404, { ...CORS, "content-type": "application/json" });
-      return void res.end(JSON.stringify({
-        error: `this server serves ${JSON.stringify(name)}; ${JSON.stringify(named)} is not one of its routes`,
-      }));
-    }
-    if (record.handle(req, res, path, url)) return;
-    sendError(res, 404, `no route for ${req.method} ${path}`);
-  });
-  // PIN 2: the countdown starts when the socket is SERVING, not when the process started. Cold
-  // tsx compilation and the esbuild bundle happen before this fires, so one N covers both first
-  // spawn and steady state -- there is no separate initial grace period to get wrong.
-  server.on("listening", () => idle.ready());
-  server.on("close", () => {
-    record.close();
-    idle.stop();
-  });
-  return server;
 };

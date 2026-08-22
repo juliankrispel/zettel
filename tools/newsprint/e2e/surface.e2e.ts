@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
-  BUTLER_ENTRY, CLI_ENTRY, TSX_LOADER,
+  CLI_ENTRY, TOOLS, TSX_LOADER,
   startSession as start, txnNames, typeInto, waitFor, waitUntilReady, zettel,
   type Session,
 } from "./harness.ts";
@@ -55,17 +55,17 @@ const readMeter = (page: Page): Promise<PostMeter> =>
  * `zettel serve`: it binds `127.0.0.1:0` by design (the OS chooses, the discovery note records),
  * so it can never land back on the address this tab is talking to.
  *
- * The single-document butler can, because it takes the port. It serves every route under the
- * document's own name — `candidatesFor()` on `<home>/r.zettel` gives `r`, the same module the
- * shelf names documents through — so `/r/doc`, `/r/txn` and `/r/events` are exactly where the page
- * is already asking. What comes back is a different PROCESS at the same ADDRESS, which is what the
- * user's own recovery looks like too.
+ * `revive-roots.ts` can, because it takes the port: `serveRoots` over the session's home, bound
+ * where the killed server stood. The shelf names `<home>/r.zettel` as `r`, so `/r/doc`, `/r/txn`
+ * and `/r/events` are exactly where the page is already asking. What comes back is a different
+ * PROCESS at the same ADDRESS, which is what the user's own recovery looks like too.
  *
  * Spawned by this test, so this test may signal it.
  */
+const REVIVE_ENTRY = join(TOOLS, "newsprint", "e2e", "revive-roots.ts");
 const reviveAt = (s: Session): ChildProcess =>
-  spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, s.rec, String(s.port)], {
-    stdio: "ignore", env: { ...process.env, PORT: String(s.port) },
+  spawn("node", ["--import", TSX_LOADER, REVIVE_ENTRY, s.home, String(s.port)], {
+    stdio: "ignore", env: { ...process.env },
   });
 
 // ---- GATE 1 ----------------------------------------------------------------
