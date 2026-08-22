@@ -109,9 +109,10 @@ plus an append-only transaction directory `txns/`. The protocol is
   `e2e-demo-plan.zettel` — and each cost a round of investigation that
   answered nothing.)
 
-Julian edits live in the browser (`tools/collab-proto/web`, butler on :4321
-serving SSE — your appended files reach his screen automatically if both are
-running). Known agents so far: `julian` (human), `advisor/claude` and
+Julian edits live in the browser via Newsprint (`zettel edit <dir>` opens the page; the one
+`zettel serve` server relays records over SSE — your appended files reach his screen
+automatically while it runs). The old `tools/collab-proto/web` playground retired in row 74.
+Known agents so far: `julian` (human), `advisor/claude` and
 `claude-cowork` (the advisor chat session), `import/html` (the importer).
 
 The retired homepage artifacts are preserved for provenance, not maintained as a live publishing

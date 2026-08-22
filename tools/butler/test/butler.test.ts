@@ -609,7 +609,7 @@ test("unknown routes return 404", async (t) => {
 
 // The OPTIONS-preflight half of this test died with createButler: the 204 was its own top-router
 // special case, and no browser ever issues the preflight — the one cross-origin consumer (the
-// collab-proto playground) sends CORS-simple requests only (string-body POST, no custom headers).
+// collab-proto playground, itself since retired by row 74) sent CORS-simple requests only.
 // The response headers come from createRecord and survive. Ledger:
 // docs/superpowers/audits/2026-08-22-butler-lifecycle-gate-ledger.md.
 test("responses carry permissive CORS", async (t) => {

@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apply, deserialize, materialize } from "@zettel/model";
+import { deserialize, materialize } from "@zettel/model";
 import { Client } from "../src/client-core.ts";
-import { txnOf, txnFromJson } from "../src/txn-io.ts";
 import { loadDoc, type TxnFile } from "../src/doc-dir.ts";
 import { importMarkdown } from "../../md-import/src/import.ts";
 
@@ -23,26 +22,12 @@ import { importMarkdown } from "../../md-import/src/import.ts";
 // so it converges: two replicas that integrate the same peer file land byte-identical on
 // each other and on the `loadDoc` oracle. This row is expected to hold indefinitely.
 //
-// ROWS 2 and 3, the editor leg, are what the remaining unmigrated surface —
-// tools/collab-proto/web/seam-demo.ts — still does:
-// `MountHandle.applyExternal` (packages/editor-core/src/txn-loop.ts's `doc = apply(doc, t)`)
-// folds peer files in raw ARRIVAL ORDER, the precise rule the Store was built to avoid. Row 2
-// shows the two screens diverging from each other; row 3 shows one replica's own screen
-// diverging from its own reload (the on-screen fold and the canonical record disagree).
-//
-// EXPECTED RESOLUTION: when someone migrates or removes that caller, rows 2 and 3 go red —
-// that is the tripwire firing correctly, and the right response
-// is to DELETE those rows (or the file), never to adjust an assertion to keep them green.
-
-// Model-level mirror of the editor's integration path, same convention as
-// packages/fuzz/src/collab-interleave.test.ts's `applyExternalSim`: txn-loop's applyExternal
-// is `doc = apply(doc, t)` for each txn in the order handed to it, with no rebase and no
-// re-sort against already-applied history. Arrival order in, arrival order applied.
-const editorFold = (baseJson: string, arrival: readonly TxnFile[]): string => {
-  let d = deserialize(baseJson);
-  for (const f of arrival) d = apply(d, txnOf(txnFromJson(f.json)));
-  return materialize(d);
-};
+// ROWS 2 and 3 (the editor leg) ARE GONE, per this header's own expected resolution: they
+// pinned what the last unmigrated surface — tools/collab-proto/web/seam-demo.ts — still did
+// (`MountHandle.applyExternal` folding peer files in raw arrival order). Row 74 removed that
+// surface (2026-08-23), so the debt is paid and the rows expired with their subject. Being
+// model-level simulations they would have stayed green forever; keeping green pins on a dead
+// surface is exactly the settling-in ADR 023's ruling exists to prevent.
 
 // One coincident-anchor history: two seats type one character each at the SAME offset,
 // both against the SAME starting doc -- neither has seen the other yet. This is co-typing
@@ -79,40 +64,4 @@ test("sibling order, Store leg: coincident-anchor concurrent inserts converge ac
   const oracle = loadDoc(baseJson, [fileA, fileB]);
   assert.equal(a.textContent(), materialize(oracle), "the Store must reproduce canonical replay");
   assert.equal(b.textContent(), materialize(oracle));
-});
-
-// ROW 2 -- THE FINDING. The editor leg does NOT hold. Each replica applied its own edit
-// optimistically at commit time and then folded the peer's on arrival, so replica A's
-// arrival order is [own, peer] and replica B's is the mirror. Those are the two orders the
-// model is explicitly not order-free across, so the two SCREENS show different text.
-test("sibling order, editor leg: the same history folded in ARRIVAL order gives the two replicas different text", () => {
-  const { baseJson, fileA, fileB } = coincidentHistory();
-
-  // A: its own insert landed locally first, then B's arrived over the wire. B: the mirror.
-  const screenA = editorFold(baseJson, [fileA, fileB]);
-  const screenB = editorFold(baseJson, [fileB, fileA]);
-
-  assert.notEqual(
-    screenA,
-    screenB,
-    "CHARACTERIZATION, not an aspiration: if this ever starts passing as equal, the editor " +
-      "gained an order-independent fold and this whole finding is obsolete -- delete the row.",
-  );
-});
-
-// ROW 3 -- why row 2 is a bug and not a curiosity. Within ONE replica the screen (editor
-// fold) and the durable record (Store / canonical replay) disagree, so the text the user is
-// looking at is not the text they get back when the page reloads. Nothing warns them.
-test("sibling order: the on-screen fold and the canonical record disagree, so a reload silently changes the text", () => {
-  const { baseJson, fileA, fileB } = coincidentHistory();
-
-  const screenA = editorFold(baseJson, [fileA, fileB]); // what replica A is looking at
-  const reloadA = materialize(loadDoc(baseJson, [fileA, fileB])); // what it gets on refresh
-
-  assert.notEqual(
-    screenA,
-    reloadA,
-    "CHARACTERIZATION: on-screen text vs reloaded text at a coincident anchor. Equal here " +
-      "means the drift is gone -- delete this row.",
-  );
 });
