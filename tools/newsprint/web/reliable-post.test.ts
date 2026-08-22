@@ -28,10 +28,18 @@ test("flushForUnload sends still-pending writes through sendBeacon", () => {
 });
 
 test("flushForUnload stops at the first rejected beacon and keeps that write queued", () => {
+  // The rejecting mock COUNTS its calls and throws past a bound: a flush that ignores the
+  // rejection without dequeuing is a SYNCHRONOUS infinite loop, which no test-runner timeout
+  // can interrupt — measured 2026-08-23 when exactly that mutation hung the run instead of
+  // reddening this gate. The bound converts the hang into a fast, named failure.
+  let rejections = 0;
   const poster = createReliablePoster({
     butler: "http://127.0.0.1:4321",
     fetch: async () => new Promise<Response>(() => {}),
-    sendBeacon: () => false,
+    sendBeacon: () => {
+      if (++rejections > 10) throw new Error("flushForUnload kept beaconing past a rejection — it must stop at the first");
+      return false;
+    },
   });
 
   poster.post({ name: "julian.1.json", json: "one" });
