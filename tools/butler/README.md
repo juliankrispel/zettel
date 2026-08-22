@@ -33,26 +33,18 @@ Filenames are `<agent>.<counter-range>.json`. Agent-owned counter spaces mean na
 
 ## Run it
 
-```sh
-node src/index.ts <docDir> [port]     # or: npm start -- <docDir> [port]
-PORT=8080 node src/index.ts ./doc.zettel
-```
+There is no standalone butler process any more (row 73 retired the one-process-per-document
+launcher). `zettel serve` starts the ONE server per person, which serves every record under your
+configured roots at `/<name>/` through `serveRoots` (`src/serve.ts`); the per-record machinery
+above lives in `createRecord` (`src/server.ts`) and is unchanged.
 
 No dependencies. Requires Node ≥ 22.18 (native TypeScript type-stripping).
 
-### `--idle-exit <secs>`
+### Idle
 
-Exit 0 once `<secs>` have passed with no connected SSE client. `zettel edit` always passes it;
-a butler you start by hand gets no flag and runs until you stop it.
-
-The asymmetry is the point. A spawned butler's parent can die by SIGKILL, which no signal
-handler can catch, so it must own its own lifetime — otherwise it reparents to init and runs
-forever (measured 2026-08-11: 38 butlers alive, 35 serving directories that no longer existed).
-A hand-started butler's owner is a human who knows it exists.
-
-"Idle" means no connected clients, not no recent requests: one-shot POSTs like `/working` are
-fire-and-forget and must not extend a life. A resident `zettel watch --butler` holds a real SSE
-connection and therefore keeps its butler alive.
+`serveRoots` accepts an in-process `idleExit` option (`src/idle.ts`). "Idle" means no connected
+SSE clients, not no recent requests: one-shot POSTs like `/working` are fire-and-forget and must
+not extend a life; a resident `zettel watch` holds a real SSE connection and therefore counts.
 
 ## Test
 

@@ -2,16 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { idleWatch } from "../src/idle.ts";
-import { writeFileSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, rmSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { serveRoots } from "../src/serve.ts";
 import { recordDir } from "./one-record.ts";
-import { spawn } from "node:child_process";
-import { butlerLockPath } from "../src/lock.ts";
 
 // Unit gates on the countdown itself. Real timers at tiny values rather than mocked ones: the
 // thing under test IS a timer, and a mocked clock would gate the arithmetic around an
@@ -157,8 +153,8 @@ test("a membership change after stop() must not re-arm -- the real shutdown path
   assert.equal(exited, 0, "stop() must be final, not merely a pause");
 });
 
-// In-process gates through the real server. These are the acceptance walk's items 1, 2, 4 and 5
-// at unit speed; item 3 (the hand-started butler) is Task 5's process-level gate.
+// In-process gates through the real server, at unit speed. (The hand-started launcher's own
+// process-level gates died with it -- row 73's ledger.)
 
 const bootDoc = (): string => {
   const dir = recordDir();
@@ -413,104 +409,4 @@ test("without idleExit, serveRoots arms nothing at all", { timeout: 15_000 }, as
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-// Process-level gates. The flag parse and the exit live in index.ts's startup sequence, which
-// in-process server tests never reach -- the same reason single-instance.test.ts exists.
-
-const CLI_HERE = dirname(fileURLToPath(import.meta.url));
-const BUTLER_ENTRY = join(CLI_HERE, "..", "src", "index.ts");
-const TSX = fileURLToPath(import.meta.resolve("tsx"));
-
-const exitOf = (proc: ReturnType<typeof spawn>): Promise<{ code: number | null; stderr: string }> =>
-  new Promise((res) => {
-    let stderr = "";
-    proc.stderr?.on("data", (b) => { stderr += String(b); });
-    proc.on("exit", (code) => res({ code, stderr }));
-  });
-
-// The butler binds an EPHEMERAL port and says which one it got; this reads that back.
-//
-// It used to ask the OS for a free port by binding one, closing it, and handing the number on --
-// which leaves a window between the close and the butler's own bind where anything else on the
-// machine can take it. Under a parallel suite that window is not theoretical. Binding `0` once,
-// in the process that actually wants the socket, has no window at all: the port is never
-// unheld between being chosen and being used.
-const startButler = async (dir: string, args: string[] = []) => {
-  const proc = spawn("node", ["--import", TSX, BUTLER_ENTRY, dir, "0", ...args], {
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const done = exitOf(proc);
-  let out = "";
-  const port = await new Promise<number>((res, rej) => {
-    const timer = setTimeout(() => rej(new Error(`butler never announced a port:\n${out}`)), 20_000);
-    timer.unref();
-    proc.stdout?.on("data", (b) => {
-      out += String(b);
-      const m = /on http:\/\/127\.0\.0\.1:(\d+)/.exec(out);
-      if (m) { clearTimeout(timer); res(Number(m[1])); }
-    });
-    proc.on("exit", (code) => {
-      clearTimeout(timer);
-      rej(new Error(`butler exited (${code}) before announcing a port:\n${out}`));
-    });
-  });
-  // Announcing is not serving: the readiness poll stays, and now has a port it knows is real.
-  for (let i = 0; i < 100; i++) {
-    try {
-      if ((await fetch(`${docBase(port, dir)}/doc`)).ok) break;
-    } catch { /* not up yet */ }
-    await delay(100);
-  }
-  return { proc, done, port };
-};
-
-test("a spawned butler with --idle-exit exits 0 when nobody ever connects", { timeout: 30_000 }, async () => {
-  const dir = bootDoc();
-  const { proc, done } = await startButler(dir, ["--idle-exit", "1"]);
-  try {
-    const { code, stderr } = await Promise.race([
-      done,
-      delay(10_000).then(() => { throw new Error("butler never exited"); }),
-    ]);
-    assert.equal(code, 0, "an idle-exit is an ordinary end, not a failure");
-    // NOT /idle/i: that regex was satisfied for its whole life by the fixture path
-    // ("butler-idle-…") interpolated into the message, never by the message itself.
-    assert.match(stderr, /nobody has been connected/, "the exit must say why it happened");
-    assert.match(stderr, /zettel edit/, "and must name the way back");
-    // The lock is released on the way out, so the next butler need not wait to discover it.
-    assert.equal(existsSync(butlerLockPath(dir)), false);
-  } finally {
-    proc.kill("SIGKILL");
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("a hand-started butler (no flag) is still running after two idle windows", { timeout: 30_000 }, async () => {
-  const dir = bootDoc();
-  const { proc, port } = await startButler(dir);
-  try {
-    await delay(3000); // 2N against the 1s used above, and 25x the largest value in these tests
-    assert.equal(proc.exitCode, null, "nothing armed a countdown, so nothing may end it");
-    assert.equal((await fetch(`${docBase(port, dir)}/doc`)).ok, true);
-  } finally {
-    proc.kill("SIGKILL");
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("--idle-exit refuses a value that is not a positive number, loudly and non-zero", { timeout: 30_000 }, async () => {
-  const dir = bootDoc();
-  // No port is allocated: this gate never gets as far as a socket. `--idle-exit` is validated
-  // during the startup sequence, ahead of the bind, which is why all four bad values can run
-  // back-to-back without ever contending for anything.
-  for (const bad of ["0", "-5", "soon", ""]) {
-    const proc = spawn("node", ["--import", TSX, BUTLER_ENTRY, dir, "0", "--idle-exit", bad], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const { code, stderr } = await exitOf(proc);
-    assert.equal(code, 1, `--idle-exit ${JSON.stringify(bad)} must refuse, not guess`);
-    assert.match(stderr, /--idle-exit/);
-  }
-  rmSync(dir, { recursive: true, force: true });
 });

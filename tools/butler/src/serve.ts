@@ -14,22 +14,19 @@ import { prefersHtml, shelfPage } from "./shelf-page.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
-// `createButler` serves exactly one record and owns a process. This serves every record under a
-// set of roots, and owns the process instead. The per-record machinery is unchanged and untouched:
-// `createRecord` is the same closure, built once per document and kept.
+// This serves every record under a set of roots, and owns the process. The per-record machinery
+// is `createRecord` (server.ts): the same closure, built once per document and kept.
 //
-// What changes is who owns what. The event log, the seat book, the parks, the retention floor and
-// the sequence numbers are PER RECORD -- one server holding many documents must not let a busy
+// The split of ownership: the event log, the seat book, the parks, the retention floor and the
+// sequence numbers are PER RECORD -- one server holding many documents must not let a busy
 // document evict a quiet one's tail, or a seat held in one refuse the same seat in another. The
 // epoch is PER PROCESS: it names the memory all of those live in, and they die together.
-
-// TRANSITIONAL DUPLICATION, NAMED SO IT GETS REMOVED RATHER THAN SETTLING IN. `createButler` also
-// splits a `/<name>/` prefix, against the single name it was built for; this splits against the
-// shelf, longest-first, because it may hold many. They are not the same algorithm and neither is a
-// special case of the other while `createButler` exists at all -- but `createButler` is scheduled
-// to die with the two-process shape, and this file is what replaces it. If that stops being true,
-// the two splits must become one; two routers deciding which document a request means is exactly
-// the shape of defect this whole change exists to close.
+//
+// THIS IS THE ONLY ROUTER. The per-document `createButler` -- which split a `/<name>/` prefix
+// against the single name it was built for -- died with the two-process shape (row 73; its header
+// here named that duplication transitional so it would be removed rather than settle in). Two
+// routers deciding which document a request means is exactly the shape of defect that removal
+// closed; `test/retired-lifecycle.test.ts` keeps it closed.
 
 export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   readonly idleExit?: IdleExit;
@@ -224,7 +221,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
    *
    * Longest-first, because a name grows a segment when two documents collide (`docs/margin`), and
    * a shortest-first scan would match a hypothetical `docs` and hand `margin/doc` to it as a route.
-   * The remainder always starts with "/" so a record sees exactly what `createButler` gives it.
+   * The remainder always starts with "/", the shape every `createRecord` route handler expects.
    */
   const split = (pathname: string): { found: Routed; rest: string } | null => {
     const segments = pathname.split("/").filter((s) => s !== "");

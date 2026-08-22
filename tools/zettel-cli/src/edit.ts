@@ -26,7 +26,7 @@ import { resolve as resolveOnShelf, scan, shelve, suffixHint } from "./shelf.ts"
 //   * NO HOLD, NO IDLE-EXIT BUDGET, NO LOCK FILE. A hold existed to keep a per-document butler
 //     alive across the seconds between choosing it and a page connecting. A shared, long-lived
 //     server has no countdown for this verb to outlive, so there is nothing to hold and nothing to
-//     release. (`butler-hold.ts` and butler's `lock.ts` are no longer imported here.)
+//     release. (`butler-hold.ts` and butler's `lock.ts` no longer exist — row 73 retired them.)
 //   * NO FOREGROUND. `edit` opens a browser and EXITS. It has no children to wait on, and it must
 //     never stop the server: that process is shared, and Ctrl-C in the terminal that happened to
 //     open a document is not a request to close everybody else's.

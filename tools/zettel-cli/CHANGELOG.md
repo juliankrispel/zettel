@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.38.0
+
+- The per-document butler lifecycle is retired (task-board row 73). The published tarball no
+  longer ships `dist/butler.js`, and there is no way to start a one-record server: `zettel serve`
+  is the only server, serving every record under your roots at `/<name>/`. The butler package's
+  `bin`/`start` surface, its per-document lock, and the CLI's internal hold module died with it;
+  every surviving behavioural gate was re-hosted against `serveRoots` (see
+  `docs/superpowers/audits/2026-08-22-butler-lifecycle-gate-ledger.md`).
+
 ## 0.37.0
 
 - `reply` (and `answer`) to a `reply=` handle now RECORDS the reference: the new turn carries an

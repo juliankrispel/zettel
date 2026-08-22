@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { BUNDLED, butlerEntry, linksSweeperEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
+import { BUNDLED, linksSweeperEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
 
 const PATHS_MODULE = fileURLToPath(new URL("../src/paths.ts", import.meta.url));
 // tools/zettel-cli/src/paths.ts -> src -> zettel-cli -> tools -> repo root. Genuinely a
@@ -21,10 +21,9 @@ test("source mode: __BUNDLE__ is undefined, so BUNDLED is false", () => {
 });
 
 test("source mode resolves the real sibling tool trees, which exist on disk", () => {
-  assert.ok(butlerEntry().endsWith("tools/butler/src/index.ts"), butlerEntry());
-  assert.ok(existsSync(butlerEntry()), `butler entry must exist: ${butlerEntry()}`);
-  // No surface ENTRY is asserted here any more: there is no second server process to spawn. What
-  // survives is the DIRECTORY, because `zettel serve` hands those files out itself.
+  // No butler or surface ENTRY is asserted here any more: there is no second server process to
+  // spawn (row 73 retired the per-document launcher). What survives is the static DIRECTORY,
+  // because `zettel serve` hands those files out itself.
   assert.ok(newsprintStaticDir().endsWith("tools/newsprint/web"));
   assert.ok(existsSync(newsprintStaticDir()));
   // The link sweeper is spawned by `zettel serve`, so a rename that leaves this accessor behind
@@ -46,8 +45,8 @@ test("source mode resolves the real sibling tool trees, which exist on disk", ()
 // its OWN unrelated cwd is the only way to make an import-time cwd read visible.
 test("paths never derive from cwd — a subprocess launched from an unrelated cwd gets the same answers", () => {
   const script = `
-    import { butlerEntry, newsprintStaticDir } from ${JSON.stringify(PATHS_MODULE)};
-    process.stdout.write(JSON.stringify({ b: butlerEntry(), d: newsprintStaticDir() }));
+    import { linksSweeperEntry, newsprintStaticDir } from ${JSON.stringify(PATHS_MODULE)};
+    process.stdout.write(JSON.stringify({ b: linksSweeperEntry(), d: newsprintStaticDir() }));
   `;
   const out = execFileSync(
     process.execPath,
@@ -55,7 +54,7 @@ test("paths never derive from cwd — a subprocess launched from an unrelated cw
     { cwd: REPO_ROOT },
   ).toString();
   const got = JSON.parse(out);
-  assert.equal(got.b, butlerEntry());
+  assert.equal(got.b, linksSweeperEntry());
   assert.equal(got.d, newsprintStaticDir());
 });
 

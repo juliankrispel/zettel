@@ -97,8 +97,7 @@ test("the butler holds no second seat grammar", () => {
 });
 
 // And the butler still declares no npm dependencies: the shared grammar is a source file with
-// no imports of its own, so importing it adds a file, not a graph. (The CLI's esbuild build
-// inlines it into dist/butler.js, so the tarball gains nothing either.)
+// no imports of its own, so importing it adds a file, not a graph.
 test("importing the grammar cost the butler no dependency", () => {
   const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf8")) as Record<string, unknown>;
   assert.equal(pkg["dependencies"], undefined);
