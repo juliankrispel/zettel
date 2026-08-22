@@ -2,13 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { idleWatch } from "../src/idle.ts";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { createButler } from "../src/server.ts";
+import { serveRoots } from "../src/serve.ts";
+import { recordDir } from "./one-record.ts";
 import { spawn } from "node:child_process";
 import { butlerLockPath } from "../src/lock.ts";
 
@@ -160,11 +161,15 @@ test("a membership change after stop() must not re-arm -- the real shutdown path
 // at unit speed; item 3 (the hand-started butler) is Task 5's process-level gate.
 
 const bootDoc = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "butler-idle-"));
-  mkdirSync(join(dir, "txns"), { recursive: true });
+  const dir = recordDir();
   writeFileSync(join(dir, "base.json"), '{"markOps":[],"runs":[],"v":1}');
   return dir;
 };
+
+// The countdown's arming surface is serveRoots's own `idleExit` (the same shared idleWatch these
+// gates used to arm through the retired per-document factory -- row 73).
+const serverFor = (dir: string, opts: Parameters<typeof serveRoots>[1] = {}): Server =>
+  serveRoots(() => ({ kind: "ok", roots: [dirname(dir)] }), opts);
 
 const listen = (srv: Server): Promise<number> =>
   new Promise((res) => srv.listen(0, "127.0.0.1", () => res((srv.address() as AddressInfo).port)));
@@ -202,7 +207,7 @@ const connect = async (base: string, as?: string, docDir?: string): Promise<{ cl
 test("a butler with no client exits after the idle window, and says why", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
-  const server = createButler(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
+  const server = serverFor(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
   try {
     await listen(server);
     assert.equal(exits, 0);
@@ -217,14 +222,14 @@ test("a butler with no client exits after the idle window, and says why", { time
 test("a connected client keeps the butler alive indefinitely -- and proves the mechanism was live", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
-  const server = createButler(dir, { idleExit: { afterMs: 150, onExit: () => { exits++; } } });
+  const server = serverFor(dir, { idleExit: { afterMs: 150, onExit: () => { exits++; } } });
   let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
     client = await connect(docBase(port, dir), "cc/resident");
     await delay(700); // several windows
     assert.equal(exits, 0, "a resident agent must never be reaped out from under its doorbell");
-    // Proof the mechanism was actually live, not merely absent: an unwired createButler would
+    // Proof the mechanism was actually live, not merely absent: an unwired server would
     // pass the assertion above trivially, because exits never increments regardless of who is
     // connected. Disconnecting now and requiring the SAME countdown to fire converts "nothing
     // happened" into "nothing happened, and here is proof something could have."
@@ -242,7 +247,7 @@ test("a connected client keeps the butler alive indefinitely -- and proves the m
 test("server.close() stops an armed countdown -- it must not outlive the server it belonged to", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
-  const server = createButler(dir, { idleExit: { afterMs: 300, onExit: () => { exits++; } } });
+  const server = serverFor(dir, { idleExit: { afterMs: 300, onExit: () => { exits++; } } });
   try {
     await listen(server);
     assert.equal(exits, 0);
@@ -268,7 +273,7 @@ test("server.close() stops an armed countdown -- it must not outlive the server 
 test("a refused second claim on a live seat must not be registered -- an immortal butler otherwise", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
-  const server = createButler(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
+  const server = serverFor(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
   let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
@@ -303,7 +308,7 @@ test("a refused second claim on a live seat must not be registered -- an immorta
 test("one-shot POST traffic with no SSE client never extends the idle window", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
-  const server = createButler(dir, { idleExit: { afterMs: 300, onExit: () => { exits++; } } });
+  const server = serverFor(dir, { idleExit: { afterMs: 300, onExit: () => { exits++; } } });
   try {
     const port = await listen(server);
     const seat = "cc/no-sse-writer";
@@ -332,7 +337,7 @@ test("one-shot POST traffic with no SSE client never extends the idle window", {
 test("an anonymous client (no ?as=) also counts as a reason to exist", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
-  const server = createButler(dir, { idleExit: { afterMs: 150, onExit: () => { exits++; } } });
+  const server = serverFor(dir, { idleExit: { afterMs: 150, onExit: () => { exits++; } } });
   let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
@@ -349,7 +354,7 @@ test("an anonymous client (no ?as=) also counts as a reason to exist", { timeout
 test("the last client leaving starts the countdown", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
-  const server = createButler(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
+  const server = serverFor(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
   // Declared OUTSIDE try, closed in finally alongside the server -- an assertion failure below
   // must not leak a live socket and its uncleared heartbeat interval. A finally that closes only
   // the server does not: server.close() does not destroy live connections, so a client held in a
@@ -375,7 +380,7 @@ test("the last client leaving starts the countdown", { timeout: 15_000 }, async 
 test("a client that disconnects and returns inside the window finds the butler serving", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
-  const server = createButler(dir, { idleExit: { afterMs: 1000, onExit: () => { exits++; } } });
+  const server = serverFor(dir, { idleExit: { afterMs: 1000, onExit: () => { exits++; } } });
   // Same reasoning as "the last client leaving" above: declared outside try, closed in finally.
   let client: { close: () => void } | undefined;
   try {
@@ -396,9 +401,9 @@ test("a client that disconnects and returns inside the window finds the butler s
   }
 });
 
-test("without idleExit, createButler arms nothing at all", { timeout: 15_000 }, async () => {
+test("without idleExit, serveRoots arms nothing at all", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
-  const server = createButler(dir);
+  const server = serverFor(dir);
   try {
     const port = await listen(server);
     await delay(400);
@@ -411,7 +416,7 @@ test("without idleExit, createButler arms nothing at all", { timeout: 15_000 }, 
 });
 
 // Process-level gates. The flag parse and the exit live in index.ts's startup sequence, which
-// createButler-based tests never reach -- the same reason single-instance.test.ts exists.
+// in-process server tests never reach -- the same reason single-instance.test.ts exists.
 
 const CLI_HERE = dirname(fileURLToPath(import.meta.url));
 const BUTLER_ENTRY = join(CLI_HERE, "..", "src", "index.ts");
@@ -469,7 +474,9 @@ test("a spawned butler with --idle-exit exits 0 when nobody ever connects", { ti
       delay(10_000).then(() => { throw new Error("butler never exited"); }),
     ]);
     assert.equal(code, 0, "an idle-exit is an ordinary end, not a failure");
-    assert.match(stderr, /idle/i, "the exit must say why it happened");
+    // NOT /idle/i: that regex was satisfied for its whole life by the fixture path
+    // ("butler-idle-…") interpolated into the message, never by the message itself.
+    assert.match(stderr, /nobody has been connected/, "the exit must say why it happened");
     assert.match(stderr, /zettel edit/, "and must name the way back");
     // The lock is released on the way out, so the next butler need not wait to discover it.
     assert.equal(existsSync(butlerLockPath(dir)), false);
