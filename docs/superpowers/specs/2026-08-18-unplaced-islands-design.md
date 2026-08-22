@@ -369,7 +369,7 @@ silently skips six; a gate that skips six projects reads exactly like a gate tha
 |---|---|
 | root graph (model, text-diff, projection, fuzz, editor-core, view-dom, island-table, island-figure, island-comment, marginalia, markdown, editor, newsprint) | `tsc -b` |
 | `tools/zettel-cli` (package name `zettel` — never `--filter @zettel/zettel-cli`) | `pnpm -C tools/zettel-cli typecheck` |
-| `tools/collab-proto` (+ web) | `pnpm -C tools/collab-proto typecheck` · `typecheck:web` |
+| `tools/collab-proto` *(the `(+ web)` half retired with the surface — row 74, 2026-08-23)* | `pnpm -C tools/collab-proto typecheck` |
 | `tools/homepage` (+ web) | `pnpm -C tools/homepage typecheck` · `typecheck:web` |
 | `tools/butler` (no script today — the plan adds one or runs `tsc --noEmit -p tools/butler/tsconfig.json`) | direct `tsc` |
 | `packages/island-gloss` | direct `tsc --noEmit -p` |

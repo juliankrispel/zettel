@@ -262,3 +262,13 @@ rather than folded into a review pass.
   original consequence claimed deletion because it assumed one live surface; the plan and this
   ADR both treated "newsprint = the live surface" as self-evident and wrote it nowhere, which is
   how the scope gap survived review.
+
+  **Closed 2026-08-23 (row 74): the last debt is paid.** `tools/collab-proto/web/seam-demo.ts`
+  retired by deletion, so the divergence class is now unconstructible on every surface — the
+  Store (`packages/editor-core/src/store.ts`) is the only materializer, everywhere. The tripwire
+  fired exactly as this section ruled: `packages/view-dom/src/mount.sibling-order.test.ts` was
+  deleted whole (its second test was row 1's control and has no meaning without it), and
+  `tools/collab-proto/test/sibling-order-live.test.ts` kept only its Store row — its editor-leg
+  rows were model-level simulations that would have stayed green forever, and green pins on a
+  dead surface are the settling-in this ruling exists to prevent. Residue worth naming: with the
+  seam demo gone, `MountHandle.applyExternal` itself has no production caller (board row 85).
