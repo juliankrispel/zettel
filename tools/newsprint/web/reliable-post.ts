@@ -1,3 +1,6 @@
+// The butler POST queue for the Newsprint page: FIFO retry until delivered (409 counts as
+// delivered — the record already holds the name), and an unload flush through sendBeacon.
+// Moved home from tools/collab-proto/web in row 74 — Newsprint was always its one consumer.
 export interface WireFile {
   readonly name: string;
   readonly json: string;

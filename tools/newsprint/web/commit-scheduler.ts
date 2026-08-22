@@ -21,10 +21,8 @@ import { tx, type Transaction } from "@zettel/model";
 // NOT already coalesced was the NETWORK side -- one POST per keystroke -- which is what this
 // schedules instead.
 
-export interface WireFile {
-  readonly name: string;
-  readonly json: string;
-}
+export type { WireFile } from "./reliable-post.ts";
+import type { WireFile } from "./reliable-post.ts";
 
 export interface CommitSchedulerOptions {
   // ~500ms per the amendment; overridable for tests.

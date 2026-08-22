@@ -97,7 +97,7 @@ import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { installImageZoom } from "./image-zoom.ts";
 import { parseRemoteSelections, remoteSelectionDecorations, sameSelectionFrames, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
 import { createEphemeralPost } from "./ephemeral-post.ts";
-import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
+import { createReliablePoster, type ReliablePoster, type WireFile } from "./reliable-post.ts";
 import {
   createAttributionPainter,
   createAttributionIndexCache,

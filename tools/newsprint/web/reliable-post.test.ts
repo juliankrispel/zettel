@@ -1,6 +1,8 @@
-import { test } from "node:test";
-import assert from "node:assert/strict";
-import { createReliablePoster } from "../web/reliable-post.ts";
+import { expect, test } from "vitest";
+import { createReliablePoster } from "./reliable-post.ts";
+
+// The two unload-flush gates, moved here with their subject (row 74) — translated from
+// node:test in tools/collab-proto/test; the claims are unchanged.
 
 test("flushForUnload sends still-pending writes through sendBeacon", () => {
   const beacons: { url: string; data: BodyInit }[] = [];
@@ -14,12 +16,12 @@ test("flushForUnload sends still-pending writes through sendBeacon", () => {
   });
 
   poster.post({ name: "julian.1.json", json: "{\"ok\":true}" });
-  assert.equal(poster.pendingCount(), 1, "an unresolved fetch must not be treated as delivered");
+  expect(poster.pendingCount(), "an unresolved fetch must not be treated as delivered").toBe(1);
 
   poster.flushForUnload();
 
-  assert.equal(poster.pendingCount(), 0);
-  assert.deepEqual(beacons, [{
+  expect(poster.pendingCount()).toBe(0);
+  expect(beacons).toEqual([{
     url: "http://127.0.0.1:4321/txn?name=julian.1.json",
     data: "{\"ok\":true}",
   }]);
@@ -37,5 +39,5 @@ test("flushForUnload stops at the first rejected beacon and keeps that write que
 
   poster.flushForUnload();
 
-  assert.equal(poster.pendingCount(), 2);
+  expect(poster.pendingCount()).toBe(2);
 });
