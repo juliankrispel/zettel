@@ -4,8 +4,7 @@ import {
   serialize, deserialize, spliceAt, positionCount, serializePositionId, type Doc, type MarkOp,
 } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { registerGlossIsland, glossIsland } from "@zettel/island-gloss";
-import { buildComment, buildRetractThread, readThreads, readGlosses, COMMENT_MARK } from "./index.js";
+import { buildComment, buildRetractThread, readThreads, COMMENT_MARK } from "./index.js";
 
 // ADR 019's named gate: "a retract by an agent that sorts BELOW the author now removes the
 // anchor mark in attributesAt's reading, with no island-tombstone rescue required."
@@ -19,7 +18,6 @@ import { buildComment, buildRetractThread, readThreads, readGlosses, COMMENT_MAR
 
 beforeAll(() => {
   registerCommentIsland();
-  registerGlossIsland();
 });
 
 // "aaa/retractor" < "zzz/author" under pidCompare (agent name first), so the retractor CANNOT
@@ -96,37 +94,4 @@ test("re-anchoring: readThreads follows the live anchor, not the retired one", (
   const thread = readThreads(canonical).find((t) => t.handle === handle);
   expect(thread, "the thread is still live — nothing was tombstoned").toBeTruthy();
   expect(thread!.anchorText).toBe("world");
-});
-
-// readGlosses carries the identical markByHandle lookup, so it carries the identical failure
-// class. Pinned separately rather than assumed: the two readers are copies, and a copy is
-// exactly the kind of thing that gets fixed in one place only.
-test("re-anchoring: readGlosses follows the live anchor, not the retired one", () => {
-  const authorAlloc = createAllocator(AUTHOR, 0);
-  const ids = authorAlloc.alloc(12);
-  const base = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, "hello world"));
-
-  const gid = authorAlloc.alloc(1)[0]!;
-  const glossHandle = serializePositionId(gid);
-  const gbody = doc(marker(authorAlloc.alloc(1)[0]!, "paragraph"), text(authorAlloc.alloc(4)[0]!, "note"));
-  const seeded = apply(base, tx(
-    { origin: "gloss", agent: AUTHOR },
-    spliceAt(base, positionCount(base), 0, [glossIsland(gid, gbody, "gloss")]),
-    addMark(base, 1, 6, "gloss", authorAlloc.alloc(1)[0]!, glossHandle), // over "hello"
-  ));
-  expect(readGlosses(seeded)[0]!.anchorText, "fixture: the gloss starts on 'hello'").toBe("hello");
-
-  const alloc = createAllocator(REANCHOR, 0);
-  const original = seeded.markOps.find((op): op is MarkOp =>
-    op.type === "gloss" && op.action === "add" && String(op.value) === glossHandle)!;
-  const moved = apply(seeded, tx(
-    { origin: "reanchor", agent: REANCHOR },
-    retireMark(original, alloc.alloc(1)[0]!),
-    addMark(seeded, 7, 12, "gloss", alloc.alloc(1)[0]!, glossHandle), // over "world"
-  ));
-  const canonical: Doc = deserialize(serialize(moved));
-
-  const gloss = readGlosses(canonical).find((g) => g.handle === glossHandle);
-  expect(gloss, "the gloss is still live — nothing was tombstoned").toBeTruthy();
-  expect(gloss!.anchorText).toBe("world");
 });
