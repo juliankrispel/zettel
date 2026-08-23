@@ -104,8 +104,6 @@ export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/editor/src/editor.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "audit row 2 -- decorationsProvider / walkBlocks, separately scheduled" },
   { file: "packages/editor/src/editor.ts", callee: "effectiveBlockTypes", count: 2, rowClass: "migrate", receipt: "audit row 2 -- O(record) fold, cost class stated in the row" },
   { file: "packages/editor/src/editor.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "audit row 2" },
-  { file: "packages/marginalia/src/annotations.ts", callee: "doc.markOps", count: 2, rowClass: "migrate", receipt: "swept in by the directory fence; not in the audit's keypress discussion -- migrate is the honest default until someone reads it" },
-  { file: "packages/marginalia/src/annotations.ts", callee: "store.runs()", count: 2, rowClass: "migrate", receipt: "swept in by the directory fence; see above" },
   { file: "packages/marginalia/src/comments.ts", callee: "doc.markOps", count: 8, rowClass: "by-design", receipt: MARKOPS_SPLIT, expiresWith: "audit-row-1-fallback" },
   { file: "packages/marginalia/src/comments.ts", callee: "store.runs()", count: 5, rowClass: "by-design", receipt: RUNS_SPLIT, expiresWith: "audit-row-1-fallback" },
   { file: "packages/marginalia/src/mentions.ts", callee: "doc.markOps", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; mentionableSeats is ADR 022's own named exemplar" },
