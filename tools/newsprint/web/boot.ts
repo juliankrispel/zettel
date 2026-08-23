@@ -20,8 +20,8 @@
 // prevent. A module-level call is evaluated the moment this file is imported -- which ES
 // modules guarantee happens before ANY of the importing module's own top-level code runs,
 // let alone a later `load()` invocation -- so it is unconditionally ahead of every doc read
-// anywhere downstream. Same one-line registration every other live entry point in this repo
-// already carries (tools/collab-proto/web/main.ts and tools/zettel-cli/src/index.ts); this just
+// anywhere downstream. Same one-line registration the repo's other live entry point
+// (tools/zettel-cli/src/index.ts) already carries; this just
 // moves newsprint's copy from main.ts to the
 // module main.ts now imports, so the guarantee holds for a test file importing this module
 // too, not only for the shipped page.

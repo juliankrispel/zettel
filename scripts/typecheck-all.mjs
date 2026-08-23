@@ -34,7 +34,7 @@ const TARGETS = [
   { label: "root (packages/* + tools/newsprint)", args: ["tsc", "-b", "tsconfig.json"] },
   { label: "zettel-cli", args: ["tsc", "--noEmit", "-p", "tools/zettel-cli/tsconfig.json"] },
   { label: "collab-proto (src+test)", args: ["tsc", "--noEmit", "-p", "tools/collab-proto/tsconfig.json"] },
-  { label: "collab-proto (web)", args: ["tsc", "--noEmit", "-p", "tools/collab-proto/web/tsconfig.json"] },
+  // collab-proto (web) retired with the surface — row 74, 2026-08-23.
 ];
 
 const countErrors = (output) => (output.match(/error TS\d+/g) ?? []).length;

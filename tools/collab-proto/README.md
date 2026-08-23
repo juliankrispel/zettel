@@ -1,6 +1,6 @@
 # collab-proto
 
-Assembly pieces of the sneakernet collaboration prototype. `layout.ts` is pure and zero-dep; `txn-io.ts` and (later) the browser client depend on the workspace `@zettel/*` packages, resolved through this tool's `node_modules/@zettel/*` symlinks.
+Assembly pieces of the sneakernet collaboration prototype. `txn-io.ts` and the headless client depend on the workspace `@zettel/*` packages, resolved through this tool's `node_modules/@zettel/*` symlinks. (The browser client and seam demo that lived in `web/` retired in row 74 — Newsprint is the browser surface.)
 
 ## `src/txn-io.ts` — provisional transaction serialization
 

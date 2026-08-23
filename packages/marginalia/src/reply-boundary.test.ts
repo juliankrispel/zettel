@@ -161,8 +161,9 @@ test("retract refuses a continuation-block marker id, loudly (the pre-round-1 re
 // `offset` does not advance past a dead run, so the number captured at a tombstoned marker is the
 // live offset of the first LIVE position after the tombstoned region -- the NEXT reply's marker.
 // `blockTypeAt`/`attributesAt` at that offset return THAT block's claims, so a retracted reply
-// wore its neighbour's block type. Reachable from `zettel read --comments --show-deleted`, the
-// seam demo and the homepage panel; measured against a real record before this gate existed, a
+// wore its neighbour's block type. Reachable from `zettel read --comments --show-deleted` and
+// the Newsprint page (the seam demo and homepage panel that could also reach it are retired);
+// measured against a real record before this gate existed, a
 // retracted plain-prose reply rendered as the `python` fence that followed it.
 //
 // The in-source comment at the capture site used to call the dead case "harmless rather than

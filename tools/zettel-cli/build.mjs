@@ -108,9 +108,8 @@ export const build = async () => {
     // packaged assets byte-identical to the source ones; byte-identity is worth nothing if the
     // two trees resolve the same reference differently, so the LAYOUT is now identical too and
     // index.html is one file with one meaning. (Flattening the source tree instead would have
-    // worked equally well for newsprint alone, and would have left it the odd one out among the
-    // three `web/` surfaces -- homepage and collab-proto both build to `web/dist/bundle.js`,
-    // and the repo's `dist` .gitignore rule covers all three for free.)
+    // worked equally well, but `web/` is the shape the repo's retired sibling surfaces also
+    // used, and the repo's `dist` .gitignore rule covers it for free.)
     esbuild.build({
       entryPoints: [join(TOOLS, "newsprint/web/main.ts")],
       outfile: join(DIST, "newsprint-static/dist/bundle.js"),

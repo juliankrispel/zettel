@@ -34,7 +34,7 @@ both storage forms through one row builder forever.
   see THAT gate fail, restore. Assert a mutation's anchor text exists before substituting;
   revert mutations from a pristine copy (`git checkout -- <file>`), never by re-editing.
 - **Typecheck verification is per-project by name** (spec §10 table): root `tsc -b` PLUS
-  `tools/zettel-cli`, `tools/collab-proto` (+web), `tools/homepage` (+web), `tools/butler`,
+  `tools/zettel-cli`, `tools/collab-proto` (+web — the web half retired with the surface, row 74, 2026-08-23), `tools/homepage` (+web), `tools/butler`,
   `packages/island-gloss`, `packages/test-islands` via direct `tsc --noEmit -p <dir>/tsconfig.json`.
   `tsc -b` alone does not count.
 - **Vitest suite baseline:** 2574 passed / 6 skipped / 312 files. zettel-cli baseline: 958.

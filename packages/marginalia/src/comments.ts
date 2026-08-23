@@ -1280,7 +1280,8 @@ const readReplies = (
   // live offset of the first LIVE position after the tombstoned region — the NEXT reply's marker.
   // Reading marks there returns THAT block's claims, so a retracted plain-prose reply rendered as
   // a fenced `python` block it never was, borrowed wholesale from the reply below it. Reachable
-  // today from `zettel read --comments --show-deleted`, the seam demo, and the homepage panel.
+  // today from `zettel read --comments --show-deleted` and the Newsprint page (the seam demo and
+  // the homepage panel, which could also reach it, both retired).
   //
   // So the absence is represented as absence: `null`, never a number that would be a lie, which
   // makes the wrong read unconstructible rather than merely discouraged. A dead block is a
