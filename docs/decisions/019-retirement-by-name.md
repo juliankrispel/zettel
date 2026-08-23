@@ -115,6 +115,26 @@ it holds because something *other* than agent order is doing the work.
   round-trip shows all 25 glosses resolving through islands; `readGlosses` and the mark
   reading agree.
 
+**Gates amendment, 2026-08-23 (row 75).** The gate files this section names by their gloss-era
+homes have since retired by name themselves: `gloss-migration-lww.test.ts` left the tree with the
+homepage tool (2026-08-19), and the gloss island, `readGlosses`, and their tests left with the
+gloss tail (row 75). The headline behavior — **retirement wins across `serialize`→`deserialize`
+regardless of agent ordering** — is gated today, executably and gloss-free, by:
+
+- `packages/fuzz/src/retirement-convergence.test.ts` — property-based (300 runs), four agents
+  spanning the `pidCompare` range, and the canonical-serialize order included by name ("the order
+  that actually broke the migration"); its differential row proves retiring by name is
+  indistinguishable from never having written the op.
+- `packages/marginalia/src/retract-honesty.test.ts` — the same failure shape against the
+  MAINTAINED comment island: full `serialize`→`deserialize` round trip, re-anchoring agent that
+  sorts below the author.
+- `packages/model/src/mark-retirement.test.ts` (permutation-identical resolution),
+  `packages/projection/src/mark-index-retirement.test.ts` (both mark indexes agree with
+  `attributesAt` across retirement in either arrival order), and
+  `tools/zettel-cli/test/mark-set-retires.test.ts` (the CLI end-to-end ordering arm).
+
+The mark semantics this ADR installed are unchanged; only the proof's address book moved.
+
 ## Consequences for the docket
 
 First-principles **002** closes from "why LWW rather than MVR?" to its real shape: LWW by

@@ -26,7 +26,6 @@
   "devDependencies": {
     "@zettel/island-comment": "workspace:*",
     "@zettel/island-figure": "workspace:*",
-    "@zettel/island-gloss": "workspace:*",
     "@zettel/marginalia": "workspace:*",
     "@zettel/markdown": "workspace:*",
     "@zettel/model": "workspace:*",

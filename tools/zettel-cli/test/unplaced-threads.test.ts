@@ -85,10 +85,9 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 //     Correct, mirrors comments.ts.
 //  5. tools/newsprint/web/threads.ts:144,209,368 — cache-identity comparisons / pass-through
 //     fields on the pure-edit fast path (`cacheEntryFor`/`pureEditFromPrevious`). Not folds.
-//  6. packages/marginalia/src/annotations.ts (`readGlosses`) — a NEW-to-this-list but structurally
-//     IDENTICAL successor: `op.action === "add" && isLiveClaim(...)` over `GLOSS_MARK_TYPES`
-//     ("gloss"/"xrefgloss"), which excludes `"comment"` entirely — an `island-retire` targeting a
-//     comment-thread anchor can never reach this fold's type filter. Correct, same family as (1)/(4).
+//  6. (retired, row 75) packages/marginalia/src/annotations.ts (`readGlosses`) — was a structurally
+//     IDENTICAL successor with a "gloss"/"xrefgloss" type filter; it retired with the gloss tail,
+//     so this list item survives as history only.
 //  7. packages/marginalia/src/comments.ts — the design under test itself (`readThreads`,
 //     `readReplies`, `anchorAddOp`, `retirerMap`) — KNOWN, Task 6/7/9's own work.
 //  8. packages/marginalia/src/mentions.ts:228 (`seatsInDoc`) — deliberately UNFILTERED: it walks

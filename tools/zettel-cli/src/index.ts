@@ -12,7 +12,6 @@ import {
 import { textDiffHunks } from "@zettel/text-diff";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { registerGlossIsland } from "@zettel/island-gloss";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
@@ -74,7 +73,6 @@ import { parseBatch, type BatchEntry } from "./batch-input.ts";
 // the advisor's turns reach Julian's browser live.
 
 registerCommentIsland();
-registerGlossIsland();
 registerFigureIsland();
 
 // ---- doc directory on disk -------------------------------------------------

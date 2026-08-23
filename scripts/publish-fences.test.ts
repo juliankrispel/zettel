@@ -69,12 +69,12 @@ test("every name in PUBLISHABLE is a real manifest in this repo", () => {
   }
 });
 
-test("the eleven @zettel packages are fenced, not merely absent from the allowlist", () => {
+test("the ten @zettel packages are fenced, not merely absent from the allowlist", () => {
   // Named explicitly: a package silently deleted or renamed should fail this, because the
   // fence being "satisfied" by a manifest that no longer exists is not the same as fenced.
   const fenced = [
     "editor", "editor-core", "model", "projection", "view-dom", "marginalia",
-    "fuzz", "island-comment", "island-figure", "island-gloss", "island-table",
+    "fuzz", "island-comment", "island-figure", "island-table",
   ];
   const actual = fenced.map((short) => {
     const pkg = JSON.parse(readFileSync(resolve(repoRoot, `packages/${short}/package.json`), "utf8"));
