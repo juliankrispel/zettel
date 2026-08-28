@@ -77,8 +77,10 @@ spec's §3.) A `tv:1` txn is **chain-valid** iff its `sig` verifies under `key` 
 is authorized for `agent` by the record's membership — where membership is the least
 fixpoint over the *set* of txn files:
 
-- seed: the founding self-grant (spec §2) puts the founder key in the authorized set,
-  bound to the founder seat;
+- seed: the founding self-grant — and the signedness anchor is one rule, spec §2: a
+  record is signed iff the **canonically-first transaction of the whole set** is a
+  chain-valid founding self-grant (first txn of the record, never "first self-grant
+  found"). It puts the founder key in the authorized set, bound to the founder seat;
 - closure: a chain-valid grant txn adds `grant.keys` bound to `grant.seat`.
 
 No step of the fold may consult arrival order, directory order, or wall clock. Two

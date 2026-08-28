@@ -21,12 +21,31 @@ seat's key and that seat's write verifies → a **tampered** txn quarantines lou
 
 ## 2. The trust chain lives in the record
 
-- **The birth transaction founds the trust chain.** A signed record's birth txn carries a
-  self-grant: `grant: { seat: <founder seat>, keys: [<founder pubkey>] }`, signed by that
-  same key. The founding txn is the canonically-first chain-valid self-grant — "canonically
-  first" by the existing total order `(seq, agent, from-counter)`, which is a function of
-  the txn *set*, not of arrival. A second would-be founding txn is not chain-valid and
-  quarantines.
+- **The birth transaction founds the trust chain, and the signedness anchor is ONE rule:**
+  **a record is signed iff the canonically-first transaction of the whole set** — by the
+  existing total order `(seq, agent, from-counter)`, a function of the txn *set*, never of
+  arrival — **is a chain-valid founding self-grant** (`grant: { seat: <founder seat>,
+  keys: [<founder pubkey>] }`, `grant.seat == agent`, signature verifying under its own
+  granted key). First txn *of the record*, never "first self-grant found" — the gap
+  between those two phrasings is an attack, and this rule closes it: a self-grant smuggled
+  anywhere later in the order is just a `tv:1` file in whatever record it landed in.
+  Three cases, exhaustively:
+  1. Canonically-first txn is a chain-valid founding self-grant → **signed record**; every
+     txn must be chain-valid `tv:1`; violations quarantine (§4).
+  2. Canonically-first txn is `tv:1` but NOT a chain-valid founding self-grant — the
+     tampered-or-missing-birth case → **every transaction is withheld**: the record reads
+     as empty with a loud storm naming the cause ("signed transactions with no valid
+     founding self-grant — likely a tampered or deleted birth; N transactions withheld").
+     Denial, detectable, remediable, never forgery — filed here so nobody files it as a
+     bug later.
+  3. Canonically-first txn is `tv:0` → **unsigned record**, today's behavior byte-identical;
+     any `tv:1` file present is a **named skip with a receipt** ("`tv:1` transaction in an
+     unsigned record — skipped: signing is a birth property"), and the `tv:0` content is
+     untouched. (An unsigned record was always defenseless against a hostile file — a
+     splice can vandalize everything today; this rule adds no new, subtler costume for
+     that attack: flipping a record's case requires winning the canonical order, the same
+     power a vandal splice already has, and the result is a detectable storm, not quiet
+     forgery.)
 - **Membership grows by grant transactions.** A grant is an ordinary append-only txn
   (`tv:1` with a `grant` field) — no side files, no host state. Verifying membership needs
   only the record's own bytes.
@@ -66,10 +85,17 @@ what AGENTS.md holds as honor code graduates to enforced invariant. The rules, e
 chain-validity condition (violations are quarantined on read, refused at the door on
 write):
 
-1. **Rank rule.** A grant is chain-valid only if `grant.seat` sorts **strictly below**
-   the granter's own seat (plain string comparison, the same comparison liveness uses).
-   Nobody can mint a seat that outranks them; nothing can ever outrank the founder. This
-   is the impersonation attack closed structurally, and it gets its own tracer arm.
+1. **Rank rule — binds every granter except the founder.** A non-founder grant is
+   chain-valid only if `grant.seat` sorts **strictly below** the granter's own seat
+   (plain string comparison, the same comparison liveness uses): a member cannot escalate
+   above their own rank via a puppet seat — the impersonation attack closed structurally,
+   with its own tracer arm. **Founder grants are unrestricted**: the founder admitting
+   `nik` above `julian` is not escalation, it is the root of trust making a consensual
+   choice about who can win LWW races — precisely the founder's to make (the alternative
+   is a naming lottery: the flagship two-human collaboration failing on the founder's
+   first grant because `nik` drew a later letter than `julian`). Stated with open eyes:
+   a founder-admitted peer may outrank the founder in deletion-LWW — exactly the power
+   today's unsigned records give everyone, now merely explicit and consensual.
 2. **One seat, one key.** `grant.keys` has length exactly one, and a seat, once bound,
    is bound: where two chain-valid-but-for-this-rule grants bind the **same seat name to
    different keys**, the one that comes first in the canonical total order
@@ -154,9 +180,13 @@ New surface this slice, all thin over the core:
 second seat → its write verifies → tampered txn quarantines loudly → unsigned record
 round-trips byte-identical. **Adversarial arms**: (a) shuffled-arrival determinism — same
 set, permuted order, identical quarantine sets across replicas; (b) the impersonation
-grant — a member binding a key to a name that outranks them — refused at the door AND
-quarantined when smuggled in as a file; (c) a wrong-key signature quarantining loudly with
-the rule named.
+grant — a *member* binding a key to a name that outranks them — refused at the door AND
+quarantined when smuggled in as a file, while the *founder* granting a higher-sorting
+peer (`julian` grants `nik`) succeeds and that peer's writes verify; (c) a wrong-key
+signature quarantining loudly with the rule named; (d) an unsigned record with a smuggled
+`tv:1` file still round-trips its `tv:0` content, the intruder skipped with the named
+receipt; (e) a signed record with its birth txn deleted reads as empty under the
+denial storm, never as forged content.
 
 ## 8. Out of scope
 
