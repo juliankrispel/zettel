@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { handleMcp, MCP_PROTOCOL, type McpCtx, type McpTool } from "../src/mcp.ts";
 
 const ctx: McpCtx = { list: () => [], resolveDir: () => null };
@@ -25,10 +28,28 @@ test("initialize names the protocol and the tools capability", async () => {
   assert.equal((r["serverInfo"] as { name: string }).name, "kasten");
 });
 
+test("initialize reports the real CLI version, not a placeholder", async () => {
+  const manifest = JSON.parse(
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"),
+  ) as { version: string };
+  const reply = await handleMcp([echo], rpc("initialize", { protocolVersion: MCP_PROTOCOL }), ctx);
+  const r = await result(reply);
+  assert.equal((r["serverInfo"] as { version: string }).version, manifest.version);
+});
+
 test("a notification is accepted with an empty 202", async () => {
   const reply = await handleMcp([echo], rpc("notifications/initialized", {}, null), ctx);
   assert.equal(reply.status, 202);
   assert.equal(reply.body, null);
+});
+
+test("an id present but neither string nor number is a -32600 error, not a swallowed notification", async () => {
+  const bad = JSON.stringify({ jsonrpc: "2.0", id: { not: "a string or number" }, method: "ping", params: {} });
+  const reply = await handleMcp([echo], bad, ctx);
+  assert.equal(reply.status, 200, "answered, not the 202-empty shape a notification gets");
+  const parsed = JSON.parse(reply.body!) as { id: unknown; error: { code: number } };
+  assert.equal(parsed.id, null);
+  assert.equal(parsed.error.code, -32600);
 });
 
 test("tools/list carries each tool's schema; tools/call runs one; a tool's refusal is isError, not a crash", async () => {

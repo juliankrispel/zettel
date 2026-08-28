@@ -13,9 +13,11 @@ now does what its help already said — visible bug fixes included. When in doub
 ## 0.41.0
 
 - `zettel_read` (MCP) gains an optional `view` parameter: `"body"` (default, unchanged), `"comments"`
-  (just the record's comment threads, rendered like `read --comments`), and `"handles"` (just the
-  blocks with handles and authors, for picking a handle to comment or reply against). An unknown
-  `view` refuses, naming the three valid values.
+  (the record's comment threads ONLY, rendered by the same renderer the CLI's `read --comments`
+  uses — `--comments` there is ADDITIVE, body plus threads, so this view is not that flag's output,
+  just its thread-rendering half), and `"handles"` (just the blocks with handles and authors, for
+  picking a handle to comment or reply against). An unknown `view` refuses, naming the three valid
+  values.
 - New MCP tool `zettel_find`: search a record's blocks and replies for a substring, mirroring the
   CLI's `find`. Read-only.
 - Nine new MCP write tools, each a thin wrapper over the same `Client` verbs and refusal rules the
@@ -41,6 +43,19 @@ now does what its help already said — visible bug fixes included. When in doub
   Every deleting write (`revise`, `remove`) shares the same liveness stale-guard the CLI's `commit()`
   choke point already enforces: an unwinnable delete refuses the whole write, before anything is
   minted, naming the stamp's holder.
+- Export (`zettel_export_record` and the served `POST /<name>/export` route) now refuses a
+  destination that resolves inside the held root, or inside any existing record's directory (any
+  ancestor of the destination holding a `base.json`) — previously either would silently succeed,
+  planting a copy inside the host's private custody or, worse, inside another record's append-only
+  `txns/`.
+- The MCP endpoint answers a request whose `id` is present but is neither a string nor a number (an
+  object, say) with a `-32600` error instead of silently treating it as a notification and dropping
+  it; only a genuinely absent `id` is a notification now.
+- `initialize`'s `serverInfo.version` reports this build's real version instead of a hardcoded `"0"`.
+- A body over the served route's size cap (e.g. `POST` to `/.well-known/zettel/records`) now
+  actually delivers its `400` refusal to the client — it used to drop the connection before the
+  refusal could be written, which a caller saw as a bare connection failure rather than a sentence
+  naming why.
 
 ## 0.40.0
 

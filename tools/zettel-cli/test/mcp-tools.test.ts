@@ -238,6 +238,23 @@ test("zettel_revise: real record state changes, unchanged is a no-op, island gua
   );
 });
 
+test("zettel_revise: an optional message threads through to the txn's meta, same mechanism as zettel_rule's note", async () => {
+  const held = tmp("tools-revise-message-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "messaged", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "messaged.zettel");
+  const handle = growParagraph(dir, "cc/fixture", "before message");
+
+  await toolNamed(tools, "zettel_revise").call(
+    { record: "messaged", handle, markdown: "after message", seat: "cc/mcp", message: "why this changed" }, ctx);
+
+  const written = readDir(dir).txns.find((t) => (JSON.parse(t.json) as { meta?: { door?: string } }).meta?.door === "revise/mcp");
+  assert.ok(written, "the revise transaction landed");
+  const meta = (JSON.parse(written!.json) as { meta: { message?: string } }).meta;
+  assert.equal(meta.message, "why this changed", "withTxnMessage labelled the act, the way zettel_rule's note does");
+});
+
 test("zettel_remove: the block is really gone, and an unknown handle refuses", async () => {
   const held = tmp("tools-remove-");
   const tools = zettelTools(custodyHandlers(held));
@@ -472,4 +489,22 @@ test("zettel_resolve / zettel_reopen / zettel_react / zettel_retract / zettel_ru
     toolNamed(tools, "zettel_rule").call({ record: "cards", handle: blockHandle, seat: "cc/mcp" }, ctx),
     /not an option of a question/,
   );
+});
+
+// ── Chunk C, fix 8: export containment (fix 1) travels through the tool ─────────────────────
+test("zettel_export_record: the inside-held-root containment refusal travels the wire", async () => {
+  const held = tmp("tools-export-contain-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook2", seat: "cc/mcp" }, ctx);
+
+  // custody.exportTo (fix 1) refuses a dest that resolves INSIDE the held root -- this is not a
+  // second refusal implemented in the tool, it is the same custody-layer refusal reached through
+  // the MCP tool interface rather than the butler HTTP route.
+  const dest = join(held, "escaped.zettel");
+  await assert.rejects(
+    toolNamed(tools, "zettel_export_record").call({ record: "notebook2", dest }, ctx),
+    /inside the held root/,
+  );
+  assert.ok(!existsSync(dest), "the refused export planted nothing");
 });

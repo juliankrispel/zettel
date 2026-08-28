@@ -211,3 +211,29 @@ test("an unreadable roots.json is reported as rootsProblem, distinct from an unr
     assert.match(facts.rootsProblem ?? "", /not valid JSON/u, "the CONFIG is what is wrong");
   } finally { await stop(); }
 });
+
+test("the per-record cache rebinds when a NAME starts naming a different directory", async () => {
+  // The cache used to be keyed by NAME. Two roots that never coexist, each holding a "margin"
+  // whose base.json differs -- swapping which root is configured swaps which directory "margin"
+  // means, and `GET /margin/doc` must follow that, not keep answering from whichever directory
+  // happened to be cached first under that name.
+  const rootA = realpathSync(mkdtempSync(join(tmpdir(), "live-rebind-a-")));
+  mkdirSync(join(rootA, "margin.zettel", "txns"), { recursive: true });
+  writeFileSync(join(rootA, "margin.zettel", "base.json"), JSON.stringify({ blocks: ["from-A"] }));
+
+  const rootB = realpathSync(mkdtempSync(join(tmpdir(), "live-rebind-b-")));
+  mkdirSync(join(rootB, "margin.zettel", "txns"), { recursive: true });
+  writeFileSync(join(rootB, "margin.zettel", "base.json"), JSON.stringify({ blocks: ["from-B"] }));
+
+  let roots = [rootA];
+  const { base, stop } = await serving(() => ({ kind: "ok", roots }));
+  try {
+    const first = await (await fetch(`${base}/margin/doc`)).json() as { base: { blocks: string[] } };
+    assert.deepEqual(first.base.blocks, ["from-A"], "warms the per-record cache against rootA's directory");
+
+    roots = [rootB];                                // <- rootA drops out, rootB takes its place
+    const second = await (await fetch(`${base}/margin/doc`)).json() as { base: { blocks: string[] } };
+    assert.deepEqual(second.base.blocks, ["from-B"],
+      "the SAME name now means a different directory -- the cache must follow the path, not the name");
+  } finally { await stop(); }
+});

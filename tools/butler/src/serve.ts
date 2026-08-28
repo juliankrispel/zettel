@@ -154,19 +154,59 @@ const MCP = `${WELL_KNOWN}/mcp`;
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry { readonly name: string; readonly path: string; readonly root: string }
 
-/** Read a request body, bounded. A body over the cap is a refusal, not a truncation. */
+/** The one error `readBody` rejects with on a limit breach -- distinguished from a stream
+ * `error` event so the router can respond BEFORE tearing the connection down (see below). */
+class BodyOverLimit extends Error {}
+
+/**
+ * Read a request body, bounded. A body over the cap is a refusal, not a truncation.
+ *
+ * On breach this used to `req.destroy()` in the same tick as the reject -- and `req` and `res`
+ * share one socket, so destroying the request destroyed the response's only way out too. The
+ * caller (a `.then`/`.catch` continuation) runs on a LATER microtask, by which point the
+ * refusal it was about to write had nowhere left to go: the client saw a dropped connection,
+ * not the 400 naming why. Fixed by not destroying here at all -- only marking the stream
+ * `over` so no more bytes are buffered -- and leaving the actual close to whoever writes the
+ * response (`connection: close`, socket destroyed only after that response has flushed).
+ */
 const readBody = (req: IncomingMessage, limit: number): Promise<string> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let settled = false;
     req.on("data", (c: Buffer) => {
+      if (settled) return;
       size += c.length;
-      if (size > limit) { reject(new Error(`body over ${limit} bytes`)); req.destroy(); return; }
+      if (size > limit) {
+        settled = true;
+        reject(new BodyOverLimit(`body over ${limit} bytes`));
+        return;
+      }
       chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
+    req.on("end", () => { if (!settled) { settled = true; resolve(Buffer.concat(chunks).toString("utf8")); } });
+    req.on("error", (err) => { if (!settled) { settled = true; reject(err); } });
   });
+
+/**
+ * Answer a `readBody` rejection. RESPOND FIRST, CLOSE SECOND -- the same rule the STOP route
+ * above already follows: the refusal is written and flushed before the socket that carried the
+ * still-arriving oversize body is torn down, so the client actually receives the 400 rather
+ * than seeing the connection vanish out from under it. Only `BodyOverLimit` needs the explicit
+ * `connection: close` + destroy — every other rejection here (bad JSON, a genuine stream
+ * error) leaves the request already ended or errored, with nothing left to close early.
+ */
+const refuseBody = (req: IncomingMessage, res: ServerResponse, err: Error): void => {
+  // Not `sendJson` (defined below, scoped to `serveRoots`) -- this helper is written out in
+  // full so it can sit beside `readBody`, the module-level function whose contract it answers.
+  if (err instanceof BodyOverLimit) {
+    res.writeHead(400, { "content-type": "application/json", "connection": "close" });
+    res.end(JSON.stringify({ error: err.message }), () => req.destroy());
+    return;
+  }
+  res.writeHead(400, { "content-type": "application/json" });
+  res.end(JSON.stringify({ error: err.message }));
+};
 
 export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): Server => {
   const idle = idleWatch(opts.idleExit);
@@ -292,11 +332,18 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return null;
   };
 
-  const recordFor = (name: string, dir: string): ServedRecord => {
-    const already = records.get(name);
+  // KEYED BY PATH, NOT NAME. A name is a lookup key -- the shelf can hand out a different name
+  // for the same directory (it grows a segment when a second document collides, shelf.ts), and
+  // conversely a name that used to resolve to one directory can start resolving to a different
+  // one once roots change. A directory's identity is its path; caching by name would never
+  // rebind when custody moves under a name (an export, or any future rename/retire), silently
+  // serving the OLD directory's live record forever under the name that now means something
+  // else.
+  const recordFor = (dir: string): ServedRecord => {
+    const already = records.get(dir);
     if (already !== undefined) return already;
     const made = createRecord(dir, { ...recordOpts, epoch, idle });
-    records.set(name, made);
+    records.set(dir, made);
     return made;
   };
 
@@ -458,17 +505,22 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         } catch (err) {
           return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
         }
-      }).catch((err: Error) => sendJson(res, 400, JSON.stringify({ error: err.message })));
+      }).catch((err: Error) => refuseBody(req, res, err));
       return;
     }
 
     if (pathname === MCP) {
+      // METHOD BEFORE CONFIGURATION. The method rule ("MCP here is a POST") is true regardless
+      // of whether this server happens to have been started with an MCP handler -- a GET is
+      // wrong on ANY server, so it earns 405 before a missing handler earns 503. Checking
+      // configuration first told a caller who merely used the wrong verb "unavailable" even on
+      // a server that speaks MCP perfectly well, once a handler is supplied.
+      if (req.method !== "POST") {
+        return sendJson(res, 405, JSON.stringify({ error: `MCP here is a POST to ${MCP}; ${req.method} is not answered` }));
+      }
       const mcp = opts.mcp;
       if (mcp === undefined) {
         return sendJson(res, 503, JSON.stringify({ error: "this server was started without an MCP surface" }));
-      }
-      if (req.method !== "POST") {
-        return sendJson(res, 405, JSON.stringify({ error: `MCP here is a POST to ${MCP}; ${req.method} is not answered` }));
       }
       // THE CTX IS THE ROUTER'S OWN SHELF — one resolver, not a second one growing in the tools.
       const ctxNow: McpCtx = {
@@ -484,7 +536,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         const reply = await mcp(body, ctxNow);
         if (reply.body === null) { res.writeHead(reply.status); return void res.end(); }
         sendJson(res, reply.status, reply.body);
-      }).catch((err: Error) => sendJson(res, 400, JSON.stringify({ error: err.message })));
+      }).catch((err: Error) => refuseBody(req, res, err));
       return;
     }
 
@@ -591,7 +643,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         } catch (err) {
           return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
         }
-      }).catch((err: Error) => sendJson(res, 400, JSON.stringify({ error: err.message })));
+      }).catch((err: Error) => refuseBody(req, res, err));
       return;
     }
 
@@ -614,7 +666,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       }
     }
 
-    if (recordFor(doc.name, doc.path).handle(req, res, hit.rest, url)) return;
+    if (recordFor(doc.path).handle(req, res, hit.rest, url)) return;
     // Not a record route. It may still be a file the page asked for -- the chrome is tried AFTER
     // the record, so a static file can never shadow an endpoint.
     if (staticRoot !== null && req.method === "GET") return void sendFile(res, staticRoot, hit.rest.slice(1));

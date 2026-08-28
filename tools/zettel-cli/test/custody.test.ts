@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadDoc, docDigest } from "@zettel/collaboration";
@@ -48,6 +48,31 @@ test("export copies byte-faithfully and proves it by digest and count", () => {
   // The held record REMAINS live and authoritative — export is a snapshot, not a move (spec §5).
   assert.ok(existsSync(join(dir, "base.json")));
   assert.throws(() => custody.exportTo(dir, dest), /already exists/, "export refuses to overwrite");
+});
+
+test("export refuses a dest inside the held root", () => {
+  const held = tmp("custody-contain-held-");
+  const custody = custodyHandlers(held);
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+  const dest = join(held, "escaped.zettel");
+  assert.throws(() => custody.exportTo(dir, dest), /inside the held root/);
+  assert.ok(!existsSync(dest), "the refused export planted nothing");
+});
+
+test("export refuses a dest inside an existing record's directory (its txns/ included)", () => {
+  const held = tmp("custody-contain-record-");
+  const custody = custodyHandlers(held);
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+  // An unrelated record, outside heldRoot entirely, standing in for "any" existing record --
+  // the rule is general, not scoped to held records.
+  const otherRecord = join(tmp("custody-other-record-"), "other.zettel");
+  mkdirSync(otherRecord, { recursive: true });
+  writeFileSync(join(otherRecord, "base.json"), "{}");
+  const dest = join(otherRecord, "txns", "junk.zettel");
+  assert.throws(() => custody.exportTo(dir, dest), /existing record's directory/);
+  assert.ok(!existsSync(dest), "the refused export planted nothing");
 });
 
 test("birth refuses '.' and '..' as a name, and creates nothing outside heldRoot", () => {

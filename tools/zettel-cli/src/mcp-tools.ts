@@ -275,13 +275,18 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
     description: "Replace a block's whole text (by handle from zettel_read) with new markdown-subset text.",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, handle: { type: "string" }, markdown: { type: "string" }, seat: { type: "string" } },
+      properties: {
+        record: { type: "string" }, handle: { type: "string" }, markdown: { type: "string" },
+        message: { type: "string", description: "optional txn message" },
+        seat: { type: "string" },
+      },
       required: ["record", "handle", "markdown", "seat"],
     },
     call: async (args, ctx) => {
       const { dir } = found(ctx, args["record"]);
       const handle = asString(args, "handle");
       const markdown = asString(args, "markdown");
+      const message = args["message"];
       const seat = asString(args, "seat");
       return withLock(dir, () => {
         const c = clientFor(dir, seat);
@@ -303,8 +308,12 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
           range.markerOffset, range.from, range.to, range.blockType, range.parent,
           oldText, markdown, "revise/mcp", Date.now(),
         );
-        writeTxn(dir, result.file);
-        return survivorReceipt({ revised: handle }, c.doc, result.file, "revise");
+        // Same pattern zettel_rule uses: the message labels the act without touching ops or
+        // filename (withTxnMessage, doc-io.ts), so it is applied to the SAME file object that
+        // is both written and handed to survivorReceipt below.
+        const written = typeof message === "string" && message !== "" ? withTxnMessage(result.file, message) : result.file;
+        writeTxn(dir, written);
+        return survivorReceipt({ revised: handle }, c.doc, written, "revise");
       });
     },
   },
@@ -313,12 +322,17 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
     description: "Remove a block by handle (from zettel_read).",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, handle: { type: "string" }, seat: { type: "string" } },
+      properties: {
+        record: { type: "string" }, handle: { type: "string" },
+        message: { type: "string", description: "optional txn message" },
+        seat: { type: "string" },
+      },
       required: ["record", "handle", "seat"],
     },
     call: async (args, ctx) => {
       const { dir } = found(ctx, args["record"]);
       const handle = asString(args, "handle");
+      const message = args["message"];
       const seat = asString(args, "seat");
       return withLock(dir, () => {
         const c = clientFor(dir, seat);
@@ -326,8 +340,9 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         const file = c.deleteRanges(
           [{ offset: block.markerOffset, count: block.to - block.markerOffset }], "remove/mcp", Date.now(),
         );
-        writeTxn(dir, file);
-        return survivorReceipt({ removed: handle }, c.doc, file, "remove");
+        const written = typeof message === "string" && message !== "" ? withTxnMessage(file, message) : file;
+        writeTxn(dir, written);
+        return survivorReceipt({ removed: handle }, c.doc, written, "remove");
       });
     },
   },
