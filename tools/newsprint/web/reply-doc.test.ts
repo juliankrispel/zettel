@@ -2,9 +2,9 @@ import { expect, test } from "vitest";
 import { mentionedSeats, type ReplyBlock } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { Run } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { importMarkdown } from "../../md-import/src/import.ts";
-import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
+import { txnFromJson, txnOf } from "@zettel/collaboration";
 import { replyBlocksFromDoc, replyBlocksToDoc } from "./reply-doc.ts";
 
 registerCommentIsland();

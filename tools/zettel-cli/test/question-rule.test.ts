@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { indent, parsePositionId, tx } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");

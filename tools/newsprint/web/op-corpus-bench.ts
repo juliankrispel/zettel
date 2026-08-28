@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { positionCount, serialize } from "@zettel/model";
-import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc } from "@zettel/collaboration";
 import { OP_CORPUS } from "../../../packages/fuzz/src/op-corpus.js";
 
 registerCommentIsland();

@@ -21,12 +21,12 @@ import { fileURLToPath } from "node:url";
 // against. `tools/collab-proto` and `packages/editor-core` each declare the deps they use, so
 // importing them by RELATIVE path lets Node resolve their OWN bare specifiers from their OWN
 // `node_modules` (resolution follows the file that contains the specifier, not the importer) --
-// the same reason `../tools/collab-proto/src/doc-dir.ts` below works despite `doc-dir.ts` itself
+// the same reason `../packages/collaboration/src/doc-dir.ts` below works despite `doc-dir.ts` itself
 // importing `@zettel/model` by bare name.
 import { createStore, type ExternalEntry } from "../packages/editor-core/src/index.ts";
 import { deserialize } from "../packages/model/src/index.ts";
-import { loadDoc, docDigest, type TxnFile } from "../tools/collab-proto/src/doc-dir.ts";
-import { txnFromJson, txnOf, rangeStart, rangeEnd } from "../tools/collab-proto/src/txn-io.ts";
+import { loadDoc, docDigest, type TxnFile } from "../packages/collaboration/src/doc-dir.ts";
+import { txnFromJson, txnOf, rangeStart, rangeEnd } from "../packages/collaboration/src/txn-io.ts";
 
 // scripts/ has no import.meta.dirname guarantee across every runner this suite might see, so
 // this uses the same fileURLToPath idiom scripts/publish-fences.test.ts already relies on.

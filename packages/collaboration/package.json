@@ -1,0 +1,22 @@
+{
+  "name": "@zettel/collaboration",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "peerDependencies": {
+    "@zettel/editor-core": "workspace:*",
+    "@zettel/model": "workspace:*",
+    "@zettel/text-diff": "workspace:*"
+  },
+  "devDependencies": {
+    "@zettel/editor-core": "workspace:*",
+    "@zettel/island-comment": "workspace:*",
+    "@zettel/marginalia": "workspace:*",
+    "@zettel/markdown": "workspace:*",
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/text-diff": "workspace:*"
+  }
+}

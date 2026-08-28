@@ -21,7 +21,7 @@
 // What the Store owns: the immutable `base` Doc, a causal-ordered txn `log`, the local-agent
 // `History` (for undo/redo), and the id clock. What it does NOT own: the wire (serialization,
 // filenames, the Lamport `seq` that FILLS the OrderKey, transport, dedup) -- those stay in the
-// collaboration client (`tools/collab-proto`), which drives this Store. The doc is derived by
+// collaboration client (`@zettel/collaboration`), which drives this Store. The doc is derived by
 // replay and memoized; every mutation invalidates the memo.
 //
 // The load-bearing decoupling: the DOC is rebuilt from replay, but the HISTORY is maintained
@@ -53,7 +53,7 @@ import { type CommitListener, type CommitOrigin } from "./txn-loop.js";
 // this key and replays, so two replicas that stamped the same keys onto the same txns converge
 // byte-identically. Mirrors `doc-dir.ts`'s replay order EXACTLY -- (seq, agent, from-counter) --
 // which is why the Store's derived doc is bit-identical to `loadDoc`'s over any history (the
-// oracle differential in tools/collab-proto pins this). `seq` is a Lamport-style logical clock
+// oracle differential in @zettel/collaboration's store-oracle.test.ts pins this). `seq` is a Lamport-style logical clock
 // the collaboration client stamps (strictly above every seq it had integrated when it produced
 // the batch); the Store treats it as an opaque primary rank and never advances it.
 //

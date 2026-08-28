@@ -61,10 +61,10 @@ import {
   type Transaction,
 } from "@zettel/model";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
-import type { Client } from "../../collab-proto/src/client-core.ts";
+import type { Client } from "@zettel/collaboration";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import type { PeerRenderBoundary } from "./boundary-render.ts";
-import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
+import { txnFromJson, txnOf } from "@zettel/collaboration";
 
 // Thrown by `ensureFlushed`'s guard, below. A DEDICATED type (not a bare `Error`) so a caller
 // (main.ts) can catch exactly THIS refusal and show it, without mistaking some other,

@@ -5,7 +5,7 @@
 import { readdirSync, realpathSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import type { Doc } from "@zettel/model";
-import { loadDoc as loadFromDir } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc as loadFromDir } from "@zettel/collaboration";
 import { readDir } from "./doc-io.ts";
 import { linksIn, outcomeFor, type LinkOccurrence, type LinkSite } from "./links.ts";
 import type { Shelf, Shelved } from "./shelf-names.ts";

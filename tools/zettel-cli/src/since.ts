@@ -1,7 +1,7 @@
 import type { Thread } from "@zettel/marginalia";
 import { readThreads } from "@zettel/marginalia";
-import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
-import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { loadDoc, type TxnFile } from "@zettel/collaboration";
+import { txnFromJson } from "@zettel/collaboration";
 import {
   bodyReadings, renderBody, renderThread,
   type BlockReading,

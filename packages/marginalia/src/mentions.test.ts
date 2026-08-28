@@ -310,7 +310,7 @@ test("mentionedSeats quarantines garbage instead of throwing", () => {
 // mentionedSeats actually receives is an in-memory Transaction whose island slots are real Docs —
 // hence `slots.body.store.runs()` as a FUNCTION. A future session that sees plain `runs` arrays
 // in the JSON on disk and rewrites the walker toward that shape would break the real path.
-// The other half of this contract is tools/collab-proto/test/mentions.test.ts's "survives
+// The other half of this contract is packages/collaboration/src/mentions.test.ts's "survives
 // serialize → parse of the txn file", which drives the actual wire round trip; read them together.
 test("mentionedSeats finds a mention nested in an island slot's content", () => {
   const nested = { ops: [{ op: "splice", insert: { content: [

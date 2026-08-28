@@ -15,7 +15,7 @@ import {
 
 // Doc-level unit tests for the moved comment mechanics (comments.ts + reply-render.ts).
 // No Client, no importMarkdown (those are tools concerns) — a hand-built Doc + a bare
-// createAllocator exercises the same public surface the tools/collab-proto tests drove
+// createAllocator exercises the same public surface the @zettel/collaboration tests drove
 // through Client, proving the package works standalone.
 
 beforeAll(() => registerCommentIsland());

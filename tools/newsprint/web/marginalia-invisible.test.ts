@@ -12,7 +12,7 @@ import { isBodyBlock, MARGINALIA, COMMENT_MARK } from "@zettel/marginalia";
 // placeholder this file pins for a real projection, hiding the exact defect class it exists to
 // catch.
 import { commentThreadIsland } from "@zettel/island-comment";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 
 // THE [OBJ] BOX. `zettel comment` files a thread as a `comment-thread` island in a `marginalia`
 // block at the document's end. This surface registers no island types (it is text-only this

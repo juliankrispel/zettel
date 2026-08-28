@@ -270,7 +270,7 @@ const liveCommentSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[]
 ];
 
 // VIEW facet — a MINIMAL in-flow fallback: a read-only `<div class="comment-thread">` shell.
-// The real thread UI is the margin rail (tools/collab-proto), an overlay beside the text
+// The real thread UI is the margin rail (`layoutRail`, @zettel/marginalia), an overlay beside the text
 // flow — so this island exposes NO editable host (no `binding`), keeping the ownership treaty
 // (prose stream vs. overlay chrome) untouched.
 const renderComment = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {

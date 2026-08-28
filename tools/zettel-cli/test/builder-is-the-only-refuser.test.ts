@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serializePositionId, type PositionId } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { bodyReadings } from "../src/reading.ts";
 
@@ -21,7 +21,7 @@ import { bodyReadings } from "../src/reading.ts";
 //
 // Task 4 (structured-writes slice two) joined `reply`, `answer`, `comment` to this table. Their
 // choke point is `validateReplyBlocks` (packages/marginalia/src/comments.ts:404-451), reached
-// through `Client.replyMarkdown`/`replyBlocks` (tools/collab-proto/src/client-core.ts) from all
+// through `Client.replyMarkdown`/`replyBlocks` (packages/collaboration/src/client-core.ts) from all
 // three CLI doors. Mutation: `if (!REPLY_BLOCK_KIND_SET.has(kind))` at comments.ts:410 (1 match
 // for that exact anchor, confirmed by `grep -c` before editing) rewritten to
 // `if (false && !REPLY_BLOCK_KIND_SET.has(kind))`, silencing the "unsupported kind" refusal.
@@ -128,7 +128,7 @@ import { bodyReadings } from "../src/reading.ts";
 // set (pass 10 / fail 3). Liveness: pre-mutation `image <dir> <png> "caption\n|---|---|\nmore"`
 // refuses with the table message, exit 1, no assets/ directory created; post-mutation the same
 // invocation succeeds (`appended 1 block ... asset=assets/<hash>.png`, exit 0). Restored with
-// `git checkout -- tools/collab-proto/src/client-core.ts`; `git status`/`git diff --stat` after
+// `git checkout -- packages/collaboration/src/client-core.ts`; `git status`/`git diff --stat` after
 // showed only this test file modified.
 
 // Task 8 (structured-writes slice two) joined `init` to this table -- the slice's one genuine
@@ -264,7 +264,7 @@ const MIGRATED: ReadonlyArray<{
 }> = [
   {
     path: "append/markdown",
-    // `refuseTables` (tools/collab-proto/src/client-core.ts) refuses BEFORE the markdown parser
+    // `refuseTables` (packages/collaboration/src/client-core.ts) refuses BEFORE the markdown parser
     // ever runs, because the parser has no table construct and would flatten it into prose —
     // by the time `validateForAppend` saw anything, there would be nothing left to refuse.
     run: (dir) => { cli(["append", dir, "| a | b |\n|---|---|"]); },

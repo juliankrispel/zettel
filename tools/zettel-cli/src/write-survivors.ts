@@ -1,6 +1,6 @@
 import { isDeleted, serializePositionId, type Doc, type PositionId } from "@zettel/model";
-import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
-import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
+import { txnFromJson } from "@zettel/collaboration";
+import type { TxnFile } from "@zettel/collaboration";
 
 /**
  * What a deleting write door says about the world AFTER its write.

@@ -2,7 +2,7 @@
 import { test, expect } from "vitest";
 import { createEditor } from "@zettel/editor";
 import { doc, marker, pid } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { serialize } from "@zettel/model";
 
 // Normalizing materializer: strip agent-name suffixes from ids so two docs

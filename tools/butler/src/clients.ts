@@ -1,5 +1,5 @@
 import type { ServerResponse } from "node:http";
-import { isMintableSeat } from "../../collab-proto/src/seat-grammar.ts";
+import { isMintableSeat } from "../../../packages/collaboration/src/seat-grammar.ts";
 import type { IdleWatch } from "./idle.ts";
 
 // SeatBook is THE ONE PLACE the client set and the seat roster change together -- for callers

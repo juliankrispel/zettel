@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { txnFromJson, rangeStart } from "../../collab-proto/src/txn-io.ts";
-import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { Client } from "@zettel/collaboration";
+import { txnFromJson, rangeStart } from "@zettel/collaboration";
+import { nextCounterFor } from "@zettel/collaboration";
 import { cmdInit } from "../src/init.ts";
 import { readDir } from "../src/doc-io.ts";
 

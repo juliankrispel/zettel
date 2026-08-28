@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads } from "@zettel/marginalia";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { classify, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
 import { partitionThreads, renderCommentsRoot } from "./comments-root.tsx";
 import { renderPane } from "./pane.ts";

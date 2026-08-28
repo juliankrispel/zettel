@@ -17,8 +17,8 @@
 // with no manual paint() call" -- the rail's version of this same gate, from Task 4.
 import { test, expect } from "vitest";
 import { doc, marker, pid, text, serialize } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
+import { Client } from "@zettel/collaboration";
+import { txnFromJson, txnOf } from "@zettel/collaboration";
 import type { Editor } from "@zettel/editor";
 import { classify } from "./threads.ts";
 import { renderPane } from "./pane.ts";

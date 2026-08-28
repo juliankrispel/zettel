@@ -10,7 +10,7 @@ import * as net from "node:net";
 import { serializePositionId } from "@zettel/model";
 import { VERBS, FRONT_PAGE, EXAMPLE_PLACEHOLDERS } from "../src/help.ts";
 import { readDir } from "../src/doc-io.ts";
-import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc } from "@zettel/collaboration";
 import { shellWords } from "./shell-words.ts";
 
 // THE EXAMPLE GATE. `zettel --help` is the protocol's front page — the thing a cold agent

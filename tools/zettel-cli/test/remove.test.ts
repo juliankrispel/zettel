@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc } from "@zettel/collaboration";
 import { readDir } from "../src/doc-io.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");

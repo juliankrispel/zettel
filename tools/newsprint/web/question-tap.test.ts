@@ -15,8 +15,8 @@ import { createEditor, walkBlocks, type Editor } from "@zettel/editor";
 import { isBodyBlock } from "@zettel/marginalia";
 import { readThreads, RulingRefusedError } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { Client } from "@zettel/collaboration";
+import { nextCounterFor } from "@zettel/collaboration";
 import { createWriter, MintRefusedError } from "./writes.ts";
 import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-render.ts";
 

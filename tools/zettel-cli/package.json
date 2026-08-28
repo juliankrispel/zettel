@@ -24,6 +24,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
+    "@zettel/collaboration": "workspace:*",
     "@zettel/island-comment": "workspace:*",
     "@zettel/island-figure": "workspace:*",
     "@zettel/marginalia": "workspace:*",

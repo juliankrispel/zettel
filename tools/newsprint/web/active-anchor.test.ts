@@ -24,7 +24,7 @@
 // paint() cadence, and touches no core package.
 import { test, expect } from "vitest";
 import { doc, marker, pid, text, serialize } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { selectorFor, THREAD_ACTIVE_CLASS } from "./thread-class.ts";
 import { mountConversation } from "./boot.ts";
 

@@ -11,8 +11,8 @@ import {
   tx,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { txnToJson, envelopeOf } from "../../collab-proto/src/txn-io.ts";
-import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { txnToJson, envelopeOf } from "@zettel/collaboration";
+import { loadDoc } from "@zettel/collaboration";
 import {
   agentShaped,
   applyBlockCaptions,

@@ -10,15 +10,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@zettel/collaboration": "workspace:*",
     "@zettel/editor": "workspace:*",
     "@zettel/island-comment": "workspace:*",
     "@zettel/island-figure": "workspace:*",
     "@zettel/island-table": "workspace:*",
-    "@zettel/markdown": "workspace:*",
     "@zettel/marginalia": "workspace:*",
+    "@zettel/markdown": "workspace:*",
     "@zettel/model": "workspace:*",
-    "@zettel/text-diff": "workspace:*",
     "@zettel/projection": "workspace:*",
+    "@zettel/text-diff": "workspace:*",
     "@zettel/view-dom": "workspace:*",
     "lucide-preact": "^1.28.0",
     "preact": "^10.29.7"

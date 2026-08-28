@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { Server } from "node:http";
 import { recordDir, serveOne } from "./one-record.ts";
 import type { Thread, Branch } from "../../../packages/marginalia/src/index.ts";
-import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
+import type { TxnFile } from "../../../packages/collaboration/src/doc-dir.ts";
 
 // Task 8 (reply-branches slice): the butler derives the wake AUDIENCE from branch membership by
 // folding the txn envelope alone -- no doc is ever materialized (the watcher's founding rule).
@@ -26,7 +26,7 @@ import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
 // static since they are erased before resolution is ever attempted.
 const { register } = await import("tsx/esm/api");
 register();
-const { Client } = await import("../../collab-proto/src/client-core.ts");
+const { Client } = await import("../../../packages/collaboration/src/client-core.ts");
 const { readThreads, foldBranches, branchMembers, mentionedSeats } = await import("../../../packages/marginalia/src/index.ts");
 const { parsePositionId } = await import("../../../packages/model/src/ids.ts");
 const { importMarkdown } = await import("../../md-import/src/import.ts");

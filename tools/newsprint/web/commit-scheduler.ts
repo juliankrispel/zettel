@@ -28,7 +28,7 @@ export interface CommitSchedulerOptions {
   // ~500ms per the amendment; overridable for tests.
   readonly idleMs?: number;
   // Folds a (possibly merged) Transaction into the wire client's own doc/ledger and returns
-  // the file to POST -- exactly `Client.commitLocal`'s shape (tools/collab-proto/src/client-core.ts),
+  // the file to POST -- exactly `Client.commitLocal`'s shape (packages/collaboration/src/client-core.ts),
   // door included: Task 6b made `door` a required parameter of `commitLocal` itself (threaded
   // through to `envelopeOf` at birth), so this scheduler now passes its own two doors
   // (`editor/commit`/`editor/dispatch`) as a real argument rather than pre-stamping them onto

@@ -1,6 +1,6 @@
 import { runLength, type AgentId, type Doc, type PositionId, type Run, type Transaction } from "@zettel/model";
 import { agentColor } from "@zettel/marginalia";
-import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { txnFromJson } from "@zettel/collaboration";
 import { h, render } from "preact";
 import { MastheadAttributionView } from "./attribution-view.tsx";
 import { initialOf } from "./mention-menu.ts";

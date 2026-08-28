@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
 import { cellKey, liveRowIds, resolveMerges, tableIsland, type TableProps } from "@zettel/island-table";
 import { createAllocator, doc, marker, materialize, pid, serialize, text, type IslandRun } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { createTableStructureCommands } from "./table-commands.ts";
 

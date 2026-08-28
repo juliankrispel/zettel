@@ -1,16 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { doc as emptyDocOf, serialize, type Transaction } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
-import { envelopeOf, txnFromJson, txnToJson } from "../../collab-proto/src/txn-io.ts";
+import { Client } from "@zettel/collaboration";
+import { loadDoc, type TxnFile } from "@zettel/collaboration";
+import { envelopeOf, txnFromJson, txnToJson } from "@zettel/collaboration";
 import { withTxnDoor, withTxnMessage } from "../src/doc-io.ts";
 
 // Task 7 gate: version skew across the sneakernet must stay boring, and stamping a door onto
 // a txn must be ADDITIVE. Half one pins the first property directly (an older binary reading a
 // newer, door-stamped record must not quarantine it). Half two recovers the second: Task 6b
 // deleted web/doors.ts and with it the only assertion that `envelopeOf`'s
-// `meta: {...txn.meta, door}` (tools/collab-proto/src/txn-io.ts) is additive -- nobody caught
+// `meta: {...txn.meta, door}` (packages/collaboration/src/txn-io.ts) is additive -- nobody caught
 // the loss in review, a cardinality check did (collab-proto 144 -> 143).
 
 const EMPTY_BASE = serialize(emptyDocOf());

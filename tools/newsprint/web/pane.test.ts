@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { doc, marker, pid, text, serialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { classify, ORPHAN_SENTENCE } from "./threads.ts";
 import { renderPane } from "./pane.ts";
 import { h, render } from "preact";

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads } from "@zettel/marginalia";
 import { readDir } from "../src/doc-io.ts";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 
 // Task 6 (reply-branches slice): `reply=X` upgrades from courtesy (canonicalize-to-thread only)
 // to semantics (RECORD the reference). Five behavioural contracts, asserted from the RECORD (raw

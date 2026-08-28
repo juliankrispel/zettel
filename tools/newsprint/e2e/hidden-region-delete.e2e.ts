@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { readDir, writeTxn } from "../../zettel-cli/src/doc-io.ts";
 import { startSession as start, txnNames, waitUntilReady, zettel, type Session } from "./harness.ts";
 import {

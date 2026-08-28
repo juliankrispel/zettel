@@ -151,7 +151,7 @@ export interface RulingTarget {
  *
  * Zero incumbents falls out as a bare add with no branch, which is the ordinary case for
  * `status` on a question posed without one. Same shape as `Client.replaceMarkerMark`
- * (tools/collab-proto/src/client-core.ts:1002-1018); this is the builder-side twin, so the
+ * (packages/collaboration/src/client-core.ts, `replaceMarkerMark`); this is the builder-side twin, so the
  * ops can be composed into a transaction that carries other acts too.
  */
 export const questionMarkOps = (

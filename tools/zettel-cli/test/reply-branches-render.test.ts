@@ -13,7 +13,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads, IN_REPLY_TO_MARK } from "@zettel/marginalia";
 import { readDir } from "../src/doc-io.ts";
 import { renderThread, renderThreads } from "../src/reading.ts";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 
 // Task 7 (reply-branches slice): `read --comments` groups branches through `renderThread` — one
 // extra indent level for a branch turn, a pointer suffix on a deep turn, a dangling arm for a

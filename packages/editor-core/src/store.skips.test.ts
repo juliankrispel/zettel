@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { doc, marker, text, island, pid, tx, type Skip, type IslandChange } from "@zettel/model";
 import { createStore } from "./store.js";
 
-// ADR 021: the Store is the BROWSER's replay engine (`Client` in tools/collab-proto builds one and
+// ADR 021: the Store is the BROWSER's replay engine (`Client` in @zettel/collaboration builds one and
 // drives it) -- `loadDoc` is never on that path. A sink installed only at the loader (Task 2) would
 // leave every browser surface silent, which is the exact shape row 27 was found in. This test pins
 // that the Store's replay reports skips too.

@@ -7,7 +7,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attributesAt, type Doc, type PositionId } from "@zettel/model";
 import { readDir } from "../src/doc-io.ts";
-import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc } from "@zettel/collaboration";
 
 // THE ROADMAP GESTURE, reproduced end to end.
 //

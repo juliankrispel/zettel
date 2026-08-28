@@ -5,8 +5,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { Client } from "@zettel/collaboration";
+import { txnFromJson } from "@zettel/collaboration";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { bodyReadings } from "../src/reading.ts";
 

@@ -2,8 +2,9 @@
 // Structured-writes-v2, Task 6b fix round 1, Finding 3: the guarantee `envelopeOf` gives ("an
 // unstamped write does not compile") is only as real as someone remembering which of several
 // `tsc` invocations to run. The root `tsc -b` (package.json's own `typecheck`) only references
-// `packages/*` and `tools/newsprint` -- it has never once compiled `tools/collab-proto` (where
-// `envelopeOf` itself lives) or `tools/zettel-cli`. This script is the ONE
+// `packages/*` and `tools/newsprint` -- for months it never once compiled the collaboration
+// kernel (where `envelopeOf` lives; graduated into the references as packages/collaboration by
+// row 76) or `tools/zettel-cli`, which it still does not reference. This script is the ONE
 // command that runs every package's own typecheck script, so "the compiler is the gate" stops
 // depending on which of six commands a human happens to type.
 //
@@ -31,10 +32,10 @@ import { spawnSync } from "node:child_process";
 // `tsc -p` has none of that ceremony and is exactly what this repo's own AGENTS.md-documented
 // verification commands already use.
 const TARGETS = [
-  { label: "root (packages/* + tools/newsprint)", args: ["tsc", "-b", "tsconfig.json"] },
+  { label: "root (packages/* incl. collaboration + tools/newsprint)", args: ["tsc", "-b", "tsconfig.json"] },
   { label: "zettel-cli", args: ["tsc", "--noEmit", "-p", "tools/zettel-cli/tsconfig.json"] },
-  { label: "collab-proto (src+test)", args: ["tsc", "--noEmit", "-p", "tools/collab-proto/tsconfig.json"] },
-  // collab-proto (web) retired with the surface — row 74, 2026-08-23.
+  // collab-proto (src+test) graduated into the root build as packages/collaboration — row 76,
+  // 2026-08-28; collab-proto (web) retired with the surface — row 74, 2026-08-23.
 ];
 
 const countErrors = (output) => (output.match(/error TS\d+/g) ?? []).length;
