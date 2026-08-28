@@ -192,10 +192,19 @@ test("zettel_append: grows the record, and refuses the M2.5 subset's own way", a
       { record: "diary", markdown: "| a | b |\n| --- | --- |\n| 1 | 2 |", seat: "cc/mcp" }, ctx),
     /tables are not yet supported/,
   );
-  // Empty markdown refuses too — Client.append's own wording, not invented here.
+  // Empty markdown refuses too — Client.append's own wording, not invented here. Anchored on the
+  // leading "zettel append:" prefix: emptyMarkdownRefusal derives the verb from door.split("/")[0]
+  // (client-core.ts's documented door contract — the segment BEFORE the slash is what the user
+  // typed), so a reversed door (e.g. "mcp/append") would render "zettel mcp: empty markdown"
+  // instead and this regex must catch that, not just the trailing wording. A validator function
+  // against `err.message` directly, not a bare regex — assert.rejects tests a bare RegExp against
+  // `String(error)`, which prepends "Error: " and would defeat the `^` anchor.
   await assert.rejects(
     toolNamed(tools, "zettel_append").call({ record: "diary", markdown: "   ", seat: "cc/mcp" }, ctx),
-    /empty markdown/,
+    (err: Error) => {
+      assert.match(err.message, /^zettel append: empty markdown/);
+      return true;
+    },
   );
 });
 
@@ -290,7 +299,10 @@ test("zettel_revise: an unwinnable delete is refused whole-write, not minted and
     toolNamed(tools, "zettel_revise").call(
       { record: "guarded", handle, markdown: "the replacement text", seat: "advisor/claude" }, ctx),
     (err: Error) => {
-      assert.match(err.message, /liveness stamp held by julian, which outranks this seat/);
+      // Anchored on "zettel revise:", not just the trailing wording: blockedDeleteRefusal derives
+      // the verb from door.split("/")[0] (client-core.ts's documented door contract), so a
+      // reversed door (e.g. "mcp/revise") would render "zettel mcp: ..." here instead.
+      assert.match(err.message, /^zettel revise: \d+ positions? in this write carry a liveness stamp held by julian, which outranks this seat/);
       assert.match(err.message, /Nothing was written\./);
       return true;
     },
@@ -308,7 +320,14 @@ test("zettel_remove: the same whole-write refusal, so a receipt cannot announce 
 
   await assert.rejects(
     toolNamed(tools, "zettel_remove").call({ record: "guarded2", handle, seat: "advisor/claude" }, ctx),
-    /liveness stamp held by julian, which outranks this seat/,
+    // A validator function against `err.message` directly, not a bare regex handed to
+    // assert.rejects — assert.rejects tests a bare RegExp against `String(error)`, which prepends
+    // "Error: " and would defeat the `^` anchor. Anchored on "zettel remove:" for the same reason
+    // as the revise test above.
+    (err: Error) => {
+      assert.match(err.message, /^zettel remove: \d+ positions? in this write carry a liveness stamp held by julian, which outranks this seat/);
+      return true;
+    },
   );
   const rows = bodyReadings(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
   assert.ok(rows.some((r) => r.text === WATERMARK_TEXT), "nothing was removed");

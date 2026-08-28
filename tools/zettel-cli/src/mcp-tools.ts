@@ -213,8 +213,15 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         if (block.from === block.to) throw new Error("cannot comment an empty block");
         // MINT BOTH, THEN WRITE BOTH — cmdComment's whole-write shape: a refused reply must
         // not leave a permanent empty thread in an append-only record.
-        const { file, handle: thread } = c.comment(block.from, block.to, "mcp/comment", Date.now());
-        const reply = c.replyMarkdown(thread, text, "mcp/comment", Date.now(), seatsInDoc(c.doc));
+        //
+        // DOORS ARE VERB-FIRST: "<verb>/mcp", not "mcp/<verb>". client-core.ts:501 documents the
+        // door contract explicitly — "a door is `verb` or `verb/variant`... so the segment before
+        // the slash is what the user typed" — and shared refusal builders (emptyMarkdownRefusal,
+        // commit()'s liveness stale-guard via blockedDeleteRefusal) derive the verb from
+        // `door.split("/")[0]`. A reversed door renders "zettel mcp: ..." instead of naming the
+        // actual verb in a real refusal message.
+        const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
+        const reply = c.replyMarkdown(thread, text, "comment/mcp", Date.now(), seatsInDoc(c.doc));
         writeTxn(dir, file);
         writeTxn(dir, reply);
         return JSON.stringify({ thread });
@@ -236,7 +243,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const seat = asString(args, "seat");
       return withLock(dir, () => {
         const c = clientFor(dir, seat);
-        writeTxn(dir, c.replyMarkdown(handle, markdown, "mcp/reply", Date.now(), seatsInDoc(c.doc)));
+        writeTxn(dir, c.replyMarkdown(handle, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)));
         return JSON.stringify({ replied: handle });
       });
     },
@@ -257,7 +264,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         const c = clientFor(dir, seat);
         // Client.append itself raises the M2.5 markdown-subset refusals (unsupported block/mark,
         // heading level, list nesting, tables, empty markdown) — let them propagate, unmodified.
-        const file = c.append(markdown, "mcp/append", Date.now());
+        const file = c.append(markdown, "append/mcp", Date.now());
         writeTxn(dir, file);
         return JSON.stringify({ appended: createdBlockHandles(c.doc, file.json) });
       });
@@ -294,7 +301,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         // unmodified, when this block's positions carry a stamp this seat cannot outrank.
         const result = c.replaceBlockMarkdown(
           range.markerOffset, range.from, range.to, range.blockType, range.parent,
-          oldText, markdown, "mcp/revise", Date.now(),
+          oldText, markdown, "revise/mcp", Date.now(),
         );
         writeTxn(dir, result.file);
         return survivorReceipt({ revised: handle }, c.doc, result.file, "revise");
@@ -317,7 +324,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         const c = clientFor(dir, seat);
         const block = requireBlock(c.doc, dir, handle, "remove");
         const file = c.deleteRanges(
-          [{ offset: block.markerOffset, count: block.to - block.markerOffset }], "mcp/remove", Date.now(),
+          [{ offset: block.markerOffset, count: block.to - block.markerOffset }], "remove/mcp", Date.now(),
         );
         writeTxn(dir, file);
         return survivorReceipt({ removed: handle }, c.doc, file, "remove");
@@ -340,7 +347,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         const c = clientFor(dir, seat);
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        writeTxn(dir, c.resolve(thread, "mcp/resolve", Date.now()));
+        writeTxn(dir, c.resolve(thread, "resolve/mcp", Date.now()));
         return JSON.stringify({ resolved: thread });
       });
     },
@@ -361,7 +368,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         const c = clientFor(dir, seat);
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reopen" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        writeTxn(dir, c.reopen(thread, "mcp/reopen", Date.now()));
+        writeTxn(dir, c.reopen(thread, "reopen/mcp", Date.now()));
         return JSON.stringify({ reopened: thread });
       });
     },
@@ -402,7 +409,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         if (owner !== first.handle) {
           throw new Error(`react: ${targetArg} is not a target in thread ${first.handle}`);
         }
-        writeTxn(dir, c.react(first.handle, inner.handle, emoji, value ?? true, "mcp/react", Date.now()));
+        writeTxn(dir, c.react(first.handle, inner.handle, emoji, value ?? true, "react/mcp", Date.now()));
         return JSON.stringify({ reacted: value ?? true, emoji, on: inner.handle, thread: first.handle });
       });
     },
@@ -436,7 +443,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
           if (reply.thread.handle !== thread.handle) {
             throw new Error(`retract: ${reply.handle} is a REPLY in thread ${reply.thread.handle}, not in ${thread.handle}`);
           }
-          writeTxn(dir, c.retractReply(thread.handle, reply.handle, "mcp/retract", Date.now()));
+          writeTxn(dir, c.retractReply(thread.handle, reply.handle, "retract/mcp", Date.now()));
           return JSON.stringify({ retracted: reply.handle, thread: thread.handle });
         }
         // One positional: THE GRAIN GOVERNS (no ownership check -- buildRetractThread/
@@ -444,10 +451,10 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         // rank", per their own doc comments in packages/marginalia/src/comments.ts).
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "retract" });
         if (target.kind === "reply") {
-          writeTxn(dir, c.retractReply(target.thread.handle, target.handle, "mcp/retract", Date.now()));
+          writeTxn(dir, c.retractReply(target.thread.handle, target.handle, "retract/mcp", Date.now()));
           return JSON.stringify({ retracted: target.handle, thread: target.thread.handle });
         }
-        writeTxn(dir, c.retractThread(target.handle, "mcp/retract", Date.now()));
+        writeTxn(dir, c.retractThread(target.handle, "retract/mcp", Date.now()));
         return JSON.stringify({ retracted: target.handle });
       });
     },
@@ -480,7 +487,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
           option: { markerOffset: option.markerOffset, markerId: option.markerId },
           asker,
           optionText: materialize(c.doc).slice(option.from, option.to),
-        }, "mcp/rule", Date.now());
+        }, "rule/mcp", Date.now());
         writeTxn(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file);
         return JSON.stringify({ ruled: option.handle, question: question.handle, thread, decidedFor: asker });
       });
@@ -511,7 +518,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         // No CLI verb wraps edit-reply (there is no cmdEditReply to mirror) -- this is a thin
         // wrapper straight onto Client.editReplyMarkdown, whose own refusals (buildEditReply:
         // reply not found, invalid reply blocks) propagate unmodified.
-        writeTxn(dir, c.editReplyMarkdown(thread, reply, markdown, "mcp/edit-reply", Date.now(), seatsInDoc(c.doc)));
+        writeTxn(dir, c.editReplyMarkdown(thread, reply, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)));
         return JSON.stringify({ edited: reply, thread });
       });
     },
