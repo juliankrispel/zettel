@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadDoc, docDigest } from "@zettel/collaboration";
+import { loadDoc, docDigest, classifyRecord } from "@zettel/collaboration";
 import { custodyHandlers, defaultHeldRoot } from "../src/custody.ts";
 import { readDir } from "../src/doc-io.ts";
+import { keyFor } from "../src/keystore.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
 
@@ -110,4 +111,70 @@ test("birth refuses a bad seat before touching disk, leaving no half-born record
 test("defaultHeldRoot honors XDG_DATA_HOME and falls back to ~/.local/share", () => {
   assert.equal(defaultHeldRoot({ XDG_DATA_HOME: "/x/data" }), join("/x/data", "zettel", "held"));
   assert.match(defaultHeldRoot({}), /\.local\/share\/zettel\/held$/);
+});
+
+// ---- signed births (spec §5, controller Ruling 1) --------------------------------------------
+//
+// Ruling 1: `custodyHandlers(heldRoot, opts?)` signs births by default IFF `opts.keysRoot` is
+// provided. Every test above passes no second argument at all, so those births stay tv:0 —
+// they are the gate that proves this task did not flip a single existing caller.
+
+test("birth signs by default when keysRoot is provided — signed on disk, founder correct, key-loss sentence in the receipt", () => {
+  const held = tmp("custody-signed-birth-");
+  const keysRoot = tmp("custody-signed-birth-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const receipt = custody.birth("notebook", "julian");
+  assert.equal(receipt.name, "notebook");
+
+  const seatKey = keyFor("julian", keysRoot); // loads (not mints) the same key birth used
+  assert.equal(receipt.keyPath, seatKey.path);
+  assert.equal(
+    receipt.keyNote,
+    `your key lives at ${seatKey.path}; if you lose it and you're the only member, this record becomes read-only`,
+  );
+
+  const dir = join(held, "notebook.zettel");
+  const { txns } = readDir(dir);
+  assert.equal(txns.length, 1);
+  assert.equal((JSON.parse(txns[0]!.json) as { tv: unknown }).tv, 1, "the birth transaction on disk is tv:1");
+
+  // The choke's whole point: classifyRecord on the ACTUAL FILE, never a receipt claim (ADR gate 2).
+  const cls = classifyRecord(txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind === "signed") {
+    assert.equal(cls.founder, "julian");
+    assert.equal(cls.quarantined.length, 0, "zero quarantined");
+    assert.equal(cls.valid.size, 1, "the birth txn is chain-valid");
+  }
+});
+
+test("birth's `unsigned: true` escape hatch, WITH a keysRoot present, byte-matches a default (no-keysRoot) birth", () => {
+  const heldA = tmp("custody-unsigned-escape-a-");
+  const heldB = tmp("custody-unsigned-escape-b-");
+  const keysRoot = tmp("custody-unsigned-escape-keys-");
+
+  // No opts at all — today's exact call shape, every existing caller in this codebase.
+  const plain = custodyHandlers(heldA);
+  const plainReceipt = plain.birth("notebook", "julian");
+  assert.equal(plainReceipt.keyPath, undefined);
+  assert.equal(plainReceipt.keyNote, undefined);
+
+  // keysRoot present, but the caller explicitly asked for the old shape.
+  const withKeys = custodyHandlers(heldB, { keysRoot });
+  const escapedReceipt = withKeys.birth("notebook", "julian", { unsigned: true });
+  assert.equal(escapedReceipt.keyPath, undefined);
+  assert.equal(escapedReceipt.keyNote, undefined);
+
+  // A key must NOT have been minted just because keysRoot was configured — the escape hatch
+  // means "do not touch the keystore at all" for this birth, not "sign anyway".
+  assert.ok(!existsSync(join(keysRoot, "julian.pem")), "unsigned:true must not mint a key");
+
+  const a = readDir(join(heldA, "notebook.zettel"));
+  const b = readDir(join(heldB, "notebook.zettel"));
+  assert.equal(a.baseJson, b.baseJson, "base.json byte-identical");
+  assert.deepEqual(a.txns, b.txns, "the birth transaction is byte-identical, tv:0, unsigned");
+  assert.equal((JSON.parse(a.txns[0]!.json) as { tv: unknown }).tv, 0);
+
+  const cls = classifyRecord(a.txns);
+  assert.equal(cls.kind, "unsigned");
 });

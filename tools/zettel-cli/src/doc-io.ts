@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 
 import { join, dirname, resolve, sep } from "node:path";
 import type { TxnFile } from "@zettel/collaboration";
 import { isMintableTxnName, seatOfTxnName, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
-import { txnFromJson, txnToJson } from "@zettel/collaboration";
+import { txnFromJson, txnToJson, classifyRecord } from "@zettel/collaboration";
 import { suffixHint } from "./shelf.ts";
 
 // Doc-directory I/O, extracted from index.ts so it can be unit-tested: index.ts runs a CLI
@@ -54,8 +54,38 @@ const assertMintable = (dir: string, name: string): void => {
   }
 };
 
+// THE SIGNED-RECORD CHOKE (spec §8). A `tv:1` file arrives already signed by a door (Kasten's
+// MCP surface or Newsprint) and carries its own proof, so it passes straight through — no
+// classification needed, ever. A `tv:0` file is the CLI's own filesystem-direct shape, and a
+// signed record must never gain one beside its signed siblings: that would land unsigned
+// landfill that quarantines on the next load, a receipt that lied (spec §8). So a `tv:0` write
+// is classified first, UNLESS the record has no txns yet — the birth path, where there is
+// nothing yet to be signed or unsigned and nothing to classify against.
+//
+// Cost note: classification means one `readDir` (a full `txns/` read) per `tv:0` write — a
+// one-shot CLI cost, accepted (per the brief) rather than threading a cached classification
+// through every call site. `tv:1` writes and births never pay it.
+const refuseTv0IntoSignedRecord = (dir: string, file: TxnFile): void => {
+  let tv: unknown;
+  try {
+    tv = (JSON.parse(file.json) as { readonly tv?: unknown }).tv;
+  } catch {
+    return; // malformed JSON: not this check's job — the existing write path surfaces the real error
+  }
+  if (tv !== 0) return;
+  const existing = readDir(dir).txns;
+  if (existing.length === 0) return; // birth path: nothing yet to classify against
+  const cls = classifyRecord(existing);
+  if (cls.kind === "signed" || cls.kind === "malformed-signed") {
+    throw new Error(
+      "this record is signed; a tv:0 transaction cannot land in it — write through Kasten (MCP or Newsprint)",
+    );
+  }
+};
+
 export const writeTxn = (dir: string, file: TxnFile): void => {
   assertMintable(dir, file.name);
+  refuseTv0IntoSignedRecord(dir, file);
   const target = join(dir, "txns", file.name);
   mkdirSync(dirname(target), { recursive: true });
   try {

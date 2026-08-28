@@ -10,6 +10,28 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.42.0
+
+- Kasten records can now be **born signed** (spec: `docs/superpowers/specs/2026-08-28-kasten-identity-design.md`,
+  ADR 027). A record born signed carries a founding self-grant in its birth transaction and
+  enforces signatures forever after; every record born before this — and every record a bare
+  `zettel init` births today — stays unsigned forever, byte-identical, no migration. Full
+  signed-by-default wiring for the served `zettel serve` host lands in a later release; this
+  release lands the mechanism (`custody.birth` signs when a keystore is configured) without
+  flipping any existing caller — every caller in this build still births unsigned, exactly as
+  before.
+- A signed birth's receipt names the seat's key file and says, plainly: "your key lives at
+  \<path\>; if you lose it and you're the only member, this record becomes read-only." Per-seat
+  keys have no rotation yet, so a solo founder who loses their key holds a record that reads
+  forever and writes never — this sentence is the honest warning, at the one moment it can still
+  be acted on.
+- The CLI's write choke point (`writeTxn`) now refuses a `tv:0` (unsigned) transaction file into
+  a record that classifies as signed: "this record is signed; a tv:0 transaction cannot land in
+  it — write through Kasten (MCP or Newsprint)." A signed record's writes are the one place the
+  filesystem-direct CLI cannot reach — a `tv:0` file landing beside signed siblings would
+  quarantine on the next load, a receipt that lied. An already-signed (`tv:1`) file, and every
+  write into an unsigned record, is unaffected.
+
 ## 0.41.0
 
 - `zettel_read` (MCP) gains an optional `view` parameter: `"body"` (default, unchanged), `"comments"`
