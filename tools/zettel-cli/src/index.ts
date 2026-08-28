@@ -493,6 +493,14 @@ const settleCommand = (opts: { dir: string; seat: string; base: string | null })
 // document and puts it where a session is most likely to stop: directly under every answer/reply.
 // A zero is deliberately only "ready to settle": assignment completion needs an explicit claim
 // from the agent, because prose such as "I'll implement this" cannot be inferred by the CLI.
+// ONE template for the not-settled headline (row 81). It was rendered independently by
+// `printInteractionReceipt` (from `owed.length`) and by `cmdSettle` (from
+// `status.unansweredCount`) — two byte-identical literals fed by two derivations of the same
+// number, which is exactly how two wordings drift apart. The lines that FOLLOW this one still
+// differ by design: the receipt points at `read --unanswered`, `settle` renders the list.
+const interactionNotSettledLine = (unanswered: number, seat: string): string =>
+  `interaction not settled: ${unanswered} unanswered for ${seat}`;
+
 const printInteractionReceipt = (
   dir: string,
   seat: string,
@@ -501,7 +509,7 @@ const printInteractionReceipt = (
 ): void => {
   const owed = unansweredFor(doc, seat);
   if (owed.length > 0) {
-    console.log(`interaction not settled: ${owed.length} unanswered for ${seat}`);
+    console.log(interactionNotSettledLine(owed.length, seat));
     console.log(`next: ${cliInvocation()} --agent ${shellQuote(seat)} read ${shellQuote(dir)} --unanswered`);
     return;
   }
@@ -1015,7 +1023,7 @@ const cmdSettle = async (dir: string, butler: string | null, json: boolean): Pro
   if (!status.settled) {
     if (json) console.log(JSON.stringify(status));
     else {
-      console.log(`interaction not settled: ${status.unansweredCount} unanswered for ${seat}`);
+      console.log(interactionNotSettledLine(status.unansweredCount, seat));
       console.log(renderUnanswered(owed, seat));
     }
     // 10 is the documented "work remains" result. Operational failures still use 1 through the
