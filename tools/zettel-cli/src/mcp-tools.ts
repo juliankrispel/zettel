@@ -47,6 +47,14 @@ const asString = (args: Record<string, unknown>, key: string): string => {
 // bug upstream of a door) can never silently leak into what a write tool reads or mints against.
 // `unverified` is never swallowed — every write tool below folds it into its JSON receipt via
 // `receipt`/`survivorReceipt` whenever it is non-empty (ADR 021: loud, never silent).
+//
+// `reserveCounters(excluded)` (task-6 review Ruling 11) is called on the SAME excluded files
+// before this Client mints anything: an excluded file still CLAIMED its filename's counter
+// range, and the allocator ledger is the range tokens, never the applied subset — leaving it
+// unreserved would let a local write mint counters back inside that claimed range (overlapping
+// PositionIds, or a same-length `writeTxn` EEXIST) the moment a later-arriving grant makes the
+// excluded file chain-valid and it re-enters play. See `reserveCounters`'s own comment
+// (client-core.ts) for the mechanism.
 const clientFor = (
   dir: string, seat: string,
 ): { readonly client: Client; readonly txns: readonly TxnFile[]; readonly unverified: readonly string[] } => {
@@ -54,8 +62,10 @@ const clientFor = (
   const cls = classifyRecord(txns);
   if (cls.kind !== "signed") return { client: new Client(seat, baseJson, txns), txns, unverified: [] };
   const eligible = txns.filter((t) => cls.valid.has(t.name));
-  const unverified = txns.filter((t) => !cls.valid.has(t.name)).map((t) => t.name);
-  return { client: new Client(seat, baseJson, eligible), txns, unverified };
+  const excluded = txns.filter((t) => !cls.valid.has(t.name));
+  const client = new Client(seat, baseJson, eligible);
+  client.reserveCounters(excluded);
+  return { client, txns, unverified: excluded.map((t) => t.name) };
 };
 
 // Every write tool's JSON result folds `unverified` in when non-empty — the ONE place this

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, classifyRecord, loadDoc, mintKeypair, signTxnFile } from "@zettel/collaboration";
+import { Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, signTxnFile } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
 import { applyOp, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -810,10 +810,15 @@ test("writeAtDoor: a quarantine-worthy tv:1 file is excluded from the write path
   // A CLEAN replay of the pre-tamper set (the founder's birth alone, exactly what `clientFor`'s
   // own `eligible` filtering reduces to here) plus the SAME legitimate write is the ground truth
   // the tool's resulting on-disk state must match — the "clean-set replay plus the new write"
-  // Ruling 9 asks for.
+  // Ruling 9 asks for. `reserveCounters([tampered])` mirrors `clientFor`'s own Ruling-11 step: the
+  // excluded file still claimed a counter range, so the ground-truth write must reserve past it
+  // too, or this comparison would fail for a reason that has nothing to do with what the tool
+  // actually did wrong (task-6 review fix round 2).
   const cleanBase = before.baseJson;
   const cleanTxns = before.txns; // founder birth only, pre-tamper
-  const legitimateFile = new Client("julian", cleanBase, cleanTxns).append("a legitimate line.", "append/mcp", 0);
+  const cleanClient = new Client("julian", cleanBase, cleanTxns);
+  cleanClient.reserveCounters([tampered]);
+  const legitimateFile = cleanClient.append("a legitimate line.", "append/mcp", 0);
   const cleanPlusWrite = new Client("julian", cleanBase, [...cleanTxns, legitimateFile]).doc;
 
   const receipt = JSON.parse(await toolNamed(tools, "zettel_append").call(
@@ -835,4 +840,63 @@ test("writeAtDoor: a quarantine-worthy tv:1 file is excluded from the write path
   const eligible = after.txns.filter((t) => cls.valid.has(t.name));
   const viaFilteredClient = new Client("julian", after.baseJson, eligible).doc;
   assert.equal(serialize(viaFilteredClient), serialize(viaLoadDoc), "the filtered Client must replay to loadDoc's exact digest");
+});
+
+// task-6 review Ruling 11 (fix round 2, scoped re-review): the ACTING SEAT'S OWN quarantined file
+// (a foreign, never-granted key, but the SAME agent as the writer -- the exact collision-prone
+// case named in the finding) still CLAIMED a counter range on disk when it was minted, even
+// though its content is excluded. A later local write by that same seat must never mint back
+// inside that claimed range -- not an overlapping PositionId under a different filename, not an
+// EEXIST collision under an identical one.
+test("writeAtDoor: a local write never mints inside the acting seat's OWN quarantined file's claimed counter range", async () => {
+  const held = tmp("tools-grant-reserve-");
+  const keysRoot = tmp("tools-grant-reserve-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust9", "julian");
+
+  // Tamper: a content-mutating append minted UNDER JULIAN'S OWN AGENT NAME (so its range lives in
+  // julian's own counter space), signed with a key that was never granted -- quarantines.
+  const before = readDir(dir);
+  const stolen = new Client("julian", before.baseJson, before.txns).append("smuggled content, take two", "cli", 0);
+  const foreign = mintKeypair();
+  const tampered = signTxnFile(stolen, { key: foreign.publicKey }, foreign.privateKeyPem);
+  writeTxn(dir, tampered);
+  const claimedRange = (JSON.parse(tampered.json) as { range: string }).range;
+  const claimedTo = rangeEnd(claimedRange);
+
+  const preCls = classifyRecord(readDir(dir).txns);
+  assert.equal(preCls.kind, "signed");
+  if (preCls.kind !== "signed") throw new Error("unreachable");
+  assert.ok(preCls.quarantined.some((q) => q.name === tampered.name), "fixture check: the tampered file must quarantine");
+
+  // A same-seat write now, through the door.
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_append").call(
+    { record: "trust9", markdown: "a legitimate line, take two.", seat: "julian" }, ctx)) as
+    { appended: string[]; unverified?: string[] };
+  assert.deepEqual(receipt.unverified, [tampered.name], "the receipt still names the excluded file");
+
+  const after = readDir(dir);
+  const knownBefore = new Set(before.txns.map((t) => t.name));
+  knownBefore.add(tampered.name);
+  const fresh = after.txns.filter((t) => !knownBefore.has(t.name));
+  assert.equal(fresh.length, 1, "exactly one new file landed for the legitimate write");
+  const newFile = fresh[0]!;
+  assert.notEqual(newFile.name, tampered.name, "the new write lands under a FRESH filename, no EEXIST collision");
+
+  const newRange = (JSON.parse(newFile.json) as { range: string }).range;
+  const newFrom = rangeStart(newRange);
+  assert.ok(
+    newFrom > claimedTo,
+    `the new write's range (${newRange}, from=${newFrom}) must start STRICTLY ABOVE the ` +
+      `quarantined file's claimed range end (${claimedRange}, to=${claimedTo}) -- no overlapping PositionIds`,
+  );
+
+  // And the record still reads clean: the legitimate write landed, the tampered content did not,
+  // nothing quarantines beyond the one file that was always going to.
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.deepEqual(cls.quarantined.map((q) => q.name), [tampered.name]);
+  const viaLoadDoc = loadDoc(after.baseJson, after.txns);
+  assert.ok(bodyReadings(viaLoadDoc).some((r) => r.text === "a legitimate line, take two."));
+  assert.ok(!bodyReadings(viaLoadDoc).some((r) => r.text === "smuggled content, take two"));
 });

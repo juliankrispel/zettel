@@ -683,6 +683,40 @@ export class Client {
     return this.store.applyExternal(newEntries);
   }
 
+  // COUNTER RESERVATION, not content (task-6 review Ruling 11). A caller that excludes a file
+  // from replay (a signed record's quarantined landfill, per `clientFor`'s fold-filtered
+  // construction, mcp-tools.ts) has decided NOT to apply its ops -- but the file's FILENAME still
+  // CLAIMED a counter range, and the allocator law is that the counter ledger is the filenames'
+  // range tokens, never the applied subset (doc-dir.ts's `nextCounterFor`, the same law that
+  // closed the (julian,376)/(julian,458) reload double-sell there). Left unreserved, a later
+  // LOCAL commit under this Client would mint counters starting where the excluded file's own
+  // range LEFT OFF from this Client's point of view -- i.e. back inside (or overlapping) a range
+  // the excluded file already spent, producing either a silent overlapping PositionId (different
+  // filename, same counters) or a same-length filename collision (`writeTxn`'s `wx` EEXIST). This
+  // matters because "excluded today" is not "excluded forever": a quarantined grant that a LATER
+  // txn's arrival makes chain-valid (the set-based fold, spec §3) turns today's landfill into
+  // tomorrow's valid content, and the p2p slice makes exactly that arrival order normal.
+  //
+  // Fed as EMPTY-ops external entries -- `store.applyExternal`'s per-entry apply is then a true
+  // no-op (nothing from the excluded file's actual, untrusted ops ever reaches the doc), while
+  // `ExternalEntry.consumed` still advances `nextCounter` past the claimed range exactly as a
+  // same-agent integrated batch always has (store.ts:524, the ORIGINAL purpose `consumed` was
+  // built for). Never call this with a file you have not decided to exclude -- anything you want
+  // APPLIED belongs in the constructor's `txns` or `integrate`, not here.
+  reserveCounters(files: readonly TxnFile[]): void {
+    if (files.length === 0) return;
+    const entries: ExternalEntry[] = files.map((f) => {
+      const env = parseAnyTxn(f.json);
+      this.clock = Math.max(this.clock, env.seq);
+      return {
+        txn: { ops: [], meta: { agent: env.agent, origin: "reserve" } },
+        order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) },
+        consumed: rangeEnd(env.range),
+      };
+    });
+    this.store.applyExternal(entries);
+  }
+
   // Produce a local transaction through the Store, serialize the committed `Transaction` into a txn
   // file to POST, and record it on the wire. `time` is the claimed wall-time (epoch ms) — injected
   // so tests stay deterministic. `seq` is the freshest Lamport tick (strictly above everything
