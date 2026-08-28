@@ -28,38 +28,44 @@ export default defineConfig({
     // those gates protect. If you want a wall-clock regression signal, it belongs in the bench
     // harness (`pnpm bench`, `pnpm bench:projection`) which nothing else is competing with.
     //
-    // WHY 90s — re-derived 2026-08-28 on a 16-core M-series machine. Every number in the
-    // previous derivation had gone stale, which is how the margin quietly disappeared:
+    // WHY 120s — re-derived 2026-08-28 on a 16-core M-series machine, twice: once because
+    // every input to the previous derivation had gone stale, and again because splitting
+    // differential.test.ts in the same sitting changed the contention profile it measures.
     //
-    //   |                        | derivation as written | measured 2026-08-28 |
-    //   | slowest single test    | projection-differential's bounded-dirty, 14.4s | differential's "bit-identical on LARGE docs", 20.3s (bounded-dirty is now 2.4s) |
-    //   | full-suite wall time   | ~21s                  | ~123s (356 files)   |
+    //   |                       | as written | measured 2026-08-28 |
+    //   | slowest single test   | projection-differential's bounded-dirty, 14.4s | differential's "bit-identical on LARGE docs", 22.5s (bounded-dirty is now 2.4s) |
+    //   | full-suite wall time  | ~21s       | ~47s (359 files)    |
     //
-    // Amplification, measured on that same test rather than assumed — and the shape of it is
-    // the part worth keeping:
+    // Amplification, measured on that slowest test rather than assumed:
     //
-    //   `--no-file-parallelism` (serial)                20.06s
-    //   full `vitest run` (all 16 cores)                20.34s   -> ~1.0x, NOT 3x
-    //   full run + tools/zettel-cli's node:test suite   53.37s   -> 2.6x
+    //   full `vitest run`, nothing else running          22.5s
+    //   full run + tools/zettel-cli's node:test suite    76.3s   -> 3.4x
     //
-    // Inside a single `vitest run` there is essentially no amplification. The multiplier only
-    // appears when something ELSE competes for the box — a second suite, a profiler, a build —
-    // and that is the case this number exists to survive. At 53.4s that case was using 89% of
-    // the old 60s budget, which is not a margin, it is a coin flip: it went red on 2026-08-28
-    // running the two suites together, and green on the retry. 90s puts the same case at 59%.
+    // There is almost no amplification from vitest's own parallelism (serial and full-run
+    // measured 20.06s / 20.34s before the split). The multiplier is entirely about something
+    // ELSE competing for the box — a second suite, a profiler, a build — which is the case
+    // this number exists to survive, and the case that actually went red on 60s.
     //
-    // The formula is unchanged — floor = slowest x worst-case amplification, then margin —
-    // only its inputs had drifted. Design against 3x (measured 2.6x, rounded up: nothing says
-    // a second competing job is the worst one): 20.3s x 3 = ~61s floor, +40% margin = ~85s,
-    // rounded to 90s. The old 60s sat BELOW that floor, which is the whole defect.
+    // THE COUNTERINTUITIVE PART, worth keeping: splitting differential.test.ts into
+    // seams/spans/splits files cut suite wall time 123s -> 47s, but made the CONTENDED
+    // per-test figure WORSE, 53.4s -> 76.3s. Before the split those heavy shapes ran
+    // serially inside one file (so one worker), and a competitor stole from that one worker.
+    // Now they run as four concurrent files that also compete with each other. Wall time is
+    // what you feel on every run, so the split is the right trade — but the budget has to be
+    // set from the contended number, not the pretty one.
     //
-    // TO RE-DERIVE (do this, do not guess, when the suite grows or a heavy test lands). One
-    // solo run is enough — it measures the ~1.0x column, and the 3x is applied on top:
+    // 76.3s worst case + ~40% margin = ~107s, rounded to 120s (64% utilisation). Yes, that is
+    // longer than the whole suite now takes; a hang detector is sized by the worst legitimate
+    // single test under load, not by the happy path.
+    //
+    // TO RE-DERIVE (do this, do not guess, when the suite grows, a heavy test lands, or the
+    // file layout changes). Measure the CONTENDED case directly — run both at once:
     //   node_modules/.bin/vitest run packages tools --reporter=verbose 2>&1 \
-    //     | grep -oE '[0-9]{4,}ms' | sort -rn | head -3
-    // Take the slowest, multiply by 3, add ~40% margin. Keep this the ONLY timeout number in
-    // the repo: a per-file override that is tighter silently reintroduces the flake it was
-    // copied to fix, and one that is looser hides the staleness this table exists to expose.
-    testTimeout: 90_000,
+    //     | grep -oE '[0-9]{4,}ms' | sort -rn | head -3        # while, in another shell:
+    //   (cd tools/zettel-cli && node --import tsx --test test/*.test.ts)
+    // Take the slowest, add ~40% margin. Keep this the ONLY timeout number in the repo: a
+    // per-file override that is tighter silently reintroduces the flake it was copied to fix,
+    // and one that is looser hides the staleness this table exists to expose.
+    testTimeout: 120_000,
   },
 });
