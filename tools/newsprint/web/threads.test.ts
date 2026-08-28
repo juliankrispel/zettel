@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import { apply, createAllocator, doc, marker, pid, text, serialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { buildComment } from "@zettel/marginalia";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { classify, decorationsFor, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
 
 // `resolve()` is a `setResolved` island-change op, dispatched through the global island

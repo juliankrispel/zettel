@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
 import { doc, marker, pid, text, materialize, serialize, spliceAt, tx, positionCount, type Doc } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { Client } from "@zettel/collaboration";
+import { nextCounterFor } from "@zettel/collaboration";
 import { writeTxn } from "../../zettel-cli/src/doc-io.ts";
 import { createCommitScheduler, isBlockBoundary } from "./commit-scheduler.ts";
 

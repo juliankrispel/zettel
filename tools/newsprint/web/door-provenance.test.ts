@@ -29,8 +29,8 @@ import {
 import { createEditor } from "@zettel/editor";
 import { isBodyBlock, readThreads, type ReplyInputBlock } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { Client } from "@zettel/collaboration";
+import { nextCounterFor } from "@zettel/collaboration";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { createWriter } from "./writes.ts";
 import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-render.ts";

@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from "vitest";
 import { addMark, apply, doc, fallbackCollector, marker, pid, serialize, spliceAt, text, tx, type Fallback } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { mountConversation } from "./boot.ts";
 import { OP_CORPUS } from "../../../packages/fuzz/src/op-corpus.js";
 import {

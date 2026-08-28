@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { recordDir, serveOne } from "./one-record.ts";
-import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
+import { isMintableTxnName } from "../../../packages/collaboration/src/seat-grammar.ts";
 
 // THE BUTLER DERIVES THE GRAMMAR, IT DOES NOT RESTATE IT.
 //
@@ -85,7 +85,7 @@ test("GET /doc and GET /txns serve a legacy seat the POST path would now refuse"
 // only one. This reads the source and asserts the butler holds no seat-shaped regex of its own.
 test("the butler holds no second seat grammar", () => {
   const src = readFileSync(join(import.meta.dirname, "../src/server.ts"), "utf8");
-  assert.match(src, /from "\.\.\/\.\.\/collab-proto\/src\/seat-grammar\.ts"/,
+  assert.match(src, /from "\.\.\/\.\.\/\.\.\/packages\/collaboration\/src\/seat-grammar\.ts"/,
     "the butler must import the one grammar");
   // Any character class admitting letters or digits inside a regex literal here would be a
   // second opinion about what a seat may contain.
@@ -101,6 +101,6 @@ test("the butler holds no second seat grammar", () => {
 test("importing the grammar cost the butler no dependency", () => {
   const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf8")) as Record<string, unknown>;
   assert.equal(pkg["dependencies"], undefined);
-  const grammar = readFileSync(join(import.meta.dirname, "../../collab-proto/src/seat-grammar.ts"), "utf8");
+  const grammar = readFileSync(join(import.meta.dirname, "../../../packages/collaboration/src/seat-grammar.ts"), "utf8");
   assert.equal(/^\s*import\s/m.test(grammar), false, "seat-grammar.ts must stay import-free");
 });

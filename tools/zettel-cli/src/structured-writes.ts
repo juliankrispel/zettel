@@ -3,9 +3,9 @@ import {
   anchorAt, isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, resolveAnchor, serialize, serializePositionId,
   type Doc, type InsertRef, type PositionId, type Splice,
 } from "@zettel/model";
-import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc, type TxnFile } from "@zettel/collaboration";
 import { textDiffHunks } from "@zettel/text-diff";
-import { txnFromJson, type TxnEnvelope } from "../../collab-proto/src/txn-io.ts";
+import { txnFromJson, type TxnEnvelope } from "@zettel/collaboration";
 import { bodyReadings, objectInRecordRange, recordRangeIn, type BlockReading } from "./reading.ts";
 import { requireHandle } from "./handles.ts";
 

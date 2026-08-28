@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname, resolve, sep } from "node:path";
-import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
-import { isMintableTxnName, seatOfTxnName, seatRefusal } from "../../collab-proto/src/seat-grammar.ts";
-import { txnFromJson, txnToJson } from "../../collab-proto/src/txn-io.ts";
+import type { TxnFile } from "@zettel/collaboration";
+import { isMintableTxnName, seatOfTxnName, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
+import { txnFromJson, txnToJson } from "@zettel/collaboration";
 import { suffixHint } from "./shelf.ts";
 
 // Doc-directory I/O, extracted from index.ts so it can be unit-tested: index.ts runs a CLI

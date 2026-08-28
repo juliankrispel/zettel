@@ -6,8 +6,8 @@ import { doc, marker, pid, positionCount, serialize, spliceAt, text } from "@zet
 import type { Allocator } from "@zettel/model";
 import { createEditor, type Editor } from "@zettel/editor";
 import { isBodyBlock, readThreads } from "@zettel/marginalia";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { Client } from "@zettel/collaboration";
+import { nextCounterFor } from "@zettel/collaboration";
 import { createWriter } from "./writes.ts";
 import { createPeerRenderBoundary } from "./boundary-render.ts";
 import { attachFloatingToolbar, FLOATING_TOOLBAR_CLASS, placeToolbar } from "./floating-toolbar.tsx";

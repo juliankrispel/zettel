@@ -20,7 +20,7 @@ import {
   APPEND_MAX_LIST_NESTING,
   type AppendAllowedBlock,
   type AppendAllowedMark,
-} from "../../collab-proto/src/client-core.ts";
+} from "@zettel/collaboration";
 
 export interface VerbHelp {
   readonly usage: string;

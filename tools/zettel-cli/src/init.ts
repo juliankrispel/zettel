@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize, positionCount } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { withTxnMessage, writeTxn } from "./doc-io.ts";
 import { recordDirName } from "./shelf.ts";
 

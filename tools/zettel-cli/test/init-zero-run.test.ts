@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { deserialize } from "@zettel/model";
 import { cmdInit } from "../src/init.ts";
 import { readDir } from "../src/doc-io.ts";
-import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc } from "@zettel/collaboration";
 
 // tools/zettel-cli runs its tests via `node --test` (see package.json), not vitest — vitest is
 // wired only into `packages/*` (root vitest.config.ts's `include`). Written against

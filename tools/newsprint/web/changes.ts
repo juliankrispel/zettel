@@ -21,7 +21,7 @@
 import { footprintOf, type OrderedKey } from "@zettel/marginalia";
 import { readingOf, type Doc, type PositionId, type Reading, type Transaction } from "@zettel/model";
 import { textDiffHunks, type TextHunk } from "@zettel/text-diff";
-import { rangeStart, txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { rangeStart, txnFromJson } from "@zettel/collaboration";
 import { classifyTxnActivity, type ActivityKind } from "./activity.ts";
 import { agentShaped } from "./attribution.ts";
 

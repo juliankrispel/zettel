@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyOp, materialize, pid, doc as mkDoc, marker, text } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { cmdInit } from "../src/init.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { survivorsOf, survivorLines, deleteBids } from "../src/write-survivors.ts";

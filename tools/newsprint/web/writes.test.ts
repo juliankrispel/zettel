@@ -10,8 +10,8 @@ import { liveColIds, liveRowIds } from "@zettel/island-table";
 // island op no facet is registered for (`if (!facet) return doc;`), and `resolved` would read
 // as though the resolve/reopen never happened rather than actually proving the write door.
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { Client } from "@zettel/collaboration";
+import { nextCounterFor } from "@zettel/collaboration";
 import { createWriter, MintRefusedError } from "./writes.ts";
 import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-render.ts";
 

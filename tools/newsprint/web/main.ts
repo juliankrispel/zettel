@@ -14,10 +14,10 @@ import {
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { h } from "preact";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { lostDeleteNotice, type BlockedDelete } from "../../collab-proto/src/liveness-guard.ts";
-import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
-import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
+import { Client } from "@zettel/collaboration";
+import { lostDeleteNotice, type BlockedDelete } from "@zettel/collaboration";
+import { nextCounterFor } from "@zettel/collaboration";
+import { txnFromJson, txnOf, rangeStart } from "@zettel/collaboration";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";

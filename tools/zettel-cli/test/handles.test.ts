@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc } from "@zettel/collaboration";
 import { readDir } from "../src/doc-io.ts";
 import { resolveHandle, requireHandle } from "../src/handles.ts";
 

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { deriveAgent } from "./args.ts";
-import { isMintableSeat, normalizeSeat, seatRefusal, SEAT_GRAMMAR } from "../../collab-proto/src/seat-grammar.ts";
+import { isMintableSeat, normalizeSeat, seatRefusal, SEAT_GRAMMAR } from "@zettel/collaboration/src/seat-grammar.ts";
 
 // IDENTITY, for a human who has never seen this project.
 //

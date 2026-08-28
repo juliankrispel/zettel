@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads } from "@zettel/marginalia";
 import { readDir } from "../src/doc-io.ts";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 
 // THE MILESTONE'S OWN THESIS, AS A STANDING GATE. M2 exists to end two-readers-of-one-record
 // disagreement. Round 1 of Task 10 found exactly that disease: `readThreads` was blind to

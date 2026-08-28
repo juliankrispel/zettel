@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { authorship, materialize } from "@zettel/model";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { cmdInit } from "../src/init.ts";
 import { readDir } from "../src/doc-io.ts";
-import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { txnFromJson } from "@zettel/collaboration";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads } from "@zettel/marginalia";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { branchRootFor } from "../src/branch-root.ts";
 
 // Review finding on Task 10 (reply-branches slice, 2026-08-21): `branchRootFor` had zero direct

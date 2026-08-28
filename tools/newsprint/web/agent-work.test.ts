@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
-import { Client } from "../../collab-proto/src/client-core.ts";
-import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { Client } from "@zettel/collaboration";
+import { txnFromJson } from "@zettel/collaboration";
 import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
 
 const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "Shared record")));

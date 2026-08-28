@@ -1,5 +1,5 @@
 // Task 3 Step 1 mini-census for `rule` (cmdRule -- index.ts ~1624-1639; Client.rule --
-// tools/collab-proto/src/client-core.ts:1110; buildQuestionRuling --
+// packages/collaboration/src/client-core.ts:1110; buildQuestionRuling --
 // packages/marginalia/src/comments.ts:271-324; test/question-rule.test.ts). See
 // characterization-scenarios.ts's own RULE block for the fuller writeup this summarizes; the
 // facts below are what Task 11's audit update consumes.

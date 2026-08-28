@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch,
 import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { pidCompare, serializePositionId } from "../../../packages/model/src/ids.ts";
-import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
+import { isMintableTxnName } from "../../../packages/collaboration/src/seat-grammar.ts";
 import type { IdleWatch } from "./idle.ts";
 import {
   acknowledgeLease,

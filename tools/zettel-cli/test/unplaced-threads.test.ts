@@ -10,7 +10,7 @@ import { markAuthorOf } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { VERBS } from "../src/help.ts";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 
 // Task 12: the CLI — end-to-end mixed record, Pin 1 sweep, Pin 3 honesty.
 //

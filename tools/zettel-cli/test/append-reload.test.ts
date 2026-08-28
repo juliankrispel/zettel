@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { nextCounterFor } from "@zettel/collaboration";
 
 // Absolute paths to the entry script and the tsx loader (same pattern as init-cli.test.ts), so both
 // resolve correctly regardless of the invoking process's cwd — `pnpm test` runs from

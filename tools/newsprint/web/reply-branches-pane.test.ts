@@ -14,7 +14,7 @@ import {
 } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { IN_REPLY_TO_MARK } from "@zettel/marginalia";
-import { Client } from "../../collab-proto/src/client-core.ts";
+import { Client } from "@zettel/collaboration";
 import { classify } from "./threads.ts";
 import { renderPane, type RenderPaneOpts } from "./pane.ts";
 

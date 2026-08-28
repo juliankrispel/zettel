@@ -1,6 +1,6 @@
-import { Client, listDepthOf } from "../../collab-proto/src/client-core.ts";
-import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
-import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
+import { Client, listDepthOf } from "@zettel/collaboration";
+import { txnFromJson } from "@zettel/collaboration";
+import type { TxnFile } from "@zettel/collaboration";
 import { serializePositionId, type Doc } from "@zettel/model";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { bodyReadings, blockReading } from "./reading.ts";

@@ -1,6 +1,6 @@
 import { CONTAINMENT, canContain } from "@zettel/projection";
 import { parsePositionId } from "@zettel/model";
-import { APPEND_ALLOWED_MARKS, APPEND_MAX_LIST_NESTING } from "../../collab-proto/src/client-core.ts";
+import { APPEND_ALLOWED_MARKS, APPEND_MAX_LIST_NESTING } from "@zettel/collaboration";
 
 const isListKind = (kind: string): boolean => kind === "list" || kind === "ordered-list";
 

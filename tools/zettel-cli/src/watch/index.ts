@@ -4,7 +4,7 @@ import { decideWake, type Wake } from "./decide.ts";
 import { listTxnFiles, startFeed, type Feed } from "./seen.ts";
 import { createQueue } from "./queue.ts";
 import { fetchRoster, routeWake, type RosterRead } from "./dispatch.ts";
-import { isMintableSeat } from "../../../collab-proto/src/seat-grammar.ts";
+import { isMintableSeat } from "@zettel/collaboration/src/seat-grammar.ts";
 import { suffixHint } from "../shelf.ts";
 
 // DESCOPED 2026-07-28, Julian's merge ruling for `claude/gate-practice`, superseding "spawn behind
