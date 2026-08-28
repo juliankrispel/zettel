@@ -117,17 +117,33 @@ const readBody = (req: IncomingMessage): Promise<Buffer> =>
 const handlePostTxn = async (
   req: IncomingMessage,
   res: ServerResponse,
+  docDir: string,
   txnsDir: string,
   name: string | null,
   offerTxn: (name: string) => void,
+  // The write door (spec §4/§5). Absent -- every test and every unsigned record that injects
+  // nothing -- this is the byte-identical verbatim write this relay has always done. Present, it
+  // runs between name validation and the write: it sees this record's directory, the POSTed
+  // name and the POSTed body, and answers either the bytes that actually land (which may differ
+  // from what was posted -- Kasten signs a tv:0 write into a signed record here) or a refusal,
+  // which answers 403 with the sentence before anything touches disk.
+  acceptTxn?: RecordOptions["acceptTxn"],
 ): Promise<void> => {
   if (name === null || name === "") return sendError(res, 400, "missing ?name=<agent>.<counter-range>.json");
   if (!isValidTxnName(name, txnsDir)) return sendError(res, 400, `invalid txn filename ${JSON.stringify(name)}`);
   const target = join(txnsDir, name);
   const body = await readBody(req);
+  // Buffer, not decoded-then-reencoded, when no door is injected -- so the verbatim path is
+  // ACTUALLY verbatim (identical bytes in, identical bytes out), not merely round-trip-typical.
+  let toWrite: Buffer | string = body;
+  if (acceptTxn !== undefined) {
+    const decision = acceptTxn(docDir, name, body.toString("utf8"));
+    if (!decision.ok) return sendError(res, 403, decision.refusal);
+    toWrite = decision.bytes;
+  }
   mkdirSync(dirname(target), { recursive: true });
   try {
-    writeFileSync(target, body, { flag: "wx" }); // wx => fail if the file already exists
+    writeFileSync(target, toWrite, { flag: "wx" }); // wx => fail if the file already exists
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "EEXIST")
       return sendError(res, 409, `txn ${JSON.stringify(name)} already exists (append-only, never overwritten)`);
@@ -294,6 +310,22 @@ export interface RecordOptions {
   readonly epoch: string;
   /** Per-process; see the note on `idleExit`'s absence above. */
   readonly idle: IdleWatch;
+  /**
+   * The write door (spec §4/§5): decides what bytes actually land for a POSTed `/txn`, before
+   * `writeFileSync` ever runs. Absent -- the byte-identical verbatim write this relay has always
+   * done, which is what every test that injects nothing, and every unsigned record, still gets.
+   * Present, `handlePostTxn` calls it between name validation and the write with this record's
+   * directory, the POSTed name and the POSTed body; `ok` supplies the bytes that are ACTUALLY
+   * written (Kasten signs a `tv:0` write into a signed record here), and a refusal answers 403
+   * with the sentence, before anything touches disk. INJECTED, exactly like `custody`/`mcp`
+   * (ServeOptions): verifying and signing needs `@zettel/collaboration`, which this
+   * zero-dependency relay must not import.
+   */
+  readonly acceptTxn?: (
+    docDir: string,
+    name: string,
+    body: string,
+  ) => { readonly ok: true; readonly bytes: string } | { readonly ok: false; readonly refusal: string };
 }
 
 /**
@@ -1151,7 +1183,8 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
       return true;
     }
     if (req.method === "POST" && path === "/txn") {
-      void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
+      void handlePostTxn(req, res, servedDocDir, txnsDir, url.searchParams.get("name"), offerTxn, opts.acceptTxn)
+        .catch(() => sendError(res, 500, "write failed"));
       return true;
     }
     if (req.method === "POST" && path === "/asset") {

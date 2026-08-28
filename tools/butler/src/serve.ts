@@ -90,6 +90,34 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   readonly custody?: CustodyHandlers;
   /** The MCP endpoint's handler (spec §6) — injected like `custody`, and for the same law. */
   readonly mcp?: (body: string, ctx: McpCtx) => Promise<McpReply>;
+  /**
+   * The grant door (spec §3a, §7) — injected like `custody`/`mcp`, and for the same law: it
+   * needs `@zettel/collaboration` to fold chain validity, which this zero-dependency relay must
+   * not import. Its shape is CURRIED at the caller (`grantAtDoor(ctx, keysRoot)` in
+   * `tools/zettel-cli/src/identity-door.ts`) so the SAME function this server calls is the one
+   * `zettel_grant`'s MCP tool calls too — "two doors, one law." This router's own job is only the
+   * glue: parse the POSTed JSON, hand it straight to whatever was injected, and translate the
+   * answer into a status line.
+   */
+  readonly grantAtDoor?: (args: {
+    readonly record: string;
+    readonly seat: string;
+    readonly grantee: string;
+    readonly key?: string;
+  }) => { readonly ok: true; readonly receipt: string } | { readonly ok: false; readonly refusal: string };
+  /**
+   * Is the record at `dir` signed (spec §2/§7)? Injected like `custody`/`mcp`/`grantAtDoor`, and
+   * for the same law: classifying a record needs `@zettel/collaboration`'s `classifyRecord`,
+   * which this zero-dependency relay must not import. TYPE-ONLY here — the real implementation
+   * (`classifyRecord(readDir(dir).txns).kind !== "unsigned"`, the SAME test `zettel_list_records`
+   * already answers with, mcp-tools.ts) is wired in `serve-verb.ts`'s `cmdServe`.
+   *
+   * Absent, `GET /.well-known/zettel/records` entries carry no `signed` field at all — not
+   * `signed: false` — so every caller and test that predates this hook sees byte-identical
+   * output (final-review M2: spec §7 names `signed` on "`zettel_list_records` and the lifecycle
+   * list" both; the MCP tool had it, this route did not).
+   */
+  readonly signedOf?: (dir: string) => boolean;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -147,6 +175,12 @@ const STOP = `${WELL_KNOWN}/stop`;
 
 /** Where a client asks the lifecycle to birth or list records. Under the handshake, same reason. */
 const RECORDS = `${WELL_KNOWN}/records`;
+
+/** Where a client asks the lifecycle to admit a second seat's key (spec §3a, §7). Nested under
+ *  RECORDS -- "records" is unconstructible as a document name (shelf.ts prunes dot-prefixed
+ *  directories), and a further path segment under an unconstructible prefix is unconstructible
+ *  too, so this needs no reservation of its own. */
+const GRANT = `${RECORDS}/grant`;
 
 /** Where a client speaks MCP JSON-RPC. Under the handshake, same reason. */
 const MCP = `${WELL_KNOWN}/mcp`;
@@ -212,7 +246,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   const idle = idleWatch(opts.idleExit);
   const {
     idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor,
-    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, ...recordOpts
+    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, ...recordOpts
   } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
   // builds -- and, when the caller supplied it, the same one it wrote in the discovery file.
@@ -474,9 +508,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // unconstructible as document names (shelf.ts prunes them), so nothing is stolen here.
     if (pathname === RECORDS) {
       if (req.method === "GET") {
-        const entries = refreshed().docs.map((doc) => custodyOf(doc.path) === "held"
-          ? { name: doc.name, custody: "held" }
-          : { name: doc.name, custody: "file", dir: doc.path });
+        const signedOf = opts.signedOf;
+        const entries = refreshed().docs.map((doc) => {
+          const base = custodyOf(doc.path) === "held"
+            ? { name: doc.name, custody: "held" as const }
+            : { name: doc.name, custody: "file" as const, dir: doc.path };
+          // signed OMITTED (not `signed: false`) when no hook was injected -- byte-identical to
+          // every pre-M2 caller/test. See `ServeOptions.signedOf`.
+          return signedOf === undefined ? base : { ...base, signed: signedOf(doc.path) };
+        });
         return sendJson(res, 200, JSON.stringify(entries));
       }
       if (req.method !== "POST") {
@@ -501,7 +541,60 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         }
         try {
           const receipt = custody.birth(asked.name, asked.seat);
-          return sendJson(res, 201, JSON.stringify({ name: receipt.name, custody: "held" }));
+          // SPREAD, NOT PICKED: a signed birth's receipt carries `keyPath`/`keyNote` (spec §5's
+          // key-loss sentence, "your key lives at …"), and this is the one door a caller with no
+          // MCP client (a plain curl, a future non-MCP lifecycle client) has to receive it
+          // through. `zettel_create_record` (mcp-tools.ts) already spreads the same receipt; this
+          // mirrors it rather than naming `name` alone and silently dropping the other two.
+          return sendJson(res, 201, JSON.stringify({ ...receipt, custody: "held" }));
+        } catch (err) {
+          return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
+        }
+      }).catch((err: Error) => refuseBody(req, res, err));
+      return;
+    }
+
+    // THE GRANT ROUTE (spec §3a, §7): "two doors, one law" — the SAME `grantAtDoor(ctx,
+    // keysRoot)` function `zettel_grant`'s MCP tool calls, injected here as `ServeOptions.
+    // grantAtDoor`. This router does no chain-validity reasoning of its own: it parses the
+    // POSTed JSON into the shape the door wants, calls it, and turns the answer into a status
+    // line. METHOD BEFORE CONFIGURATION, for the same reason the MCP route orders it that way —
+    // POST-or-405 is true regardless of whether this server was started with a grant door.
+    if (pathname === GRANT) {
+      if (req.method !== "POST") {
+        return sendJson(res, 405, JSON.stringify({ error: `granting is a POST to ${GRANT}; ${req.method} is not answered here` }));
+      }
+      const grantAtDoor = opts.grantAtDoor;
+      if (grantAtDoor === undefined) {
+        return sendJson(res, 503, JSON.stringify({ error: "this server was started without a grant door" }));
+      }
+      void readBody(req, 65536).then((body) => {
+        let asked: { record?: unknown; seat?: unknown; grantee?: unknown; key?: unknown };
+        try { asked = JSON.parse(body) as typeof asked; }
+        catch {
+          return sendJson(res, 400, JSON.stringify({
+            error: "a grant is a JSON object: {\"record\": …, \"seat\": …, \"grantee\": …, \"key\"?: …}",
+          }));
+        }
+        if (typeof asked.record !== "string" || asked.record === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "a grant names the record: {\"record\": …}" }));
+        }
+        if (typeof asked.seat !== "string" || asked.seat === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "a grant names the granting seat: {\"seat\": …}" }));
+        }
+        if (typeof asked.grantee !== "string" || asked.grantee === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "a grant names the grantee seat: {\"grantee\": …}" }));
+        }
+        if (asked.key !== undefined && typeof asked.key !== "string") {
+          return sendJson(res, 400, JSON.stringify({ error: "key, when given, is a string public key" }));
+        }
+        try {
+          const result = grantAtDoor({
+            record: asked.record, seat: asked.seat, grantee: asked.grantee,
+            ...(asked.key === undefined ? {} : { key: asked.key }),
+          });
+          if (!result.ok) return sendJson(res, 403, JSON.stringify({ error: result.refusal }));
+          return sendJson(res, 200, result.receipt);
         } catch (err) {
           return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
         }

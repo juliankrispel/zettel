@@ -6,9 +6,10 @@ import {
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
 import { textDiffHunks } from "@zettel/text-diff";
-import { docDigest, type TxnFile } from "./doc-dir.ts";
+import { docDigest, parseTxnFileName, type TxnFile } from "./doc-dir.ts";
 import { blockedDeletes, blockedDeleteRefusal, lostDeletes, type BlockedDelete } from "./liveness-guard.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
+import { parseAnyTxn } from "./identity.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   buildQuestionRuling, bodyEndOffset,
@@ -616,7 +617,22 @@ export class Client {
       onSkip === undefined ? { agent, canonicalizeTxn } : { agent, canonicalizeTxn, onSkip });
     this.txns = [...txns];
     this.seen = new Set(this.txns.map((t) => t.name));
-    this.clock = this.txns.reduce((m, t) => Math.max(m, txnFromJson(t.json).seq), 0);
+    // `parseAnyTxn`, not `txnFromJson`: a Client is a MATERIALIZER, not a verifier (ADR 023) — it
+    // faithfully replays whatever `txns` IT IS HANDED, tv:0 or tv:1 alike, with no
+    // liveness/signature/chain-validity check of its own (a `tv:1` envelope's `key`/`grant`/`sig`
+    // never reach the Store either way — only `ops`/`meta` do, below). `Client` trusts its
+    // caller's `txns` completely, so THE CALLER CARRIES THE OBLIGATION a durable reader
+    // (`loadDoc`) enforces internally: hand it door-verified files (a fresh birth/write's own
+    // freshly-minted txn) or a fold-filtered set (a signed record's `classifyRecord(...).valid`
+    // subset — never the raw directory), not raw untrusted disk contents. The MCP write door does
+    // this (`clientFor`, mcp-tools.ts) — it classifies before construction and builds the Client
+    // from `valid` alone, so a quarantine-worthy file on disk is excluded, not silently replayed,
+    // and the excluded names are surfaced in the tool's own receipt (task-6 review Finding 1,
+    // controller Ruling 9) rather than only in `loadDoc`'s. A caller that instead feeds a signed
+    // record's WHOLE unfiltered `txns` array back in gets a doc that can diverge from what
+    // `loadDoc` computes for the identical files — silently, since this constructor warns nothing
+    // — which is exactly the gap Ruling 9 closed at the one caller that had it.
+    this.clock = this.txns.reduce((m, t) => Math.max(m, parseAnyTxn(t.json).seq), 0);
     // Existing txns (a resumed session / a corpus handed to the CLI) integrate as EXTERNAL: they
     // replay into the doc but add no local History entry, so `Ctrl+Z` never reaches into edits this
     // session didn't make — matching the pre-Store behaviour (load = replay-all, history empty).
@@ -646,8 +662,8 @@ export class Client {
   // Decode a txn file into the Store's ExternalEntry: the transaction plus the causal key
   // (seq, agent, from-counter) the Store sorts its replay by.
   private entryOf(f: TxnFile): ExternalEntry {
-    const env = txnFromJson(f.json);
-    return { txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) };
+    const env = parseAnyTxn(f.json);
+    return { txn: { ops: env.ops, meta: env.meta }, order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) };
   }
 
   // Integrate remote txn files (idempotent on name); returns true if anything new landed. New
@@ -660,11 +676,95 @@ export class Client {
       if (this.seen.has(f.name)) continue;
       this.seen.add(f.name);
       this.txns.push(f);
-      const env = txnFromJson(f.json);
+      const env = parseAnyTxn(f.json);
       this.clock = Math.max(this.clock, env.seq);
-      newEntries.push({ txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) });
+      newEntries.push({ txn: { ops: env.ops, meta: env.meta }, order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) });
     }
     return this.store.applyExternal(newEntries);
+  }
+
+  // COUNTER RESERVATION, not content (task-6 review Ruling 11). A caller that excludes a file
+  // from replay (a signed record's quarantined landfill, per `clientFor`'s fold-filtered
+  // construction, mcp-tools.ts) has decided NOT to apply its ops -- but the file's FILENAME still
+  // CLAIMED a counter range, and the allocator law is that the counter ledger is the filenames'
+  // range tokens, never the applied subset (doc-dir.ts's `nextCounterFor`, the same law that
+  // closed the (julian,376)/(julian,458) reload double-sell there). Left unreserved, a later
+  // LOCAL commit under this Client would mint counters starting where the excluded file's own
+  // range LEFT OFF from this Client's point of view -- i.e. back inside (or overlapping) a range
+  // the excluded file already spent, producing either a silent overlapping PositionId (different
+  // filename, same counters) or a same-length filename collision (`writeTxn`'s `wx` EEXIST). This
+  // matters because "excluded today" is not "excluded forever": a quarantined grant that a LATER
+  // txn's arrival makes chain-valid (the set-based fold, spec §3) turns today's landfill into
+  // tomorrow's valid content, and the p2p slice makes exactly that arrival order normal.
+  //
+  // Fed as EMPTY-ops external entries -- `store.applyExternal`'s per-entry apply is then a true
+  // no-op (nothing from the excluded file's actual, untrusted ops ever reaches the doc), while
+  // `ExternalEntry.consumed` still advances `nextCounter` past the claimed range exactly as a
+  // same-agent integrated batch always has (store.ts:524, the ORIGINAL purpose `consumed` was
+  // built for). Never call this with a file you have not decided to exclude -- anything you want
+  // APPLIED belongs in the constructor's `txns` or `integrate`, not here.
+  //
+  // I1 (final-review, Important): the exclusion set this is fed (`clientFor`, mcp-tools.ts) is
+  // every file `classifyRecord` rejected -- which includes files rejected because they failed to
+  // PARSE (malformed JSON, an unknown tv:1 field, an unsupported `tv`), not only ones that parsed
+  // but failed to VERIFY. `parseAnyTxn` unguarded over that set meant a single half-written or
+  // hostile file (EXPECTED traffic on a signed record's own admission -- watch/decide.ts:34-37)
+  // made every subsequent MCP write throw a raw, unnamed error, where `loadDoc` tolerates the
+  // identical file on read (ADR 021's never-brick law). Two-tier fallback below, mirroring
+  // `identity-door.ts`'s `nextSeq`:
+  //   1. Parse the ENVELOPE (the common case). Reserves the exact range the BODY claims, and its
+  //      seq folds into the Lamport clock, same as before this fix.
+  //   2. If the envelope will not parse, fall back to the FILENAME's own `<agent>.<range>.json`
+  //      claim (`parseTxnFileName`, doc-dir.ts) and reserve THAT range, at seq 0 (an unparseable
+  //      body names no trustworthy seq to fold in -- `identity-door.ts`'s `nextSeq` skips it for
+  //      the same reason). Sound because a file that cannot parse can never mint under any seat:
+  //      it is not `valid` today (classifyRecord rejected it) and never becomes so later (nothing
+  //      about a later txn's arrival makes THIS file's bytes parse), so it is permanently
+  //      quarantined on every read -- but its FILENAME still spent a range in this record's
+  //      shared counter-ledger, and a later local mint under this Client must not land inside it
+  //      (a same-length-filename EEXIST at best, a silent overlapping PositionId under a
+  //      DIFFERENT filename at worst -- the exact hazard Ruling 11's comment above describes).
+  //   3. Only a name that ALSO fails the filename grammar (not even `<agent>.<range>.json`-shaped)
+  //      reserves nothing -- there is no range to derive from a name that names no range, and
+  //      nothing else in this record's ledger keys off that name either.
+  //
+  // M3 (final-review): this is also where `reserveCounters` (tier 1: ENVELOPE-keyed) and
+  // `nextCounterFor` (doc-dir.ts: always FILENAME-keyed) can disagree -- a file that PARSES but is
+  // MISNAMED (its filename's `<agent>` differs from its envelope's own `agent`) still reserves
+  // under tier 1, i.e. under the ENVELOPE's agent, while `nextCounterFor` counts it under the
+  // FILENAME's agent. Left alone deliberately: it is benign, not a hazard this fix introduces or
+  // must close. Ruling 12 (`identity-fold.test.ts`, `txn-door.ts`) makes a name!=envelope file's
+  // quarantine PERMANENT and UNHEALABLE -- the fold compares `p.name` to the envelope's own
+  // `expectedTxnName`, and no later grant can ever make that comparison pass -- so the file can
+  // never co-apply with an overlapping mint born of the disagreement (final-review's
+  // ruling-interaction probe (i) walks the full argument). A future change to the quarantine
+  // rules should re-examine this split before relying on that argument again.
+  reserveCounters(files: readonly TxnFile[]): void {
+    if (files.length === 0) return;
+    const entries: ExternalEntry[] = [];
+    for (const f of files) {
+      try {
+        const env = parseAnyTxn(f.json);
+        this.clock = Math.max(this.clock, env.seq);
+        entries.push({
+          txn: { ops: [], meta: { agent: env.agent, origin: "reserve" } },
+          order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) },
+          consumed: rangeEnd(env.range),
+        });
+        continue;
+      } catch {
+        // The envelope does not parse -- fall through to the filename tier (I1, tier 2 above).
+      }
+      const named = parseTxnFileName(f.name);
+      if (named === null) continue; // no filename claim either (I1, tier 3) -- reserves nothing.
+      entries.push({
+        txn: { ops: [], meta: { agent: named.agent, origin: "reserve" } },
+        order: { seq: 0, agent: named.agent, counter: fromCounter(named.range) },
+        consumed: rangeEnd(named.range),
+      });
+    }
+    if (entries.length === 0) return;
+    this.store.applyExternal(entries);
   }
 
   // Produce a local transaction through the Store, serialize the committed `Transaction` into a txn

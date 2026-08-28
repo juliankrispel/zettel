@@ -10,6 +10,69 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.42.0
+
+- Kasten records can now be **born signed** (spec: `docs/superpowers/specs/2026-08-28-kasten-identity-design.md`,
+  ADR 027). A record born signed carries a founding self-grant in its birth transaction and
+  enforces signatures forever after; every record born before this — and every record a bare
+  `zettel init` births today — stays unsigned forever, byte-identical, no migration. Full
+  signed-by-default wiring for the served `zettel serve` host lands in a later release; this
+  release lands the mechanism (`custody.birth` signs when a keystore is configured) without
+  flipping any existing caller — every caller in this build still births unsigned, exactly as
+  before.
+- A signed birth's receipt names the seat's key file and says, plainly: "your key lives at
+  \<path\>; if you lose it and you're the only member, this record becomes read-only." Per-seat
+  keys have no rotation yet, so a solo founder who loses their key holds a record that reads
+  forever and writes never — this sentence is the honest warning, at the one moment it can still
+  be acted on.
+- The CLI's write choke point (`writeTxn`) now refuses a `tv:0` (unsigned) transaction file into
+  a record that classifies as signed: "this record is signed; a tv:0 transaction cannot land in
+  it — write through Kasten (MCP or Newsprint)." A signed record's writes are the one place the
+  filesystem-direct CLI cannot reach — a `tv:0` file landing beside signed siblings would
+  quarantine on the next load, a receipt that lied. An already-signed (`tv:1`) file, and every
+  write into an unsigned record, is unaffected.
+- **Kasten signs at the door.** `zettelTools` now takes an optional `identity: { keysRoot }`
+  (every existing caller stays unaffected — the parameter is additive). When configured, every
+  existing MCP write tool routes through one shared door: an unsigned record's write is
+  unchanged; a signed record's write is refused — `"<seat> holds no granted key in this record;
+  ask a member to zettel_grant one"` — unless the acting seat already holds a key authorized in
+  that record's own trust chain, in which case the write is signed with the seat's keystore key
+  before it lands.
+- **New MCP tool `zettel_grant`.** Grants a seat a key in a signed record's trust chain (spec
+  §3a): `seat` is the granter and signs the grant, `grantee` is the seat being admitted, `key`
+  optionally names the key to bind (default: the grantee's own keystore key). Refuses before
+  minting: the rank rule (only the record's founder may admit a seat that outranks their own),
+  one seat/one key (an already-bound seat cannot be rebound to a different key), and self-grant
+  (a seat cannot grant itself a key after birth). The identical door logic is exported as
+  `grantAtDoor` so a future HTTP surface can share it rather than reimplementing the rules.
+- `zettel_list_records` and `GET /.well-known/zettel/records` (the served host's lifecycle list)
+  now both report a `signed: true | false` flag per record, alongside `custody`.
+- **`zettel serve` now births records signed by default.** The mechanism landed above; this is
+  the wiring that actually flips it on for the real host: `custody`/the MCP tools/`POST /txn` all
+  share one keystore (`cmdServe`'s `keysRoot` option, default `$XDG_DATA_HOME/zettel/keys` — not
+  a CLI flag), so a birth through `zettel_create_record` — or `POST /.well-known/zettel/records`
+  — now carries a founding self-grant and every later write to that record is verified or refused
+  at the door.
+- **`POST /txn` signs and verifies too, not just the MCP tools.** On a signed record: a posted
+  `tv:0` transaction is signed with the poster's own keystore key when that key already holds a
+  grant (refused otherwise, with the same "holds no granted key" sentence `zettel_grant` names);
+  a posted `tv:1` transaction is verified and passed through untouched when valid, refused when
+  the signature or the signing key's authorization fails. A posted name that does not match the
+  posted envelope's own `<agent>.<range>.json` is refused too, naming both values — the filename
+  and the body are independently caller-controlled on this route, and a validly-signed body from
+  one seat landing under another seat's filename would have polluted that seat's counter ledger.
+  A verified `tv:1` body that is GRANT-shaped is held to §3a's rules too (rank/founder-exemption,
+  keys-length, one-seat-one-key, self-grant) with the same refusal sentences the HTTP grant route
+  uses, rather than landing 201 as permanently-quarantined landfill. An unsigned record's
+  `POST /txn` is untouched — byte-identical to every build before this one.
+- **New route `POST /.well-known/zettel/records/grant`** admits a second seat's key into a signed
+  record over HTTP — the identical door `zettel_grant` calls, so a caller with no MCP client can
+  grant too. Body `{ record, seat, grantee, key? }`; 503 with a sentence when the host holds no
+  grant door, 405 on the wrong method.
+- **`PROTOCOL_VERSION` is now 4.** The wire can now carry `tv:1` (signed) transaction bodies on
+  `POST /txn` for a signed record, and the records namespace gained the grant route above — both
+  new to a v3 client.
+
 ## 0.41.0
 
 - `zettel_read` (MCP) gains an optional `view` parameter: `"body"` (default, unchanged), `"comments"`

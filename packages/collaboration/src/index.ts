@@ -7,3 +7,4 @@ export * from "./doc-dir.ts";
 export * from "./txn-io.ts";
 export * from "./seat-grammar.ts";
 export * from "./liveness-guard.ts";
+export * from "./identity.ts";

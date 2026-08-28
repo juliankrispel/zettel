@@ -3,10 +3,11 @@ import { basename, dirname, join, resolve as resolvePath, sep } from "node:path"
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
-import { Client, docDigest, loadDoc } from "@zettel/collaboration";
+import { Client, docDigest, loadDoc, signTxnFile } from "@zettel/collaboration";
 import { isMintableSeat, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { recordDirName } from "./shelf.ts";
+import { keyFor } from "./keystore.ts";
 
 // CUSTODY IS LOCATION-AND-DOOR, NOT FORMAT (spec §3). A held record is the same
 // base.json + txns/ directory every record is — it just lives under the host's
@@ -14,11 +15,18 @@ import { recordDirName } from "./shelf.ts";
 // reuses cmdInit's exact kernel path (serialize(doc()), Client.birth, writeTxn),
 // and export is nearly the identity function: copy, then PROVE the copy.
 
-export interface BirthReceipt { readonly name: string }
+// `keyPath`/`keyNote` are present only for a SIGNED birth (spec §5) — the key-loss sentence,
+// named at birth so a caller can surface it where the user will actually read it: "your key
+// lives at <path>; if you lose it and you're the only member, this record becomes read-only."
+export interface BirthReceipt {
+  readonly name: string;
+  readonly keyPath?: string;
+  readonly keyNote?: string;
+}
 export interface ExportReceipt { readonly dest: string; readonly txns: number; readonly digest: string }
 export interface CustodyHandlers {
   readonly heldRoot: string;
-  readonly birth: (name: string, seat: string) => BirthReceipt;
+  readonly birth: (name: string, seat: string, birthOpts?: { readonly unsigned?: boolean }) => BirthReceipt;
   readonly exportTo: (dir: string, dest: string) => ExportReceipt;
 }
 
@@ -33,10 +41,17 @@ export const defaultHeldRoot = (env: NodeJS.ProcessEnv = process.env): string =>
 const digestOf = (json: string): string =>
   "sha256:" + createHash("sha256").update(json).digest("hex").slice(0, 16);
 
-export const custodyHandlers = (heldRoot: string): CustodyHandlers => {
+// `opts.keysRoot` (spec §5, controller Ruling 1): when present, `birth` signs by default —
+// mint the tv:0 birth exactly as today, then sign it with the seat's keystore key as the
+// founding self-grant, and write the SIGNED form. Every caller that passes no `opts` (every
+// caller as of this commit — serve wiring lands in a later task) births tv:0 byte-identical to
+// today: signing is opt-IN via `keysRoot`, not a default this task flips underneath existing
+// callers. `birthOpts.unsigned` is the escape hatch for a caller that HAS a `keysRoot` but wants
+// today's shape anyway (tests, or a deliberately-unsigned record).
+export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: string }): CustodyHandlers => {
   mkdirSync(heldRoot, { recursive: true });
 
-  const birth = (typed: string, seat: string): BirthReceipt => {
+  const birth = (typed: string, seat: string, birthOpts?: { readonly unsigned?: boolean }): BirthReceipt => {
     // A held record's name is a single segment: it is a shelf NAME, never a path (ADR 024).
     if (typed.includes("/") || typed.includes("\\")) {
       throw new Error(`a held record's name is a single segment; ${JSON.stringify(typed)} is not`);
@@ -70,8 +85,28 @@ export const custodyHandlers = (heldRoot: string): CustodyHandlers => {
     writeFileSync(join(dir, "base.json"), base);
     const client = new Client(seat, base);
     // time=0: birth has no meaningful wall-time claim — same choice cmdInit makes.
-    writeTxn(dir, client.birth("host/records", 0));
-    return { name: basename(dir, ".zettel") };
+    const minted = client.birth("host/records", 0);
+    const signBirth = opts?.keysRoot !== undefined && birthOpts?.unsigned !== true;
+    if (!signBirth) {
+      writeTxn(dir, minted);
+      return { name: basename(dir, ".zettel") };
+    }
+    // Signed birth (spec §5): the founding self-grant is the seat granting ITSELF its own
+    // keystore key — `isFoundingSelfGrant` (identity.ts) requires exactly this shape.
+    const seatKey = keyFor(seat, opts!.keysRoot!);
+    const signed = signTxnFile(
+      minted,
+      { key: seatKey.publicKey, grant: { seat, keys: [seatKey.publicKey] } },
+      seatKey.privateKeyPem,
+    );
+    writeTxn(dir, signed);
+    return {
+      name: basename(dir, ".zettel"),
+      keyPath: seatKey.path,
+      keyNote:
+        `your key lives at ${seatKey.path}; if you lose it and you're the only member, ` +
+        "this record becomes read-only.",
+    };
   };
 
   const exportTo = (dir: string, dest: string): ExportReceipt => {

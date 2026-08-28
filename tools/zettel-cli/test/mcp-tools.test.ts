@@ -3,15 +3,16 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, loadDoc } from "@zettel/collaboration";
+import { Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, signTxnFile } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
-import { applyOp, doc as mkDoc, marker, pid, text } from "@zettel/model";
+import { applyOp, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
 import { zettelTools, survivorReceipt } from "../src/mcp-tools.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { bodyReadings } from "../src/reading.ts";
+import { keyFor } from "../src/keystore.ts";
 
 // The harness normally registers this at CLI dispatch time (index.ts's own module-scope
 // `registerCommentIsland()`); this test file never imports index.ts (its own module-scope CLI
@@ -589,3 +590,383 @@ test("zettel_export_record: the inside-held-root containment refusal travels the
   );
   assert.ok(!existsSync(dest), "the refused export planted nothing");
 });
+
+// ── Task 6: Kasten signs at the door, plus zettel_grant (spec §3a, §4, §5, §7) ──────────────
+//
+// A SIGNED record only exists when `custody.birth` is configured with a `keysRoot` (controller
+// Ruling 1) — every test in this section births through `custodyHandlers(held, { keysRoot })`,
+// never the bare `custodyHandlers(held)` the rest of this file uses. `identity` is threaded into
+// `zettelTools` the same way. The rest of this file's 14 tests (all built over
+// `custodyHandlers(held)` with no `identity`, i.e. UNSIGNED records and the ORIGINAL 2-arg
+// `zettelTools(custody)` call) are, unmodified, the "unsigned-record tools byte-identical" gate
+// this task's brief names explicitly — every one of them stayed green (verified above this
+// section was added), never touching writeAtDoor's signing branch at all.
+
+/** A signed record: `custody.birth` (Ruling 1) mints the founding self-grant with `founder`'s
+ *  own keystore key. Returns the tools/ctx/dir this section's tests share. */
+const signedRecord = (
+  held: string, keysRoot: string, name: string, founder: string,
+): { readonly tools: readonly McpTool[]; readonly ctx: McpCtx; readonly dir: string } => {
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot });
+  const ctx = ctxOver(held);
+  const dir = join(held, `${name}.zettel`);
+  const receipt = custody.birth(name, founder);
+  assert.ok(receipt.keyPath, "custody.birth with a keysRoot signs by default (Ruling 1)");
+  return { tools, ctx, dir };
+};
+
+test("zettel_grant: the founder grants a HIGHER-sorting seat, and the grantee's write verifies on disk (tv:1, chain-valid)", async () => {
+  const held = tmp("tools-grant-founder-");
+  const keysRoot = tmp("tools-grant-founder-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust", "julian");
+
+  // "nik" sorts ABOVE "julian" -- exactly the case only a founder may admit (spec §3a rule 1).
+  const granted = JSON.parse(await toolNamed(tools, "zettel_grant").call(
+    { record: "trust", seat: "julian", grantee: "nik" }, ctx)) as { granted: string; by: string };
+  assert.deepEqual(granted, { granted: "nik", by: "julian" });
+
+  // nik's write through an ordinary write tool (zettel_append) actually lands, and verifies —
+  // on disk, via classifyRecord, not via the tool's own receipt.
+  const before = readDir(dir).txns.length;
+  await toolNamed(tools, "zettel_append").call({ record: "trust", markdown: "nik wrote this.", seat: "nik" }, ctx);
+  const after = readDir(dir);
+  assert.ok(after.txns.length > before, "nik's write really landed");
+  for (const t of after.txns) assert.match(t.json, /"tv":1/, `${t.name} must be tv:1 in a signed record`);
+
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.founder, "julian");
+  assert.equal(cls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(cls.quarantined)}`);
+  const rows = bodyReadings(loadDoc(after.baseJson, after.txns));
+  assert.ok(rows.some((r) => r.text === "nik wrote this."), "nik's paragraph is really in the record");
+});
+
+test("zettel_grant: a MEMBER granting a higher-sorting seat is refused at the door with the rank sentence", async () => {
+  const held = tmp("tools-grant-member-");
+  const keysRoot = tmp("tools-grant-member-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust2", "julian");
+
+  await toolNamed(tools, "zettel_grant").call({ record: "trust2", seat: "julian", grantee: "nik" }, ctx);
+  const before = readDir(dir).txns.length;
+
+  // nik (a member, not the founder) tries to grant "zz" -- "zz" sorts ABOVE "nik", the rank rule
+  // nik does not get founder's exemption from (spec §3a rule 1).
+  await assert.rejects(
+    toolNamed(tools, "zettel_grant").call({ record: "trust2", seat: "nik", grantee: "zz" }, ctx),
+    (err: Error) => {
+      assert.match(err.message, /rank/i);
+      assert.match(err.message, /founder/i, "names the founder exemption (FOUNDER_EXEMPT_NOTE)");
+      return true;
+    },
+  );
+  assert.equal(readDir(dir).txns.length, before, "a refused grant mints nothing");
+
+  // "zz" was never actually granted -- its write is refused the same way an ungranted seat's is.
+  await assert.rejects(
+    toolNamed(tools, "zettel_append").call({ record: "trust2", markdown: "zz's write", seat: "zz" }, ctx),
+    /zz holds no granted key in this record/,
+  );
+});
+
+test("zettel_grant: granting an already-bound seat a DIFFERENT key is refused (one seat, one key)", async () => {
+  const held = tmp("tools-grant-onekey-");
+  const keysRoot = tmp("tools-grant-onekey-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust3", "julian");
+
+  await toolNamed(tools, "zettel_grant").call({ record: "trust3", seat: "julian", grantee: "nik" }, ctx);
+  const before = readDir(dir).txns.length;
+
+  const foreignKey = mintKeypair().publicKey;
+  await assert.rejects(
+    toolNamed(tools, "zettel_grant").call(
+      { record: "trust3", seat: "julian", grantee: "nik", key: foreignKey }, ctx),
+    /already holds a granted key.*one seat, one key/is,
+  );
+  assert.equal(readDir(dir).txns.length, before, "a refused grant mints nothing");
+
+  // Re-granting the SAME key nik already holds is not a conflict -- the door allows it, and (task-6
+  // review Finding 2 / controller Ruling 10) the fold now agrees: a same-key duplicate grant binds
+  // nothing new and does not quarantine. Actually exercised, not just claimed.
+  const keyFor2 = keyFor("nik", keysRoot);
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_grant").call(
+    { record: "trust3", seat: "julian", grantee: "nik", key: keyFor2.publicKey }, ctx)) as { granted: string; by: string };
+  assert.deepEqual(receipt, { granted: "nik", by: "julian" });
+  const after = readDir(dir).txns;
+  assert.equal(after.length, before + 1, "the idempotent re-grant DOES mint a file (the door does not dedupe)");
+  const cls = classifyRecord(after);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.quarantined.length, 0, `a same-key re-grant must not be landfill: ${JSON.stringify(cls.quarantined)}`);
+  assert.equal(cls.authorized.get("nik")?.[0], keyFor2.publicKey);
+});
+
+test("zettel_append: an ungranted seat's write is refused at the door with the no-key sentence", async () => {
+  const held = tmp("tools-grant-nokey-");
+  const keysRoot = tmp("tools-grant-nokey-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust4", "julian");
+
+  const before = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_append").call({ record: "trust4", markdown: "a stranger's write", seat: "cc/stranger" }, ctx),
+    /cc\/stranger holds no granted key in this record; ask a member to zettel_grant one/,
+  );
+  assert.equal(readDir(dir).txns.length, before, "a refused write mints nothing");
+});
+
+test("zettel_comment on a signed record: comment + reply both land tv:1 and chain-valid on disk", async () => {
+  const held = tmp("tools-grant-comment-");
+  const keysRoot = tmp("tools-grant-comment-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust5", "julian");
+
+  await toolNamed(tools, "zettel_append").call({ record: "trust5", markdown: "a commentable line.", seat: "julian" }, ctx);
+  const grown = readDir(dir);
+  const row = bodyReadings(loadDoc(grown.baseJson, grown.txns)).find((r) => r.text === "a commentable line.");
+  assert.ok(row, "the fixture paragraph landed");
+
+  const commented = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "trust5", handle: row!.handle, text: "a signed comment", seat: "julian" }, ctx)) as { thread: string };
+  assert.ok(commented.thread.length > 0);
+
+  const after = readDir(dir);
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(cls.quarantined)}`);
+  const commentFiles = after.txns.filter((t) => (JSON.parse(t.json) as { meta?: { door?: string } }).meta?.door === "comment/mcp");
+  assert.equal(commentFiles.length, 2, "both the comment and its first reply landed");
+  for (const t of commentFiles) {
+    assert.match(t.json, /"tv":1/);
+    assert.ok(cls.valid.has(t.name), `${t.name} must chain-validate`);
+  }
+});
+
+test("zettel_list_records: signed and unsigned records on the same shelf report their own signed flag", async () => {
+  const held = tmp("tools-grant-list-");
+  const keysRoot = tmp("tools-grant-list-keys-");
+  custodyHandlers(held).birth("plain", "cc/mcp");
+  custodyHandlers(held, { keysRoot }).birth("trust6", "julian");
+
+  const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot });
+  const ctx = ctxOver(held);
+  const listed = JSON.parse(await toolNamed(tools, "zettel_list_records").call({}, ctx)) as
+    readonly { name: string; custody: string; signed: boolean }[];
+
+  const plain = listed.find((e) => e.name === "plain");
+  const trust = listed.find((e) => e.name === "trust6");
+  assert.ok(plain, "the unsigned record is listed");
+  assert.ok(trust, "the signed record is listed");
+  assert.equal(plain!.signed, false);
+  assert.equal(trust!.signed, true);
+});
+
+// Controller Ruling 8: client-core.ts's constructor/entryOf/integrate parse via `parseAnyTxn`
+// (tv:0 OR tv:1) rather than `txnFromJson` (tv:0 only) — a Client is a MATERIALIZER, not a
+// verifier (ADR 023), so it must replay a signed record's on-disk tv:1 files the same as `loadDoc`
+// does, with no chain-validity check of its own (that stays doors-refuse / readers-quarantine).
+// This is what makes EVERY tool above reachable at all past a record's first signed txn: without
+// it, `clientFor`'s `new Client(seat, baseJson, txns)` throws the instant a signed record's
+// directory holds so much as its own birth file.
+test("Client replays a signed record's on-disk files to the SAME digest loadDoc computes (client-core.ts materializes tv:1)", async () => {
+  const held = tmp("tools-grant-client-digest-");
+  const keysRoot = tmp("tools-grant-client-digest-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust7", "julian");
+  await toolNamed(tools, "zettel_grant").call({ record: "trust7", seat: "julian", grantee: "nik" }, ctx);
+  await toolNamed(tools, "zettel_append").call({ record: "trust7", markdown: "julian's line.", seat: "julian" }, ctx);
+  await toolNamed(tools, "zettel_append").call({ record: "trust7", markdown: "nik's line.", seat: "nik" }, ctx);
+
+  const { baseJson, txns } = readDir(dir);
+  assert.ok(txns.some((t) => t.json.includes("\"tv\":1")), "the fixture really is a signed (tv:1) record");
+  const viaLoadDoc = loadDoc(baseJson, txns);
+  const viaClient = new Client("julian", baseJson, txns).doc;
+  assert.equal(serialize(viaClient), serialize(viaLoadDoc), "Client and loadDoc must replay to the SAME doc");
+});
+
+// task-6 review Finding 1 / controller Ruling 9: a quarantine-worthy tv:1 file — the reviewer's
+// exact live probe, a real content-mutating op signed with a FOREIGN key that was NEVER granted
+// in this record, written straight to disk (bypassing every door: filesystem tampering, or a
+// future unverified sync/relay ingestion) — must be excluded from the write path's `Client`,
+// never silently replayed into what a write tool reads or mints against, and named in the tool's
+// own JSON receipt (ADR 021: loud, never silent).
+test("writeAtDoor: a quarantine-worthy tv:1 file is excluded from the write path's Client, named in the receipt, and the record still replays to loadDoc's exact digest", async () => {
+  const held = tmp("tools-grant-unverified-");
+  const keysRoot = tmp("tools-grant-unverified-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust8", "julian");
+
+  // Tamper: exactly the reviewer's probe. A content-mutating append signed with a key that holds
+  // no grant anywhere in this record.
+  const before = readDir(dir);
+  const stolen = new Client("julian", before.baseJson, before.txns).append("smuggled content", "cli", 0);
+  const foreign = mintKeypair();
+  const tampered = signTxnFile(stolen, { key: foreign.publicKey }, foreign.privateKeyPem);
+  writeTxn(dir, tampered);
+
+  const preCls = classifyRecord(readDir(dir).txns);
+  assert.equal(preCls.kind, "signed");
+  if (preCls.kind !== "signed") throw new Error("unreachable");
+  assert.ok(preCls.quarantined.some((q) => q.name === tampered.name), "fixture check: the tampered file must quarantine");
+
+  // A CLEAN replay of the pre-tamper set (the founder's birth alone, exactly what `clientFor`'s
+  // own `eligible` filtering reduces to here) plus the SAME legitimate write is the ground truth
+  // the tool's resulting on-disk state must match — the "clean-set replay plus the new write"
+  // Ruling 9 asks for. `reserveCounters([tampered])` mirrors `clientFor`'s own Ruling-11 step: the
+  // excluded file still claimed a counter range, so the ground-truth write must reserve past it
+  // too, or this comparison would fail for a reason that has nothing to do with what the tool
+  // actually did wrong (task-6 review fix round 2).
+  const cleanBase = before.baseJson;
+  const cleanTxns = before.txns; // founder birth only, pre-tamper
+  const cleanClient = new Client("julian", cleanBase, cleanTxns);
+  cleanClient.reserveCounters([tampered]);
+  const legitimateFile = cleanClient.append("a legitimate line.", "append/mcp", 0);
+  const cleanPlusWrite = new Client("julian", cleanBase, [...cleanTxns, legitimateFile]).doc;
+
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_append").call(
+    { record: "trust8", markdown: "a legitimate line.", seat: "julian" }, ctx)) as
+    { appended: string[]; unverified?: string[] };
+  assert.deepEqual(receipt.unverified, [tampered.name], "the receipt names exactly the excluded file");
+
+  const after = readDir(dir);
+  const viaLoadDoc = loadDoc(after.baseJson, after.txns);
+  assert.ok(!bodyReadings(viaLoadDoc).some((r) => r.text === "smuggled content"), "loadDoc excludes the tampered content");
+  assert.ok(bodyReadings(viaLoadDoc).some((r) => r.text === "a legitimate line."), "the legitimate write really landed");
+  assert.equal(serialize(cleanPlusWrite), serialize(viaLoadDoc), "on-disk state must match a clean-set replay plus the new write, digest-equal");
+
+  // And directly: the write path's OWN filtered-Client reading equals loadDoc's, for the exact
+  // files now on disk — the guarantee `clientFor` provides, proven independently of the tool call.
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  const eligible = after.txns.filter((t) => cls.valid.has(t.name));
+  const viaFilteredClient = new Client("julian", after.baseJson, eligible).doc;
+  assert.equal(serialize(viaFilteredClient), serialize(viaLoadDoc), "the filtered Client must replay to loadDoc's exact digest");
+});
+
+// task-6 review Ruling 11 (fix round 2, scoped re-review): the ACTING SEAT'S OWN quarantined file
+// (a foreign, never-granted key, but the SAME agent as the writer -- the exact collision-prone
+// case named in the finding) still CLAIMED a counter range on disk when it was minted, even
+// though its content is excluded. A later local write by that same seat must never mint back
+// inside that claimed range -- not an overlapping PositionId under a different filename, not an
+// EEXIST collision under an identical one.
+test("writeAtDoor: a local write never mints inside the acting seat's OWN quarantined file's claimed counter range", async () => {
+  const held = tmp("tools-grant-reserve-");
+  const keysRoot = tmp("tools-grant-reserve-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust9", "julian");
+
+  // Tamper: a content-mutating append minted UNDER JULIAN'S OWN AGENT NAME (so its range lives in
+  // julian's own counter space), signed with a key that was never granted -- quarantines.
+  const before = readDir(dir);
+  const stolen = new Client("julian", before.baseJson, before.txns).append("smuggled content, take two", "cli", 0);
+  const foreign = mintKeypair();
+  const tampered = signTxnFile(stolen, { key: foreign.publicKey }, foreign.privateKeyPem);
+  writeTxn(dir, tampered);
+  const claimedRange = (JSON.parse(tampered.json) as { range: string }).range;
+  const claimedTo = rangeEnd(claimedRange);
+
+  const preCls = classifyRecord(readDir(dir).txns);
+  assert.equal(preCls.kind, "signed");
+  if (preCls.kind !== "signed") throw new Error("unreachable");
+  assert.ok(preCls.quarantined.some((q) => q.name === tampered.name), "fixture check: the tampered file must quarantine");
+
+  // A same-seat write now, through the door.
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_append").call(
+    { record: "trust9", markdown: "a legitimate line, take two.", seat: "julian" }, ctx)) as
+    { appended: string[]; unverified?: string[] };
+  assert.deepEqual(receipt.unverified, [tampered.name], "the receipt still names the excluded file");
+
+  const after = readDir(dir);
+  const knownBefore = new Set(before.txns.map((t) => t.name));
+  knownBefore.add(tampered.name);
+  const fresh = after.txns.filter((t) => !knownBefore.has(t.name));
+  assert.equal(fresh.length, 1, "exactly one new file landed for the legitimate write");
+  const newFile = fresh[0]!;
+  assert.notEqual(newFile.name, tampered.name, "the new write lands under a FRESH filename, no EEXIST collision");
+
+  const newRange = (JSON.parse(newFile.json) as { range: string }).range;
+  const newFrom = rangeStart(newRange);
+  assert.ok(
+    newFrom > claimedTo,
+    `the new write's range (${newRange}, from=${newFrom}) must start STRICTLY ABOVE the ` +
+      `quarantined file's claimed range end (${claimedRange}, to=${claimedTo}) -- no overlapping PositionIds`,
+  );
+
+  // And the record still reads clean: the legitimate write landed, the tampered content did not,
+  // nothing quarantines beyond the one file that was always going to.
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.deepEqual(cls.quarantined.map((q) => q.name), [tampered.name]);
+  const viaLoadDoc = loadDoc(after.baseJson, after.txns);
+  assert.ok(bodyReadings(viaLoadDoc).some((r) => r.text === "a legitimate line, take two."));
+  assert.ok(!bodyReadings(viaLoadDoc).some((r) => r.text === "smuggled content, take two"));
+});
+
+// I1 (final-review, Important): `reserveCounters` (client-core.ts) used to call `parseAnyTxn`
+// UNGUARDED over the excluded set, and that set includes every file `classifyRecord` rejected
+// because it failed to PARSE (malformed JSON, an unknown tv:1 field, an unsupported `tv`) -- not
+// only ones that parsed fine but failed to VERIFY (the wrong-key case above). A parse failure
+// re-thrown out of `reserveCounters` made every subsequent `zettel_append` on a signed record
+// throw a raw, unnamed error, where `loadDoc` tolerates the identical file on read. Half-written
+// files are EXPECTED traffic on a signed record's own admission (`watch/decide.ts:34-37`), so this
+// is the reviewer's exact probe: each of the three parse-failing shapes, dropped directly under a
+// filename that claims exactly julian's own next free counters, must still let `zettel_append`
+// succeed, name the file `unverified`, land chain-valid, and mint its own range strictly PAST the
+// junk file's claimed range (the two-tier fallback's whole point).
+for (const [label, junkJson] of [
+  ["malformed JSON", "{ this is not valid json"],
+  [
+    "tv:1 with an unknown field",
+    JSON.stringify({ tv: 1, agent: "julian", range: "1-40", seq: 1, meta: {}, ops: [], key: "x", bogus: true }),
+  ],
+  [
+    "tv:2 (unsupported envelope version)",
+    JSON.stringify({ tv: 2, agent: "julian", range: "1-40", seq: 1, meta: {}, ops: [] }),
+  ],
+] as const) {
+  test(`zettel_append succeeds beside a parse-failing junk file in a signed record (${label}) -- I1`, async () => {
+    const held = tmp(`tools-i1-${label.replace(/[^a-z0-9]+/gi, "-")}-`);
+    const keysRoot = tmp(`tools-i1-${label.replace(/[^a-z0-9]+/gi, "-")}-keys-`);
+    const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust-i1", "julian");
+
+    // Drop the junk file directly under JULIAN'S OWN AGENT NAME, claiming counters 1-40 -- right
+    // where the very next append would otherwise land, since the founding self-grant consumes
+    // only the doc's birth-marker counters. This is the collision-prone case (mirrors the
+    // Ruling-11 test just above): if the junk file's claimed range is never reserved, the next
+    // write mints back inside it.
+    const junkName = "julian.1-40.json";
+    writeTxn(dir, { name: junkName, json: junkJson });
+
+    // Fixture check: the junk file really does fail to classify valid (it quarantines, or -- for
+    // shapes classifyRecord cannot even parse -- is reported some other non-`valid` way), so
+    // `clientFor`'s exclusion set really does include it.
+    const preCls = classifyRecord(readDir(dir).txns);
+    assert.equal(preCls.kind, "signed");
+    if (preCls.kind !== "signed") throw new Error("unreachable");
+    assert.equal(preCls.valid.has(junkName), false, `fixture check (${label}): the junk file must not classify valid`);
+
+    // Before the I1 fix, this threw a raw JSON.parse error instead of returning a receipt.
+    const receipt = JSON.parse(await toolNamed(tools, "zettel_append").call(
+      { record: "trust-i1", markdown: "a legitimate line despite the junk.", seat: "julian" }, ctx)) as
+      { appended: string[]; unverified?: string[] };
+    assert.deepEqual(receipt.unverified, [junkName], `(${label}) the receipt names exactly the junk file`);
+
+    const after = readDir(dir);
+    const newFile = after.txns.find((t) => t.json.includes("a legitimate line despite the junk."));
+    assert.ok(newFile, `(${label}) the legitimate write actually landed`);
+    assert.notEqual(newFile!.name, junkName, `(${label}) the new write lands under a FRESH filename`);
+
+    const newRange = (JSON.parse(newFile!.json) as { range: string }).range;
+    assert.ok(
+      rangeStart(newRange) > 40,
+      `(${label}) the new write's range ${newRange} must start strictly past the junk file's claimed 1-40`,
+    );
+
+    // Lands chain-valid, and the record's other content still reads.
+    const postCls = classifyRecord(after.txns);
+    assert.equal(postCls.kind, "signed");
+    if (postCls.kind !== "signed") throw new Error("unreachable");
+    assert.ok(postCls.valid.has(newFile!.name), `(${label}) the new write is itself chain-valid`);
+    const viaLoadDoc = loadDoc(after.baseJson, after.txns);
+    assert.ok(bodyReadings(viaLoadDoc).some((r) => r.text === "a legitimate line despite the junk."));
+  });
+}

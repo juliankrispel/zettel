@@ -1,5 +1,6 @@
 import { deserialize, serialize, apply, type Doc, type AgentId, type Skip } from "@zettel/model";
-import { txnFromJson, txnOf, type TxnEnvelope } from "./txn-io.ts";
+import { txnFromJson, type TxnEnvelope } from "./txn-io.ts";
+import { classifyRecord, parseAnyTxn, type TxnEnvelopeV1 } from "./identity.ts";
 
 // Load a doc directory (base.json + txn files) into a live Doc by CANONICAL-ORDER
 // REPLAY: the txn set is sorted by a deterministic total order — (agent, from-counter) —
@@ -15,7 +16,7 @@ export interface TxnFile {
 }
 
 interface Loaded {
-  readonly env: TxnEnvelope;
+  readonly env: TxnEnvelope | TxnEnvelopeV1;
   readonly name: string;
 }
 
@@ -66,12 +67,79 @@ const warnSkips = (skips: readonly LoadSkip[]): void => {
   console.warn(`loadDoc: ${skips.length} op(s) skipped: ${summary}`);
 };
 
-// Load base.json + txn files into a Doc by canonical-order replay, QUARANTINING any file that cannot
-// be parsed (bad JSON / invalid envelope) or applied (ops that throw — a hostile or corrupt txn).
-// Quarantine is a clean, deterministic skip: every replica rejects the SAME files by the SAME rule and
-// applies the SAME valid subset in the SAME canonical order, so the loaded doc stays convergent
-// (digest-equal to loading the valid subset alone). A bad file therefore warns, never bricks. Warnings
-// go to `onQuarantine` (default: a console.warn naming every skipped file).
+// Phase 1 (parse) + phase 2 (apply), shared by every branch of the trichotomy below. `parse`
+// decides which envelope dialect a file may declare (`txnFromJson`, tv:0 only, for the unsigned
+// path; `parseAnyTxn`, tv:0 or tv:1, for the signed path's already-chain-valid files) — everything
+// else (canonical-order sort, quarantine-on-throw, skip-buffering) is identical so the two paths
+// cannot silently diverge from each other. Applies `{ ops: env.ops, meta: env.meta }` — for a
+// `TxnEnvelopeV1` this is the whole point of the trichotomy (spec §4): the Transaction the model
+// ever sees carries no `key`, `grant`, or `sig`, exactly as a tv:0 Transaction always has.
+//
+// A file whose bytes are not a valid envelope is quarantined before it can order (phase 1). A
+// well-formed envelope whose ops throw (the missing-livenessId forgery, a bad reference, any
+// hostile shape) is quarantined at the point of failure (phase 2); the doc keeps the runs it had,
+// and later valid txns still apply. An op that applies cleanly but that this reader cannot fully
+// interpret (an unregistered island type, a dangling id) is a SKIP, not a quarantine — the file
+// was fine, collected per-file and reported once the whole replay is finished.
+//
+// `onSkip` fires as a side effect DURING the per-op fold `apply` runs (skip.ts's contract is
+// per-op, not per-transaction) — so a skip from an EARLIER op in a transaction is already recorded
+// before a LATER op in that same transaction throws and the whole transaction is quarantined. A
+// skip merged straight into the record-wide list would then describe an op that never took effect:
+// the file is reported BOTH as fully rejected (quarantined) AND as a local capability gap
+// (skipped) for one of its ops, which is a false statement about what happened. So each
+// transaction's skips are buffered in `fileSkips` (fresh per `apply` call, never shared across
+// files) and are only folded into the record-wide `skips` once `apply` RETURNS — i.e. once that
+// transaction is known to have actually applied. A throw discards `fileSkips` along with the
+// transaction: it never applied, so it has nothing to confess.
+const replay = (
+  base: Doc,
+  files: readonly TxnFile[],
+  parse: (json: string) => TxnEnvelope | TxnEnvelopeV1,
+): { readonly doc: Doc; readonly quarantined: readonly QuarantinedTxn[]; readonly skips: readonly LoadSkip[] } => {
+  const quarantined: QuarantinedTxn[] = [];
+  const loaded: Loaded[] = [];
+  for (const t of files) {
+    try { loaded.push({ env: parse(t.json), name: t.name }); }
+    catch (e) { quarantined.push({ name: t.name, reason: reasonOf(e) }); }
+  }
+  loaded.sort(orderKey);
+  const skips: LoadSkip[] = [];
+  let doc = base;
+  for (const l of loaded) {
+    const fileSkips: LoadSkip[] = [];
+    try {
+      doc = apply(doc, { ops: l.env.ops, meta: l.env.meta }, (s) => fileSkips.push({ ...s, file: l.name }));
+      skips.push(...fileSkips);
+    } catch (e) {
+      quarantined.push({ name: l.name, reason: reasonOf(e) });
+    }
+  }
+  return { doc, quarantined, skips };
+};
+
+// Load base.json + txn files into a Doc by canonical-order replay. Before anything else, classify
+// the whole txn set by signedness (spec §2's trichotomy, `classifyRecord`) and route:
+//
+//   - malformed-signed (case 2) — the founding self-grant is tampered or missing. Nothing here is
+//     chain-valid, so nothing applies: every file is quarantined under the fold's one storm
+//     reason, and the doc is the bare base. No parse/apply phase runs at all.
+//   - signed (case 1) — only `classified.valid` files proceed; everything else quarantines with
+//     the fold's own reason (bad signature, unauthorized key, a rank/self-grant/one-key-per-seat
+//     violation) — this loader adds no new reasons for a file the fold already rejected. The
+//     surviving files parse via `parseAnyTxn` (tv:1, already signature-verified by the fold) and
+//     apply exactly like any other transaction.
+//   - unsigned (case 3) — today's behavior, byte-identical: `classified.skipped` names only a
+//     smuggled `tv:1` file (or, when no file at all could found a record, every unparseable file)
+//     — never a `tv:0` file. Those names are excluded and quarantined with the fold's own receipt;
+//     everything else replays through the SAME `txnFromJson`-only parse this function has always
+//     used, so every existing quarantine test's malformed/hostile tv:0 files hit the identical
+//     parse/apply phase they always did.
+//
+// Quarantine stays a clean, deterministic skip either way: every replica rejects the SAME files by
+// the SAME rule and applies the SAME valid subset in the SAME canonical order, so the loaded doc
+// stays convergent. A bad file therefore warns, never bricks. Warnings go to `onQuarantine`
+// (default: a console.warn naming every skipped file).
 export const loadDoc = (
   baseJson: string,
   txns: readonly TxnFile[],
@@ -79,41 +147,23 @@ export const loadDoc = (
   onSkips: (skips: readonly LoadSkip[]) => void = warnSkips,
 ): Doc => {
   const base = deserialize(baseJson);
-  const quarantined: QuarantinedTxn[] = [];
-  // Phase 1 — parse: a file whose bytes are not a valid envelope is quarantined before it can order.
-  const loaded: Loaded[] = [];
-  for (const t of txns) {
-    try { loaded.push({ env: txnFromJson(t.json), name: t.name }); }
-    catch (e) { quarantined.push({ name: t.name, reason: reasonOf(e) }); }
+  const classified = classifyRecord(txns);
+
+  if (classified.kind === "malformed-signed") {
+    const bad = classified.withheld.map((name) => ({ name, reason: classified.reason }));
+    if (bad.length > 0) onQuarantine(bad);
+    return base;
   }
-  loaded.sort(orderKey);
-  // Phase 2 — apply: a well-formed envelope whose ops throw (the missing-livenessId forgery, a bad
-  // reference, any hostile shape) is quarantined at the point of failure; the doc keeps the runs it
-  // had, and later valid txns still apply. An op that applies cleanly but that this reader cannot
-  // fully interpret (an unregistered island type, a dangling id) is a SKIP, not a quarantine — the
-  // file was fine, collected per-file and reported once the whole replay is finished.
-  //
-  // `onSkip` fires as a side effect DURING the per-op fold `apply` runs (skip.ts's contract is
-  // per-op, not per-transaction) — so a skip from an EARLIER op in a transaction is already
-  // recorded before a LATER op in that same transaction throws and the whole transaction is
-  // quarantined. A skip merged straight into the record-wide list would then describe an op that
-  // never took effect: the file is reported BOTH as fully rejected (quarantined) AND as a local
-  // capability gap (skipped) for one of its ops, which is a false statement about what happened.
-  // So each transaction's skips are buffered in `fileSkips` (fresh per `apply` call, never shared
-  // across files) and are only folded into the record-wide `skips` once `apply` RETURNS — i.e.
-  // once that transaction is known to have actually applied. A throw discards `fileSkips` along
-  // with the transaction: it never applied, so it has nothing to confess.
-  const skips: LoadSkip[] = [];
-  let doc = base;
-  for (const l of loaded) {
-    const fileSkips: LoadSkip[] = [];
-    try {
-      doc = apply(doc, txnOf(l.env), (s) => fileSkips.push({ ...s, file: l.name }));
-      skips.push(...fileSkips);
-    } catch (e) {
-      quarantined.push({ name: l.name, reason: reasonOf(e) });
-    }
-  }
+
+  const preQuarantined: QuarantinedTxn[] = (
+    classified.kind === "signed" ? classified.quarantined : classified.skipped
+  ).map((x) => ({ name: x.name, reason: x.reason }));
+  const excluded = new Set(preQuarantined.map((x) => x.name));
+  const eligible = txns.filter((t) => !excluded.has(t.name));
+  const parse: (json: string) => TxnEnvelope | TxnEnvelopeV1 = classified.kind === "signed" ? parseAnyTxn : txnFromJson;
+
+  const { doc, quarantined: postQuarantined, skips } = replay(base, eligible, parse);
+  const quarantined = [...preQuarantined, ...postQuarantined];
   if (quarantined.length > 0) onQuarantine(quarantined);
   if (skips.length > 0) onSkips(skips);
   return doc;
@@ -136,12 +186,25 @@ export const docDigest = (doc: Doc): string => serialize(doc);
 // max — it moves PAST them, never repairs them; foreign agents' names live in a disjoint space and
 // are ignored. Accepts any iterable of filenames (e.g. the client's `seen` set).
 const RANGE_TOKEN = /^(.+)\.(\d+)(?:-(\d+))?\.json$/;
+
+// The pure filename-grammar parse -- `<agent>.<range>.json`, agent and range as MINTED, never as
+// an envelope claims them. Factored out of `nextCounterFor` so a caller that needs the FILENAME's
+// own claim (client-core.ts's `reserveCounters`, final-review I1: a file whose BODY fails to
+// parse still has a filename, and the allocator law is the filenames' range tokens, never the
+// applied/parsed subset) can reuse the identical parse rather than re-deriving it. Returns `null`
+// for anything that does not match the grammar at all -- a name with no claimable range.
+export const parseTxnFileName = (name: string): { readonly agent: string; readonly range: string } | null => {
+  const m = RANGE_TOKEN.exec(name);
+  if (!m) return null;
+  return { agent: m[1]!, range: m[3] === undefined ? m[2]! : `${m[2]}-${m[3]}` };
+};
+
 export const nextCounterFor = (names: Iterable<string>, agent: AgentId): number => {
   let hi = -1;
   for (const name of names) {
-    const m = RANGE_TOKEN.exec(name);
-    if (!m || m[1] !== agent) continue; // not a well-formed name, or another agent's counter space
-    const to = m[3] === undefined ? Number(m[2]) : Number(m[3]);
+    const parsed = parseTxnFileName(name);
+    if (parsed === null || parsed.agent !== agent) continue; // not a well-formed name, or another agent's counter space
+    const to = Number(parsed.range.split("-").pop());
     if (to > hi) hi = to;
   }
   return hi + 1;

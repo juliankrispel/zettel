@@ -1,11 +1,12 @@
-import { Client, loadDoc, txnFromJson } from "@zettel/collaboration";
+import { Client, classifyRecord, loadDoc, txnFromJson, type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
-import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
+import { readDir, withTxnMessage } from "./doc-io.ts";
 import { blockReading, bodyReadings, renderBody, renderThreads, type BlockReading } from "./reading.ts";
 import { findReadings, renderFindText } from "./find.ts";
 import { requireHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
+import { grantAtDoor, writeAtDoor } from "./identity-door.ts";
 import type { CustodyHandlers } from "./custody.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
 
@@ -36,10 +37,41 @@ const asString = (args: Record<string, unknown>, key: string): string => {
   if (typeof v !== "string" || v === "") throw new Error(`${key} is required: {"${key}": …}`);
   return v;
 };
-const clientFor = (dir: string, seat: string): Client => {
+// Returns the Client alongside the SAME `txns` it was built from — WHOLE-SET, so a write door
+// can classify the record (signed/unsigned/malformed-signed, spec §2/§4) without a second
+// `readDir` — and `unverified`: on a signed record, the names of any file `classifyRecord`
+// quarantines (task-6 review Finding 1 / controller Ruling 9). The `Client` itself is built ONLY
+// from the fold's `valid` subset when the record is signed, never the raw directory contents —
+// so its replayed doc is, BY CONSTRUCTION, the SAME doc `loadDoc` computes from the same files:
+// a quarantine-worthy `tv:1` file (tampering, a future unverified sync/relay ingestion path, any
+// bug upstream of a door) can never silently leak into what a write tool reads or mints against.
+// `unverified` is never swallowed — every write tool below folds it into its JSON receipt via
+// `receipt`/`survivorReceipt` whenever it is non-empty (ADR 021: loud, never silent).
+//
+// `reserveCounters(excluded)` (task-6 review Ruling 11) is called on the SAME excluded files
+// before this Client mints anything: an excluded file still CLAIMED its filename's counter
+// range, and the allocator ledger is the range tokens, never the applied subset — leaving it
+// unreserved would let a local write mint counters back inside that claimed range (overlapping
+// PositionIds, or a same-length `writeTxn` EEXIST) the moment a later-arriving grant makes the
+// excluded file chain-valid and it re-enters play. See `reserveCounters`'s own comment
+// (client-core.ts) for the mechanism.
+const clientFor = (
+  dir: string, seat: string,
+): { readonly client: Client; readonly txns: readonly TxnFile[]; readonly unverified: readonly string[] } => {
   const { baseJson, txns } = readDir(dir);
-  return new Client(seat, baseJson, txns);
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed") return { client: new Client(seat, baseJson, txns), txns, unverified: [] };
+  const eligible = txns.filter((t) => cls.valid.has(t.name));
+  const excluded = txns.filter((t) => !cls.valid.has(t.name));
+  const client = new Client(seat, baseJson, eligible);
+  client.reserveCounters(excluded);
+  return { client, txns, unverified: excluded.map((t) => t.name) };
 };
+
+// Every write tool's JSON result folds `unverified` in when non-empty — the ONE place this
+// happens, so no call site can forget it (task-6 review Finding 1, ADR 021: loud, never silent).
+const receipt = (base: Record<string, unknown>, unverified: readonly string[]): string =>
+  JSON.stringify(unverified.length === 0 ? base : { ...base, unverified });
 
 // Mirrors index.ts's `requireBodyBlock` (private to the CLI dispatch file, so reimplemented
 // here rather than imported — AGENTS.md's rule for every write tool below). `requireHandle`
@@ -105,28 +137,45 @@ const createdBlockHandles = (doc: Doc, fileJson: string): readonly string[] => {
 // of racing the CLI end to end (see that file's own header comment). This lets a test build the
 // stamped post-write doc directly, the way that file's Layer-2 tests do, and prove this
 // function's JSON shape rather than nothing at all.
+// `unverified` (task-6 review Finding 1, controller Ruling 9): the same list `clientFor` hands
+// back, folded in exactly like `receipt` does — defaulted to `[]` so every pre-existing call site
+// (this file's own standalone `survivorReceipt` test included) stays byte-identical.
 export const survivorReceipt = (
   base: Record<string, unknown>, doc: Doc, file: { readonly name: string; readonly json: string }, verb: string,
+  unverified: readonly string[] = [],
 ): string => {
   const bid = deleteBids(file).length;
   const survivors = survivorsOf(doc, file);
   const lines = survivorLines(survivors, bid, verb);
-  return JSON.stringify(
-    lines.length === 0
-      ? base
-      : { ...base, notRemoved: survivors.map((s) => serializePositionId(s.id)), warning: lines.join("\n") },
-  );
+  const withSurvivors = lines.length === 0
+    ? base
+    : { ...base, notRemoved: survivors.map((s) => serializePositionId(s.id)), warning: lines.join("\n") };
+  return JSON.stringify(unverified.length === 0 ? withSurvivors : { ...withSurvivors, unverified });
 };
 
 // EVERY `call` IS `async` ON PURPOSE: a refusal thrown before the first await must arrive as a
 // rejection, which is the one shape both handleMcp's try/await and a test's assert.rejects see.
-export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[] => [
+//
+// `identity` (spec §5/§7): the keystore root Kasten signs writes with. Optional and additive —
+// every EXISTING caller in this codebase passes only `custody` (Task 7 threads a real
+// `{ keysRoot }` through `serve-verb.ts`'s tool wiring), so an unsigned-record caller's tools
+// stay byte-identical to before this task.
+export const zettelTools = (
+  custody: CustodyHandlers | null,
+  identity?: { readonly keysRoot: string },
+): readonly McpTool[] => [
   {
     name: "zettel_list_records",
-    description: "Every record on this host's shelf, with its custody (held = app-held; file = file-backed).",
+    description:
+      "Every record on this host's shelf, with its custody (held = app-held; file = file-backed) " +
+      "and whether it is a signed record (spec §2).",
     inputSchema: { type: "object", properties: {} },
-    call: async (_args, ctx) => JSON.stringify(ctx.list().map((e) =>
-      e.custody === "held" ? { name: e.name, custody: e.custody } : { name: e.name, custody: e.custody, dir: e.dir })),
+    call: async (_args, ctx) => JSON.stringify(ctx.list().map((e) => {
+      const signed = classifyRecord(readDir(e.dir).txns).kind !== "unsigned";
+      return e.custody === "held"
+        ? { name: e.name, custody: e.custody, signed }
+        : { name: e.name, custody: e.custody, dir: e.dir, signed };
+    })),
   },
   {
     name: "zettel_create_record",
@@ -207,7 +256,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const text = asString(args, "text");
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         const block = blockReading(c.doc, handle);
         if (block === null) throw new Error(`no block with handle ${JSON.stringify(handle)}; zettel_read lists them`);
         if (block.from === block.to) throw new Error("cannot comment an empty block");
@@ -222,9 +271,9 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         // actual verb in a real refusal message.
         const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
         const reply = c.replyMarkdown(thread, text, "comment/mcp", Date.now(), seatsInDoc(c.doc));
-        writeTxn(dir, file);
-        writeTxn(dir, reply);
-        return JSON.stringify({ thread });
+        writeAtDoor(dir, file, seat, txns, identity);
+        writeAtDoor(dir, reply, seat, txns, identity);
+        return receipt({ thread }, unverified);
       });
     },
   },
@@ -242,15 +291,15 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         // Resolved through requireHandle, the same as the CLI's own cmdReply (index.ts:934) —
         // the raw handle must never reach Client.replyMarkdown's own parser (Finding 1,
         // final-review.md): a garbage string used to surface the model's private position-parser
         // vocabulary instead of a sentence naming this door and where a real handle is printed.
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reply", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        writeTxn(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)));
-        return JSON.stringify({ replied: thread });
+        writeAtDoor(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, txns, identity);
+        return receipt({ replied: thread }, unverified);
       });
     },
   },
@@ -267,12 +316,12 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         // Client.append itself raises the M2.5 markdown-subset refusals (unsupported block/mark,
         // heading level, list nesting, tables, empty markdown) — let them propagate, unmodified.
         const file = c.append(markdown, "append/mcp", Date.now());
-        writeTxn(dir, file);
-        return JSON.stringify({ appended: createdBlockHandles(c.doc, file.json) });
+        writeAtDoor(dir, file, seat, txns, identity);
+        return receipt({ appended: createdBlockHandles(c.doc, file.json) }, unverified);
       });
     },
   },
@@ -295,7 +344,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const message = args["message"];
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         const range = requireBlock(c.doc, dir, handle, "revise");
         const oldText = materialize(c.doc).slice(range.from, range.to);
         // ISLAND GUARD (mirrors cmdRevise, index.ts ~577): reparsing text holding an inline
@@ -307,7 +356,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
             "Nothing was written.",
           );
         }
-        if (oldText === markdown) return JSON.stringify({ revised: handle, unchanged: true });
+        if (oldText === markdown) return receipt({ revised: handle, unchanged: true }, unverified);
         // The liveness stale-guard (Client.commit, via blockedDeletes) refuses this whole-write,
         // unmodified, when this block's positions carry a stamp this seat cannot outrank.
         const result = c.replaceBlockMarkdown(
@@ -318,8 +367,8 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         // filename (withTxnMessage, doc-io.ts), so it is applied to the SAME file object that
         // is both written and handed to survivorReceipt below.
         const written = typeof message === "string" && message !== "" ? withTxnMessage(result.file, message) : result.file;
-        writeTxn(dir, written);
-        return survivorReceipt({ revised: handle }, c.doc, written, "revise");
+        writeAtDoor(dir, written, seat, txns, identity);
+        return survivorReceipt({ revised: handle }, c.doc, written, "revise", unverified);
       });
     },
   },
@@ -341,14 +390,14 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const message = args["message"];
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         const block = requireBlock(c.doc, dir, handle, "remove");
         const file = c.deleteRanges(
           [{ offset: block.markerOffset, count: block.to - block.markerOffset }], "remove/mcp", Date.now(),
         );
         const written = typeof message === "string" && message !== "" ? withTxnMessage(file, message) : file;
-        writeTxn(dir, written);
-        return survivorReceipt({ removed: handle }, c.doc, written, "remove");
+        writeAtDoor(dir, written, seat, txns, identity);
+        return survivorReceipt({ removed: handle }, c.doc, written, "remove", unverified);
       });
     },
   },
@@ -365,11 +414,11 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const handle = asString(args, "handle");
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        writeTxn(dir, c.resolve(thread, "resolve/mcp", Date.now()));
-        return JSON.stringify({ resolved: thread });
+        writeAtDoor(dir, c.resolve(thread, "resolve/mcp", Date.now()), seat, txns, identity);
+        return receipt({ resolved: thread }, unverified);
       });
     },
   },
@@ -386,11 +435,11 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const handle = asString(args, "handle");
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reopen", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        writeTxn(dir, c.reopen(thread, "reopen/mcp", Date.now()));
-        return JSON.stringify({ reopened: thread });
+        writeAtDoor(dir, c.reopen(thread, "reopen/mcp", Date.now()), seat, txns, identity);
+        return receipt({ reopened: thread }, unverified);
       });
     },
   },
@@ -418,7 +467,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       if (value !== undefined && typeof value !== "boolean") throw new Error(`value must be a boolean: {"value": true|false}`);
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         const first = requireHandle(c.doc, dir, threadArg, { accept: ["thread", "reply"], door: "react", surface: "mcp" });
         // The four-argument form's own contract (cmdReact, index.ts ~1208): the first handle must
         // itself resolve as a THREAD -- a reply already names its own thread implicitly.
@@ -430,8 +479,8 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         if (owner !== first.handle) {
           throw new Error(`react: ${targetArg} is not a target in thread ${first.handle}`);
         }
-        writeTxn(dir, c.react(first.handle, inner.handle, emoji, value ?? true, "react/mcp", Date.now()));
-        return JSON.stringify({ reacted: value ?? true, emoji, on: inner.handle, thread: first.handle });
+        writeAtDoor(dir, c.react(first.handle, inner.handle, emoji, value ?? true, "react/mcp", Date.now()), seat, txns, identity);
+        return receipt({ reacted: value ?? true, emoji, on: inner.handle, thread: first.handle }, unverified);
       });
     },
   },
@@ -454,7 +503,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const replyArg = args["reply"];
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         // Two positionals, same as cmdRetract (index.ts ~1237): thread then reply, resolved
         // rather than passed through raw.
         if (typeof replyArg === "string" && replyArg !== "") {
@@ -464,19 +513,19 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
           if (reply.thread.handle !== thread.handle) {
             throw new Error(`retract: ${reply.handle} is a REPLY in thread ${reply.thread.handle}, not in ${thread.handle}`);
           }
-          writeTxn(dir, c.retractReply(thread.handle, reply.handle, "retract/mcp", Date.now()));
-          return JSON.stringify({ retracted: reply.handle, thread: thread.handle });
+          writeAtDoor(dir, c.retractReply(thread.handle, reply.handle, "retract/mcp", Date.now()), seat, txns, identity);
+          return receipt({ retracted: reply.handle, thread: thread.handle }, unverified);
         }
         // One positional: THE GRAIN GOVERNS (no ownership check -- buildRetractThread/
         // buildRetractReply carry none; any seat may retract any thread or reply, "at any agent
         // rank", per their own doc comments in packages/marginalia/src/comments.ts).
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "retract", surface: "mcp" });
         if (target.kind === "reply") {
-          writeTxn(dir, c.retractReply(target.thread.handle, target.handle, "retract/mcp", Date.now()));
-          return JSON.stringify({ retracted: target.handle, thread: target.thread.handle });
+          writeAtDoor(dir, c.retractReply(target.thread.handle, target.handle, "retract/mcp", Date.now()), seat, txns, identity);
+          return receipt({ retracted: target.handle, thread: target.thread.handle }, unverified);
         }
-        writeTxn(dir, c.retractThread(target.handle, "retract/mcp", Date.now()));
-        return JSON.stringify({ retracted: target.handle });
+        writeAtDoor(dir, c.retractThread(target.handle, "retract/mcp", Date.now()), seat, txns, identity);
+        return receipt({ retracted: target.handle }, unverified);
       });
     },
   },
@@ -499,7 +548,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const note = args["note"];
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         const option = requireBlock(c.doc, dir, handle, "rule");
         const question = requireQuestionParent(c.doc, option);
         const asker = question.markerId.agent; // askerSeatOf (index.ts ~150): the question marker's minting agent
@@ -509,8 +558,8 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
           asker,
           optionText: materialize(c.doc).slice(option.from, option.to),
         }, "rule/mcp", Date.now());
-        writeTxn(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file);
-        return JSON.stringify({ ruled: option.handle, question: question.handle, thread, decidedFor: asker });
+        writeAtDoor(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, txns, identity);
+        return receipt({ ruled: option.handle, question: question.handle, thread, decidedFor: asker }, unverified);
       });
     },
   },
@@ -535,7 +584,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withLock(dir, () => {
-        const c = clientFor(dir, seat);
+        const { client: c, txns, unverified } = clientFor(dir, seat);
         // No CLI verb wraps edit-reply (there is no cmdEditReply to mirror), but the two handle
         // args are resolved through requireHandle exactly as resolve/reopen/react/retract already
         // do (Finding 1, final-review.md): the raw strings used to reach Client.editReplyMarkdown
@@ -550,8 +599,8 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         if (replyTarget.thread.handle !== threadTarget.handle) {
           throw new Error(`edit-reply: ${replyTarget.handle} is a REPLY in thread ${replyTarget.thread.handle}, not in ${threadTarget.handle}`);
         }
-        writeTxn(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)));
-        return JSON.stringify({ edited: replyTarget.handle, thread: threadTarget.handle });
+        writeAtDoor(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, txns, identity);
+        return receipt({ edited: replyTarget.handle, thread: threadTarget.handle }, unverified);
       });
     },
   },
@@ -568,6 +617,41 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const entry = found(ctx, args["record"]);
       if (entry.custody !== "held") throw new Error(`${entry.name} is not app-held; a file-backed record needs no export`);
       return withLock(entry.dir, () => JSON.stringify(custody.exportTo(entry.dir, asString(args, "dest"))));
+    },
+  },
+  {
+    name: "zettel_grant",
+    description:
+      "Grant a seat a key in a signed record's trust chain (spec §3a). `seat` is the granter and " +
+      "signs the grant; `grantee` is the seat being admitted; `key` optionally names the key to " +
+      "bind (default: the grantee's own keystore key). Refuses before minting: rank (only the " +
+      "founder may admit a seat that outranks them), one seat/one key, and self-grant.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: { type: "string" },
+        seat: { type: "string", description: "the granter -- signs this grant" },
+        grantee: { type: "string" },
+        key: { type: "string", description: "optional pubkey; default: the grantee's own keystore key" },
+      },
+      required: ["record", "seat", "grantee"],
+    },
+    call: async (args, ctx) => {
+      if (identity === undefined) throw new Error("this host holds no keystore; it was started without a keys root");
+      const record = asString(args, "record");
+      const seat = asString(args, "seat");
+      const grantee = asString(args, "grantee");
+      const keyArg = args["key"];
+      if (keyArg !== undefined && typeof keyArg !== "string") throw new Error(`key must be a string: {"key": …}`);
+      // `found` gives this door the SAME "no record named ..." sentence every other tool uses;
+      // `grantAtDoor` re-resolves via `ctx` too (Task 7's HTTP route calls it without ever going
+      // through `found`), so that branch is reachable there and merely redundant, never wrong, here.
+      const entry = found(ctx, record);
+      return withLock(entry.dir, () => {
+        const result = grantAtDoor(ctx, identity.keysRoot)({ record, seat, grantee, key: keyArg });
+        if (!result.ok) throw new Error(result.refusal);
+        return result.receipt;
+      });
     },
   },
 ];

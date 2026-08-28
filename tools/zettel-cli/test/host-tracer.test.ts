@@ -1,16 +1,33 @@
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, loadDoc, docDigest } from "@zettel/collaboration";
 import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
 import { readDir } from "../src/doc-io.ts";
+import { defaultKeysRoot } from "../src/keystore.ts";
 
 // THE TRACER (spec §1): the host starts; a record is born app-held through MCP; it is edited
 // through MCP; the record surface rings the SSE doorbell; it exports byte-faithfully. This test
 // is the slice's definition of done.
+
+// Kasten Ruling 1: cmdServe now resolves a default keystore whenever a caller injects none
+// (signed-by-default), and that default is the developer's real ~/.local/share/zettel/keys.
+// This test births a record and writes to it through cmdServe, so it pins its own `keysRoot`
+// below AND proves the pin held: the real default is byte-for-byte what it was before this file
+// ran a single test.
+const REAL_KEYS_ROOT = defaultKeysRoot(process.env);
+const realKeysSnapshot = (): readonly string[] | null =>
+  existsSync(REAL_KEYS_ROOT) ? [...readdirSync(REAL_KEYS_ROOT)].sort() : null;
+const beforeSuite = realKeysSnapshot();
+after(() => {
+  assert.deepEqual(
+    realKeysSnapshot(), beforeSuite,
+    "this suite must never create or grow the developer's real ~/.local/share/zettel/keys",
+  );
+});
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
 const MCP = "/.well-known/zettel/mcp";
@@ -44,9 +61,13 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
   mkdirSync(root, { recursive: true });
   assert.equal(addRoot(root, { configDir }).kind, "added");
   const heldRoot = join(base, "held");
+  // Kasten Ruling 1: cmdServe now resolves a default keysRoot whenever one is not injected
+  // (signed-by-default lands here), so this must be pinned OUT of the developer's real
+  // $XDG_DATA_HOME/zettel/keys exactly as heldRoot already is.
+  const keysRoot = join(base, "keys");
 
   const { origin, stop } = await cmdServe({
-    configDir, stateDir, staticDir, heldRoot, noBrowser: true, log: () => {},
+    configDir, stateDir, staticDir, heldRoot, keysRoot, noBrowser: true, log: () => {},
   });
   try {
     // Birth, through the first caller.

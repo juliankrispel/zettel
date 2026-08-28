@@ -1,0 +1,280 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client, classifyRecord, mintKeypair, signTxnFile } from "@zettel/collaboration";
+import { custodyHandlers } from "../src/custody.ts";
+import { readDir, writeTxn } from "../src/doc-io.ts";
+import { keyFor } from "../src/keystore.ts";
+import { grantAtDoor, noKeySentence } from "../src/identity-door.ts";
+import { acceptTxn } from "../src/txn-door.ts";
+
+// THE REAL POST /txn DOOR, UNIT-TESTED (spec §4/§5). Plumbing (is the hook called, does its
+// answer land) is butler's job (tools/butler/test/txn-door.test.ts, a fake acceptor). This file
+// is the real function: given a record on disk and a posted body, does `acceptTxn(keysRoot)`
+// answer the RIGHT thing.
+
+const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
+
+test("an unsigned record's posted body passes through VERBATIM, regardless of shape", () => {
+  const held = tmp("txn-door-unsigned-");
+  const keysRoot = tmp("txn-door-unsigned-keys-"); // present but irrelevant -- record is unsigned
+  const custody = custodyHandlers(held); // no keysRoot: unsigned birth
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+  assert.equal(classifyRecord(readDir(dir).txns).kind, "unsigned");
+
+  const door = acceptTxn(keysRoot);
+  // Even nonsense (not a real envelope at all) passes through unchanged -- an unsigned
+  // record's write path is untouched by this door, full stop.
+  const nonsense = "not even json";
+  assert.deepEqual(door(dir, "julian.99-100.json", nonsense), { ok: true, bytes: nonsense });
+
+  const { baseJson, txns } = readDir(dir);
+  const minted = new Client("julian", baseJson, txns).append("hello", "cli", 0);
+  assert.deepEqual(door(dir, minted.name, minted.json), { ok: true, bytes: minted.json });
+});
+
+test("a tv:0 post into a signed record is UPGRADED: signed with the poster's already-authorized key, chain-valid on disk", () => {
+  const held = tmp("txn-door-upgrade-");
+  const keysRoot = tmp("txn-door-upgrade-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian"); // signed birth; julian is the founder
+  const dir = join(held, "notebook.zettel");
+  const before = classifyRecord(readDir(dir).txns);
+  assert.equal(before.kind, "signed");
+
+  const { baseJson, txns } = readDir(dir);
+  const minted = new Client("julian", baseJson, txns).append("hello from julian", "cli", 0);
+  assert.equal((JSON.parse(minted.json) as { tv: unknown }).tv, 0, "posted as tv:0, exactly what a wire caller sends");
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, minted.name, minted.json);
+  assert.equal(decision.ok, true);
+  if (!decision.ok) throw new Error("unreachable");
+  const upgraded = JSON.parse(decision.bytes) as { tv: unknown; key: unknown; sig: unknown };
+  assert.equal(upgraded.tv, 1, "upgraded to a signed tv:1 envelope");
+  assert.equal(upgraded.key, keyFor("julian", keysRoot).publicKey);
+  assert.equal(typeof upgraded.sig, "string");
+
+  // Land it, and prove the record READS chain-valid, not merely that the door claims so.
+  writeTxn(dir, { name: minted.name, json: decision.bytes });
+  const after = classifyRecord(readDir(dir).txns);
+  assert.equal(after.kind, "signed");
+  if (after.kind !== "signed") throw new Error("unreachable");
+  assert.equal(after.quarantined.length, 0);
+  assert.equal(after.valid.size, 2, "birth + the upgraded write, both chain-valid");
+});
+
+test("a tv:0 post from an ungranted seat is refused, naming zettel_grant", () => {
+  const held = tmp("txn-door-ungranted-");
+  const keysRoot = tmp("txn-door-ungranted-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian"); // only julian is granted
+  const dir = join(held, "notebook.zettel");
+
+  const { baseJson, txns } = readDir(dir);
+  // "nik" was never granted anything in this record.
+  const minted = new Client("nik", baseJson, txns).append("an impostor's line", "cli", 0);
+
+  const door = acceptTxn(keysRoot);
+  assert.deepEqual(door(dir, minted.name, minted.json), { ok: false, refusal: noKeySentence("nik") });
+
+  // Refused, so nothing landed -- the record is exactly as the birth left it.
+  assert.equal(readDir(dir).txns.length, 1);
+});
+
+test("a tampered tv:1 post is refused: the signature no longer verifies", () => {
+  const held = tmp("txn-door-tamper-");
+  const keysRoot = tmp("txn-door-tamper-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const { baseJson, txns } = readDir(dir);
+  const founderKey = keyFor("julian", keysRoot);
+  const minted = new Client("julian", baseJson, txns).append("the real line", "cli", 0);
+  const signed = signTxnFile(minted, { key: founderKey.publicKey }, founderKey.privateKeyPem);
+  assert.equal((JSON.parse(signed.json) as { tv: unknown }).tv, 1);
+
+  // Flip one visible character in the signed payload -- the sig no longer matches these bytes.
+  const tampered = { ...signed, json: signed.json.replace("the real line", "the REAL line") };
+  assert.notEqual(tampered.json, signed.json);
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, tampered.name, tampered.json);
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /does not chain-validate/);
+
+  assert.equal(readDir(dir).txns.length, 1, "refused, so nothing landed");
+});
+
+test("a tv:1 post signed with a foreign (never-granted) key is refused, even though the signature itself verifies", () => {
+  const held = tmp("txn-door-foreign-");
+  const keysRoot = tmp("txn-door-foreign-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const { baseJson, txns } = readDir(dir);
+  const foreign = mintKeypair(); // a real keypair, but never granted in this record
+  const minted = new Client("julian", baseJson, txns).append("signed by a stranger", "cli", 0);
+  const signed = signTxnFile(minted, { key: foreign.publicKey }, foreign.privateKeyPem);
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, signed.name, signed.json);
+  assert.deepEqual(decision, { ok: false, refusal: noKeySentence("julian") });
+});
+
+test("Ruling 12: a tv:0 post whose ?name= disagrees with its own envelope's agent.range is refused, naming both values — the reviewer's exact probe", () => {
+  const held = tmp("txn-door-filename-mismatch-tv0-");
+  const keysRoot = tmp("txn-door-filename-mismatch-tv0-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian"); // only julian is granted
+  const dir = join(held, "notebook.zettel");
+
+  const { baseJson, txns } = readDir(dir);
+  // A body genuinely authored and signed-at-the-door-eligible as julian (the founder, granted) —
+  // but POSTed under a filename that claims to be nik's. Before Ruling 12's fix this authorized
+  // correctly (julian holds a key) and landed signed, polluting nik's counter ledger with a
+  // range nik never wrote and was never even granted.
+  const minted = new Client("julian", baseJson, txns).append("julian's real line", "cli", 0);
+  const impostorName = "nik.1-22.json";
+  assert.notEqual(minted.name, impostorName);
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, impostorName, minted.json);
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /does not match its envelope's/);
+  assert.ok(decision.refusal.includes(impostorName), `refusal must name the posted name: ${decision.refusal}`);
+  assert.ok(decision.refusal.includes(minted.name), `refusal must name the envelope's own expected name: ${decision.refusal}`);
+
+  // Refused, so nothing landed under EITHER name — the record is exactly as the birth left it.
+  assert.equal(readDir(dir).txns.length, 1);
+});
+
+test("Ruling 12: a valid tv:1 post whose filename disagrees with its own envelope is refused, not merely re-verified", () => {
+  const held = tmp("txn-door-filename-mismatch-tv1-");
+  const keysRoot = tmp("txn-door-filename-mismatch-tv1-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const { baseJson, txns } = readDir(dir);
+  const founderKey = keyFor("julian", keysRoot);
+  const minted = new Client("julian", baseJson, txns).append("a genuinely valid line", "cli", 0);
+  const signed = signTxnFile(minted, { key: founderKey.publicKey }, founderKey.privateKeyPem);
+  const impostorName = "nik.1-22.json";
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, impostorName, signed.json); // the SAME valid bytes, a different name
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /does not match its envelope's/);
+
+  // Confirm the SAME bytes under their OWN name still pass — proves the refusal above is about
+  // the name, not some incidental change to the bytes.
+  assert.equal(door(dir, signed.name, signed.json).ok, true);
+});
+
+test("a signed record with its birth deleted (malformed-signed) refuses every write, naming the denial", () => {
+  const held = tmp("txn-door-malformed-");
+  const keysRoot = tmp("txn-door-malformed-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const { baseJson, txns } = readDir(dir);
+  const founderKey = keyFor("julian", keysRoot);
+  const minted = new Client("julian", baseJson, txns).append("a second line", "cli", 0);
+  const signed = signTxnFile(minted, { key: founderKey.publicKey }, founderKey.privateKeyPem);
+  writeTxn(dir, signed);
+
+  // The one sanctioned direct-file touch: simulate a tampered/deleted birth by removing the
+  // founding txn file, leaving a non-founding tv:1 file behind.
+  rmSync(join(dir, "txns", txns[0]!.name));
+  const cls = classifyRecord(readDir(dir).txns);
+  assert.equal(cls.kind, "malformed-signed");
+
+  const door = acceptTxn(keysRoot);
+  const another = new Client("julian", baseJson).append("would-be third line", "cli", 0);
+  const decision = door(dir, another.name, another.json);
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /no live signed trust chain/);
+});
+
+// M1 (final review): a grant-SHAPED tv:1 body posted to `POST /txn` used to answer 201 for a
+// §3a-rule-violating grant -- signature and authorized-key both check out, but nothing inspected
+// `env.grant` itself, so a rank-violating (or self-granting, or multi-key, or key-reassigning)
+// grant landed as permanently-quarantined landfill under a misleadingly successful receipt. Held
+// to the SAME rules `grantAtDoor`'s HTTP grant route refuses with (`checkGrantRules`,
+// identity-door.ts), with the SAME sentences.
+test("M1: a rank-violating tv:1 grant BODY posted to POST /txn is refused with the rank sentence, not landed as 201 landfill", () => {
+  const held = tmp("txn-door-grant-rank-");
+  const keysRoot = tmp("txn-door-grant-rank-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian"); // julian is the founder
+  const dir = join(held, "notebook.zettel");
+
+  // Admit "nik" as an ordinary (non-founder) member -- written straight to disk (this test is
+  // about `acceptTxn`, not `grantAtDoor`) so nik holds a real, authorized key to sign with.
+  const founderKey = keyFor("julian", keysRoot);
+  const nikKey = keyFor("nik", keysRoot);
+  const { baseJson, txns } = readDir(dir);
+  const grantCarrier = new Client("julian", baseJson, txns).append(".", "test", 0);
+  const grantSigned = signTxnFile(
+    grantCarrier, { key: founderKey.publicKey, grant: { seat: "nik", keys: [nikKey.publicKey] } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, grantSigned);
+  assert.equal(classifyRecord(readDir(dir).txns).kind, "signed");
+
+  // nik -- a granted MEMBER, not the founder -- signs a grant admitting "zz". "zz" sorts ABOVE
+  // "nik", and only the founder is exempt from the rank rule (spec §3a rule 1).
+  const { baseJson: b2, txns: t2 } = readDir(dir);
+  const badCarrier = new Client("nik", b2, t2).append(".", "test", 0);
+  const badGrant = signTxnFile(
+    badCarrier, { key: nikKey.publicKey, grant: { seat: "zz", keys: [mintKeypair().publicKey] } }, nikKey.privateKeyPem,
+  );
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, badGrant.name, badGrant.json);
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /rank rule|does not sort strictly below/);
+
+  // The door itself never writes -- confirming the record is exactly as the legit grant left it
+  // (birth + the one legit grant, nothing more) documents that this test's own actions performed
+  // no side-effecting write either.
+  assert.equal(readDir(dir).txns.length, 2);
+});
+
+// The grant ROUTE's own behavior is unaffected by M1's fix: `checkGrantRules` is a new, separate
+// function that `grantAtDoor` does not call (see its own comment in identity-door.ts). Proven
+// directly: the identical rank-violating grant, submitted through `grantAtDoor` itself, refuses
+// with the same sentence it always has.
+test("M1: grantAtDoor's own rank-rule refusal is unaffected by the new POST /txn grant check", () => {
+  const held = tmp("txn-door-grant-route-unaffected-");
+  const keysRoot = tmp("txn-door-grant-route-unaffected-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const founderKey = keyFor("julian", keysRoot);
+  const nikKey = keyFor("nik", keysRoot);
+  const { baseJson, txns } = readDir(dir);
+  const grantCarrier = new Client("julian", baseJson, txns).append(".", "test", 0);
+  const grantSigned = signTxnFile(
+    grantCarrier, { key: founderKey.publicKey, grant: { seat: "nik", keys: [nikKey.publicKey] } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, grantSigned);
+
+  const ctx = { resolveDir: (name: string) => (name === "notebook" ? { dir } : null) };
+  const result = grantAtDoor(ctx, keysRoot)({ record: "notebook", seat: "nik", grantee: "zz" });
+  assert.equal(result.ok, false);
+  if (result.ok) throw new Error("unreachable");
+  assert.match(result.refusal, /rank rule|does not sort strictly below/);
+});
