@@ -9,6 +9,7 @@ import {
   debugResetIdIndexSetCount,
 } from "./sumtree.js";
 import { arrayStore } from "./array-store.js";
+import { debugIdMapAllocCount, debugResetIdMapAllocCount } from "./id-hamt.js";
 import { debugLivenessKeyCount, debugResetLivenessKeyCount } from "./ops.js";
 import type { Run } from "./runs.js";
 
@@ -535,4 +536,24 @@ test("a delete spanning every leaf builds the delete-key set once, not once per 
   // O(ids + atoms) = ~2N. Rebuilding per leaf would be ~32N. 4N leaves generous room
   // for the fallback/window call sites without admitting a per-leaf rebuild.
   expect(debugLivenessKeyCount()).toBeLessThan(4 * N);
+});
+
+// The index update after a multi-leaf edit rewrites one entry per atom of every changed
+// leaf, and `IdMap.set` allocates a fresh frozen wrapper (plus two closures) per call --
+// so the per-atom loop it used to run allocated thousands of maps of which only the last
+// was ever observed. `setAll` folds them into one. Pinned as the RATIO the batching
+// exists to create: entries written scales with the edit, wrappers allocated does not.
+test("a multi-leaf edit allocates ONE idIndex map, not one per atom rewritten", () => {
+  const N = 2000; // >> LEAF_TARGET (64) -- a whole-document delete rewrites every leaf
+  const runs: Run[] = Array.from({ length: N }, (_, i) => text(pid("base", i), "x"));
+  const tree = sumTree(runs);
+  const deleteIds = Array.from({ length: N }, (_, i) => pid("base", i));
+
+  debugResetIdIndexSetCount();
+  debugResetIdMapAllocCount();
+  const deleted = tree.applySplice(deleteIds, [], pid("live", 0), "doc-start", []);
+
+  expect(deleted.liveLength()).toBe(0); // a cheap wrong answer is not what is being pinned
+  expect(debugIdIndexSetCount()).toBe(N); // every atom's entry really was rewritten...
+  expect(debugIdMapAllocCount()).toBe(1); // ...through a single folded write
 });

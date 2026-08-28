@@ -68,8 +68,19 @@ const makeLeaf = <V>(hash: number, key: string, value: V): LeafNode<V> =>
 const makeCollision = <V>(hash: number, entries: readonly (readonly [string, V])[]): CollisionNode<V> =>
   Object.freeze({ kind: "collision", hash, entries: Object.freeze([...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) });
 
+// The NODE is frozen; its `children` array deliberately is NOT. Freezing the array
+// was, on measurement, essentially the entire cost of this module: re-setting 12,932
+// entries (a whole-document edit on the homepage record) took 34.6ms with it and 7.7ms
+// without, and freezing the node object alone accounts for almost none of that. The
+// array's immutability is carried by the `readonly HamtNode<V>[]` type (which rejects
+// `children[i] = x` at compile time) and by the fact that no code outside this ~200-line
+// module can reach a node at all -- `IdMap` exposes only get/set/setAll, and `debugRoot`
+// is a test-only hatch. What `Object.freeze` was really guarding -- that a retained old
+// version is never disturbed by a later edit -- is pinned directly, by property, in
+// id-hamt.test.ts ("set is persistent", "structural sharing") and differential.test.ts
+// ("immutability: a retained old version is never mutated by later edits").
 const makeBranch = <V>(bitmap: number, children: readonly HamtNode<V>[]): BranchNode<V> =>
-  Object.freeze({ kind: "branch", bitmap, children: Object.freeze(children) });
+  Object.freeze({ kind: "branch", bitmap, children });
 
 const entriesOf = <V>(node: LeafNode<V> | CollisionNode<V>): (readonly [string, V])[] =>
   node.kind === "collision" ? [...node.entries] : [[node.key, node.value]];
@@ -167,6 +178,11 @@ const nodeSet = <V>(node: HamtNode<V> | undefined, key: string, value: V, hash: 
 export interface IdMap<V> {
   get(key: string): V | undefined;
   set(key: string, v: V): IdMap<V>;
+  // Fold many writes into ONE new IdMap. `set` allocates a fresh frozen wrapper (and
+  // two closures) per call, which is pure waste when a caller is applying thousands of
+  // writes and will only ever observe the last -- the sum-tree's index update after a
+  // multi-leaf edit is exactly that shape. Returns the SAME map when nothing changed.
+  setAll(entries: Iterable<readonly [string, V]>): IdMap<V>;
 }
 
 // Concrete shape returned by `makeIdMap`: adds a `root` field beyond the public
@@ -177,10 +193,26 @@ interface IdMapImpl<V> extends IdMap<V> {
   readonly root: HamtNode<V> | undefined;
 }
 
+// Test-only instrumentation: counts IdMap WRAPPER allocations, so a gate can assert a
+// batched index update allocates one map for the whole edit rather than one per atom
+// (i.e. that `setAll` is genuinely folding, not looping over `set`). Not part of any
+// public contract; same standing as sumtree.ts's debugBuildTreeCount.
+let idMapAllocCount = 0;
+export const debugIdMapAllocCount = (): number => idMapAllocCount;
+export const debugResetIdMapAllocCount = (): void => {
+  idMapAllocCount = 0;
+};
+
 const makeIdMap = <V>(root: HamtNode<V> | undefined): IdMap<V> => {
+  idMapAllocCount++;
   const impl: IdMapImpl<V> = Object.freeze({
     get: (key: string) => nodeGet(root, key, fnv1a(key), 0),
     set: (key: string, v: V) => makeIdMap(nodeSet(root, key, v, fnv1a(key), 0)),
+    setAll: (entries: Iterable<readonly [string, V]>) => {
+      let r = root;
+      for (const [k, v] of entries) r = nodeSet(r, k, v, fnv1a(k), 0);
+      return r === root ? impl : makeIdMap(r); // nothing moved — hand back the same map
+    },
     root,
   });
   return impl;
@@ -188,11 +220,8 @@ const makeIdMap = <V>(root: HamtNode<V> | undefined): IdMap<V> => {
 
 export const emptyIdMap = <V>(): IdMap<V> => makeIdMap<V>(undefined);
 
-export const idMapFromEntries = <V>(entries: Iterable<[string, V]>): IdMap<V> => {
-  let m = emptyIdMap<V>();
-  for (const [k, v] of entries) m = m.set(k, v);
-  return m;
-};
+export const idMapFromEntries = <V>(entries: Iterable<[string, V]>): IdMap<V> =>
+  emptyIdMap<V>().setAll(entries);
 
 // Test-only escape hatch: reach an `IdMap`'s root node to assert reference
 // equality on an untouched subtree after a `set` (the structural-sharing proof —

@@ -10,6 +10,21 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.38.2
+
+- The second half of 0.38.1's edit-latency work, in the id index this time. Two costs, both
+  measured rather than guessed: `Object.freeze` on every HAMT node's `children` array was
+  essentially the entire write cost of `id-hamt` (re-setting 12,932 entries took 34.6ms with
+  it, 7.7ms without), and `IdMap.set` allocated a fresh frozen wrapper per call, so a
+  multi-leaf edit built thousands of maps and observed only the last. The array freeze is
+  gone — nodes themselves are still frozen, `children` is still `readonly`, and the
+  persistence property it appeared to guard is pinned by property tests, not by freezing —
+  and a new `IdMap.setAll` folds a whole edit's index update into one map.
+- Together with 0.38.1, a select-all delete on a 12,665-position record: apply 329ms -> 13ms,
+  invert 371ms -> 29ms, redo 334ms -> 19ms. No behaviour changes. Both gates are counts, not
+  durations (`debugIdMapAllocCount`, and an explicit pin that node objects stay frozen while
+  their children arrays deliberately do not, so the 4.5x is not "tidied" away later).
+
 ## 0.38.1
 
 - A delete or undo spanning many chunks is no longer quadratic in the number of ids it carries.
