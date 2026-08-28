@@ -44,7 +44,8 @@ test("append accepts a bullet list and lays it out as list -> list-item markers"
 test("append accepts an ordered list and uses the ORDERED-LIST block type", () => {
   // Not a `list` marker carrying an `ordered` attribute. The M2.5 spec (§ 5.3) chose a
   // block type over an attribute so `blockTag` and the corrections table stay attribute-free;
-  // tools/md-import predates that decision and still emits the attribute form.
+  // The retired tools/md-import predated that decision and emitted the attribute form; that
+  // layout now survives only in the frozen corpus fixture `rich.base.json` (row 77).
   const c = fresh();
   c.append("1. first\n2. second\n", "test");
   assert.deepEqual(types(c), ["paragraph", "ordered-list", "list-item", "list-item"]);
