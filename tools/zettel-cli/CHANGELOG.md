@@ -18,6 +18,29 @@ now does what its help already said — visible bug fixes included. When in doub
   `view` refuses, naming the three valid values.
 - New MCP tool `zettel_find`: search a record's blocks and replies for a substring, mirroring the
   CLI's `find`. Read-only.
+- Nine new MCP write tools, each a thin wrapper over the same `Client` verbs and refusal rules the
+  CLI itself uses:
+  - `zettel_append` — append markdown at the document's end (`Client.append`'s own M2.5-subset
+    refusals apply unmodified).
+  - `zettel_revise` — replace a block's whole text by handle, mirroring `revise`'s legacy whole-block
+    form: refuses a block holding an island/inline object, is a no-op when the text is unchanged, and
+    reports every case where a delete lost to a higher-sorting seat's liveness stamp instead of
+    silently claiming success (`notRemoved` + `warning` in the receipt).
+  - `zettel_remove` — remove one block by handle, with the same survivor-honest receipt as `revise`.
+  - `zettel_resolve` / `zettel_reopen` — resolve or reopen a comment thread (by thread handle, or a
+    reply= handle inside it).
+  - `zettel_react` — react to a thread's opening comment or a reply inside it with an emoji
+    (four-argument form: thread, then the target within it; `value` defaults to `true`).
+  - `zettel_retract` — retract a whole thread or one reply, mirroring `retract`'s two positional
+    forms; any seat may retract any thread or reply (no ownership check — none exists at the model
+    layer either).
+  - `zettel_rule` — rule on a question card: choose an option by its block handle, deciding the
+    question and summoning its asker in a new thread; takes an optional `note`.
+  - `zettel_edit_reply` — edit a reply's text in place by thread handle and the reply's own handle.
+
+  Every deleting write (`revise`, `remove`) shares the same liveness stale-guard the CLI's `commit()`
+  choke point already enforces: an unwinnable delete refuses the whole write, before anything is
+  minted, naming the stamp's holder.
 
 ## 0.40.0
 
