@@ -494,7 +494,21 @@ export const parseMarkdownToParas = (md: string): ReplyInputBlock[] => {
   return out;
 };
 
-const imageMarkdown = (src: string, alt: string): string => {
+// ONE refusal for "you handed me nothing to write" (rows 80/82). It was thrown as a hardcoded
+// literal from TWO layers — here and `tools/zettel-cli/src/append.ts` — and the literal named
+// `append` even where the caller had typed another verb. It takes the caller-facing verb instead,
+// derived from the door the same way `blockedDeleteRefusal(blocked, door.split("/")[0])` does one
+// screen below. A door is `verb` or `verb/variant` (`append/markdown`, `revise/flags`), so the
+// segment before the slash is what the user typed.
+export const emptyMarkdownRefusal = (door: string): string =>
+  `zettel ${door.split("/")[0]!}: empty markdown`;
+
+// THE one place image markdown is constructed. EXPORTED (row 78) because the CLI's `zettel image`
+// door was hand-building the same string and getting neither the asset-path check nor the alt
+// escaping — and a bad alt did not merely arrive unescaped, it made the markdown malformed so no
+// image block was built at all: the record gained a paragraph of literal `![…](…)` text and the
+// imported asset was orphaned. A second construction site is how the two drifted; there is one now.
+export const imageMarkdown = (src: string, alt: string): string => {
   if (!/^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(src)) throw new Error("image: invalid asset path");
   return `![${alt.replace(/[\]\r\n]/g, " ").trim()}](${src})`;
 };
@@ -748,7 +762,7 @@ export class Client {
   ): TxnFile {
     refuseTables(markdown); // before parse: the parser would flatten a table into prose
     const blocks = parseMarkdown(markdown);
-    if (blocks.length === 0) throw new Error("zettel append: empty markdown");
+    if (blocks.length === 0) throw new Error(emptyMarkdownRefusal(door));
     validateForAppend(blocks);
     return this.commit((doc, alloc) => {
       let unwrapList = false;
@@ -983,7 +997,7 @@ export class Client {
   ): { file: TxnFile; insertedBlocks: number; preservedMarker: boolean; adopted?: Adoption } {
     refuseTables(markdown);
     const blocks = parseMarkdown(markdown);
-    if (blocks.length === 0) throw new Error("zettel revise: empty markdown");
+    if (blocks.length === 0) throw new Error(emptyMarkdownRefusal(door));
     validateForAppend(blocks);
 
     if (blocks.length === 1) {
@@ -1144,6 +1158,30 @@ export class Client {
   deleteRange(offset: number, count: number, door: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: tx({ origin: "delete", agent: this.agent }, spliceAt(doc, offset, count, undefined, undefined, undefined, alloc.alloc(1)[0]!)),
+      extra: null,
+    }), door, time).file;
+  }
+
+  // The MANY-range sibling of `deleteRange`, and whole-write is the whole reason it exists
+  // (row 79). `remove` over N handles used to call `deleteRange` in a loop, minting N
+  // transactions, so `commit`'s liveness stale-guard -- the refusal `remove` actually depends on
+  // -- fired per transaction: a block that could not win refused AFTER the earlier blocks were
+  // already on disk, under a receipt that said "Nothing was written". Measured before the fix:
+  // three handles, three transactions; and with the middle one stamped by a higher-sorting seat,
+  // exit 1 with "Nothing was written" on stderr and one tombstone written anyway.
+  //
+  // One transaction means the guard sees every delete together and refuses all or none. Every
+  // range resolves against the SAME `doc` inside one `commit` callback, so callers pass offsets
+  // from a single materialization and must NOT pre-sort to compensate for shifting -- there is no
+  // shifting to compensate for.
+  deleteRanges(ranges: readonly { offset: number; count: number }[], door: string, time?: number): TxnFile {
+    if (ranges.length === 0) throw new Error("deleteRanges: no ranges");
+    return this.commit((doc, alloc) => ({
+      txn: tx(
+        { origin: "delete", agent: this.agent },
+        ...ranges.flatMap(({ offset, count }) =>
+          spliceAt(doc, offset, count, undefined, undefined, undefined, alloc.alloc(1)[0]!)),
+      ),
       extra: null,
     }), door, time).file;
   }

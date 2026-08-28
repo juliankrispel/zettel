@@ -5,6 +5,9 @@ import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client } from "@zettel/collaboration";
+import { readDir, writeTxn } from "../src/doc-io.ts";
+import { bodyReadings } from "../src/reading.ts";
 
 // `remove` taking MORE THAN ONE handle. The point is not ergonomics: one `remove` pays a full
 // reading construction, which on a real record is seconds (measured 7.6s on
@@ -167,4 +170,53 @@ test("a single handle still behaves exactly as before", () => {
   assert.match(result.stdout, /removed bytes follow:\n/);
   assert.ok(result.stdout.endsWith("delta"), `payload owns EOF, got ${JSON.stringify(result.stdout.slice(-40))}`);
   assert.deepEqual(survivingText(r.rows()), ["alpha", "bravo", "charlie", "echo", "foxtrot", "golf", "hotel"]);
+});
+
+// ---- Row 79: whole-write ---------------------------------------------------------------
+//
+// `remove` resolved every handle before writing any of them (the tests above prove that), but it
+// still MINTED one transaction per block. `commit`'s liveness stale-guard — the refusal `remove`
+// actually depends on — therefore fired per transaction, so a block whose delete could not win
+// refused AFTER the earlier blocks were already on disk, in an append-only record, unrepairable
+// by the seat that did it.
+//
+// Note what the older gate above could not see: `assert.ok(r.txnCount() > before)` is true for
+// one transaction and true for five. Cardinality was invisible, which is how N-writes survived a
+// suite that reads like it covers `remove` thoroughly.
+
+test("many handles cost ONE transaction, not one per handle", () => {
+  const r = seed("one-txn");
+  const before = r.txnCount();
+  r.run(["remove", r.record, r.handleFor("bravo"), r.handleFor("delta"), r.handleFor("foxtrot")]);
+  assert.equal(r.txnCount() - before, 1, "three blocks removed, one transaction written");
+  assert.deepEqual(survivingText(r.rows()), ["alpha", "charlie", "echo", "golf", "hotel"]);
+});
+
+test("a delete blocked mid-list removes NOTHING — the whole write refuses", () => {
+  const r = seed("blocked-mid-list");
+  // Seat "zzz" sorts above this harness's "agent/remove-many-test", so a delete it immediately
+  // undoes leaves every position of `delta` stamped by a seat we can never outrank — a stamp no
+  // counter can beat. Same recipe as write-survivors.test.ts / builder-is-the-only-refuser.ts,
+  // reused rather than reinvented; it goes around the CLI on purpose, because it is SEEDING a
+  // concurrent stamp this single-process harness cannot otherwise construct.
+  const delta = r.handleFor("delta");
+  const { baseJson, txns } = readDir(r.record);
+  const c = new Client("zzz", baseJson, txns);
+  const row = bodyReadings(c.doc).find((x) => x.handle === delta);
+  assert.ok(row, "watermark: delta must be live before stamping it");
+  writeTxn(r.record, c.deleteRange(row.markerOffset, row.to - row.markerOffset, "test", 1));
+  const undone = c.undo("test", 2);
+  if (undone === null || "barrier" in undone) throw new Error("watermark: the delete must be undoable");
+  writeTxn(r.record, undone.file);
+
+  const before = r.txnCount();
+  const textBefore = survivingText(r.rows());
+  // bravo and foxtrot are freely removable; delta is not. Before row 79 this removed bravo,
+  // then refused on delta, leaving bravo gone forever.
+  const result = r.capture(["remove", r.record, r.handleFor("bravo"), delta, r.handleFor("foxtrot")]);
+
+  assert.notEqual(result.status, 0, `must refuse, got stdout ${JSON.stringify(result.stdout)}`);
+  assert.match(result.stderr, /Nothing was written/);
+  assert.equal(r.txnCount(), before, "a refused whole-write mints no transaction");
+  assert.deepEqual(survivingText(r.rows()), textBefore, "every block survives, including bravo");
 });

@@ -493,6 +493,14 @@ const settleCommand = (opts: { dir: string; seat: string; base: string | null })
 // document and puts it where a session is most likely to stop: directly under every answer/reply.
 // A zero is deliberately only "ready to settle": assignment completion needs an explicit claim
 // from the agent, because prose such as "I'll implement this" cannot be inferred by the CLI.
+// ONE template for the not-settled headline (row 81). It was rendered independently by
+// `printInteractionReceipt` (from `owed.length`) and by `cmdSettle` (from
+// `status.unansweredCount`) — two byte-identical literals fed by two derivations of the same
+// number, which is exactly how two wordings drift apart. The lines that FOLLOW this one still
+// differ by design: the receipt points at `read --unanswered`, `settle` renders the list.
+const interactionNotSettledLine = (unanswered: number, seat: string): string =>
+  `interaction not settled: ${unanswered} unanswered for ${seat}`;
+
 const printInteractionReceipt = (
   dir: string,
   seat: string,
@@ -501,7 +509,7 @@ const printInteractionReceipt = (
 ): void => {
   const owed = unansweredFor(doc, seat);
   if (owed.length > 0) {
-    console.log(`interaction not settled: ${owed.length} unanswered for ${seat}`);
+    console.log(interactionNotSettledLine(owed.length, seat));
     console.log(`next: ${cliInvocation()} --agent ${shellQuote(seat)} read ${shellQuote(dir)} --unanswered`);
     return;
   }
@@ -876,8 +884,18 @@ const cmdRemove = (dir: string, handles: readonly string[], message: string | nu
     .map((block) => ({ block, bytes: text.slice(block.from, block.to) }))
     .sort((a, b) => b.block.markerOffset - a.block.markerOffset);
 
-  for (const { block } of removals) {
-    const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, "remove", Date.now());
+  // ONE transaction for every handle (row 79). This was a loop minting one transaction per block,
+  // so `commit`'s liveness stale-guard fired per block and a delete that could not win refused
+  // AFTER its predecessors were already on disk -- while stderr said "Nothing was written".
+  // `deleteRanges` resolves every range against one `doc` inside a single commit, so the guard
+  // sees them together and refuses all or none. The descending sort above is kept because the
+  // echo below still reads per block, but it no longer carries correctness: nothing shifts.
+  {
+    const file = c.deleteRanges(
+      removals.map(({ block }) => ({ offset: block.markerOffset, count: block.to - block.markerOffset })),
+      "remove",
+      Date.now(),
+    );
     writeTxn(dir, withTxnMessage(file, message));
     // `remove` lies in exactly the same way `revise` did, and the field incident proves it: the
     // block whose removal this receipt announced is still in the reading, because 632 of the 838
@@ -1005,7 +1023,7 @@ const cmdSettle = async (dir: string, butler: string | null, json: boolean): Pro
   if (!status.settled) {
     if (json) console.log(JSON.stringify(status));
     else {
-      console.log(`interaction not settled: ${status.unansweredCount} unanswered for ${seat}`);
+      console.log(interactionNotSettledLine(status.unansweredCount, seat));
       console.log(renderUnanswered(owed, seat));
     }
     // 10 is the documented "work remains" result. Operational failures still use 1 through the
@@ -1453,9 +1471,12 @@ const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expec
 const isMisplacedSurgicalReviseOption = (value: string): boolean =>
   SURGICAL_REVISE_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
 
-const IMAGE_PLACEMENT_OPTIONS = ["--before", "--after"] as const;
-const isMisplacedImagePlacementOption = (value: string): boolean =>
-  IMAGE_PLACEMENT_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
+// The placement pair, shared by `image` and `append` (row 62 gave append its guard). Named for
+// the flags, not for one door: a predicate called "Image" that `append` also calls is the same
+// wrong-verb-naming class this sweep exists to close.
+const PLACEMENT_OPTIONS = ["--before", "--after"] as const;
+const isMisplacedPlacementOption = (value: string): boolean =>
+  PLACEMENT_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
 
 // TEXT_AFTER.append = 2 (verb, dir), so `--blocks` typed AFTER <dir> is never option-scanned --
 // it reaches here as an ordinary positional, indistinguishable from prose except by spelling.
@@ -1965,6 +1986,16 @@ const main = async (): Promise<void> => {
         "zettel append: --blocks must come before <dir>; move it and its value before the record " +
         "path. Nothing was written.",
       );
+    }
+    // Row 62: the same hole as `--blocks`, for `append`'s OWN placement flags. `revise` refuses
+    // its misplaced options and `image` refuses this exact pair; `append` was the one door left,
+    // so `zettel append <dir> --before X "text"` exited 0 with the literal flag written into an
+    // append-only record as prose, where it can never be edited out.
+    else if (rest[0] !== undefined && isMisplacedPlacementOption(rest[0])) {
+      throw new Error(
+        `zettel append: ${rest[0].split("=")[0]} must come before <dir>; move it and its value ` +
+        "before the record path. Nothing was written.",
+      );
     } else {
       cmdAppend(dir, text(0), requireAgent(dir), {
         before: APPEND_BEFORE,
@@ -1983,7 +2014,7 @@ const main = async (): Promise<void> => {
   else if (verb === "image") {
     warnIfUnbootstrapped(verb, dir);
     if (!rest[0]) usage();
-    else if (rest[1] !== undefined && isMisplacedImagePlacementOption(rest[1])) {
+    else if (rest[1] !== undefined && isMisplacedPlacementOption(rest[1])) {
       throw new Error(
         `image: ${rest[1]} must precede <dir>; move it and its block handle before the record ` +
         "path. Nothing was written.",

@@ -268,7 +268,11 @@ const REMOVE: readonly Scenario[] = [
     verb: "remove", name: "success-multi",
     seed: [init(), append("first"), append("second")],
     act: step(["remove", DIR, "$BLOCK:1", "$BLOCK:2"], "julian"),
-    expectedDoors: ["remove", "remove"],
+    // ONE door, not two: row 79 made `remove` whole-write, so N handles mint one transaction
+    // instead of one per handle. This census was `["remove", "remove"]` and is the second gate
+    // that caught the shape change independently of the golden bytes — changed deliberately,
+    // with the receipt, never to make a red go away.
+    expectedDoors: ["remove"],
   },
   {
     verb: "remove", name: "refuse-duplicate-handle",

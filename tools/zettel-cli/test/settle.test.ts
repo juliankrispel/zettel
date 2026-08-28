@@ -130,3 +130,37 @@ test("settle needs an exact seat and states its conversational limit", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Row 81: the not-settled headline had TWO templates — `printInteractionReceipt` rendered it from
+// `owed.length`, `cmdSettle` from `status.unansweredCount` — two byte-identical literals fed by
+// two derivations of the same number. Duplication is not directly observable, so this gate asserts
+// the property the duplication threatened: BOTH surfaces say the same sentence for the same state.
+// A future edit to one template alone reddens here.
+test("the not-settled headline is identical from `answer`'s receipt and from `settle`", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-settle-one-template-"));
+  const dir = join(root, "one-template.zettel");
+  try {
+    assert.equal(run(root, ["init", dir], "julian").code, 0);
+    for (const label of ["alpha", "bravo"]) {
+      assert.equal(run(root, ["append", dir, label], "julian").code, 0);
+    }
+    const opened = ["alpha", "bravo"].map((l) => openMention(root, dir, blockHandle(root, dir, l), `${l}?`));
+
+    // Answer one of two: both surfaces must now report exactly "1 unanswered".
+    const answered = run(root, ["answer", dir, opened[0]!.wake, "alpha answered"], ME);
+    assert.equal(answered.code, 0, answered.out);
+
+    const settled = run(root, ["settle", dir], ME);
+    assert.equal(settled.code, 10, settled.out);
+
+    const headline = (out: string): string => {
+      const line = out.split("\n").find((l) => l.startsWith("interaction not settled:"));
+      assert.ok(line, `no headline in: ${JSON.stringify(out)}`);
+      return line;
+    };
+    assert.equal(headline(answered.out), headline(settled.out));
+    assert.equal(headline(settled.out), `interaction not settled: 1 unanswered for ${ME}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

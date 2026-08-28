@@ -1,4 +1,4 @@
-import { Client, listDepthOf } from "@zettel/collaboration";
+import { Client, listDepthOf, emptyMarkdownRefusal } from "@zettel/collaboration";
 import { txnFromJson } from "@zettel/collaboration";
 import type { TxnFile } from "@zettel/collaboration";
 import { serializePositionId, type Doc } from "@zettel/model";
@@ -87,7 +87,9 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
       "zettel append: --blocks and markdown text are two doors to one verb; pass one. Nothing was written.",
     );
   }
-  if (blocksInput === null && !hasMarkdown) throw new Error("zettel append: empty markdown");
+  // Rows 80/82: the shared refusal, naming the verb the caller typed. This literal used to be
+  // duplicated here and in client-core, and both copies said "append" whatever door was used.
+  if (blocksInput === null && !hasMarkdown) throw new Error(emptyMarkdownRefusal(opts.door));
 
   const { baseJson, txns } = readDir(dir);
   const client = new Client(seat, baseJson, txns);

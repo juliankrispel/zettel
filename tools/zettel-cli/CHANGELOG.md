@@ -10,6 +10,24 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.39.0
+
+- `remove` over several handles now writes **one transaction**, not one per handle. This matters
+  beyond tidiness: the liveness guard that refuses a delete you cannot win fired per transaction,
+  so a blocked handle in the middle refused *after* the earlier handles were already written — in
+  an append-only record, under a receipt that said `Nothing was written.` It now refuses all or
+  none. Scripts counting transaction files per `remove` will see a different number; the
+  single-handle form is byte-identical.
+- `append` refuses a `--before` / `--after` typed after `<dir>` instead of writing the flag into
+  the record as prose. `revise` and `image` already refused theirs; `append` was the last hole.
+- `zettel image` now builds its markdown through the same sanitizer the browser uses. A `]` or a
+  newline in the alt text used to make the markdown malformed, so **no image block was created at
+  all** — the record got a paragraph of literal `![…](…)` text, the imported asset was left
+  orphaned, and the receipt reported success.
+- The "empty markdown" refusal and the "interaction not settled" receipt line each had two
+  independent copies; each is now rendered once. The empty-markdown refusal names the verb you
+  typed rather than always saying `append`.
+
 ## 0.38.2
 
 - The second half of 0.38.1's edit-latency work, in the id index this time. Two costs, both
