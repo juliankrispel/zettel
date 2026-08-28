@@ -11,21 +11,52 @@ const founder = mintKeypair();
 const birthOf = (seat: string, kp = founder): F =>
   signTxnFile(new Client(seat, base).birth("test/fold", 0), { key: kp.publicKey, grant: { seat, keys: [kp.publicKey] } }, kp.privateKeyPem);
 
-// A follow-up write by `seat` using `kp`, seq high enough to sort after birth.
-const writeBy = (seat: string, kp: { publicKey: string; privateKeyPem: string }, seq = 5): F => {
+// A follow-up write by `seat` using `kp`, seq high enough to sort after birth. `label` (task-2
+// fix-round minor) lets two writes from the SAME seat carry distinct markdown, hence distinct
+// allocator ranges, hence distinct file names — a real directory can't produce two files with
+// the same name, so a fixture that does is a degenerate case classifyRecord's name-keyed maps
+// don't need to handle (see identity-fold review, Minor 2/3).
+const writeBy = (seat: string, kp: { publicKey: string; privateKeyPem: string }, seq = 5, label = ""): F => {
   const c = new Client(seat, base);
-  const f = c.append("hello from " + seat, "test/fold", 0);
+  const f = c.append("hello from " + seat + label, "test/fold", 0);
   const bumped = { name: f.name, json: f.json.replace(/"seq":\s*\d+/, `"seq": ${seq}`) };
   return signTxnFile(bumped, { key: kp.publicKey }, kp.privateKeyPem);
 };
 
 // Note (task-2 adaptation, per controller ruling): the brief's grantBy contained a no-op
 // `.replace(granter, granter)` on the filename — dropped here since it changes nothing.
-const grantBy = (granter: string, granterKp: { publicKey: string; privateKeyPem: string }, grantee: string, granteeKey: string, seq = 3): F => {
+//
+// `carrier` (task-2 fix-round addition, same reasoning as writeBy's `label`): two grantBy calls
+// from the SAME granter default to identical carrier text "." and therefore an identical
+// allocator range and file NAME, silently colliding in classifyRecord's name-keyed maps — a
+// fixture artifact a real directory can't produce. Existing call sites keep the default (no
+// behavior change); new fixtures where one granter issues two grants pass distinct carriers.
+const grantBy = (
+  granter: string, granterKp: { publicKey: string; privateKeyPem: string }, grantee: string, granteeKey: string,
+  seq = 3, carrier = ".",
+): F => {
   const c = new Client(granter, base);
-  const f = c.append(".", "test/fold", 0); // carrier txn; the grant rides the envelope
+  const f = c.append(carrier, "test/fold", 0); // carrier txn; the grant rides the envelope
   const bumped = { name: f.name, json: f.json.replace(/"seq":\s*\d+/, `"seq": ${seq}`) };
   return signTxnFile(bumped, { key: granterKp.publicKey, grant: { seat: grantee, keys: [granteeKey] } }, granterKp.privateKeyPem);
+};
+
+// Like grantBy, but with an EXPLICIT name and range — for hand-crafting a canonical-order tie
+// (task-2 review Finding 2): a real Client can't emit two files with the same (seq, agent,
+// from-counter) triple, but nothing validates that on read, and a hostile/careless member could
+// hand-write overlapping-range files. `name` is set independently of the natural allocator name
+// so two crafted files can coexist in one record (real filenames are unique by construction; the
+// crafted ones here stand in for that).
+const grantAt = (
+  granter: string, granterKp: { publicKey: string; privateKeyPem: string }, grantee: string, granteeKey: string,
+  seq: number, range: string, name: string,
+): F => {
+  const c = new Client(granter, base);
+  const f = c.append(".", "test/fold", 0);
+  const edited = f.json
+    .replace(/"range":"[^"]*"/, `"range":"${range}"`)
+    .replace(/"seq":\s*\d+/, `"seq": ${seq}`);
+  return signTxnFile({ name, json: edited }, { key: granterKp.publicKey, grant: { seat: grantee, keys: [granteeKey] } }, granterKp.privateKeyPem);
 };
 
 const shuffles = <T>(xs: readonly T[], n = 20): T[][] => {
@@ -95,8 +126,8 @@ test("one seat one key: concurrent conflicting grants — canonical-order first 
     grantBy("julian", founder, "nik", nik.publicKey, 3),
     grantBy("julian", founder, "cc/x", k1.publicKey, 4),   // canonical earlier (seq 4)
     grantBy("nik", nik, "cc/x", k2.publicKey, 5),          // conflicting later binding
-    writeBy("cc/x", k1, 7),                                // signed by the WINNING key
-    writeBy("cc/x", k2, 8),                                // signed by the losing key
+    writeBy("cc/x", k1, 7, " (k1)"),                       // signed by the WINNING key
+    writeBy("cc/x", k2, 8, " (k2)"),                       // signed by the losing key — distinct label so the two writes don't share a filename
   ];
   const r = classifyRecord(set);
   expect(r.kind).toBe("signed");
@@ -112,6 +143,7 @@ test("self-grants only at birth: a member re-binding their own seat is not chain
   const fresh = mintKeypair();
   const set = [birthOf("julian"), grantBy("julian", founder, "julian", fresh.publicKey, 3)];
   const r = classifyRecord(set);
+  expect(r.kind).toBe("signed"); // hard assertion (task-2 fix-round minor): no vacuous pass below
   if (r.kind === "signed") expect(r.quarantined.map((q) => q.reason).join(" ")).toMatch(/self|rotation|birth/i);
 });
 
@@ -144,5 +176,113 @@ test("wrong-key signature quarantines loudly with the rule named (tracer arm c)"
   const forged = signTxnFile(new Client("julian", base).append("forged", "test/fold", 0), { key: nik.publicKey }, nik.privateKeyPem);
   const bumped = { name: forged.name, json: forged.json }; // julian's seat, nik's unauthorized key
   const r = classifyRecord([birthOf("julian"), bumped]);
+  expect(r.kind).toBe("signed"); // hard assertion (task-2 fix-round minor): no vacuous pass below
   if (r.kind === "signed") expect(r.quarantined.map((q) => q.reason).join(" ")).toMatch(/key|authorized/i);
+});
+
+// --- Fix round 1: task-2 review Finding 1 (rule 2 must be GLOBAL, not per-pass) ---
+
+test("rule 2 is GLOBAL, not per-pass: a later-checkable but canonically-earlier grant still wins (review Finding 1)", () => {
+  const mid = mintKeypair(); const k1 = mintKeypair(); const k2 = mintKeypair();
+  // cc/mid grants cc/a -> k1 at seq 2 (canonically earliest binding for cc/a) — but cc/mid
+  // itself isn't authorized until g3 lands, so this grant isn't CHECKABLE until a second pass.
+  const g1 = grantBy("cc/mid", mid, "cc/a", k1.publicKey, 2);
+  // julian (founder) grants cc/a -> k2 at seq 3 (canonically LATER) — but julian is authorized
+  // from birth, so this is checkable immediately, in pass 1. A per-pass-only fold picks this as
+  // cc/a's winner right away and never revisits it — the exact bug the review found.
+  // (Distinct carrier text on g2/g3: julian issues both, and identical carrier text would give
+  // them the identical file name — the same collision class writeBy's `label` avoids above.)
+  const g2 = grantBy("julian", founder, "cc/a", k2.publicKey, 3, "to-cc/a");
+  const g3 = grantBy("julian", founder, "cc/mid", mid.publicKey, 4, "to-cc/mid"); // authorizes cc/mid
+  const w1 = writeBy("cc/a", k1, 7, " (k1)");
+  const w2 = writeBy("cc/a", k2, 8, " (k2)");
+  const set = [birthOf("julian"), g1, g2, g3, w1, w2];
+  const r = classifyRecord(set);
+  expect(r.kind).toBe("signed");
+  if (r.kind !== "signed") return;
+  // The spec's rule is unconditional canonical-first, not "first discovered": g1/k1 (seq 2)
+  // must win over g2/k2 (seq 3) even though g2 was checkable a full pass earlier.
+  expect(r.authorized.get("cc/a")).toEqual([k1.publicKey]);
+  expect(r.valid.has(g1.name)).toBe(true);
+  expect(r.valid.has(w1.name)).toBe(true);
+  expect(r.quarantined.some((q) => q.name === g2.name)).toBe(true);
+  expect(r.quarantined.some((q) => q.name === w2.name)).toBe(true);
+  const canon = JSON.stringify(r);
+  for (const p of shuffles(set, 10)) expect(JSON.stringify(classifyRecord(p))).toBe(canon);
+});
+
+test("cascade: a rule-2 restart re-resolves a downstream grant made by the losing key (review Finding 1's named hazard)", () => {
+  const mid = mintKeypair();
+  const k1 = mintKeypair(); // cc/mid's grant to cc/a — the TRUE (canonically earliest) winner
+  const k2 = mintKeypair(); // julian's grant to cc/a — the per-pass-only trap, must lose
+  const k3 = mintKeypair(); // seat "b", granted by the LOSING key — must end up unauthorized
+  const k4 = mintKeypair(); // seat "c", granted by the WINNING key — must end up authorized
+
+  const g1 = grantBy("cc/mid", mid, "cc/a", k1.publicKey, 2);
+  const g2 = grantBy("julian", founder, "cc/a", k2.publicKey, 3, "to-cc/a");
+  const g3 = grantBy("julian", founder, "cc/mid", mid.publicKey, 4, "to-cc/mid");
+  // Downstream grant SIGNED BY THE LOSING KEY: if cc/a's provisional (wrong) binding to k2 were
+  // left standing, this would wrongly authorize "b". Under the fix it must never resolve, since
+  // authorized["cc/a"] converges to [k1], not [k2]. (Distinct-LENGTH carrier text from gWinner
+  // below — same granter cc/a issues both, and same-LENGTH text allocates the same range, which
+  // collides on file name just as readily as identical text does; "to-b"/"to-c" both being 4
+  // chars is exactly this trap, caught only by running the fixture and inspecting the names.)
+  const gLoser = grantBy("cc/a", k2, "b", k3.publicKey, 9, "granting to b");
+  // Downstream grant signed by the TRUE winning key: must resolve once cc/a converges to k1.
+  const gWinner = grantBy("cc/a", k1, "c", k4.publicKey, 10, "c");
+  const wLoser = writeBy("b", k3, 11);
+  const wWinner = writeBy("c", k4, 12);
+
+  const set = [birthOf("julian"), g1, g2, g3, gLoser, gWinner, wLoser, wWinner];
+  const r = classifyRecord(set);
+  expect(r.kind).toBe("signed");
+  if (r.kind !== "signed") return;
+
+  expect(r.authorized.get("cc/a")).toEqual([k1.publicKey]);
+
+  // The cascade: the restart that corrects cc/a's binding must also un-authorize everything
+  // that only the DISCREDITED key had granted — "the downstream grant must re-resolve".
+  expect(r.authorized.has("b")).toBe(false);
+  expect(r.valid.has(gLoser.name)).toBe(false);
+  expect(r.valid.has(wLoser.name)).toBe(false);
+  expect(r.quarantined.some((q) => q.name === gLoser.name)).toBe(true);
+  expect(r.quarantined.some((q) => q.name === wLoser.name)).toBe(true);
+
+  // ...while the grant signed under the TRUE winning key resolves normally.
+  expect(r.authorized.get("c")).toEqual([k4.publicKey]);
+  expect(r.valid.has(gWinner.name)).toBe(true);
+  expect(r.valid.has(wWinner.name)).toBe(true);
+
+  // "From-scratch" comparison (review's own phrasing): an uncontested record that grants cc/a
+  // directly with the winning key — no rule-2 contention to resolve at all — must reach the
+  // SAME downstream state for the shared gWinner/wWinner files as the contested-and-restarted
+  // record above. This is the proof that the restart converges to what an uncontested fold
+  // would have produced, not to some restart-specific artifact.
+  const clean = classifyRecord([birthOf("julian"), grantBy("julian", founder, "cc/a", k1.publicKey, 3), gWinner, wWinner]);
+  expect(clean.kind).toBe("signed");
+  if (clean.kind !== "signed") return;
+  expect(clean.authorized.get("c")).toEqual(r.authorized.get("c"));
+  expect(clean.valid.has(gWinner.name)).toBe(r.valid.has(gWinner.name));
+  expect(clean.valid.has(wWinner.name)).toBe(r.valid.has(wWinner.name));
+});
+
+// --- Fix round 1: task-2 review Finding 2 (canonical order must be total, never leak arrival order) ---
+
+test("canonical order is total: a tie on (seq, agent, from-counter) breaks on the full range string, not arrival order (review Finding 2)", () => {
+  const k1 = mintKeypair(); const k2 = mintKeypair();
+  // Two hand-crafted julian-signed grants for cc/a, same seq, same agent, same from-counter (90)
+  // — an identical (seq, agent, from-counter) triple — but different full range strings and
+  // different names, exactly as two independently-arriving files could never coincide in a real
+  // directory but nothing on read enforces that.
+  const gA = grantAt("julian", founder, "cc/a", k1.publicKey, 3, "90", "julian.90.json");
+  const gB = grantAt("julian", founder, "cc/a", k2.publicKey, 3, "90-91", "julian.90-91.json");
+  const set = [birthOf("julian"), gA, gB];
+  const r = classifyRecord(set);
+  expect(r.kind).toBe("signed");
+  if (r.kind !== "signed") return;
+  // "90" is a strict prefix of "90-91", so it sorts first — gA/k1 must be the canonical-first
+  // winner, deterministically, regardless of which order the two files arrive in.
+  expect(r.authorized.get("cc/a")).toEqual([k1.publicKey]);
+  const canon = JSON.stringify(r);
+  for (const p of shuffles(set, 20)) expect(JSON.stringify(classifyRecord(p))).toBe(canon);
 });

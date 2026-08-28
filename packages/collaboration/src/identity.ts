@@ -150,8 +150,12 @@ export const signTxnFile = (
 // txn set unsigned (case 3), a tampered/deleted-birth denial (case 2), or a signed record with a
 // live trust chain (case 1) — and, for case 1, computes chain validity as a least fixpoint over
 // grant edges. Every step below is a function of the SET; the only order consulted anywhere is
-// the canonical total order (seq, agent, from-counter), itself a set property, and only where
-// the spec names it: choosing the founding txn, and rule 2's one-seat-one-key tiebreak.
+// the canonical total order (seq, agent, from-counter, full range, name), itself a set property,
+// and only where the spec names it: choosing the founding txn, and rule 2's one-seat-one-key
+// tiebreak. Rule 2 is GLOBAL over the settled closure (task-2 review Finding 1 — the brief's own
+// "per pass" reading was overruled by the controller: the spec's "canonically first wins" is
+// unconditional, not scoped to a fixpoint pass). See `classifyRecord`'s case-1 branch below for
+// the closure-then-global-adjudication mechanism and its termination argument.
 
 export type RecordClass =
   | { readonly kind: "unsigned"; readonly skipped: readonly { readonly name: string; readonly reason: string }[] }
@@ -178,9 +182,14 @@ const SELF_GRANT_REASON = (agent: string): string =>
   `identity: a self-grant by ${agent} after the founding transaction is not chain-valid — ` +
   "self-grants exist only at birth; re-binding your own seat is rotation, which is deferred (spec §3a rule 3).";
 
+// Deliberately NOT directional ("earlier"/"later"): task-2 review Finding 1 caught a version of
+// this message claiming the standing binding was earlier when, under the per-pass bug, it
+// sometimes wasn't. The true relationship (the winner IS the global canonical-first, always) is
+// stated once, without leaning on the specific loser's own position.
 const ONE_KEY_REASON = (seat: string): string =>
-  `identity: grant to ${seat} conflicts with an earlier canonical binding for that seat — ` +
-  "one seat, one key; a seat, once bound, is bound (spec §3a rule 2).";
+  `identity: grant to ${seat} does not carry the canonically-first binding for that seat — one ` +
+  "seat, one key; among every grant that is chain-valid but for this rule, the canonically-first " +
+  "one wins (spec §3a rule 2).";
 
 const KEY_LENGTH_REASON = (seat: string, n: number): string =>
   `identity: grant to ${seat} carries ${n} keys, not exactly one — one seat, one key (spec §3a rule 2).`;
@@ -193,6 +202,9 @@ const SIGNATURE_REASON = (name: string, reason: string): string =>
   `identity: ${name} does not chain-validate — signature check failed (${reason}).`;
 
 const TV0_IN_SIGNED_REASON = "identity: a tv:0 transaction in a signed record is not chain-valid.";
+
+const TV1_IN_UNSIGNED_REASON =
+  "`tv:1` transaction in an unsigned record — skipped: signing is a birth property";
 
 const PARSE_FAILURE_REASON = (err: string | undefined): string =>
   `identity: cannot parse envelope (${err ?? "unknown error"}).`;
@@ -225,15 +237,23 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     }
   });
 
-  // The canonical total order — (seq, agent, from-counter) — a pure function of the parsed
-  // set, never of the `txns` array's arrival order. Files that fail to parse at all sort last
-  // (they cannot found a record and are opaque quarantine candidates in a signed one).
-  const orderKey = (p: Parsed): readonly [number, string, number] =>
-    p.env === null ? [Number.MAX_SAFE_INTEGER, p.name, 0] : [p.env.seq, p.env.agent, fromCounter(p.env.range)];
+  // The canonical total order — (seq, agent, from-counter), extended with the full `range`
+  // string and the file name as deterministic tail keys (task-2 review Finding 2: without them,
+  // a tie on the first three components fell through to `Array.prototype.sort`'s stability,
+  // which silently preserves the `txns` array's ARRIVAL order — exactly the leak the spec's
+  // convergence promise forbids. Two hand-crafted files can share `(seq, agent, from-counter)`
+  // while differing in the full range or the name; both are set properties, so the order stays
+  // total and arrival-free). A pure function of the parsed set. Files that fail to parse at all
+  // sort last (they cannot found a record and are opaque quarantine candidates in a signed one).
+  const orderKey = (p: Parsed): readonly [number, string, number, string, string] =>
+    p.env === null
+      ? [Number.MAX_SAFE_INTEGER, p.name, 0, "", p.name]
+      : [p.env.seq, p.env.agent, fromCounter(p.env.range), p.env.range, p.name];
+  const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   const sorted = [...parsed].sort((a, b) => {
     const ka = orderKey(a);
     const kb = orderKey(b);
-    return ka[0] - kb[0] || (ka[1] < kb[1] ? -1 : ka[1] > kb[1] ? 1 : 0) || ka[2] - kb[2];
+    return ka[0] - kb[0] || cmp(ka[1], kb[1]) || ka[2] - kb[2] || cmp(ka[3], kb[3]) || cmp(ka[4], kb[4]);
   });
   // Canonical position of every file by name — used ONLY for rule 2's tiebreak, never to walk
   // the set in any other order.
@@ -245,14 +265,19 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
   const first = sorted[0]!;
 
   // Case 3: the record is unsigned iff its canonically-first txn is tv:0 (or unparseable — an
-  // unparseable first file cannot be a chain-valid founding self-grant either).
+  // unparseable first file cannot be a chain-valid founding self-grant either). `first.env ===
+  // null` can only happen when EVERY file failed to parse (any parseable file, having a finite
+  // seq, would sort ahead of every unparseable one and become `first` instead) — an all-junk
+  // set. Named per file (review Minor 2: an all-junk set previously classified as `unsigned`
+  // with an EMPTY `skipped`, naming nothing — loud-never-silent per ADR 021 applies here too).
   if (first.env === null || first.env.tv === 0) {
+    const allJunk = first.env === null;
     const skipped = byPosition(
       parsed
-        .filter((p) => p !== first && p.env !== null && p.env.tv === 1)
+        .filter((p) => (allJunk ? p.env === null : p !== first && p.env !== null && p.env.tv === 1))
         .map((p) => ({
           name: p.name,
-          reason: "`tv:1` transaction in an unsigned record — skipped: signing is a birth property",
+          reason: p.env === null ? PARSE_FAILURE_REASON(p.err) : TV1_IN_UNSIGNED_REASON,
         })),
     );
     return { kind: "unsigned", skipped };
@@ -271,122 +296,206 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     };
   }
 
-  // Case 1: signed record. The fixpoint fold (spec §3).
+  // Case 1: signed record. Chain validity is the least fixpoint of spec §3; rule 2 (one seat,
+  // one key) is a GLOBAL property of the settled closure, not a per-pass artifact (task-2
+  // review Finding 1 — the brief's own "collect candidates per seat... per pass" comment
+  // diverges from §3a rule 2's unconditional "the one that comes first in the canonical total
+  // order wins"; the controller ruled the spec wins). Fix: closure-then-global-adjudication,
+  // iterated to a fixed point over `pins` (seat -> the globally-true winning key, once found).
+  //
+  // `runClosure(pins)` runs the ordinary fixpoint fold once: pinned seats are seeded into
+  // `authorized` up front and never recontested within the run; UNPINNED seats still resolve
+  // via a per-pass-local pick (the fastest way to make forward progress within one run) — but
+  // EVERY grant that clears signature + rule 1 (rank) + rule 3 (self-grant) + keys-length,
+  // whether it wins or loses its pass, is recorded into `seatCandidates`, pinned seat or not.
+  // After a run settles, for each seat the TRUE global winner is the canonical-earliest entry
+  // in `seatCandidates` — if that differs from what the run actually bound, the run's answer
+  // for that seat was a per-pass artifact, not the spec's answer, so the seat is pinned to the
+  // true winner and the WHOLE closure is recomputed from scratch (a rebinding can invalidate
+  // grants the losing key had itself issued — a cascade — which is why this restarts the fold
+  // rather than patching one seat's entry in place).
+  //
+  // Termination: a restart only fires when some seat's global truth (minimum canonical
+  // position among its `seatCandidates`) is STRICTLY earlier than the position backing what
+  // the run bound — so every restart strictly decreases, for at least one seat, the canonical
+  // position backing its binding. Positions are drawn from a fixed, finite set (0..N-1, N = the
+  // txn count), so the multiset of per-seat winning positions strictly (lexicographically)
+  // decreases on every restart and cannot decrease forever: the loop reaches a fixed point in a
+  // bounded number of restarts. The cap below is defensive — hitting it means this argument has
+  // a bug, not that the record is malformed.
   const founderSeat = first.env.agent;
-  const authorized = new Map<string, string[]>([[founderSeat, [first.env.key]]]);
-  const valid = new Set<string>([first.name]);
-  const quarantined = new Map<string, string>();
+  const founderKey = first.env.key;
 
-  // tv:0 files and unparseable files never become chain-valid regardless of the fixpoint —
-  // decide them immediately, order-free.
-  const pending: (Parsed & { env: TxnEnvelopeV1 })[] = [];
-  for (const p of parsed) {
-    if (p === first) continue;
-    if (p.env === null) {
-      quarantined.set(p.name, PARSE_FAILURE_REASON(p.err));
-      continue;
-    }
-    if (p.env.tv === 0) {
-      quarantined.set(p.name, TV0_IN_SIGNED_REASON);
-      continue;
-    }
-    pending.push(p as Parsed & { env: TxnEnvelopeV1 });
-  }
+  interface Candidate { readonly name: string; readonly key: string; readonly position: number }
 
-  let changed = true;
-  while (changed) {
-    changed = false;
-    // Snapshot `authorized` at the START of the pass: every candidate this pass is judged
-    // against the SAME membership state, so the result cannot depend on the order `pending`
-    // happens to be iterated in — only on how many passes the transitive chain actually needs,
-    // which is itself a set property (dependency depth), not an artifact of arrival order.
-    const snapshot = new Map<string, readonly string[]>([...authorized].map(([k, v]) => [k, [...v]]));
-    const stillPending: (Parsed & { env: TxnEnvelopeV1 })[] = [];
-    const candidates: { p: Parsed & { env: TxnEnvelopeV1 }; grant: Grant }[] = [];
-
-    for (const p of pending) {
-      const env = p.env;
-      const v = verifySignature(p.raw);
-      if (!v.ok) {
-        quarantined.set(p.name, SIGNATURE_REASON(p.name, v.reason));
-        changed = true;
-        continue;
-      }
-      const keys = snapshot.get(env.agent);
-      if (keys === undefined || !keys.includes(env.key)) {
-        stillPending.push(p);
-        continue;
-      }
-      if (env.grant === undefined) {
-        valid.add(p.name);
-        changed = true;
-        continue;
-      }
-      const g = env.grant;
-      // Rule 3: self-grants exist only at birth.
-      if (g.seat === env.agent) {
-        quarantined.set(p.name, SELF_GRANT_REASON(env.agent));
-        changed = true;
-        continue;
-      }
-      // Rule 1: the rank rule binds every granter except the founder.
-      if (env.agent !== founderSeat && !(g.seat < env.agent)) {
-        quarantined.set(p.name, RANK_REASON(env.agent, g.seat));
-        changed = true;
-        continue;
-      }
-      if (g.keys.length !== 1) {
-        quarantined.set(p.name, KEY_LENGTH_REASON(g.seat, g.keys.length));
-        changed = true;
-        continue;
-      }
-      candidates.push({ p, grant: g });
-    }
-
-    // Rule 2, adjudicated SET-WISE for this pass: collect every candidate binding per seat
-    // FIRST, then resolve — never first-seen-wins during iteration (the order-dependent shape
-    // the spec names for killing).
-    const bySeat = new Map<string, { p: Parsed & { env: TxnEnvelopeV1 }; grant: Grant }[]>();
-    for (const c of candidates) {
-      const list = bySeat.get(c.grant.seat) ?? [];
+  const runClosure = (
+    pins: ReadonlyMap<string, string>,
+  ): {
+    authorized: Map<string, string[]>;
+    valid: Set<string>;
+    quarantined: Map<string, string>;
+    seatCandidates: Map<string, Candidate[]>;
+  } => {
+    const authorized = new Map<string, string[]>([[founderSeat, [founderKey]]]);
+    for (const [seat, key] of pins) authorized.set(seat, [key]);
+    const valid = new Set<string>([first.name]);
+    const quarantined = new Map<string, string>();
+    const seatCandidates = new Map<string, Candidate[]>();
+    const recordCandidate = (seat: string, c: Candidate): void => {
+      const list = seatCandidates.get(seat) ?? [];
       list.push(c);
-      bySeat.set(c.grant.seat, list);
-    }
-    for (const [seat, group] of bySeat) {
-      const already = authorized.get(seat);
-      if (already !== undefined) {
-        // Seat already bound (in an earlier pass, or by the founding txn) — every candidate
-        // this pass is judged against the STANDING binding, not against each other.
-        for (const c of group) {
-          const key = c.grant.keys[0]!;
-          if (already.includes(key)) valid.add(c.p.name);
-          else quarantined.set(c.p.name, ONE_KEY_REASON(seat));
-          changed = true;
-        }
+      seatCandidates.set(seat, list);
+    };
+
+    // tv:0 files and unparseable files never become chain-valid regardless of the fixpoint —
+    // decide them immediately, order-free, identically in every run.
+    const pending: (Parsed & { env: TxnEnvelopeV1 })[] = [];
+    for (const p of parsed) {
+      if (p === first) continue;
+      if (p.env === null) {
+        quarantined.set(p.name, PARSE_FAILURE_REASON(p.err));
         continue;
       }
-      // Seat not yet bound: the canonical-earliest candidate in THIS pass's batch wins.
-      const ranked = byPosition(group.map((c) => ({ name: c.p.name, c })));
-      const winner = ranked[0]!.c;
-      authorized.set(seat, [winner.grant.keys[0]!]);
-      valid.add(winner.p.name);
-      for (const loser of ranked.slice(1)) quarantined.set(loser.c.p.name, ONE_KEY_REASON(seat));
-      changed = true;
+      if (p.env.tv === 0) {
+        quarantined.set(p.name, TV0_IN_SIGNED_REASON);
+        continue;
+      }
+      pending.push(p as Parsed & { env: TxnEnvelopeV1 });
     }
 
-    pending.length = 0;
-    pending.push(...stillPending);
-  }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      // Snapshot `authorized` at the START of the pass: every candidate this pass is judged
+      // against the SAME membership state, so which candidates are checkable in a pass cannot
+      // depend on the order `pending` happens to be iterated in — only on how many passes the
+      // transitive chain actually needs, which is itself a set property (dependency depth), not
+      // an artifact of arrival order.
+      const snapshot = new Map<string, readonly string[]>([...authorized].map(([k, v]) => [k, [...v]]));
+      const stillPending: (Parsed & { env: TxnEnvelopeV1 })[] = [];
+      const freshCandidates: { p: Parsed & { env: TxnEnvelopeV1 }; grant: Grant }[] = [];
 
-  // Fixpoint stable: anything still pending will never become chain-valid — its granter's key
-  // never entered `authorized`, directly or transitively.
-  for (const p of pending) quarantined.set(p.name, UNAUTHORIZED_KEY_REASON(p.env.agent));
+      for (const p of pending) {
+        const env = p.env;
+        const v = verifySignature(p.raw);
+        if (!v.ok) {
+          quarantined.set(p.name, SIGNATURE_REASON(p.name, v.reason));
+          changed = true;
+          continue;
+        }
+        const keys = snapshot.get(env.agent);
+        if (keys === undefined || !keys.includes(env.key)) {
+          stillPending.push(p);
+          continue;
+        }
+        if (env.grant === undefined) {
+          valid.add(p.name);
+          changed = true;
+          continue;
+        }
+        const g = env.grant;
+        // Rule 3: self-grants exist only at birth.
+        if (g.seat === env.agent) {
+          quarantined.set(p.name, SELF_GRANT_REASON(env.agent));
+          changed = true;
+          continue;
+        }
+        // Rule 1: the rank rule binds every granter except the founder.
+        if (env.agent !== founderSeat && !(g.seat < env.agent)) {
+          quarantined.set(p.name, RANK_REASON(env.agent, g.seat));
+          changed = true;
+          continue;
+        }
+        if (g.keys.length !== 1) {
+          quarantined.set(p.name, KEY_LENGTH_REASON(g.seat, g.keys.length));
+          changed = true;
+          continue;
+        }
+        freshCandidates.push({ p, grant: g });
+      }
+
+      // Every grant that cleared signature + rule 1 + rule 3 + keys-length this pass is
+      // "chain-valid but for rule 2" — recorded for the GLOBAL check after this run settles,
+      // regardless of whether it wins or loses THIS pass, and regardless of whether its seat is
+      // pinned. This is what lets the post-run check see candidates a per-pass-only fold would
+      // have discarded the moment a seat's first winner was chosen.
+      for (const c of freshCandidates) {
+        recordCandidate(c.grant.seat, { name: c.p.name, key: c.grant.keys[0]!, position: position.get(c.p.name) ?? 0 });
+      }
+
+      const bySeat = new Map<string, { p: Parsed & { env: TxnEnvelopeV1 }; grant: Grant }[]>();
+      for (const c of freshCandidates) {
+        const list = bySeat.get(c.grant.seat) ?? [];
+        list.push(c);
+        bySeat.set(c.grant.seat, list);
+      }
+      for (const [seat, group] of bySeat) {
+        const already = authorized.get(seat); // pinned seats are seeded here from round 1
+        if (already !== undefined) {
+          // Seat already bound (pinned, or bound earlier in this same run) — every candidate
+          // this pass is judged against the STANDING binding, not against each other.
+          for (const c of group) {
+            const key = c.grant.keys[0]!;
+            if (already.includes(key)) valid.add(c.p.name);
+            else quarantined.set(c.p.name, ONE_KEY_REASON(seat));
+            changed = true;
+          }
+          continue;
+        }
+        // Seat unpinned and not yet bound in this run: make LOCAL forward progress with the
+        // earliest candidate in THIS pass's batch. This may not be the GLOBAL truth (Finding 1)
+        // — that is exactly what the post-run check below corrects via a restart.
+        const ranked = byPosition(group.map((c) => ({ name: c.p.name, c })));
+        const winner = ranked[0]!.c;
+        authorized.set(seat, [winner.grant.keys[0]!]);
+        valid.add(winner.p.name);
+        for (const loser of ranked.slice(1)) quarantined.set(loser.c.p.name, ONE_KEY_REASON(seat));
+        changed = true;
+      }
+
+      pending.length = 0;
+      pending.push(...stillPending);
+    }
+
+    // Fixpoint stable: anything still pending will never become chain-valid — its granter's key
+    // never entered `authorized`, directly or transitively.
+    for (const p of pending) quarantined.set(p.name, UNAUTHORIZED_KEY_REASON(p.env.agent));
+
+    return { authorized, valid, quarantined, seatCandidates };
+  };
+
+  let pins = new Map<string, string>();
+  let result = runClosure(pins);
+  const RESTART_CAP = parsed.length + 2; // termination argument above; hitting this is a bug
+  let restarts = 0;
+  for (;;) {
+    const nextPins = new Map(pins);
+    let repinned = false;
+    for (const [seat, candidates] of result.seatCandidates) {
+      if (seat === founderSeat) continue; // the founder's key is fixed at birth, never recontested
+      const trueWinner = byPosition(candidates)[0]!;
+      if (result.authorized.get(seat)?.[0] !== trueWinner.key) {
+        nextPins.set(seat, trueWinner.key);
+        repinned = true;
+      }
+    }
+    if (!repinned) break;
+    restarts += 1;
+    if (restarts > RESTART_CAP) {
+      throw new Error(
+        "identity: rule-2 global adjudication did not reach a fixed point within the expected " +
+        "bound — this is an implementation bug in classifyRecord, not a malformed record.",
+      );
+    }
+    pins = nextPins;
+    result = runClosure(pins);
+  }
 
   return {
     kind: "signed",
     founder: founderSeat,
-    authorized,
-    valid,
-    quarantined: byPosition([...quarantined].map(([name, reason]) => ({ name, reason }))),
+    authorized: result.authorized,
+    valid: result.valid,
+    quarantined: byPosition([...result.quarantined].map(([name, reason]) => ({ name, reason }))),
   };
 };
