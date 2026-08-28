@@ -86,15 +86,20 @@ New modules, and where they live:
 
 | Module | Home | Responsibility |
 |---|---|---|
-| **Custody registry** | `tools/butler/src/custody.ts` | Knows the held directory; lists held records; births/exports them. Owns the invariant *one held record ⇒ one name, one directory, host-writable only*. |
-| **Lifecycle routes** | `serveRoots` (`tools/butler/src/serve.ts`) | `POST /records` (birth), `GET /records` (list with custody mode), `POST /<name>/export` (materialize to a user path). See §5. |
-| **MCP surface** | `tools/butler/src/mcp.ts` | Streamable-HTTP MCP endpoint at `/mcp` on the same listener. Tools are thin wrappers over the same internals the routes use. See §6. |
-| **Shelf union** | existing `shelf`/roots code | The shelf becomes `roots.json` ∪ custody registry, each entry tagged with its custody mode. Ambiguity (same name in both) is a refusal at registration time, not a runtime tiebreak. |
+| **Custody module** | `tools/zettel-cli/src/custody.ts` | Knows the held directory; births/exports held records using the same kernel path `zettel init` uses (`Client.birth`, `writeTxn`). Owns the invariant *one held record ⇒ one name, one directory, host-writable only*. **Injected** into `serveRoots` as an option, exactly as `seatFor` already is — the butler stays zero-dependency and routes; the CLI side owns record birth. |
+| **Lifecycle routes** | `serveRoots` (`tools/butler/src/serve.ts`) | `POST /.well-known/zettel/records` (birth), `GET /.well-known/zettel/records` (list with custody mode), `POST /<name>/export` (materialize to a user path, router-level like `/backlinks`). See §5. |
+| **MCP surface** | `tools/zettel-cli/src/mcp.ts` + `mcp-tools.ts`, mounted by `serveRoots` at `/.well-known/zettel/mcp` | Streamable-HTTP MCP endpoint on the same listener, injected like custody. Tools are thin wrappers over the same `Client` verbs the CLI uses. See §6. |
+| **Shelf union** | `serveRoots`'s existing scan | The shelf becomes `roots.json` ∪ the held root, each entry tagged with its custody mode. A birth whose name is already on the shelf (either custody) is a refusal at birth time, not a runtime tiebreak. |
 
-The butler's zero-dependency law is respected the same way `seat-grammar` already
-is: relative-path imports where needed, and the MCP endpoint implemented against
-the protocol directly (it is JSON-RPC over HTTP; slice 1 needs a handful of
-methods, not an SDK).
+*Amendment (plan-time, 2026-08-28):* the lifecycle and MCP routes live under
+`/.well-known/zettel/…`, not at `/records` and `/mcp` as first drafted. A document
+can legitimately be named `records` or `mcp`, and a root-level route would steal
+that name from someone's shelf; `shelf.ts` prunes dot-prefixed directories, so
+`/.well-known/…` paths are **unconstructible** as document names — the same
+argument the handshake route already documents. Same amendment moved the custody
+and MCP modules CLI-side with injection, preserving the butler's zero-dependency
+law (kernel birth needs `@zettel/model` + `Client`, which the butler must not
+import).
 
 **Writes to app-held records** reuse the existing record surface unchanged:
 Newsprint keeps POSTing `POST /<name>/txn?name=…` and listening on `/events`; the
@@ -111,11 +116,11 @@ in-process notification for held records is a follow-up, not a slice-1 risk.)
 All routes refuse with a sentence, never a silent default (ADR 021), and speak in
 names, never offsets or paths-as-identity (ADR 024).
 
-- **`POST /records`** `{ name, seat }` → births an app-held record: `zettel init`
+- **`POST /.well-known/zettel/records`** `{ name, seat }` → births an app-held record: `zettel init`
   semantics (same base-doc birth path the CLI uses) into the held directory,
   registered on the shelf. Refusals: name already on the shelf (either custody),
   invalid name, invalid seat.
-- **`GET /records`** → the shelf as JSON, each entry
+- **`GET /.well-known/zettel/records`** → the shelf as JSON, each entry
   `{ name, custody: "held" | "file", dir? }` (`dir` only for file-backed — a held
   record's path is private).
 - **`POST /<name>/export`** `{ dest }` → materializes a held record at `dest`
@@ -129,15 +134,16 @@ ephemerals) apply to held records verbatim.
 
 ## 6. MCP surface (the first caller)
 
-A streamable-HTTP MCP endpoint at `/mcp` on the host's listener. Slice-1 tools —
+A streamable-HTTP MCP endpoint at `/.well-known/zettel/mcp` on the host's
+listener. Slice-1 tools —
 deliberately few, mirroring existing verbs so no new write model is invented
 (ADR 026 stays unimplemented; MCP writes go through the same `Client` verbs the
 CLI uses):
 
 | Tool | Maps to |
 |---|---|
-| `zettel_list_records` | `GET /records` |
-| `zettel_create_record` | `POST /records` |
+| `zettel_list_records` | the shelf union (name + custody per record) |
+| `zettel_create_record` | the custody module's birth |
 | `zettel_read` | `loadDoc` + the CLI's reading projection (`reading.ts`), with `--comments`/`--handles` equivalents as parameters |
 | `zettel_comment` / `zettel_reply` | `Client.comment` / `Client.reply` — handle-addressed, exactly the CLI semantics including mention validation and liveness refusals |
 | `zettel_export_record` | `POST /<name>/export` |
