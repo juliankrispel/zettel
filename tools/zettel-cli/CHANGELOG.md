@@ -43,6 +43,9 @@ now does what its help already said — visible bug fixes included. When in doub
   Every deleting write (`revise`, `remove`) shares the same liveness stale-guard the CLI's `commit()`
   choke point already enforces: an unwinnable delete refuses the whole write, before anything is
   minted, naming the stamp's holder.
+- `zettel_revise` and `zettel_remove` gain an optional `message` parameter that labels the
+  transaction, the same mechanism `zettel_rule`'s `note` already uses (`withTxnMessage`,
+  doc-io.ts) — the txn's ops and filename are unchanged, only `meta.message` is set.
 - Export (`zettel_export_record` and the served `POST /<name>/export` route) now refuses a
   destination that resolves inside the held root, or inside any existing record's directory (any
   ancestor of the destination holding a `base.json`) — previously either would silently succeed,
