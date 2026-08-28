@@ -21,4 +21,10 @@
 // v2 (2026-08-14): `/.well-known/zettel` gained `unreachableRoots` and `rootsProblem`. An addition
 // rather than a removal, so this bump is the "when it is arguable, bump" rule rather than a forced
 // one -- the new client insists on both fields, which a v1 server cannot supply.
-export const PROTOCOL_VERSION = 2;
+//
+// v3 (2026-08-28): the lifecycle — GET/POST /.well-known/zettel/records, POST /<name>/export —
+// and the MCP endpoint at /.well-known/zettel/mcp (spec: 2026-08-28-zettel-host-design.md).
+// New routes a v2 client never asks for, so this is again the "when it is arguable, bump" rule:
+// a v3 client that asks a v2 server for the lifecycle would get a 404 it cannot tell from a
+// missing document.
+export const PROTOCOL_VERSION = 3;

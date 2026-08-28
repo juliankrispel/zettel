@@ -5,6 +5,9 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
+import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
+import { handleMcp } from "./mcp.ts";
+import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots } from "../../butler/src/serve.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 import { handshake } from "./handshake.ts";
@@ -45,6 +48,9 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
   readonly openBrowser?: (url: string) => void;
   /** Override TTY detection in tests. */
   readonly color?: boolean;
+  /** The custody directory. Tests inject a temp dir; the real verb holds records under
+   * `$XDG_DATA_HOME/zettel/held` (see custody.ts). */
+  readonly heldRoot?: string;
 }
 
 /** A running server, and the one way to stop it. */
@@ -196,9 +202,18 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   let announceStopped: () => void = () => {};
   const whenStopped = new Promise<void>((resolve) => { announceStopped = resolve; });
 
+  // THE HOST'S CUSTODY AND ITS FIRST CALLER (spec §4). Both injected here, where the CLI's
+  // knowledge lives, for the same reason seatFor is: the relay routes, it does not mint.
+  const heldRoot = opts.heldRoot ?? defaultHeldRoot(opts.env ?? process.env);
+  const custody = custodyHandlers(heldRoot);
+  const tools = zettelTools(custody);
+
   const server = serveRoots(() => readRootsChecked(opts), {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
+    heldRoot,
+    custody,
+    mcp: (body, ctx) => handleMcp(tools, body, ctx),
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one
     // click after the shelf did its job. The per-document seat first, since that is the one this
@@ -322,6 +337,7 @@ const banner = (
     "",
     `  ${label("ready")}${ansi("32", "●")} ${ansi("4;36", `${origin}/`)}`,
     `  ${label("documents")}${documents}`,
+    `  ${label("mcp")}${ansi("4;36", `${origin}/.well-known/zettel/mcp`)}`,
     `  ${label("newsprint")}${browserSuppressed ? "not opened (--no-browser)" : "opening in your browser"}`,
     `  ${label("stop")}Ctrl-C · zettel serve --stop`,
   ];

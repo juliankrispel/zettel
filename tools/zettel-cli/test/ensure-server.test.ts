@@ -92,7 +92,14 @@ interface Sandbox {
 const sandbox = (opts: { readonly roots?: boolean } = {}): Sandbox => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "ensure-server-")));
   const env: NodeJS.ProcessEnv = {
-    ...process.env, XDG_STATE_HOME: join(base, "state"), XDG_CONFIG_HOME: join(base, "config"),
+    ...process.env,
+    XDG_STATE_HOME: join(base, "state"),
+    XDG_CONFIG_HOME: join(base, "config"),
+    // At least one gate here (the race test) never injects `spawn:`, so the REAL `ensureServer`
+    // default spawns a REAL, detached `zettel serve` -- which now mkdirs a held root at startup
+    // unconditionally (spec §3). Without this, that spawn creates the developer's real
+    // ~/.local/share/zettel/held.
+    XDG_DATA_HOME: join(base, "data"),
   };
   delete env["ZETTEL_SERVER"];
   const configDir = join(base, "config", "zettel");

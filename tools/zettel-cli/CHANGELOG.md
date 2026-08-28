@@ -10,6 +10,22 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.40.0
+
+- `zettel serve` is now **Kasten**, the host: records can be born **app-held** under
+  `$XDG_DATA_HOME/zettel/held` and served like any record. (Kasten is the app's name — the box the
+  slips live in; the MCP handshake reports `serverInfo.name: "kasten"`. Zettel remains the editor
+  framework.)
+- New lifecycle API on the served origin: `GET/POST /.well-known/zettel/records` (list with custody,
+  birth) and `POST /<name>/export` (materialize a held record; refuses to overwrite; answers with a
+  quoted replica identity).
+- New MCP endpoint at `/.well-known/zettel/mcp` (streamable-HTTP, POST-only) with six tools:
+  `zettel_list_records`, `zettel_create_record`, `zettel_read`, `zettel_comment`, `zettel_reply`,
+  `zettel_export_record`. Connect with `claude mcp add --transport http zettel <origin>/.well-known/zettel/mcp`.
+- Server protocol bumped to v3.
+- (Authored on the slice branch as 0.39.0; landed as 0.40.0 atop the 0.39.0 that shipped while it
+  was in flight.)
+
 ## 0.39.0
 
 - `remove` over several handles now writes **one transaction**, not one per handle. This matters

@@ -51,6 +51,9 @@ const sandbox = (): Sandbox => {
   return {
     configDir: join(base, "config"),
     stateDir: join(base, "state"),
+    // cmdServe mkdirs this unconditionally at startup (spec §3, production behaviour): keep it
+    // OUT of the developer's real $XDG_DATA_HOME/zettel/held.
+    heldRoot: join(base, "held"),
     noBrowser: true,
     lines,
     log: (line: string) => { lines.push(line); },
@@ -155,7 +158,16 @@ test("a real `zettel serve` process stops when asked over HTTP, releases its not
   const base = realpathSync(mkdtempSync(join(tmpdir(), "serve-child-")));
   const configDir = join(base, "config-home", "zettel");
   const root = rootWith({ configDir }, "margin", "roadmap");
-  const env = { ...process.env, XDG_STATE_HOME: join(base, "state-home"), XDG_CONFIG_HOME: join(base, "config-home") };
+  // A REAL CHILD PROCESS runs the REAL `zettel serve`, which now mkdirs a held root at startup
+  // unconditionally (spec §3) — XDG_DATA_HOME must be scoped here exactly as XDG_STATE_HOME and
+  // XDG_CONFIG_HOME already are, or this spawned process touches the developer's real
+  // ~/.local/share/zettel/held.
+  const env = {
+    ...process.env,
+    XDG_STATE_HOME: join(base, "state-home"),
+    XDG_CONFIG_HOME: join(base, "config-home"),
+    XDG_DATA_HOME: join(base, "data-home"),
+  };
   void root; // named for the reader: it is the folder the roots file above now points at
   const note = { stateDir: join(base, "state-home", "zettel") };
 
