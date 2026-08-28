@@ -105,7 +105,7 @@ export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: s
       keyPath: seatKey.path,
       keyNote:
         `your key lives at ${seatKey.path}; if you lose it and you're the only member, ` +
-        "this record becomes read-only",
+        "this record becomes read-only.",
     };
   };
 

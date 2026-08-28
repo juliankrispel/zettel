@@ -130,7 +130,7 @@ test("birth signs by default when keysRoot is provided — signed on disk, found
   assert.equal(receipt.keyPath, seatKey.path);
   assert.equal(
     receipt.keyNote,
-    `your key lives at ${seatKey.path}; if you lose it and you're the only member, this record becomes read-only`,
+    `your key lives at ${seatKey.path}; if you lose it and you're the only member, this record becomes read-only.`,
   );
 
   const dir = join(held, "notebook.zettel");

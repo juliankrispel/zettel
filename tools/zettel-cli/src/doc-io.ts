@@ -64,7 +64,10 @@ const assertMintable = (dir: string, name: string): void => {
 //
 // Cost note: classification means one `readDir` (a full `txns/` read) per `tv:0` write — a
 // one-shot CLI cost, accepted (per the brief) rather than threading a cached classification
-// through every call site. `tv:1` writes and births never pay it.
+// through every call site. `tv:1` writes never pay it (the `tv !== 0` return above is before
+// any `readDir` call); an unsigned birth's first write DOES call `readDir` (it must, to learn
+// there's nothing yet to classify against) but short-circuits on `existing.length === 0` before
+// ever calling `classifyRecord` — so it pays one directory read, not the fold.
 const refuseTv0IntoSignedRecord = (dir: string, file: TxnFile): void => {
   let tv: unknown;
   try {
