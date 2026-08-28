@@ -6,27 +6,29 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digestOf } from "./txn-digest.ts";
 
-// ROW 75'S BYTE GATE. `site/homepage.zettel` is the first collaboration's frozen record
-// (CLAUDE.md: do not edit or regenerate), so pinning exact digests to it is pinning OUR OWN
-// frozen data — the one situation where an exact-value pin is safe. The gate exists to prove
-// the gloss retirement moves NO byte of this record's reading, serialization, or on-disk form:
-// it was committed green with gloss registration present (arm one), and must stay green with
-// the registration gone (arm two). A RED HERE MEANS STOP AND REPORT — never re-record a golden,
-// never loosen an assertion; if these bytes moved, something touched what nothing may touch.
+// ROW 75'S BYTE GATE, re-scoped 2026-08-28. It originally pinned the LIVE `site/homepage.zettel`
+// as frozen data — and then fired exactly as designed when live seats (julian + agent/session-*)
+// resumed writing to that record five days later. Julian ruled the new traffic fine, so the gate
+// now pins a VENDORED copy of the Revision-4 state (`fixtures/homepage-frozen/`, the 165-txn
+// tracked content at merge `9f075caa`, extracted via `git archive`): every digest below stays
+// exact, on data no live seat can reach. What it proves is unchanged — the CLI's reading and
+// canonical serialization of a rich real record are byte-stable, with or without the retired
+// gloss registration (row 75's double characterization, both arms green). A RED HERE still
+// means stop and report, never re-record.
 //
 // `--show-deleted` without `--comments` is byte-identical to a plain `read` — the flag is live
 // only on the comments surface. Recorded as a finding when these goldens were measured
 // (2026-08-23); both shapes are pinned so a future change to either is loud.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-const RECORD = join(CLI_DIR, "..", "..", "site", "homepage.zettel");
+const RECORD = join(CLI_DIR, "test", "fixtures", "homepage-frozen", "homepage.zettel");
 
 const run = (args: string[]): string =>
   execFileSync("node", ["--import", "tsx", "src/index.ts", ...args], { cwd: CLI_DIR, encoding: "utf8" });
 
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 
-test("the frozen record's bytes on disk are exactly what revision 4 left (165 txns + base.json)", () => {
+test("the vendored record's bytes are exactly what revision 4 left (165 txns + base.json)", () => {
   assert.equal(digestOf(RECORD), "976c8ee4a85fff5746f74dff209a8f6b423d174c08da8b724110c63ed0f43afb");
 });
 
