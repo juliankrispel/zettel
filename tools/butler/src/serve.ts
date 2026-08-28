@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -70,6 +71,14 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * is what every caller with nowhere to write anything down wants.
    */
   readonly onStopRequested?: () => void;
+  /**
+   * The host's private custody directory (spec §3). Present, every `*.zettel` under it joins the
+   * shelf beside the configured roots — same scan, same record machinery, one lifecycle. It is
+   * NOT a configured root: the handshake's `roots` stays what the person configured, because
+   * clients compare that list against roots.json and the held root is the host's own business.
+   * The directory is created here rather than reported unreachable — the host owns it.
+   */
+  readonly heldRoot?: string;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -130,7 +139,7 @@ interface ShelfEntry { readonly name: string; readonly path: string; readonly ro
 
 export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): Server => {
   const idle = idleWatch(opts.idleExit);
-  const { idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor, ...recordOpts } = opts;
+  const { idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor, heldRoot: _heldRoot, ...recordOpts } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
   // builds -- and, when the caller supplied it, the same one it wrote in the discovery file.
   const epoch = givenEpoch ?? randomUUID();
@@ -138,9 +147,14 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   const records = new Map<string, ServedRecord>();
   const staticRoot = opts.staticDir === undefined ? null : resolvePath(opts.staticDir);
 
+  const heldRoot = opts.heldRoot === undefined ? null : resolvePath(opts.heldRoot);
+  if (heldRoot !== null) mkdirSync(heldRoot, { recursive: true });
+  const custodyOf = (path: string): "held" | "file" =>
+    heldRoot !== null && (path === heldRoot || path.startsWith(heldRoot + sep)) ? "held" : "file";
+
   /** Everything one walk produces: the names, and the roots that could not be walked. */
   const build = (roots: readonly string[]): { shelf: Shelf; unreachable: readonly RootTrouble[] } => {
-    const scanned = scan(roots, { onUnreachableRoot: "report" });
+    const scanned = scan(heldRoot === null ? roots : [...roots, heldRoot], { onUnreachableRoot: "report" });
     return { shelf: shelve(scanned.docs), unreachable: scanned.unreachable };
   };
 
