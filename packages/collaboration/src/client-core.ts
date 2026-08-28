@@ -98,10 +98,11 @@ const validateForAppend = (blocks: readonly MdBlock[], depth = 0): void => {
 //
 // The ORDERED-LIST BLOCK TYPE, not a `list` marker with an `ordered` attribute. M2.5 § 5.3
 // chose a block type deliberately: an attribute would force `blockTag()`'s signature and
-// reconcile.ts's retag path to start reading attrs for one boolean. tools/md-import
-// (import.ts:105) still emits the attribute form because it predates that decision -- so this
-// does NOT follow the importer's layout, and the difference is the point rather than a
-// divergence. `list-item` is the child of both containers.
+// reconcile.ts's retag path to start reading attrs for one boolean. The retired tools/md-import
+// emitted the attribute form because it predated that decision -- so this does NOT follow the
+// importer's layout, and the difference is the point rather than a divergence. That older layout
+// now survives in exactly one place, the frozen corpus fixture `rich.base.json`, where
+// corpus.test.ts pins it. `list-item` is the child of both containers.
 const visibleBlockCount = (blocks: readonly MdBlock[]): number => {
   let out = 0;
   for (const b of blocks) {
@@ -730,7 +731,8 @@ export class Client {
   }
 
   // M1 § G: the append-only prose write path -- the CLI's `zettel append` verb (Task 15) is a
-  // thin wrapper over this. Parses `markdown` through md-import's block parser, validates it
+  // thin wrapper over this. Parses `markdown` through `@zettel/markdown`'s block parser (this
+  // comment named md-import's until row 77; the import at :17 was always the maintained one), validates it
   // against the shared append grammar above BEFORE any op is minted, then appends every block at
   // doc END in ONE transaction -- ids come from the same seat/allocator/commit seam every other
   // verb here uses, never a hand-forged txn.
