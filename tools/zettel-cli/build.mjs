@@ -118,6 +118,9 @@ export const build = async () => {
       platform: "browser",
       sourcemap: true,
       logLevel: "info",
+      // Ruling 7 (SDD ledger, kasten-identity slice): this call duplicates buildWeb's options
+      // (tools/newsprint/web/build.mjs) and never saw its node:crypto alias — same stub, third site.
+      alias: { "node:crypto": join(TOOLS, "newsprint/web/crypto-stub.ts") },
     }),
   ]);
 
