@@ -2,7 +2,7 @@
 //
 // Character-level LCS diff after trimming common edges, emitting minimal hunks. It lives in
 // its own package because three consumers across three layers need it: the collaboration
-// client's `replaceBlockText` (tools/collab-proto), the CLI's `revise` verb
+// client's `replaceBlockText` (@zettel/collaboration), the CLI's `revise` verb
 // (tools/zettel-cli/src/structured-writes.ts), and the editor's composition inverter
 // (packages/view-dom/src/invert.ts).
 //
