@@ -27,8 +27,13 @@ record that travels must prove itself.
   "ops": [ ... ],                — unchanged
   "key": <pubkey>,               — the SIGNER's Ed25519 public key, base64url, 32 bytes decoded
   "grant": { "seat": <name>, "keys": [<pubkey>] },   — present on grant txns only
-  "sig": <signature>             — base64url Ed25519, ALWAYS the last field the canonical
-                                   writer emits
+  "sig": <signature>             — base64url Ed25519. Field ORDER in the stored bytes is
+                                   canonicalJson's alphabetical order (so `sig` precedes
+                                   `tv`, not the reverse) — the invariant that matters is
+                                   not position but that the signed payload IS the canonical
+                                   serialization with `sig` absent, produced by the one
+                                   canonical writer; a bespoke non-alphabetical ordering
+                                   would be a second canonicalization, which this ADR rejects
 }
 ```
 

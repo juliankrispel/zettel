@@ -32,10 +32,39 @@ test("the canonical signed form is idempotent — re-serializing the parsed enve
 test("one flipped byte in the stored form fails verification with a sentence", () => {
   const { publicKey, privateKeyPem } = mintKeypair();
   const signed = signTxnFile(someTxn(), { key: publicKey }, privateKeyPem);
-  const tampered = signed.json.replace("\"seq\":", "\"seq\":9,\"x\":"); // any byte change works; keep it valid JSON (canonicalJson emits no spaces)
+  // Mutate a digit inside the KNOWN `seq` field (no new field, so this survives strict-parse and
+  // still lands within the canonical form -- the tamper must be caught by the crypto check, not
+  // by the field allowlist or the canonical-form check).
+  const tampered = signed.json.replace(/"seq":(\d+)/, (_m, n: string) => `"seq":${Number(n) + 1}`);
+  expect(tampered).not.toBe(signed.json);
   const back = verifySignature(tampered);
   expect(back.ok).toBe(false);
   if (!back.ok) expect(back.reason).toMatch(/signature/i);
+});
+
+test("a spliced-in unknown field is refused — parseAnyTxn throws naming it, and verifySignature refuses (ADR 027 fixed point, finding 2)", () => {
+  const { publicKey, privateKeyPem } = mintKeypair();
+  const signed = signTxnFile(someTxn(), { key: publicKey }, privateKeyPem);
+  const tampered = signed.json.replace("\"agent\":", "\"evil\":\"payload\",\"agent\":");
+  expect(() => parseAnyTxn(tampered)).toThrow(/evil/);
+  const back = verifySignature(tampered);
+  expect(back.ok).toBe(false);
+});
+
+test("re-ordered (but value-identical) stored bytes are refused as non-canonical, even though the re-canonicalized signature would verify (ADR 027 fixed point, finding 2)", () => {
+  const { publicKey, privateKeyPem } = mintKeypair();
+  const signed = signTxnFile(someTxn(), { key: publicKey, grant: { seat: "julian", keys: [publicKey] } }, privateKeyPem);
+  // Rebuild the SAME top-level field/value set in reverse-alphabetical order: JSON.parse then a
+  // plain JSON.stringify round-trip preserves source insertion order (already alphabetical, so it
+  // would be a no-op); reversing the key list is what actually produces different on-disk bytes
+  // with identical content, to isolate "order changed" from "a value changed."
+  const parsed = JSON.parse(signed.json) as Record<string, unknown>;
+  const reversedKeys = Object.keys(parsed).reverse();
+  const reordered = `{${reversedKeys.map((k) => `${JSON.stringify(k)}:${JSON.stringify(parsed[k])}`).join(",")}}`;
+  expect(reordered).not.toBe(signed.json); // the reorder must actually have moved something
+  const back = verifySignature(reordered);
+  expect(back.ok).toBe(false);
+  if (!back.ok) expect(back.reason).toMatch(/canonical/i);
 });
 
 test("a signature under a DIFFERENT key fails, naming the rule", () => {

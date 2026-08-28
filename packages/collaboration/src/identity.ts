@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign as edSign, verify as edVerify } from "node:crypto";
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign as edSign, verify as edVerify, type KeyObject } from "node:crypto";
 import { canonicalJson } from "@zettel/model";
 import { opToPlain, plainToOp, txnFromJson, type TxnEnvelope, type TxnMeta } from "./txn-io.ts";
 
@@ -37,11 +37,18 @@ export const txnToJsonV1 = (env: Omit<TxnEnvelopeV1, "tv">): string =>
     ...(env.sig !== undefined ? { sig: env.sig } : {}),
   });
 
+// The exact tv:1 top-level field set (ADR 027). Strict-reject anything else (ADR 014 strict-parse
+// precedent: reject, never normalize) — a lossy parse that silently drops unrecognized fields
+// would let `verifySignature`'s re-canonicalization launder a junk field the signer never saw.
+const TV1_FIELDS = new Set(["tv", "agent", "range", "seq", "meta", "ops", "key", "grant", "sig"]);
+
 export const parseAnyTxn = (json: string): TxnEnvelope | TxnEnvelopeV1 => {
   const o = JSON.parse(json) as Record<string, unknown>;
   const tv = o["tv"];
   if (tv === 0) return txnFromJson(json);
   if (tv !== 1) throw new Error(`identity: unsupported txn format tv ${String(tv)} (this build speaks tv 0 and 1)`);
+  for (const k of Object.keys(o))
+    if (!TV1_FIELDS.has(k)) throw new Error(`identity: tv:1 envelope has unknown field \`${k}\``);
   if (typeof o["agent"] !== "string") throw new Error("identity: tv:1 envelope missing string `agent`");
   if (typeof o["range"] !== "string") throw new Error("identity: tv:1 envelope missing string `range`");
   if (typeof o["seq"] !== "number") throw new Error("identity: tv:1 envelope missing number `seq`");
@@ -95,8 +102,15 @@ export const verifySignature = (
   if (env.tv === 0) return { ok: false, reason: "identity: a tv:0 envelope carries no signature" };
   const v1 = env;
   if (v1.sig === undefined) return { ok: false, reason: "identity: envelope has no `sig` to verify" };
+  // ADR 027's fixed point, enforced rather than merely claimed: the stored bytes must BE the
+  // canonical signed form, not just re-canonicalize to something a signature would verify over.
+  // This runs BEFORE any crypto and catches what a lossy round-trip cannot: reordered keys,
+  // incidental whitespace, or (defense in depth alongside parseAnyTxn's strict allowlist above)
+  // any other on-disk deviation from the one canonical writer's output.
+  if (txnToJsonV1(v1) !== fileJson)
+    return { ok: false, reason: "identity: stored bytes are not the canonical signed form" };
   const payload = txnToJsonV1({ ...v1, sig: undefined });
-  let publicKey;
+  let publicKey: KeyObject;
   try {
     publicKey = createPublicKey({ key: Buffer.from(v1.key, "base64url"), format: "der", type: "spki" });
   } catch (e) {
