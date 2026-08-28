@@ -36,6 +36,10 @@ const sandbox = (): Sandbox => {
     // Not newsprint's real chrome: what is under test is the verb, and an empty directory keeps
     // the fixture from depending on a built surface.
     staticDir: join(base, "static"),
+    // cmdServe mkdirs this unconditionally at startup (spec §3, production behaviour): every
+    // fixture that does not deliberately test heldRoot must still keep it OUT of the developer's
+    // real $XDG_DATA_HOME/zettel/held.
+    heldRoot: join(base, "held"),
     noBrowser: true,
     lines,
     log: (line: string) => { lines.push(line); },

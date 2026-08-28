@@ -69,6 +69,10 @@ const sandbox = (seat = "julian"): Sandbox => {
     ZETTEL_NO_BROWSER: "1",
     XDG_STATE_HOME: join(base, "state"),
     XDG_CONFIG_HOME: join(base, "config"),
+    // `edit`'s real fallback spawns a real, detached `zettel serve`, which now mkdirs a held
+    // root at startup unconditionally (spec §3). Without this, that spawned server would create
+    // the developer's real ~/.local/share/zettel/held.
+    XDG_DATA_HOME: join(base, "data"),
   };
   delete env["ZETTEL_SERVER"];
   delete env["ZETTEL_OPENER"];

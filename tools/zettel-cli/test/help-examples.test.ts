@@ -60,6 +60,10 @@ const ENV = {
   // developer's real ~/.local/state/zettel -- and, worse, could hand a real `zettel` invocation on
   // this machine the address of a server this test is about to kill.
   XDG_STATE_HOME: join(ROOT, "state"),
+  // `zettel serve` now also mkdirs a held root at startup, unconditionally (spec §3). Without
+  // this, the real `zettel serve` example below would create the developer's real
+  // ~/.local/share/zettel/held.
+  XDG_DATA_HOME: join(ROOT, "data"),
 };
 
 const zettel = (args: string[]): string =>

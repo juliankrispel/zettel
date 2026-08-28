@@ -71,6 +71,10 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const XDG = {
     XDG_CONFIG_HOME: join(tmp, "xdg", "config"),
     XDG_STATE_HOME: stateHome,
+    // `edit`'s real fallback spawns a real, detached `zettel serve`, which now mkdirs a held
+    // root at startup unconditionally (spec §3). Without this, that spawned server would create
+    // the developer's real ~/.local/share/zettel/held.
+    XDG_DATA_HOME: join(tmp, "xdg", "data"),
     NPM_CONFIG_CACHE: join(tmp, "npm-cache"),
   };
   const stateDir = join(stateHome, "zettel");

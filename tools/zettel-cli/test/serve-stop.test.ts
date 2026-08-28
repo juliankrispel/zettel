@@ -41,6 +41,9 @@ const sandbox = (): Sandbox => {
     configDir: join(base, "config"),
     stateDir: join(base, "state"),
     staticDir: join(base, "static"),
+    // cmdServe mkdirs this unconditionally at startup (spec §3, production behaviour): keep it
+    // OUT of the developer's real $XDG_DATA_HOME/zettel/held.
+    heldRoot: join(base, "held"),
     noBrowser: true,
     lines,
     log: (line: string) => { lines.push(line); },
