@@ -44,7 +44,9 @@ An existing serialized doc carrying old-shape `deletedRows: [id, …]` arrays lo
 id as **dead with a sentinel minimum `livenessId` (−∞)** — so any real (later) revive out-ranks it, while
 an untouched legacy tombstone stays dead. Such a doc **loads, projects identically, and round-trips**
 through ADR 015 serialization. One old-format fixture is kept **permanently** as the compatibility
-characterization; the real ones live in the collab md-import golden corpus.
+characterization; the real ones live in the frozen corpus at
+`packages/collaboration/src/fixtures/` (read via `corpus()`, gated by `corpus.test.ts` — the
+golden corpus formerly held under `tools/md-import`, retired by name in row 77).
 
 ### ADR-012 semantics, applied to island props
 The §10 trade now covers rows, columns, and merges: **a same-agent undo dominates** the op it reverses

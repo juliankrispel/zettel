@@ -3,11 +3,21 @@ import { mentionedSeats, type ReplyBlock } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { Run } from "@zettel/model";
 import { Client } from "@zettel/collaboration";
-import { importMarkdown } from "../../md-import/src/import.ts";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { txnFromJson, txnOf } from "@zettel/collaboration";
 import { replyBlocksFromDoc, replyBlocksToDoc } from "./reply-doc.ts";
 
 registerCommentIsland();
+
+// The frozen corpus fixture: byte-for-byte importMarkdown("Hello world.\n", "import/md"),
+// verified before tools/md-import was deleted (row 77). Read rather than imported with a JSON
+// attribute — this is data, not a module (same reasoning as specimen.test.ts).
+const HELLO_WORLD_BASE = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "../../../packages/collaboration/src/fixtures/hello-world.base.json"),
+  "utf8",
+);
 
 test("saved reply blocks seed and leave the browser editor structurally", () => {
   const saved: ReplyBlock[] = [
@@ -42,7 +52,7 @@ test("saved reply blocks seed and leave the browser editor structurally", () => 
 });
 
 test("browser draft ids are source-only; one reply transaction clone-and-remints every run", () => {
-  const client = new Client("writer", importMarkdown("Hello world.\n", "import/md"), []);
+  const client = new Client("writer", HELLO_WORLD_BASE, []);
   const { handle } = client.comment(1, 6, "test", 1000);
   const before = client.files().length;
   const draft = replyBlocksToDoc([{
