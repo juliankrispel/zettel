@@ -1,6 +1,9 @@
 # The Zettel Host — Slice 1 Design
 
 *Status: draft for Julian's review. Brainstormed 2026-08-28 (Julian Krispel + Claude Code).*
+*Naming (ruled by Julian, 2026-08-28, post-implementation): the app is **Kasten** — the box the
+slips live in. "The host" in this document is Kasten's working name; the MCP `serverInfo.name`
+is `kasten`. Zettel remains the editor framework's name.*
 *This is sub-project 1 of the zettel-as-app decomposition. The full decomposition and its
 settled decisions are recorded in §9; this spec designs only slice 1.*
 

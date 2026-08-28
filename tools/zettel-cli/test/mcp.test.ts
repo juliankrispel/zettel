@@ -22,7 +22,7 @@ test("initialize names the protocol and the tools capability", async () => {
   const r = await result(reply);
   assert.equal(r["protocolVersion"], MCP_PROTOCOL);
   assert.deepEqual(r["capabilities"], { tools: {} });
-  assert.equal((r["serverInfo"] as { name: string }).name, "zettel-host");
+  assert.equal((r["serverInfo"] as { name: string }).name, "kasten");
 });
 
 test("a notification is accepted with an empty 202", async () => {

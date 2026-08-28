@@ -12,8 +12,10 @@ now does what its help already said — visible bug fixes included. When in doub
 
 ## 0.39.0
 
-- `zettel serve` is now the host: records can be born **app-held** under `$XDG_DATA_HOME/zettel/held`
-  and served like any record.
+- `zettel serve` is now **Kasten**, the host: records can be born **app-held** under
+  `$XDG_DATA_HOME/zettel/held` and served like any record. (Kasten is the app's name — the box the
+  slips live in; the MCP handshake reports `serverInfo.name: "kasten"`. Zettel remains the editor
+  framework.)
 - New lifecycle API on the served origin: `GET/POST /.well-known/zettel/records` (list with custody,
   birth) and `POST /<name>/export` (materialize a held record; refuses to overwrite; answers with a
   quoted replica identity).

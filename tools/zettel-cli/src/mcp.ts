@@ -41,7 +41,7 @@ export const handleMcp = async (
     return resultOf(id, {
       protocolVersion: MCP_PROTOCOL,
       capabilities: { tools: {} },
-      serverInfo: { name: "zettel-host", version: "0" },
+      serverInfo: { name: "kasten", version: "0" },
     });
   }
   if (method === "ping") return resultOf(id, {});
