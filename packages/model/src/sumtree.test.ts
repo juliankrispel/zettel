@@ -9,6 +9,7 @@ import {
   debugResetIdIndexSetCount,
 } from "./sumtree.js";
 import { arrayStore } from "./array-store.js";
+import { debugLivenessKeyCount, debugResetLivenessKeyCount } from "./ops.js";
 import type { Run } from "./runs.js";
 
 // SumTree unit tests — mirror array-store.test.ts so the backend is testable in
@@ -509,4 +510,29 @@ test("undo-shaped revive over a bounded leaf range does not call buildTree and m
     expect(revivedTree.offsetOf(pid("base", sample))).toBe(revivedArray.offsetOf(pid("base", sample)));
     expect(revivedTree.isDeleted(pid("base", sample))).toBe(false);
   }
+});
+
+// A whole-document delete resolves to EVERY leaf, so it is the shape that exposes
+// whether `tryFastRangeDelete` shares one delete-key set across the leaves it splices
+// or rebuilds that set inside each one. Rebuilding costs O(leaves x ids) -- on the
+// homepage record (12,665 live positions over 471 leaves) that measured 5.88M key
+// builds against 12,932 atoms of real work, and made undo of a select-all delete take
+// ~330ms per apply. The honest bound is O(ids + atoms): the set once, plus one key per
+// atom actually visited. Pinned as a COUNT, not a duration, so it cannot flake.
+test("a delete spanning every leaf builds the delete-key set once, not once per leaf", () => {
+  const N = 2000; // >> LEAF_TARGET (64), so this spans ~32+ leaves
+  const runs: Run[] = Array.from({ length: N }, (_, i) => text(pid("base", i), "x"));
+  const tree = sumTree(runs);
+  const deleteIds = Array.from({ length: N }, (_, i) => pid("base", i));
+
+  debugResetLivenessKeyCount();
+  const deleted = tree.applySplice(deleteIds, [], pid("live", 0), "doc-start", []);
+
+  // Correctness first -- a cheap wrong answer is not the thing being pinned.
+  expect(deleted.liveLength()).toBe(0);
+  expect(deleted.fullLength()).toBe(N);
+
+  // O(ids + atoms) = ~2N. Rebuilding per leaf would be ~32N. 4N leaves generous room
+  // for the fallback/window call sites without admitting a per-leaf rebuild.
+  expect(debugLivenessKeyCount()).toBeLessThan(4 * N);
 });

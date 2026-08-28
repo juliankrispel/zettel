@@ -1,6 +1,6 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { runLength, liveLength as runLiveLength, type IslandRun, type Run, type TextRun } from "./runs.js";
-import { spliceRuns, type InsertRef } from "./ops.js";
+import { spliceRuns, spliceRunsWith, livenessKeys, type InsertRef } from "./ops.js";
 import type { RunStore, Chunk, ChunkId } from "./store.js";
 import { idMapFromEntries, type IdMap } from "./id-hamt.js";
 import type { FallbackSink } from "./fallback.js";
@@ -921,6 +921,12 @@ const tryFastRangeDelete = (
     }
   }
 
+  // ONE key set for the whole op, shared by every leaf spliced below. Hoisted out of
+  // the loops deliberately: this function is the only splice caller that runs the same
+  // op against many run-lists, so it is the only one where keying per call would be
+  // O(leaves x ids) -- see `spliceRunsWith` in ops.ts.
+  const keys = livenessKeys(deleteIds, reviveIds);
+
   let counter = nextCounter;
   const replacements = new Map<ChunkId, readonly Leaf[]>();
   let loOffset = Infinity;
@@ -933,7 +939,7 @@ const tryFastRangeDelete = (
 
   rangeLeaves.forEach((leaf, i) => {
     const isContentLeaf = contentTarget?.kind === "range" && contentTarget.index === i;
-    const newRuns = spliceRuns(leaf.runs, deleteIds, reviveIds, livenessId, isContentLeaf ? after : "doc-start", isContentLeaf ? content : []);
+    const newRuns = spliceRunsWith(leaf.runs, keys, livenessId, isContentLeaf ? after : "doc-start", isContentLeaf ? content : []);
     if (runsEqual(newRuns, leaf.runs)) return; // genuinely untouched (e.g. an already-tombstoned gap leaf) — share
     const replaced = buildLeafReplacement(leaf.id, leaf.version, newRuns, counter);
     counter = replaced.counter;
@@ -942,7 +948,7 @@ const tryFastRangeDelete = (
   });
 
   if (contentTarget?.kind === "prev" && prevLeaf) {
-    const newRuns = spliceRuns(prevLeaf.runs, deleteIds, reviveIds, livenessId, after, content); // no deleteIds of its own — prevLeaf ∉ touchedLeaves by construction
+    const newRuns = spliceRunsWith(prevLeaf.runs, keys, livenessId, after, content); // no deleteIds of its own — prevLeaf ∉ touchedLeaves by construction
     if (!runsEqual(newRuns, prevLeaf.runs)) {
       const replaced = buildLeafReplacement(prevLeaf.id, prevLeaf.version, newRuns, counter);
       counter = replaced.counter;
@@ -951,7 +957,7 @@ const tryFastRangeDelete = (
     }
   }
   if (contentTarget?.kind === "next" && nextLeaf) {
-    const newRuns = spliceRuns(nextLeaf.runs, deleteIds, reviveIds, livenessId, after, content);
+    const newRuns = spliceRunsWith(nextLeaf.runs, keys, livenessId, after, content);
     if (!runsEqual(newRuns, nextLeaf.runs)) {
       const replaced = buildLeafReplacement(nextLeaf.id, nextLeaf.version, newRuns, counter);
       counter = replaced.counter;

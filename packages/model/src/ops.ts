@@ -105,6 +105,17 @@ export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
   return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], op.livenessId, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps, unplaced: doc.unplaced };
 };
 
+// The (delete, revive) id sets one splice resolves against, keyed for O(1) lookup.
+// Built ONCE per op by `livenessKeys` and then shared across every run-list that op
+// touches -- see `spliceRunsWith` for why that sharing is load-bearing rather than
+// a micro-optimisation.
+export type LivenessKeys = { readonly del: ReadonlySet<string>; readonly rev: ReadonlySet<string> };
+
+export const livenessKeys = (
+  deleteIds: readonly PositionId[],
+  reviveIds: readonly PositionId[],
+): LivenessKeys => ({ del: new Set(deleteIds.map(key)), rev: new Set(reviveIds.map(key)) });
+
 // Expand runs to a flat position list (FULL space), mark `deleteIds` dead as
 // tombstones (retained, not filtered), splice `content` in immediately after
 // `after`, and re-compress adjacent text atoms back into runs. Pure — no Doc
@@ -121,16 +132,22 @@ export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
 // independent of application order (deletes and revives commute) — that is the
 // convergence guarantee. `opLivenessId` is REQUIRED whenever `deleteIds`/`reviveIds`
 // is non-empty (the op's LWW identity); asserted below.
-export const spliceRuns = (
+// `spliceRuns` over PRE-KEYED ids. A multi-leaf liveness range (SumTree's
+// `tryFastRangeDelete`) splices the SAME op into every leaf it spans, and the op's id
+// set does not vary between them -- so keying it inside this function would rebuild an
+// identical set once per leaf, making a whole-document delete O(leaves x ids) in string
+// allocation while the real work is only O(atoms). On the homepage record that was 5.88M
+// key builds for 12,932 atoms (471 leaves x 12,665 ids), ~330ms per apply. Callers that
+// splice one run-list use `spliceRuns` below and never see this; callers that loop over
+// leaves hoist `livenessKeys` out of the loop and call this.
+export const spliceRunsWith = (
   runs: readonly Run[],
-  deleteIds: readonly PositionId[],
-  reviveIds: readonly PositionId[],
+  keys: LivenessKeys,
   opLivenessId: PositionId | undefined,
   after: InsertRef,
   content: readonly Run[],
 ): Run[] => {
-  const del = new Set(deleteIds.map(key));
-  const rev = new Set(reviveIds.map(key));
+  const { del, rev } = keys;
   if ((del.size > 0 || rev.size > 0) && opLivenessId === undefined)
     throw new Error("spliceRuns: livenessId is required when deleteIds or reviveIds is non-empty");
   type Atom = { id: PositionId; run: Run; index: number; deleted: boolean; livenessId?: PositionId };
@@ -170,7 +187,30 @@ export const spliceRuns = (
   return recompress(out);
 };
 
-const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
+export const spliceRuns = (
+  runs: readonly Run[],
+  deleteIds: readonly PositionId[],
+  reviveIds: readonly PositionId[],
+  opLivenessId: PositionId | undefined,
+  after: InsertRef,
+  content: readonly Run[],
+): Run[] => spliceRunsWith(runs, livenessKeys(deleteIds, reviveIds), opLivenessId, after, content);
+
+// Test-only instrumentation: counts the id -> string keys `spliceRuns` builds, so a
+// gate can assert a multi-leaf liveness range costs O(ids + atoms) rather than
+// O(leaves x ids) -- i.e. that the delete-key set is built ONCE per op and shared
+// across the leaves, not rebuilt inside every leaf's splice. Not part of any public
+// contract; same standing as sumtree.ts's debugBuildTreeCount.
+let livenessKeyCount = 0;
+export const debugLivenessKeyCount = (): number => livenessKeyCount;
+export const debugResetLivenessKeyCount = (): void => {
+  livenessKeyCount = 0;
+};
+
+const key = (p: PositionId): string => {
+  livenessKeyCount++;
+  return `${p.agent}:${p.counter}`;
+};
 
 const livenessEq = (a: PositionId | undefined, b: PositionId | undefined): boolean =>
   (a === undefined) === (b === undefined) && (a === undefined || pidEquals(a, b!));
