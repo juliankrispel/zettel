@@ -1,9 +1,9 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, text, pid, serialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
-import { loadDoc, docDigest, type TxnFile } from "../src/doc-dir.ts";
+import { Client } from "./client-core.ts";
+import { loadDoc, docDigest, type TxnFile } from "./doc-dir.ts";
 
 registerCommentIsland(); // the comment-thread island must be registered for island ops to apply
 

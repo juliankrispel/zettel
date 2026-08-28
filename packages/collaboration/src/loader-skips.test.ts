@@ -1,10 +1,10 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { serialize, doc, marker, text, island, pid, tx } from "@zettel/model";
 import type { IslandChange, Splice, Skip } from "@zettel/model";
-import { loadDoc, type TxnFile, type LoadSkip, type QuarantinedTxn } from "../src/doc-dir.ts";
-import { envelopeOf, txnToJson } from "../src/txn-io.ts";
-import { Client } from "../src/client-core.ts";
+import { loadDoc, type TxnFile, type LoadSkip, type QuarantinedTxn } from "./doc-dir.ts";
+import { envelopeOf, txnToJson } from "./txn-io.ts";
+import { Client } from "./client-core.ts";
 
 // A type name registered nowhere in this repo: the record holds an island whose meaning this
 // reader cannot interpret. That is a CAPABILITY GAP, not a corrupt file — the distinction this

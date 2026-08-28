@@ -1,7 +1,7 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, pid, serialize, materialize } from "@zettel/model";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 
 // Task 14: Client.append(md, time?) — the append-only prose write path (M1 § G). Every test
 // seeds a fresh base holding just the birth marker (one paragraph), so materialize()'s output

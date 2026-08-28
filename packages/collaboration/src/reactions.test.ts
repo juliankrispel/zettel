@@ -1,17 +1,15 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
-import { tmpdir } from "node:os";
+import { corpus } from "./corpus.ts";
 import type { Doc } from "@zettel/model";
-import { readAgent } from "../../zettel-cli/src/args.ts";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { importMarkdown } from "../../md-import/src/import.ts";
 
 registerCommentIsland();
 
 const seededDir = () => {
-  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  const base = corpus("hello-paragraph");
   return new Client("julian", base, []);
 };
 
@@ -46,41 +44,13 @@ test("react --off toggles the chip away", () => {
   const t = readThreads(c.doc).find((x) => x.handle === handle)!;
   assert.equal(t.reactions.length, 0);
 });
-
-test("readAgent: --agent <id> is extracted, positionals preserved", () => {
-  const { agent, rest } = readAgent(["react", "dir", "--agent", "julian", "th", "bl", "👍"]);
-  assert.equal(agent, "julian");
-  assert.deepEqual(rest, ["react", "dir", "th", "bl", "👍"]);
-});
-
-test("readAgent: --agent=<id> form", () => {
-  const { agent, rest } = readAgent(["reply", "dir", "--agent=advisor/x", "th", "hi"]);
-  assert.equal(agent, "advisor/x");
-  assert.deepEqual(rest, ["reply", "dir", "th", "hi"]);
-});
-
-// There is no more static default: with no --agent, no ZETTEL_AGENT, and no derivable git
-// worktree identity, readAgent returns null (write verbs then refuse — see zettel-cli's
-// args.test.ts and index.ts). os.tmpdir() is used as a stand-in for "outside any repo".
-test("readAgent: absent everywhere derives nothing (no shared default)", () => {
-  const prev = process.env["ZETTEL_AGENT"];
-  delete process.env["ZETTEL_AGENT"];
-  try {
-    const { agent, rest } = readAgent(["read", "dir"], tmpdir());
-    assert.equal(agent, null);
-    assert.deepEqual(rest, ["read", "dir"]);
-  } finally {
-    if (prev !== undefined) process.env["ZETTEL_AGENT"] = prev;
-  }
-});
-
 // Regression (Task 7b, now covered by the range-token allocator): a react's opId lives in island
 // PROPS, not in runs/markOps. A fresh Client (a new CLI process, reloaded only from the emitted txn
 // files) derives its next counter from those files' RANGE TOKENS — which already declare the react's
 // consumed counter — so its next react cannot re-mint the SAME range and collide on the append-only
 // txn filename. (This is exactly what a doc walk got wrong; the allocator no longer walks the doc.)
 test("a fresh Client after a react does not collide on the next react (next counter from range tokens)", () => {
-  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  const base = corpus("hello-paragraph");
   const c1 = new Client("julian", base, []);
   const range = firstWordRange(c1.doc, 5); // "Hello"
   const { file: commentFile, handle } = c1.comment(range.from, range.to, "test", 1000);

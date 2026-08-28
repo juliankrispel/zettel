@@ -1,9 +1,9 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, text, marker, pid, apply, tx, serialize, addMark } from "@zettel/model";
 import type { Transaction, Op } from "@zettel/model";
 import { commentThreadIsland } from "@zettel/island-comment";
-import { txnToJson, txnFromJson, txnOf, envelopeOf } from "../src/txn-io.ts";
+import { txnToJson, txnFromJson, txnOf, envelopeOf } from "./txn-io.ts";
 
 // G7's wire-twin half (spec §6): `island-file`'s own `island` carries a Doc slot value just
 // like a placed island's slot does inside a splice's `insert.content` — `opToPlain`/`plainToOp`

@@ -1,9 +1,9 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
+import { corpus } from "./corpus.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client, parseMarkdownToParas } from "../src/client-core.ts";
+import { Client, parseMarkdownToParas } from "./client-core.ts";
 import { readThreads, buildReplyRich } from "@zettel/marginalia";
-import { importMarkdown } from "../../md-import/src/import.ts";
 
 registerCommentIsland();
 
@@ -15,7 +15,7 @@ registerCommentIsland();
 // and a gate proving the write path must not contain its own private write path.
 
 const seed = () => {
-  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  const base = corpus("hello-paragraph");
   const c = new Client("julian", base, []);
   const { handle } = c.comment(1, 6, "test", 1000); // derive a real in-block range if 1..6 don't fit
   return { c, handle };
@@ -79,7 +79,7 @@ test("gate: shared-subset equivalence — reading is independent of which alloca
   // Two clients, different agents → different ids, SAME markdown → SAME reading (blocks/text/mark types+values).
   const md = "a **b** c *d* [e](http://x) `f`";
   const read = (agent: string) => {
-    const base = importMarkdown("Hello world here.\n", "import/md");
+    const base = corpus("hello-here");
     const c = new Client(agent, base, []);
     const { handle } = c.comment(1, 6, "test", 1000);
     c.replyMarkdown(handle, md, "test", 1001);

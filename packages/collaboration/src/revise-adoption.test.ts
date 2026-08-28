@@ -1,7 +1,7 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { attributesAt, doc, marker, offsetOf, pid, serialize, text } from "@zettel/model";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 
 test("orphan adoption stops at a deleted ancestor and writes the child to root", () => {
   const deadAncestor = pid("seed", 0);

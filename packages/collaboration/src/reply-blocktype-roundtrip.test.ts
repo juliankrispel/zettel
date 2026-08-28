@@ -1,10 +1,11 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import {
   serialize, doc, marker, text, pid, tx, turnInto, blockTypeAt, offsetOf, findIsland,
   type Doc, type PositionId,
+  type Transaction,
 } from "@zettel/model";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads } from "@zettel/marginalia";
 
@@ -53,7 +54,14 @@ test("a blockType mark on a reply block survives serialize -> reload, boundary i
   const threadId = idOf(handle);
 
   // Retype the second reply's opening block via a blockType MARK, committed like any other edit.
-  (c as unknown as { commit: (b: (d: Doc, a: unknown) => unknown, t?: number) => unknown }).commit(
+  // NOTE (row 76, frozen): 1003 below rides in `commit`'s DOOR seat (commit(builder, door, time)),
+  // so this txn's meta.door is the number 1003 -- characterized as-is, not corrected here.
+  (c as unknown as {
+    commit: (
+      b: (d: Doc, a: { alloc: (n: number) => PositionId[] }) => { txn: Transaction; extra: null },
+      door?: unknown,
+    ) => unknown;
+  }).commit(
     (d: Doc, alloc: { alloc: (n: number) => PositionId[] }) => {
       const slot = bodyOf(d, handle);
       const path = [{ islandId: threadId, slotId: "body" }];

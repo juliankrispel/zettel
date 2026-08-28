@@ -1,11 +1,11 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   isMintableSeat, isMintableTxnName, normalizeSeat, seatOfTxnName, seatRefusal,
   SEAT_MAX_LENGTH, SEAT_GRAMMAR,
-} from "../src/seat-grammar.ts";
+} from "./seat-grammar.ts";
 
 // THE GRAMMAR, from both sides: what it must admit (every seat the live record has ever
 // minted) and what it must exclude BY ALPHABET rather than by check.

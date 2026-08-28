@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, materialize, offsetOf, pid, serialize, text } from "@zettel/model";
 import { project, type ChildNode } from "@zettel/projection";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 
 // REVISE MUST NOT MINT A PARENTAGE THE READING CANNOT HONOUR.
 //

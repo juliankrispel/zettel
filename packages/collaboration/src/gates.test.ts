@@ -1,36 +1,34 @@
-import { test, type TestContext } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
-import { writeFileSync, readFileSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { corpus } from "./corpus.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { recordDir, serveOne } from "../../butler/test/one-record.ts";
-import { importMarkdown } from "../../md-import/src/import.ts";
-import { Client } from "../src/client-core.ts";
+import { recordDir, serveOne } from "../../../tools/butler/test/one-record.ts";
+import { Client } from "./client-core.ts";
 import { layoutRail } from "@zettel/marginalia";
-import type { TxnFile } from "../src/doc-dir.ts";
+import type { TxnFile } from "./doc-dir.ts";
 
 // The proof gates of the sneakernet prototype, exercised through a REAL record server
 // (serveRoots over one record) — the actual append-only transport, not an in-memory shortcut.
 
 registerCommentIsland();
-const HERE = dirname(fileURLToPath(import.meta.url));
 
 // A realistic corpus: the first-principles import (agent import/md) — the same base the demo
 // seeds. Small seed for the precise conversation/anchor gates.
-const corpusBase = (): string => importMarkdown(readFileSync(join(HERE, "..", "..", "md-import", "test", "fixtures", "first-principles.md"), "utf8"));
-const smallBase = (): string => importMarkdown("# Title\n\nHello world, this is the shared document.");
+const corpusBase = (): string => corpus("first-principles");
+const smallBase = (): string => corpus("title-shared");
 
-// Start a real butler on an ephemeral port for ONE test, closing it via t.after so no
+// Start a real record server on an ephemeral port for ONE test, closed via onTestFinished so no
 // server handle leaks (a leaked listener keeps node:test from draining → the whole run hangs).
 // The document's NAME is part of the base URL: the server serves every route under `/<name>`,
 // and derives that name from the record directory. `B` is used as an opaque base by every caller
 // below (`${B}/txn`, `${B}/txns`), so carrying the name in the base is the whole shape.
-const startButler = async (t: TestContext, baseJson: string): Promise<string> => {
+const startButler = async (baseJson: string): Promise<string> => {
   const dir = recordDir("gate");
   writeFileSync(join(dir, "base.json"), baseJson);
   const { base, stop } = await serveOne(dir);
-  t.after(stop);
+  onTestFinished(stop);
   return base;
 };
 
@@ -47,7 +45,7 @@ const getFiles = (B: string) => async (): Promise<TxnFile[]> => {
 
 test("GATE convergence: two agents exchanging through the butler converge; read order is immaterial", async (t) => {
   const base = corpusBase();
-  const B = await startButler(t, base);
+  const B = await startButler(base);
   const post = postTxn(B), pull = getFiles(B);
 
   const julian = new Client("julian", base);
@@ -75,7 +73,7 @@ test("GATE convergence: two agents exchanging through the butler converge; read 
 
 test("GATE anchor survival: heavy edits incl. deletion keep the thread resolvable + placeable", async (t) => {
   const base = smallBase();
-  const B = await startButler(t, base);
+  const B = await startButler(base);
   const post = postTxn(B);
   const julian = new Client("julian", base);
 
@@ -102,7 +100,7 @@ test("GATE anchor survival: heavy edits incl. deletion keep the thread resolvabl
 
 test("GATE first-conversation: julian comments, advisor replies, julian replies — all through the butler, correctly attributed", async (t) => {
   const base = smallBase();
-  const B = await startButler(t, base);
+  const B = await startButler(base);
   const post = postTxn(B), pull = getFiles(B);
 
   const julian = new Client("julian", base);

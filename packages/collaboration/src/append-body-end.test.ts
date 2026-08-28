@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import {
   doc, marker, serialize, materialize, offsetOf, positionCount, pid, createAllocator, apply, tx,
@@ -6,7 +6,7 @@ import {
 } from "@zettel/model";
 import { buildComment, MARGINALIA } from "@zettel/marginalia";
 import { commentThreadIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 
 // FIX 1 (2026-08-18). A bare append lands at the END OF THE BODY, not at the end of the
 // DOCUMENT -- because those stopped being the same place the moment anyone filed a comment.
@@ -123,7 +123,7 @@ test("a NEW comment now files unplaced, never disturbing the store's append/regi
   const c = withPlacedComment();
   c.append("more prose", "test");
   const islandsBefore = [...c.doc.store.runs()].filter((r) => r.kind === "island" && r.deleted !== true).length;
-  c.commit((d, alloc) => ({ txn: buildComment(d, "julian", alloc, 0, 1).txn, extra: null }), "test");
+  c.comment(0, 1, "test");   // routes through the same buildComment with this client's agent ("julian")
   const islandsAfter = [...c.doc.store.runs()].filter((r) => r.kind === "island" && r.deleted !== true).length;
   assert.equal(islandsAfter, islandsBefore, "a new-form filing must not add anything to the store");
   assert.equal(c.doc.unplaced.size, 1, "the new comment landed in doc.unplaced instead");

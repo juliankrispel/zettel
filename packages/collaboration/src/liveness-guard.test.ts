@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, pid, serialize, materialize, tx } from "@zettel/model";
-import { Client } from "../src/client-core.ts";
-import { blockedDeletes } from "../src/liveness-guard.ts";
+import { Client } from "./client-core.ts";
+import { blockedDeletes } from "./liveness-guard.ts";
 
 // One birth marker, so materialize() is easy to reason about: the appended paragraph's marker
 // lands at offset 1 and its text begins at offset 2 (client-core-append.test.ts's convention).

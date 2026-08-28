@@ -1,9 +1,9 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, text, marker, pid, apply, tx, serialize, spliceAt, addMark } from "@zettel/model";
 import type { Transaction } from "@zettel/model";
 import { commentThreadIsland, setResolved } from "@zettel/island-comment";
-import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken } from "../src/txn-io.ts";
+import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken } from "./txn-io.ts";
 
 // tv:0 provisional txn format. These pin round-trip fidelity + semantic equivalence
 // (apply of a round-tripped txn is byte-identical to apply of the original) through the

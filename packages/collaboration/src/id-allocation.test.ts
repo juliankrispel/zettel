@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, text, pid, serialize, materialize, offsetOf, positionIdAt } from "@zettel/model";
 import type { Doc } from "@zettel/model";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 
 // A text run of N characters occupies N position ids (one per character). Every builder that
 // inserts text — insertText, replaceBlockText, comment replies — must therefore RESERVE N ids

@@ -1,9 +1,9 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, pid, serialize, attributesAt } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 import { fromDoc, serialize as serializeMarkdown } from "@zettel/markdown";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 
 // M2.5 Task 6 — `append` widens from the M1 subset (paragraphs + headings) to the
 // vocabulary: lists, ordered lists, one level of nesting, fenced code, blockquote, and
@@ -13,6 +13,13 @@ import { Client } from "../src/client-core.ts";
 // a table that got mangled into paragraphs would be a silent, unrecoverable loss in an
 // append-only record — so it is refused BY NAME, and refused before a single op is minted.
 const seedBase = () => serialize(doc(marker(pid("julian", 0), "paragraph")));
+// A shadow container has no inline and no id (ADR 025); every node these tests reach for is a
+// real block, and saying so is what narrows the union.
+const asBlock = (n: ChildNode): BlockNode => {
+  if (n.kind !== "block") throw new Error(`expected a block, got ${n.kind}`);
+  return n;
+};
+
 const fresh = () => new Client("advisor/cli", seedBase());
 
 // The block types in reading order, which is the shape a reader cares about.
@@ -72,7 +79,7 @@ test("append accepts a fenced block, carrying its lang and its newlines", () => 
   const c = fresh();
   c.append("```ts\nconst x = 1\nconst y = 2\n```\n", "test");
   assert.deepEqual(types(c), ["paragraph", "code"]);
-  const codeBlock = project(c.doc).children.find((b) => b.blockType === "code")!;
+  const codeBlock = project(c.doc).children.find((b): b is BlockNode => b.kind === "block" && b.blockType === "code")!;
   const text = codeBlock.inline.map((n) => (n.kind === "text" ? n.text : "")).join("");
   assert.equal(text, "const x = 1\nconst y = 2"); // shape A: one block, newlines intact
 });
@@ -80,7 +87,7 @@ test("append accepts a fenced block, carrying its lang and its newlines", () => 
 test("a fence's lang is readable back off the record", () => {
   const c = fresh();
   c.append("```ts\nx\n```\n", "test");
-  const codeBlock = project(c.doc).children.find((b) => b.blockType === "code")!;
+  const codeBlock = project(c.doc).children.find((b): b is BlockNode => b.kind === "block" && b.blockType === "code")!;
   // The `lang` mark over the marker's own position — the shape Task 8 writes and Task 4 reads.
   const off = [...c.doc.store.runs()].reduce((acc, r) => acc, 0); // placeholder, resolved below
   void off;
@@ -99,7 +106,7 @@ test("a fence's lang is readable back off the record", () => {
 test("append accepts the inline code mark", () => {
   const c = fresh();
   c.append("call `run()` first\n", "test");
-  const para = project(c.doc).children[1]!;
+  const para = asBlock(project(c.doc).children[1]!);
   const marked = para.inline.filter((n) => n.kind === "text" && n.attrs["code"] === true);
   assert.equal(marked.map((n) => (n.kind === "text" ? n.text : "")).join(""), "run()");
 });

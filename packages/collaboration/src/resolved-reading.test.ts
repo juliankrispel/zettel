@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, text, pid, serialize, tx, parsePositionId } from "@zettel/model";
 import { registerCommentIsland, setResolved } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { COMMENT_MARK } from "@zettel/marginalia";
 
 registerCommentIsland();

@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import { serialize, doc, marker, text, pid, materialize, offsetOf, positionIdAt, tx, addMark, type Doc } from "@zettel/model";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
 
 registerCommentIsland();
@@ -33,7 +33,7 @@ const spanOf = (name: string): { agent: string; from: number; to: number } => {
   const m = /^(.+)\.(\d+)(?:-(\d+))?\.json$/.exec(name);
   assert.ok(m, `unparseable txn filename: ${name}`);
   const from = Number(m![2]);
-  return { agent: m![1], from, to: m![3] === undefined ? from : Number(m![3]) };
+  return { agent: m![1]!, from, to: m![3] === undefined ? from : Number(m![3]) };
 };
 
 // The core invariant: across every emitted txn file, no agent consumes any counter twice (no two of

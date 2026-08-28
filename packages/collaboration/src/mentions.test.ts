@@ -1,15 +1,15 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
+import { corpus } from "./corpus.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { readThreads, mentionedSeats, seatsInDoc } from "@zettel/marginalia";
-import { importMarkdown } from "../../md-import/src/import.ts";
-import { txnFromJson, txnOf } from "../src/txn-io.ts";
+import { txnFromJson, txnOf } from "./txn-io.ts";
 
 registerCommentIsland();
 
 const seed = () => {
-  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  const base = corpus("hello-paragraph");
   const c = new Client("julian", base, []);
   const { handle } = c.comment(1, 6, "test", 1000);
   return { c, handle };
@@ -62,7 +62,7 @@ test("mentionedSeats survives serialize → parse of the txn file", () => {
 // real second session has. Its only mark on the record is inside a thread's body SLOT, which is
 // exactly the case seatsInDoc has to recurse for.
 test("seatsInDoc sees a seat that has only replied", () => {
-  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  const base = corpus("hello-paragraph");
   const julian = new Client("julian", base, []);
   const { handle } = julian.comment(1, 6, "test", 1000);
   const sam = new Client("sam", base, julian.files());

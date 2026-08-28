@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { serialize, doc, marker, text, pid, materialize } from "@zettel/model";
-import { loadDoc, docDigest, type TxnFile, type QuarantinedTxn } from "../src/doc-dir.ts";
-import { Client } from "../src/client-core.ts";
+import { loadDoc, docDigest, type TxnFile, type QuarantinedTxn } from "./doc-dir.ts";
+import { Client } from "./client-core.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
 
 registerCommentIsland();

@@ -1,15 +1,15 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
+import { corpus } from "./corpus.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { mentionedSeats, readThreads } from "@zettel/marginalia";
-import { importMarkdown } from "../../md-import/src/import.ts";
-import { txnFromJson, txnOf } from "../src/txn-io.ts";
+import { txnFromJson, txnOf } from "./txn-io.ts";
 
 registerCommentIsland();
 
 const seeded = (): { client: Client; handle: string } => {
-  const client = new Client("writer", importMarkdown("Hello world.\n", "import/md"), []);
+  const client = new Client("writer", corpus("hello-world"), []);
   const { handle } = client.comment(1, 6, "test", 1000);
   return { client, handle };
 };

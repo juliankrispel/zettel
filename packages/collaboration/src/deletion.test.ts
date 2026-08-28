@@ -1,16 +1,16 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
+import { corpus } from "./corpus.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { readThreads, buildRetractReply, buildRetractThread } from "@zettel/marginalia";
-import { importMarkdown } from "../../md-import/src/import.ts";
 import { materialize } from "@zettel/model";
 
 registerCommentIsland();
 
 // A tiny seeded doc + a comment with two replies, returning the client and the thread handle.
 const seedWithReplies = () => {
-  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  const base = corpus("hello-paragraph");
   const c = new Client("julian", base, []);
   // comment "Hello" (the seed's first run is the paragraph marker at position 0, so the
   // block's text starts at position 1 — take its first 5 characters, mirroring reactions.test.ts).

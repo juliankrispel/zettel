@@ -1,9 +1,9 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
+import { corpus } from "./corpus.ts";
 import { deserialize, materialize } from "@zettel/model";
-import { Client } from "../src/client-core.ts";
-import { loadDoc, type TxnFile } from "../src/doc-dir.ts";
-import { importMarkdown } from "../../md-import/src/import.ts";
+import { Client } from "./client-core.ts";
+import { loadDoc, type TxnFile } from "./doc-dir.ts";
 
 // A PIN ON A NAMED DEBT, not a defect report (ADR 023, Consequences — Scope).
 //
@@ -33,7 +33,7 @@ import { importMarkdown } from "../../md-import/src/import.ts";
 // both against the SAME starting doc -- neither has seen the other yet. This is co-typing
 // in one word, not an exotic race.
 const coincidentHistory = (): { baseJson: string; fileA: TxnFile; fileB: TxnFile } => {
-  const baseJson = importMarkdown("# Shared\n\nhello");
+  const baseJson = corpus("shared-hello");
   // An offset inside the body word, past the heading and the block markers -- located by
   // searching for the run rather than hardcoded, so a change to importMarkdown's block shape
   // fails loudly here instead of quietly sliding the test off the coincident anchor.

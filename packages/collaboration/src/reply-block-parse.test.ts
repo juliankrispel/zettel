@@ -1,14 +1,14 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
+import { corpus } from "./corpus.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { readThreads, REPLY_BLOCK_KINDS, type ReplyBlock, type ReplyBlockKind, type ReplyInputBlock } from "@zettel/marginalia";
-import { importMarkdown } from "../../md-import/src/import.ts";
 
 registerCommentIsland();
 
 const seed = () => {
-  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  const base = corpus("hello-paragraph");
   const c = new Client("julian", base, []);
   const { handle } = c.comment(1, 6, "test", 1000);
   return { c, handle };

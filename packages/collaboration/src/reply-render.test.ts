@@ -1,14 +1,14 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
+import { corpus } from "./corpus.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 import { blockToHtml, timesFromEnvelopes, readThreads } from "@zettel/marginalia";
-import { importMarkdown } from "../../md-import/src/import.ts";
 
 registerCommentIsland();
 
 test("blockToHtml wraps bold/italic/code/link and escapes text", () => {
-  const html = blockToHtml({ text: "a b c code x", marks: [
+  const html = blockToHtml({ kind: "paragraph", text: "a b c code x", marks: [
     { type: "bold", from: 2, to: 3 },
     { type: "code", from: 6, to: 10 },
     { type: "link", from: 11, to: 12, value: "http://e" },
@@ -18,13 +18,13 @@ test("blockToHtml wraps bold/italic/code/link and escapes text", () => {
 });
 
 test("blockToHtml escapes HTML special chars in text and link href", () => {
-  const html = blockToHtml({ text: "<b> & \"q\"", marks: [] });
+  const html = blockToHtml({ kind: "paragraph", text: "<b> & \"q\"", marks: [] });
   assert.doesNotMatch(html, /<b>/);           // literal <b> must be escaped
   assert.match(html, /&lt;b&gt; &amp; /);
 });
 
 test("blockToHtml handles a plain block (no marks)", () => {
-  assert.equal(blockToHtml({ text: "plain", marks: [] }), "plain");
+  assert.equal(blockToHtml({ kind: "paragraph", text: "plain", marks: [] }), "plain");
 });
 
 test("timesFromEnvelopes maps every counter in a range to the envelope time", () => {
@@ -41,7 +41,7 @@ test("timesFromEnvelopes maps every counter in a range to the envelope time", ()
 // Orphan-card: a thread whose anchored text was deleted reads anchor:null / anchorText:"" —
 // the panel styles it as an orphan. Assert the RECORD read that drives it.
 test("gate: orphan card — deleting the anchored text leaves the thread with anchorText empty, thread still present", () => {
-  const base = importMarkdown("Hello world here.\n", "import/md");
+  const base = corpus("hello-here");
   const c = new Client("julian", base, []);
   const { handle } = c.comment(1, 6, "test", 1000);           // comment "Hello"
   c.replyMarkdown(handle, "a reply", "test", 1001);
@@ -52,7 +52,7 @@ test("gate: orphan card — deleting the anchored text leaves the thread with an
 });
 
 test("gate: code mark styles monospace WITHOUT any core change (web class map)", () => {
-  const html = blockToHtml({ text: "run x", marks: [{ type: "code", from: 4, to: 5 }] });
+  const html = blockToHtml({ kind: "paragraph", text: "run x", marks: [{ type: "code", from: 4, to: 5 }] });
   assert.match(html, /<code class="z-code-inline">x<\/code>/);  // styling is a web class, not a model/view-dom change
 });
 
@@ -60,7 +60,7 @@ test("gate: code mark styles monospace WITHOUT any core change (web class map)",
 // segment in exactly the marks active over it: bold [0,5) x italic [3,8) on "abcdefgh" splits
 // at 0/3/5/8 into a bold-only run, a bold+italic run, and an italic-only run.
 test("blockToHtml splits overlapping marks into well-formed nested segments", () => {
-  const html = blockToHtml({ text: "abcdefgh", marks: [
+  const html = blockToHtml({ kind: "paragraph", text: "abcdefgh", marks: [
     { type: "bold", from: 0, to: 5 },
     { type: "italic", from: 3, to: 8 },
   ] });
@@ -71,7 +71,7 @@ test("blockToHtml splits overlapping marks into well-formed nested segments", ()
 });
 
 test("blockToHtml drops a javascript: href (keeps text)", () => {
-  const html = blockToHtml({ text: "click", marks: [{ type: "link", from: 0, to: 5, value: "javascript:alert(1)" }] });
+  const html = blockToHtml({ kind: "paragraph", text: "click", marks: [{ type: "link", from: 0, to: 5, value: "javascript:alert(1)" }] });
   assert.doesNotMatch(html, /href="javascript:/);
   assert.match(html, /click/);
 });

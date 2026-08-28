@@ -1,10 +1,10 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
+import { corpus } from "./corpus.ts";
 import { serialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
-import { loadDoc, type TxnFile } from "../src/doc-dir.ts";
-import { importMarkdown } from "../../md-import/src/import.ts";
+import { Client } from "./client-core.ts";
+import { loadDoc, type TxnFile } from "./doc-dir.ts";
 
 // Pin 2 (the transition's own gate): the new Store-driven Client must converge BIT-IDENTICAL to the
 // oracle — `doc-dir.ts`'s canonical-order replay (`loadDoc`), the mechanism the client used before it
@@ -32,7 +32,7 @@ const shuffle = <T>(arr: readonly T[], rand: () => number): T[] => {
   return a;
 };
 
-const base = (): string => importMarkdown("# Shared\n\nThe quick brown fox jumps over the lazy dog. Pack my box.");
+const base = (): string => corpus("shared-fox");
 const CHARS = "★☆abcXYZ .";
 
 // Drive one randomised concurrent history: `agents` clients each make random local edits against
