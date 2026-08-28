@@ -447,9 +447,20 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
         // — that is exactly what the post-run check below corrects via a restart.
         const ranked = byPosition(group.map((c) => ({ name: c.p.name, c })));
         const winner = ranked[0]!.c;
-        authorized.set(seat, [winner.grant.keys[0]!]);
+        const winnerKey = winner.grant.keys[0]!;
+        authorized.set(seat, [winnerKey]);
         valid.add(winner.p.name);
-        for (const loser of ranked.slice(1)) quarantined.set(loser.c.p.name, ONE_KEY_REASON(seat));
+        // Rule 2 (spec §3a) scopes conflict to DIFFERENT keys binding the same seat — "where two
+        // ... grants bind the same seat name to different keys". A same-pass candidate that binds
+        // the SAME key as the winner is an idempotent duplicate, not a conflict: it wins nothing
+        // new and quarantines nothing (task-6 review Finding 2 — this branch previously
+        // quarantined every non-winner unconditionally, unlike the sibling "already bound" branch
+        // above, which already made exactly this key-equality check).
+        for (const loser of ranked.slice(1)) {
+          const key = loser.c.grant.keys[0]!;
+          if (key === winnerKey) valid.add(loser.c.p.name);
+          else quarantined.set(loser.c.p.name, ONE_KEY_REASON(seat));
+        }
         changed = true;
       }
 

@@ -139,6 +139,24 @@ test("one seat one key: concurrent conflicting grants — canonical-order first 
   for (const p of shuffles(set, 10)) expect(JSON.stringify(classifyRecord(p))).toBe(JSON.stringify(r));
 });
 
+test("SAME-KEY re-grant: a duplicate grant binding the SAME key is chain-valid, not quarantined (spec §3a rule 2 scopes conflict to DIFFERENT keys; task-6 review Finding 2)", () => {
+  const nik = mintKeypair();
+  const set = [
+    birthOf("julian"),
+    grantBy("julian", founder, "nik", nik.publicKey, 3, "first"),  // distinct carrier -> distinct filename
+    grantBy("julian", founder, "nik", nik.publicKey, 4, "second"), // SAME key, later seq -- an idempotent duplicate
+    writeBy("nik", nik, 6),
+  ];
+  const r = classifyRecord(set);
+  expect(r.kind).toBe("signed");
+  if (r.kind === "signed") {
+    expect(r.quarantined).toHaveLength(0); // neither grant is a "conflict" -- they bind the SAME key
+    expect(r.authorized.get("nik")).toEqual([nik.publicKey]);
+    expect(r.valid.size).toBe(set.length); // every file, including BOTH grants, chain-valid
+  }
+  for (const p of shuffles(set, 10)) expect(JSON.stringify(classifyRecord(p))).toBe(JSON.stringify(r));
+});
+
 test("self-grants only at birth: a member re-binding their own seat is not chain-valid (spec §3a rule 3)", () => {
   const fresh = mintKeypair();
   const set = [birthOf("julian"), grantBy("julian", founder, "julian", fresh.publicKey, 3)];

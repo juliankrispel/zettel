@@ -618,12 +618,20 @@ export class Client {
     this.txns = [...txns];
     this.seen = new Set(this.txns.map((t) => t.name));
     // `parseAnyTxn`, not `txnFromJson`: a Client is a MATERIALIZER, not a verifier (ADR 023) — it
-    // faithfully replays whatever a directory holds, tv:0 or tv:1 alike, exactly as it always
-    // faithfully replayed tv:0 with no liveness/signature check of its own. Chain-validity
-    // (spec §3) is enforced elsewhere, by construction: doors refuse an unauthorized WRITE
-    // (writeAtDoor/grantAtDoor, mcp-tools.ts) and durable readers quarantine an invalid file on
-    // READ (`loadDoc`). A `tv:1` envelope's extra `key`/`grant`/`sig` fields never reach the
-    // Store either way — only `ops`/`meta` do, below.
+    // faithfully replays whatever `txns` IT IS HANDED, tv:0 or tv:1 alike, with no
+    // liveness/signature/chain-validity check of its own (a `tv:1` envelope's `key`/`grant`/`sig`
+    // never reach the Store either way — only `ops`/`meta` do, below). `Client` trusts its
+    // caller's `txns` completely, so THE CALLER CARRIES THE OBLIGATION a durable reader
+    // (`loadDoc`) enforces internally: hand it door-verified files (a fresh birth/write's own
+    // freshly-minted txn) or a fold-filtered set (a signed record's `classifyRecord(...).valid`
+    // subset — never the raw directory), not raw untrusted disk contents. The MCP write door does
+    // this (`clientFor`, mcp-tools.ts) — it classifies before construction and builds the Client
+    // from `valid` alone, so a quarantine-worthy file on disk is excluded, not silently replayed,
+    // and the excluded names are surfaced in the tool's own receipt (task-6 review Finding 1,
+    // controller Ruling 9) rather than only in `loadDoc`'s. A caller that instead feeds a signed
+    // record's WHOLE unfiltered `txns` array back in gets a doc that can diverge from what
+    // `loadDoc` computes for the identical files — silently, since this constructor warns nothing
+    // — which is exactly the gap Ruling 9 closed at the one caller that had it.
     this.clock = this.txns.reduce((m, t) => Math.max(m, parseAnyTxn(t.json).seq), 0);
     // Existing txns (a resumed session / a corpus handed to the CLI) integrate as EXTERNAL: they
     // replay into the doc but add no local History entry, so `Ctrl+Z` never reaches into edits this

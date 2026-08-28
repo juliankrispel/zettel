@@ -135,7 +135,11 @@ export const grantAtDoor = (
 
   // Rule 2 — one seat, one key (spec §3a): a seat, once bound, is bound. A re-grant of the
   // SAME key is not a conflict (classifyRecord's own fold treats it as chain-valid, not
-  // quarantined) — only a DIFFERENT key for an already-bound seat is refused.
+  // quarantined — task-6 review Finding 2 / controller Ruling 10 fixed the fold's "seat
+  // unpinned" branch to match this door's claim, which is now exercised, not just asserted:
+  // identity-fold.test.ts's "SAME-KEY re-grant" test and mcp-tools.test.ts's
+  // "granting an already-bound seat" test) — only a DIFFERENT key for an already-bound seat is
+  // refused.
   const already = cls.authorized.get(grantee);
   if (already !== undefined && !already.includes(key)) {
     return {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, classifyRecord, loadDoc, mintKeypair } from "@zettel/collaboration";
+import { Client, classifyRecord, loadDoc, mintKeypair, signTxnFile } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
 import { applyOp, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -12,6 +12,7 @@ import { zettelTools, survivorReceipt } from "../src/mcp-tools.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { bodyReadings } from "../src/reading.ts";
+import { keyFor } from "../src/keystore.ts";
 
 // The harness normally registers this at CLI dispatch time (index.ts's own module-scope
 // `registerCommentIsland()`); this test file never imports index.ts (its own module-scope CLI
@@ -685,10 +686,20 @@ test("zettel_grant: granting an already-bound seat a DIFFERENT key is refused (o
   );
   assert.equal(readDir(dir).txns.length, before, "a refused grant mints nothing");
 
-  // Re-granting the SAME key nik already holds is not a conflict -- explicitly not asserted to
-  // refuse, matching classifyRecord's own read-side fold (a matching-key re-grant is chain-valid,
-  // never quarantined). Not exercised further here; the door-side refusal above is what this
-  // task's brief requires.
+  // Re-granting the SAME key nik already holds is not a conflict -- the door allows it, and (task-6
+  // review Finding 2 / controller Ruling 10) the fold now agrees: a same-key duplicate grant binds
+  // nothing new and does not quarantine. Actually exercised, not just claimed.
+  const keyFor2 = keyFor("nik", keysRoot);
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_grant").call(
+    { record: "trust3", seat: "julian", grantee: "nik", key: keyFor2.publicKey }, ctx)) as { granted: string; by: string };
+  assert.deepEqual(receipt, { granted: "nik", by: "julian" });
+  const after = readDir(dir).txns;
+  assert.equal(after.length, before + 1, "the idempotent re-grant DOES mint a file (the door does not dedupe)");
+  const cls = classifyRecord(after);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.quarantined.length, 0, `a same-key re-grant must not be landfill: ${JSON.stringify(cls.quarantined)}`);
+  assert.equal(cls.authorized.get("nik")?.[0], keyFor2.publicKey);
 });
 
 test("zettel_append: an ungranted seat's write is refused at the door with the no-key sentence", async () => {
@@ -770,4 +781,58 @@ test("Client replays a signed record's on-disk files to the SAME digest loadDoc 
   const viaLoadDoc = loadDoc(baseJson, txns);
   const viaClient = new Client("julian", baseJson, txns).doc;
   assert.equal(serialize(viaClient), serialize(viaLoadDoc), "Client and loadDoc must replay to the SAME doc");
+});
+
+// task-6 review Finding 1 / controller Ruling 9: a quarantine-worthy tv:1 file — the reviewer's
+// exact live probe, a real content-mutating op signed with a FOREIGN key that was NEVER granted
+// in this record, written straight to disk (bypassing every door: filesystem tampering, or a
+// future unverified sync/relay ingestion) — must be excluded from the write path's `Client`,
+// never silently replayed into what a write tool reads or mints against, and named in the tool's
+// own JSON receipt (ADR 021: loud, never silent).
+test("writeAtDoor: a quarantine-worthy tv:1 file is excluded from the write path's Client, named in the receipt, and the record still replays to loadDoc's exact digest", async () => {
+  const held = tmp("tools-grant-unverified-");
+  const keysRoot = tmp("tools-grant-unverified-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust8", "julian");
+
+  // Tamper: exactly the reviewer's probe. A content-mutating append signed with a key that holds
+  // no grant anywhere in this record.
+  const before = readDir(dir);
+  const stolen = new Client("julian", before.baseJson, before.txns).append("smuggled content", "cli", 0);
+  const foreign = mintKeypair();
+  const tampered = signTxnFile(stolen, { key: foreign.publicKey }, foreign.privateKeyPem);
+  writeTxn(dir, tampered);
+
+  const preCls = classifyRecord(readDir(dir).txns);
+  assert.equal(preCls.kind, "signed");
+  if (preCls.kind !== "signed") throw new Error("unreachable");
+  assert.ok(preCls.quarantined.some((q) => q.name === tampered.name), "fixture check: the tampered file must quarantine");
+
+  // A CLEAN replay of the pre-tamper set (the founder's birth alone, exactly what `clientFor`'s
+  // own `eligible` filtering reduces to here) plus the SAME legitimate write is the ground truth
+  // the tool's resulting on-disk state must match — the "clean-set replay plus the new write"
+  // Ruling 9 asks for.
+  const cleanBase = before.baseJson;
+  const cleanTxns = before.txns; // founder birth only, pre-tamper
+  const legitimateFile = new Client("julian", cleanBase, cleanTxns).append("a legitimate line.", "append/mcp", 0);
+  const cleanPlusWrite = new Client("julian", cleanBase, [...cleanTxns, legitimateFile]).doc;
+
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_append").call(
+    { record: "trust8", markdown: "a legitimate line.", seat: "julian" }, ctx)) as
+    { appended: string[]; unverified?: string[] };
+  assert.deepEqual(receipt.unverified, [tampered.name], "the receipt names exactly the excluded file");
+
+  const after = readDir(dir);
+  const viaLoadDoc = loadDoc(after.baseJson, after.txns);
+  assert.ok(!bodyReadings(viaLoadDoc).some((r) => r.text === "smuggled content"), "loadDoc excludes the tampered content");
+  assert.ok(bodyReadings(viaLoadDoc).some((r) => r.text === "a legitimate line."), "the legitimate write really landed");
+  assert.equal(serialize(cleanPlusWrite), serialize(viaLoadDoc), "on-disk state must match a clean-set replay plus the new write, digest-equal");
+
+  // And directly: the write path's OWN filtered-Client reading equals loadDoc's, for the exact
+  // files now on disk — the guarantee `clientFor` provides, proven independently of the tool call.
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  const eligible = after.txns.filter((t) => cls.valid.has(t.name));
+  const viaFilteredClient = new Client("julian", after.baseJson, eligible).doc;
+  assert.equal(serialize(viaFilteredClient), serialize(viaLoadDoc), "the filtered Client must replay to loadDoc's exact digest");
 });
