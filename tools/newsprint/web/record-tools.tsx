@@ -81,10 +81,11 @@ export const agentBrief = (opts: RecordToolsOptions & { readonly seat: string })
   const dir = opts.docDir;
   if (dir === null || dir.trim() === "") return "";
   const qdir = shellQuote(dir);
-  const qbutler = shellQuote(opts.butler || "BUTLER-URL");
+  const qserver = shellQuote(opts.butler ? new URL(opts.butler).origin : "SERVER-ORIGIN");
   const seat = opts.seat;
   const named = seat !== PLACEHOLDER_SEAT;
-  const watch = command([cli, "--agent", seat, "watch", qdir, "--butler", qbutler, "--next", "--json"]);
+  const watch = command([cli, "--agent", seat, "watch", qdir, "--server", qserver, "--next", "--json"]);
+  const settle = command([cli, "--agent", seat, "settle", "--server", qserver, qdir]);
   return [
     named
       ? `Invite a Zettel agent session into ${qdir} as ${seat}.`
@@ -94,8 +95,9 @@ export const agentBrief = (opts: RecordToolsOptions & { readonly seat: string })
       : `Choose the assigned seat for this exact session, or mint a fresh one under the agent's namespace such as agent/session-7f3a. Replace ${seat} with that seat and wait for the next mention: ${watch}`,
     `Reuse an existing seat only when explicitly resuming that same session; a live seat cannot be claimed twice.`,
     `Use the zettel CLI only. Do not edit, move, or delete files under ${qdir} directly.`,
-    `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${seat} answer --butler ${qbutler} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
-    `A wake is the start of a turn: answer acknowledges the mention; it is not completion. If the mention assigns work, do that work in this session after answering, report progress and completion back on the same thread via answer/reply, and resume watch only when idle or waiting on a human.`,
+    `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${seat} answer --server ${qserver} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
+    `A wake is the start of a turn: answer acknowledges the mention; it is not completion. If the mention assigns work, do that work in this session after answering and report progress and completion back on the same thread via answer/reply.`,
+    `Only stop after ${settle} succeeds; invoking it declares assigned work complete, reported, or explicitly deferred. Resume watch only after settlement, while idle or waiting on a human.`,
   ].join("\n");
 };
 

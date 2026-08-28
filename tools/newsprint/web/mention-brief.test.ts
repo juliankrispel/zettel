@@ -17,7 +17,7 @@ import { ComposerView } from "./composer-view.tsx";
 import type { MentionBriefOptions } from "./mention-brief.tsx";
 import { agentBrief } from "./record-tools.tsx";
 
-const OPTS: MentionBriefOptions = { docDir: "/tmp/my rec.zettel", butler: "http://127.0.0.1:4321" };
+const OPTS: MentionBriefOptions = { docDir: "/tmp/my rec.zettel", butler: "http://127.0.0.1:4321/my-rec" };
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -47,17 +47,19 @@ describe("the brief a mention carries", () => {
   test("names this record and this seat, with no placeholder to substitute", () => {
     const brief = agentBrief({ ...OPTS, seat: "cc/nobody" });
 
-    expect(brief).toContain("zettel --agent cc/nobody watch '/tmp/my rec.zettel' --butler 'http://127.0.0.1:4321' --next --json");
+    expect(brief).toContain("zettel --agent cc/nobody watch '/tmp/my rec.zettel' --server 'http://127.0.0.1:4321' --next --json");
     expect(brief).not.toContain("AGENT-SEAT");
     // The covenant the masthead brief carried, unchanged -- these lines are what makes it a
     // brief rather than a command.
     expect(brief).toContain("Reuse an existing seat only when explicitly resuming that same session");
     expect(brief).toContain("Use the zettel CLI only");
-    expect(brief).toContain("answer --butler 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
+    expect(brief).toContain("answer --server 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
     expect(brief).toContain("Use the file field from the wake JSON as WAKE-FILE");
     expect(brief).toContain("A wake is the start of a turn");
     expect(brief).toContain("report progress and completion back on the same thread");
-    expect(brief).toContain("resume watch only when idle");
+    expect(brief).toContain("settle --server 'http://127.0.0.1:4321' '/tmp/my rec.zettel'");
+    expect(brief).toContain("Only stop after");
+    expect(brief).not.toContain("--butler");
     expect(brief).not.toMatch(/cc\/codex|advisor\/claude|claude/i);
   });
 

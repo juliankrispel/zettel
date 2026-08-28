@@ -24,20 +24,22 @@ describe("record tools", () => {
   test("the invite brief keeps the placeholder seat, because chrome has no addressee", () => {
     const brief = agentBrief({
       docDir: "/tmp/my rec.zettel",
-      butler: "http://127.0.0.1:4321",
+      butler: "http://127.0.0.1:4321/my-rec",
       seat: PLACEHOLDER_SEAT,
     });
 
-    expect(brief).toContain("zettel --agent AGENT-SEAT watch '/tmp/my rec.zettel' --butler 'http://127.0.0.1:4321' --next --json");
+    expect(brief).toContain("zettel --agent AGENT-SEAT watch '/tmp/my rec.zettel' --server 'http://127.0.0.1:4321' --next --json");
     expect(brief).toContain("Choose the assigned seat for this exact session");
     expect(brief).toContain("agent/session-7f3a");
     expect(brief).toContain("Reuse an existing seat only when explicitly resuming that same session");
     expect(brief).toContain("Use the zettel CLI only");
-    expect(brief).toContain("answer --butler 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
+    expect(brief).toContain("answer --server 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
     expect(brief).toContain("Use the file field from the wake JSON as WAKE-FILE");
     expect(brief).toContain("A wake is the start of a turn");
     expect(brief).toContain("report progress and completion back on the same thread");
-    expect(brief).toContain("resume watch only when idle");
+    expect(brief).toContain("settle --server 'http://127.0.0.1:4321' '/tmp/my rec.zettel'");
+    expect(brief).toContain("Only stop after");
+    expect(brief).not.toContain("--butler");
     expect(brief).not.toMatch(/cc\/codex|advisor\/claude|claude/i);
   });
 
