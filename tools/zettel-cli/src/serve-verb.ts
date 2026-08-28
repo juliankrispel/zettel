@@ -10,6 +10,8 @@ import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot } from "./keystore.ts";
 import { grantAtDoor } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
+import { readDir } from "./doc-io.ts";
+import { classifyRecord } from "@zettel/collaboration";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots } from "../../butler/src/serve.ts";
@@ -261,6 +263,17 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // THE GRANT DOOR (spec §3a, §7): the SAME `grantAtDoor` `zettel_grant`'s MCP tool calls,
     // curried over this process's own resolver above -- "two doors, one law."
     grantAtDoor: grantAtDoor(grantCtx, keysRoot),
+    // THE `signed` FLAG (spec §7, final-review M2): the real implementation behind
+    // `ServeOptions.signedOf`'s type-only injection. SAME test `zettel_list_records` already
+    // answers with (mcp-tools.ts) -- `!== "unsigned"` rather than `=== "signed"` so a
+    // malformed-signed record (a tampered/deleted birth) still reports `signed: true`, not
+    // `false`: it IS a signed record, just one whose chain is currently broken, and the two MCP
+    // and HTTP surfaces answering differently for the same record would be its own bug. A fresh
+    // `classifyRecord(readDir(dir).txns)` per request -- cheap (one directory read, one in-memory
+    // fold, no crypto unless a chain-valid key check actually runs) beside `refreshed()`'s own
+    // directory walk, and correctness over caching: a cached answer could go stale exactly when a
+    // birth or a grant just landed.
+    signedOf: (dir: string) => classifyRecord(readDir(dir).txns).kind !== "unsigned",
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one
     // click after the shelf did its job. The per-document seat first, since that is the one this

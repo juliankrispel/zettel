@@ -45,13 +45,14 @@ now does what its help already said — visible bug fixes included. When in doub
   one seat/one key (an already-bound seat cannot be rebound to a different key), and self-grant
   (a seat cannot grant itself a key after birth). The identical door logic is exported as
   `grantAtDoor` so a future HTTP surface can share it rather than reimplementing the rules.
-- `zettel_list_records` now reports a `signed: true | false` flag per record, alongside its
-  existing `custody` field.
+- `zettel_list_records` and `GET /.well-known/zettel/records` (the served host's lifecycle list)
+  now both report a `signed: true | false` flag per record, alongside `custody`.
 - **`zettel serve` now births records signed by default.** The mechanism landed above; this is
   the wiring that actually flips it on for the real host: `custody`/the MCP tools/`POST /txn` all
-  share one keystore (`--keys-root`, default `$XDG_DATA_HOME/zettel/keys`), so a birth through
-  `zettel_create_record` — or `POST /.well-known/zettel/records` — now carries a founding
-  self-grant and every later write to that record is verified or refused at the door.
+  share one keystore (`cmdServe`'s `keysRoot` option, default `$XDG_DATA_HOME/zettel/keys` — not
+  a CLI flag), so a birth through `zettel_create_record` — or `POST /.well-known/zettel/records`
+  — now carries a founding self-grant and every later write to that record is verified or refused
+  at the door.
 - **`POST /txn` signs and verifies too, not just the MCP tools.** On a signed record: a posted
   `tv:0` transaction is signed with the poster's own keystore key when that key already holds a
   grant (refused otherwise, with the same "holds no granted key" sentence `zettel_grant` names);
@@ -60,7 +61,10 @@ now does what its help already said — visible bug fixes included. When in doub
   posted envelope's own `<agent>.<range>.json` is refused too, naming both values — the filename
   and the body are independently caller-controlled on this route, and a validly-signed body from
   one seat landing under another seat's filename would have polluted that seat's counter ledger.
-  An unsigned record's `POST /txn` is untouched — byte-identical to every build before this one.
+  A verified `tv:1` body that is GRANT-shaped is held to §3a's rules too (rank/founder-exemption,
+  keys-length, one-seat-one-key, self-grant) with the same refusal sentences the HTTP grant route
+  uses, rather than landing 201 as permanently-quarantined landfill. An unsigned record's
+  `POST /txn` is untouched — byte-identical to every build before this one.
 - **New route `POST /.well-known/zettel/records/grant`** admits a second seat's key into a signed
   record over HTTP — the identical door `zettel_grant` calls, so a caller with no MCP client can
   grant too. Body `{ record, seat, grantee, key? }`; 503 with a sentence when the host holds no

@@ -1,7 +1,7 @@
 import { classifyRecord, parseAnyTxn, signTxnFile, verifySignature } from "@zettel/collaboration";
 import { readDir } from "./doc-io.ts";
 import { keyFor } from "./keystore.ts";
-import { noKeySentence } from "./identity-door.ts";
+import { checkGrantRules, noKeySentence } from "./identity-door.ts";
 import type { ServeOptions } from "../../butler/src/serve.ts";
 
 // KASTEN'S OTHER DOOR: `POST /txn` (spec §4/§5). `identity-door.ts`'s `writeAtDoor` covers the
@@ -34,7 +34,13 @@ import type { ServeOptions } from "../../butler/src/serve.ts";
  *   canonical-form and signature all at once) plus an authorized-key check catches a wrong-key
  *   or tampered envelope (spec §7 tracer arms (b)/(c)); valid bytes pass through UNTOUCHED -- a
  *   `tv:1` post is already the canonical signed form (ADR 027's fixed point), so re-signing it
- *   would be a second canonicalization this door has no business performing.
+ *   would be a second canonicalization this door has no business performing. If the posted body
+ *   is GRANT-shaped (`env.grant` present), it is additionally held to §3a's rules (rank/
+ *   founder-exemption, keys-length, one-seat-one-key, self-grant, via `checkGrantRules`, the
+ *   SAME checks and sentences `grantAtDoor`'s HTTP grant route uses) -- final-review M1: without
+ *   this, a rank-violating or self-granting body signed by an AUTHORIZED seat landed 201 and sat
+ *   as permanently-quarantined landfill, a misleading receipt for spec §3a's "refused at the
+ *   door on write."
  * - Anything else (malformed JSON, an unsupported `tv`) → refused, naming why.
  */
 export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn"]> =>
@@ -101,5 +107,17 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
     if (!authorizedKeys.includes(verified.env.key)) {
       return { ok: false, refusal: noKeySentence(verified.env.agent) };
     }
+
+    // A verified, authorized-key body can still be GRANT-shaped -- and a grant is more than an
+    // ordinary write: §3a's rank/self-grant/one-seat-one-key/keys-length rules bind it too. The
+    // read-side fold (`classifyRecord`) already enforces these on every arrival, so skipping this
+    // would only ever produce landfill that quarantines on the very next read -- but §3a itself
+    // says the door refuses, and a 201 for that landfill is a misleading receipt (final-review
+    // M1). Held to the SAME sentences the HTTP grant route (`grantAtDoor`) refuses with.
+    if (verified.env.grant !== undefined) {
+      const check = checkGrantRules(cls, verified.env.agent, verified.env.grant.seat, verified.env.grant.keys);
+      if (!check.ok) return { ok: false, refusal: check.refusal };
+    }
+
     return { ok: true, bytes: body };
   };

@@ -62,6 +62,72 @@ export type GrantResult =
   | { readonly ok: true; readonly receipt: string }
   | { readonly ok: false; readonly refusal: string };
 
+export type SignedRecordClass = Extract<RecordClass, { readonly kind: "signed" }>;
+
+// M1 (final review). §3a's rules (rank/founder-exemption rule 1, keys-length + one-seat-one-key
+// rule 2, self-grant rule 3) — the SAME sentences `grantAtDoor` below refuses with, factored out
+// so `txn-door.ts`'s `POST /txn` door can hold a grant-SHAPED body to the identical bar instead
+// of accepting it as inert landfill (spec §3a says violations are "refused at the door on
+// write"; a 201 for a body that can only ever quarantine is a misleading receipt). Deliberately
+// NOT wired into `grantAtDoor` itself: that door's self-grant check fires before the record is
+// even classified (no record state needed to catch a puppet grant), a different order than this
+// combined checker's, and reordering it is out of scope for this fix — `grantAtDoor` keeps its
+// own inline checks, untouched, so its behavior and its tests are unaffected by this extraction.
+export const checkGrantRules = (
+  cls: SignedRecordClass,
+  granter: string,
+  grantee: string,
+  keys: readonly string[],
+): { readonly ok: true } | { readonly ok: false; readonly refusal: string } => {
+  // Rule 3 — self-grants exist only at birth (spec §3a).
+  if (grantee === granter) {
+    return {
+      ok: false,
+      refusal:
+        `grant: ${granter} cannot grant a key to itself — self-grants exist only at birth ` +
+        "(spec §3a rule 3); re-binding your own seat is rotation, which is deferred.",
+    };
+  }
+
+  // Rule 1 — the rank rule binds every granter except the founder (spec §3a).
+  const isFounder = granter === cls.founder;
+  if (!isFounder && !(grantee < granter)) {
+    return {
+      ok: false,
+      refusal:
+        `grant: ${granter} cannot grant to ${grantee} — ${grantee} does not sort strictly below ` +
+        `${granter} (spec §3a rule 1). ${FOUNDER_EXEMPT_NOTE}`,
+    };
+  }
+
+  // Rule 2, keys-length half — a grant that does not carry exactly one key can never satisfy
+  // one-seat-one-key; caught before indexing keys[0]. `grantAtDoor` never trips this itself (it
+  // always mints a single-element array), but a POSTED body is caller-controlled.
+  if (keys.length !== 1) {
+    return {
+      ok: false,
+      refusal:
+        `grant: ${grantee}'s grant carries ${keys.length} keys, not exactly one — one seat, one ` +
+        "key (spec §3a rule 2).",
+    };
+  }
+  const key = keys[0]!;
+
+  // Rule 2, one-seat-one-key half — a seat, once bound, is bound; only a re-grant of the SAME
+  // key is not a conflict.
+  const already = cls.authorized.get(grantee);
+  if (already !== undefined && !already.includes(key)) {
+    return {
+      ok: false,
+      refusal:
+        `grant: ${grantee} already holds a granted key in this record, different from the one ` +
+        "offered — one seat, one key (spec §3a rule 2).",
+    };
+  }
+
+  return { ok: true };
+};
+
 /** `1 + the highest seq present`, over EVERY file in the set regardless of chain-validity — the
  *  same Lamport discipline every append-only txn writer in this house follows (CLAUDE.md's
  *  sneakernet protocol: "before every write, re-scan all txn files and set seq = 1 + the highest

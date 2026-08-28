@@ -6,7 +6,7 @@ import {
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
 import { textDiffHunks } from "@zettel/text-diff";
-import { docDigest, type TxnFile } from "./doc-dir.ts";
+import { docDigest, parseTxnFileName, type TxnFile } from "./doc-dir.ts";
 import { blockedDeletes, blockedDeleteRefusal, lostDeletes, type BlockedDelete } from "./liveness-guard.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import { parseAnyTxn } from "./identity.ts";
@@ -703,17 +703,67 @@ export class Client {
   // same-agent integrated batch always has (store.ts:524, the ORIGINAL purpose `consumed` was
   // built for). Never call this with a file you have not decided to exclude -- anything you want
   // APPLIED belongs in the constructor's `txns` or `integrate`, not here.
+  //
+  // I1 (final-review, Important): the exclusion set this is fed (`clientFor`, mcp-tools.ts) is
+  // every file `classifyRecord` rejected -- which includes files rejected because they failed to
+  // PARSE (malformed JSON, an unknown tv:1 field, an unsupported `tv`), not only ones that parsed
+  // but failed to VERIFY. `parseAnyTxn` unguarded over that set meant a single half-written or
+  // hostile file (EXPECTED traffic on a signed record's own admission -- watch/decide.ts:34-37)
+  // made every subsequent MCP write throw a raw, unnamed error, where `loadDoc` tolerates the
+  // identical file on read (ADR 021's never-brick law). Two-tier fallback below, mirroring
+  // `identity-door.ts`'s `nextSeq`:
+  //   1. Parse the ENVELOPE (the common case). Reserves the exact range the BODY claims, and its
+  //      seq folds into the Lamport clock, same as before this fix.
+  //   2. If the envelope will not parse, fall back to the FILENAME's own `<agent>.<range>.json`
+  //      claim (`parseTxnFileName`, doc-dir.ts) and reserve THAT range, at seq 0 (an unparseable
+  //      body names no trustworthy seq to fold in -- `identity-door.ts`'s `nextSeq` skips it for
+  //      the same reason). Sound because a file that cannot parse can never mint under any seat:
+  //      it is not `valid` today (classifyRecord rejected it) and never becomes so later (nothing
+  //      about a later txn's arrival makes THIS file's bytes parse), so it is permanently
+  //      quarantined on every read -- but its FILENAME still spent a range in this record's
+  //      shared counter-ledger, and a later local mint under this Client must not land inside it
+  //      (a same-length-filename EEXIST at best, a silent overlapping PositionId under a
+  //      DIFFERENT filename at worst -- the exact hazard Ruling 11's comment above describes).
+  //   3. Only a name that ALSO fails the filename grammar (not even `<agent>.<range>.json`-shaped)
+  //      reserves nothing -- there is no range to derive from a name that names no range, and
+  //      nothing else in this record's ledger keys off that name either.
+  //
+  // M3 (final-review): this is also where `reserveCounters` (tier 1: ENVELOPE-keyed) and
+  // `nextCounterFor` (doc-dir.ts: always FILENAME-keyed) can disagree -- a file that PARSES but is
+  // MISNAMED (its filename's `<agent>` differs from its envelope's own `agent`) still reserves
+  // under tier 1, i.e. under the ENVELOPE's agent, while `nextCounterFor` counts it under the
+  // FILENAME's agent. Left alone deliberately: it is benign, not a hazard this fix introduces or
+  // must close. Ruling 12 (`identity-fold.test.ts`, `txn-door.ts`) makes a name!=envelope file's
+  // quarantine PERMANENT and UNHEALABLE -- the fold compares `p.name` to the envelope's own
+  // `expectedTxnName`, and no later grant can ever make that comparison pass -- so the file can
+  // never co-apply with an overlapping mint born of the disagreement (final-review's
+  // ruling-interaction probe (i) walks the full argument). A future change to the quarantine
+  // rules should re-examine this split before relying on that argument again.
   reserveCounters(files: readonly TxnFile[]): void {
     if (files.length === 0) return;
-    const entries: ExternalEntry[] = files.map((f) => {
-      const env = parseAnyTxn(f.json);
-      this.clock = Math.max(this.clock, env.seq);
-      return {
-        txn: { ops: [], meta: { agent: env.agent, origin: "reserve" } },
-        order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) },
-        consumed: rangeEnd(env.range),
-      };
-    });
+    const entries: ExternalEntry[] = [];
+    for (const f of files) {
+      try {
+        const env = parseAnyTxn(f.json);
+        this.clock = Math.max(this.clock, env.seq);
+        entries.push({
+          txn: { ops: [], meta: { agent: env.agent, origin: "reserve" } },
+          order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) },
+          consumed: rangeEnd(env.range),
+        });
+        continue;
+      } catch {
+        // The envelope does not parse -- fall through to the filename tier (I1, tier 2 above).
+      }
+      const named = parseTxnFileName(f.name);
+      if (named === null) continue; // no filename claim either (I1, tier 3) -- reserves nothing.
+      entries.push({
+        txn: { ops: [], meta: { agent: named.agent, origin: "reserve" } },
+        order: { seq: 0, agent: named.agent, counter: fromCounter(named.range) },
+        consumed: rangeEnd(named.range),
+      });
+    }
+    if (entries.length === 0) return;
     this.store.applyExternal(entries);
   }
 

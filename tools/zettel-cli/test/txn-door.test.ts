@@ -7,7 +7,7 @@ import { Client, classifyRecord, mintKeypair, signTxnFile } from "@zettel/collab
 import { custodyHandlers } from "../src/custody.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { keyFor } from "../src/keystore.ts";
-import { noKeySentence } from "../src/identity-door.ts";
+import { grantAtDoor, noKeySentence } from "../src/identity-door.ts";
 import { acceptTxn } from "../src/txn-door.ts";
 
 // THE REAL POST /txn DOOR, UNIT-TESTED (spec §4/§5). Plumbing (is the hook called, does its
@@ -205,4 +205,76 @@ test("a signed record with its birth deleted (malformed-signed) refuses every wr
   assert.equal(decision.ok, false);
   if (decision.ok) throw new Error("unreachable");
   assert.match(decision.refusal, /no live signed trust chain/);
+});
+
+// M1 (final review): a grant-SHAPED tv:1 body posted to `POST /txn` used to answer 201 for a
+// §3a-rule-violating grant -- signature and authorized-key both check out, but nothing inspected
+// `env.grant` itself, so a rank-violating (or self-granting, or multi-key, or key-reassigning)
+// grant landed as permanently-quarantined landfill under a misleadingly successful receipt. Held
+// to the SAME rules `grantAtDoor`'s HTTP grant route refuses with (`checkGrantRules`,
+// identity-door.ts), with the SAME sentences.
+test("M1: a rank-violating tv:1 grant BODY posted to POST /txn is refused with the rank sentence, not landed as 201 landfill", () => {
+  const held = tmp("txn-door-grant-rank-");
+  const keysRoot = tmp("txn-door-grant-rank-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian"); // julian is the founder
+  const dir = join(held, "notebook.zettel");
+
+  // Admit "nik" as an ordinary (non-founder) member -- written straight to disk (this test is
+  // about `acceptTxn`, not `grantAtDoor`) so nik holds a real, authorized key to sign with.
+  const founderKey = keyFor("julian", keysRoot);
+  const nikKey = keyFor("nik", keysRoot);
+  const { baseJson, txns } = readDir(dir);
+  const grantCarrier = new Client("julian", baseJson, txns).append(".", "test", 0);
+  const grantSigned = signTxnFile(
+    grantCarrier, { key: founderKey.publicKey, grant: { seat: "nik", keys: [nikKey.publicKey] } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, grantSigned);
+  assert.equal(classifyRecord(readDir(dir).txns).kind, "signed");
+
+  // nik -- a granted MEMBER, not the founder -- signs a grant admitting "zz". "zz" sorts ABOVE
+  // "nik", and only the founder is exempt from the rank rule (spec §3a rule 1).
+  const { baseJson: b2, txns: t2 } = readDir(dir);
+  const badCarrier = new Client("nik", b2, t2).append(".", "test", 0);
+  const badGrant = signTxnFile(
+    badCarrier, { key: nikKey.publicKey, grant: { seat: "zz", keys: [mintKeypair().publicKey] } }, nikKey.privateKeyPem,
+  );
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, badGrant.name, badGrant.json);
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /rank rule|does not sort strictly below/);
+
+  // The door itself never writes -- confirming the record is exactly as the legit grant left it
+  // (birth + the one legit grant, nothing more) documents that this test's own actions performed
+  // no side-effecting write either.
+  assert.equal(readDir(dir).txns.length, 2);
+});
+
+// The grant ROUTE's own behavior is unaffected by M1's fix: `checkGrantRules` is a new, separate
+// function that `grantAtDoor` does not call (see its own comment in identity-door.ts). Proven
+// directly: the identical rank-violating grant, submitted through `grantAtDoor` itself, refuses
+// with the same sentence it always has.
+test("M1: grantAtDoor's own rank-rule refusal is unaffected by the new POST /txn grant check", () => {
+  const held = tmp("txn-door-grant-route-unaffected-");
+  const keysRoot = tmp("txn-door-grant-route-unaffected-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const founderKey = keyFor("julian", keysRoot);
+  const nikKey = keyFor("nik", keysRoot);
+  const { baseJson, txns } = readDir(dir);
+  const grantCarrier = new Client("julian", baseJson, txns).append(".", "test", 0);
+  const grantSigned = signTxnFile(
+    grantCarrier, { key: founderKey.publicKey, grant: { seat: "nik", keys: [nikKey.publicKey] } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, grantSigned);
+
+  const ctx = { resolveDir: (name: string) => (name === "notebook" ? { dir } : null) };
+  const result = grantAtDoor(ctx, keysRoot)({ record: "notebook", seat: "nik", grantee: "zz" });
+  assert.equal(result.ok, false);
+  if (result.ok) throw new Error("unreachable");
+  assert.match(result.refusal, /rank rule|does not sort strictly below/);
 });

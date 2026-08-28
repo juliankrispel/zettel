@@ -900,3 +900,73 @@ test("writeAtDoor: a local write never mints inside the acting seat's OWN quaran
   assert.ok(bodyReadings(viaLoadDoc).some((r) => r.text === "a legitimate line, take two."));
   assert.ok(!bodyReadings(viaLoadDoc).some((r) => r.text === "smuggled content, take two"));
 });
+
+// I1 (final-review, Important): `reserveCounters` (client-core.ts) used to call `parseAnyTxn`
+// UNGUARDED over the excluded set, and that set includes every file `classifyRecord` rejected
+// because it failed to PARSE (malformed JSON, an unknown tv:1 field, an unsupported `tv`) -- not
+// only ones that parsed fine but failed to VERIFY (the wrong-key case above). A parse failure
+// re-thrown out of `reserveCounters` made every subsequent `zettel_append` on a signed record
+// throw a raw, unnamed error, where `loadDoc` tolerates the identical file on read. Half-written
+// files are EXPECTED traffic on a signed record's own admission (`watch/decide.ts:34-37`), so this
+// is the reviewer's exact probe: each of the three parse-failing shapes, dropped directly under a
+// filename that claims exactly julian's own next free counters, must still let `zettel_append`
+// succeed, name the file `unverified`, land chain-valid, and mint its own range strictly PAST the
+// junk file's claimed range (the two-tier fallback's whole point).
+for (const [label, junkJson] of [
+  ["malformed JSON", "{ this is not valid json"],
+  [
+    "tv:1 with an unknown field",
+    JSON.stringify({ tv: 1, agent: "julian", range: "1-40", seq: 1, meta: {}, ops: [], key: "x", bogus: true }),
+  ],
+  [
+    "tv:2 (unsupported envelope version)",
+    JSON.stringify({ tv: 2, agent: "julian", range: "1-40", seq: 1, meta: {}, ops: [] }),
+  ],
+] as const) {
+  test(`zettel_append succeeds beside a parse-failing junk file in a signed record (${label}) -- I1`, async () => {
+    const held = tmp(`tools-i1-${label.replace(/[^a-z0-9]+/gi, "-")}-`);
+    const keysRoot = tmp(`tools-i1-${label.replace(/[^a-z0-9]+/gi, "-")}-keys-`);
+    const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust-i1", "julian");
+
+    // Drop the junk file directly under JULIAN'S OWN AGENT NAME, claiming counters 1-40 -- right
+    // where the very next append would otherwise land, since the founding self-grant consumes
+    // only the doc's birth-marker counters. This is the collision-prone case (mirrors the
+    // Ruling-11 test just above): if the junk file's claimed range is never reserved, the next
+    // write mints back inside it.
+    const junkName = "julian.1-40.json";
+    writeTxn(dir, { name: junkName, json: junkJson });
+
+    // Fixture check: the junk file really does fail to classify valid (it quarantines, or -- for
+    // shapes classifyRecord cannot even parse -- is reported some other non-`valid` way), so
+    // `clientFor`'s exclusion set really does include it.
+    const preCls = classifyRecord(readDir(dir).txns);
+    assert.equal(preCls.kind, "signed");
+    if (preCls.kind !== "signed") throw new Error("unreachable");
+    assert.equal(preCls.valid.has(junkName), false, `fixture check (${label}): the junk file must not classify valid`);
+
+    // Before the I1 fix, this threw a raw JSON.parse error instead of returning a receipt.
+    const receipt = JSON.parse(await toolNamed(tools, "zettel_append").call(
+      { record: "trust-i1", markdown: "a legitimate line despite the junk.", seat: "julian" }, ctx)) as
+      { appended: string[]; unverified?: string[] };
+    assert.deepEqual(receipt.unverified, [junkName], `(${label}) the receipt names exactly the junk file`);
+
+    const after = readDir(dir);
+    const newFile = after.txns.find((t) => t.json.includes("a legitimate line despite the junk."));
+    assert.ok(newFile, `(${label}) the legitimate write actually landed`);
+    assert.notEqual(newFile!.name, junkName, `(${label}) the new write lands under a FRESH filename`);
+
+    const newRange = (JSON.parse(newFile!.json) as { range: string }).range;
+    assert.ok(
+      rangeStart(newRange) > 40,
+      `(${label}) the new write's range ${newRange} must start strictly past the junk file's claimed 1-40`,
+    );
+
+    // Lands chain-valid, and the record's other content still reads.
+    const postCls = classifyRecord(after.txns);
+    assert.equal(postCls.kind, "signed");
+    if (postCls.kind !== "signed") throw new Error("unreachable");
+    assert.ok(postCls.valid.has(newFile!.name), `(${label}) the new write is itself chain-valid`);
+    const viaLoadDoc = loadDoc(after.baseJson, after.txns);
+    assert.ok(bodyReadings(viaLoadDoc).some((r) => r.text === "a legitimate line despite the junk."));
+  });
+}

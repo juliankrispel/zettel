@@ -186,12 +186,25 @@ export const docDigest = (doc: Doc): string => serialize(doc);
 // max — it moves PAST them, never repairs them; foreign agents' names live in a disjoint space and
 // are ignored. Accepts any iterable of filenames (e.g. the client's `seen` set).
 const RANGE_TOKEN = /^(.+)\.(\d+)(?:-(\d+))?\.json$/;
+
+// The pure filename-grammar parse -- `<agent>.<range>.json`, agent and range as MINTED, never as
+// an envelope claims them. Factored out of `nextCounterFor` so a caller that needs the FILENAME's
+// own claim (client-core.ts's `reserveCounters`, final-review I1: a file whose BODY fails to
+// parse still has a filename, and the allocator law is the filenames' range tokens, never the
+// applied/parsed subset) can reuse the identical parse rather than re-deriving it. Returns `null`
+// for anything that does not match the grammar at all -- a name with no claimable range.
+export const parseTxnFileName = (name: string): { readonly agent: string; readonly range: string } | null => {
+  const m = RANGE_TOKEN.exec(name);
+  if (!m) return null;
+  return { agent: m[1]!, range: m[3] === undefined ? m[2]! : `${m[2]}-${m[3]}` };
+};
+
 export const nextCounterFor = (names: Iterable<string>, agent: AgentId): number => {
   let hi = -1;
   for (const name of names) {
-    const m = RANGE_TOKEN.exec(name);
-    if (!m || m[1] !== agent) continue; // not a well-formed name, or another agent's counter space
-    const to = m[3] === undefined ? Number(m[2]) : Number(m[3]);
+    const parsed = parseTxnFileName(name);
+    if (parsed === null || parsed.agent !== agent) continue; // not a well-formed name, or another agent's counter space
+    const to = Number(parsed.range.split("-").pop());
     if (to > hi) hi = to;
   }
   return hi + 1;

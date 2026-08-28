@@ -105,6 +105,19 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
     readonly grantee: string;
     readonly key?: string;
   }) => { readonly ok: true; readonly receipt: string } | { readonly ok: false; readonly refusal: string };
+  /**
+   * Is the record at `dir` signed (spec §2/§7)? Injected like `custody`/`mcp`/`grantAtDoor`, and
+   * for the same law: classifying a record needs `@zettel/collaboration`'s `classifyRecord`,
+   * which this zero-dependency relay must not import. TYPE-ONLY here — the real implementation
+   * (`classifyRecord(readDir(dir).txns).kind !== "unsigned"`, the SAME test `zettel_list_records`
+   * already answers with, mcp-tools.ts) is wired in `serve-verb.ts`'s `cmdServe`.
+   *
+   * Absent, `GET /.well-known/zettel/records` entries carry no `signed` field at all — not
+   * `signed: false` — so every caller and test that predates this hook sees byte-identical
+   * output (final-review M2: spec §7 names `signed` on "`zettel_list_records` and the lifecycle
+   * list" both; the MCP tool had it, this route did not).
+   */
+  readonly signedOf?: (dir: string) => boolean;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -495,9 +508,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // unconstructible as document names (shelf.ts prunes them), so nothing is stolen here.
     if (pathname === RECORDS) {
       if (req.method === "GET") {
-        const entries = refreshed().docs.map((doc) => custodyOf(doc.path) === "held"
-          ? { name: doc.name, custody: "held" }
-          : { name: doc.name, custody: "file", dir: doc.path });
+        const signedOf = opts.signedOf;
+        const entries = refreshed().docs.map((doc) => {
+          const base = custodyOf(doc.path) === "held"
+            ? { name: doc.name, custody: "held" as const }
+            : { name: doc.name, custody: "file" as const, dir: doc.path };
+          // signed OMITTED (not `signed: false`) when no hook was injected -- byte-identical to
+          // every pre-M2 caller/test. See `ServeOptions.signedOf`.
+          return signedOf === undefined ? base : { ...base, signed: signedOf(doc.path) };
+        });
         return sendJson(res, 200, JSON.stringify(entries));
       }
       if (req.method !== "POST") {

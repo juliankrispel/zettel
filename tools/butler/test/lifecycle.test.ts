@@ -74,6 +74,42 @@ test("birth, list, and serve a held record over the lifecycle API", async () => 
   } finally { await stop(); }
 });
 
+// M2 (final review): spec §7 names a `signed` flag on "`zettel_list_records` AND the lifecycle
+// list" -- `zettel_list_records` (mcp-tools.ts) had it; this route did not. `ServeOptions.signedOf`
+// is TYPE-ONLY here (butler stays a zero-dependency relay; the real `classifyRecord` implementation
+// lives in `serve-verb.ts`), so this is plumbing only -- a fake hook, proving it is called with
+// each record's directory and its answer lands per-entry, and that its ABSENCE leaves every
+// existing caller byte-identical (no `signed` key at all, not `signed: false`).
+test("signedOf, when injected, adds a signed flag per record on the lifecycle list", async () => {
+  const root = tmp("life-signed-root-"); record(join(root, "margin.zettel"));
+  const held = tmp("life-signed-held-");
+  const custody = fakeCustody(held);
+  const calls: string[] = [];
+  const signedOf = (dir: string): boolean => { calls.push(dir); return dir.endsWith("margin.zettel"); };
+  const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), { heldRoot: held, custody, signedOf });
+  try {
+    await post(base, RECORDS, { name: "notebook", seat: "julian" });
+    const list = await (await fetch(`${base}${RECORDS}`)).json() as
+      { name: string; custody: string; dir?: string; signed?: boolean }[];
+    const byName = new Map(list.map((e) => [e.name, e]));
+    assert.equal(byName.get("margin")?.signed, true, "the fake hook answered true for margin's directory");
+    assert.equal(byName.get("notebook")?.signed, false, "the fake hook answered false for notebook's directory");
+    assert.ok(calls.length >= 2, "the hook was called once per listed record");
+  } finally { await stop(); }
+});
+
+test("signedOf absent: the lifecycle list carries no signed field at all -- byte-identical to every pre-M2 caller", async () => {
+  const root = tmp("life-unsigned-root-"); record(join(root, "margin.zettel"));
+  const held = tmp("life-unsigned-held-");
+  const custody = fakeCustody(held);
+  const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), { heldRoot: held, custody }); // no signedOf
+  try {
+    await post(base, RECORDS, { name: "notebook", seat: "julian" });
+    const list = await (await fetch(`${base}${RECORDS}`)).json() as Record<string, unknown>[];
+    for (const entry of list) assert.equal("signed" in entry, false, `${JSON.stringify(entry)} must carry no "signed" key`);
+  } finally { await stop(); }
+});
+
 test("birth refuses a name already on the shelf — either custody — and a server without custody", async () => {
   const root = tmp("life-collide-"); record(join(root, "margin.zettel"));
   const held = tmp("life-collide-held-");
