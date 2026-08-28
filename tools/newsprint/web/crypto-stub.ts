@@ -1,0 +1,23 @@
+// Browser-platform stand-in for `node:crypto` (SDD ledger Ruling 7, kasten-identity slice, task-3
+// fix round 1). The collaboration barrel now re-exports `identity.ts` (tv:1 signing/verification),
+// which imports `createPrivateKey`, `createPublicKey`, `generateKeyPairSync`, `sign`, `verify` from
+// `node:crypto` — a Node built-in esbuild cannot resolve when bundling for the browser (`web/main.ts`
+// pulls in `@zettel/collaboration`, hence `identity.ts`, transitively). Signing and verifying a
+// `tv:1` transaction is Kasten's job, not Newsprint's: verification happens at Kasten's door (spec
+// §4), and the browser surface only ever talks to Kasten over loopback, which it already trusts —
+// there is no scenario where the bundled page itself needs to mint or check a signature. Every
+// export here therefore throws loudly rather than silently no-op, so a future code path that
+// accidentally reaches this module in the browser fails fast and named, instead of behaving as if
+// signing quietly succeeded or verification quietly passed.
+
+const unreachable = (name: string): never => {
+  throw new Error(
+    `identity is the host's job; the browser never signs or verifies — node:crypto is stubbed in the newsprint bundle (called: ${name})`,
+  );
+};
+
+export const createPrivateKey = (..._args: unknown[]): never => unreachable("createPrivateKey");
+export const createPublicKey = (..._args: unknown[]): never => unreachable("createPublicKey");
+export const generateKeyPairSync = (..._args: unknown[]): never => unreachable("generateKeyPairSync");
+export const sign = (..._args: unknown[]): never => unreachable("sign");
+export const verify = (..._args: unknown[]): never => unreachable("verify");
