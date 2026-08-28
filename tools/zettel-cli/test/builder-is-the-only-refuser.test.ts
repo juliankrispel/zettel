@@ -217,15 +217,8 @@ const continuationHandle = (dir: string, thread: string): string => {
   return serializePositionId(marker!.id!);
 };
 
-// A throwaway image source for the `image` row. `imageExt` (src/image.ts) only checks the
-// extension and `cmdImage` only checks existsSync/isFile, so four magic bytes under a `.png`
-// name are a complete fixture -- no real PNG decoder ever runs.
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
-const imageFile = (): string => {
-  const path = join(mkdtempSync(join(tmpdir(), "zettel-builder-refuser-img-")), "pixel.png");
-  writeFileSync(path, PNG);
-  return path;
-};
+// (The throwaway image source that fed the `image` row died with it — row 78; see the note where
+// that row used to sit.)
 
 // A liveness watermark for the `remove` row, seat "zzz" — write-survivors.test.ts's own recipe
 // (`recordWith`), reused rather than reinvented. `pidCompare` is agent-NAME-first, and "zzz"
@@ -354,22 +347,22 @@ const MIGRATED: ReadonlyArray<{
     // Uses the shared DEFAULT_MATCH: this refusal's message does end "... Nothing was written."
     run: (dir) => { const { handle } = seededBlock(dir, "prose for rule"); cli(["rule", dir, handle]); },
   },
-  {
-    path: "image",
-    // `cmdImage` (src/image.ts:17-34) builds a fixed `![alt](assets/<hash>.<ext>)` wrapper and
-    // hands it to `cmdAppend` with `door: "image"` -- `blocksInput` is null (no `--blocks`), so
-    // `cmdAppend` (append.ts:139-140) reaches the exact same `client.append` -> `appendAt` ->
-    // `refuseTables` choke slice one's `append/markdown` row already proves (client-core.ts:742).
-    // The `![...](...)` shell is fixed, but `alt` is free CLI text handed through verbatim
-    // (`text(1)` in index.ts, `rest.slice(1).join(" ")`) with no shell in between -- this harness
-    // calls `execFileSync` with an argv array, so a single alt argument can carry a real newline.
-    // An alt of "caption\n|---|---|\nmore" makes the generated markdown's SECOND line an exact
-    // GFM table delimiter; `refuseTables` scans every line of the string it's handed, not just
-    // the first, so it refuses before the image's asset is ever copied. Confirmed by hand against
-    // a real CLI run before this row was written: same "markdown tables are not yet supported"
-    // message, exit 1, no assets/ directory created. Uses the shared DEFAULT_MATCH.
-    run: (dir) => { cli(["image", dir, imageFile(), "caption\n|---|---|\nmore"]); },
-  },
+  // `image` HAD a row here. It proved the choke by putting a real newline in the alt text so the
+  // generated markdown's SECOND line was an exact GFM table delimiter, which `refuseTables`
+  // refused. Row 78 closed exactly that injection: `cmdImage` now builds its markdown through
+  // `imageMarkdown`, which replaces `]`, CR and LF in the alt with a space, so the alt can no
+  // longer contribute a line at all. Probed empirically on 2026-08-28 after the fix — the old
+  // table-delimiter alt, an all-brackets alt, a pipe alt and a heading-marker alt ALL now exit 0.
+  //
+  // So `image`'s builder-refusal surface is empty BY CONSTRUCTION, and that is the stronger
+  // property: malformed markdown is unconstructible at that door rather than refused by it. The
+  // row is removed rather than weakened, because a row whose probe no longer refuses would pass
+  // for the wrong reason. What replaces it: `test/image-alt-escaping.test.ts` proves the door
+  // sanitizes (4 gates, all red before row 78's fix), and `append/markdown` below still proves the
+  // shared choke `cmdImage` routes into — `cmdImage` reaches it via `cmdAppend`, unchanged.
+  //
+  // NOTE FOR REVIEW: this deletes a Class-B proof written by structured-writes slice two. It was
+  // forced, not chosen — the probe depended on the defect.
   {
     path: "revise/legacy",
     // The legacy whole-block form (`cmdRevise`, index.ts:556-593) reparses its replacement text

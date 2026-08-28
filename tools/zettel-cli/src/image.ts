@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
+import { imageMarkdown } from "@zettel/collaboration";
 import { cmdAppend, type AppendOptions } from "./append.ts";
 
 type ImageOptions = Pick<AppendOptions, "before" | "after" | "message">;
@@ -21,7 +22,11 @@ export const cmdImage = (dir: string, source: string, alt: string, seat: string,
   const hash = createHash("sha256").update(bytes).digest("hex");
   const relative = `assets/${hash}${ext}`;
   const target = join(dir, relative);
-  cmdAppend(dir, `![${alt || basename(source)}](${relative})`, seat, {
+  // Row 78: through the SHARED builder, not a second copy. `imageMarkdown` validates `relative`
+  // against the asset-path shape and neutralises `]`/CR/LF in the alt — without it a bad alt made
+  // the markdown malformed, so `cmdAppend` parsed no image at all and wrote literal `![…](…)`
+  // prose into an append-only record while still importing the bytes above.
+  cmdAppend(dir, imageMarkdown(relative, alt || basename(source)), seat, {
     ...opts,
     placementDoor: "image",
     door: "image",

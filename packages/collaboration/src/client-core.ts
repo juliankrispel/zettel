@@ -494,7 +494,12 @@ export const parseMarkdownToParas = (md: string): ReplyInputBlock[] => {
   return out;
 };
 
-const imageMarkdown = (src: string, alt: string): string => {
+// THE one place image markdown is constructed. EXPORTED (row 78) because the CLI's `zettel image`
+// door was hand-building the same string and getting neither the asset-path check nor the alt
+// escaping — and a bad alt did not merely arrive unescaped, it made the markdown malformed so no
+// image block was built at all: the record gained a paragraph of literal `![…](…)` text and the
+// imported asset was orphaned. A second construction site is how the two drifted; there is one now.
+export const imageMarkdown = (src: string, alt: string): string => {
   if (!/^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(src)) throw new Error("image: invalid asset path");
   return `![${alt.replace(/[\]\r\n]/g, " ").trim()}](${src})`;
 };
