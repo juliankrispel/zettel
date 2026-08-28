@@ -494,6 +494,15 @@ export const parseMarkdownToParas = (md: string): ReplyInputBlock[] => {
   return out;
 };
 
+// ONE refusal for "you handed me nothing to write" (rows 80/82). It was thrown as a hardcoded
+// literal from TWO layers — here and `tools/zettel-cli/src/append.ts` — and the literal named
+// `append` even where the caller had typed another verb. It takes the caller-facing verb instead,
+// derived from the door the same way `blockedDeleteRefusal(blocked, door.split("/")[0])` does one
+// screen below. A door is `verb` or `verb/variant` (`append/markdown`, `revise/flags`), so the
+// segment before the slash is what the user typed.
+export const emptyMarkdownRefusal = (door: string): string =>
+  `zettel ${door.split("/")[0]!}: empty markdown`;
+
 // THE one place image markdown is constructed. EXPORTED (row 78) because the CLI's `zettel image`
 // door was hand-building the same string and getting neither the asset-path check nor the alt
 // escaping — and a bad alt did not merely arrive unescaped, it made the markdown malformed so no
@@ -753,7 +762,7 @@ export class Client {
   ): TxnFile {
     refuseTables(markdown); // before parse: the parser would flatten a table into prose
     const blocks = parseMarkdown(markdown);
-    if (blocks.length === 0) throw new Error("zettel append: empty markdown");
+    if (blocks.length === 0) throw new Error(emptyMarkdownRefusal(door));
     validateForAppend(blocks);
     return this.commit((doc, alloc) => {
       let unwrapList = false;
@@ -988,7 +997,7 @@ export class Client {
   ): { file: TxnFile; insertedBlocks: number; preservedMarker: boolean; adopted?: Adoption } {
     refuseTables(markdown);
     const blocks = parseMarkdown(markdown);
-    if (blocks.length === 0) throw new Error("zettel revise: empty markdown");
+    if (blocks.length === 0) throw new Error(emptyMarkdownRefusal(door));
     validateForAppend(blocks);
 
     if (blocks.length === 1) {

@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, pid, serialize, materialize } from "@zettel/model";
-import { Client } from "./client-core.ts";
+import { Client, emptyMarkdownRefusal } from "./client-core.ts";
 
 // Task 14: Client.append(md, time?) — the append-only prose write path (M1 § G). Every test
 // seeds a fresh base holding just the birth marker (one paragraph), so materialize()'s output
@@ -84,4 +84,31 @@ test("append with **bold** and *italic* and [link](https://x) preserves the mark
   c.append("plain **bold** *italic* [x](https://x)", "test");
   // marks land as markOps
   assert.ok(c.doc.markOps.length > 0);
+});
+
+// ---- Rows 80/82: one empty-markdown refusal, naming the caller's verb -------------------
+//
+// `"zettel append: empty markdown"` was a hardcoded literal thrown from TWO layers — here in
+// `appendAt` and again in `tools/zettel-cli/src/append.ts` — and both copies said "append"
+// whatever door the caller actually came through. `emptyMarkdownRefusal` derives the verb from
+// the door, the same way `blockedDeleteRefusal` already did. Nothing asserted this string at all
+// before row 80, which is how a duplicated refusal went unnoticed.
+
+test("the empty-markdown refusal names the verb behind the door, not a hardcoded one", () => {
+  assert.equal(emptyMarkdownRefusal("append"), "zettel append: empty markdown");
+  assert.equal(emptyMarkdownRefusal("revise"), "zettel revise: empty markdown");
+  // A door is `verb` or `verb/variant`; only the verb reaches the reader.
+  assert.equal(emptyMarkdownRefusal("append/markdown"), "zettel append: empty markdown");
+  assert.equal(emptyMarkdownRefusal("revise/legacy"), "zettel revise: empty markdown");
+  // The point of the row: a door that is not `append` does not say "append".
+  assert.equal(emptyMarkdownRefusal("image"), "zettel image: empty markdown");
+});
+
+test("append through a non-append door refuses in that door's name", () => {
+  const base = seedBase();
+  const c = new Client("advisor/cli", base);
+  // `appendAt` is the shared builder every prose door funnels into; `image` is a real door that
+  // reaches it (tools/zettel-cli/src/image.ts -> cmdAppend -> Client.append).
+  assert.throws(() => c.appendAt("   ", undefined, undefined, "image"), /^Error: zettel image: empty markdown$/);
+  assert.equal(c.files().length, 0);
 });
