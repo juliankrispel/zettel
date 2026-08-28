@@ -372,3 +372,27 @@ test("GATE 8: an unreadable roots.json refuses at startup, naming the file", asy
     "a typo must not become a server that quietly serves less than you asked for",
   );
 });
+
+test("zettel serve is the host: custody and MCP answer on the served origin", async () => {
+  const opts = sandbox();
+  rootWith(opts, "margin");
+  const heldRoot = join(realpathSync(mkdtempSync(join(tmpdir(), "serve-held-"))), "held");
+  const { origin, stop } = await cmdServe({ ...opts, heldRoot });
+  try {
+    const born = await fetch(`${origin}/.well-known/zettel/records`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "notebook", seat: "cc/serve-test" }),
+    });
+    assert.equal(born.status, 201, await born.text());
+    assert.equal((await fetch(`${origin}/notebook/doc`)).status, 200, "born and immediately served");
+
+    const init = await fetch(`${origin}/.well-known/zettel/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    });
+    const facts = (await init.json()) as { result: { serverInfo: { name: string } } };
+    assert.equal(facts.result.serverInfo.name, "zettel-host");
+  } finally { await stop(); }
+});

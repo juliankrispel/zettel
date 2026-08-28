@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.39.0
+
+- `zettel serve` is now the host: records can be born **app-held** under `$XDG_DATA_HOME/zettel/held`
+  and served like any record.
+- New lifecycle API on the served origin: `GET/POST /.well-known/zettel/records` (list with custody,
+  birth) and `POST /<name>/export` (materialize a held record; refuses to overwrite; answers with a
+  quoted replica identity).
+- New MCP endpoint at `/.well-known/zettel/mcp` (streamable-HTTP, POST-only) with six tools:
+  `zettel_list_records`, `zettel_create_record`, `zettel_read`, `zettel_comment`, `zettel_reply`,
+  `zettel_export_record`. Connect with `claude mcp add --transport http zettel <origin>/.well-known/zettel/mcp`.
+- Server protocol bumped to v3.
+
 ## 0.38.2
 
 - The second half of 0.38.1's edit-latency work, in the id index this time. Two costs, both
