@@ -371,8 +371,8 @@ const buildAppendOps = (
 };
 
 // The structured door's own input shape -- structurally identical to `InputBlock`
-// (tools/zettel-cli/src/block-input.ts), restated here rather than imported so that
-// collab-proto (the lower layer) never depends on zettel-cli (the layer built on top of it).
+// (tools/zettel-cli/src/block-input.ts), restated here rather than imported so that this
+// package (the lower layer) never depends on zettel-cli (the layer built on top of it).
 // `parseBlocks`'s output satisfies this by structure; that is the whole contract.
 export interface InputBlockSpec {
   readonly kind: string;
@@ -1088,8 +1088,9 @@ export class Client {
   // would change *browser* behaviour (no browser path calls `replaceMarkerMark` today, so the
   // move is invisible now but the denylist's text names CLI verbs as remedies, which a non-CLI
   // caller should never receive) — "It stays at the door, recorded here as a decision rather
-  // than an oversight." Extraction of this method itself into `packages/*` is likewise
-  // deliberately NOT this slice (§2): blessing in place, not moving.
+  // than an oversight." Extraction into `packages/*` was deferred by slice two (§2: "blessing
+  // in place, not moving") and discharged by row 76, which moved the whole kernel here —
+  // blessing intact, behaviour unchanged.
   replaceMarkerMark(
     markerOffset: number, type: string, value: unknown, door: string, time?: number,
   ): { file: TxnFile; retired: readonly string[] } {
@@ -1122,7 +1123,7 @@ export class Client {
   // retire in the first place) all live at the door (`index.ts:1685-1707`, incl. the no-live-
   // claim branch at `index.ts:1692-1697`) — by the time this is called, the door has already
   // resolved a real `MarkOp` to retire, so there is nothing left here to validate. Extraction
-  // into `packages/*` is deliberately NOT this slice (§2): blessing in place, not moving.
+  // into `packages/*` was deferred by slice two (§2) and discharged by row 76 — blessing intact.
   unsetMarkerMark(target: MarkOp, door: string, time?: number): TxnFile {
     return this.commit((_doc, alloc) => {
       const id = alloc.alloc(1)[0]!;
@@ -1136,8 +1137,8 @@ export class Client {
   // refusal `remove` actually depends on is `commit`'s liveness stale-guard (`blockedDeletes`,
   // this file, ~line 677), which wraps every call here including this one, so silencing THAT
   // guard is what reds `remove`'s gate, not anything in this method's own body. Extraction into
-  // `packages/*` is deliberately NOT this slice (§2): blessing in place, not moving -- movement
-  // without a behaviour need is risk without payoff under the slice's zero-change law.
+  // `packages/*` was deferred by slice two (§2: movement without a behaviour need is risk
+  // without payoff) and discharged by row 76, the slice with the need — blessing intact.
   deleteRange(offset: number, count: number, door: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: tx({ origin: "delete", agent: this.agent }, spliceAt(doc, offset, count, undefined, undefined, undefined, alloc.alloc(1)[0]!)),

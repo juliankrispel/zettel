@@ -30,6 +30,7 @@
     { "path": "packages/marginalia" },
     { "path": "packages/markdown" },
     { "path": "packages/editor" },
+    { "path": "packages/collaboration" },
     { "path": "tools/newsprint" }
   ]
 }
