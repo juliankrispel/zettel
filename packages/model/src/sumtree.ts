@@ -268,16 +268,22 @@ const indexLeavesIncremental = (
   changedLeaves: readonly Leaf[],
   allLeaves: readonly Leaf[],
 ): Pick<Built, "idIndex" | "leafStart" | "leafFullStart" | "leafIndex"> => {
-  let idIndex = prevIdIndex;
-  for (const leaf of changedLeaves) {
-    for (const r of leafRuns(leaf)) {
-      for (let j = 0; j < runLength(r); j++) {
-        idIndex = idIndex.set(idKey(atomOrTextIdAt(r, j)), leaf);
-        idIndexSetCount++;
+  // ONE `setAll` for the whole edit, not one `set` per atom: a multi-leaf edit rewrites
+  // thousands of entries and only the final map is ever observed, so per-atom wrapper
+  // allocation is pure waste (see id-hamt.ts's `setAll`). The per-atom accounting stays
+  // exactly as it was -- `idIndexSetCount` still counts atoms, so the O(edit) gates that
+  // read it are unaffected.
+  const entries = function* (): Generator<readonly [string, Leaf]> {
+    for (const leaf of changedLeaves) {
+      for (const r of leafRuns(leaf)) {
+        for (let j = 0; j < runLength(r); j++) {
+          idIndexSetCount++;
+          yield [idKey(atomOrTextIdAt(r, j)), leaf] as const;
+        }
       }
     }
-  }
-  return { idIndex, ...indexLeafMaps(allLeaves) };
+  };
+  return { idIndex: prevIdIndex.setAll(entries()), ...indexLeafMaps(allLeaves) };
 };
 
 const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined, startCounter: number): Built => {

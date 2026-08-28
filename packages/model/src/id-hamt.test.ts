@@ -174,3 +174,19 @@ test("property: IdMap.get matches a plain Map oracle after every op, and old sna
     { numRuns: 300 },
   );
 });
+
+// A deliberate asymmetry, pinned so it is not "tidied" back into a 4.5x regression: the
+// node OBJECT is frozen, its `children` ARRAY is not. Freezing the array was measured as
+// essentially this module's entire write cost (re-setting 12,932 entries: 34.6ms with it,
+// 7.7ms without), and it buys nothing the type system and module scope do not already
+// give -- `children` is `readonly HamtNode<V>[]`, and no code outside id-hamt.ts can
+// reach a node except the test-only `debugRoot`. The guarantee the freeze appeared to
+// provide is pinned by property above ("set is persistent", "structural sharing") and in
+// differential.test.ts's retained-snapshot check, not by this assertion.
+test("nodes are frozen; their children arrays deliberately are not", () => {
+  const m = idMapFromEntries([...Array(1000)].map((_, i) => [`ag:${i}`, i] as [string, number]));
+  const root = debugRoot(m);
+  expect(root?.kind).toBe("branch"); // 1000 entries -- the root is a branch, not a bare leaf
+  expect(Object.isFrozen(root)).toBe(true);
+  expect(Object.isFrozen((root as { children: readonly unknown[] }).children)).toBe(false);
+});

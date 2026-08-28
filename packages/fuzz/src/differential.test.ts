@@ -674,6 +674,14 @@ const makeBrokenIdMap = (node: BrokenHamtNode): IdMap<number> => ({
     node.children[brokenSlot(key)] = [key, v];
     return makeBrokenIdMap(node); // wraps the SAME (now-mutated) node — no copy
   },
+  // Folds through the same broken `set`, so the batched write is broken in exactly
+  // the same way — the proof is about the mutation, and batching must not become an
+  // accidental escape hatch from it.
+  setAll: (entries) => {
+    let m: IdMap<number> = makeBrokenIdMap(node);
+    for (const [k, v] of entries) m = m.set(k, v);
+    return m;
+  },
 });
 
 test("broken-backend non-vacuity proof: an in-place-mutating IdMap fails the persistence invariant", () => {
