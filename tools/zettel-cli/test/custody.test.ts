@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadDoc, docDigest } from "@zettel/collaboration";
@@ -48,6 +48,38 @@ test("export copies byte-faithfully and proves it by digest and count", () => {
   // The held record REMAINS live and authoritative — export is a snapshot, not a move (spec §5).
   assert.ok(existsSync(join(dir, "base.json")));
   assert.throws(() => custody.exportTo(dir, dest), /already exists/, "export refuses to overwrite");
+});
+
+test("birth refuses '.' and '..' as a name, and creates nothing outside heldRoot", () => {
+  // A dedicated parent, not the bare OS tmpdir: other tests' fixtures land beside a
+  // mkdtempSync'd directory concurrently, and a before/after diff against the shared tmpdir
+  // would be flaky on that traffic alone. This parent is touched by nothing but this test.
+  const parent = mkdtempSync(join(tmpdir(), "custody-dotname-parent-"));
+  const held = join(parent, "held");
+  mkdirSync(held, { recursive: true });
+  const custody = custodyHandlers(held);
+  const before = readdirSync(parent).sort();
+
+  assert.throws(() => custody.birth("..", "julian"), /single segment/, "'..' must not escape heldRoot");
+  assert.throws(() => custody.birth(".", "julian"), /single segment/, "'.' must not escape heldRoot");
+
+  const after = readdirSync(parent).sort();
+  assert.deepEqual(after, before, "nothing was created outside heldRoot");
+});
+
+test("birth refuses a bad seat before touching disk, leaving no half-born record", () => {
+  const held = tmp("custody-badseat-");
+  const custody = custodyHandlers(held);
+
+  assert.throws(() => custody.birth("notebook", "../evil"), /seat/, "a pathy seat is refused");
+  assert.ok(!existsSync(join(held, "notebook.zettel")), "the refused seat created nothing");
+
+  assert.throws(() => custody.birth("notebook", "UPPER CASE"), /seat/, "an invalid-grammar seat is refused");
+  assert.ok(!existsSync(join(held, "notebook.zettel")), "the refused seat created nothing");
+
+  // The name is not burned: a GOOD seat can still birth "notebook" afterwards.
+  const receipt = custody.birth("notebook", "julian");
+  assert.equal(receipt.name, "notebook");
 });
 
 test("defaultHeldRoot honors XDG_DATA_HOME and falls back to ~/.local/share", () => {

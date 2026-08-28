@@ -1,9 +1,10 @@
 import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
 import { Client, docDigest, loadDoc } from "@zettel/collaboration";
+import { isMintableSeat, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { recordDirName } from "./shelf.ts";
 
@@ -40,10 +41,29 @@ export const custodyHandlers = (heldRoot: string): CustodyHandlers => {
     if (typed.includes("/") || typed.includes("\\")) {
       throw new Error(`a held record's name is a single segment; ${JSON.stringify(typed)} is not`);
     }
+    // "." and ".." carry no slash, so the check above lets them through -- and `join(heldRoot,
+    // "..")` normalizes LEXICALLY before `recordDirName` ever sees a basename, landing the
+    // record OUTSIDE heldRoot under a name the caller never typed. Named explicitly, for a
+    // sentence that says which rule fired rather than falling through to the general one below.
+    if (typed === "." || typed === "..") {
+      throw new Error(`a held record's name is a single segment inside the held root; ${JSON.stringify(typed)} is not`);
+    }
     if (!seat) throw new Error("birth needs a seat to own the birth transaction");
+    // SEAT GRAMMAR, BEFORE ANY DISK WRITE. `writeTxn`'s own `assertMintable` enforces this too,
+    // but only after `mkdirSync` + `base.json` have already landed -- a bad seat would otherwise
+    // leave a half-born record whose name is taken forever, with no repair door behind custody's
+    // HTTP-only surface. Validating here means a refused birth touches nothing.
+    if (!isMintableSeat(seat)) throw new Error(seatRefusal(seat, "birth's seat"));
     const named = recordDirName(join(heldRoot, typed));
     if (named.kind === "refused") throw new Error(named.reason);
     const dir = named.path;
+    // CONTAINMENT, THE GENERAL FORM: whatever lexical trick produced `named.path`, a held
+    // record's directory must be a direct child of heldRoot. This closes the CLASS rather than
+    // enumerating members -- the "." / ".." check above exists only for a clearer sentence on the
+    // two cases a caller is likely to actually type.
+    if (dirname(resolvePath(dir)) !== resolvePath(heldRoot)) {
+      throw new Error(`a held record's name is a single segment inside the held root; ${JSON.stringify(typed)} is not`);
+    }
     if (existsSync(dir)) throw new Error(`a held record already lives at ${basename(dir)}`);
     const base = serialize(emptyDocOf());
     mkdirSync(dir, { recursive: true });

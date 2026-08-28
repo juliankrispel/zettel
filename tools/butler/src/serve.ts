@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -181,8 +181,16 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   const records = new Map<string, ServedRecord>();
   const staticRoot = opts.staticDir === undefined ? null : resolvePath(opts.staticDir);
 
-  const heldRoot = opts.heldRoot === undefined ? null : resolvePath(opts.heldRoot);
-  if (heldRoot !== null) mkdirSync(heldRoot, { recursive: true });
+  // REALPATHED, NOT MERELY RESOLVED. `scan()` realpaths every record it finds (shelf.ts), so a
+  // held root reached through a symlink (XDG_DATA_HOME under a dotfile-managed link, a linked
+  // `~/.local`) would otherwise never match `custodyOf`'s lexical comparison -- every held record
+  // would misclassify as "file", leaking its private path and refusing export. The `mkdirSync`
+  // above guarantees the directory exists, so `realpathSync` here cannot itself throw ENOENT.
+  let heldRoot = opts.heldRoot === undefined ? null : resolvePath(opts.heldRoot);
+  if (heldRoot !== null) {
+    mkdirSync(heldRoot, { recursive: true });
+    heldRoot = realpathSync(heldRoot);
+  }
   const custodyOf = (path: string): "held" | "file" =>
     heldRoot !== null && (path === heldRoot || path.startsWith(heldRoot + sep)) ? "held" : "file";
 
