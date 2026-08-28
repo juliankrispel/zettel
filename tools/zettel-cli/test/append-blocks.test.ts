@@ -84,6 +84,26 @@ test("--blocks after <dir> is prose, and the refusal shows the reordering", () =
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Row 62. TEXT_AFTER.append = 2 (verb, dir), so a placement flag typed after <dir> is never
+// option-scanned: it arrives as an ordinary positional, indistinguishable from prose except by
+// spelling. `revise` and `image` both refuse their own placement flags in that position; `append`
+// was the last hole, and the cost is the literal string "--before X some text" landing in an
+// append-only record at exit 0, where it can never be edited out.
+for (const flag of ["--before", "--after"]) {
+  test(`${flag} after <dir> is refused, not written as prose`, () => {
+    const dir = init();
+    try {
+      const before = txnCount(dir);
+      assert.throws(
+        () => cli(dir, ["append", dir, flag, "BLOCK", "some text"]),
+        new RegExp(`${flag} must come before <dir>`),
+      );
+      assert.equal(txnCount(dir), before, "nothing was written");
+      assert.equal(cli(dir, ["read", dir]).toString().includes(flag), false, "the flag never reached the record");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+}
+
 test("a refused write leaves the txns directory byte-for-byte as it was", () => {
   const dir = init();
   try {

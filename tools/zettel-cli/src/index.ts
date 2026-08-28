@@ -1453,9 +1453,12 @@ const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expec
 const isMisplacedSurgicalReviseOption = (value: string): boolean =>
   SURGICAL_REVISE_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
 
-const IMAGE_PLACEMENT_OPTIONS = ["--before", "--after"] as const;
-const isMisplacedImagePlacementOption = (value: string): boolean =>
-  IMAGE_PLACEMENT_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
+// The placement pair, shared by `image` and `append` (row 62 gave append its guard). Named for
+// the flags, not for one door: a predicate called "Image" that `append` also calls is the same
+// wrong-verb-naming class this sweep exists to close.
+const PLACEMENT_OPTIONS = ["--before", "--after"] as const;
+const isMisplacedPlacementOption = (value: string): boolean =>
+  PLACEMENT_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
 
 // TEXT_AFTER.append = 2 (verb, dir), so `--blocks` typed AFTER <dir> is never option-scanned --
 // it reaches here as an ordinary positional, indistinguishable from prose except by spelling.
@@ -1965,6 +1968,16 @@ const main = async (): Promise<void> => {
         "zettel append: --blocks must come before <dir>; move it and its value before the record " +
         "path. Nothing was written.",
       );
+    }
+    // Row 62: the same hole as `--blocks`, for `append`'s OWN placement flags. `revise` refuses
+    // its misplaced options and `image` refuses this exact pair; `append` was the one door left,
+    // so `zettel append <dir> --before X "text"` exited 0 with the literal flag written into an
+    // append-only record as prose, where it can never be edited out.
+    else if (rest[0] !== undefined && isMisplacedPlacementOption(rest[0])) {
+      throw new Error(
+        `zettel append: ${rest[0].split("=")[0]} must come before <dir>; move it and its value ` +
+        "before the record path. Nothing was written.",
+      );
     } else {
       cmdAppend(dir, text(0), requireAgent(dir), {
         before: APPEND_BEFORE,
@@ -1983,7 +1996,7 @@ const main = async (): Promise<void> => {
   else if (verb === "image") {
     warnIfUnbootstrapped(verb, dir);
     if (!rest[0]) usage();
-    else if (rest[1] !== undefined && isMisplacedImagePlacementOption(rest[1])) {
+    else if (rest[1] !== undefined && isMisplacedPlacementOption(rest[1])) {
       throw new Error(
         `image: ${rest[1]} must precede <dir>; move it and its block handle before the record ` +
         "path. Nothing was written.",
