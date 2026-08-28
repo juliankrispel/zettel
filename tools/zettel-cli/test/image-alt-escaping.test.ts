@@ -76,6 +76,20 @@ for (const [name, alt] of [
   ["a ]", "cat] injected](evil.png)"],
   ["a newline", "line one\nline two"],
   ["a CR", "before\rafter"],
+  // THE REACHABILITY BOUNDARY, and this arm is load-bearing beyond its own assertion.
+  //
+  // These exact bytes are what `builder-is-the-only-refuser.test.ts`'s `image` row used to forge:
+  // a real newline in the alt made the generated markdown's SECOND line an exact GFM table
+  // delimiter, which `refuseTables` refused — and that refusal was the proof that `image`'s choke
+  // was the shared builder rather than a private branch. Row 78's sanitizer makes that line
+  // unconstructible, so the choke became unreachable through this door and the row was deleted
+  // (advisor ruling, 2026-08-28: deletion accepted, reconstruction not required).
+  //
+  // What must stay true is the boundary: REMOVE THE SANITIZER AND THIS ARM MUST RED, on the same
+  // bytes that once proved the choke. Without it, a future revert of `imageMarkdown` would restore
+  // the injection with nothing anywhere to notice — the deleted proof gone AND its replacement
+  // blind to the one input it was written about.
+  ["a newline forging a GFM table delimiter", "caption\n|---|---|\nmore"],
 ] as const) {
   test(`${name} in alt text still produces an image island, not prose`, () => {
     const f = fixture();

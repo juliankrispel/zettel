@@ -18,7 +18,8 @@ choke-point mutation Tasks 4-8 ran is recorded verbatim in §9. Updated headline
 `3ee049bc`: **17/17 rows in `builder-is-the-only-refuser.test.ts` pass**, but only **9 of those
 17** land on an unambiguous builder-level refusal (the four Task-9 rows, the three
 `validateReplyBlocks` rows Task 4 added, and `image`/`revise/legacy`, which land on the same
-`refuseTables` choke — see §9.3's co-red set) — the other **8** land on a DOOR-side choke. Read §8
+`refuseTables` choke — see §9.3's co-red set, and its 2026-08-28 amendment: `image` lost its row
+when row 78 made that choke unreachable through its door, so the count is 8 of 16 from 0.39.0) — the other **8** land on a DOOR-side choke. Read §8
 before trusting this document's own title.
 
 ---
@@ -145,7 +146,7 @@ row.
 |---|---|---|---|
 | `append` (markdown) | `append.ts:154` (via `cmdAppend`) | `append/markdown refuses through the canonical builder, not a private branch` | `append/markdown` |
 | `append --blocks` | `append.ts:154` (via `cmdAppend`) | `append/blocks refuses through the canonical builder, not a private branch` | `append/blocks` |
-| `image` | `append.ts:154` (via `cmdAppend`, called from `image.ts:24`) | `image refuses through the canonical builder, not a private branch` (Task 6 — reaches `refuseTables` via the frozen alt-newline sanitizer bypass, board row 78; see §9.3); `char-image.test.ts`: 5× `S2-G1/G2/G3 image/<scenario> replays byte-identical to the merge-base golden` | `image` |
+| `image` | `append.ts:154` (via `cmdAppend`, called from `image.ts`) | **NO REACHABLE BUILDER REFUSAL through this door as of 0.39.0** — row 78 sanitized `alt`, the Task-6 row's forged-delimiter fixture became unconstructible, and that row was deleted rather than re-aimed (see §9.3's 2026-08-28 amendment). Boundary held by `image-alt-escaping.test.ts`'s delimiter arm on the deleted row's exact bytes; `char-image.test.ts`: 5× `S2-G1/G2/G3 image/<scenario> replays byte-identical to the merge-base golden` | `image` |
 | `init` | `init.ts:48` | `init refuses through the canonical builder, not a private branch` (Task 8, door-side — `recordDirName`, shelf.ts; see §9.5); `char-init.test.ts`: 4× `S2-G1/G2/G3 init/<scenario> replays byte-identical to the merge-base golden` | `init` |
 | `comment` (thread + opening reply) | `index.ts:535,536` | `comment refuses through the canonical builder, not a private branch` (Task 4, `validateReplyBlocks`); `char-comment.test.ts`: 5× `S2-G1/G2/G3 comment/<scenario> replays byte-identical to the merge-base golden` | `comment` |
 | `revise` (legacy whole-block) | `index.ts:591` | `revise/legacy refuses through the canonical builder, not a private branch` (Task 6, `refuseTables`); `char-revise-legacy.test.ts`: 5× `S2-G1/G2/G3 revise-legacy/<scenario> replays byte-identical to the merge-base golden` | `revise/legacy` |
@@ -276,7 +277,9 @@ this document's title and its `its gate` header both still read as if every row 
 kind of thing — a shared, named builder function that owns vocabulary/addressing validation for
 its input shape. That was true for 9 of the table's 17 gated rows (the four slice-one rows plus
 `reply`/`answer`/`comment` through `validateReplyBlocks`, plus `image`/`revise/legacy` through the
-same `refuseTables` choke — see §9.3's own co-red set `{append/markdown, image, revise/legacy}`).
+same `refuseTables` choke — see §9.3's own co-red set, `{append/markdown, image, revise/legacy}` as
+measured in August and `{append/markdown, revise/legacy}` from 0.39.0 onward, per §9.3's
+2026-08-28 amendment).
 It is not true for the other **8**:
 
 - **`resolve`, `react`, `retract`** refuse through `requireHandle` (`tools/zettel-cli/src/handles.ts`)
@@ -474,6 +477,56 @@ reaching `refuseTables` through `alt` at all and needs re-aiming (e.g. construct
 delimiter some other way, or moving to a different choke). This is not a defect in the row today —
 it correctly proves `image` shares `append/markdown`'s choke, against the codebase as it currently
 stands — but it is a known, dated expiry, not a permanent guarantee.
+
+#### AMENDMENT 2026-08-28 — the expiry above FIRED. Predicted red-set is now TWO, not three.
+
+Board row 78 landed in `zettel` **0.39.0** (`cc/cli-findings-sweep`, merged `f5508e3f`). `cmdImage`
+now builds its markdown through `imageMarkdown`, which replaces `]`, CR and LF in `alt` with a
+space, so an embedded newline can no longer contribute a second line and the forged
+`|---|---|` delimiter is **unconstructible through the `image` door**. The paragraph above called
+this exactly; it has happened.
+
+**The §9.3 mutation now yields `{append/markdown, revise/legacy}` — two co-reds, MEASURED, not
+predicted.** Re-run 2026-08-28 against `packages/collaboration/src/client-core.ts` (the choke moved
+there with row 76's graduation; the §9.3 header's `tools/collab-proto/src/…` path is historical).
+Anchor `grep -c 'TABLE_DELIMITER.test(line)'` → 1, mutation `if (false && markdown.split…)`,
+observed **`not ok 1 (append/markdown)`, `not ok 12 (revise/legacy)`, `pass 14 / fail 2`** — `image`
+did not red, because it no longer can. Restored, tree clean.
+
+A sweep that still predicts three and observes two would be reporting a failure that is not one.
+The August observation (`pass 10 / fail 3` over 13 rows) stands as what was true on 2026-08-19 and
+is not rewritten; only the forward-looking prediction changes.
+
+**The `image` row was DELETED rather than re-aimed** (`b9aad7a3`; advisor ruling 2026-08-28:
+deletion accepted, reconstruction not required). The reasoning: that row proved choke-point
+*attribution* — that `image`'s refusal came from `refuseTables` and not a private branch — and an
+unreachable choke has no attribution left to prove. Re-aiming it would have meant inventing a new
+path to a refusal the door can no longer reach. This is the same shape as §9.2's mutation-4 result
+(empty red-set, recorded as defense-in-depth rather than erased): recorded, not silently dropped.
+Probed after the fix, all through the `image` door: the forged-delimiter alt, an all-brackets alt,
+a pipe alt, an h4 alt and a three-deep nested-list alt **all exit 0**. `image` has no reachable
+builder refusal as of 0.39.0.
+
+**Where the coverage went, so the boundary is not merely asserted:**
+
+| what | held by |
+|---|---|
+| `refuseTables` itself | the `append/markdown` and `revise/legacy` rows, unchanged |
+| hostile `alt` through the `image` door | `tools/zettel-cli/test/image-alt-escaping.test.ts` — 6 tests |
+| **the reachability boundary** | that file's `a newline forging a GFM table delimiter` arm, carrying the deleted row's **exact** bytes, `"caption\n|---|---|\nmore"` |
+
+That last row is the one that matters. Measured 2026-08-28 by removing the sanitizer (restoring
+`cmdImage`'s hand-built literal) and re-running: **5 of 6 red, the delimiter arm among them**, the
+control (a well-formed alt still yields an island) staying green so the mutation is not merely
+breaking everything. Driven by hand under the same mutation, the forged-delimiter alt reaches
+`refuseTables` again exactly as it used to — `exit=1`, `zettel append: markdown tables are not yet
+supported`, no `assets/` directory created. **If the sanitizer is ever removed, the same bytes that
+once proved the choke red again.**
+
+One thing that probe incidentally confirms, for board row 82's assessment: under the mutated build
+the refusal reads `zettel append: …` through the `image` door — the wrong-verb hazard row 82 named.
+It is latent, not reachable, and only surfaces if the sanitizer goes. That is why row 82 was closed
+as assessed-not-fixable rather than fixed.
 
 ### 9.4 Task 7 — `remove`, `mark --set`, `mark --unset` (Class B, blessed in place)
 
