@@ -6,7 +6,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { Client, classifyRecord, docDigest, loadDoc, mintKeypair, signTxnFile, type TxnFile } from "@zettel/collaboration";
+import { Client, classifyRecord, docDigest, loadDoc, mintKeypair, signTxnFile } from "@zettel/collaboration";
 import { materialize } from "@zettel/model";
 import { cmdServe } from "../src/serve-verb.ts";
 import { addRoot } from "../src/roots.ts";
@@ -66,6 +66,26 @@ const toolRefused = async (origin: string, name: string, args: Record<string, un
   const content = (r["content"] as { text: string }[])[0]!.text;
   assert.equal(r["isError"], true, `${name} was expected to refuse but answered: ${content}`);
   return content;
+};
+
+// Deterministic LCG permutations — no Math.random, reproducible failures. Same shape as
+// packages/collaboration/src/identity-fold.test.ts's own `shuffles()` helper (Ruling 13, fix
+// round 1): arm (a) below permutes the in-memory TxnFile[] directly rather than varying
+// on-disk write order, because `readDir` (doc-io.ts) is a bare `readdirSync` with no `.sort()`
+// and this filesystem returns name-sorted entries regardless of write order — a two-directory
+// construction fed classifyRecord/loadDoc byte-identical arrays every time and could not have
+// caught the naive fold-in-arrival-order regression spec §3 names by name.
+const shuffles = <T,>(xs: readonly T[], n = 10): T[][] => {
+  let s = 42;
+  const rnd = (): number => (s = (s * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+  return Array.from({ length: n }, () => {
+    const a = [...xs];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [a[i], a[j]] = [a[j]!, a[i]!];
+    }
+    return a;
+  });
 };
 
 test(
@@ -267,35 +287,40 @@ test(
         assert.match(text, /Nik's line\./, "legitimate content still reads");
       }
 
-      // ── Arm (a): shuffled-arrival determinism — same set, two dirs written in different
-      // orders, identical digests + identical quarantine sets ────────────────────────────────
+      // ── Arm (a): shuffled-arrival determinism — the SAME set, ten seeded permutations of the
+      // in-memory TxnFile[] fed directly to classifyRecord/loadDoc, identical canonicalized
+      // classification + identical digest + identical sorted quarantine list across every one
+      // (Ruling 13, fix round 1 — see `shuffles()`'s own comment above for why this is an array
+      // shuffle, not a filesystem one) ─────────────────────────────────────────────────────────
       {
-        const { txns: finalTxns } = readDir(nbDir);
-        const buildCopy = (label: string, order: readonly TxnFile[], baseJson: string): string => {
-          const cdir = tmp(label);
-          mkdirSync(join(cdir, "txns"), { recursive: true });
-          writeFileSync(join(cdir, "base.json"), baseJson);
-          for (const t of order) writeFileSync(join(cdir, "txns", t.name), t.json);
-          return cdir;
-        };
-        const nbBaseJson = readDir(nbDir).baseJson;
-        const forwardDir = buildCopy("arm-a-forward-", finalTxns, nbBaseJson);
-        const reversedDir = buildCopy("arm-a-reversed-", [...finalTxns].reverse(), nbBaseJson);
-        const rF = readDir(forwardDir);
-        const rR = readDir(reversedDir);
-        const clsF = classifyRecord(rF.txns);
-        const clsR = classifyRecord(rR.txns);
-        assert.equal(clsF.kind, "signed");
-        assert.equal(clsR.kind, "signed");
-        if (clsF.kind !== "signed" || clsR.kind !== "signed") throw new Error("unreachable");
-        assert.deepEqual(
-          [...clsF.quarantined.map((q) => q.name)].sort(),
-          [...clsR.quarantined.map((q) => q.name)].sort(),
-          "identical quarantine sets regardless of on-disk arrival order",
-        );
-        const digestF = docDigest(loadDoc(rF.baseJson, rF.txns, () => {}, () => {}));
-        const digestR = docDigest(loadDoc(rR.baseJson, rR.txns, () => {}, () => {}));
-        assert.equal(digestF, digestR, "identical digests regardless of on-disk arrival order");
+        const { baseJson: nbBaseJson, txns: finalTxns } = readDir(nbDir);
+        const canon = (cls: unknown): string =>
+          JSON.stringify(cls, (_k, v) => (v instanceof Map ? [...v.entries()].sort() : v instanceof Set ? [...v].sort() : v));
+
+        const first = classifyRecord(finalTxns);
+        assert.equal(first.kind, "signed");
+        if (first.kind !== "signed") throw new Error("unreachable");
+        // The gate is only meaningful over a record that already carries real quarantined
+        // entries — arms (b)/(c) above already landed the forged grant and the wrong-key write,
+        // so this holds by construction, asserted here so a future reordering of the file
+        // cannot silently make this arm vacuous again.
+        assert.ok(first.quarantined.length > 0, "arm (a) needs a record with real quarantined entries to be a meaningful proof");
+        const canonFirst = canon(first);
+        const quarantineNamesFirst = [...first.quarantined.map((q) => q.name)].sort();
+        const digestFirst = docDigest(loadDoc(nbBaseJson, finalTxns, () => {}, () => {}));
+
+        for (const perm of shuffles(finalTxns, 10)) {
+          const cls = classifyRecord(perm);
+          assert.equal(canon(cls), canonFirst, "classifyRecord's classification is order-independent under a genuine array shuffle");
+          assert.equal(cls.kind, "signed");
+          if (cls.kind !== "signed") throw new Error("unreachable");
+          assert.deepEqual(
+            [...cls.quarantined.map((q) => q.name)].sort(), quarantineNamesFirst,
+            "identical quarantine name-list under a genuine array shuffle",
+          );
+          const digest = docDigest(loadDoc(nbBaseJson, perm, () => {}, () => {}));
+          assert.equal(digest, digestFirst, "loadDoc's digest is order-independent under a genuine array shuffle");
+        }
       }
 
       // ── Arm (e): delete the birth txn from a COPY → loadDoc reads empty under the denial
