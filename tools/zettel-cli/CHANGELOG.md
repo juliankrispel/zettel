@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.41.0
+
+- `zettel_read` (MCP) gains an optional `view` parameter: `"body"` (default, unchanged), `"comments"`
+  (just the record's comment threads, rendered like `read --comments`), and `"handles"` (just the
+  blocks with handles and authors, for picking a handle to comment or reply against). An unknown
+  `view` refuses, naming the three valid values.
+- New MCP tool `zettel_find`: search a record's blocks and replies for a substring, mirroring the
+  CLI's `find`. Read-only.
+
 ## 0.40.0
 
 - `zettel serve` is now **Kasten**, the host: records can be born **app-held** under

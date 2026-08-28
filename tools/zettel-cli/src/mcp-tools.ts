@@ -2,6 +2,7 @@ import { Client, loadDoc } from "@zettel/collaboration";
 import { readThreads, seatsInDoc } from "@zettel/marginalia";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { blockReading, bodyReadings, renderBody, renderThreads } from "./reading.ts";
+import { findReadings, renderFindText } from "./find.ts";
 import type { CustodyHandlers } from "./custody.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
 
@@ -65,15 +66,51 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
   },
   {
     name: "zettel_read",
-    description: "Read a record: every block with its handle and author, then the comment threads.",
-    inputSchema: { type: "object", properties: { record: { type: "string" } }, required: ["record"] },
+    description:
+      "Read a record. view=\"body\" (default): every block with its handle and author, then the " +
+      "comment threads. view=\"comments\": just the comment threads. view=\"handles\": just the " +
+      "blocks, for picking a handle to comment or reply against.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: { type: "string" },
+        view: { type: "string", enum: ["body", "comments", "handles"], description: "default: body" },
+      },
+      required: ["record"],
+    },
     call: async (args, ctx) => {
       const { dir } = found(ctx, args["record"]);
+      const view = args["view"] ?? "body";
+      if (view !== "body" && view !== "comments" && view !== "handles") {
+        throw new Error(`view must be "body", "comments", or "handles"`);
+      }
       const { baseJson, txns } = readDir(dir);
       const doc = loadDoc(baseJson, txns);
+      if (view === "comments") return renderThreads(readThreads(doc));
       const body = renderBody(bodyReadings(doc), { handles: true, authors: true });
+      if (view === "handles") return body;
       const threads = readThreads(doc);
       return threads.length === 0 ? body : `${body}\n\n${renderThreads(threads)}`;
+    },
+  },
+  {
+    name: "zettel_find",
+    description: "Search a record's blocks and replies for a substring. Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: { record: { type: "string" }, query: { type: "string" } },
+      required: ["record", "query"],
+    },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const query = args["query"];
+      // Not asString: an EMPTY query is refused by findReadings itself, with the CLI's own
+      // wording (find.ts), so that refusal has exactly one source of truth. Only a missing or
+      // non-string query is caught here.
+      if (typeof query !== "string") throw new Error("query is required: {\"query\": …}");
+      const { baseJson, txns } = readDir(dir);
+      const doc = loadDoc(baseJson, txns);
+      return renderFindText(findReadings(doc, query));
     },
   },
   {
