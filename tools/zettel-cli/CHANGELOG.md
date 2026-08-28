@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.38.1
+
+- A delete or undo spanning many chunks is no longer quadratic in the number of ids it carries.
+  `tryFastRangeDelete` splices the same op into every leaf the range covers, and `spliceRuns`
+  was rebuilding that op's delete/revive key set inside each one — so a whole-document edit paid
+  O(leaves x ids) in string allocation while the real work was only O(atoms). On the homepage
+  record (12,665 live positions over 471 leaves) that was 5.88M key builds against 12,932 atoms.
+  The set is now built once per op and shared: applying a select-all delete drops 329ms -> 51ms,
+  inverting it 371ms -> 98ms, and redo 334ms -> 55ms. No behaviour changes — the verb did what
+  its help already said, only slowly. Pinned by a count, not a duration, in
+  `packages/model/src/sumtree.test.ts`.
+
 ## 0.38.0
 
 - The per-document butler lifecycle is retired (task-board row 73). The published tarball no
