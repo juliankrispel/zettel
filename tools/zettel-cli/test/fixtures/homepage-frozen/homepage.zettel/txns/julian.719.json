@@ -1,0 +1,1 @@
+{"agent":"julian","meta":{"agent":"julian","origin":"user","undoGroup":"group-4"},"ops":[{"markOp":{"action":"remove","end":{"bias":"before","ref":{"agent":"import/html","counter":795}},"id":{"agent":"julian","counter":719},"start":{"bias":"after","ref":{"agent":"import/html","counter":772}},"type":"italic"},"op":"mark"}],"range":"719","seq":139,"tv":0}
