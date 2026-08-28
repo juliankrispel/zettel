@@ -491,6 +491,87 @@ test("zettel_resolve / zettel_reopen / zettel_react / zettel_retract / zettel_ru
   );
 });
 
+// ── Final-review fix wave, Finding 1: zettel_reply / zettel_edit_reply must not leak the
+// model's raw parser vocabulary — a garbage handle must refuse with requireHandle's own
+// sentence (naming the door and where a real handle is printed), never
+// `parsePositionId: ...` or the island builder's own "not in doc" wording. ──────────────────
+test("zettel_reply: a garbage handle refuses with a sentence, not the parser's raw vocabulary", async () => {
+  const held = tmp("tools-reply-garbage-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "chat", seat: "cc/mcp" }, ctx);
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_reply").call(
+      { record: "chat", handle: "nonsense-thread", markdown: "hello", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.doesNotMatch(err.message, /parsePositionId/, "the position parser's vocabulary must never reach a user");
+      assert.doesNotMatch(err.message, /not in doc \(placed or unplaced\)/, "the island builder's raw refusal must never reach a user");
+      assert.match(err.message, /^reply: /, "the requireHandle sentence names the door");
+      assert.match(err.message, /zettel_read view="comments"/, "names where a real handle is printed, MCP-worded");
+      return true;
+    },
+  );
+});
+
+test("zettel_edit_reply: a garbage handle in either slot refuses with a sentence, not the parser's raw vocabulary", async () => {
+  const held = tmp("tools-edit-reply-garbage-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "cards2", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "cards2.zettel");
+  const blockHandle = growParagraph(dir, "cc/fixture", "a commentable paragraph, take two");
+  const commented = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "cards2", handle: blockHandle, text: "a first comment", seat: "cc/mcp" }, ctx)) as { thread: string };
+
+  // garbage in the thread slot
+  await assert.rejects(
+    toolNamed(tools, "zettel_edit_reply").call(
+      { record: "cards2", thread: "nonsense-thread", reply: "nonsense-reply", markdown: "x", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.doesNotMatch(err.message, /parsePositionId/);
+      assert.doesNotMatch(err.message, /not in doc \(placed or unplaced\)/);
+      assert.match(err.message, /^edit-reply: /);
+      return true;
+    },
+  );
+
+  // a valid THREAD handle where a REPLY is expected — the reply slot must refuse it as the
+  // wrong grain, not hand it to the Client verb's own parser.
+  await assert.rejects(
+    toolNamed(tools, "zettel_edit_reply").call(
+      { record: "cards2", thread: commented.thread, reply: commented.thread, markdown: "x", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.doesNotMatch(err.message, /parsePositionId/);
+      assert.doesNotMatch(err.message, /not in doc \(placed or unplaced\)/);
+      assert.match(err.message, /^edit-reply: /);
+      assert.match(err.message, /names a THREAD/);
+      return true;
+    },
+  );
+});
+
+// ── Final-review fix wave, Finding 2: a wrong-handle refusal through an MCP tool must not
+// print the held record's private directory (spec §5), and must name the MCP surface's own
+// next command rather than a CLI one. ────────────────────────────────────────────────────────
+test("a wrong-handle refusal through an MCP tool never prints the held root path, and names zettel_read view=\"handles\"", async () => {
+  const held = tmp("tools-refusal-privacy-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "secret", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "secret.zettel");
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_revise").call(
+      { record: "secret", handle: "advisor/claude.999", markdown: "x", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.doesNotMatch(err.message, new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")), "must not print the held record's directory");
+      assert.match(err.message, /zettel_read view="handles"/, "must name the MCP surface's own next command");
+      return true;
+    },
+  );
+});
+
 // ── Chunk C, fix 8: export containment (fix 1) travels through the tool ─────────────────────
 test("zettel_export_record: the inside-held-root containment refusal travels the wire", async () => {
   const held = tmp("tools-export-contain-");

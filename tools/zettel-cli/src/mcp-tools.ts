@@ -46,7 +46,7 @@ const clientFor = (dir: string, seat: string): Client => {
 // itself is NOT private (src/handles.ts), so this is the only part worth restating: narrow its
 // three-grain result down to the one grain a structural write door accepts.
 const requireBlock = (doc: Doc, dir: string, handle: string, door: string): BlockReading => {
-  const hit = requireHandle(doc, dir, handle, { accept: ["block"], door });
+  const hit = requireHandle(doc, dir, handle, { accept: ["block"], door, surface: "mcp" });
   if (hit.kind !== "block") throw new Error(`${door}: ${hit.handle} is not a block`);
   return hit.reading;
 };
@@ -243,8 +243,14 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const seat = asString(args, "seat");
       return withLock(dir, () => {
         const c = clientFor(dir, seat);
-        writeTxn(dir, c.replyMarkdown(handle, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)));
-        return JSON.stringify({ replied: handle });
+        // Resolved through requireHandle, the same as the CLI's own cmdReply (index.ts:934) —
+        // the raw handle must never reach Client.replyMarkdown's own parser (Finding 1,
+        // final-review.md): a garbage string used to surface the model's private position-parser
+        // vocabulary instead of a sentence naming this door and where a real handle is printed.
+        const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reply", surface: "mcp" });
+        const thread = target.kind === "reply" ? target.thread.handle : target.handle;
+        writeTxn(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)));
+        return JSON.stringify({ replied: thread });
       });
     },
   },
@@ -360,7 +366,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const seat = asString(args, "seat");
       return withLock(dir, () => {
         const c = clientFor(dir, seat);
-        const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve" });
+        const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
         writeTxn(dir, c.resolve(thread, "resolve/mcp", Date.now()));
         return JSON.stringify({ resolved: thread });
@@ -381,7 +387,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const seat = asString(args, "seat");
       return withLock(dir, () => {
         const c = clientFor(dir, seat);
-        const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reopen" });
+        const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reopen", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
         writeTxn(dir, c.reopen(thread, "reopen/mcp", Date.now()));
         return JSON.stringify({ reopened: thread });
@@ -413,13 +419,13 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const seat = asString(args, "seat");
       return withLock(dir, () => {
         const c = clientFor(dir, seat);
-        const first = requireHandle(c.doc, dir, threadArg, { accept: ["thread", "reply"], door: "react" });
+        const first = requireHandle(c.doc, dir, threadArg, { accept: ["thread", "reply"], door: "react", surface: "mcp" });
         // The four-argument form's own contract (cmdReact, index.ts ~1208): the first handle must
         // itself resolve as a THREAD -- a reply already names its own thread implicitly.
         if (first.kind !== "thread") {
           throw new Error(`react: ${threadArg} is a REPLY, not a THREAD; pass its thread= handle here and the reply as target`);
         }
-        const inner = requireHandle(c.doc, dir, targetArg, { accept: ["thread", "reply"], door: "react" });
+        const inner = requireHandle(c.doc, dir, targetArg, { accept: ["thread", "reply"], door: "react", surface: "mcp" });
         const owner = inner.kind === "reply" ? inner.thread.handle : inner.handle;
         if (owner !== first.handle) {
           throw new Error(`react: ${targetArg} is not a target in thread ${first.handle}`);
@@ -452,8 +458,8 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         // Two positionals, same as cmdRetract (index.ts ~1237): thread then reply, resolved
         // rather than passed through raw.
         if (typeof replyArg === "string" && replyArg !== "") {
-          const thread = requireHandle(c.doc, dir, handle, { accept: ["thread"], door: "retract" });
-          const reply = requireHandle(c.doc, dir, replyArg, { accept: ["reply"], door: "retract" });
+          const thread = requireHandle(c.doc, dir, handle, { accept: ["thread"], door: "retract", surface: "mcp" });
+          const reply = requireHandle(c.doc, dir, replyArg, { accept: ["reply"], door: "retract", surface: "mcp" });
           if (thread.kind !== "thread" || reply.kind !== "reply") throw new Error("retract: unreachable");
           if (reply.thread.handle !== thread.handle) {
             throw new Error(`retract: ${reply.handle} is a REPLY in thread ${reply.thread.handle}, not in ${thread.handle}`);
@@ -464,7 +470,7 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
         // One positional: THE GRAIN GOVERNS (no ownership check -- buildRetractThread/
         // buildRetractReply carry none; any seat may retract any thread or reply, "at any agent
         // rank", per their own doc comments in packages/marginalia/src/comments.ts).
-        const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "retract" });
+        const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "retract", surface: "mcp" });
         if (target.kind === "reply") {
           writeTxn(dir, c.retractReply(target.thread.handle, target.handle, "retract/mcp", Date.now()));
           return JSON.stringify({ retracted: target.handle, thread: target.thread.handle });
@@ -530,11 +536,22 @@ export const zettelTools = (custody: CustodyHandlers | null): readonly McpTool[]
       const seat = asString(args, "seat");
       return withLock(dir, () => {
         const c = clientFor(dir, seat);
-        // No CLI verb wraps edit-reply (there is no cmdEditReply to mirror) -- this is a thin
-        // wrapper straight onto Client.editReplyMarkdown, whose own refusals (buildEditReply:
-        // reply not found, invalid reply blocks) propagate unmodified.
-        writeTxn(dir, c.editReplyMarkdown(thread, reply, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)));
-        return JSON.stringify({ edited: reply, thread });
+        // No CLI verb wraps edit-reply (there is no cmdEditReply to mirror), but the two handle
+        // args are resolved through requireHandle exactly as resolve/reopen/react/retract already
+        // do (Finding 1, final-review.md): the raw strings used to reach Client.editReplyMarkdown
+        // unvalidated, and a garbage handle surfaced the model's private position-parser
+        // vocabulary, or (a valid but wrong-grain handle) buildEditReply's own "not in doc"
+        // refusal, instead of a sentence naming this door.
+        const threadTarget = requireHandle(c.doc, dir, thread, { accept: ["thread"], door: "edit-reply", surface: "mcp" });
+        const replyTarget = requireHandle(c.doc, dir, reply, { accept: ["reply"], door: "edit-reply", surface: "mcp" });
+        if (threadTarget.kind !== "thread" || replyTarget.kind !== "reply") throw new Error("edit-reply: unreachable");
+        // The cross-check react already has (mcp-tools.ts:424): a reply outside the named thread
+        // refuses by name, rather than editing whichever thread the reply actually lives in.
+        if (replyTarget.thread.handle !== threadTarget.handle) {
+          throw new Error(`edit-reply: ${replyTarget.handle} is a REPLY in thread ${replyTarget.thread.handle}, not in ${threadTarget.handle}`);
+        }
+        writeTxn(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)));
+        return JSON.stringify({ edited: replyTarget.handle, thread: threadTarget.handle });
       });
     },
   },
