@@ -220,9 +220,12 @@ grep -c '"counter":100' "$G"                              # expect: 1  <- the mu
 ./node_modules/.bin/vitest run packages/collaboration/src/corpus.test.ts
 ```
 
-Expected: **`rich: markOps ascend by id` FAILS** (ids become 100, 98, 99). The round-trip and
-canonical tests for `rich` also go red, because `serialize` re-sorts markOps — more redness, not
-less. Restore and re-verify:
+Expected: **exactly 2 failed / 25 passed** — `rich: markOps ascend by id` (ids become 100, 98, 99)
+and `rich: serialize(deserialize(...))`, because `serialize` re-sorts markOps. **`rich: is a
+canonical fixpoint` stays GREEN, and that is correct**: ADR 015 rule 2 preserves array order, so a
+re-ordered `markOps` array is still its own canonical fixpoint. Measured 2026-08-28, not assumed —
+an earlier draft of this plan predicted all three would red. The ordering gate is therefore the
+*only* thing standing between the corpus and an out-of-order markOps array. Restore and re-verify:
 
 ```bash
 git checkout -- packages/collaboration/src/fixtures/rich.base.json
