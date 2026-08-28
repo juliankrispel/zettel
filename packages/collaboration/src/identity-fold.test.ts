@@ -304,3 +304,62 @@ test("canonical order is total: a tie on (seq, agent, from-counter) breaks on th
   const canon = JSON.stringify(r);
   for (const p of shuffles(set, 20)) expect(JSON.stringify(classifyRecord(p))).toBe(canon);
 });
+
+// --- Fix round 2: task-7 review Ruling 12 (a renamed file must fail verification for real) ---
+
+test("Ruling 12: a validly-signed envelope posted under a MISMATCHED filename quarantines, never valid — the reviewer's exact construction", () => {
+  // The reviewer's live probe: a julian-signed, julian-authored envelope, physically named as
+  // though it were nik's file. Before this fix `classifyRecord` used the filename only as a map
+  // key/tiebreak and never compared it to the envelope's own `agent`/`range` — this landed
+  // `valid`, silently binding range 1-22 in NIK's counter ledger despite nik never writing it and
+  // never even being granted.
+  const impostor = writeBy("julian", founder, 5);
+  const renamed: F = { ...impostor, name: "nik.1-22.json" };
+  const set = [birthOf("julian"), renamed];
+  const r = classifyRecord(set);
+  expect(r.kind).toBe("signed");
+  if (r.kind !== "signed") return;
+  expect(r.quarantined).toHaveLength(1);
+  expect(r.valid.has("nik.1-22.json")).toBe(false);
+  const reason = r.quarantined[0]!.reason;
+  expect(r.quarantined[0]!.name).toBe("nik.1-22.json");
+  expect(reason).toMatch(/does not match its envelope's/);
+  expect(reason).toMatch(/nik\.1-22\.json/);
+  // The envelope's OWN name -- julian's real range -- is what the reason must name as expected,
+  // proving the check compares against the ENVELOPE, not some fixed template.
+  expect(reason).toContain(impostor.name);
+
+  // Shuffle-stable (spec §3's adversarial gate): mixed in with an unrelated legitimate write,
+  // the mismatch is quarantined identically regardless of arrival order.
+  const mixed = [birthOf("julian"), writeBy("julian", founder, 6, "-legit"), renamed];
+  const first = classifyRecord(mixed);
+  expect(first.kind).toBe("signed");
+  if (first.kind !== "signed") return;
+  expect(first.quarantined.map((q) => q.name)).toEqual(["nik.1-22.json"]);
+  const canon = JSON.stringify(first, (_k, v) => (v instanceof Map ? [...v.entries()].sort() : v instanceof Set ? [...v].sort() : v));
+  for (const p of shuffles(mixed, 20)) {
+    const shuffled = classifyRecord(p);
+    expect(JSON.stringify(shuffled, (_k, v) => (v instanceof Map ? [...v.entries()].sort() : v instanceof Set ? [...v].sort() : v))).toBe(canon);
+  }
+});
+
+test("Ruling 12: the reverse direction stays safe — an UNGRANTED seat's envelope under a grammatically-legit filename still refuses", () => {
+  // Confirms authorization was never the gap: only ATTRIBUTION (filename vs envelope) was.
+  const intruder = mintKeypair();
+  const forged = writeBy("intruder", intruder, 5);
+  const set = [birthOf("julian"), forged];
+  const r = classifyRecord(set);
+  expect(r.kind).toBe("signed");
+  if (r.kind !== "signed") return;
+  expect(r.valid.has(forged.name)).toBe(false);
+  expect(r.quarantined.map((q) => q.reason).join(" ")).toMatch(/authorized|not chain-valid/i);
+});
+
+test("Ruling 12: a renamed FOUNDING file cannot found a record either — denies as malformed-signed, never forges a birth", () => {
+  const impostor = birthOf("julian");
+  const renamed: F = { ...impostor, name: "nik.0.json" };
+  const r = classifyRecord([renamed]);
+  expect(r.kind).toBe("malformed-signed");
+  if (r.kind !== "malformed-signed") return;
+  expect(r.withheld).toEqual(["nik.0.json"]);
+});

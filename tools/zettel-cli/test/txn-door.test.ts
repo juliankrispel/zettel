@@ -128,6 +128,58 @@ test("a tv:1 post signed with a foreign (never-granted) key is refused, even tho
   assert.deepEqual(decision, { ok: false, refusal: noKeySentence("julian") });
 });
 
+test("Ruling 12: a tv:0 post whose ?name= disagrees with its own envelope's agent.range is refused, naming both values — the reviewer's exact probe", () => {
+  const held = tmp("txn-door-filename-mismatch-tv0-");
+  const keysRoot = tmp("txn-door-filename-mismatch-tv0-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian"); // only julian is granted
+  const dir = join(held, "notebook.zettel");
+
+  const { baseJson, txns } = readDir(dir);
+  // A body genuinely authored and signed-at-the-door-eligible as julian (the founder, granted) —
+  // but POSTed under a filename that claims to be nik's. Before Ruling 12's fix this authorized
+  // correctly (julian holds a key) and landed signed, polluting nik's counter ledger with a
+  // range nik never wrote and was never even granted.
+  const minted = new Client("julian", baseJson, txns).append("julian's real line", "cli", 0);
+  const impostorName = "nik.1-22.json";
+  assert.notEqual(minted.name, impostorName);
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, impostorName, minted.json);
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /does not match its envelope's/);
+  assert.ok(decision.refusal.includes(impostorName), `refusal must name the posted name: ${decision.refusal}`);
+  assert.ok(decision.refusal.includes(minted.name), `refusal must name the envelope's own expected name: ${decision.refusal}`);
+
+  // Refused, so nothing landed under EITHER name — the record is exactly as the birth left it.
+  assert.equal(readDir(dir).txns.length, 1);
+});
+
+test("Ruling 12: a valid tv:1 post whose filename disagrees with its own envelope is refused, not merely re-verified", () => {
+  const held = tmp("txn-door-filename-mismatch-tv1-");
+  const keysRoot = tmp("txn-door-filename-mismatch-tv1-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const { baseJson, txns } = readDir(dir);
+  const founderKey = keyFor("julian", keysRoot);
+  const minted = new Client("julian", baseJson, txns).append("a genuinely valid line", "cli", 0);
+  const signed = signTxnFile(minted, { key: founderKey.publicKey }, founderKey.privateKeyPem);
+  const impostorName = "nik.1-22.json";
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, impostorName, signed.json); // the SAME valid bytes, a different name
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /does not match its envelope's/);
+
+  // Confirm the SAME bytes under their OWN name still pass — proves the refusal above is about
+  // the name, not some incidental change to the bytes.
+  assert.equal(door(dir, signed.name, signed.json).ok, true);
+});
+
 test("a signed record with its birth deleted (malformed-signed) refuses every write, naming the denial", () => {
   const held = tmp("txn-door-malformed-");
   const keysRoot = tmp("txn-door-malformed-keys-");

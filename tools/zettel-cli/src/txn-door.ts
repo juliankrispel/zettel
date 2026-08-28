@@ -16,20 +16,25 @@ import type { ServeOptions } from "../../butler/src/serve.ts";
  * `acceptTxn(keysRoot)` is `ServeOptions["acceptTxn"]` -- called by `handlePostTxn`
  * (tools/butler/src/server.ts) between name validation and the write, never before, never after.
  *
- * Four record/body combinations, exhaustively:
+ * Record/body combinations, exhaustively:
  * - Unsigned record → VERBATIM, always, regardless of what was posted (the byte-identity gate:
  *   today's records, and everyone posting to them, see no change at all).
  * - `malformed-signed` record (a tampered/deleted birth, spec §2 case 2) → refused: there is no
  *   live trust chain to write into, so nothing this door does could be honest.
- * - Signed record, posted `tv:0` → UPGRADED: mints nothing new (the caller already minted the
- *   carrier), just signs the posted bytes with the poster's own keystore key -- but only when
- *   that key is already authorized in this record's trust chain; otherwise refused with the same
- *   sentence `writeAtDoor` uses, naming `zettel_grant` as the remedy.
- * - Signed record, posted `tv:1` → VERIFIED: `verifySignature` (chain-of-custody, canonical-form
- *   and signature all at once) plus an authorized-key check catches a wrong-key or tampered
- *   envelope (spec §7 tracer arms (b)/(c)); valid bytes pass through UNTOUCHED -- a `tv:1` post
- *   is already the canonical signed form (ADR 027's fixed point), so re-signing it would be a
- *   second canonicalization this door has no business performing.
+ * - Signed record, a posted name that does not match the posted envelope's own `<agent>.
+ *   <range>.json` (Ruling 12, task-7 review) → refused, naming both values. `POST /txn` is the
+ *   one surface where the filename and the body are independently caller-controlled; without
+ *   this, a validly-signed body from an AUTHORIZED seat could still land on disk under a
+ *   DIFFERENT seat's filename, polluting that seat's counter ledger.
+ * - Signed record, posted `tv:0` (name matches) → UPGRADED: mints nothing new (the caller
+ *   already minted the carrier), just signs the posted bytes with the poster's own keystore key
+ *   -- but only when that key is already authorized in this record's trust chain; otherwise
+ *   refused with the same sentence `writeAtDoor` uses, naming `zettel_grant` as the remedy.
+ * - Signed record, posted `tv:1` (name matches) → VERIFIED: `verifySignature` (chain-of-custody,
+ *   canonical-form and signature all at once) plus an authorized-key check catches a wrong-key
+ *   or tampered envelope (spec §7 tracer arms (b)/(c)); valid bytes pass through UNTOUCHED -- a
+ *   `tv:1` post is already the canonical signed form (ADR 027's fixed point), so re-signing it
+ *   would be a second canonicalization this door has no business performing.
  * - Anything else (malformed JSON, an unsupported `tv`) → refused, naming why.
  */
 export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn"]> =>
@@ -54,6 +59,23 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
       env = parseAnyTxn(body);
     } catch (e) {
       return { ok: false, refusal: `identity: cannot parse the posted transaction (${(e as Error).message})` };
+    }
+
+    // Ruling 12 (task-7 review, Important): the POSTED name and the POSTED body are
+    // independently caller-controlled -- unlike every filename this codebase mints itself
+    // (always derived from the same Client whose seat IS the envelope agent), `?name=` can say
+    // anything the filename grammar allows. Without this check a julian-signed body posted
+    // under `nik.<range>.json` would authorize correctly (the envelope's `agent` is julian) but
+    // land on disk under a name that lies about who wrote it and pollute `nik`'s counter ledger
+    // (`nextCounterFor` derives purely from filenames). Checked BEFORE the tv:0/tv:1 branch
+    // below -- `agent`/`range` exist on both envelope shapes -- and before any signing decision:
+    // a mismatched name refuses regardless of who is authorized.
+    const expectedName = `${env.agent}.${env.range}.json`;
+    if (name !== expectedName) {
+      return {
+        ok: false,
+        refusal: `identity: filename ${name} does not match its envelope's ${expectedName} — a renamed or forged file.`,
+      };
     }
 
     if (env.tv === 0) {

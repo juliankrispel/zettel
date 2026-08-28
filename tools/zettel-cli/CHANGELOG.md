@@ -56,8 +56,11 @@ now does what its help already said — visible bug fixes included. When in doub
   `tv:0` transaction is signed with the poster's own keystore key when that key already holds a
   grant (refused otherwise, with the same "holds no granted key" sentence `zettel_grant` names);
   a posted `tv:1` transaction is verified and passed through untouched when valid, refused when
-  the signature or the signing key's authorization fails. An unsigned record's `POST /txn` is
-  untouched — byte-identical to every build before this one.
+  the signature or the signing key's authorization fails. A posted name that does not match the
+  posted envelope's own `<agent>.<range>.json` is refused too, naming both values — the filename
+  and the body are independently caller-controlled on this route, and a validly-signed body from
+  one seat landing under another seat's filename would have polluted that seat's counter ledger.
+  An unsigned record's `POST /txn` is untouched — byte-identical to every build before this one.
 - **New route `POST /.well-known/zettel/records/grant`** admits a second seat's key into a signed
   record over HTTP — the identical door `zettel_grant` calls, so a caller with no MCP client can
   grant too. Body `{ record, seat, grantee, key? }`; 503 with a sentence when the host holds no

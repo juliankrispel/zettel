@@ -54,7 +54,13 @@ absent, not null. Concretely: `sign(privkey, utf8(txnToJson(envelope_without_sig
 
 The envelope already carries `agent` and `range`, and the filename derives from exactly
 those two, so the file's identity is inside the signed bytes; a renamed file fails
-verification by construction.
+verification by construction: `classifyRecord`'s fold quarantines any `tv:1` file whose name
+differs from its own envelope's `<agent>.<range>.json` (Ruling 12, task-7 review) — the
+signature alone covers `agent`/`range`, but says nothing about the filename a hostile write
+carried them under, and `POST /txn` is the first surface where a caller can supply the two
+independently. The door (`tools/zettel-cli/src/txn-door.ts`) enforces the identical check
+before signing or accepting a write, so the gap closes on both the read side and the write
+side, not just one.
 
 **For signed records, the canonical serialization IS the stored form.** The door
 canonicalizes once to sign, and the byte string it signed — plus the appended `sig` field,

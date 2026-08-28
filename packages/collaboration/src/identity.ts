@@ -203,6 +203,21 @@ const SIGNATURE_REASON = (name: string, reason: string): string =>
 
 const TV0_IN_SIGNED_REASON = "identity: a tv:0 transaction in a signed record is not chain-valid.";
 
+// Ruling 12 (task-7 review, Important): ADR 027 claims a renamed file "fails verification by
+// construction," but nothing checked it — `verifySignature` takes only the file's bytes, never
+// its name, and `classifyRecord` used `p.name` solely as a map key / canonical-order tiebreak.
+// `POST /txn` (Task 7) is the first surface where an external caller supplies the filename and
+// the body independently, so a `julian`-signed body posted under `nik.<range>.json` classified
+// VALID and polluted `nik`'s counter ledger (`nextCounterFor` derives purely from filenames).
+// This is the mechanism that makes the ADR's sentence true: a `tv:1` file's name must be EXACTLY
+// its own envelope's `<agent>.<range>.json` (string equality — a slash seat's `/` already lives
+// inside the `TxnFile.name` convention, so this needs no special-casing) or it is not chain-valid.
+const expectedTxnName = (env: { readonly agent: string; readonly range: string }): string =>
+  `${env.agent}.${env.range}.json`;
+
+const FILENAME_MISMATCH_REASON = (name: string, expected: string): string =>
+  `identity: filename ${name} does not match its envelope's ${expected} — a renamed or forged file.`;
+
 const TV1_IN_UNSIGNED_REASON =
   "`tv:1` transaction in an unsigned record — skipped: signing is a birth property";
 
@@ -225,6 +240,9 @@ const isFoundingSelfGrant = (p: Parsed): boolean => {
   const e = p.env;
   if (e.grant === undefined) return false;
   if (e.grant.seat !== e.agent || e.grant.keys.length !== 1 || e.grant.keys[0] !== e.key) return false;
+  // Ruling 12: the birth file is a tv:1 file like any other -- a renamed founding file must not
+  // found a record either.
+  if (p.name !== expectedTxnName(e)) return false;
   return verifySignature(p.raw).ok;
 };
 
@@ -347,8 +365,9 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
       seatCandidates.set(seat, list);
     };
 
-    // tv:0 files and unparseable files never become chain-valid regardless of the fixpoint —
-    // decide them immediately, order-free, identically in every run.
+    // tv:0 files, unparseable files, and filename/envelope mismatches (Ruling 12) never become
+    // chain-valid regardless of the fixpoint — decide them immediately, order-free, identically
+    // in every run: none of these three depend on `authorized` or any other pass state.
     const pending: (Parsed & { env: TxnEnvelopeV1 })[] = [];
     for (const p of parsed) {
       if (p === first) continue;
@@ -358,6 +377,11 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
       }
       if (p.env.tv === 0) {
         quarantined.set(p.name, TV0_IN_SIGNED_REASON);
+        continue;
+      }
+      const expected = expectedTxnName(p.env);
+      if (p.name !== expected) {
+        quarantined.set(p.name, FILENAME_MISMATCH_REASON(p.name, expected));
         continue;
       }
       pending.push(p as Parsed & { env: TxnEnvelopeV1 });
