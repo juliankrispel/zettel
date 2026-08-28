@@ -27,4 +27,13 @@
 // New routes a v2 client never asks for, so this is again the "when it is arguable, bump" rule:
 // a v3 client that asks a v2 server for the lifecycle would get a 404 it cannot tell from a
 // missing document.
-export const PROTOCOL_VERSION = 3;
+//
+// v4 (2026-08-28): Kasten identity (spec: 2026-08-28-kasten-identity-design.md). `POST /txn`'s
+// body can now be a `tv:1` signed envelope on a signed record -- the wire shape a v3 client never
+// wrote and a v3 server never expected to receive verbatim (a v4 door may sign a v3-shaped
+// `tv:0` post before it lands, but a v4 CLIENT posting `tv:1` bytes at a v3 server would see them
+// go straight to disk unsigned-and-unverified). And the records namespace gains the grant route,
+// `POST /.well-known/zettel/records/grant` -- new surface a v3 client never asks for, so on its
+// own this half would be the "when it is arguable, bump" rule; the wire-shape change above is
+// the half that is not arguable.
+export const PROTOCOL_VERSION = 4;

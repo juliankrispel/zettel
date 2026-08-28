@@ -44,6 +44,9 @@ const sandbox = (): Sandbox => {
     // cmdServe mkdirs this unconditionally at startup (spec §3, production behaviour): keep it
     // OUT of the developer's real $XDG_DATA_HOME/zettel/held.
     heldRoot: join(base, "held"),
+    // Same reason, for the keystore (spec §5, Kasten Ruling 1): keep it OUT of the developer's
+    // real $XDG_DATA_HOME/zettel/keys.
+    keysRoot: join(base, "keys"),
     noBrowser: true,
     lines,
     log: (line: string) => { lines.push(line); },

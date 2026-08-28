@@ -1,0 +1,83 @@
+import { classifyRecord, parseAnyTxn, signTxnFile, verifySignature } from "@zettel/collaboration";
+import { readDir } from "./doc-io.ts";
+import { keyFor } from "./keystore.ts";
+import { noKeySentence } from "./identity-door.ts";
+import type { ServeOptions } from "../../butler/src/serve.ts";
+
+// KASTEN'S OTHER DOOR: `POST /txn` (spec §4/§5). `identity-door.ts`'s `writeAtDoor` covers the
+// MCP write tools, which mint a FRESH carrier and only have to decide whether to sign it.
+// `acceptTxn` here is the wire's door: bytes have already been built somewhere else -- Newsprint,
+// a CLI acting through the record surface, a future peer -- and this decides whether they land
+// as posted, get upgraded, or get refused. Wired into `ServeOptions.acceptTxn` by `serve-verb.ts`
+// with the SAME `keysRoot` the MCP tools use, so a seat's key is one key regardless of which door
+// it walked through.
+
+/**
+ * `acceptTxn(keysRoot)` is `ServeOptions["acceptTxn"]` -- called by `handlePostTxn`
+ * (tools/butler/src/server.ts) between name validation and the write, never before, never after.
+ *
+ * Four record/body combinations, exhaustively:
+ * - Unsigned record → VERBATIM, always, regardless of what was posted (the byte-identity gate:
+ *   today's records, and everyone posting to them, see no change at all).
+ * - `malformed-signed` record (a tampered/deleted birth, spec §2 case 2) → refused: there is no
+ *   live trust chain to write into, so nothing this door does could be honest.
+ * - Signed record, posted `tv:0` → UPGRADED: mints nothing new (the caller already minted the
+ *   carrier), just signs the posted bytes with the poster's own keystore key -- but only when
+ *   that key is already authorized in this record's trust chain; otherwise refused with the same
+ *   sentence `writeAtDoor` uses, naming `zettel_grant` as the remedy.
+ * - Signed record, posted `tv:1` → VERIFIED: `verifySignature` (chain-of-custody, canonical-form
+ *   and signature all at once) plus an authorized-key check catches a wrong-key or tampered
+ *   envelope (spec §7 tracer arms (b)/(c)); valid bytes pass through UNTOUCHED -- a `tv:1` post
+ *   is already the canonical signed form (ADR 027's fixed point), so re-signing it would be a
+ *   second canonicalization this door has no business performing.
+ * - Anything else (malformed JSON, an unsupported `tv`) → refused, naming why.
+ */
+export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn"]> =>
+  (docDir, name, body) => {
+    const { txns } = readDir(docDir);
+    const cls = classifyRecord(txns);
+
+    // UNSIGNED IS VERBATIM, ALWAYS. Not gated on what was posted -- an unsigned record's write
+    // path is untouched by this slice, full stop.
+    if (cls.kind === "unsigned") return { ok: true, bytes: body };
+
+    if (cls.kind === "malformed-signed") {
+      return {
+        ok: false,
+        refusal: `this record carries no live signed trust chain to write into (${cls.reason})`,
+      };
+    }
+
+    // cls.kind === "signed" from here down.
+    let env: ReturnType<typeof parseAnyTxn>;
+    try {
+      env = parseAnyTxn(body);
+    } catch (e) {
+      return { ok: false, refusal: `identity: cannot parse the posted transaction (${(e as Error).message})` };
+    }
+
+    if (env.tv === 0) {
+      const seat = env.agent;
+      const seatKey = keyFor(seat, keysRoot);
+      const authorizedKeys = cls.authorized.get(seat) ?? [];
+      if (!authorizedKeys.includes(seatKey.publicKey)) {
+        return { ok: false, refusal: noKeySentence(seat) };
+      }
+      const signed = signTxnFile({ name, json: body }, { key: seatKey.publicKey }, seatKey.privateKeyPem);
+      return { ok: true, bytes: signed.json };
+    }
+
+    // env.tv === 1: already signed off the wire. Verify the signature and the canonical-form
+    // fixed point together (verifySignature does both), then check the signing key is actually
+    // authorized in THIS record -- a valid signature under an unauthorized (or foreign) key is
+    // exactly the impersonation arm, not a pass.
+    const verified = verifySignature(body);
+    if (!verified.ok) {
+      return { ok: false, refusal: `identity: posted transaction does not chain-validate (${verified.reason})` };
+    }
+    const authorizedKeys = cls.authorized.get(verified.env.agent) ?? [];
+    if (!authorizedKeys.includes(verified.env.key)) {
+      return { ok: false, refusal: noKeySentence(verified.env.agent) };
+    }
+    return { ok: true, bytes: body };
+  };

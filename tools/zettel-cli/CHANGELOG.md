@@ -47,6 +47,24 @@ now does what its help already said — visible bug fixes included. When in doub
   `grantAtDoor` so a future HTTP surface can share it rather than reimplementing the rules.
 - `zettel_list_records` now reports a `signed: true | false` flag per record, alongside its
   existing `custody` field.
+- **`zettel serve` now births records signed by default.** The mechanism landed above; this is
+  the wiring that actually flips it on for the real host: `custody`/the MCP tools/`POST /txn` all
+  share one keystore (`--keys-root`, default `$XDG_DATA_HOME/zettel/keys`), so a birth through
+  `zettel_create_record` — or `POST /.well-known/zettel/records` — now carries a founding
+  self-grant and every later write to that record is verified or refused at the door.
+- **`POST /txn` signs and verifies too, not just the MCP tools.** On a signed record: a posted
+  `tv:0` transaction is signed with the poster's own keystore key when that key already holds a
+  grant (refused otherwise, with the same "holds no granted key" sentence `zettel_grant` names);
+  a posted `tv:1` transaction is verified and passed through untouched when valid, refused when
+  the signature or the signing key's authorization fails. An unsigned record's `POST /txn` is
+  untouched — byte-identical to every build before this one.
+- **New route `POST /.well-known/zettel/records/grant`** admits a second seat's key into a signed
+  record over HTTP — the identical door `zettel_grant` calls, so a caller with no MCP client can
+  grant too. Body `{ record, seat, grantee, key? }`; 503 with a sentence when the host holds no
+  grant door, 405 on the wrong method.
+- **`PROTOCOL_VERSION` is now 4.** The wire can now carry `tv:1` (signed) transaction bodies on
+  `POST /txn` for a signed record, and the records namespace gained the grant route above — both
+  new to a v3 client.
 
 ## 0.41.0
 

@@ -1,6 +1,6 @@
-import { test, type TestContext } from "node:test";
+import { test, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
 import { discoveryPath, readServer, replaceServer, type ServerRecord } from "../src/discovery.ts";
 import { addRoot, rootsPath } from "../src/roots.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
+import { defaultKeysRoot } from "../src/keystore.ts";
 
 // `zettel serve` -- the one way a server starts.
 //
@@ -17,6 +18,23 @@ import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 // ~/.config/zettel or ~/.local/state/zettel. Realpathed on the way in: macOS `mkdtemp` hands back
 // /var/... for /private/var/..., `shelfFor` realpaths what it scans, and the banner assertions
 // compare strings.
+//
+// Every fixture ALSO injects `keysRoot` (see `sandbox()` below): cmdServe now resolves a default
+// keystore whenever a caller injects none (Kasten Ruling 1 -- signed-by-default lands via
+// cmdServe), and that default is the developer's real `~/.local/share/zettel/keys`. The
+// snapshot/`after` pair right below is the proof that held, not merely intended: every fixture
+// really did pin its own sandbox, because the real default is byte-for-byte what it was before
+// this file ran a single test.
+const REAL_KEYS_ROOT = defaultKeysRoot(process.env);
+const realKeysSnapshot = (): readonly string[] | null =>
+  existsSync(REAL_KEYS_ROOT) ? [...readdirSync(REAL_KEYS_ROOT)].sort() : null;
+const beforeSuite = realKeysSnapshot();
+after(() => {
+  assert.deepEqual(
+    realKeysSnapshot(), beforeSuite,
+    "this suite must never create or grow the developer's real ~/.local/share/zettel/keys",
+  );
+});
 
 interface Sandbox extends ServeVerbOpts {
   readonly configDir: string;
@@ -40,6 +58,11 @@ const sandbox = (): Sandbox => {
     // fixture that does not deliberately test heldRoot must still keep it OUT of the developer's
     // real $XDG_DATA_HOME/zettel/held.
     heldRoot: join(base, "held"),
+    // Same reason, same shape, for the keystore (spec §5): cmdServe now resolves a default
+    // keysRoot whenever one is not injected (Kasten Ruling 1 — signed-by-default lands via
+    // cmdServe), so every fixture here must keep it OUT of the developer's real
+    // $XDG_DATA_HOME/zettel/keys too.
+    keysRoot: join(base, "keys"),
     noBrowser: true,
     lines,
     log: (line: string) => { lines.push(line); },

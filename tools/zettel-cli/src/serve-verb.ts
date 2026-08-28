@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
@@ -6,6 +7,9 @@ import type { Server } from "node:http";
 import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
+import { defaultKeysRoot } from "./keystore.ts";
+import { grantAtDoor } from "./identity-door.ts";
+import { acceptTxn } from "./txn-door.ts";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots } from "../../butler/src/serve.ts";
@@ -16,7 +20,7 @@ import {
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
 import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
-import { shelfFor } from "./shelf.ts";
+import { resolve as resolveShelfName, scan, shelfFor, shelve } from "./shelf.ts";
 import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 import { versionLine } from "./version.ts";
 
@@ -51,6 +55,11 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
   /** The custody directory. Tests inject a temp dir; the real verb holds records under
    * `$XDG_DATA_HOME/zettel/held` (see custody.ts). */
   readonly heldRoot?: string;
+  /** The keystore directory (spec §5). Tests inject a temp dir -- NEVER the real
+   * `$XDG_DATA_HOME/zettel/keys` -- the real verb defaults there (see keystore.ts). Kasten signs
+   * births, MCP writes and `POST /txn` writes to a signed record with keys from this root: one
+   * root, threaded through every door, so a seat's key is the same key everywhere it writes. */
+  readonly keysRoot?: string;
 }
 
 /** A running server, and the one way to stop it. */
@@ -205,8 +214,39 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // THE HOST'S CUSTODY AND ITS FIRST CALLER (spec §4). Both injected here, where the CLI's
   // knowledge lives, for the same reason seatFor is: the relay routes, it does not mint.
   const heldRoot = opts.heldRoot ?? defaultHeldRoot(opts.env ?? process.env);
-  const custody = custodyHandlers(heldRoot);
-  const tools = zettelTools(custody);
+  // THE KEYSTORE, AND WHERE SIGNED-BY-DEFAULT ACTUALLY LANDS (spec §5, controller Ruling 1).
+  // `custodyHandlers`/`zettelTools` themselves stay opt-in on `keysRoot` -- every OTHER caller in
+  // this codebase passes none, and births `tv:0` exactly as before -- but THIS is the one wiring
+  // that turns signing on for the real host: `zettel serve` births, MCP writes and `POST /txn`
+  // writes to a signed record all sign with keys from the SAME root from here on.
+  const keysRoot = opts.keysRoot ?? defaultKeysRoot(opts.env ?? process.env);
+  const custody = custodyHandlers(heldRoot, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot });
+  // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
+  // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
+  // `XDG_DATA_HOME` must resolve the same way on both sides of this process, or the grant
+  // resolver below and the router would disagree about a held record's identity.
+  const heldRootReal = realpathSync(heldRoot);
+  // THE GRANT DOOR'S OWN RESOLVER (spec §3a, §7). `grantAtDoor`'s curried shape
+  // (`grantAtDoor(ctx, keysRoot)`, tools/zettel-cli/src/identity-door.ts) takes no ctx at CALL
+  // time -- unlike the MCP handler, which the router hands a live ctx on every request -- so its
+  // `{ resolveDir }` has to be built HERE, before the router even exists. A small, standalone
+  // mirror of what the router's own `lookUp`/`custodyOf` do internally (butler's serve.ts):
+  // duplication accepted here because a grant is rare, human-paced traffic, not a hot path, and
+  // re-walking both the configured roots and the held root on every call keeps this resolver
+  // honest about the SAME shelf the router itself serves. Never throws: an unreadable root
+  // resolves to "no such record" here rather than surfacing a roots-config problem through the
+  // grant door -- `serveRoots`'s own live-roots handling is the place that problem is reported.
+  const grantCtx = {
+    resolveDir: (name: string): { readonly dir: string } | null => {
+      try {
+        const found = resolveShelfName(shelve(scan([...roots, heldRootReal]).docs), name);
+        return found.kind === "one" ? { dir: found.doc.path } : null;
+      } catch {
+        return null;
+      }
+    },
+  };
 
   const server = serveRoots(() => readRootsChecked(opts), {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
@@ -214,6 +254,13 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     heldRoot,
     custody,
     mcp: (body, ctx) => handleMcp(tools, body, ctx),
+    // THE WRITE DOOR (spec §4/§5): `POST /txn` on a signed record now signs a `tv:0` post at the
+    // door, verifies a `tv:1` post, and refuses an unauthorized or tampered one -- same
+    // `keysRoot`, so a seat's key is one key wherever it writes. Unsigned records: untouched.
+    acceptTxn: acceptTxn(keysRoot),
+    // THE GRANT DOOR (spec §3a, §7): the SAME `grantAtDoor` `zettel_grant`'s MCP tool calls,
+    // curried over this process's own resolver above -- "two doors, one law."
+    grantAtDoor: grantAtDoor(grantCtx, keysRoot),
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one
     // click after the shelf did its job. The per-document seat first, since that is the one this

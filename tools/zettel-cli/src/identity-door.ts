@@ -19,7 +19,9 @@ import { keyFor } from "./keystore.ts";
 const authorizedKeysFor = (cls: RecordClass, seat: string): readonly string[] =>
   cls.kind === "signed" ? cls.authorized.get(seat) ?? [] : [];
 
-const noKeySentence = (seat: string): string =>
+// Exported so `txn-door.ts`'s `POST /txn` door (Task 7) refuses with the IDENTICAL sentence
+// this door does -- one wording for "you hold no key here," not two that could drift.
+export const noKeySentence = (seat: string): string =>
   `${seat} holds no granted key in this record; ask a member to zettel_grant one`;
 
 // THE WRITE DOOR (spec §4/§5). `txns` is the SAME bytes the caller's own `clientFor` already
