@@ -31,6 +31,22 @@ now does what its help already said — visible bug fixes included. When in doub
   filesystem-direct CLI cannot reach — a `tv:0` file landing beside signed siblings would
   quarantine on the next load, a receipt that lied. An already-signed (`tv:1`) file, and every
   write into an unsigned record, is unaffected.
+- **Kasten signs at the door.** `zettelTools` now takes an optional `identity: { keysRoot }`
+  (every existing caller stays unaffected — the parameter is additive). When configured, every
+  existing MCP write tool routes through one shared door: an unsigned record's write is
+  unchanged; a signed record's write is refused — `"<seat> holds no granted key in this record;
+  ask a member to zettel_grant one"` — unless the acting seat already holds a key authorized in
+  that record's own trust chain, in which case the write is signed with the seat's keystore key
+  before it lands.
+- **New MCP tool `zettel_grant`.** Grants a seat a key in a signed record's trust chain (spec
+  §3a): `seat` is the granter and signs the grant, `grantee` is the seat being admitted, `key`
+  optionally names the key to bind (default: the grantee's own keystore key). Refuses before
+  minting: the rank rule (only the record's founder may admit a seat that outranks their own),
+  one seat/one key (an already-bound seat cannot be rebound to a different key), and self-grant
+  (a seat cannot grant itself a key after birth). The identical door logic is exported as
+  `grantAtDoor` so a future HTTP surface can share it rather than reimplementing the rules.
+- `zettel_list_records` now reports a `signed: true | false` flag per record, alongside its
+  existing `custody` field.
 
 ## 0.41.0
 

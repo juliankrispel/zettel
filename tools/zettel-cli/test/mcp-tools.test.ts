@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, loadDoc } from "@zettel/collaboration";
+import { Client, classifyRecord, loadDoc, mintKeypair } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
-import { applyOp, doc as mkDoc, marker, pid, text } from "@zettel/model";
+import { applyOp, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
 import { zettelTools, survivorReceipt } from "../src/mcp-tools.ts";
@@ -588,4 +588,186 @@ test("zettel_export_record: the inside-held-root containment refusal travels the
     /inside the held root/,
   );
   assert.ok(!existsSync(dest), "the refused export planted nothing");
+});
+
+// ── Task 6: Kasten signs at the door, plus zettel_grant (spec §3a, §4, §5, §7) ──────────────
+//
+// A SIGNED record only exists when `custody.birth` is configured with a `keysRoot` (controller
+// Ruling 1) — every test in this section births through `custodyHandlers(held, { keysRoot })`,
+// never the bare `custodyHandlers(held)` the rest of this file uses. `identity` is threaded into
+// `zettelTools` the same way. The rest of this file's 14 tests (all built over
+// `custodyHandlers(held)` with no `identity`, i.e. UNSIGNED records and the ORIGINAL 2-arg
+// `zettelTools(custody)` call) are, unmodified, the "unsigned-record tools byte-identical" gate
+// this task's brief names explicitly — every one of them stayed green (verified above this
+// section was added), never touching writeAtDoor's signing branch at all.
+
+/** A signed record: `custody.birth` (Ruling 1) mints the founding self-grant with `founder`'s
+ *  own keystore key. Returns the tools/ctx/dir this section's tests share. */
+const signedRecord = (
+  held: string, keysRoot: string, name: string, founder: string,
+): { readonly tools: readonly McpTool[]; readonly ctx: McpCtx; readonly dir: string } => {
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot });
+  const ctx = ctxOver(held);
+  const dir = join(held, `${name}.zettel`);
+  const receipt = custody.birth(name, founder);
+  assert.ok(receipt.keyPath, "custody.birth with a keysRoot signs by default (Ruling 1)");
+  return { tools, ctx, dir };
+};
+
+test("zettel_grant: the founder grants a HIGHER-sorting seat, and the grantee's write verifies on disk (tv:1, chain-valid)", async () => {
+  const held = tmp("tools-grant-founder-");
+  const keysRoot = tmp("tools-grant-founder-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust", "julian");
+
+  // "nik" sorts ABOVE "julian" -- exactly the case only a founder may admit (spec §3a rule 1).
+  const granted = JSON.parse(await toolNamed(tools, "zettel_grant").call(
+    { record: "trust", seat: "julian", grantee: "nik" }, ctx)) as { granted: string; by: string };
+  assert.deepEqual(granted, { granted: "nik", by: "julian" });
+
+  // nik's write through an ordinary write tool (zettel_append) actually lands, and verifies —
+  // on disk, via classifyRecord, not via the tool's own receipt.
+  const before = readDir(dir).txns.length;
+  await toolNamed(tools, "zettel_append").call({ record: "trust", markdown: "nik wrote this.", seat: "nik" }, ctx);
+  const after = readDir(dir);
+  assert.ok(after.txns.length > before, "nik's write really landed");
+  for (const t of after.txns) assert.match(t.json, /"tv":1/, `${t.name} must be tv:1 in a signed record`);
+
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.founder, "julian");
+  assert.equal(cls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(cls.quarantined)}`);
+  const rows = bodyReadings(loadDoc(after.baseJson, after.txns));
+  assert.ok(rows.some((r) => r.text === "nik wrote this."), "nik's paragraph is really in the record");
+});
+
+test("zettel_grant: a MEMBER granting a higher-sorting seat is refused at the door with the rank sentence", async () => {
+  const held = tmp("tools-grant-member-");
+  const keysRoot = tmp("tools-grant-member-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust2", "julian");
+
+  await toolNamed(tools, "zettel_grant").call({ record: "trust2", seat: "julian", grantee: "nik" }, ctx);
+  const before = readDir(dir).txns.length;
+
+  // nik (a member, not the founder) tries to grant "zz" -- "zz" sorts ABOVE "nik", the rank rule
+  // nik does not get founder's exemption from (spec §3a rule 1).
+  await assert.rejects(
+    toolNamed(tools, "zettel_grant").call({ record: "trust2", seat: "nik", grantee: "zz" }, ctx),
+    (err: Error) => {
+      assert.match(err.message, /rank/i);
+      assert.match(err.message, /founder/i, "names the founder exemption (FOUNDER_EXEMPT_NOTE)");
+      return true;
+    },
+  );
+  assert.equal(readDir(dir).txns.length, before, "a refused grant mints nothing");
+
+  // "zz" was never actually granted -- its write is refused the same way an ungranted seat's is.
+  await assert.rejects(
+    toolNamed(tools, "zettel_append").call({ record: "trust2", markdown: "zz's write", seat: "zz" }, ctx),
+    /zz holds no granted key in this record/,
+  );
+});
+
+test("zettel_grant: granting an already-bound seat a DIFFERENT key is refused (one seat, one key)", async () => {
+  const held = tmp("tools-grant-onekey-");
+  const keysRoot = tmp("tools-grant-onekey-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust3", "julian");
+
+  await toolNamed(tools, "zettel_grant").call({ record: "trust3", seat: "julian", grantee: "nik" }, ctx);
+  const before = readDir(dir).txns.length;
+
+  const foreignKey = mintKeypair().publicKey;
+  await assert.rejects(
+    toolNamed(tools, "zettel_grant").call(
+      { record: "trust3", seat: "julian", grantee: "nik", key: foreignKey }, ctx),
+    /already holds a granted key.*one seat, one key/is,
+  );
+  assert.equal(readDir(dir).txns.length, before, "a refused grant mints nothing");
+
+  // Re-granting the SAME key nik already holds is not a conflict -- explicitly not asserted to
+  // refuse, matching classifyRecord's own read-side fold (a matching-key re-grant is chain-valid,
+  // never quarantined). Not exercised further here; the door-side refusal above is what this
+  // task's brief requires.
+});
+
+test("zettel_append: an ungranted seat's write is refused at the door with the no-key sentence", async () => {
+  const held = tmp("tools-grant-nokey-");
+  const keysRoot = tmp("tools-grant-nokey-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust4", "julian");
+
+  const before = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_append").call({ record: "trust4", markdown: "a stranger's write", seat: "cc/stranger" }, ctx),
+    /cc\/stranger holds no granted key in this record; ask a member to zettel_grant one/,
+  );
+  assert.equal(readDir(dir).txns.length, before, "a refused write mints nothing");
+});
+
+test("zettel_comment on a signed record: comment + reply both land tv:1 and chain-valid on disk", async () => {
+  const held = tmp("tools-grant-comment-");
+  const keysRoot = tmp("tools-grant-comment-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust5", "julian");
+
+  await toolNamed(tools, "zettel_append").call({ record: "trust5", markdown: "a commentable line.", seat: "julian" }, ctx);
+  const grown = readDir(dir);
+  const row = bodyReadings(loadDoc(grown.baseJson, grown.txns)).find((r) => r.text === "a commentable line.");
+  assert.ok(row, "the fixture paragraph landed");
+
+  const commented = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "trust5", handle: row!.handle, text: "a signed comment", seat: "julian" }, ctx)) as { thread: string };
+  assert.ok(commented.thread.length > 0);
+
+  const after = readDir(dir);
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(cls.quarantined)}`);
+  const commentFiles = after.txns.filter((t) => (JSON.parse(t.json) as { meta?: { door?: string } }).meta?.door === "comment/mcp");
+  assert.equal(commentFiles.length, 2, "both the comment and its first reply landed");
+  for (const t of commentFiles) {
+    assert.match(t.json, /"tv":1/);
+    assert.ok(cls.valid.has(t.name), `${t.name} must chain-validate`);
+  }
+});
+
+test("zettel_list_records: signed and unsigned records on the same shelf report their own signed flag", async () => {
+  const held = tmp("tools-grant-list-");
+  const keysRoot = tmp("tools-grant-list-keys-");
+  custodyHandlers(held).birth("plain", "cc/mcp");
+  custodyHandlers(held, { keysRoot }).birth("trust6", "julian");
+
+  const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot });
+  const ctx = ctxOver(held);
+  const listed = JSON.parse(await toolNamed(tools, "zettel_list_records").call({}, ctx)) as
+    readonly { name: string; custody: string; signed: boolean }[];
+
+  const plain = listed.find((e) => e.name === "plain");
+  const trust = listed.find((e) => e.name === "trust6");
+  assert.ok(plain, "the unsigned record is listed");
+  assert.ok(trust, "the signed record is listed");
+  assert.equal(plain!.signed, false);
+  assert.equal(trust!.signed, true);
+});
+
+// Controller Ruling 8: client-core.ts's constructor/entryOf/integrate parse via `parseAnyTxn`
+// (tv:0 OR tv:1) rather than `txnFromJson` (tv:0 only) — a Client is a MATERIALIZER, not a
+// verifier (ADR 023), so it must replay a signed record's on-disk tv:1 files the same as `loadDoc`
+// does, with no chain-validity check of its own (that stays doors-refuse / readers-quarantine).
+// This is what makes EVERY tool above reachable at all past a record's first signed txn: without
+// it, `clientFor`'s `new Client(seat, baseJson, txns)` throws the instant a signed record's
+// directory holds so much as its own birth file.
+test("Client replays a signed record's on-disk files to the SAME digest loadDoc computes (client-core.ts materializes tv:1)", async () => {
+  const held = tmp("tools-grant-client-digest-");
+  const keysRoot = tmp("tools-grant-client-digest-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust7", "julian");
+  await toolNamed(tools, "zettel_grant").call({ record: "trust7", seat: "julian", grantee: "nik" }, ctx);
+  await toolNamed(tools, "zettel_append").call({ record: "trust7", markdown: "julian's line.", seat: "julian" }, ctx);
+  await toolNamed(tools, "zettel_append").call({ record: "trust7", markdown: "nik's line.", seat: "nik" }, ctx);
+
+  const { baseJson, txns } = readDir(dir);
+  assert.ok(txns.some((t) => t.json.includes("\"tv\":1")), "the fixture really is a signed (tv:1) record");
+  const viaLoadDoc = loadDoc(baseJson, txns);
+  const viaClient = new Client("julian", baseJson, txns).doc;
+  assert.equal(serialize(viaClient), serialize(viaLoadDoc), "Client and loadDoc must replay to the SAME doc");
 });

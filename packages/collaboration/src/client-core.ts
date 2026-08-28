@@ -9,6 +9,7 @@ import { textDiffHunks } from "@zettel/text-diff";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { blockedDeletes, blockedDeleteRefusal, lostDeletes, type BlockedDelete } from "./liveness-guard.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
+import { parseAnyTxn } from "./identity.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   buildQuestionRuling, bodyEndOffset,
@@ -616,7 +617,14 @@ export class Client {
       onSkip === undefined ? { agent, canonicalizeTxn } : { agent, canonicalizeTxn, onSkip });
     this.txns = [...txns];
     this.seen = new Set(this.txns.map((t) => t.name));
-    this.clock = this.txns.reduce((m, t) => Math.max(m, txnFromJson(t.json).seq), 0);
+    // `parseAnyTxn`, not `txnFromJson`: a Client is a MATERIALIZER, not a verifier (ADR 023) — it
+    // faithfully replays whatever a directory holds, tv:0 or tv:1 alike, exactly as it always
+    // faithfully replayed tv:0 with no liveness/signature check of its own. Chain-validity
+    // (spec §3) is enforced elsewhere, by construction: doors refuse an unauthorized WRITE
+    // (writeAtDoor/grantAtDoor, mcp-tools.ts) and durable readers quarantine an invalid file on
+    // READ (`loadDoc`). A `tv:1` envelope's extra `key`/`grant`/`sig` fields never reach the
+    // Store either way — only `ops`/`meta` do, below.
+    this.clock = this.txns.reduce((m, t) => Math.max(m, parseAnyTxn(t.json).seq), 0);
     // Existing txns (a resumed session / a corpus handed to the CLI) integrate as EXTERNAL: they
     // replay into the doc but add no local History entry, so `Ctrl+Z` never reaches into edits this
     // session didn't make — matching the pre-Store behaviour (load = replay-all, history empty).
@@ -646,8 +654,8 @@ export class Client {
   // Decode a txn file into the Store's ExternalEntry: the transaction plus the causal key
   // (seq, agent, from-counter) the Store sorts its replay by.
   private entryOf(f: TxnFile): ExternalEntry {
-    const env = txnFromJson(f.json);
-    return { txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) };
+    const env = parseAnyTxn(f.json);
+    return { txn: { ops: env.ops, meta: env.meta }, order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) };
   }
 
   // Integrate remote txn files (idempotent on name); returns true if anything new landed. New
@@ -660,9 +668,9 @@ export class Client {
       if (this.seen.has(f.name)) continue;
       this.seen.add(f.name);
       this.txns.push(f);
-      const env = txnFromJson(f.json);
+      const env = parseAnyTxn(f.json);
       this.clock = Math.max(this.clock, env.seq);
-      newEntries.push({ txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) });
+      newEntries.push({ txn: { ops: env.ops, meta: env.meta }, order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) });
     }
     return this.store.applyExternal(newEntries);
   }
