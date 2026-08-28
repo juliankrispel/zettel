@@ -24,20 +24,15 @@
     "exit": 0,
     "txns": [
       {
-        "name": "julian.14.json",
-        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"remove\",\"origin\":\"delete\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":7},{\"agent\":\"julian\",\"counter\":8},{\"agent\":\"julian\",\"counter\":9},{\"agent\":\"julian\",\"counter\":10},{\"agent\":\"julian\",\"counter\":11},{\"agent\":\"julian\",\"counter\":12},{\"agent\":\"julian\",\"counter\":13}],\"livenessId\":{\"agent\":\"julian\",\"counter\":14},\"op\":\"splice\"}],\"range\":\"14\",\"seq\":4,\"tv\":0}"
-      },
-      {
-        "name": "julian.15.json",
-        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"remove\",\"origin\":\"delete\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":1},{\"agent\":\"julian\",\"counter\":2},{\"agent\":\"julian\",\"counter\":3},{\"agent\":\"julian\",\"counter\":4},{\"agent\":\"julian\",\"counter\":5},{\"agent\":\"julian\",\"counter\":6}],\"livenessId\":{\"agent\":\"julian\",\"counter\":15},\"op\":\"splice\"}],\"range\":\"15\",\"seq\":5,\"tv\":0}"
+        "name": "julian.14-15.json",
+        "body": "{\"agent\":\"julian\",\"meta\":{\"agent\":\"julian\",\"door\":\"remove\",\"origin\":\"delete\"},\"ops\":[{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":7},{\"agent\":\"julian\",\"counter\":8},{\"agent\":\"julian\",\"counter\":9},{\"agent\":\"julian\",\"counter\":10},{\"agent\":\"julian\",\"counter\":11},{\"agent\":\"julian\",\"counter\":12},{\"agent\":\"julian\",\"counter\":13}],\"livenessId\":{\"agent\":\"julian\",\"counter\":14},\"op\":\"splice\"},{\"deleteIds\":[{\"agent\":\"julian\",\"counter\":1},{\"agent\":\"julian\",\"counter\":2},{\"agent\":\"julian\",\"counter\":3},{\"agent\":\"julian\",\"counter\":4},{\"agent\":\"julian\",\"counter\":5},{\"agent\":\"julian\",\"counter\":6}],\"livenessId\":{\"agent\":\"julian\",\"counter\":15},\"op\":\"splice\"}],\"range\":\"14-15\",\"seq\":4,\"tv\":0}"
       }
     ],
     "doors": [
-      "remove",
       "remove"
     ],
     "normalized": {
-      "times": 2,
+      "times": 1,
       "stalenessLines": 0,
       "selfPaths": 0
     }

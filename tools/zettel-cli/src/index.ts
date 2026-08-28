@@ -876,8 +876,18 @@ const cmdRemove = (dir: string, handles: readonly string[], message: string | nu
     .map((block) => ({ block, bytes: text.slice(block.from, block.to) }))
     .sort((a, b) => b.block.markerOffset - a.block.markerOffset);
 
-  for (const { block } of removals) {
-    const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, "remove", Date.now());
+  // ONE transaction for every handle (row 79). This was a loop minting one transaction per block,
+  // so `commit`'s liveness stale-guard fired per block and a delete that could not win refused
+  // AFTER its predecessors were already on disk -- while stderr said "Nothing was written".
+  // `deleteRanges` resolves every range against one `doc` inside a single commit, so the guard
+  // sees them together and refuses all or none. The descending sort above is kept because the
+  // echo below still reads per block, but it no longer carries correctness: nothing shifts.
+  {
+    const file = c.deleteRanges(
+      removals.map(({ block }) => ({ offset: block.markerOffset, count: block.to - block.markerOffset })),
+      "remove",
+      Date.now(),
+    );
     writeTxn(dir, withTxnMessage(file, message));
     // `remove` lies in exactly the same way `revise` did, and the field incident proves it: the
     // block whose removal this receipt announced is still in the reading, because 632 of the 838

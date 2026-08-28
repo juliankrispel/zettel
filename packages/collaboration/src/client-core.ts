@@ -1153,6 +1153,30 @@ export class Client {
     }), door, time).file;
   }
 
+  // The MANY-range sibling of `deleteRange`, and whole-write is the whole reason it exists
+  // (row 79). `remove` over N handles used to call `deleteRange` in a loop, minting N
+  // transactions, so `commit`'s liveness stale-guard -- the refusal `remove` actually depends on
+  // -- fired per transaction: a block that could not win refused AFTER the earlier blocks were
+  // already on disk, under a receipt that said "Nothing was written". Measured before the fix:
+  // three handles, three transactions; and with the middle one stamped by a higher-sorting seat,
+  // exit 1 with "Nothing was written" on stderr and one tombstone written anyway.
+  //
+  // One transaction means the guard sees every delete together and refuses all or none. Every
+  // range resolves against the SAME `doc` inside one `commit` callback, so callers pass offsets
+  // from a single materialization and must NOT pre-sort to compensate for shifting -- there is no
+  // shifting to compensate for.
+  deleteRanges(ranges: readonly { offset: number; count: number }[], door: string, time?: number): TxnFile {
+    if (ranges.length === 0) throw new Error("deleteRanges: no ranges");
+    return this.commit((doc, alloc) => ({
+      txn: tx(
+        { origin: "delete", agent: this.agent },
+        ...ranges.flatMap(({ offset, count }) =>
+          spliceAt(doc, offset, count, undefined, undefined, undefined, alloc.alloc(1)[0]!)),
+      ),
+      extra: null,
+    }), door, time).file;
+  }
+
   comment(from: number, to: number, door: string, time?: number): { file: TxnFile; handle: string } {
     const { file, extra } = this.commit((doc, alloc) => {
       const { txn, handle } = buildComment(doc, this.agent, alloc, from, to);
