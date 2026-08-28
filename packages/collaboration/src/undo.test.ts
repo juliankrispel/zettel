@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { doc, marker, text, pid, serialize, materialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
+import { Client } from "./client-core.ts";
 
 registerCommentIsland();
 const seed = () => serialize(doc(marker(pid("import/md", 0), "paragraph"), text(pid("import/md", 1), "Hello world")));
