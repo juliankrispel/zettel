@@ -1,12 +1,34 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { serveRoots } from "../src/serve.ts";
-import { custodyHandlers } from "../../zettel-cli/src/custody.ts";
+import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
+
+/** Route-level fake: writes the minimal record shape the router serves. The REAL handlers'
+ * behavior is unit-tested in tools/zettel-cli/test/custody.test.ts and integration-tested
+ * over HTTP by the serve-verb test and the tracer (which run under tsx); THIS file's subject
+ * is the routes — status codes, refusals, custody boundary, receipt passthrough. */
+const fakeCustody = (heldRoot: string): CustodyHandlers => ({
+  heldRoot,
+  birth: (name: string, seat: string) => {
+    if (!seat) throw new Error("birth needs a seat to own the birth transaction");
+    const dir = join(heldRoot, `${name}.zettel`);
+    if (existsSync(dir)) throw new Error(`a held record already lives at ${name}.zettel`);
+    mkdirSync(join(dir, "txns"), { recursive: true });
+    writeFileSync(join(dir, "base.json"), JSON.stringify({ blocks: [] }));
+    writeFileSync(join(dir, "txns", `${seat}.0.json`), "{}");
+    return { name };
+  },
+  exportTo: (dir: string, dest: string) => {
+    if (existsSync(dest)) throw new Error(`export: ${dest} already exists; export refuses to overwrite`);
+    cpSync(dir, dest, { recursive: true });
+    return { dest, txns: 1, digest: "sha256:0000000000000000" };
+  },
+});
 
 const record = (dir: string): string => {
   mkdirSync(join(dir, "txns"), { recursive: true });
@@ -34,7 +56,7 @@ const post = (base: string, path: string, body: unknown): Promise<Response> =>
 test("birth, list, and serve a held record over the lifecycle API", async () => {
   const root = tmp("life-root-"); record(join(root, "margin.zettel"));
   const held = tmp("life-held-");
-  const custody = custodyHandlers(held);
+  const custody = fakeCustody(held);
   const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), { heldRoot: held, custody });
   try {
     const born = await post(base, RECORDS, { name: "notebook", seat: "julian" });
@@ -55,7 +77,7 @@ test("birth, list, and serve a held record over the lifecycle API", async () => 
 test("birth refuses a name already on the shelf — either custody — and a server without custody", async () => {
   const root = tmp("life-collide-"); record(join(root, "margin.zettel"));
   const held = tmp("life-collide-held-");
-  const custody = custodyHandlers(held);
+  const custody = fakeCustody(held);
   const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), { heldRoot: held, custody });
   try {
     assert.equal((await post(base, RECORDS, { name: "margin", seat: "julian" })).status, 409, "a file-backed name is taken");
@@ -74,7 +96,7 @@ test("birth refuses a name already on the shelf — either custody — and a ser
 test("export materializes a held record and refuses a file-backed one", async () => {
   const root = tmp("life-export-"); record(join(root, "margin.zettel"));
   const held = tmp("life-export-held-");
-  const custody = custodyHandlers(held);
+  const custody = fakeCustody(held);
   const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), { heldRoot: held, custody });
   try {
     await post(base, RECORDS, { name: "notebook", seat: "julian" });
