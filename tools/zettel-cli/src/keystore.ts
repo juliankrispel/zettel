@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createPrivateKey, createPublicKey } from "node:crypto";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
 import { mintKeypair } from "@zettel/collaboration";
 
@@ -43,7 +43,26 @@ const derivePublicKey = (privateKeyPem: string): string => {
  * evidence, never silently overwritten by a fresh mint.
  */
 export const keyFor = (seat: string, keysRoot: string): SeatKey => {
+  // Empty seat, named explicitly for a clearer sentence than the general containment check
+  // below would give it -- mirrors custody.ts:48-50's two-tier approach (a friendly named case,
+  // plus the general closing check for whatever else reaches it).
+  if (seat === "") {
+    throw new Error(`keystore: a seat names a key inside the keystore; ${JSON.stringify(seat)} names no seat at all`);
+  }
   const path = pathFor(seat, keysRoot);
+  // CONTAINMENT, THE GENERAL FORM (mirrors custody.ts:60-66): whatever lexical trick produced
+  // `path` -- a `..` segment climbing above keysRoot, a bare `.` or an all-dot seat normalizing
+  // back to keysRoot itself -- the resolved key file must be a STRICT descendant of keysRoot.
+  // This runs BEFORE any existsSync/mkdirSync/writeFileSync, so a refused seat never touches
+  // disk anywhere. `resolved === resolvedRoot` is never valid either: `path` always carries a
+  // `.pem` suffix, so equality would mean the seat normalized away to nothing and the key file
+  // would land where the keystore root itself ought to be, not inside it -- hence `startsWith`
+  // against `resolvedRoot + sep`, not a bare prefix check.
+  const resolvedRoot = resolvePath(keysRoot);
+  const resolved = resolvePath(path);
+  if (!resolved.startsWith(resolvedRoot + sep)) {
+    throw new Error(`keystore: a seat names a key inside the keystore; ${JSON.stringify(seat)} resolves outside it`);
+  }
   if (existsSync(path)) {
     let privateKeyPem: string;
     try {

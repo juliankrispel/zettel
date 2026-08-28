@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultKeysRoot, keyFor } from "../src/keystore.ts";
@@ -63,4 +63,46 @@ test("a corrupt PEM file refuses, names the path, and is never silently re-minte
 
   // The file is untouched — evidence, not silently replaced by a fresh mint.
   assert.equal(readFileSync(path, "utf8"), "not a pem at all\n");
+});
+
+// The review's mandatory probe: `../evil`, `..`, `.`, and the empty seat all minted a PEM
+// OUTSIDE keysRoot before the containment fix (`../evil` climbed out and minted a sibling
+// `evil.pem`; `..` alone minted `<parent>.pem` next to keysRoot's own parent; `.` and `""` both
+// normalized back to keysRoot and minted `<keysRoot>.pem` as its sibling). One test per probe —
+// each gets its own isolated arena (never the shared OS tmpdir directly) so the "nothing was
+// created" assertion cannot be polluted by an unrelated concurrent process, and a failure in one
+// probe cannot mask another.
+const probesOutsideKeysRoot = (seat: string): void => {
+  const arena = tmp("keystore-traversal-");
+  const root = join(arena, "keys");
+  mkdirSync(root, { recursive: true });
+  const beforeArena = readdirSync(arena).sort();
+
+  assert.throws(
+    () => keyFor(seat, root),
+    /keystore: a seat names a key inside the keystore/,
+    `seat ${JSON.stringify(seat)} must be refused, not minted`,
+  );
+
+  // Nothing landed anywhere under the arena (root's parent) — the review's probe showed stray
+  // PEMs landing as siblings of keysRoot and even of keysRoot's own parent.
+  assert.deepEqual(readdirSync(arena).sort(), beforeArena, "no stray file landed under the arena");
+  // Nor inside keysRoot itself.
+  assert.deepEqual(readdirSync(root), [], "nothing landed inside keysRoot either");
+};
+
+test('keyFor refuses "../evil" — it does not climb out of keysRoot and mint a sibling', () => {
+  probesOutsideKeysRoot("../evil");
+});
+
+test('keyFor refuses ".." — it does not mint a file named after keysRoot\'s own parent', () => {
+  probesOutsideKeysRoot("..");
+});
+
+test('keyFor refuses "." — it does not normalize back to keysRoot and mint a sibling', () => {
+  probesOutsideKeysRoot(".");
+});
+
+test('keyFor refuses the empty seat — it does not normalize to keysRoot and mint a sibling', () => {
+  probesOutsideKeysRoot("");
 });
