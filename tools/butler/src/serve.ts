@@ -12,6 +12,7 @@ import type { RootsRead } from "../../zettel-cli/src/roots.ts";
 import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, shelfPage } from "./shelf-page.ts";
+import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
@@ -79,6 +80,13 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * The directory is created here rather than reported unreachable — the host owns it.
    */
   readonly heldRoot?: string;
+  /**
+   * The custody module (spec §4) — birth and export for held records. INJECTED, exactly as
+   * `seatFor` is and for the same reason: birthing a record needs @zettel/model and the Client,
+   * which this zero-dependency relay must not import. Absent, the lifecycle routes refuse with a
+   * sentence rather than pretending this server holds anything.
+   */
+  readonly custody?: CustodyHandlers;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -134,12 +142,32 @@ const WELL_KNOWN = "/.well-known/zettel";
 /** Where a client asks this server to stop. Under the handshake, for the same reason it is. */
 const STOP = `${WELL_KNOWN}/stop`;
 
+/** Where a client asks the lifecycle to birth or list records. Under the handshake, same reason. */
+const RECORDS = `${WELL_KNOWN}/records`;
+
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry { readonly name: string; readonly path: string; readonly root: string }
 
+/** Read a request body, bounded. A body over the cap is a refusal, not a truncation. */
+const readBody = (req: IncomingMessage, limit: number): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > limit) { reject(new Error(`body over ${limit} bytes`)); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+
 export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): Server => {
   const idle = idleWatch(opts.idleExit);
-  const { idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor, heldRoot: _heldRoot, ...recordOpts } = opts;
+  const {
+    idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor,
+    heldRoot: _heldRoot, custody: _custody, ...recordOpts
+  } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
   // builds -- and, when the caller supplied it, the same one it wrote in the discovery file.
   const epoch = givenEpoch ?? randomUUID();
@@ -380,6 +408,46 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       );
     }
 
+    // THE LIFECYCLE, under the handshake's namespace for the handshake's reason: `records` is a
+    // perfectly good document name, and a root-level route would steal it. Dot-prefixed paths are
+    // unconstructible as document names (shelf.ts prunes them), so nothing is stolen here.
+    if (pathname === RECORDS) {
+      if (req.method === "GET") {
+        const entries = refreshed().docs.map((doc) => custodyOf(doc.path) === "held"
+          ? { name: doc.name, custody: "held" }
+          : { name: doc.name, custody: "file", dir: doc.path });
+        return sendJson(res, 200, JSON.stringify(entries));
+      }
+      if (req.method !== "POST") {
+        return sendJson(res, 405, JSON.stringify({ error: `the lifecycle speaks GET and POST at ${RECORDS}; ${req.method} is not answered here` }));
+      }
+      const custody = opts.custody;
+      if (custody === undefined) {
+        return sendJson(res, 503, JSON.stringify({ error: "this server holds no custody; it was started without a held root" }));
+      }
+      void readBody(req, 65536).then((body) => {
+        let asked: { name?: unknown; seat?: unknown };
+        try { asked = JSON.parse(body) as { name?: unknown; seat?: unknown }; }
+        catch { return sendJson(res, 400, JSON.stringify({ error: "the birth request is a JSON object: {\"name\": …, \"seat\": …}" })); }
+        if (typeof asked.name !== "string" || asked.name === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "a birth names the record: {\"name\": …}" }));
+        }
+        if (typeof asked.seat !== "string" || asked.seat === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "a birth names the seat that owns the birth transaction: {\"seat\": …}" }));
+        }
+        if (lookUp(asked.name).kind !== "unknown") {
+          return sendJson(res, 409, JSON.stringify({ error: `a record named ${JSON.stringify(asked.name)} is already on this shelf` }));
+        }
+        try {
+          const receipt = custody.birth(asked.name, asked.seat);
+          return sendJson(res, 201, JSON.stringify({ name: receipt.name, custody: "held" }));
+        } catch (err) {
+          return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
+        }
+      }).catch((err: Error) => sendJson(res, 400, JSON.stringify({ error: err.message })));
+      return;
+    }
+
     // THE HANDSHAKE, AND WHY IT IS AT THIS PATH RATHER THAN `/hello`.
     //
     // A document could legitimately be named `hello`, and a whitelisted `/hello` would then shadow
@@ -460,6 +528,30 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         })),
         (err: Error) => sendJson(res, 503, JSON.stringify({ error: `the link sweep could not be read: ${err.message}` })),
       );
+      return;
+    }
+
+    // EXPORT: materialize a held record at a caller-chosen path (spec §5). Router-level like
+    // /backlinks — it needs the custody boundary, which only this process knows. A file-backed
+    // record refuses: it is already the caller's file.
+    if (req.method === "POST" && hit.rest === "/export") {
+      const custody = opts.custody;
+      if (custody === undefined || custodyOf(doc.path) !== "held") {
+        return sendJson(res, 409, JSON.stringify({ error: `${doc.name} is not app-held; a file-backed record needs no export` }));
+      }
+      void readBody(req, 65536).then((body) => {
+        let asked: { dest?: unknown };
+        try { asked = JSON.parse(body) as { dest?: unknown }; }
+        catch { return sendJson(res, 400, JSON.stringify({ error: "an export names its destination: {\"dest\": …}" })); }
+        if (typeof asked.dest !== "string" || asked.dest === "") {
+          return sendJson(res, 400, JSON.stringify({ error: "an export names its destination: {\"dest\": …}" }));
+        }
+        try {
+          return sendJson(res, 200, JSON.stringify(custody.exportTo(doc.path, asked.dest)));
+        } catch (err) {
+          return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
+        }
+      }).catch((err: Error) => sendJson(res, 400, JSON.stringify({ error: err.message })));
       return;
     }
 
