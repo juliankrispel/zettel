@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, rmSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Server } from "node:http";
 import { recordDir, serveOne } from "./one-record.ts";
@@ -29,13 +29,19 @@ register();
 const { Client } = await import("../../../packages/collaboration/src/client-core.ts");
 const { readThreads, foldBranches, branchMembers, mentionedSeats } = await import("../../../packages/marginalia/src/index.ts");
 const { parsePositionId } = await import("../../../packages/model/src/ids.ts");
-const { importMarkdown } = await import("../../md-import/src/import.ts");
 const { registerCommentIsland } = await import("../../../packages/island-comment/src/index.ts");
 type ClientInstance = InstanceType<typeof Client>;
 
 registerCommentIsland();
 
-const SEED_BASE_JSON = importMarkdown("Hello world paragraph here.\n", "import/md");
+// The frozen corpus fixture this seed used to regenerate: byte-for-byte the output of
+// importMarkdown("Hello world paragraph here.\n", "import/md"), verified before tools/md-import
+// was deleted (row 77). A relative read, not a bare specifier — this package declares no
+// dependencies and seat-grammar.test.ts gates that.
+const SEED_BASE_JSON = readFileSync(
+  join(import.meta.dirname, "../../../packages/collaboration/src/fixtures/hello-paragraph.base.json"),
+  "utf8",
+);
 
 let docDir: string;
 let server: Server;

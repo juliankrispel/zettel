@@ -461,7 +461,9 @@ are gone along with the package.json globs that reached them, and `corpus.test.t
 vitest's `packages/*/src/**/*.test.ts` include.
 
 ```bash
-cd tools/butler && node --test test/*.test.ts 2>&1 | tail -8   # expect 160 passed
+# NOTE: `cd X && cmd` silently runs NOTHING in this repo's shell — the nvm-wrapped `cd`
+# exits 1 without a .nvmrc, so the && chain never fires and you read a false green. Use `;`.
+(cd tools/butler; node --test test/*.test.ts 2>&1 | tail -8)   # expect 160 passed
 ```
 
 - [ ] **Step 4: Leave `pnpm-lock.yaml` alone, deliberately**
@@ -506,8 +508,8 @@ as renames.
 cd /Users/juliankrispel/projects/zettel/.worktrees/collapse-md-import
 realpath node_modules/@zettel/model     # must resolve INSIDE this worktree or the primary's packages/model; green from the wrong tree is not green
 ./node_modules/.bin/vitest run 2>&1 | tail -6
-(cd tools/butler && node --test test/*.test.ts 2>&1 | tail -8)
-(cd tools/zettel-cli && npm test 2>&1 | tail -8)
+(cd tools/butler; node --test test/*.test.ts 2>&1 | tail -8)
+(cd tools/zettel-cli; npm test 2>&1 | tail -8)
 npx tsc -b 2>&1 | tail -5
 node scripts/typecheck-all.mjs 2>&1 | tail -10
 ```
