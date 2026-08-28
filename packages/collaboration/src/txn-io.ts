@@ -86,14 +86,14 @@ const plainToRun = (r: unknown): Run => {
 // Provisional (tv:0, see the module comment): this is txn-io's own plain-JSON encoding, not the
 // model's frozen wire format — full `doc.unplaced` wire support at the SERIALIZE layer (v2 +
 // round-trip, spec §6/§10 G7) is a separate, later task.
-const opToPlain = (op: Op): unknown =>
+export const opToPlain = (op: Op): unknown =>
   op.op === "splice" && op.insert
     ? { ...op, insert: { ...op.insert, content: op.insert.content.map(runToPlain) } }
     : op.op === "island-file"
     ? { ...op, island: runToPlain(op.island) }
     : op;
 
-const plainToOp = (o: unknown): Op => {
+export const plainToOp = (o: unknown): Op => {
   const op = o as Record<string, unknown>;
   if (op["op"] === "splice" && op["insert"] !== undefined) {
     const ins = op["insert"] as { after: InsertRef; content: readonly unknown[] };
