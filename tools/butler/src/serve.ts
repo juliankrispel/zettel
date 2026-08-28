@@ -13,6 +13,7 @@ import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, shelfPage } from "./shelf-page.ts";
 import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
+import type { McpCtx, McpReply } from "../../zettel-cli/src/mcp.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
@@ -87,6 +88,8 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * sentence rather than pretending this server holds anything.
    */
   readonly custody?: CustodyHandlers;
+  /** The MCP endpoint's handler (spec §6) — injected like `custody`, and for the same law. */
+  readonly mcp?: (body: string, ctx: McpCtx) => Promise<McpReply>;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -145,6 +148,9 @@ const STOP = `${WELL_KNOWN}/stop`;
 /** Where a client asks the lifecycle to birth or list records. Under the handshake, same reason. */
 const RECORDS = `${WELL_KNOWN}/records`;
 
+/** Where a client speaks MCP JSON-RPC. Under the handshake, same reason. */
+const MCP = `${WELL_KNOWN}/mcp`;
+
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry { readonly name: string; readonly path: string; readonly root: string }
 
@@ -166,7 +172,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   const idle = idleWatch(opts.idleExit);
   const {
     idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor,
-    heldRoot: _heldRoot, custody: _custody, ...recordOpts
+    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, ...recordOpts
   } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
   // builds -- and, when the caller supplied it, the same one it wrote in the discovery file.
@@ -444,6 +450,32 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         } catch (err) {
           return sendJson(res, 400, JSON.stringify({ error: (err as Error).message }));
         }
+      }).catch((err: Error) => sendJson(res, 400, JSON.stringify({ error: err.message })));
+      return;
+    }
+
+    if (pathname === MCP) {
+      const mcp = opts.mcp;
+      if (mcp === undefined) {
+        return sendJson(res, 503, JSON.stringify({ error: "this server was started without an MCP surface" }));
+      }
+      if (req.method !== "POST") {
+        return sendJson(res, 405, JSON.stringify({ error: `MCP here is a POST to ${MCP}; ${req.method} is not answered` }));
+      }
+      // THE CTX IS THE ROUTER'S OWN SHELF — one resolver, not a second one growing in the tools.
+      const ctxNow: McpCtx = {
+        list: () => refreshed().docs.map((doc) => ({ name: doc.name, dir: doc.path, custody: custodyOf(doc.path) })),
+        resolveDir: (name: string) => {
+          const found = lookUp(name);
+          return found.kind === "one"
+            ? { name: found.doc.name, dir: found.doc.path, custody: custodyOf(found.doc.path) }
+            : null;
+        },
+      };
+      void readBody(req, 4 * 1024 * 1024).then(async (body) => {
+        const reply = await mcp(body, ctxNow);
+        if (reply.body === null) { res.writeHead(reply.status); return void res.end(); }
+        sendJson(res, reply.status, reply.body);
       }).catch((err: Error) => sendJson(res, 400, JSON.stringify({ error: err.message })));
       return;
     }
