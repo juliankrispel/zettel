@@ -10,6 +10,56 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.41.0
+
+- `zettel_read` (MCP) gains an optional `view` parameter: `"body"` (default, unchanged), `"comments"`
+  (the record's comment threads ONLY, rendered by the same renderer the CLI's `read --comments`
+  uses — `--comments` there is ADDITIVE, body plus threads, so this view is not that flag's output,
+  just its thread-rendering half), and `"handles"` (just the blocks with handles and authors, for
+  picking a handle to comment or reply against). An unknown `view` refuses, naming the three valid
+  values.
+- New MCP tool `zettel_find`: search a record's blocks and replies for a substring, mirroring the
+  CLI's `find`. Read-only.
+- Nine new MCP write tools, each a thin wrapper over the same `Client` verbs and refusal rules the
+  CLI itself uses:
+  - `zettel_append` — append markdown at the document's end (`Client.append`'s own M2.5-subset
+    refusals apply unmodified).
+  - `zettel_revise` — replace a block's whole text by handle, mirroring `revise`'s legacy whole-block
+    form: refuses a block holding an island/inline object, is a no-op when the text is unchanged, and
+    reports every case where a delete lost to a higher-sorting seat's liveness stamp instead of
+    silently claiming success (`notRemoved` + `warning` in the receipt).
+  - `zettel_remove` — remove one block by handle, with the same survivor-honest receipt as `revise`.
+  - `zettel_resolve` / `zettel_reopen` — resolve or reopen a comment thread (by thread handle, or a
+    reply= handle inside it).
+  - `zettel_react` — react to a thread's opening comment or a reply inside it with an emoji
+    (four-argument form: thread, then the target within it; `value` defaults to `true`).
+  - `zettel_retract` — retract a whole thread or one reply, mirroring `retract`'s two positional
+    forms; any seat may retract any thread or reply (no ownership check — none exists at the model
+    layer either).
+  - `zettel_rule` — rule on a question card: choose an option by its block handle, deciding the
+    question and summoning its asker in a new thread; takes an optional `note`.
+  - `zettel_edit_reply` — edit a reply's text in place by thread handle and the reply's own handle.
+
+  Every deleting write (`revise`, `remove`) shares the same liveness stale-guard the CLI's `commit()`
+  choke point already enforces: an unwinnable delete refuses the whole write, before anything is
+  minted, naming the stamp's holder.
+- `zettel_revise` and `zettel_remove` gain an optional `message` parameter that labels the
+  transaction, the same mechanism `zettel_rule`'s `note` already uses (`withTxnMessage`,
+  doc-io.ts) — the txn's ops and filename are unchanged, only `meta.message` is set.
+- Export (`zettel_export_record` and the served `POST /<name>/export` route) now refuses a
+  destination that resolves inside the held root, or inside any existing record's directory (any
+  ancestor of the destination holding a `base.json`) — previously either would silently succeed,
+  planting a copy inside the host's private custody or, worse, inside another record's append-only
+  `txns/`.
+- The MCP endpoint answers a request whose `id` is present but is neither a string nor a number (an
+  object, say) with a `-32600` error instead of silently treating it as a notification and dropping
+  it; only a genuinely absent `id` is a notification now.
+- `initialize`'s `serverInfo.version` reports this build's real version instead of a hardcoded `"0"`.
+- A body over the served route's size cap (e.g. `POST` to `/.well-known/zettel/records`) now
+  actually delivers its `400` refusal to the client — it used to drop the connection before the
+  refusal could be written, which a caller saw as a bare connection failure rather than a sentence
+  naming why.
+
 ## 0.40.0
 
 - `zettel serve` is now **Kasten**, the host: records can be born **app-held** under

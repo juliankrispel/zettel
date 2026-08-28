@@ -5,10 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, loadDoc } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
+import { applyOp, doc as mkDoc, marker, pid, text } from "@zettel/model";
+import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
-import { zettelTools } from "../src/mcp-tools.ts";
+import { zettelTools, survivorReceipt } from "../src/mcp-tools.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
+import { bodyReadings } from "../src/reading.ts";
+
+// The harness normally registers this at CLI dispatch time (index.ts's own module-scope
+// `registerCommentIsland()`); this test file never imports index.ts (its own module-scope CLI
+// dispatch would run at import time), so it registers directly — same as every other
+// mcp-tools-adjacent test file that constructs a Client without going through the CLI entry.
+registerCommentIsland();
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
 
@@ -44,6 +53,40 @@ test("create → read → comment → reply → export, end to end over the tool
   const handle = read1.trim().split(/\s+/)[0]!;  // renderBody with handles:true leads each row with its handle
   assert.ok(handle.length > 0, `no handle in: ${JSON.stringify(read1)}`);
 
+  // view: "body" (default) is byte-identical to the un-viewed call.
+  const readBodyExplicit = await toolNamed(tools, "zettel_read").call({ record: "notebook", view: "body" }, ctx);
+  assert.equal(readBodyExplicit, read1);
+
+  // view: "handles" is the block rendering alone — no thread section, even once one exists later.
+  const readHandles1 = await toolNamed(tools, "zettel_read").call({ record: "notebook", view: "handles" }, ctx);
+  assert.equal(readHandles1, read1);
+
+  // view: "comments" on a record with no threads yet renders the CLI's own empty line.
+  const readComments1 = await toolNamed(tools, "zettel_read").call({ record: "notebook", view: "comments" }, ctx);
+  assert.equal(readComments1, "(no comments)");
+
+  // An unknown view refuses, naming the three valid values.
+  await assert.rejects(
+    toolNamed(tools, "zettel_read").call({ record: "notebook", view: "sideways" }, ctx),
+    /body.*comments.*handles|handles.*comments.*body/,
+  );
+
+  // zettel_find on an empty query refuses with the CLI's own wording (find.ts's findReadings).
+  await assert.rejects(
+    toolNamed(tools, "zettel_find").call({ record: "notebook", query: "" }, ctx),
+    /the query is empty/,
+  );
+
+  // A missing query is its own refusal — never silently coerced.
+  await assert.rejects(
+    toolNamed(tools, "zettel_find").call({ record: "notebook" }, ctx),
+    /query is required/,
+  );
+
+  // zettel_find with no matches: the module's rendered text is empty.
+  const noMatches = await toolNamed(tools, "zettel_find").call({ record: "notebook", query: "xyzzy-nope" }, ctx);
+  assert.equal(noMatches, "");
+
   // The birth block is EMPTY, and an empty block refuses a comment (the CLI's own rule) —
   // so first give it text via zettel_reply? No: reply targets a thread. Slice-1 comment
   // anchors to the block's range; an empty block therefore refuses. Prove the refusal:
@@ -74,6 +117,26 @@ test("create → read → comment → reply → export, end to end over the tool
   const threads = readThreads(loadDoc(after.baseJson, after.txns));
   assert.equal(threads.length, 1);
 
+  // Now that a thread exists: view "comments" carries it, view "handles" still does not, and
+  // the default "body" view still carries both (byte-identical to the pre-existing behaviour).
+  const readComments2 = await toolNamed(tools, "zettel_read").call({ record: "notebook", view: "comments" }, ctx);
+  assert.match(readComments2, /A first comment\./);
+  assert.match(readComments2, /And a reply\./);
+
+  const readHandles2 = await toolNamed(tools, "zettel_read").call({ record: "notebook", view: "handles" }, ctx);
+  assert.doesNotMatch(readHandles2, /A first comment\./);
+
+  const readBody2 = await toolNamed(tools, "zettel_read").call({ record: "notebook" }, ctx);
+  assert.match(readBody2, /first line of the notebook/);
+  assert.match(readBody2, /A first comment\./);
+
+  // zettel_find surfaces the block and the reply, each with its own handle.
+  const foundBlock = await toolNamed(tools, "zettel_find").call({ record: "notebook", query: "first line" }, ctx);
+  assert.match(foundBlock, new RegExp(`^${handle2}\\tblock\\t`));
+
+  const foundReply = await toolNamed(tools, "zettel_find").call({ record: "notebook", query: "a reply" }, ctx);
+  assert.match(foundReply, /^reply=\S+\treply\t/);
+
   const dest = join(tmp("tools-dest-"), "notebook.zettel");
   const receipt = JSON.parse(await toolNamed(tools, "zettel_export_record").call(
     { record: "notebook", dest }, ctx)) as { txns: number; digest: string };
@@ -86,7 +149,443 @@ test("tools refuse the unknown and the unheld with sentences", async () => {
   const tools = zettelTools(custodyHandlers(held));
   const ctx = ctxOver(held);
   await assert.rejects(toolNamed(tools, "zettel_read").call({ record: "ghost" }, ctx), /no record named/);
+  await assert.rejects(toolNamed(tools, "zettel_find").call({ record: "ghost", query: "x" }, ctx), /no record named/);
   await assert.rejects(toolNamed(tools, "zettel_create_record").call({ name: "x" }, ctx), /seat/);
   const bare = zettelTools(null);
   await assert.rejects(bare.find((t) => t.name === "zettel_create_record")!.call({ name: "x", seat: "s" }, ctx), /custody/);
+});
+
+// ── Chunk B: the nine write tools ──────────────────────────────────────────────────────────
+
+/** Fixture setup, not a door: grow a body block through the kernel directly, same style as the
+ *  end-to-end test above. Returns the handle of the block holding `markdown`'s rendered text. */
+const growParagraph = (dir: string, seat: string, markdown: string): string => {
+  const grown = readDir(dir);
+  const author = new Client(seat, grown.baseJson, grown.txns);
+  writeTxn(dir, author.append(markdown, "test/fixture"));
+  const after = readDir(dir);
+  const row = bodyReadings(loadDoc(after.baseJson, after.txns)).find((r) => r.text === markdown);
+  if (row === undefined) throw new Error(`fixture: no row for ${JSON.stringify(markdown)}`);
+  return row.handle;
+};
+
+test("zettel_append: grows the record, and refuses the M2.5 subset's own way", async () => {
+  const held = tmp("tools-append-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "diary", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "diary.zettel");
+
+  const before = readDir(dir).txns.length;
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_append").call(
+    { record: "diary", markdown: "First paragraph.\n\nSecond paragraph.", seat: "cc/mcp" }, ctx)) as { appended: string[] };
+  assert.equal(receipt.appended.length, 2, "one handle per appended block");
+  assert.ok(readDir(dir).txns.length > before, "a real transaction landed");
+
+  const rows = bodyReadings(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  assert.ok(rows.some((r) => r.text === "First paragraph."));
+  assert.ok(rows.some((r) => r.text === "Second paragraph."));
+
+  // Client.append's own M2.5-subset refusal (a table) propagates unmodified.
+  await assert.rejects(
+    toolNamed(tools, "zettel_append").call(
+      { record: "diary", markdown: "| a | b |\n| --- | --- |\n| 1 | 2 |", seat: "cc/mcp" }, ctx),
+    /tables are not yet supported/,
+  );
+  // Empty markdown refuses too — Client.append's own wording, not invented here. Anchored on the
+  // leading "zettel append:" prefix: emptyMarkdownRefusal derives the verb from door.split("/")[0]
+  // (client-core.ts's documented door contract — the segment BEFORE the slash is what the user
+  // typed), so a reversed door (e.g. "mcp/append") would render "zettel mcp: empty markdown"
+  // instead and this regex must catch that, not just the trailing wording. A validator function
+  // against `err.message` directly, not a bare regex — assert.rejects tests a bare RegExp against
+  // `String(error)`, which prepends "Error: " and would defeat the `^` anchor.
+  await assert.rejects(
+    toolNamed(tools, "zettel_append").call({ record: "diary", markdown: "   ", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.match(err.message, /^zettel append: empty markdown/);
+      return true;
+    },
+  );
+});
+
+test("zettel_revise: real record state changes, unchanged is a no-op, island guard, and unknown-handle refusal", async () => {
+  const held = tmp("tools-revise-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "revisable", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "revisable.zettel");
+  const handle = growParagraph(dir, "cc/fixture", "old text here");
+
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_revise").call(
+    { record: "revisable", handle, markdown: "new text here", seat: "cc/mcp" }, ctx)) as { revised: string };
+  assert.equal(receipt.revised, handle);
+  const rows1 = bodyReadings(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  assert.ok(rows1.some((r) => r.text === "new text here"), "the new text is really in the record");
+  assert.ok(!rows1.some((r) => r.text === "old text here"), "the old text is really gone");
+
+  // Unchanged: no write, receipt says so.
+  const before = readDir(dir).txns.length;
+  const same = JSON.parse(await toolNamed(tools, "zettel_revise").call(
+    { record: "revisable", handle, markdown: "new text here", seat: "cc/mcp" }, ctx)) as { revised: string; unchanged?: boolean };
+  assert.equal(same.unchanged, true);
+  assert.equal(readDir(dir).txns.length, before, "an unchanged revise mints nothing");
+
+  // A handle that names no block in this record.
+  await assert.rejects(
+    toolNamed(tools, "zettel_revise").call(
+      { record: "revisable", handle: "advisor/claude.999", markdown: "x", seat: "cc/mcp" }, ctx),
+    /no BLOCK/,
+  );
+});
+
+test("zettel_revise: an optional message threads through to the txn's meta, same mechanism as zettel_rule's note", async () => {
+  const held = tmp("tools-revise-message-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "messaged", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "messaged.zettel");
+  const handle = growParagraph(dir, "cc/fixture", "before message");
+
+  await toolNamed(tools, "zettel_revise").call(
+    { record: "messaged", handle, markdown: "after message", seat: "cc/mcp", message: "why this changed" }, ctx);
+
+  const written = readDir(dir).txns.find((t) => (JSON.parse(t.json) as { meta?: { door?: string } }).meta?.door === "revise/mcp");
+  assert.ok(written, "the revise transaction landed");
+  const meta = (JSON.parse(written!.json) as { meta: { message?: string } }).meta;
+  assert.equal(meta.message, "why this changed", "withTxnMessage labelled the act, the way zettel_rule's note does");
+});
+
+test("zettel_remove: the block is really gone, and an unknown handle refuses", async () => {
+  const held = tmp("tools-remove-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "prunable", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "prunable.zettel");
+  const handle = growParagraph(dir, "cc/fixture", "gone soon");
+
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_remove").call(
+    { record: "prunable", handle, seat: "cc/mcp" }, ctx)) as { removed: string };
+  assert.equal(receipt.removed, handle);
+  const rows = bodyReadings(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  assert.ok(!rows.some((r) => r.handle === handle), "the block is gone from the reading");
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_remove").call({ record: "prunable", handle: "advisor/claude.999", seat: "cc/mcp" }, ctx),
+    /no BLOCK/,
+  );
+});
+
+// ── The liveness stale-guard, end to end (revise/remove's REQUIRED coverage) ─────────────────
+//
+// `julian`'s watermark (a delete immediately undone) leaves every position's liveness held by
+// `julian` for the life of the record — same fixture shape as write-survivors.test.ts's own
+// `recordWith(true)`. `commit()`'s stale-guard (blockedDeletes) refuses the WHOLE write before
+// anything is minted, whenever a delete cannot win — so this is what a lower-sorting seat's
+// revise/remove actually meets: a refusal that NAMES the survivor's holder, not a receipt that
+// claims success while quietly leaving text behind. That is "the receipt reports the survivor
+// rather than claiming success" for every write reachable through a single, synchronous MCP
+// call — see `survivorReceipt`'s own doc comment (mcp-tools.ts) for why the residual re-read
+// case (a stamp arriving strictly between this seat's read and its write) cannot be reached
+// this way, and is proven directly below instead.
+const WATERMARK_TEXT = "the paragraph under julian's watermark";
+
+const watermarkedRecord = (held: string, name: string): { dir: string; handle: string } => {
+  const dir = join(held, `${name}.zettel`);
+  const handle = growParagraph(dir, "cc/fixture", WATERMARK_TEXT);
+  const before = readDir(dir);
+  const julian = new Client("julian", before.baseJson, before.txns);
+  const row = bodyReadings(loadDoc(before.baseJson, before.txns)).find((r) => r.handle === handle)!;
+  writeTxn(dir, julian.deleteRange(row.from, WATERMARK_TEXT.length, "test/fixture"));
+  const undone = julian.undo("test/fixture");
+  if (undone === null || "barrier" in undone) throw new Error("fixture: the watermark delete must be undoable");
+  writeTxn(dir, undone.file);
+  const after = readDir(dir);
+  const stillThere = bodyReadings(loadDoc(after.baseJson, after.txns)).some((r) => r.text === WATERMARK_TEXT);
+  assert.ok(stillThere, "the watermark must leave the text alone");
+  return { dir, handle };
+};
+
+test("zettel_revise: an unwinnable delete is refused whole-write, not minted and then reported", async () => {
+  const held = tmp("tools-revise-guard-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "guarded", seat: "cc/fixture" }, ctx);
+  const { dir, handle } = watermarkedRecord(held, "guarded");
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_revise").call(
+      { record: "guarded", handle, markdown: "the replacement text", seat: "advisor/claude" }, ctx),
+    (err: Error) => {
+      // Anchored on "zettel revise:", not just the trailing wording: blockedDeleteRefusal derives
+      // the verb from door.split("/")[0] (client-core.ts's documented door contract), so a
+      // reversed door (e.g. "mcp/revise") would render "zettel mcp: ..." here instead.
+      assert.match(err.message, /^zettel revise: \d+ positions? in this write carry a liveness stamp held by julian, which outranks this seat/);
+      assert.match(err.message, /Nothing was written\./);
+      return true;
+    },
+  );
+  const rows = bodyReadings(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  assert.ok(rows.some((r) => r.text === WATERMARK_TEXT), "the block is untouched — nothing was woven together");
+});
+
+test("zettel_remove: the same whole-write refusal, so a receipt cannot announce a removal it did not achieve", async () => {
+  const held = tmp("tools-remove-guard-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "guarded2", seat: "cc/fixture" }, ctx);
+  const { dir, handle } = watermarkedRecord(held, "guarded2");
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_remove").call({ record: "guarded2", handle, seat: "advisor/claude" }, ctx),
+    // A validator function against `err.message` directly, not a bare regex handed to
+    // assert.rejects — assert.rejects tests a bare RegExp against `String(error)`, which prepends
+    // "Error: " and would defeat the `^` anchor. Anchored on "zettel remove:" for the same reason
+    // as the revise test above.
+    (err: Error) => {
+      assert.match(err.message, /^zettel remove: \d+ positions? in this write carry a liveness stamp held by julian, which outranks this seat/);
+      return true;
+    },
+  );
+  const rows = bodyReadings(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  assert.ok(rows.some((r) => r.text === WATERMARK_TEXT), "nothing was removed");
+});
+
+// The residual TOCTOU window `survivorReceipt` defends — a stamp landing between this seat's
+// read and its write — cannot be reached from one synchronous tool call (the test above proves
+// the guard catches every case reachable that way). Proven directly instead, exactly as
+// write-survivors.test.ts's own Layer-2 tests prove `survivorsOf`/`survivorLines` this way.
+test("survivorReceipt: the JSON receipt names the survivor rather than claiming success", () => {
+  const HANDLE_A = pid("advisor/claude", 1);
+  const base = mkDoc(marker(pid("advisor/claude", 0), "paragraph"), text(HANDLE_A, "keep"));
+  const ids = [0, 1, 2, 3].map((i) => pid("advisor/claude", 1 + i));
+  const stamped = applyOp(
+    applyOp(base, { op: "splice", deleteIds: ids, livenessId: pid("julian", 1) }),
+    { op: "splice", deleteIds: [], reviveIds: ids, livenessId: pid("julian", 2) },
+  );
+  const file = {
+    name: "cc/mcp.900.json",
+    json: JSON.stringify({
+      tv: 0, agent: "cc/mcp", range: "900", seq: 9,
+      meta: { agent: "cc/mcp", door: "mcp/revise", origin: "revise" },
+      ops: [{ op: "splice", deleteIds: ids, livenessId: { agent: "cc/mcp", counter: 900 } }],
+    }),
+  };
+  const lost = applyOp(stamped, { op: "splice", deleteIds: ids, livenessId: pid("cc/mcp", 900) });
+
+  // A CLEAN write: the same delete, applied with no competing stamp in the way (never
+  // previously claimed, so it wins trivially) — the receipt this write actually gets.
+  const cleanApplied = applyOp(base, { op: "splice", deleteIds: ids, livenessId: pid("cc/mcp", 900) });
+  const clean = JSON.parse(survivorReceipt({ revised: "some-handle" }, cleanApplied, file, "revise")) as { revised: string; notRemoved?: string[] };
+  assert.equal(clean.revised, "some-handle");
+  assert.equal(clean.notRemoved, undefined, "a clean write's receipt carries no survivor field at all");
+
+  const dirty = JSON.parse(survivorReceipt({ revised: "some-handle" }, lost, file, "revise")) as
+    { revised: string; notRemoved: string[]; warning: string };
+  assert.equal(dirty.revised, "some-handle", "the receipt still names what was attempted");
+  assert.equal(dirty.notRemoved.length, 4, "every lost delete is named, not swallowed");
+  assert.match(dirty.warning, /NOT REMOVED: 4 of 4 positions this revise tried to delete are still live/);
+  assert.match(dirty.warning, /held by: julian/);
+});
+
+test("zettel_resolve / zettel_reopen / zettel_react / zettel_retract / zettel_rule / zettel_edit_reply", async () => {
+  const held = tmp("tools-marginalia-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "cards", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "cards.zettel");
+  const blockHandle = growParagraph(dir, "cc/fixture", "a commentable paragraph");
+
+  // --- resolve / reopen ---
+  const commented = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "cards", handle: blockHandle, text: "first comment", seat: "cc/mcp" }, ctx)) as { thread: string };
+  const thread = commented.thread;
+
+  const resolved = JSON.parse(await toolNamed(tools, "zettel_resolve").call(
+    { record: "cards", handle: thread, seat: "cc/mcp" }, ctx)) as { resolved: string };
+  assert.equal(resolved.resolved, thread);
+  let threads = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  assert.equal(threads.find((t) => t.handle === thread)?.resolved, true);
+
+  const reopened = JSON.parse(await toolNamed(tools, "zettel_reopen").call(
+    { record: "cards", handle: thread, seat: "cc/mcp" }, ctx)) as { reopened: string };
+  assert.equal(reopened.reopened, thread);
+  threads = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  assert.equal(threads.find((t) => t.handle === thread)?.resolved, false);
+
+  // --- react: to the thread's own opening comment (target = thread handle) ---
+  const reacted = JSON.parse(await toolNamed(tools, "zettel_react").call(
+    { record: "cards", thread, target: thread, emoji: "👍", seat: "cc/mcp" }, ctx)) as { reacted: boolean; emoji: string };
+  assert.equal(reacted.reacted, true);
+  threads = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  const reactedThread = threads.find((t) => t.handle === thread)!;
+  assert.ok(reactedThread.reactions.some((r) => r.emoji === "👍"));
+
+  // A target from a DIFFERENT thread refuses (cmdReact's cross-thread guard, index.ts ~1214).
+  const blockHandle2 = growParagraph(dir, "cc/fixture", "a second commentable paragraph");
+  const commented2 = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "cards", handle: blockHandle2, text: "second comment", seat: "cc/mcp" }, ctx)) as { thread: string };
+  await assert.rejects(
+    toolNamed(tools, "zettel_react").call(
+      { record: "cards", thread, target: commented2.thread, emoji: "👍", seat: "cc/mcp" }, ctx),
+    /not a target in thread/,
+  );
+
+  // --- edit_reply: the first reply is thread's own body, addressed by its own reply= handle ---
+  const beforeEdit = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns)).find((t) => t.handle === thread)!;
+  const replyHandle = beforeEdit.replies[0]!.handle;
+  const edited = JSON.parse(await toolNamed(tools, "zettel_edit_reply").call(
+    { record: "cards", thread, reply: replyHandle, markdown: "an edited first comment", seat: "cc/mcp" }, ctx)) as { edited: string };
+  assert.equal(edited.edited, replyHandle);
+  const afterEdit = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns)).find((t) => t.handle === thread)!;
+  assert.equal(afterEdit.replies[0]!.text, "an edited first comment");
+
+  // --- retract: two-positional form retracts just the reply ---
+  const retractedReply = JSON.parse(await toolNamed(tools, "zettel_retract").call(
+    { record: "cards", handle: thread, reply: replyHandle, seat: "cc/mcp" }, ctx)) as { retracted: string; thread: string };
+  assert.equal(retractedReply.retracted, replyHandle);
+  // showDeleted:true -- a retracted reply drops out of the default reading entirely (Reply.deleted
+  // exists precisely to distinguish it, but only when the caller asks to see tombstones at all).
+  const afterRetractReply = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns), { showDeleted: true })
+    .find((t) => t.handle === thread)!;
+  assert.equal(afterRetractReply.replies.find((r) => r.handle === replyHandle)?.deleted, true);
+
+  // --- retract: one-positional form, grain governs — retracts the WHOLE second thread ---
+  const retractedThread = JSON.parse(await toolNamed(tools, "zettel_retract").call(
+    { record: "cards", handle: commented2.thread, seat: "cc/mcp" }, ctx)) as { retracted: string };
+  assert.equal(retractedThread.retracted, commented2.thread);
+  const afterRetractThread = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns), { showDeleted: true })
+    .find((t) => t.handle === commented2.thread)!;
+  assert.equal(afterRetractThread.deleted, true);
+
+  // --- rule: a question card built by markdown append (one level of list nesting), marked
+  // kind=question through the fixture kernel (no zettel_mark tool exists in this chunk) ---
+  const askerSeat = "cc/asker";
+  const beforeRule = readDir(dir);
+  const authorClient = new Client(askerSeat, beforeRule.baseJson, beforeRule.txns);
+  writeTxn(dir, authorClient.append("- Which color?\n  - red\n  - blue", "test/fixture"));
+  const afterQuestion = readDir(dir);
+  const qRows = bodyReadings(loadDoc(afterQuestion.baseJson, afterQuestion.txns));
+  const questionRow = qRows.find((r) => r.text === "Which color?")!;
+  const redRow = qRows.find((r) => r.text === "red")!;
+  const markClient = new Client(askerSeat, afterQuestion.baseJson, afterQuestion.txns);
+  writeTxn(dir, markClient.setMarkerMark(questionRow.markerOffset, "kind", "question", "test/fixture"));
+
+  const ruled = JSON.parse(await toolNamed(tools, "zettel_rule").call(
+    { record: "cards", handle: redRow.handle, seat: "cc/mcp", note: "a ruling note" }, ctx)) as
+    { ruled: string; question: string; thread: string; decidedFor: string };
+  assert.equal(ruled.ruled, redRow.handle);
+  assert.equal(ruled.question, questionRow.handle);
+  assert.equal(ruled.decidedFor, askerSeat, "the summoned seat is the question marker's minting agent");
+  const ruledThreads = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  const ruleThread = ruledThreads.find((t) => t.handle === ruled.thread);
+  assert.ok(ruleThread, "the ruling minted a thread");
+  assert.ok(
+    ruleThread!.replies.some((r) => r.blocks.some((b) => (b.objects ?? []).some((o) => o.seat === askerSeat))),
+    "the asker was summoned (as a mention object) in the ruling thread",
+  );
+
+  // rule refuses a handle with no two-hop question-parent chain.
+  await assert.rejects(
+    toolNamed(tools, "zettel_rule").call({ record: "cards", handle: blockHandle, seat: "cc/mcp" }, ctx),
+    /not an option of a question/,
+  );
+});
+
+// ── Final-review fix wave, Finding 1: zettel_reply / zettel_edit_reply must not leak the
+// model's raw parser vocabulary — a garbage handle must refuse with requireHandle's own
+// sentence (naming the door and where a real handle is printed), never
+// `parsePositionId: ...` or the island builder's own "not in doc" wording. ──────────────────
+test("zettel_reply: a garbage handle refuses with a sentence, not the parser's raw vocabulary", async () => {
+  const held = tmp("tools-reply-garbage-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "chat", seat: "cc/mcp" }, ctx);
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_reply").call(
+      { record: "chat", handle: "nonsense-thread", markdown: "hello", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.doesNotMatch(err.message, /parsePositionId/, "the position parser's vocabulary must never reach a user");
+      assert.doesNotMatch(err.message, /not in doc \(placed or unplaced\)/, "the island builder's raw refusal must never reach a user");
+      assert.match(err.message, /^reply: /, "the requireHandle sentence names the door");
+      assert.match(err.message, /zettel_read view="comments"/, "names where a real handle is printed, MCP-worded");
+      return true;
+    },
+  );
+});
+
+test("zettel_edit_reply: a garbage handle in either slot refuses with a sentence, not the parser's raw vocabulary", async () => {
+  const held = tmp("tools-edit-reply-garbage-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "cards2", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "cards2.zettel");
+  const blockHandle = growParagraph(dir, "cc/fixture", "a commentable paragraph, take two");
+  const commented = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "cards2", handle: blockHandle, text: "a first comment", seat: "cc/mcp" }, ctx)) as { thread: string };
+
+  // garbage in the thread slot
+  await assert.rejects(
+    toolNamed(tools, "zettel_edit_reply").call(
+      { record: "cards2", thread: "nonsense-thread", reply: "nonsense-reply", markdown: "x", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.doesNotMatch(err.message, /parsePositionId/);
+      assert.doesNotMatch(err.message, /not in doc \(placed or unplaced\)/);
+      assert.match(err.message, /^edit-reply: /);
+      return true;
+    },
+  );
+
+  // a valid THREAD handle where a REPLY is expected — the reply slot must refuse it as the
+  // wrong grain, not hand it to the Client verb's own parser.
+  await assert.rejects(
+    toolNamed(tools, "zettel_edit_reply").call(
+      { record: "cards2", thread: commented.thread, reply: commented.thread, markdown: "x", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.doesNotMatch(err.message, /parsePositionId/);
+      assert.doesNotMatch(err.message, /not in doc \(placed or unplaced\)/);
+      assert.match(err.message, /^edit-reply: /);
+      assert.match(err.message, /names a THREAD/);
+      return true;
+    },
+  );
+});
+
+// ── Final-review fix wave, Finding 2: a wrong-handle refusal through an MCP tool must not
+// print the held record's private directory (spec §5), and must name the MCP surface's own
+// next command rather than a CLI one. ────────────────────────────────────────────────────────
+test("a wrong-handle refusal through an MCP tool never prints the held root path, and names zettel_read view=\"handles\"", async () => {
+  const held = tmp("tools-refusal-privacy-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "secret", seat: "cc/mcp" }, ctx);
+  const dir = join(held, "secret.zettel");
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_revise").call(
+      { record: "secret", handle: "advisor/claude.999", markdown: "x", seat: "cc/mcp" }, ctx),
+    (err: Error) => {
+      assert.doesNotMatch(err.message, new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")), "must not print the held record's directory");
+      assert.match(err.message, /zettel_read view="handles"/, "must name the MCP surface's own next command");
+      return true;
+    },
+  );
+});
+
+// ── Chunk C, fix 8: export containment (fix 1) travels through the tool ─────────────────────
+test("zettel_export_record: the inside-held-root containment refusal travels the wire", async () => {
+  const held = tmp("tools-export-contain-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook2", seat: "cc/mcp" }, ctx);
+
+  // custody.exportTo (fix 1) refuses a dest that resolves INSIDE the held root -- this is not a
+  // second refusal implemented in the tool, it is the same custody-layer refusal reached through
+  // the MCP tool interface rather than the butler HTTP route.
+  const dest = join(held, "escaped.zettel");
+  await assert.rejects(
+    toolNamed(tools, "zettel_export_record").call({ record: "notebook2", dest }, ctx),
+    /inside the held root/,
+  );
+  assert.ok(!existsSync(dest), "the refused export planted nothing");
 });

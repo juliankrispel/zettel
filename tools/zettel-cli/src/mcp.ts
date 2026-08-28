@@ -1,3 +1,5 @@
+import { PKG_VERSION } from "./paths.ts";
+
 // THE MCP DOOR, HAND-ROLLED ON PURPOSE. Slice 1 speaks five JSON-RPC methods; an SDK would be
 // this repo's first runtime dependency for a protocol whose needed surface fits on one screen.
 // Transport is streamable-HTTP's degenerate case: one POST, one JSON reply, no SSE stream —
@@ -31,17 +33,27 @@ export const handleMcp = async (
   try { msg = JSON.parse(body) as typeof msg; }
   catch { return errorOf(null, -32700, "the body is not JSON"); }
   const method = typeof msg.method === "string" ? msg.method : null;
+  // ABSENT is a notification; PRESENT-BUT-WRONG-SHAPE is a malformed request. Presence, via
+  // hasOwnProperty, tells those apart -- `typeof msg.id === "string" || "number"` alone cannot,
+  // because it types an absent id and a present-but-object id the same way (both fall to
+  // `null`), and only the first of those is allowed to go unanswered under JSON-RPC's
+  // notification rule.
+  const idPresent = Object.prototype.hasOwnProperty.call(msg, "id");
   const id = typeof msg.id === "string" || typeof msg.id === "number" ? msg.id : null;
   if (method === null) return errorOf(id, -32600, "a request names its method");
   // A notification has no id and expects no answer. 202 with an empty body is the
   // streamable-HTTP shape for "heard".
-  if (id === null) return { status: 202, body: null };
+  if (!idPresent) return { status: 202, body: null };
+  // An id that IS present but is neither a string nor a number (an object, an array, a
+  // boolean, even an explicit null) is a malformed request, not a notification -- answering it
+  // with silence would swallow a caller's genuine mistake as though it had said nothing at all.
+  if (id === null) return errorOf(null, -32600, "a request id must be a string or a number");
 
   if (method === "initialize") {
     return resultOf(id, {
       protocolVersion: MCP_PROTOCOL,
       capabilities: { tools: {} },
-      serverInfo: { name: "kasten", version: "0" },
+      serverInfo: { name: "kasten", version: PKG_VERSION },
     });
   }
   if (method === "ping") return resultOf(id, {});

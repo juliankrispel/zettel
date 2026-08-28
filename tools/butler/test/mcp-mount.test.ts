@@ -63,3 +63,12 @@ test("a server started without an mcp handler refuses with a sentence", async ()
     assert.equal(res.status, 503);
   } finally { await stop(); }
 });
+
+test("the method rule outranks configuration: a GET without an mcp handler is still 405, not 503", async () => {
+  const root = tmp("mcp-405-first-"); record(join(root, "margin.zettel"));
+  const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), {});
+  try {
+    const res = await fetch(`${base}/.well-known/zettel/mcp`);
+    assert.equal(res.status, 405, "the method is wrong on every server, mcp handler or not");
+  } finally { await stop(); }
+});

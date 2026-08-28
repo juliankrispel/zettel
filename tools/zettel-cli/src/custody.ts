@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve as resolvePath } from "node:path";
+import { basename, dirname, join, resolve as resolvePath, sep } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
@@ -75,6 +75,31 @@ export const custodyHandlers = (heldRoot: string): CustodyHandlers => {
   };
 
   const exportTo = (dir: string, dest: string): ExportReceipt => {
+    // CONTAINMENT, BOTH FORMS (deferred minor from the export review): a dest that resolves
+    // inside the held root would misfile the copy as though it were held custody rather than a
+    // caller's own snapshot, and a dest inside ANY existing record's directory -- most acutely
+    // its append-only txns/ -- would plant permanent junk somewhere nothing may ever clean up.
+    const resolvedDest = resolvePath(dest);
+    const resolvedHeld = resolvePath(heldRoot);
+    if (resolvedDest === resolvedHeld || resolvedDest.startsWith(resolvedHeld + sep)) {
+      throw new Error(
+        `export refuses a destination inside the held root (${heldRoot}); the held root is the ` +
+        "host's private custody, not a place to land an export",
+      );
+    }
+    // Walk every ancestor of dest (dest itself is not supposed to exist yet -- checked below).
+    // Any ancestor holding a base.json IS an existing record's directory, regardless of which
+    // record birthed it or where it lives.
+    for (let probe = dirname(resolvedDest); ; probe = dirname(probe)) {
+      if (existsSync(join(probe, "base.json"))) {
+        throw new Error(
+          `export refuses a destination inside an existing record's directory (${probe}); ` +
+          "writing there would plant permanent junk inside an append-only record",
+        );
+      }
+      const parent = dirname(probe);
+      if (parent === probe) break; // reached the filesystem root
+    }
     if (existsSync(dest)) throw new Error(`export: ${dest} already exists; export refuses to overwrite`);
     cpSync(dir, dest, { recursive: true });
     // PROVE THE COPY, both levels: digest equality (the convergence check, ADR 015)

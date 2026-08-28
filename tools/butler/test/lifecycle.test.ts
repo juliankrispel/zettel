@@ -93,6 +93,28 @@ test("birth refuses a name already on the shelf — either custody — and a ser
   } finally { await bare.stop(); }
 });
 
+test("an oversize body to the records route arrives at the client as a 400, not a dropped connection", async () => {
+  // Row 5 of this slice's fixes: `readBody` used to `req.destroy()` in the same tick it
+  // rejected, and req/res share one socket -- destroying the request could take the response
+  // with it before the refusal was ever written. This asserts the OUTCOME a client actually
+  // sees, not the internal ordering: a real fetch() over a real socket gets a 400 body back.
+  const root = tmp("life-oversize-"); record(join(root, "margin.zettel"));
+  const held = tmp("life-oversize-held-");
+  const custody = fakeCustody(held);
+  const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), { heldRoot: held, custody });
+  try {
+    const oversize = "x".repeat(65536 + 1);
+    const res = await fetch(`${base}${RECORDS}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "n", seat: "julian", padding: oversize }),
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json() as { error: string };
+    assert.match(body.error, /body over 65536 bytes/, "the refusal sentence itself arrived, not just a dropped socket");
+  } finally { await stop(); }
+});
+
 test("export materializes a held record and refuses a file-backed one", async () => {
   const root = tmp("life-export-"); record(join(root, "margin.zettel"));
   const held = tmp("life-export-held-");
