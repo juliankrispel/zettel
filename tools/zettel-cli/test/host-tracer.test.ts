@@ -33,7 +33,7 @@ const tool = async (origin: string, name: string, args: Record<string, unknown>)
   return content;
 };
 
-test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, exports byte-faithfully", async () => {
+test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, exports byte-faithfully", { timeout: 120_000 }, async () => {
   const base = tmp("tracer-");
   const configDir = join(base, "config");
   const stateDir = join(base, "state");
@@ -86,8 +86,17 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
     });
     assert.equal(posted.status, 201, await posted.text());
 
-    // The doorbell rang for that write.
-    assert.match(await heard, /event: txn/);
+    // The doorbell rang for that write — bounded, so a regression in the SSE/fs.watch chain
+    // fails red instead of hanging the whole battery.
+    const DOORBELL_MS = 30_000;
+    const rang = await Promise.race([
+      heard,
+      new Promise<never>((_, reject) => setTimeout(
+        () => reject(new Error(`no txn doorbell frame within ${DOORBELL_MS}ms — the SSE/fs.watch chain for held records is broken`)),
+        DOORBELL_MS,
+      ).unref()),
+    ]);
+    assert.match(rang, /event: txn/);
 
     // Now the comment lands, over MCP.
     const read2 = await tool(origin, "zettel_read", { record: "notebook" });
