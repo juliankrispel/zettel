@@ -4,9 +4,11 @@ import { dirname, join } from "node:path";
 
 // WHERE THE SERVER IS -- a hint left by a running process, never a truth.
 //
-// One server per person serves every `*.zettel` under the configured roots. It binds
-// `127.0.0.1:0`, so the port is not knowable in advance and probing a range is not an answer: the
-// server writes down where it landed, and every CLI invocation reads that note.
+// One server per person serves every `*.zettel` under the configured roots. Since 2026-08-30 it
+// claims a CONFIGURED port (serve-config.ts, default 9388) rather than port 0 -- and this file
+// changes not at all: the note, not the number, is still the referee. The server writes down
+// where it actually landed, every CLI invocation reads that note, and nothing anywhere assumes
+// the configured value.
 //
 // The note is a HINT. Absence, a refused connection and a protocol mismatch are all the same
 // answer -- "no server" -- and the caller's response to all three is identical: start one. Only a

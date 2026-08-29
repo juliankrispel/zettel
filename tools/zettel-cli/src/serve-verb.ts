@@ -34,20 +34,28 @@ import { postWake } from "./wake-post.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
 import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
 
-// ONE SERVER PER PERSON, STARTED ON PURPOSE.
+// ONE SERVER PER PERSON, STARTED ON PURPOSE -- by a hand at a terminal, or by
+// the login item that a hand installed (`zettel serve install`). There is no
+// second, private way to start one, because two ways to start a server is two
+// answers to "is one already running".
 //
-// `zettel serve` is the whole of the "start a server" story: `ensureServer` spawns exactly this
-// verb, and a person who prefers a terminal they can watch runs exactly this verb. There is no
-// second, private way to start one, because two ways to start a server is two answers to "is one
-// already running".
+// LOOPBACK IS THE ACCESS CONTROL, and it is the ONLY access control. `?as=<seat>`
+// and `POST /seat/release` are unauthenticated SELF-CLAIMS -- anyone who can
+// reach the port can hold any seat and drop anyone else's. Binding 127.0.0.1 is
+// therefore not a default to be relaxed by a flag: it is the security boundary.
 //
-// LOOPBACK IS THE ACCESS CONTROL, and it is the ONLY access control. `?as=<seat>` and
-// `POST /seat/release` are unauthenticated SELF-CLAIMS -- anyone who can reach the port can hold
-// any seat and drop anyone else's. Binding 127.0.0.1 is therefore not a default to be relaxed by a
-// flag: it is the security boundary. Port 0, equally deliberately -- the OS picks, the discovery
-// file records where it landed, and nothing probes a range. A range is a fixed port wearing a
-// costume: it collides with whatever else is on the machine, and it invites a second server to
-// assume the first one's address is free.
+// THE PORT IS CONFIGURED, DEFAULT 9388 (serve.json; --port overrides; --port 0
+// keeps the old "OS picks" behaviour for tests and deliberate second instances).
+// Until 2026-08-30 this bound port 0 by conviction: "a fixed port is a costume;
+// it collides and invites a second server." Half of that conviction stands --
+// the DISCOVERY FILE, not the number, is still the referee, and no client ever
+// assumes 9388 -- but the collision fear is answered in code (the single-
+// instance check refuses/adopts with a sentence naming pid and port), and the
+// front-door ruling (docs/records-and-repos.zettel, "rung zero") measured what
+// ephemeral ports cost: no installable web app, and reader-local state (pane
+// widths, the fold, read ledgers) fragmenting across dead origins on every
+// restart. A stable origin is the ruling; the old comment was reasonable and is
+// superseded, which is different from being wrong.
 
 export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
   /** Injected by tests; the real verb serves newsprint's chrome. */
