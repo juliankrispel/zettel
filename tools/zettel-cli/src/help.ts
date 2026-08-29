@@ -540,12 +540,14 @@ export const VERBS: Record<string, VerbHelp> = {
       "started at the wake's grammar gate -- a wake that fails validation spawns\n" +
       "NOTHING, and every accepted wake is exec'd as an argv array (never a shell\n" +
       "string, never 'sh -c'), so no field can inject shell syntax.\n" +
-      "The exec template lives at --config-dir (default $XDG_CONFIG_HOME/zettel)\n" +
-      "in a file named runner.json: { \"exec\": [\"claude\", \"-p\", \"{seat}\"] }. Each\n" +
+      "The exec template lives under --config-dir (default: your Zettel config\n" +
+      "directory, ~/.config/zettel/, the same directory 'zettel seat' reads and\n" +
+      "writes) as a small config file: { \"exec\": [\"claude\", \"-p\", \"{seat}\"] }. Each\n" +
       "{recordId}/{record}/{seat}/{file}/{seq} token becomes exactly one argv\n" +
-      "element; the same fields are also exported as ZETTEL_RECORDID / ZETTEL_RECORD\n" +
-      "/ ZETTEL_SEAT / ZETTEL_FILE / ZETTEL_SEQ env vars. Default exec is\n" +
-      "[\"claude\", \"-p\"] when no runner.json is present.\n" +
+      "element; the same fields are also exported as env vars on the spawned\n" +
+      "process: recordId/record/seat/file/seq, each prefixed 'ZETTEL_' and\n" +
+      "upper-cased. Default exec is [\"claude\", \"-p\"] when no config file is\n" +
+      "present.\n" +
       "Dedupes identical (recordId, seat, file) wakes and coalesces concurrent\n" +
       "wakes for the same (recordId, seat) into the one already in flight, so a\n" +
       "host may fire on every event without tracking spawns itself.\n" +

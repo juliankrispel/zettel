@@ -1473,11 +1473,14 @@ const MAX_TURNS_ARG = PARSED.options["max-turns"] ?? null;
 // and this is that same name given a live meaning again, for a different verb.
 const RELAY_PORT_ARG = PARSED.options["port"] ?? null;
 const RELAY_STATE_DIR_ARG = PARSED.options["state-dir"] ?? null;
-// `zettel runner`'s own two options, same shape as relay's above: `port` is the same shared
-// declaration (RELAY_PORT_ARG and this both read PARSED.options["port"] — the two verbs are
-// mutually exclusive on a command line, so there is nothing to disambiguate), and `config-dir`
-// is new -- where the exec template (runner.json) is read from, injectable so tests never touch
-// the developer's real ~/.config/zettel.
+// `zettel runner`'s own two options, same shape as relay's above: `port` reads the same shared
+// `--port` declaration under its own name (RELAY_PORT_ARG and RUNNER_PORT_ARG both read
+// PARSED.options["port"] — the two verbs are mutually exclusive on a command line, so there is
+// nothing to disambiguate, but a shared variable read from two dispatch branches with different
+// error messages is a false economy), and `config-dir` is new -- where the exec template
+// (runner.json) is read from, injectable so tests never touch the developer's real
+// ~/.config/zettel.
+const RUNNER_PORT_ARG = PARSED.options["port"] ?? null;
 const RUNNER_CONFIG_DIR_ARG = PARSED.options["config-dir"] ?? null;
 const argv = PARSED.positionals;
 
@@ -1848,11 +1851,11 @@ const main = async (): Promise<void> => {
   // a caller's wake payload names, not one fixed at the command line.
   else if (verb === "runner") {
     if (dir !== undefined || rest.length > 0) usage();
-    if (RELAY_PORT_ARG !== null && !/^\d+$/.test(RELAY_PORT_ARG)) {
-      throw new Error(`zettel runner: --port must be a non-negative integer, not ${JSON.stringify(RELAY_PORT_ARG)}. Nothing was started.`);
+    if (RUNNER_PORT_ARG !== null && !/^\d+$/.test(RUNNER_PORT_ARG)) {
+      throw new Error(`zettel runner: --port must be a non-negative integer, not ${JSON.stringify(RUNNER_PORT_ARG)}. Nothing was started.`);
     }
     await cmdRunner({
-      ...(RELAY_PORT_ARG === null ? {} : { port: Number(RELAY_PORT_ARG) }),
+      ...(RUNNER_PORT_ARG === null ? {} : { port: Number(RUNNER_PORT_ARG) }),
       ...(RUNNER_CONFIG_DIR_ARG === null ? {} : { configDir: RUNNER_CONFIG_DIR_ARG }),
     });
   }

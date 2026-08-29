@@ -40,15 +40,27 @@ test("parseWake: a non-numeric seq is rejected", () => {
 // ---- cmdRunner: the daemon ------------------------------------------------
 
 // A fake spawn that records calls and never launches a process. It also lets a test hold a
-// child "running" until it chooses to fire exit (for the coalescing arm).
+// child "running" until it chooses to fire exit (for the coalescing arm) or fire error (for the
+// spawn-failure arm — real child_process.spawn fires "error", never "exit", when the binary
+// itself cannot be launched).
 const recordingSpawn = () => {
   const calls: { cmd: string; args: readonly string[] }[] = [];
   const exits: (() => void)[] = [];
+  const errors: ((err: Error) => void)[] = [];
   const fn: SpawnFn = (cmd, args) => {
     calls.push({ cmd, args });
-    return { on: (_ev, cb) => { exits.push(cb); } };
+    return {
+      on: (ev: "exit" | "error", cb: (() => void) | ((err: Error) => void)) => {
+        if (ev === "exit") exits.push(cb as () => void);
+        else errors.push(cb as (err: Error) => void);
+      },
+    };
   };
-  return { fn, calls, fireExits: () => exits.splice(0).forEach((cb) => cb()) };
+  return {
+    fn, calls,
+    fireExits: () => exits.splice(0).forEach((cb) => cb()),
+    fireErrors: () => errors.splice(0).forEach((cb) => cb(new Error("spawn ENOENT"))),
+  };
 };
 
 const post = async (origin: string, body: unknown): Promise<number> => {
@@ -91,6 +103,35 @@ test("cmdRunner: spawn is argv-array, never a shell string", async () => {
   await post(h.origin, good);
   assert.equal(sp.calls.at(0)!.cmd, "claude");              // argv[0] is the program, not "sh"
   assert.ok(!sp.calls.at(0)!.args.includes("-c"));          // not `sh -c "<string>"`
+  await h.stop();
+});
+
+test("cmdRunner: a spawn 'error' (not 'exit') clears in-flight — the seat is not wedged", async () => {
+  const sp = recordingSpawn();
+  const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
+  await post(h.origin, good);             // spawns, stays in flight
+  sp.fireErrors();                        // the binary could not be launched — "error", not "exit"
+  await post(h.origin, { ...good, file: "cc/foo.4-4.json" }); // same seat, different file
+  assert.equal(sp.calls.length, 2, "in-flight must clear on 'error' or the seat wedges forever");
+  await h.stop();
+});
+
+test("cmdRunner: 'acted' is bounded (FIFO) — an old dedupe key is eventually forgotten", async () => {
+  const sp = recordingSpawn();
+  const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
+  const CAP = 1024;
+  // One more than the cap, each a distinct (recordId,seat,file) so every post is a fresh dedupe
+  // key; fire exit after each so the seat is never coalesced-blocked.
+  for (let i = 0; i < CAP + 1; i++) {
+    await post(h.origin, { ...good, file: `cc/foo.${i}-${i}.json` });
+    sp.fireExits();
+  }
+  assert.equal(sp.calls.length, CAP + 1);
+  // The very first wake's key was evicted (FIFO, cap 1024) to make room for the (CAP+1)th, so
+  // replaying it must spawn AGAIN rather than dedupe silently — that is the observable proof the
+  // bound actually holds, since `acted` itself is private.
+  await post(h.origin, { ...good, file: "cc/foo.0-0.json" });
+  assert.equal(sp.calls.length, CAP + 2, "the oldest dedupe key should have been evicted, not remembered forever");
   await h.stop();
 });
 
