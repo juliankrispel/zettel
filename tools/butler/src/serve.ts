@@ -174,10 +174,20 @@ export interface RelayHandlers {
   readonly joinPost: (recordId: string, body: unknown) => { readonly status: number; readonly body: unknown };
   /** `GET records/<id>/joins` — every claim currently in the box. */
   readonly joinList: (recordId: string) => { readonly status: number; readonly body: unknown };
-  /** `GET records/<id>/events?cursor=N` — `{cursor, names}`: txn names landed since `cursor`, and
-   *  the cursor to poll from next. Long-poll-friendly; a wake-up signal only — catch-up is always
-   *  a manifest diff (spec §4), never a replay of missed events. */
+  /** The catch-up primitive `GET records/<id>/events` is built on: `{cursor, names}`, the txn
+   *  names landed since `cursor` and the cursor to resume from next. Synchronous and
+   *  unit-testable on its own (relay.test.ts) — the ROUTE below calls this once, on connect, for
+   *  the immediate replay, then calls `subscribe` for everything after. A wake-up signal only —
+   *  reconciliation is always a manifest diff (spec §4), never a replay of missed events. */
   readonly eventsSince: (recordId: string, cursor: number) => { readonly status: number; readonly body: unknown };
+  /** Register `onEvent` to fire with a txn's name the moment it lands in `recordId`'s mailbox
+   *  (`create`'s founding write, or a `txnPost` that reaches `valid`) — the SSE route's live-push
+   *  half, the same "publish to every open connection" shape `server.ts`'s own `/events` route
+   *  uses (`publish`/`book.clients`), scoped to one mailbox instead of one process's seats.
+   *  Returns the unsubscribe function; the route calls it from the connection's `close` handler.
+   *  A recordId with no mailbox (yet, or ever) is not an error here — nothing ever fires, and the
+   *  route itself has already 404'd via `eventsSince` before a subscription would be attempted. */
+  readonly subscribe: (recordId: string, onEvent: (name: string) => void) => () => void;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -249,6 +259,17 @@ const MCP = `${WELL_KNOWN}/mcp`;
  *  unconstructible as a document name (`shelf.ts` prunes dot-prefixed directories), so this
  *  namespace steals nothing. */
 const RELAY_RECORDS = `${WELL_KNOWN}/relay/records`;
+
+/** One SSE frame naming a landed txn — the relay's own minimal dialect (a `name` only; it moves
+ *  no bytes, `GET .../txns/<name>` does that), the same `event: <type>\ndata: <json>\n\n` shape
+ *  `server.ts`'s `eventFrame` uses for its own `/events` route. */
+const relayEventFrame = (name: string): string => `event: txn\ndata: ${JSON.stringify({ name })}\n\n`;
+
+/** How often the relay's SSE connections get a comment frame to keep an idle socket (and any
+ *  proxy between here and the caller) from deciding nothing is there — same purpose as
+ *  `server.ts`'s own per-record heartbeat, a much longer period here since a mailbox has no
+ *  lease/grace machinery counting on traffic. */
+const RELAY_SSE_HEARTBEAT_MS = 15_000;
 
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry { readonly name: string; readonly path: string; readonly root: string }
@@ -763,6 +784,13 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         const r = relay.base(recordId);
         return sendJson(res, r.status, JSON.stringify(r.body));
       }
+      // SSE, per spec §3's own words ("SSE stream of newly landed txn names, for live sync") —
+      // NOT a poll. `eventsSince` still does every byte of the actual work: it is the catch-up
+      // source (called once, here, for the immediate replay past `?cursor=`) AND stays the
+      // synchronous, unit-testable seam relay-handlers.ts's tests drive directly. This route is
+      // only transport around it, exactly as `server.ts`'s own `handleEvents` is transport
+      // around its record's state — a live txn after that is delivered through `subscribe`,
+      // never by the caller polling this route again.
       if (tail === "/events") {
         if (req.method !== "GET") {
           return sendJson(res, 405, JSON.stringify({ error: `events is a GET; ${req.method} is not answered here` }));
@@ -770,8 +798,40 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         const cursorParam = url.searchParams.get("cursor");
         const parsedCursor = cursorParam === null ? 0 : Number(cursorParam);
         const cursor = Number.isFinite(parsedCursor) && parsedCursor >= 0 ? Math.floor(parsedCursor) : 0;
-        const r = relay.eventsSince(recordId, cursor);
-        return sendJson(res, r.status, JSON.stringify(r.body));
+
+        // Answered as ordinary JSON, not SSE, when there is nothing to stream — a missing
+        // mailbox or an escaping recordId is a 404/400 a caller can read like any other relay
+        // route's refusal, not a stream that opens and then has nothing to say.
+        const initial = relay.eventsSince(recordId, cursor);
+        if (initial.status !== 200) {
+          return sendJson(res, initial.status, JSON.stringify(initial.body));
+        }
+
+        req.socket.setTimeout(0);
+        res.socket?.setTimeout(0);
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+
+        // Guarded like every other client write in this file: a socket that died between
+        // `writeHead` and here is ordinary traffic (the `close` handler below cleans up), not a
+        // throw that should take the router down.
+        const write = (frame: string): void => { try { res.write(frame); } catch { /* socket already gone */ } };
+
+        const { names } = initial.body as { readonly cursor: number; readonly names: readonly string[] };
+        for (const name of names) write(relayEventFrame(name));
+        write(": connected\n\n"); // a comment frame flushes headers immediately, same as server.ts's own route
+
+        // SUBSCRIBE AFTER THE CATCH-UP, IN THE SAME SYNCHRONOUS TICK. Nothing async separates
+        // `eventsSince` (above) from `subscribe` (here) — no `await`, no queued microtask — so no
+        // other request on this single-threaded process can land a txn in the gap between "read
+        // the snapshot" and "start listening past it." A txn is therefore delivered exactly once:
+        // in the replay above if it landed before this line, or through `onEvent` below if not.
+        const unsubscribe = relay.subscribe(recordId, (name) => write(relayEventFrame(name)));
+        const heartbeat = setInterval(() => write(": heartbeat\n\n"), RELAY_SSE_HEARTBEAT_MS);
+        req.on("close", () => {
+          clearInterval(heartbeat);
+          unsubscribe();
+        });
+        return;
       }
       if (tail === "/joins") {
         if (req.method === "GET") {

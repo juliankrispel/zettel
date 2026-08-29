@@ -6,10 +6,13 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, type ChildProcess } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
 import { Client, classifyRecord, hashOf, mintKeypair, recordIdOf, signTxnFile } from "@zettel/collaboration";
 import { relayHandlers } from "../src/relay-handlers.ts";
 import { ContainmentRefusal, defaultRelayStateRoot, makeRelayStore, type TxnFile } from "../src/relay-store.ts";
+import { serveRoots } from "../../butler/src/serve.ts";
 
 // THE RELAY'S GATE (spec §3, task-3 brief) — real files, real fold, no butler HTTP involved
 // here: tools/butler/test/relay-routes.test.ts covers the ROUTES with fakes; this file covers
@@ -59,13 +62,20 @@ const revokeBy = (
   return signTxnFile(bumped, { key: revokerKp.publicKey, revoke: { grant: grantFile, frontier } }, revokerKp.privateKeyPem);
 };
 
-/** Flips the last character of `sig`, breaking the signature while leaving valid JSON —
- *  producing a tampered-but-parseable founding file. */
+/** Flips the FIRST character of `sig`, breaking the signature while leaving valid JSON —
+ *  producing a tampered-but-parseable founding file. NOT the last character: an ed25519
+ *  signature is 64 bytes, and base64url's trailing 2-character group for a 1-byte remainder
+ *  carries only 2 significant bits in its second character — 'A' (000000) and 'B' (000001)
+ *  decode to the IDENTICAL byte there (proved empirically: `Buffer.from(x, "base64url")` is
+ *  byte-equal for both), so flipping the last character is a silent no-op tamper, caught only
+ *  by actually running this against `verifySignature` rather than assumed from the string
+ *  looking different. The first character sits in a full 4-character group and always carries
+ *  6 significant bits, so this flip is never a no-op regardless of signature length. */
 const tamperSignature = (f: TxnFile): TxnFile => ({
   name: f.name,
   json: f.json.replace(/"sig":"([^"]+)"/, (_m, sig: string) => {
-    const last = sig.at(-1)!;
-    return `"sig":"${sig.slice(0, -1)}${last === "A" ? "B" : "A"}"`;
+    const first = sig.at(0)!;
+    return `"sig":"${first === "A" ? "B" : "A"}${sig.slice(1)}"`;
   }),
 });
 
@@ -259,6 +269,73 @@ test("eventsSince: create and each landed txn advance the cursor, and it slices 
 
   const fromOne = handlers.eventsSince(recordId, 1) as { status: number; body: { cursor: number; names: readonly string[] } };
   assert.deepEqual(fromOne.body.names, [write.name]);
+});
+
+// A streamed SSE body, read chunk-by-chunk until a wanted pattern arrives, bounded by a
+// deadline — never a bare sleep. `reader.read()` itself blocks on real bytes; this is this
+// suite's `until` (see watch-verb.test.ts, watch-leave.test.ts, etc.) built on the stream's own
+// backpressure instead of a polled condition function, for the same "bounded, no blind sleep"
+// reason those use theirs.
+const sseReader = (body: ReadableStream<Uint8Array>): { waitFor: (pattern: string, ms?: number) => Promise<string> } => {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  return {
+    waitFor: async (pattern: string, ms = 5000): Promise<string> => {
+      const deadline = Date.now() + ms;
+      while (!buf.includes(pattern)) {
+        if (Date.now() >= deadline) throw new Error(`timed out waiting for ${JSON.stringify(pattern)} in:\n${buf}`);
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`stream ended before ${JSON.stringify(pattern)} arrived:\n${buf}`);
+        buf += decoder.decode(value, { stream: true });
+      }
+      return buf;
+    },
+  };
+};
+
+test("events: the REAL relay (relayHandlers + serveRoots, no fakes) pushes a landed txn to an open SSE connection with no second request", async () => {
+  const stateDir = tmp("relay-sse-real-");
+  const handlers = relayHandlers(stateDir);
+  const server: Server = serveRoots(() => ({ kind: "ok", roots: [] }), { relay: handlers });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  const origin = `http://127.0.0.1:${port}`;
+  try {
+    const founding = birthOf("julian");
+    const created = await fetch(`${origin}/.well-known/zettel/relay/records`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ base, founding: { name: founding.name, json: founding.json } }),
+    });
+    assert.equal(created.status, 201);
+    const { recordId } = await created.json() as { recordId: string };
+
+    const es = await fetch(`${origin}/.well-known/zettel/relay/records/${recordId}/events`);
+    assert.equal(es.status, 200);
+    assert.equal(es.headers.get("content-type"), "text/event-stream");
+    const stream = sseReader(es.body!);
+    // The founding's own landing replays first — proves the connection is genuinely live and
+    // caught up before the write below, so what follows can only be the LIVE push.
+    await stream.waitFor(founding.name);
+
+    const write = writeAt("julian", founder, 5, "0-1", "julian.0-1.json");
+    const posted = await fetch(`${origin}/.well-known/zettel/relay/records/${recordId}/txns`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: write.name, json: write.json }),
+    });
+    assert.equal(posted.status, 201);
+
+    // No second request against /events -- the frame has to arrive on the ALREADY-OPEN stream.
+    const buf = await stream.waitFor(write.name);
+    assert.ok(
+      buf.includes(`event: txn\ndata: ${JSON.stringify({ name: write.name })}\n\n`),
+      `expected an SSE frame naming ${write.name}, got:\n${buf}`,
+    );
+  } finally {
+    await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+  }
 });
 
 // ---- the verb, spawned for real --------------------------------------------------------------

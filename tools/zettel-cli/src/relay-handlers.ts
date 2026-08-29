@@ -47,6 +47,25 @@ const noSuchMailbox = (recordId: string): { readonly status: number; readonly bo
 export const relayHandlers = (stateRoot: string): RelayHandlers => {
   const store = makeRelayStore(stateRoot);
 
+  // LIVE PUSH (spec §3's SSE route): one subscriber set per mailbox, in memory, scoped to this
+  // process — the same "publish to every open connection" shape `server.ts`'s own `/events`
+  // route uses (`publish` writing to `book.clients`), narrowed to one recordId's listeners
+  // instead of one process's seats. Never persisted: a subscriber is a live HTTP connection
+  // (serve.ts's SSE route), and nothing durable is lost if it is gone — `eventsSince` is what a
+  // reconnecting caller catches up through, not this map.
+  const subscribers = new Map<string, Set<(name: string) => void>>();
+  const notify = (recordId: string, name: string): void => {
+    for (const onEvent of subscribers.get(recordId) ?? []) {
+      try { onEvent(name); } catch { /* one listener's own throw must not break another's delivery, or the landing itself */ }
+    }
+  };
+  const subscribe: RelayHandlers["subscribe"] = (recordId, onEvent) => {
+    const set = subscribers.get(recordId) ?? new Set();
+    set.add(onEvent);
+    subscribers.set(recordId, set);
+    return () => { set.delete(onEvent); };
+  };
+
   const create: RelayHandlers["create"] = (body) => guarded(() => {
     const founding: TxnFile = { name: body.founding.name, json: body.founding.json };
     const cls = classifyRecord([founding]);
@@ -85,6 +104,7 @@ export const relayHandlers = (stateRoot: string): RelayHandlers => {
 
     store.writeMailbox(recordId, body.base, founding);
     store.appendEvent(recordId, founding.name);
+    notify(recordId, founding.name); // a no-op today — nobody can name a recordId to subscribe to before create answers with it
     return { status: 201, body: { recordId } };
   });
 
@@ -131,6 +151,7 @@ export const relayHandlers = (stateRoot: string): RelayHandlers => {
     if (cls.valid.has(posted.name)) {
       store.writeTxn(recordId, postedFile);
       store.appendEvent(recordId, posted.name);
+      notify(recordId, posted.name);
       return { status: 201, body: { ok: true } };
     }
     const quarantine = cls.quarantined.find((q) => q.name === posted.name);
@@ -160,5 +181,5 @@ export const relayHandlers = (stateRoot: string): RelayHandlers => {
     return { status: 200, body: { cursor: events.length, names: events.slice(from) } };
   });
 
-  return { create, manifest, base, txnGet, txnPost, joinPost, joinList, eventsSince };
+  return { create, manifest, base, txnGet, txnPost, joinPost, joinList, eventsSince, subscribe };
 };
