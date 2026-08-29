@@ -10,7 +10,7 @@ import { blockReading, bodyReadings, renderBody, renderThreads, type BlockReadin
 import { findReadings, renderFindText } from "./find.ts";
 import { requireHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
-import { grantAtDoor, writeAtDoor } from "./identity-door.ts";
+import { grantAtDoor, revokeAtDoor, writeAtDoor } from "./identity-door.ts";
 import { keyFor } from "./keystore.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce } from "./sync-engine.ts";
@@ -724,6 +724,59 @@ export const zettelTools = (
       return withLock(entry.dir, () => {
         const result = grantAtDoor(ctx, identity.keysRoot)({ record, seat, grantee, key: keyArg });
         if (!result.ok) throw new Error(result.refusal);
+        return result.receipt;
+      });
+    },
+  },
+  {
+    name: "zettel_revoke",
+    description:
+      "Revoke a seat's key from a signed record's trust chain (spec §5): retires the seat's grant " +
+      "by name and sets a frontier -- the highest counter of the target's writes THIS replica " +
+      "currently holds valid (0 if none). Writes at-or-under the frontier stay valid forever, in " +
+      "every replica and arrival order; writes above it never chain-validate again, anywhere this " +
+      "revocation reaches. `seat` is the revoker -- signs the revoke; `target` is the seat being " +
+      "revoked. Authority mirrors granting: the founder revokes anyone, a non-founder revokes " +
+      "only a seat sorting strictly below their own, and any seat may revoke itself. Pushes to " +
+      "the relay when this record is already `zettel_share`'d. Revocation does not revoke " +
+      "reading -- the receipt says so.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: { type: "string" },
+        seat: { type: "string", description: "the revoker -- signs this revoke" },
+        target: { type: "string", description: "the seat being revoked" },
+      },
+      required: ["record", "seat", "target"],
+    },
+    call: async (args, ctx) => {
+      if (identity === undefined) throw new Error("this host holds no keystore; it was started without a keys root");
+      const record = asString(args, "record");
+      const seat = asString(args, "seat");
+      const target = asString(args, "target");
+      // `found` gives this door the SAME "no record named ..." sentence every other tool uses;
+      // `revokeAtDoor` re-resolves via `ctx` too (mirrors `zettel_grant`'s own pattern above),
+      // so that branch is reachable there and merely redundant, never wrong, here.
+      const entry = found(ctx, record);
+      return withLock(entry.dir, async () => {
+        const result = revokeAtDoor(ctx, identity.keysRoot)({ record, seat, target });
+        if (!result.ok) throw new Error(result.refusal);
+
+        // PUSH WHEN BOUND (spec §9): a revoke that never reaches the relay quarantines nothing
+        // there -- the mailbox only starts refusing above-frontier arrivals once this host's own
+        // sync round has pushed the revoke file out. Mirrors `zettel_share`'s own `syncOnce` call;
+        // best-effort and additive, exactly like every other `sync`-aware tool: a record with no
+        // sync root configured, or one never `zettel_share`'d, mints the revoke locally and stops
+        // there, byte-identical to every other write tool.
+        if (sync !== undefined) {
+          const { txns } = readDir(entry.dir);
+          const recordId = recordIdOf(txns);
+          const binding = recordId === null ? null : loadBinding(sync.syncRoot, recordId);
+          if (binding !== null) {
+            await syncOnce({ binding, client: relayClient(binding.relay), keysRoot: identity.keysRoot, syncRoot: sync.syncRoot });
+          }
+        }
+
         return result.receipt;
       });
     },

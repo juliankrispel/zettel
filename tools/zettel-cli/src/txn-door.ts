@@ -43,6 +43,14 @@ import type { ServeOptions } from "../../butler/src/serve.ts";
  *   door on write."
  * - Anything else (malformed JSON, an unsupported `tv`) → refused, naming why.
  */
+// UNIFORM DOOR VOICE (task-7 controller ruling, deferred from task 4's review): the relay's spam
+// gate (relay-handlers.ts's `txnPost`) has always prefixed every refusal `refused: `; this door
+// used to hand back the bare fold reason. Ruled: this door adopts the relay's prefix convention
+// FOR ALL of its refusals, not only the frontier one -- one uniform voice, so an above-frontier
+// arrival built from the same fixture and presented to both doors reads byte-identical. The fold's
+// own reason strings (identity.ts) are untouched; only this door's OWN wrapping changes.
+const refuse = (message: string): { readonly ok: false; readonly refusal: string } => ({ ok: false, refusal: `refused: ${message}` });
+
 export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn"]> =>
   (docDir, name, body) => {
     const { txns } = readDir(docDir);
@@ -53,10 +61,7 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
     if (cls.kind === "unsigned") return { ok: true, bytes: body };
 
     if (cls.kind === "malformed-signed") {
-      return {
-        ok: false,
-        refusal: `this record carries no live signed trust chain to write into (${cls.reason})`,
-      };
+      return refuse(`this record carries no live signed trust chain to write into (${cls.reason})`);
     }
 
     // cls.kind === "signed" from here down.
@@ -64,7 +69,7 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
     try {
       env = parseAnyTxn(body);
     } catch (e) {
-      return { ok: false, refusal: `identity: cannot parse the posted transaction (${(e as Error).message})` };
+      return refuse(`identity: cannot parse the posted transaction (${(e as Error).message})`);
     }
 
     // Ruling 12 (task-7 review, Important): the POSTED name and the POSTED body are
@@ -78,10 +83,7 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
     // a mismatched name refuses regardless of who is authorized.
     const expectedName = `${env.agent}.${env.range}.json`;
     if (name !== expectedName) {
-      return {
-        ok: false,
-        refusal: `identity: filename ${name} does not match its envelope's ${expectedName} — a renamed or forged file.`,
-      };
+      return refuse(`identity: filename ${name} does not match its envelope's ${expectedName} — a renamed or forged file.`);
     }
 
     if (env.tv === 0) {
@@ -89,7 +91,7 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
       const seatKey = keyFor(seat, keysRoot);
       const authorizedKeys = cls.authorized.get(seat) ?? [];
       if (!authorizedKeys.includes(seatKey.publicKey)) {
-        return { ok: false, refusal: noKeySentence(seat) };
+        return refuse(noKeySentence(seat));
       }
       const signed = signTxnFile({ name, json: body }, { key: seatKey.publicKey }, seatKey.privateKeyPem);
       return { ok: true, bytes: signed.json };
@@ -101,11 +103,11 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
     // exactly the impersonation arm, not a pass.
     const verified = verifySignature(body);
     if (!verified.ok) {
-      return { ok: false, refusal: `identity: posted transaction does not chain-validate (${verified.reason})` };
+      return refuse(`identity: posted transaction does not chain-validate (${verified.reason})`);
     }
     const authorizedKeys = cls.authorized.get(verified.env.agent) ?? [];
     if (!authorizedKeys.includes(verified.env.key)) {
-      return { ok: false, refusal: noKeySentence(verified.env.agent) };
+      return refuse(noKeySentence(verified.env.agent));
     }
 
     // A verified, authorized-key body can still be GRANT-shaped -- and a grant is more than an
@@ -116,7 +118,7 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
     // M1). Held to the SAME sentences the HTTP grant route (`grantAtDoor`) refuses with.
     if (verified.env.grant !== undefined) {
       const check = checkGrantRules(cls, verified.env.agent, verified.env.grant.seat, verified.env.grant.keys);
-      if (!check.ok) return { ok: false, refusal: check.refusal };
+      if (!check.ok) return refuse(check.refusal);
     }
 
     // THE FRONTIER (spec §5): "doors still refuse ... at both doors." Key authorization alone
@@ -136,11 +138,11 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
     // rather than asserted away, so a future divergence between this and `classifyRecord`
     // fails loudly here instead of mis-refusing with a confusing message.
     if (augmented.kind !== "signed") {
-      return { ok: false, refusal: "identity: this record carries no live signed trust chain to write into." };
+      return refuse("identity: this record carries no live signed trust chain to write into.");
     }
     if (!augmented.valid.has(name)) {
       const reason = augmented.quarantined.find((q) => q.name === name)?.reason ?? "identity: not chain-valid.";
-      return { ok: false, refusal: reason };
+      return refuse(reason);
     }
 
     return { ok: true, bytes: body };

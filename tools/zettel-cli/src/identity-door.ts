@@ -1,6 +1,6 @@
 import {
-  classifyRecord, envelopeOf, FOUNDER_EXEMPT_NOTE, nextCounterFor, parseAnyTxn, recordIdOf, signTxnFile, txnToJson,
-  type RecordClass, type TxnFile,
+  classifyRecord, envelopeOf, foundingTxnFile, FOUNDER_EXEMPT_NOTE, nextCounterFor, parseAnyTxn, rangeEnd,
+  recordIdOf, signTxnFile, txnToJson, type RecordClass, type TxnFile,
 } from "@zettel/collaboration";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { keyFor } from "./keystore.ts";
@@ -267,4 +267,159 @@ export const grantAtDoor = (
   );
   writeTxn(dir, signed);
   return { ok: true, receipt: JSON.stringify({ granted: grantee, by: granter }) };
+};
+
+// --- Revocation (spec §5, task 7): retirement-by-name (ADR 019) applied to keys. ---
+
+export interface RevokeArgs {
+  readonly record: string;
+  /** The revoker -- signs the revoke txn. */
+  readonly seat: string;
+  /** The seat being revoked. */
+  readonly target: string;
+}
+export type RevokeResult =
+  | { readonly ok: true; readonly receipt: string }
+  | { readonly ok: false; readonly refusal: string };
+
+// THE VERBATIM REVOCATION SENTENCES (spec §5, task-7 brief) -- a defect if paraphrased anywhere
+// they fire. `revokeFrontierSentence` interpolates the revoked seat and the frontier; the other
+// two are fixed prose. Every successful revoke receipt carries all three, so a caller reads the
+// honest limits of what just happened without having to go find them elsewhere: the frontier is
+// the revoker's unverifiable CLAIM (a false-low one vandalizes the reading, never the record),
+// and revocation is write-only -- reading never stops (spec §5's biggest surprise, said plainly).
+export const revokeFrontierSentence = (target: string, frontier: number): string =>
+  `revoked ${target} at frontier ${frontier}: their transactions numbered above ${frontier} are ` +
+  "quarantined everywhere this revocation reaches";
+export const revokeClaimSentence =
+  "the frontier is your claim of the highest counter you held; a false-low frontier vandalizes the reading, not the record";
+export const revokeReadForeverSentence =
+  "revocation does not revoke reading: anyone holding this record's id can read everything it ever writes; " +
+  "read-eviction needs a new record (succession) or E2E encryption (future slice)";
+
+// §5's authority rule -- "mirrors granting": the founder revokes anyone, a non-founder revokes
+// only a seat sorting strictly below their own (the SAME comparison §3a rule 1 uses), and any
+// seat may revoke itself (graceful departure) regardless of rank. Exported so a future door
+// (an HTTP revoke route, mirroring `checkGrantRules`'s relationship to `grantAtDoor`/`POST /txn`)
+// can hold a revoke-shaped body to the identical bar instead of growing its own copy.
+export const checkRevokeRules = (
+  cls: SignedRecordClass,
+  revoker: string,
+  target: string,
+): { readonly ok: true } | { readonly ok: false; readonly refusal: string } => {
+  const isFounder = revoker === cls.founder;
+  const isSelf = target === revoker;
+  if (!isFounder && !isSelf && !(target < revoker)) {
+    return {
+      ok: false,
+      refusal:
+        `revoke: ${revoker} cannot revoke ${target} — ${target} does not sort strictly below ${revoker}, ` +
+        `and ${revoker} is neither the founder nor revoking themselves (spec §5: authority mirrors granting ` +
+        "— the founder revokes anyone, a non-founder revokes only seats sorting strictly below their own, " +
+        "and self-revocation is always allowed).",
+    };
+  }
+  return { ok: true };
+};
+
+/** The chain-valid grant filename retiring `seat`'s admission -- the founding txn itself when
+ *  `seat` is the founder (their "grant" IS the founding self-grant), else the one `cls.valid` tv:1
+ *  file whose `grant.seat === seat`. `null` when no such file exists: never granted, or the
+ *  record carries no chain to search at all. */
+const grantFileFor = (cls: SignedRecordClass, txns: readonly TxnFile[], seat: string): string | null => {
+  if (seat === cls.founder) {
+    const founding = foundingTxnFile(txns);
+    return founding === null ? null : founding.name;
+  }
+  for (const t of txns) {
+    if (!cls.valid.has(t.name)) continue;
+    let env: ReturnType<typeof parseAnyTxn>;
+    try { env = parseAnyTxn(t.json); } catch { continue; }
+    if (env.tv === 1 && env.grant !== undefined && env.grant.seat === seat) return t.name;
+  }
+  return null;
+};
+
+/** `frontier = max(rangeEnd(range))` over every file `seat` itself signed that is currently
+ *  chain-valid in THIS replica (spec §5: "the highest counter of the revoked seat's writes the
+ *  revoker's replica held at revocation time") -- 0 when `seat` holds no valid file at all. This
+ *  is a claim, not a proof: the revoker's own local view, unverifiable by construction. */
+const frontierFor = (cls: SignedRecordClass, txns: readonly TxnFile[], seat: string): number => {
+  let max = 0;
+  for (const t of txns) {
+    if (!cls.valid.has(t.name)) continue;
+    let env: ReturnType<typeof parseAnyTxn>;
+    try { env = parseAnyTxn(t.json); } catch { continue; }
+    if (env.agent !== seat) continue;
+    const end = rangeEnd(env.range);
+    if (end > max) max = end;
+  }
+  return max;
+};
+
+// THE REVOKE DOOR (spec §5, task 7). Same curry shape as `grantAtDoor` -- `(ctx, keysRoot) =>
+// (args) => result` -- so `zettel_revoke`'s MCP tool is the one caller today, and any future
+// HTTP revoke surface could be a second without a second refusal ladder.
+export const revokeAtDoor = (
+  ctx: { readonly resolveDir: (name: string) => { readonly dir: string } | null },
+  keysRoot: string,
+) => (args: RevokeArgs): RevokeResult => {
+  const entry = ctx.resolveDir(args.record);
+  if (entry === null) return { ok: false, refusal: `no record named ${JSON.stringify(args.record)} on this shelf` };
+  const dir = entry.dir;
+  const revoker = args.seat;
+  const target = args.target;
+
+  const { txns } = readDir(dir);
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed") {
+    return {
+      ok: false,
+      refusal: `revoke: ${JSON.stringify(args.record)} carries no live signed trust chain to revoke from`,
+    };
+  }
+
+  // Authority BEFORE minting (spec §5): founder / strictly-below / self.
+  const rankCheck = checkRevokeRules(cls, revoker, target);
+  if (!rankCheck.ok) return rankCheck;
+
+  // The revoker must itself hold a granted key in THIS record -- a revoked (or never-granted)
+  // seat cannot revoke either, mirroring `grantAtDoor`'s own granter-holds-a-key check.
+  const revokerKeys = cls.authorized.get(revoker) ?? [];
+  const revokerKey = keyFor(revoker, keysRoot);
+  if (!revokerKeys.includes(revokerKey.publicKey)) {
+    return { ok: false, refusal: noKeySentence(revoker) };
+  }
+
+  const grantFile = grantFileFor(cls, txns, target);
+  if (grantFile === null) {
+    return { ok: false, refusal: `revoke: ${target} holds no chain-valid grant in this record to revoke` };
+  }
+
+  const frontier = frontierFor(cls, txns, target);
+
+  const names = txns.map((t) => t.name);
+  const range = String(nextCounterFor(names, revoker));
+  const carrier = envelopeOf({ ops: [], meta: { agent: revoker, origin: "revoke" } }, range, "revoke/mcp", {
+    seq: nextSeq(txns),
+    time: Date.now(),
+  });
+  const unsigned: TxnFile = { name: `${revoker}.${range}.json`, json: txnToJson(carrier) };
+  const signed = signTxnFile(
+    unsigned,
+    { key: revokerKey.publicKey, revoke: { grant: grantFile, frontier } },
+    revokerKey.privateKeyPem,
+  );
+  writeTxn(dir, signed);
+  return {
+    ok: true,
+    receipt: JSON.stringify({
+      revoked: target,
+      by: revoker,
+      frontier,
+      frontierSentence: revokeFrontierSentence(target, frontier),
+      claimSentence: revokeClaimSentence,
+      readForeverSentence: revokeReadForeverSentence,
+    }),
+  };
 };

@@ -10,6 +10,30 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.46.0
+
+- New MCP tool **`zettel_revoke({ record, seat, target })`** (spec:
+  `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §5): revokes `target`'s key from a
+  signed record's trust chain. `seat` is the revoker — signs the revoke; `target` is the seat
+  being revoked. Resolves `target`'s chain-valid grant by name (retirement-by-name, ADR 019; the
+  founding txn itself when `target` is the founder), computes `frontier = max(rangeEnd(range))`
+  over every file `target` itself signed that is currently chain-valid in this replica (0 if
+  none), and refuses BEFORE minting when the acting seat lacks authority: authority mirrors
+  granting — the founder revokes anyone, a non-founder revokes only a seat sorting strictly below
+  their own, and any seat may revoke itself. Pushes to the relay when the record is already
+  `zettel_share`'d. The receipt carries three verbatim sentences: the frontier itself ("revoked
+  &lt;seat&gt; at frontier &lt;N&gt;: their transactions numbered above &lt;N&gt; are quarantined
+  everywhere this revocation reaches"), the honest limit on the frontier as a claim ("the frontier
+  is your claim of the highest counter you held; a false-low frontier vandalizes the reading, not
+  the record"), and the read-forever property revocation does NOT touch ("revocation does not
+  revoke reading: anyone holding this record's id can read everything it ever writes;
+  read-eviction needs a new record (succession) or E2E encryption (future slice)").
+- The host's `POST /txn` door (`acceptTxn`, spec §4/§5) now prefixes every refusal `refused: `,
+  matching the relay's own spam gate convention — a controller ruling deferred from task 4's
+  review: the two doors' refusal text for the identical above-frontier arrival is now
+  byte-identical. Any caller that inspected this door's refusal text verbatim (rather than
+  matching a substring) needs the new prefix; the fold's own reason strings are unchanged.
+
 ## 0.45.0
 
 - New MCP tools **`zettel_invite({ record, seat })`** and **`zettel_join({ blob, name? })`** (spec:

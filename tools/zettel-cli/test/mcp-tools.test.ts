@@ -728,6 +728,152 @@ test("zettel_append: an ungranted seat's write is refused at the door with the n
   assert.equal(readDir(dir).txns.length, before, "a refused write mints nothing");
 });
 
+// ── Task 7: `zettel_revoke` and the unified door sentences (spec §5) ────────────────────────
+//
+// `signedRecord`'s founder is always "julian" in this section; a granted member's writes are
+// crafted directly (Client + signTxnFile, a forced range) rather than through `zettel_append`, so
+// each test can PIN the exact frontier number instead of asserting merely "some positive number" —
+// mirrors `relay.test.ts`'s and `txn-door.test.ts`'s own `writeAt` fixture idiom.
+const writeAtRange = (
+  baseJson: string, txns: readonly { name: string; json: string }[],
+  seat: string, key: { publicKey: string; privateKeyPem: string }, range: string, text: string,
+): { name: string; json: string } => {
+  const f = new (Client)(seat, baseJson, txns).append(text, "test/revoke", 0);
+  const edited = f.json.replace(/"range":"[^"]*"/, `"range":"${range}"`);
+  return signTxnFile({ name: f.name.replace(/\.[^.]+\.json$/, `.${range}.json`), json: edited }, { key: key.publicKey }, key.privateKeyPem);
+};
+
+test("zettel_revoke: the founder revokes a granted member; frontier is pinned from the fixture, and the receipt carries all three verbatim sentences", async () => {
+  const held = tmp("tools-revoke-founder-");
+  const keysRoot = tmp("tools-revoke-founder-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust-revoke", "julian");
+
+  await toolNamed(tools, "zettel_grant").call({ record: "trust-revoke", seat: "julian", grantee: "nik" }, ctx);
+
+  // nik writes two txns at FORCED ranges "0-2" and "3-5" -- the frontier this fixture demands is
+  // exactly 5, the higher of the two `rangeEnd`s, never merely "some positive number."
+  const nikKey = keyFor("nik", keysRoot);
+  const { baseJson: b1, txns: t1 } = readDir(dir);
+  const w1 = writeAtRange(b1, t1, "nik", nikKey, "0-2", "nik's first line");
+  writeTxn(dir, w1);
+  const { baseJson: b2, txns: t2 } = readDir(dir);
+  const w2 = writeAtRange(b2, t2, "nik", nikKey, "3-5", "nik's second line");
+  writeTxn(dir, w2);
+  assert.equal(rangeEnd("3-5"), 5, "fixture sanity: the pinned frontier is 5");
+
+  const before = readDir(dir).txns.length;
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_revoke").call(
+    { record: "trust-revoke", seat: "julian", target: "nik" }, ctx)) as {
+      revoked: string; by: string; frontier: number;
+      frontierSentence: string; claimSentence: string; readForeverSentence: string;
+    };
+  assert.equal(receipt.revoked, "nik");
+  assert.equal(receipt.by, "julian");
+  assert.equal(receipt.frontier, 5, "the pinned frontier, computed from the local replica");
+  assert.equal(readDir(dir).txns.length, before + 1, "the revoke minted exactly one new file");
+
+  // THE THREE VERBATIM SENTENCES (task-7 brief) -- byte-matched, never paraphrased.
+  assert.equal(
+    receipt.frontierSentence,
+    "revoked nik at frontier 5: their transactions numbered above 5 are quarantined everywhere this revocation reaches",
+  );
+  assert.equal(
+    receipt.claimSentence,
+    "the frontier is your claim of the highest counter you held; a false-low frontier vandalizes the reading, not the record",
+  );
+  assert.equal(
+    receipt.readForeverSentence,
+    "revocation does not revoke reading: anyone holding this record's id can read everything it ever writes; " +
+    "read-eviction needs a new record (succession) or E2E encryption (future slice)",
+  );
+
+  // The record itself agrees: nik is revoked at frontier 5 in the fold, naming the SAME grant
+  // txn `zettel_grant` minted above; the two writes at (0-2, 3-5) stay valid forever (at-or-
+  // under), and nothing above 5 exists yet to fall.
+  const after = readDir(dir).txns;
+  const cls = classifyRecord(after);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  const revokedInfo = cls.revoked.get("nik");
+  assert.equal(revokedInfo?.frontier, 5);
+  assert.equal(revokedInfo?.by, "julian");
+  assert.ok(revokedInfo !== undefined && after.some((t) => t.name === revokedInfo.grant), "revoked.grant names a real file in the record");
+  assert.equal(cls.quarantined.length, 0, `nothing should quarantine yet: ${JSON.stringify(cls.quarantined)}`);
+});
+
+test("zettel_revoke: a non-founder revoking a higher-sorting seat is refused with the rank sentence, and mints nothing", async () => {
+  const held = tmp("tools-revoke-rank-");
+  const keysRoot = tmp("tools-revoke-rank-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust-revoke-rank", "julian");
+
+  await toolNamed(tools, "zettel_grant").call({ record: "trust-revoke-rank", seat: "julian", grantee: "nik" }, ctx);
+  await toolNamed(tools, "zettel_grant").call({ record: "trust-revoke-rank", seat: "julian", grantee: "zz" }, ctx);
+  const before = readDir(dir).txns.length;
+
+  // "zz" does not sort strictly below "nik" -- nik has no authority to revoke it, and nik is not
+  // the founder, and this is not a self-revoke.
+  await assert.rejects(
+    toolNamed(tools, "zettel_revoke").call({ record: "trust-revoke-rank", seat: "nik", target: "zz" }, ctx),
+    (err: Error) => {
+      assert.match(err.message, /revoke:/);
+      assert.match(err.message, /rank rule|does not sort strictly below/);
+      return true;
+    },
+  );
+  assert.equal(readDir(dir).txns.length, before, "a refused revoke mints nothing");
+  const cls = classifyRecord(readDir(dir).txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.revoked.size, 0, "zz was never actually revoked");
+});
+
+test("zettel_revoke: self-revoke succeeds even for a non-founder member", async () => {
+  const held = tmp("tools-revoke-self-");
+  const keysRoot = tmp("tools-revoke-self-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust-revoke-self", "julian");
+
+  await toolNamed(tools, "zettel_grant").call({ record: "trust-revoke-self", seat: "julian", grantee: "nik" }, ctx);
+
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_revoke").call(
+    { record: "trust-revoke-self", seat: "nik", target: "nik" }, ctx)) as { revoked: string; by: string; frontier: number };
+  assert.equal(receipt.revoked, "nik");
+  assert.equal(receipt.by, "nik");
+  assert.equal(receipt.frontier, 0, "nik held no valid writes at all -- frontier is 0");
+
+  const cls = classifyRecord(readDir(dir).txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.revoked.get("nik")?.by, "nik");
+});
+
+test("zettel_revoke: the founder self-revoking does not unfound the record", async () => {
+  const held = tmp("tools-revoke-founder-self-");
+  const keysRoot = tmp("tools-revoke-founder-self-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust-revoke-founder-self", "julian");
+
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_revoke").call(
+    { record: "trust-revoke-founder-self", seat: "julian", target: "julian" }, ctx)) as { revoked: string; by: string };
+  assert.equal(receipt.revoked, "julian");
+
+  const cls = classifyRecord(readDir(dir).txns);
+  assert.equal(cls.kind, "signed", "the founding txn's own validity is untouched by a self-revoke");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.founder, "julian");
+});
+
+test("zettel_revoke: revoking a seat that holds no chain-valid grant is refused, mints nothing", async () => {
+  const held = tmp("tools-revoke-nomember-");
+  const keysRoot = tmp("tools-revoke-nomember-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust-revoke-nomember", "julian");
+  const before = readDir(dir).txns.length;
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_revoke").call({ record: "trust-revoke-nomember", seat: "julian", target: "ghost" }, ctx),
+    /revoke:.*ghost holds no chain-valid grant/,
+  );
+  assert.equal(readDir(dir).txns.length, before, "a refused revoke mints nothing");
+});
+
 test("zettel_comment on a signed record: comment + reply both land tv:1 and chain-valid on disk", async () => {
   const held = tmp("tools-grant-comment-");
   const keysRoot = tmp("tools-grant-comment-keys-");
@@ -1301,6 +1447,63 @@ test(
       assert.ok(landed, "the directly-posted txn never landed on this server's own disk");
     } finally {
       if (stop) await stop();
+      await relay.stop();
+    }
+  },
+);
+
+// ── Task 7: `zettel_revoke` pushes to the relay when bound (spec §9), live in-process ───────
+test(
+  "zettel_revoke: pushes the revoke to the relay when already shared, and the relay's spam gate then refuses an above-frontier arrival — proved against a live in-process relay",
+  async () => {
+    const held = tmp("tools-revoke-push-");
+    const keysRoot = tmp("tools-revoke-push-keys-");
+    const syncRoot = tmp("tools-revoke-push-sync-");
+    const custody = custodyHandlers(held, { keysRoot });
+    const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+    const ctx = ctxOver(held);
+
+    custody.birth("pushed", "julian");
+    const dir = join(held, "pushed.zettel");
+    await toolNamed(tools, "zettel_grant").call({ record: "pushed", seat: "julian", grantee: "nik" }, ctx);
+
+    // nik writes at a FORCED range "0-2" so the frontier this test pins is deterministic.
+    const nikKey = keyFor("nik", keysRoot);
+    const { baseJson, txns } = readDir(dir);
+    writeTxn(dir, writeAtRange(baseJson, txns, "nik", nikKey, "0-2", "nik's line"));
+
+    const relay = await startRelay("tools-revoke-push-relay-");
+    try {
+      // Share EVERYTHING that exists so far (founding, grant, nik's write) to the relay.
+      const shareReceipt = JSON.parse(await toolNamed(tools, "zettel_share").call(
+        { record: "pushed", relay: relay.origin }, ctx)) as { recordId: string; pushed: string[] };
+      const recordId = shareReceipt.recordId;
+
+      const revokeReceipt = JSON.parse(await toolNamed(tools, "zettel_revoke").call(
+        { record: "pushed", seat: "julian", target: "nik" }, ctx)) as { revoked: string; frontier: number };
+      assert.equal(revokeReceipt.revoked, "nik");
+      assert.equal(revokeReceipt.frontier, 2, "the pinned frontier, computed from nik's forced-range write");
+
+      // THE PUSH (spec §9): the revoke file must already be on the relay -- no separate
+      // `zettel_share` or sync call was made after `zettel_revoke` returned.
+      const { txns: landed } = readDir(dir);
+      const revokeFile = landed.find((t) => {
+        try { return (JSON.parse(t.json) as { revoke?: unknown }).revoke !== undefined; } catch { return false; }
+      });
+      assert.ok(revokeFile, "the revoke txn landed locally");
+      const manifest = await relayClient(relay.origin).manifest(recordId);
+      assert.equal(manifest.status, 200);
+      const names = (manifest.body as { manifest: { name: string }[] }).manifest.map((m) => m.name);
+      assert.ok(names.includes(revokeFile!.name), "the revoke txn reached the relay WITHOUT any further sync call");
+
+      // THE RELAY'S OWN GATE NOW REFUSES an above-frontier arrival for nik, quoting the same
+      // frontier fragment the host door uses (task-1's fragment, verbatim).
+      const { baseJson: b2, txns: t2 } = readDir(dir);
+      const above = writeAtRange(b2, t2, "nik", nikKey, "3-3", "above the frontier");
+      const relayDecision = await relayClient(relay.origin).postTxn(recordId, { name: above.name, json: above.json });
+      assert.equal(relayDecision.status, 403);
+      assert.match((relayDecision.body as { error: string }).error, /revoked at frontier 2: range ends above it/);
+    } finally {
       await relay.stop();
     }
   },
