@@ -71,11 +71,12 @@ export const writeAtDoor = (
   seat: string,
   txns: readonly TxnFile[],
   identity?: { readonly keysRoot: string },
-  sync?: { readonly syncRoot: string },
+  sync?: { readonly syncRoot: string; readonly onWrote?: (dir: string) => void },
 ): void => {
   const cls = classifyRecord(txns);
   if (cls.kind === "unsigned") {
     writeTxn(dir, file);
+    sync?.onWrote?.(dir);
     return;
   }
   const seatKey = identity === undefined ? null : keyFor(seat, identity.keysRoot);
@@ -84,7 +85,28 @@ export const writeAtDoor = (
     const pending = cls.kind === "signed" ? pendingSentenceIfJoined(cls, seat, txns, sync) : undefined;
     throw new Error(pending ?? noKeySentence(seat));
   }
-  writeTxn(dir, signTxnFile(file, { key: seatKey.publicKey }, seatKey.privateKeyPem));
+  const signed = signTxnFile(file, { key: seatKey.publicKey }, seatKey.privateKeyPem);
+
+  // THE FRONTIER (I2, final review): key authorization alone answers "is this seat CURRENTLY
+  // granted at all" — it says nothing about a REVOKED seat's writes above the revoker's frontier.
+  // Revocation does not remove a seat from `authorized` (identity.ts: a revoked seat's
+  // at-or-under-frontier writes stay valid forever, in every replica) — so, unguarded, a revoked
+  // seat's above-frontier write passed the check above and landed as permanently-quarantined
+  // landfill, re-offered to the relay on every sync round. Mirrors the SAME set-level check
+  // `txn-door.ts`'s `acceptTxn` and the relay's spam gate (relay-handlers.ts) both already run:
+  // fold the bytes about to be written TOGETHER with the existing set, and refuse here — before
+  // anything touches disk — rather than let a later read discover it.
+  const augmented = classifyRecord([...txns, { name: signed.name, json: signed.json }]);
+  if (augmented.kind !== "signed") {
+    throw new Error("identity: this record carries no live signed trust chain to write into.");
+  }
+  if (!augmented.valid.has(signed.name)) {
+    const reason = augmented.quarantined.find((q) => q.name === signed.name)?.reason ?? "identity: not chain-valid.";
+    throw new Error(reason);
+  }
+
+  writeTxn(dir, signed);
+  sync?.onWrote?.(dir);
 };
 
 export interface GrantArgs {
@@ -187,6 +209,13 @@ const nextSeq = (txns: readonly TxnFile[]): number => {
 export const grantAtDoor = (
   ctx: { readonly resolveDir: (name: string) => { readonly dir: string } | null },
   keysRoot: string,
+  // I1 (final review): the doorbell used to fire from exactly one door (`POST /txn`'s own
+  // `wrappedAcceptTxn`, serve-verb.ts) — an MCP `zettel_grant` wrote straight to disk and
+  // returned, so a grant minted through MCP never propagated until an unrelated raw write or a
+  // restart happened. Optional and additive, exactly like `writeAtDoor`'s own `sync` param: every
+  // caller that passes none (every pre-existing test, and any grant door with no sync root
+  // configured) sees byte-identical behavior to before this fix.
+  sync?: { readonly onWrote?: (dir: string) => void },
 ) => (args: GrantArgs): GrantResult => {
   const entry = ctx.resolveDir(args.record);
   if (entry === null) return { ok: false, refusal: `no record named ${JSON.stringify(args.record)} on this shelf` };
@@ -266,6 +295,7 @@ export const grantAtDoor = (
     granterKey.privateKeyPem,
   );
   writeTxn(dir, signed);
+  sync?.onWrote?.(dir);
   return { ok: true, receipt: JSON.stringify({ granted: grantee, by: granter }) };
 };
 

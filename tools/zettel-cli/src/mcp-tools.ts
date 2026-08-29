@@ -17,7 +17,7 @@ import { syncOnce } from "./sync-engine.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { loadBinding, saveBinding, type SyncBinding } from "./sync-state.ts";
 import {
-  joinHeldDir, mintInvite, parseInvite, pendingSeatsFor, redeemPayload, tokenHashOf,
+  joinHeldDir, mintInvite, parseInvite, pendingSeatsFor, redeemPayload,
 } from "./invite.ts";
 import type { CustodyHandlers } from "./custody.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
@@ -233,7 +233,15 @@ const syncBlockFor = (
 export const zettelTools = (
   custody: CustodyHandlers | null,
   identity?: { readonly keysRoot: string },
-  sync?: { readonly syncRoot: string; readonly onShared?: (binding: SyncBinding) => void },
+  sync?: {
+    readonly syncRoot: string;
+    readonly onShared?: (binding: SyncBinding) => void;
+    /** I1 (final review): fired after a write actually LANDS through `writeAtDoor`/`grantAtDoor`
+     *  — `serve-verb.ts`'s real wiring is the SAME `bindingForDir` + `queueMicrotask(runSync)`
+     *  shape `wrappedAcceptTxn` (`POST /txn`'s own doorbell) already uses, so an MCP write now
+     *  rings the identical bell a raw wire write always has. */
+    readonly onWrote?: (dir: string) => void;
+  },
 ): readonly McpTool[] => [
   {
     name: "zettel_list_records",
@@ -722,7 +730,7 @@ export const zettelTools = (
       // through `found`), so that branch is reachable there and merely redundant, never wrong, here.
       const entry = found(ctx, record);
       return withLock(entry.dir, () => {
-        const result = grantAtDoor(ctx, identity.keysRoot)({ record, seat, grantee, key: keyArg });
+        const result = grantAtDoor(ctx, identity.keysRoot, sync && { onWrote: sync.onWrote })({ record, seat, grantee, key: keyArg });
         if (!result.ok) throw new Error(result.refusal);
         return result.receipt;
       });
@@ -896,8 +904,8 @@ export const zettelTools = (
             "own host may mint invites (this slice's countersign loop signs with the founder's key)",
           );
         }
-        const { blob, tokenHash } = mintInvite({ binding, seat: inviteeSeat, granterSeat: cls.founder, files: txns });
-        saveBinding(sync.syncRoot, { ...binding, pendingInvites: [...binding.pendingInvites, { seat: inviteeSeat, tokenHash }] });
+        const { blob, secret } = mintInvite({ binding, seat: inviteeSeat, granterSeat: cls.founder, files: txns });
+        saveBinding(sync.syncRoot, { ...binding, pendingInvites: [...binding.pendingInvites, { seat: inviteeSeat, secret }] });
         // THE VERBATIM POSSESSION SENTENCE (spec §6, Julian's binding amendment) -- a defect if
         // paraphrased: whoever holds this blob IS the invitee, said plainly, in the receipt.
         return JSON.stringify({
@@ -995,7 +1003,7 @@ export const zettelTools = (
       // `pendingSeatsFor` simply stops matching it.
       const binding: SyncBinding = {
         recordId: invite.recordId, relay: invite.relay, dir, collisions: [],
-        pendingInvites: [{ seat: invite.seat, tokenHash: tokenHashOf(invite.secret) }],
+        pendingInvites: [{ seat: invite.seat, secret: invite.secret }],
       };
       saveBinding(sync.syncRoot, binding);
       sync.onShared?.(binding);

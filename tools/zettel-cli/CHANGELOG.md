@@ -10,6 +10,47 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.47.0
+
+- **Security fix (Critical, final-review C1):** `zettel_join`'s redeem claim no longer carries the
+  invite's raw one-time secret. The relay's join box is readable by anyone holding a record's
+  (public) id — that is spec §3's own design — and the box previously stored the secret verbatim,
+  so reading it handed out a usable credential; a flood past the box's 64-entry cap could then
+  evict the honest claim and let a forged claim win the countersign. `redeemPayload` now posts a
+  key-bound `proof = sha256(secret + "\n" + pubkey)`, computed over the invitee's own posted public
+  key; the inviter's host keeps the raw secret (never posted) and recomputes the identical proof
+  over whatever pubkey a claim carries. A caller that inspected a join claim's wire shape directly
+  (rather than through `zettel_join`/`zettel_invite`) needs to unlearn `{ token, seat, pubkey }` —
+  it is now `{ proof, seat, pubkey }`. The joins box still evicts oldest-first past the cap
+  (unchanged): a flood can still displace a pending claim (the existing pending-sentence remedy —
+  "redeem the invite again" — still applies), but it can no longer hijack one, because a replayed
+  proof only ever validates for the specific pubkey it was computed over.
+- **Fix (Important, final-review I1):** the sync doorbell now fires from every write door, not
+  only `POST /txn`. Every MCP write tool (`writeAtDoor`) and `zettel_grant` (`grantAtDoor`) now
+  push a shared, already-`zettel_share`'d record to its relay on their own success path — before
+  this, an agent host that only ever spoke MCP propagated nothing until an unrelated raw
+  `POST /txn` or a server restart happened. Separately, the countersign loop (spec §6) now also
+  runs on an independent, bounded timer (`zettel serve`'s new internal `countersignPollMs`, real
+  default 3000ms) whenever a binding carries a pending invite — before this, an inviter's host
+  that wrote nothing of its own could deadlock a join forever, because a join posts no txn and so
+  triggers no SSE event either.
+- **Fix (Important, final-review I2):** the frontier (spec §5: a revoked seat's above-frontier
+  writes never chain-validate again) is now enforced on all three write paths, not one. The host
+  door's `POST /txn` `tv:0` branch used to sign a posted body and answer 201 before the frontier
+  check ran; `writeAtDoor` (every MCP write tool's path) ran no set-level frontier check at all,
+  because a revoked seat is still `authorized` — revocation is frontier-scoped, not
+  de-authorization. Both now refuse an above-frontier write with the fold's own reason before
+  anything lands, matching the relay's spam gate and the `tv:1` `POST /txn` path, which already
+  enforced this.
+- **Fix (Important, final-review I3):** joining a record no longer risks minting a key under the
+  founder's seat name inside the joiner's own keystore. `zettel_join` keeps a local mirror of its
+  own pending claim (unchanged, spec §6), which made the joiner's own countersign loop
+  indistinguishable from the inviter's and, every sync round, forever, called `keyFor` for the
+  founder's seat — which mints on first use. The countersign loop now checks (via the new
+  `hasKeyFor`, `keystore.ts`) whether this host already holds a key file for the record's founder
+  *before* ever calling `keyFor` for it; only the actual founder's host ever does, so a non-founder
+  host's countersign attempt now skips out before anything is minted.
+
 ## 0.46.0
 
 - New MCP tool **`zettel_revoke({ record, seat, target })`** (spec:

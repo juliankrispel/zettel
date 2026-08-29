@@ -13,7 +13,7 @@ export interface SyncBinding {
   readonly relay: string;
   readonly dir: string;
   readonly collisions: readonly { readonly name: string; readonly hereHash: string; readonly thereHash: string }[];
-  readonly pendingInvites: readonly { readonly seat: string; readonly tokenHash: string }[];
+  readonly pendingInvites: readonly { readonly seat: string; readonly secret: string }[];
 }
 
 /** `$XDG_DATA_HOME/zettel/sync`, else `~/.local/share/zettel/sync` — a plain constant (Task 4's

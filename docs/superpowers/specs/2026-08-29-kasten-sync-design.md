@@ -189,14 +189,35 @@ goes one step beyond the ruling as given):
   consequence legible at mint is Kasten's.
 - **Redeem** — `zettel_join(blob)`: the invitee's Kasten fetches base + manifest by id
   (readable immediately — the id is the read capability), mints a fresh keypair for the
-  promised seat in its own keystore, and posts `{token, seat, pubkey}` to the joins box.
-  Keys never leave either host; only the public key travels.
+  promised seat in its own keystore, and posts `{proof, seat, pubkey}` to the joins
+  box — **never the secret itself** (fix-wave amendment, C1). `proof = sha256(secret +
+  "\n" + pubkey)`, computed over the invitee's own freshly-minted PUBLIC key; the
+  private half never leaves either host. Because the joins box is served to anyone
+  holding the record's (public) id — the same read capability spec §3 grants by
+  design — a claim carrying the raw secret would have made *reading* that box a way to
+  *mint* a write seat: whoever read it could repost the secret under their own key and
+  win the countersign instead of the real invitee. A proof closes that: it is a
+  one-way digest bound to one specific pubkey, so reading or replaying it under a
+  *different* pubkey can never reproduce a match.
 - **Countersign** — the inviter's host, on seeing the join-request (SSE while online,
-  catch-up poll otherwise), verifies the token against its stored hash, re-checks §3a,
-  signs a real grant txn with the inviter's own key, and pushes it. **Auto-grant, but
-  the grant is still the inviter's signature** — the trust chain never contains a
-  machine-only link. The token is single-use: countersigning discards the stored hash,
-  and a second redemption finds nothing to match.
+  catch-up poll otherwise, or an independent bounded timer while any invite is
+  pending — fix-wave amendment, I1), recomputes the identical proof over each
+  candidate's stored secret (kept only on the inviter's own host — it never left
+  it) and the claim's posted pubkey, re-checks §3a, signs a real grant txn with the
+  inviter's own key, and pushes it. **Auto-grant, but the grant is still the
+  inviter's signature** — the trust chain never contains a machine-only link. The
+  secret is single-use: countersigning discards the stored secret, and a second
+  redemption finds nothing to match.
+- **Possession is identity, still — but bounded to a key, not a seat.** Interception
+  still means the interceptor can join *as themselves*: holding the blob (and so the
+  secret) lets them post a valid proof over *their own* pubkey and be granted the
+  promised seat under their own key. What the fix-wave amendment removes is the
+  stronger, unintended reading a raw-secret relay accidentally created — that
+  merely *reading the joins box* (no blob required) was enough to *hijack* the
+  named seat away from whoever had legitimately redeemed it first. The invite
+  receipt's own sentence ("anyone holding this invite can claim the seat <name>;
+  send it over a channel you trust") stays exactly as honest as it always was:
+  holding the blob is still holding the seat's admission.
 - **The pending state is visible and honest, not a spinner.** The join completes only
   when the inviter's host is next online to countersign — an invite redeemed while the
   inviter sleeps stays pending until they wake, and Kasten says so. The state is

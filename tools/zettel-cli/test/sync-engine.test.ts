@@ -145,7 +145,7 @@ test("sync-state: loadBinding/saveBinding/listBindings roundtrip", () => {
   const bindingB: SyncBinding = {
     recordId: "def", relay: "http://localhost:2", dir: "/tmp/b",
     collisions: [{ name: "julian.0.json", hereHash: "h1", thereHash: "h2" }],
-    pendingInvites: [{ seat: "nik", tokenHash: "th" }],
+    pendingInvites: [{ seat: "nik", secret: "th" }],
   };
   saveBinding(syncRoot, bindingB);
   assert.deepEqual(loadBinding(syncRoot, "def"), bindingB);

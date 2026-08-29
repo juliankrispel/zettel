@@ -7,7 +7,7 @@ import { classifyRecord } from "@zettel/collaboration";
 import { custodyHandlers } from "../src/custody.ts";
 import { grantAtDoor } from "../src/identity-door.ts";
 import { readDir } from "../src/doc-io.ts";
-import { joinHeldDir, mintInvite, parseInvite, pendingSeatsFor, redeemPayload, tokenHashOf } from "../src/invite.ts";
+import { joinHeldDir, mintInvite, parseInvite, pendingSeatsFor, redeemPayload, redeemProof } from "../src/invite.ts";
 import type { SyncBinding } from "../src/sync-state.ts";
 
 // invite.ts (spec §6): mint/parse/redeem-payload — pure functions, no I/O beyond `checkGrantRules`'
@@ -35,7 +35,7 @@ test("mintInvite/parseInvite: roundtrip, and the token hash matches", () => {
   const { txns } = readDir(dir);
 
   const b = binding("rec-123", dir);
-  const { blob, tokenHash } = mintInvite({ binding: b, seat: "nik", granterSeat: "julian", files: txns });
+  const { blob, secret } = mintInvite({ binding: b, seat: "nik", granterSeat: "julian", files: txns });
 
   const parsed = parseInvite(blob);
   assert.equal(parsed.v, 1);
@@ -45,10 +45,17 @@ test("mintInvite/parseInvite: roundtrip, and the token hash matches", () => {
   assert.equal(typeof parsed.secret, "string");
   assert.ok(parsed.secret.length > 0);
 
-  assert.equal(tokenHash, tokenHashOf(parsed.secret), "the returned tokenHash is sha256(secret)");
+  assert.equal(secret, parsed.secret, "the returned secret is the blob's own secret");
 
+  // C1 (final review): the relay never sees the raw secret — only a proof bound to the invitee's
+  // OWN posted pubkey. The SAME proof recomputed here, over the SAME pubkey, matches; recomputed
+  // over any OTHER pubkey, it does not (proven below).
   const payload = redeemPayload(parsed, "some-pubkey");
-  assert.deepEqual(payload, { token: parsed.secret, seat: "nik", pubkey: "some-pubkey" });
+  assert.deepEqual(payload, { proof: redeemProof(parsed.secret, "some-pubkey"), seat: "nik", pubkey: "some-pubkey" });
+  assert.notEqual(
+    payload.proof, redeemProof(parsed.secret, "a-different-pubkey"),
+    "the proof is bound to the specific pubkey it was computed over",
+  );
 
   // Two mints for the same seat never share a secret -- each invite is its own one-time token.
   const second = mintInvite({ binding: b, seat: "nik2", granterSeat: "julian", files: txns });
@@ -175,7 +182,7 @@ test("pendingSeatsFor: a seat with a pending invite and no chain-valid grant is 
 
   // nik has a pending claim and no grant yet.
   assert.deepEqual(
-    pendingSeatsFor(founding, [{ seat: "nik", tokenHash: "deadbeef" }]),
+    pendingSeatsFor(founding, [{ seat: "nik", secret: "deadbeef" }]),
     ["nik"],
   );
 
@@ -184,5 +191,5 @@ test("pendingSeatsFor: a seat with a pending invite and no chain-valid grant is 
   const ctx = { resolveDir: (n: string) => (n === "trust5" ? { dir } : null) };
   grantAtDoor(ctx, keysRoot)({ record: "trust5", seat: "julian", grantee: "nik" });
   const { txns: afterGrant } = readDir(dir);
-  assert.deepEqual(pendingSeatsFor(afterGrant, [{ seat: "nik", tokenHash: "deadbeef" }]), []);
+  assert.deepEqual(pendingSeatsFor(afterGrant, [{ seat: "nik", secret: "deadbeef" }]), []);
 });

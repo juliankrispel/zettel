@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,7 +7,7 @@ import type { Server } from "node:http";
 import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
-import { defaultKeysRoot } from "./keystore.ts";
+import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
 import { checkGrantRules, grantAtDoor } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
@@ -28,7 +28,7 @@ import { versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
 import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
-import { pendingSeatsFor } from "./invite.ts";
+import { pendingSeatsFor, redeemProof } from "./invite.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
 //
@@ -76,6 +76,11 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
    *  is genuinely asynchronous (real HTTP, real SSE), and this is its one synchronous-with-the-
    *  actual-work completion signal. */
   readonly onSyncDone?: (dir: string, report: SyncReport) => void;
+  /** I1 (final review): how often the independent countersign poll runs, in ms — real default
+   *  3000; tests inject a short value so a countersign that has NO other trigger (an MCP-only
+   *  inviter host that writes nothing and receives no SSE txn frame — a join posts no txn, so it
+   *  emits no SSE event either) is provable without a bare sleep. */
+  readonly countersignPollMs?: number;
 }
 
 /** A running server, and the one way to stop it. */
@@ -252,17 +257,21 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const syncRoot = opts.syncRoot ?? syncRootDefault;
 
   // THE COUNTERSIGN LOOP (spec §6): "the inviter's host, on seeing the join-request (SSE while
-  // online, catch-up poll otherwise), verifies the token against its stored hash, re-checks §3a,
-  // signs a real grant txn with the inviter's own key, and pushes it." The joins box carries no
-  // dedicated SSE event (only landed TXN names do, `relayEventFrame`, butler's serve.ts) -- so
-  // this polls the relay's `GET .../joins` on the SAME cadence `runSync` already runs on (every
-  // doorbell, every SSE reconnect, every SSE txn frame), which is honest and test-drivable with no
-  // timer of its own: a no-op fast path (`pendingInvites.length === 0`) makes this free for every
-  // binding that has never minted an invite.
+  // online, catch-up poll otherwise), verifies the posted proof against its own stored secret,
+  // re-checks §3a, signs a real grant txn with the inviter's own key, and pushes it." The joins
+  // box carries no dedicated SSE event (only landed TXN names do, `relayEventFrame`, butler's
+  // serve.ts) -- so this polls the relay's `GET .../joins` on the SAME cadence `runSync` already
+  // runs on (every doorbell, every SSE reconnect, every SSE txn frame), which is honest and
+  // test-drivable with no timer of its own: a no-op fast path (`pendingInvites.length === 0`)
+  // makes this free for every binding that has never minted an invite. I1 (final review) ADDS an
+  // independent bounded timer below (`countersignTimer`) for the one case this cadence cannot
+  // reach: a host with pending invites but NO other trigger firing at all (an MCP-only inviter
+  // that writes nothing locally and whose SSE connection sees no txn frame, because a join posts
+  // no txn and so emits no SSE event either).
   //
   // SIGNS WITH THE RECORD'S FOUNDER KEY, always -- not "whoever originally minted the invite" (the
-  // binding's own `pendingInvites` shape, fixed by task 4, carries only `{seat, tokenHash}`, no
-  // granter). This is sound, not a shortcut: the founder is exempt from §3a's rank rule (identity.ts
+  // binding's own `pendingInvites` shape carries only `{seat, secret}`, no granter). This is
+  // sound, not a shortcut: the founder is exempt from §3a's rank rule (identity.ts
   // FOUNDER_EXEMPT_NOTE), so a founder-held key can complete ANY grant that already passed the
   // mint-time §3a check (rank was checked against the ACTUAL granter then; the founder's own grant
   // is unconditionally rank-valid now) -- `zettel_invite` itself refuses to mint at all unless this
@@ -276,29 +285,44 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       if (res.status !== 200) return;
       const { joins } = res.body as { readonly joins: readonly { readonly body: unknown }[] };
 
+      const { txns } = readDir(binding.dir);
+      const cls = classifyRecord(txns);
+      if (cls.kind !== "signed") return;
+
+      // I3 (final review): ONLY the actual founder's host can ever complete a countersign --
+      // `grantAtDoor` below signs with `cls.founder`'s own keystore key, and `keyFor` MINTS a
+      // fresh keypair on first use. Without this check, the JOINER's own mirror `pendingInvites`
+      // entry (spec §6 amendment, mcp-tools.ts's `zettel_join`) is indistinguishable from an
+      // inviter's, so a non-founder host's OWN countersign attempt reached `keyFor(cls.founder,
+      // …)` on every sync round and minted a key file under ANOTHER seat's name in its own
+      // keystore -- an attribution hazard (ADR 012) and a wasted relay round-trip, forever.
+      // `hasKeyFor` answers "does this host's keystore already hold that file" WITHOUT minting,
+      // so a non-founder host skips out here, before `keyFor` is ever reached.
+      if (!hasKeyFor(cls.founder, keysRoot)) return;
+
       let remaining = binding.pendingInvites;
-      // The hashes this ROUND itself discards -- tracked separately from `remaining` so the final
-      // save below can MERGE against whatever the freshest on-disk binding holds (see comment
-      // there), rather than overwrite it with this round's own possibly-stale snapshot.
-      const discardedHashes: string[] = [];
+      // The secrets this ROUND itself discards -- tracked separately from `remaining` so the
+      // final save below can MERGE against whatever the freshest on-disk binding holds (see
+      // comment there), rather than overwrite it with this round's own possibly-stale snapshot.
+      const discardedSecrets: string[] = [];
       for (const entry of joins) {
-        const body = entry.body as { readonly token?: unknown; readonly seat?: unknown; readonly pubkey?: unknown };
-        if (typeof body.token !== "string" || typeof body.seat !== "string" || typeof body.pubkey !== "string") {
+        const body = entry.body as { readonly proof?: unknown; readonly seat?: unknown; readonly pubkey?: unknown };
+        if (typeof body.proof !== "string" || typeof body.seat !== "string" || typeof body.pubkey !== "string") {
           continue; // a claim, not a truth (spec §6/§3) -- a malformed one is simply ignored
         }
-        const hash = createHash("sha256").update(body.token).digest("hex");
-        // Matched on BOTH the token hash AND the promised seat -- the token hash alone identifies
-        // OUR invite, but trusting the relay-carried `seat` blindly would let a redemption rebind
-        // an intercepted token to a DIFFERENT (higher-privilege) seat name than the one this host
-        // actually promised at mint time. `possession is identity` (spec §6) means possessing the
-        // TOKEN authorizes exactly the seat this host bound to it, never whatever seat a posted
-        // claim happens to say.
-        const match = remaining.find((p) => p.tokenHash === hash && p.seat === body.seat);
+        // KEY-BOUND MATCH (C1, final review). Before: the relay carried the raw one-time SECRET,
+        // and a match was "same sha256(secret) AND same seat" -- but that box is served to
+        // anyone holding the (public) record id, so a flood past the 64-entry cap could evict the
+        // honest claim and let an ATTACKER's own posted entry (same token, ANY pubkey they chose)
+        // win the match instead. Now the relay never sees the secret at all, only a proof =
+        // sha256(secret + "\n" + pubkey) -- recomputed here over the POSTED pubkey, against each
+        // candidate entry's OWN secret. A forged entry (an attacker who does not hold the real
+        // secret) can never produce a proof that matches ANY entry, for ANY pubkey; a genuine
+        // entry's proof matches ONLY the pubkey it was actually computed over, so an intercepted
+        // proof cannot be rebound to a different key either.
+        const match = remaining.find((p) => p.seat === body.seat && redeemProof(p.secret, body.pubkey as string) === body.proof);
         if (match === undefined) continue; // no match -- ignore (claims, not truths)
 
-        const { txns } = readDir(binding.dir);
-        const cls = classifyRecord(txns);
-        if (cls.kind !== "signed") continue;
         // RE-RUN §3a (spec §6): the record may have changed since mint (a revoke, another grant).
         const check = checkGrantRules(cls, cls.founder, body.seat, [body.pubkey]);
         if (!check.ok) { log(`countersign: ${check.refusal}`); continue; }
@@ -311,20 +335,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         )({ record: binding.recordId, seat: cls.founder, grantee: body.seat, key: body.pubkey });
         if (!result.ok) { log(`countersign: ${result.refusal}`); continue; }
 
-        // SINGLE-USE: discard the stored hash so a second redemption of the same blob (a fresh
+        // SINGLE-USE: discard the stored secret so a second redemption of the same blob (a fresh
         // key, or a replay) finds nothing left to match.
         remaining = remaining.filter((p) => p !== match);
-        discardedHashes.push(match.tokenHash);
+        discardedSecrets.push(match.secret);
       }
-      if (discardedHashes.length > 0) {
+      if (discardedSecrets.length > 0) {
         // MERGED AGAINST THE FRESHEST ON-DISK BINDING (task 6, same class of fix as
         // sync-engine.ts's own `syncOnce`): a concurrent `zettel_invite` may have appended a
         // DIFFERENT seat's pendingInvite while this round's `listJoins` round-trip was in flight —
-        // removing ONLY the hashes this round itself discarded (never overwriting the whole array
-        // with this round's own stale snapshot) means that concurrent addition survives.
-        const discarded = new Set(discardedHashes);
+        // removing ONLY the secrets this round itself discarded (never overwriting the whole
+        // array with this round's own stale snapshot) means that concurrent addition survives.
+        const discarded = new Set(discardedSecrets);
         const latest = loadBinding(syncRoot, binding.recordId) ?? binding;
-        const mergedPending = latest.pendingInvites.filter((p) => !discarded.has(p.tokenHash));
+        const mergedPending = latest.pendingInvites.filter((p) => !discarded.has(p.secret));
         saveBinding(syncRoot, { ...latest, pendingInvites: mergedPending });
         // PUSH THE NEWLY-LANDED GRANT(S) immediately, rather than waiting for the next doorbell/
         // SSE tick -- the same relay round-trip `runSync` performs, called directly (not through
@@ -366,21 +390,44 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const target = resolvePath(dir);
     return listBindings(syncRoot).find((b) => resolvePath(b.dir) === target) ?? null;
   };
+  // THE DOORBELL, ONE MECHANISM, THREADED TO EVERY WRITE DOOR (I1, final review). Before this it
+  // fired from exactly one place -- `POST /txn`'s own success path below -- so `writeAtDoor` (the
+  // path EVERY MCP write tool takes) and `grantAtDoor` (`zettel_grant`) wrote straight to disk and
+  // returned: an agent host that only speaks MCP propagated nothing, ever, until an unrelated raw
+  // `POST /txn` or a restart happened. Scheduled as a microtask rather than awaited: every caller
+  // of this (the door below, `writeAtDoor`, `grantAtDoor`) writes SYNCHRONOUSLY just before
+  // calling it, so a microtask queued here runs only once that write has actually landed on disk —
+  // after which `runSync`'s own `readDir` sees it. Fire-and-forget by design: none of these doors'
+  // own responses should wait on a relay round-trip, and a push failure is logged, never thrown
+  // back at the writer (its write already succeeded locally, which is the truth that matters).
+  const onWrote = (dir: string): void => {
+    const binding = bindingForDir(dir);
+    if (binding !== null) queueMicrotask(() => { void runSync(binding); });
+  };
   const doorAcceptTxn = acceptTxn(keysRoot);
   const wrappedAcceptTxn: NonNullable<ServeOptions["acceptTxn"]> = (docDir, name, body) => {
     const decision = doorAcceptTxn(docDir, name, body);
-    // Scheduled as a microtask rather than awaited here: `acceptTxn` is a SYNCHRONOUS decision
-    // (butler's `handlePostTxn` writes the file synchronously right after this returns, with no
-    // `await` between), so a microtask queued here runs only once that write has actually landed
-    // on disk — after which `runSync`'s own `readDir` sees it. Fire-and-forget: `POST /txn`'s own
-    // response must not wait on a relay round-trip, and a push failure is logged, never thrown
-    // back at the poster (its write already succeeded locally, which is the truth that matters).
-    if (decision.ok) {
-      const binding = bindingForDir(docDir);
-      if (binding !== null) queueMicrotask(() => { void runSync(binding); });
-    }
+    if (decision.ok) onWrote(docDir);
     return decision;
   };
+
+  // THE INDEPENDENT COUNTERSIGN TIMER (I1, final review). `runSync`'s own triggers -- the
+  // doorbell above, and the relay's SSE (below) -- both route through `runCountersign` too, which
+  // covers most of spec §6's "SSE while online, catch-up poll otherwise." But a join posts
+  // nothing to the relay's TXN stream, so it emits no SSE event, and an inviter's host that
+  // writes NOTHING of its own (an agent host that only ever mints invites and countersigns —
+  // never appends, never grants) would otherwise never notice a redeemed invite sitting in the
+  // joins box: the invite flow would deadlock exactly the way the pre-I1 code deadlocked for
+  // every MCP write. This timer is the honest minimum fix -- bounded, and free for every binding
+  // that has never minted an invite (`runCountersign`'s own `pendingInvites.length === 0` fast
+  // path).
+  const countersignPollMs = opts.countersignPollMs ?? 3000;
+  const countersignTimer = setInterval(() => {
+    for (const binding of listBindings(syncRoot)) {
+      if (binding.pendingInvites.length > 0) void runCountersign(binding);
+    }
+  }, countersignPollMs);
+  countersignTimer.unref();
 
   // ONE SSE SUBSCRIPTION PER BOUND RECORD (spec §4's "an SSE subscription per bound record") —
   // opened for whatever bindings exist at boot (the loop below), AND for any binding
@@ -432,7 +479,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
   for (const binding of listBindings(syncRoot)) subscribeSse(binding);
 
-  const tools = zettelTools(custody, { keysRoot }, { syncRoot, onShared: subscribeSse });
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot, onShared: subscribeSse, onWrote });
   // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
   // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
   // `XDG_DATA_HOME` must resolve the same way on both sides of this process, or the grant
@@ -471,7 +518,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     acceptTxn: wrappedAcceptTxn,
     // THE GRANT DOOR (spec §3a, §7): the SAME `grantAtDoor` `zettel_grant`'s MCP tool calls,
     // curried over this process's own resolver above -- "two doors, one law."
-    grantAtDoor: grantAtDoor(grantCtx, keysRoot),
+    grantAtDoor: grantAtDoor(grantCtx, keysRoot, { onWrote }),
     // THE `signed` FLAG (spec §7, final-review M2): the real implementation behind
     // `ServeOptions.signedOf`'s type-only injection. SAME test `zettel_list_records` already
     // answers with (mcp-tools.ts) -- `!== "unsigned"` rather than `=== "signed"` so a
@@ -567,6 +614,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     stopped = true;
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    clearInterval(countersignTimer);
     for (const c of sseAborts) c.abort();
     // Ours only: `releaseServer` compares pid AND epoch, so a successor that already took the name
     // over keeps it. Deleting somebody else's claim would leave a live server nobody can find.

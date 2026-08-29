@@ -86,3 +86,22 @@ export const keyFor = (seat: string, keysRoot: string): SeatKey => {
   writeFileSync(path, privateKeyPem, { mode: 0o600 });
   return { publicKey, privateKeyPem, path };
 };
+
+/**
+ * Does `keysRoot` already hold a private key file for `seat` — WITHOUT minting one if absent. The
+ * read-only sibling of `keyFor`, for a caller that must not create a key as a side effect of
+ * merely checking whether one exists (I3, final-review: `serve-verb.ts`'s `runCountersign` must
+ * not mint a key under ANOTHER seat's name in a non-founder host's keystore just to find out that
+ * host cannot complete the countersign). A seat that fails `keyFor`'s own containment check
+ * simply answers `false` here — never throws — since "does this host hold a key" and "is this
+ * seat even nameable inside this keystore" are different questions, and this one only ever needs
+ * a yes/no.
+ */
+export const hasKeyFor = (seat: string, keysRoot: string): boolean => {
+  if (seat === "") return false;
+  const path = pathFor(seat, keysRoot);
+  const resolvedRoot = resolvePath(keysRoot);
+  const resolved = resolvePath(path);
+  if (!resolved.startsWith(resolvedRoot + sep)) return false;
+  return existsSync(path);
+};

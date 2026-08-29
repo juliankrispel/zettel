@@ -1667,3 +1667,314 @@ test(
     }
   },
 );
+
+// ── Fix wave (final review, 2026-08-29): C1 (the joins box is not a token oracle), I1 (the
+// doorbell rings from every write door, and the countersign loop has an independent trigger), I3
+// (the joiner never mints a key under the founder's name) ───────────────────────────────────────
+//
+// I2 (the frontier at all three write paths) is unit-tested directly against `acceptTxn`/
+// `writeAtDoor` in test/txn-door.test.ts -- no live host needed there. These three DO need live
+// `cmdServe` hosts (the countersign loop, the doorbell, and the keystore side effect all live
+// inside `cmdServe` itself), so this section reuses the "invites" mega-test's own harness shape
+// above, but opens hosts directly (rather than through that test's own `hostRoots`) so each test
+// can see -- and control -- `keysRoot` and `countersignPollMs`.
+
+interface FixWaveHost {
+  readonly origin: string;
+  readonly heldRoot: string;
+  readonly keysRoot: string;
+  readonly stop: () => Promise<void>;
+}
+
+const openFixWaveHost = async (
+  label: string,
+  opts: {
+    readonly onSyncDone?: (dir: string, report: SyncReport) => void;
+    readonly countersignPollMs?: number;
+  } = {},
+): Promise<FixWaveHost> => {
+  const base = tmp(label);
+  const root = join(base, "root");
+  mkdirSync(root, { recursive: true });
+  assert.equal(addRoot(root, { configDir: join(base, "config") }).kind, "added");
+  const heldRoot = join(base, "held");
+  const keysRoot = join(base, "keys");
+  const staticDir = join(base, "static");
+  mkdirSync(staticDir, { recursive: true });
+  writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>newsprint</title>");
+  const { origin, stop } = await cmdServe({
+    configDir: join(base, "config"), stateDir: join(base, "state"), staticDir,
+    heldRoot, keysRoot, syncRoot: join(base, "sync"),
+    noBrowser: true, log: () => {},
+    onSyncDone: opts.onSyncDone, countersignPollMs: opts.countersignPollMs,
+  });
+  return { origin, heldRoot, keysRoot, stop };
+};
+
+/** Event-driven "wait for the NEXT `onSyncDone` that satisfies `check`" -- mirrors
+ *  sync-tracer.test.ts's own `makeSyncWatcher` (not imported from there: that file does not
+ *  export it, and this is a small enough shape to keep local rather than plumb a new export
+ *  through for one test file). NEVER a bare sleep -- `waitUntil` resolves the instant `check()`
+ *  is already true, or the instant some FUTURE `onSyncDone` call makes it true, whichever is
+ *  first. */
+const makeFixWaveWatcher = (): {
+  readonly onSyncDone: () => void;
+  readonly waitUntil: (check: () => boolean, timeoutMs: number, label: string) => Promise<void>;
+} => {
+  const waiters: { readonly check: () => boolean; readonly resolve: () => void }[] = [];
+  const onSyncDone = (): void => {
+    for (const w of [...waiters]) {
+      if (w.check()) {
+        const i = waiters.indexOf(w);
+        if (i !== -1) waiters.splice(i, 1);
+        w.resolve();
+      }
+    }
+  };
+  const waitUntil = (check: () => boolean, timeoutMs: number, label: string): Promise<void> => {
+    if (check()) return Promise.resolve();
+    return withTimeout(new Promise<void>((resolve) => { waiters.push({ check, resolve }); }), timeoutMs, label);
+  };
+  return { onSyncDone, waitUntil };
+};
+
+// C1 (CRITICAL, final review): `zettel_join` used to post the invite's RAW one-time secret to the
+// relay's join box (`redeemPayload` -> `{ token: blob.secret, seat, pubkey }`), and the relay
+// served that box to anyone holding the (public) record id. An attacker who read the box could
+// read the secret VERBATIM and repost it under their OWN key; because the box evicts oldest-first
+// past 64 entries and `runCountersign` grants to the first entry whose token hash and seat match,
+// flooding past the cap could evict the honest claim and let the attacker's replay win instead --
+// a public READ capability (the record id) buying a WRITE seat.
+//
+// The fix: the relay never sees anything reusable. `redeemPayload` now posts a PROOF —
+// `sha256(secret + "\n" + pubkey)` — computed over the POSTED pubkey; the inviter's own host kept
+// the raw secret (never posted) and recomputes the identical proof over whatever pubkey a claim
+// carries. Reading the box now yields a one-way digest bound to ONE specific pubkey — replaying it
+// under a DIFFERENT (attacker-controlled) pubkey can never reproduce a matching proof.
+test(
+  "C1: the joins box carries no reusable secret -- an attacker who reads it and replays the proof under their OWN key never binds the seat to it; the honest invitee's grant still lands",
+  { timeout: 60_000 },
+  async () => {
+    const relay = await startRelay("tools-c1-relay-");
+    let hostA: FixWaveHost | null = null;
+    let hostB: FixWaveHost | null = null;
+    try {
+      hostA = await openFixWaveHost("tools-c1-a-");
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian" });
+      const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "c1rec", relay: relay.origin })) as
+        { recordId: string };
+      const recordId = shareReceipt.recordId;
+      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "c1rec", seat: "nik" })) as
+        { blob: string };
+      const blob = inviteReceipt.blob;
+
+      // THE HONEST INVITEE redeems for real.
+      const watcherB = makeFixWaveWatcher();
+      let joinedDir = "";
+      hostB = await openFixWaveHost("tools-c1-b-", { onSyncDone: (dir) => { if (dir === joinedDir) watcherB.onSyncDone(); } });
+      const joinReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_join", { blob })) as { name: string; seat: string };
+      assert.equal(joinReceipt.seat, "nik");
+      joinedDir = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
+
+      // THE ATTACKER: reads the (public) joins box using nothing but the record id -- spec §3's
+      // own read-capability design -- and inspects what it carries.
+      const seen = await relayClient(relay.origin).listJoins(recordId);
+      assert.equal(seen.status, 200, "the joins box answers to anyone holding the record id");
+      const { joins } = seen.body as { readonly joins: readonly { readonly body: unknown }[] };
+      assert.ok(joins.length > 0, "setup: B's real claim must already be in the box");
+      const stolen = joins[joins.length - 1]!.body as Record<string, unknown>;
+      assert.equal(stolen["seat"], "nik");
+      assert.equal(typeof stolen["proof"], "string");
+      assert.equal((stolen["proof"] as string).length, 64, "sha256 hex digest");
+      // THE POINT OF THE FIX: the relay never held anything an attacker could reuse verbatim --
+      // there is no `token`/`secret` field to read at all.
+      assert.equal(stolen["token"], undefined, "C1: the box must never carry a raw, replayable token");
+      assert.equal(stolen["secret"], undefined, "C1: the box must never carry the raw secret");
+
+      // THE ATTACK: replay the stolen proof, unmodified, under an attacker-chosen key -- exactly
+      // what the OLD raw-token scheme let the review's own probe do successfully. Flooded, for
+      // good measure (still well under the 64-entry cap, so this is purely about the KEY BINDING,
+      // not about eviction/displacement, which is a separate, already-documented trade-off).
+      const attackerKey = mintKeypair();
+      for (let i = 0; i < 20; i++) {
+        const posted = await relayClient(relay.origin).postJoin(recordId, {
+          proof: stolen["proof"], seat: "nik", pubkey: attackerKey.publicKey,
+        });
+        assert.ok(posted.status === 200 || posted.status === 201, `flood entry ${i} refused: ${JSON.stringify(posted.body)}`);
+      }
+
+      // The honest grant still lands (the countersign loop's own default cadence).
+      await watcherB.waitUntil(() => {
+        const cls = classifyRecord(readDir(joinedDir).txns);
+        return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
+      }, 30_000, "nik was never granted at all");
+
+      const finalCls = classifyRecord(readDir(joinedDir).txns);
+      assert.equal(finalCls.kind, "signed");
+      if (finalCls.kind !== "signed") throw new Error("unreachable");
+      const nikKeys = finalCls.authorized.get("nik") ?? [];
+      const bOwnKey = keyFor("nik", hostB.keysRoot);
+      assert.deepEqual(nikKeys, [bOwnKey.publicKey], "nik is bound to B's OWN key");
+      assert.ok(!nikKeys.includes(attackerKey.publicKey), "the attacker's replayed proof never bound the seat to their key");
+    } finally {
+      if (hostB) await hostB.stop();
+      if (hostA) await hostA.stop();
+      await relay.stop();
+    }
+  },
+);
+
+// I1a (IMPORTANT, final review): `runSync` used to fire from exactly one door -- `POST /txn`'s
+// own `wrappedAcceptTxn` -- so an MCP write (`writeAtDoor`, the path every write tool takes) wrote
+// straight to disk and returned, with no doorbell of its own. Proven here the direct way: an MCP
+// `zettel_append` on an already-shared record, and NOTHING else touches the system -- no raw
+// `POST /txn`, no restart -- yet the appended txn reaches the relay.
+test(
+  "I1a: an MCP zettel_append on a shared record reaches the relay with no raw POST /txn and no restart",
+  { timeout: 30_000 },
+  async () => {
+    const relay = await startRelay("tools-i1a-relay-");
+    let hostA: FixWaveHost | null = null;
+    try {
+      const watcher = makeFixWaveWatcher();
+      let dirA = "";
+      let lastPushed: readonly string[] = [];
+      hostA = await openFixWaveHost("tools-i1a-a-", {
+        onSyncDone: (dir, report) => { if (dir === dirA) { lastPushed = report.pushed; watcher.onSyncDone(); } },
+      });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1arec", seat: "julian" });
+      dirA = join(hostA.heldRoot, "i1arec.zettel");
+      const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "i1arec", relay: relay.origin })) as
+        { recordId: string };
+      const recordId = shareReceipt.recordId;
+
+      const before = await relayClient(relay.origin).manifest(recordId);
+      const beforeNames = new Set((before.body as { readonly manifest: readonly { name: string }[] }).manifest.map((m) => m.name));
+
+      const appendReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_append", { record: "i1arec", markdown: "an MCP-only line", seat: "julian" })) as
+        { appended: string[] };
+      assert.ok(appendReceipt.appended.length > 0);
+
+      // NO raw POST /txn happened anywhere in this test -- only MCP calls. Wait for the doorbell
+      // this write must now ring on its own.
+      await watcher.waitUntil(() => lastPushed.length > 0, 15_000, "the MCP write never reached the relay -- the doorbell never fired");
+
+      const after = await relayClient(relay.origin).manifest(recordId);
+      const afterNames = (after.body as { readonly manifest: readonly { name: string }[] }).manifest.map((m) => m.name);
+      const newOnes = afterNames.filter((n) => !beforeNames.has(n));
+      assert.ok(newOnes.length > 0, "the relay's manifest never grew -- the MCP write never propagated");
+    } finally {
+      if (hostA) await hostA.stop();
+      await relay.stop();
+    }
+  },
+);
+
+// I1b (IMPORTANT, final review): `runCountersign` was reachable ONLY through `runSync`'s own
+// triggers (the doorbell, and the relay's SSE) -- and a join posts nothing to the relay's TXN
+// stream, so it emits no SSE event either. An inviter's host that writes NOTHING of its own (an
+// MCP-only host that only ever mints an invite and waits) would otherwise never notice a redeemed
+// invite sitting in the joins box, deadlocking the invitee forever. Proven here with hostA staying
+// up the WHOLE time (no restart, no other write) and a short `countersignPollMs` so the
+// INDEPENDENT timer -- not the SSE-reconnect-on-restart path the earlier "invites" mega-test
+// exercises -- is what completes the countersign.
+test(
+  "I1b: an MCP-only inviter's join gets countersigned by the independent timer, with no restart and no other trigger",
+  { timeout: 30_000 },
+  async () => {
+    const relay = await startRelay("tools-i1b-relay-");
+    let hostA: FixWaveHost | null = null;
+    let hostB: FixWaveHost | null = null;
+    try {
+      // A SHORT poll -- this is what proves the timer, not the 3s production default, which a
+      // test would otherwise just get lucky waiting past.
+      hostA = await openFixWaveHost("tools-i1b-a-", { countersignPollMs: 50 });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1brec", seat: "julian" });
+      await mcpTool(hostA.origin, "zettel_share", { record: "i1brec", relay: relay.origin });
+      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i1brec", seat: "nik" })) as
+        { blob: string };
+      const blob = inviteReceipt.blob;
+
+      const watcherB = makeFixWaveWatcher();
+      let joinedDir = "";
+      hostB = await openFixWaveHost("tools-i1b-b-", { onSyncDone: (dir) => { if (dir === joinedDir) watcherB.onSyncDone(); } });
+      const joinReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_join", { blob })) as { name: string; seat: string };
+      joinedDir = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
+
+      // hostA is NEVER stopped or restarted, and does nothing else -- the ONLY thing that can
+      // notice B's join and countersign it is I1's independent timer.
+      await watcherB.waitUntil(() => {
+        const cls = classifyRecord(readDir(joinedDir).txns);
+        return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
+      }, 20_000, "the join was never countersigned -- the independent timer never fired, or never pushed");
+
+      const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik writes for real", seat: "nik" })) as
+        { appended: string[] };
+      assert.ok(appendReceipt.appended.length > 0);
+    } finally {
+      if (hostB) await hostB.stop();
+      if (hostA) await hostA.stop();
+      await relay.stop();
+    }
+  },
+);
+
+// I3 (IMPORTANT, final review): `zettel_join` writes its OWN mirror `pendingInvites` entry so its
+// own listings/write-door refusals can answer "is my own join pending" locally. That entry is
+// indistinguishable from an inviter's, so the JOINER's own `runCountersign` ran on every sync
+// round for the life of the record, matched its own claim, and called `keyFor(cls.founder,
+// keysRoot)` -- which MINTS on first use -- fabricating a key file under the FOUNDER's seat name
+// inside the JOINER's own keystore (an attribution hazard, ADR 012). Proven here across SEVERAL
+// real sync rounds after the grant lands (each one driven by a real `zettel_append`, never a
+// timer or a sleep) that the joiner's keystore holds ONLY its own seat's key.
+test(
+  "I3: after a join, the joiner's keystore holds ONLY its own seat's key -- never a key minted under the founder's name -- across several sync rounds",
+  { timeout: 30_000 },
+  async () => {
+    const relay = await startRelay("tools-i3-relay-");
+    let hostA: FixWaveHost | null = null;
+    let hostB: FixWaveHost | null = null;
+    try {
+      hostA = await openFixWaveHost("tools-i3-a-");
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i3rec", seat: "julian" });
+      await mcpTool(hostA.origin, "zettel_share", { record: "i3rec", relay: relay.origin });
+      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i3rec", seat: "nik" })) as
+        { blob: string };
+      const blob = inviteReceipt.blob;
+
+      const watcherB = makeFixWaveWatcher();
+      let joinedDir = "";
+      let syncCount = 0;
+      hostB = await openFixWaveHost("tools-i3-b-", {
+        onSyncDone: (dir) => { if (dir === joinedDir) { syncCount++; watcherB.onSyncDone(); } },
+      });
+      const joinReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_join", { blob })) as { name: string; seat: string };
+      joinedDir = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
+
+      await watcherB.waitUntil(() => {
+        const cls = classifyRecord(readDir(joinedDir).txns);
+        return cls.kind === "signed" && (cls.authorized.get("nik") ?? []).length > 0;
+      }, 20_000, "the grant never landed");
+
+      // SEVERAL MORE real sync rounds, each one exercising B's own `runCountersign` afresh (its
+      // mirror `pendingInvites` entry is NEVER cleaned up, spec §6's own "no stored pending flag
+      // to clean up" — so B's countersign attempt runs again on every single one of these). Each
+      // iteration waits for a FRESH `onSyncDone` (the count strictly increasing), never a bare
+      // sleep, and never a check that is trivially already true.
+      for (let i = 0; i < 3; i++) {
+        const before = syncCount;
+        const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: `nik's line ${i}`, seat: "nik" })) as
+          { appended: string[] };
+        assert.ok(appendReceipt.appended.length > 0);
+        await watcherB.waitUntil(() => syncCount > before, 15_000, `sync round ${i} never completed`);
+      }
+
+      assert.deepEqual(readdirSync(hostB.keysRoot), ["nik.pem"], "B's keystore holds ONLY its own seat's key");
+      assert.ok(!existsSync(join(hostB.keysRoot, "julian.pem")), "no key was ever minted under the founder's name on B's host");
+    } finally {
+      if (hostB) await hostB.stop();
+      if (hostA) await hostA.stop();
+      await relay.stop();
+    }
+  },
+);

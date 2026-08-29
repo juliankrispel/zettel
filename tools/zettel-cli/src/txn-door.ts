@@ -41,6 +41,14 @@ import type { ServeOptions } from "../../butler/src/serve.ts";
  *   this, a rank-violating or self-granting body signed by an AUTHORIZED seat landed 201 and sat
  *   as permanently-quarantined landfill, a misleading receipt for spec §3a's "refused at the
  *   door on write."
+ * - EITHER signed branch, once it has decided what it is about to WRITE → the frontier
+ *   (spec §5) is checked over those exact bytes: `classifyRecord` folded together with the
+ *   existing set decides whether the arrival is actually chain-valid, not merely
+ *   "currently-authorized-key-shaped." I2 (final review): the `tv:0` branch used to sign and
+ *   `return` before this ever ran, so a REVOKED seat's above-frontier write (still
+ *   `authorized` -- revocation never removes a seat from that map, only bounds its FUTURE
+ *   writes) landed a 201 and sat as permanently-quarantined landfill, re-offered to the relay on
+ *   every sync round. Both branches now fall through to the identical check below.
  * - Anything else (malformed JSON, an unsupported `tv`) → refused, naming why.
  */
 // UNIFORM DOOR VOICE (task-7 controller ruling, deferred from task 4's review): the relay's spam
@@ -86,6 +94,10 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
       return refuse(`identity: filename ${name} does not match its envelope's ${expectedName} — a renamed or forged file.`);
     }
 
+    // `bytesToWrite` is what the door is ABOUT to write -- for tv:0, that's the freshly-SIGNED
+    // bytes (I2, final review: the frontier must be checked over what actually lands on disk,
+    // never the posted-but-unsigned bytes), for tv:1 the verified bytes pass through unchanged.
+    let bytesToWrite: string;
     if (env.tv === 0) {
       const seat = env.agent;
       const seatKey = keyFor(seat, keysRoot);
@@ -94,31 +106,32 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
         return refuse(noKeySentence(seat));
       }
       const signed = signTxnFile({ name, json: body }, { key: seatKey.publicKey }, seatKey.privateKeyPem);
-      return { ok: true, bytes: signed.json };
-    }
+      bytesToWrite = signed.json;
+    } else {
+      // env.tv === 1: already signed off the wire. Verify the signature and the canonical-form
+      // fixed point together (verifySignature does both), then check the signing key is actually
+      // authorized in THIS record -- a valid signature under an unauthorized (or foreign) key is
+      // exactly the impersonation arm, not a pass.
+      const verified = verifySignature(body);
+      if (!verified.ok) {
+        return refuse(`identity: posted transaction does not chain-validate (${verified.reason})`);
+      }
+      const authorizedKeys = cls.authorized.get(verified.env.agent) ?? [];
+      if (!authorizedKeys.includes(verified.env.key)) {
+        return refuse(noKeySentence(verified.env.agent));
+      }
 
-    // env.tv === 1: already signed off the wire. Verify the signature and the canonical-form
-    // fixed point together (verifySignature does both), then check the signing key is actually
-    // authorized in THIS record -- a valid signature under an unauthorized (or foreign) key is
-    // exactly the impersonation arm, not a pass.
-    const verified = verifySignature(body);
-    if (!verified.ok) {
-      return refuse(`identity: posted transaction does not chain-validate (${verified.reason})`);
-    }
-    const authorizedKeys = cls.authorized.get(verified.env.agent) ?? [];
-    if (!authorizedKeys.includes(verified.env.key)) {
-      return refuse(noKeySentence(verified.env.agent));
-    }
-
-    // A verified, authorized-key body can still be GRANT-shaped -- and a grant is more than an
-    // ordinary write: §3a's rank/self-grant/one-seat-one-key/keys-length rules bind it too. The
-    // read-side fold (`classifyRecord`) already enforces these on every arrival, so skipping this
-    // would only ever produce landfill that quarantines on the very next read -- but §3a itself
-    // says the door refuses, and a 201 for that landfill is a misleading receipt (final-review
-    // M1). Held to the SAME sentences the HTTP grant route (`grantAtDoor`) refuses with.
-    if (verified.env.grant !== undefined) {
-      const check = checkGrantRules(cls, verified.env.agent, verified.env.grant.seat, verified.env.grant.keys);
-      if (!check.ok) return refuse(check.refusal);
+      // A verified, authorized-key body can still be GRANT-shaped -- and a grant is more than an
+      // ordinary write: §3a's rank/self-grant/one-seat-one-key/keys-length rules bind it too. The
+      // read-side fold (`classifyRecord`) already enforces these on every arrival, so skipping this
+      // would only ever produce landfill that quarantines on the very next read -- but §3a itself
+      // says the door refuses, and a 201 for that landfill is a misleading receipt (final-review
+      // M1). Held to the SAME sentences the HTTP grant route (`grantAtDoor`) refuses with.
+      if (verified.env.grant !== undefined) {
+        const check = checkGrantRules(cls, verified.env.agent, verified.env.grant.seat, verified.env.grant.keys);
+        if (!check.ok) return refuse(check.refusal);
+      }
+      bytesToWrite = body;
     }
 
     // THE FRONTIER (spec §5): "doors still refuse ... at both doors." Key authorization alone
@@ -130,8 +143,9 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
     // (relay-handlers.ts's `txnPost`) already runs this exact check for the identical reason;
     // this mirrors it so an above-frontier arrival is refused HERE — before it ever touches the
     // held record — rather than landing as silent, permanently-quarantined landfill that only a
-    // later read would notice.
-    const augmented = classifyRecord([...txns, { name, json: body }]);
+    // later read would notice. I2 (final review): runs for BOTH branches now -- the tv:0 branch
+    // used to `return` right after signing, above, entirely skipping this.
+    const augmented = classifyRecord([...txns, { name, json: bytesToWrite }]);
     // Unreachable: `cls.kind === "signed"` already (the fallthrough above), and one more
     // well-formed file can only ever join or extend that SAME founding chain -- kind is a
     // property of the founding txn alone, never of an additional non-founding file. Named
@@ -145,5 +159,5 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
       return refuse(reason);
     }
 
-    return { ok: true, bytes: body };
+    return { ok: true, bytes: bytesToWrite };
   };

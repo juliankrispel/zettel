@@ -21,10 +21,29 @@ export interface InviteBlob {
   readonly secret: string;
 }
 
-/** `sha256(token)`, hex — the ONE hash both the mint side (stored in `pendingInvites`) and the
- *  countersign side (matched against each posted join claim) compute, so they can never drift
- *  into two different notions of "the same token." */
-export const tokenHashOf = (token: string): string => createHash("sha256").update(token).digest("hex");
+/**
+ * `sha256(secret + "\n" + pubkey)`, hex — the KEY-BOUND join proof (spec §6, C1 fix). The ONE
+ * construction both the joiner (`redeemPayload`, posts it) and the countersigner
+ * (`serve-verb.ts`'s `runCountersign`, recomputes it over the POSTED pubkey) compute, so they can
+ * never drift into two different notions of "this claim is genuine."
+ *
+ * Before this, `zettel_join` posted the raw one-time SECRET to the relay's join box — a route
+ * authenticated by nothing but the record id, which spec §3 makes public by design. Anyone who
+ * could read the box could read the secret, and the box's own 64-entry oldest-evicted-first bound
+ * let a flood of cheap posts evict the honest claim and rebind the promised seat to an attacker's
+ * key (final-review C1). Binding the claim to the invitee's OWN key closes that: a proof is a
+ * one-way digest of the secret AND a specific pubkey, so reading the box (or intercepting a
+ * proof) buys nothing — a proof recomputed over any OTHER pubkey never matches. The secret itself
+ * never leaves the inviter's own host (its binding keeps it, see `pendingInvites` below); only
+ * this digest ever crosses the wire.
+ *
+ * The separator is a literal `"\n"`, which cannot appear inside either field: `secret` is 32
+ * `randomBytes` in base64url, and `pubkey` is an Ed25519 public key in base64url — both are
+ * already-encoded, delimiter-free strings, so the two concatenation orders can never collide into
+ * the same digest.
+ */
+export const redeemProof = (secret: string, pubkey: string): string =>
+  createHash("sha256").update(`${secret}\n${pubkey}`).digest("hex");
 
 // A key that can never be any seat's REAL granted key (it isn't valid base64url key material at
 // all) — used ONLY to exercise `checkGrantRules`' rule 2 (one seat, one key) at MINT time, before
@@ -47,7 +66,7 @@ export const mintInvite = (opts: {
   readonly seat: string;
   readonly granterSeat: string;
   readonly files: readonly TxnFile[];
-}): { readonly blob: string; readonly tokenHash: string } => {
+}): { readonly blob: string; readonly secret: string } => {
   const cls = classifyRecord(opts.files);
   if (cls.kind !== "signed") {
     throw new Error("invite: this record carries no live signed trust chain to invite into");
@@ -57,7 +76,11 @@ export const mintInvite = (opts: {
 
   const secret = randomBytes(32).toString("base64url");
   const blob: InviteBlob = { v: 1, relay: opts.binding.relay, recordId: opts.binding.recordId, seat: opts.seat, secret };
-  return { blob: Buffer.from(JSON.stringify(blob), "utf8").toString("base64url"), tokenHash: tokenHashOf(secret) };
+  // The MINTING host keeps the raw secret in its own `pendingInvites` entry (mcp-tools.ts's
+  // `zettel_invite`) — it never leaves this host except inside the blob itself, which travels
+  // over a channel the inviter trusts (spec §6). Only a PROOF over it, never the secret, ever
+  // crosses the relay (`redeemPayload`/`redeemProof` above).
+  return { blob: Buffer.from(JSON.stringify(blob), "utf8").toString("base64url"), secret };
 };
 
 const missingOrBadField = (blob: string, field: string): Error =>
@@ -89,13 +112,23 @@ export const parseInvite = (blob: string): InviteBlob => {
   };
 };
 
-/** What `zettel_join` posts to the relay's join box (spec §6): the plaintext token (the inviter's
- *  host stored only its hash), the promised seat, and the invitee's freshly-minted PUBLIC key —
- *  the private half never leaves the invitee's own keystore. */
+/**
+ * What `zettel_join` posts to the relay's join box (spec §6, C1 fix): NEVER the raw secret — a
+ * key-bound proof over the invitee's own freshly-minted PUBLIC key (the private half never leaves
+ * the invitee's own keystore), plus the promised seat and that same public key so the
+ * countersigner can recompute the identical proof and compare.
+ *
+ * "Possession is identity" (spec §6) still holds — whoever holds the blob can still redeem it —
+ * but redemption now BINDS to the redeemer's own key. Interception (or reading the relay's public
+ * joins box, which is exactly what final-review C1 exploited) lets an attacker join AS
+ * THEMSELVES, with their own key; it can never rebind the legitimate invitee's promised seat to
+ * the attacker's key, because a proof recomputed over a DIFFERENT pubkey never matches the one
+ * the honest invitee posted.
+ */
 export const redeemPayload = (
   blob: InviteBlob, pubkey: string,
-): { readonly token: string; readonly seat: string; readonly pubkey: string } =>
-  ({ token: blob.secret, seat: blob.seat, pubkey });
+): { readonly proof: string; readonly seat: string; readonly pubkey: string } =>
+  ({ proof: redeemProof(blob.secret, pubkey), seat: blob.seat, pubkey });
 
 /**
  * A fresh, contained directory name under `heldRoot` for a joined record — mirrors custody.ts's
@@ -131,7 +164,7 @@ export const joinHeldDir = (heldRoot: string, typed: string): string => {
  */
 export const pendingSeatsFor = (
   txns: readonly TxnFile[],
-  pendingInvites: readonly { readonly seat: string; readonly tokenHash: string }[],
+  pendingInvites: readonly { readonly seat: string; readonly secret: string }[],
 ): readonly string[] => {
   const cls = classifyRecord(txns);
   const authorized = cls.kind === "signed" ? cls.authorized : new Map<string, readonly string[]>();

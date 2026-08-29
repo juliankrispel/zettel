@@ -7,7 +7,7 @@ import { Client, classifyRecord, mintKeypair, signTxnFile } from "@zettel/collab
 import { custodyHandlers } from "../src/custody.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { keyFor } from "../src/keystore.ts";
-import { grantAtDoor, noKeySentence } from "../src/identity-door.ts";
+import { grantAtDoor, noKeySentence, writeAtDoor } from "../src/identity-door.ts";
 import { acceptTxn } from "../src/txn-door.ts";
 import { relayHandlers } from "../src/relay-handlers.ts";
 
@@ -415,4 +415,124 @@ test("M1: grantAtDoor's own rank-rule refusal is unaffected by the new POST /txn
   assert.equal(result.ok, false);
   if (result.ok) throw new Error("unreachable");
   assert.match(result.refusal, /rank rule|does not sort strictly below/);
+});
+
+// I2 (final review): the `tv:0` branch used to SIGN the posted bytes and `return` immediately,
+// entirely skipping the frontier check below it -- so a REVOKED seat's above-frontier write
+// (still `authorized`; revocation never strips a seat from that map, only bounds its FUTURE
+// writes) landed a 201 and sat on disk as permanently-quarantined landfill, re-offered to the
+// relay on every sync round. Mirrors "the frontier" tv:1 test above, but posts UNSIGNED (tv:0)
+// bytes -- exactly what a wire caller sends -- to prove the door's own signing step no longer
+// lets it slip past the check the tv:1 branch already ran.
+test("I2: a tv:0 post from a REVOKED seat, above the frontier, is refused at the door -- never signed-then-landed as landfill", () => {
+  const held = tmp("txn-door-i2-tv0-frontier-");
+  const keysRoot = tmp("txn-door-i2-tv0-frontier-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const founderKey = keyFor("julian", keysRoot);
+  const nikKey = keyFor("nik", keysRoot);
+
+  const { baseJson, txns } = readDir(dir);
+  const grantCarrier = new Client("julian", baseJson, txns).append(".", "test", 0);
+  const grantSigned = signTxnFile(
+    grantCarrier, { key: founderKey.publicKey, grant: { seat: "nik", keys: [nikKey.publicKey] } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, grantSigned);
+
+  // julian revokes nik at frontier 5 -- the revoker's own claim (spec §5).
+  const { baseJson: b2, txns: t2 } = readDir(dir);
+  const revokeCarrier = new Client("julian", b2, t2).append(".", "test", 0);
+  const revokeSigned = signTxnFile(
+    revokeCarrier, { key: founderKey.publicKey, revoke: { grant: grantSigned.name, frontier: 5 } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, revokeSigned);
+
+  const before = readDir(dir);
+  const cls = classifyRecord(before.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  // Confirms the review's own premise: revocation does NOT strip the seat from `authorized`.
+  assert.ok((cls.authorized.get("nik") ?? []).length > 0, "a revoked seat is still in `authorized`");
+
+  // Nik posts an UNSIGNED (tv:0) body, above the frontier -- exactly what a wire caller sends.
+  const minted = new Client("nik", before.baseJson, before.txns).append("above the frontier, tv:0", "test", 0);
+  const aboveName = "nik.6-6.json";
+  const aboveJson = minted.json.replace(/"range":"[^"]*"/, `"range":"6-6"`);
+  assert.equal((JSON.parse(aboveJson) as { tv: unknown }).tv, 0, "posted as tv:0");
+
+  const door = acceptTxn(keysRoot);
+  const decision = door(dir, aboveName, aboveJson);
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  assert.match(decision.refusal, /revoked at frontier 5: range ends above it/);
+  assert.equal(readDir(dir).txns.length, before.txns.length, "refused, so nothing landed -- not even signed-then-quarantined");
+
+  // AT the frontier still lands, tv:0, signed at the door -- the fix must not over-refuse.
+  const atMinted = new Client("nik", before.baseJson, before.txns).append("at the frontier, tv:0", "test", 0);
+  const atJson = atMinted.json.replace(/"range":"[^"]*"/, `"range":"0-5"`);
+  const atDecision = door(dir, "nik.0-5.json", atJson);
+  assert.equal(atDecision.ok, true);
+});
+
+// I2 (final review): `writeAtDoor` (identity-door.ts) -- the path EVERY MCP write tool takes --
+// ran no set-level check at all: it tested `cls.authorized`, which a REVOKED seat still passes,
+// and wrote straight to disk with no frontier check whatsoever.
+test("I2: writeAtDoor refuses a REVOKED seat's above-frontier write with the fold's own reason; an at-frontier write still lands", () => {
+  const held = tmp("txn-door-i2-writeatdoor-frontier-");
+  const keysRoot = tmp("txn-door-i2-writeatdoor-frontier-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const founderKey = keyFor("julian", keysRoot);
+  const nikKey = keyFor("nik", keysRoot);
+
+  const { baseJson, txns } = readDir(dir);
+  const grantCarrier = new Client("julian", baseJson, txns).append(".", "test", 0);
+  const grantSigned = signTxnFile(
+    grantCarrier, { key: founderKey.publicKey, grant: { seat: "nik", keys: [nikKey.publicKey] } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, grantSigned);
+
+  const { baseJson: b2, txns: t2 } = readDir(dir);
+  const revokeCarrier = new Client("julian", b2, t2).append(".", "test", 0);
+  const revokeSigned = signTxnFile(
+    revokeCarrier, { key: founderKey.publicKey, revoke: { grant: grantSigned.name, frontier: 5 } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, revokeSigned);
+
+  const before = readDir(dir);
+  const cls = classifyRecord(before.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.ok((cls.authorized.get("nik") ?? []).length > 0, "a revoked seat is still in `authorized`");
+
+  // `writeAtDoor` takes an already-minted carrier -- the SAME shape every MCP write tool hands
+  // it (`Client.append`'s own output) -- forced above the frontier the identical way the tv:1
+  // tests above do.
+  const minted = new Client("nik", before.baseJson, before.txns).append("above the frontier, writeAtDoor", "test", 0);
+  const aboveFile = { name: "nik.6-6.json", json: minted.json.replace(/"range":"[^"]*"/, `"range":"6-6"`) };
+
+  assert.throws(
+    () => writeAtDoor(dir, aboveFile, "nik", before.txns, { keysRoot }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match((err as Error).message, /revoked at frontier 5: range ends above it/);
+      return true;
+    },
+  );
+  assert.equal(readDir(dir).txns.length, before.txns.length, "refused, so nothing landed");
+
+  // AT the frontier still lands -- the fix must not over-refuse.
+  const atMinted = new Client("nik", before.baseJson, before.txns).append("at the frontier, writeAtDoor", "test", 0);
+  const atFile = { name: "nik.0-5.json", json: atMinted.json.replace(/"range":"[^"]*"/, `"range":"0-5"`) };
+  writeAtDoor(dir, atFile, "nik", before.txns, { keysRoot });
+  const after = readDir(dir);
+  assert.equal(after.txns.length, before.txns.length + 1);
+  const afterCls = classifyRecord(after.txns);
+  assert.equal(afterCls.kind, "signed");
+  if (afterCls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(afterCls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(afterCls.quarantined)}`);
 });
