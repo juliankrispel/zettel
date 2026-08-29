@@ -763,6 +763,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // THE PORT ITSELF IS ASKED, not only the note: the note may be gone (a wiped state dir)
     // while the host lives. Only a completed handshake turns "something is on 9388" into
     // "MY host is on 9388" — a foreign squatter can never earn an adoption or a note.
+    //
+    // NO SELF-HANDSHAKE GUARD NEEDED HERE, unlike the claim-taken arm below: EADDRINUSE means
+    // OUR OWN `listen()` just failed to bind, so this process holds no listener at this address --
+    // whoever answers the handshake below cannot possibly be us.
     const origin = `http://127.0.0.1:${askPort}`;
     const shake = await handshake(origin);
     if (shake.ok) return adopt(origin, shake.facts, { heal: true, boundListener: false });
@@ -808,15 +812,27 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const standing = claim.existing;
     const origin = standing === null ? null : originOfRecord(standing);
     const shake = origin === null ? null : await handshake(origin);
-    if (shake !== null && shake.ok) {
+    // THE SELF-HANDSHAKE TRAP. Unlike the EADDRINUSE arm below, THIS bind already succeeded --
+    // so a stale note that happens to name the SAME port we just bound sends the handshake
+    // straight back to our own just-opened listener, which of course answers `ok: true` with
+    // OUR OWN facts. Without the epoch check, that reads as "a live host is here" and this
+    // process ADOPTS ITSELF: shuts its own listener down and exits 0, leaving no server at all --
+    // and every subsequent launchd heartbeat tick repeats the self-adoption forever, breaking
+    // spec §6's crash recovery. The epoch is the one thing a stale note cannot have guessed: it
+    // names THIS process's memory, minted fresh a few lines above, so `shake.facts.epoch !==
+    // epoch` is exactly "the answer came from somebody else" -- pids recycle, epochs don't
+    // (discovery.ts's own doctrine). When the epochs match, control falls through to
+    // `replaceServer` below, so this server takes the name and keeps running.
+    if (shake !== null && shake.ok && shake.facts.epoch !== epoch) {
       // A live server is not an error to paper over — and no longer an error at all: adopt it.
       // The note it holds already proved itself by answering, so no healing on this arm.
       return adopt(origin as string, shake.facts, { heal: false, boundListener: true });
     }
-    // A FAILED HANDSHAKE REWRITES THE FILE. It NEVER kills the pid: a process signals only what it
+    // A FAILED HANDSHAKE REWRITES THE FILE -- and so does a SUCCESSFUL one that turned out to be
+    // ourselves (the epoch check above). It NEVER kills the pid: a process signals only what it
     // spawned, and the pid in a stale record may long since have been recycled into somebody's
-    // editor. Unreachable, not-a-zettel-server and version-mismatch are one answer here -- the
-    // note is wrong, and correcting a note is all we are entitled to do.
+    // editor. Unreachable, not-a-zettel-server, version-mismatch, and self are one answer here --
+    // the note is wrong, and correcting a note is all we are entitled to do.
     replaceServer(record, opts);
   }
 
