@@ -59,6 +59,48 @@ const grantAt = (
   return signTxnFile({ name, json: edited }, { key: granterKp.publicKey, grant: { seat: grantee, keys: [granteeKey] } }, granterKp.privateKeyPem);
 };
 
+// Explicit range/name write (spec §5 tests): a real Client always starts fresh at counter 0 per
+// fixture call (see grantAt's comment above), so two writes from the SAME seat that must straddle
+// a chosen revocation frontier need explicit range control — the same reasoning as grantAt.
+const writeAt = (
+  seat: string, kp: { publicKey: string; privateKeyPem: string },
+  seq: number, range: string, name: string, text = "x",
+): F => {
+  const c = new Client(seat, base);
+  const f = c.append(text, "test/fold", 0);
+  const edited = f.json
+    .replace(/"range":"[^"]*"/, `"range":"${range}"`)
+    .replace(/"seq":\s*\d+/, `"seq": ${seq}`);
+  return signTxnFile({ name, json: edited }, { key: kp.publicKey }, kp.privateKeyPem);
+};
+
+// A revoke txn by `revoker`, retiring `grantFile` at `frontier` (spec §5). `carrier` disambiguates
+// the filename the same way grantBy's does, for the common case where the revoke's OWN range is
+// irrelevant to the test.
+const revokeBy = (
+  revoker: string, revokerKp: { publicKey: string; privateKeyPem: string },
+  grantFile: string, frontier: number, seq = 3, carrier = ".",
+): F => {
+  const c = new Client(revoker, base);
+  const f = c.append(carrier, "test/fold", 0);
+  const bumped = { name: f.name, json: f.json.replace(/"seq":\s*\d+/, `"seq": ${seq}`) };
+  return signTxnFile(bumped, { key: revokerKp.publicKey, revoke: { grant: grantFile, frontier } }, revokerKp.privateKeyPem);
+};
+
+// Like revokeBy, but with an explicit name/range — for a revoke whose OWN range must sit in a
+// specific place relative to the frontier it declares (the "excludes itself" edge case).
+const revokeAt = (
+  revoker: string, revokerKp: { publicKey: string; privateKeyPem: string },
+  grantFile: string, frontier: number, seq: number, range: string, name: string,
+): F => {
+  const c = new Client(revoker, base);
+  const f = c.append(".", "test/fold", 0);
+  const edited = f.json
+    .replace(/"range":"[^"]*"/, `"range":"${range}"`)
+    .replace(/"seq":\s*\d+/, `"seq": ${seq}`);
+  return signTxnFile({ name, json: edited }, { key: revokerKp.publicKey, revoke: { grant: grantFile, frontier } }, revokerKp.privateKeyPem);
+};
+
 const shuffles = <T>(xs: readonly T[], n = 20): T[][] => {
   // deterministic LCG permutations — no Math.random, reproducible failures
   let s = 42; const rnd = () => (s = (s * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
@@ -362,4 +404,179 @@ test("Ruling 12: a renamed FOUNDING file cannot found a record either — denies
   expect(r.kind).toBe("malformed-signed");
   if (r.kind !== "malformed-signed") return;
   expect(r.withheld).toEqual(["nik.0.json"]);
+});
+
+// --- Task 1 (kasten-sync slice 4): the `revoke` field and the frontier rule (spec §5) ---
+
+test("revoke: founder revokes a granted seat at frontier F — at-or-under stays valid, above quarantines with the verbatim frontier reason (spec §5)", () => {
+  const nik = mintKeypair();
+  const grant = grantBy("julian", founder, "nik", nik.publicKey, 3);
+  const below = writeAt("nik", nik, 5, "10-12", "nik.10-12.json");
+  const above = writeAt("nik", nik, 6, "13-15", "nik.13-15.json");
+  const revoke = revokeBy("julian", founder, grant.name, 12, 7, "rv1");
+  const set = [birthOf("julian"), grant, below, above, revoke];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.valid.has(below.name)).toBe(true);
+    expect(r.valid.has(above.name)).toBe(false);
+    const q = r.quarantined.find((x) => x.name === above.name);
+    expect(q?.reason).toMatch(/revoked at frontier 12: range ends above it/);
+    expect(r.revoked.get("nik")).toEqual({ frontier: 12, by: "julian", grant: grant.name });
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: third-replica convergence — set S = {birth, grant, straddling writes, revoke at F}; the above-F range quarantines in EVERY arrival order (tracer arm a, set-level, spec §5)", () => {
+  const nik = mintKeypair();
+  const grant = grantBy("julian", founder, "nik", nik.publicKey, 3);
+  const early = writeAt("nik", nik, 5, "1-5", "nik.1-5.json"); // 1..F (F=5)
+  const late = writeAt("nik", nik, 6, "6-8", "nik.6-8.json"); // F+1..F+3
+  const revoke = revokeBy("julian", founder, grant.name, 5, 7, "rv2");
+  const set = [birthOf("julian"), grant, early, late, revoke];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.valid.has(early.name)).toBe(true);
+    expect(r.valid.has(late.name)).toBe(false);
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke authority mirrors granting: a non-founder revoking an equal/higher-sorting seat is not chain-valid; self-revocation is always allowed (spec §5)", () => {
+  const nik = mintKeypair();
+  const zz = mintKeypair();
+  const grantNik = grantBy("julian", founder, "nik", nik.publicKey, 3, "to-nik");
+  const grantZz = grantBy("julian", founder, "zz", zz.publicKey, 4, "to-zz");
+  // "zz" does not sort strictly below "nik" -- nik has no authority to revoke it.
+  const badRevoke = revokeBy("nik", nik, grantZz.name, 2, 6);
+  const setBad = [birthOf("julian"), grantNik, grantZz, badRevoke];
+  const rBad = classifyRecord(setBad);
+  expect(rBad.kind).toBe("signed");
+  if (rBad.kind === "signed") {
+    expect(rBad.revoked.has("zz")).toBe(false);
+    expect(rBad.quarantined.some((q) => q.name === badRevoke.name)).toBe(true);
+  }
+
+  // self-revoke: nik revoking nik's own grant is always allowed, even though nik is not the
+  // founder. Frontier 10 comfortably covers the revoke's OWN natural range (carrier "self" -> "0-4")
+  // so this is an ordinary successful self-revoke, not the self-defeating edge case pinned below.
+  const selfRevoke = revokeBy("nik", nik, grantNik.name, 10, 6, "self");
+  const setSelf = [birthOf("julian"), grantNik, selfRevoke];
+  const rSelf = classifyRecord(setSelf);
+  expect(rSelf.kind).toBe("signed");
+  if (rSelf.kind === "signed") {
+    expect(rSelf.revoked.get("nik")).toEqual({ frontier: 10, by: "nik", grant: grantNik.name });
+    expect(rSelf.valid.has(selfRevoke.name)).toBe(true);
+  }
+});
+
+test("revoke: dual chain-valid revokes retiring the same seat — canonical-first wins, deterministic under shuffle (spec §5, reusing §3a rule 2's adjudication)", () => {
+  const nik = mintKeypair();
+  const grant = grantBy("julian", founder, "nik", nik.publicKey, 3);
+  const early = writeAt("nik", nik, 8, "1-5", "nik.1-5.json");
+  const revokeEarly = revokeBy("julian", founder, grant.name, 10, 4, "first"); // canonically earlier (seq 4)
+  const revokeLate = revokeBy("julian", founder, grant.name, 2, 5, "second"); // seq 5, later
+  const set = [birthOf("julian"), grant, early, revokeEarly, revokeLate];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.revoked.get("nik")).toEqual({ frontier: 10, by: "julian", grant: grant.name });
+    expect(r.valid.has(revokeEarly.name)).toBe(true);
+    expect(r.valid.has(revokeLate.name)).toBe(false);
+    expect(r.valid.has(early.name)).toBe(true); // range end 5 <= the WINNING frontier 10
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: cascade — B revoked at F had granted C above F; C's grant falls, C's txns quarantine, restart converges (spec §5)", () => {
+  const bKp = mintKeypair();
+  const cKp = mintKeypair();
+  const grantB = grantBy("julian", founder, "b", bKp.publicKey, 3);
+  const grantC = grantAt("b", bKp, "c", cKp.publicKey, 5, "10-11", "b.10-11.json"); // rangeEnd 11 > F=5
+  const revoke = revokeBy("julian", founder, grantB.name, 5, 6, "rv3");
+  const writeC = writeAt("c", cKp, 7, "0-2", "c.0-2.json");
+  const set = [birthOf("julian"), grantB, grantC, revoke, writeC];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.revoked.get("b")).toEqual({ frontier: 5, by: "julian", grant: grantB.name });
+    expect(r.authorized.has("c")).toBe(false);
+    expect(r.valid.has(grantC.name)).toBe(false);
+    expect(r.valid.has(writeC.name)).toBe(false);
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: a revoked seat is never re-granted — the new grant is not chain-valid with the verbatim reason (spec §5)", () => {
+  const nik = mintKeypair();
+  const nik2 = mintKeypair();
+  const grant = grantBy("julian", founder, "nik", nik.publicKey, 3);
+  const revoke = revokeBy("julian", founder, grant.name, 0, 4, "rv4");
+  const regrant = grantBy("julian", founder, "nik", nik2.publicKey, 5, "regrant");
+  const set = [birthOf("julian"), grant, revoke, regrant];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.valid.has(regrant.name)).toBe(false);
+    const q = r.quarantined.find((x) => x.name === regrant.name);
+    expect(q?.reason).toMatch(/grant retired by revocation/);
+    expect(r.authorized.get("nik")).toEqual([nik.publicKey]); // original binding unaffected
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: naming a grant file that does not exist in the set is not chain-valid — nothing retired (edge case)", () => {
+  const revoke = revokeBy("julian", founder, "nobody.0.json", 3, 3);
+  const set = [birthOf("julian"), revoke];
+  const r = classifyRecord(set);
+  expect(r.kind).toBe("signed");
+  if (r.kind !== "signed") return;
+  expect(r.revoked.size).toBe(0);
+  expect(r.valid.has(revoke.name)).toBe(false);
+});
+
+test("revoke: the founder revoking themselves frontier-quarantines their later writes WITHOUT unfounding the record (pinned edge case: self-revoke of the founder)", () => {
+  const birth = birthOf("julian");
+  const laterBelow = writeAt("julian", founder, 3, "1-2", "julian.1-2.json");
+  const laterAbove = writeAt("julian", founder, 4, "3-6", "julian.3-6.json");
+  const revoke = revokeBy("julian", founder, birth.name, 2, 5);
+  const set = [birth, laterBelow, laterAbove, revoke];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed"); // must NOT unfound: the founding txn's own validity is untouched
+    if (r.kind !== "signed") return;
+    expect(r.founder).toBe("julian");
+    expect(r.valid.has(birth.name)).toBe(true); // range "0" <= any frontier >= 0, by construction
+    expect(r.valid.has(laterBelow.name)).toBe(true);
+    expect(r.valid.has(laterAbove.name)).toBe(false);
+    expect(r.revoked.get("julian")).toEqual({ frontier: 2, by: "julian", grant: birth.name });
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: a self-revoke whose OWN range sits above the frontier it declares is self-defeating — the revoke quarantines and the seat is never actually revoked, deterministic under shuffle (pinned edge case)", () => {
+  const nik = mintKeypair();
+  const grant = grantBy("julian", founder, "nik", nik.publicKey, 3);
+  // nik revokes nik at frontier 2, but WRITES the revoke itself at range "5-6" (rangeEnd 6 > 2) --
+  // a claim that excludes its own instrument. An ordinary later write by nik, also above frontier
+  // 2, pins that nothing of nik's falls once the revoke is discovered to be self-defeating.
+  const revoke = revokeAt("nik", nik, grant.name, 2, 5, "5-6", "nik.5-6.json");
+  const laterWrite = writeAt("nik", nik, 6, "7-9", "nik.7-9.json");
+  const set = [birthOf("julian"), grant, revoke, laterWrite];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.revoked.has("nik")).toBe(false); // the only revoke instrument invalidated itself
+    expect(r.valid.has(revoke.name)).toBe(false); // the revoke txn itself quarantines
+    expect(r.valid.has(laterWrite.name)).toBe(true); // nothing else of nik's is touched
+    expect(r.authorized.get("nik")).toEqual([nik.publicKey]);
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
 });

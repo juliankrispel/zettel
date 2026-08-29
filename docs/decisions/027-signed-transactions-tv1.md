@@ -15,7 +15,8 @@ record that travels must prove itself.
 
 ### The envelope
 
-`tv:1` is `tv:0` plus three optional-by-position, mandatory-by-context fields:
+`tv:1` is `tv:0` plus four optional-by-position, mandatory-by-context fields (`revoke` added by
+the 2026-08-29 amendment below):
 
 ```
 {
@@ -27,6 +28,7 @@ record that travels must prove itself.
   "ops": [ ... ],                — unchanged
   "key": <pubkey>,               — the SIGNER's Ed25519 public key, base64url, 32 bytes decoded
   "grant": { "seat": <name>, "keys": [<pubkey>] },   — present on grant txns only
+  "revoke": { "grant": <filename>, "frontier": <n> },— present on revoke txns only (§ amendment)
   "sig": <signature>             — base64url Ed25519. Field ORDER in the stored bytes is
                                    canonicalJson's alphabetical order (so `sig` precedes
                                    `tv`, not the reverse) — the invariant that matters is
@@ -110,3 +112,49 @@ arrival order across replicas, assert identical quarantine sets.
 - Signing adds one Ed25519 operation per write and one per txn per cold load —
   `node:crypto`, no new dependencies. Measured before merge; a cold-load fold over a
   300-txn record must stay unnoticeable.
+
+## Amendment (2026-08-29, sync slice)
+
+Kasten's sync slice (design doc `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §5)
+needs a way to eject a departed or lost key from a record's write authority. The mechanism is
+retirement-by-name (ADR 019) applied to keys, and it is a strict-schema amendment to the `tv:1`
+envelope this ADR defines — not a new format.
+
+**The allowlist gains `revoke`.** `parseAnyTxn`'s top-level field set for `tv:1` is now
+`{tv, agent, range, seq, meta, ops, key, grant, revoke, sig}`; an envelope carrying any other
+top-level key is still strict-rejected, unchanged. The new field's own shape is equally strict:
+
+```
+"revoke": { "grant": <filename of the grant txn being retired>, "frontier": <non-negative integer> }
+```
+
+no extra keys, `grant` a string, `frontier` a non-negative integer. `grant` is the FILENAME of the
+chain-valid grant txn the revoke retires — never "the seat's current key," never anything resolved
+by arrival order; the revoked seat is derived from that named grant's own `grant.seat`. `frontier`
+is the revoker's *claim* of the highest counter of the revoked seat's writes their replica held at
+revocation time — unverifiable by construction (spec §5's "the honest limit").
+
+**The frontier rule, a pure function of the set:** where a chain-valid revoke retires a seat's
+grant at frontier F, a txn signed by that seat is chain-valid iff `rangeEnd(range) ≤ F` — at or
+under, valid forever, in every replica and every arrival order; above, never, in every replica and
+every arrival order. This is checked in `classifyRecord`'s fold, not only at the door, for the
+reason spec §5 names: doors-only still lets a third replica diverge (one replica accepts an
+above-frontier write before the revoke arrives, and the frontier alone can never retroactively
+un-admit it without a set-level check on read). Authority to revoke mirrors granting (founder
+revokes anyone; a non-founder revokes only seats sorting strictly below their own; self-revocation
+is always allowed), and where two chain-valid revokes retire the same seat, §3a rule 2's
+canonical-first adjudication governs, reused verbatim. A revoked seat name is never re-granted.
+
+**Binary compatibility.** A pre-amendment (0.41.x and earlier) binary meeting a `revoke` txn does
+not recognize the field, so `parseAnyTxn`'s strict allowlist rejects that ONE file — the txn
+carrying `revoke` strict-quarantines, named, and every other file in the record keeps reading
+normally. This is the designed degradation: an 0.42.0 binary that has never heard of revocation
+still converges on every txn it CAN parse, and loses nothing about the revoke itself beyond not
+knowing to enforce it — it does not brick, and it does not silently misread the revoke as some
+other kind of txn.
+
+**Why this is retirement-by-name, not a new register**, in Julian's own words (2026-08-29 ruling,
+near-verbatim): "Frontier-quarantine is retirement-by-name over a counter range — the revoke names
+the grant file it retires and the frontier is part of the retirement's content, a pure set function
+whose excluded set only grows; it is ADR 019's lineage, never a comparison-resolved register —
+re-reading history was never the sin, consulting arrival was, and no step here does."
