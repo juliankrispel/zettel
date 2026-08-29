@@ -158,3 +158,9 @@ near-verbatim): "Frontier-quarantine is retirement-by-name over a counter range 
 the grant file it retires and the frontier is part of the retirement's content, a pure set function
 whose excluded set only grows; it is ADR 019's lineage, never a comparison-resolved register —
 re-reading history was never the sin, consulting arrival was, and no step here does."
+
+**The paradox law** (fix round 2, controller ruling, 2026-08-29): a self-defeating revocation —
+one that would invalidate itself through the frontier it declares — is deterministically void: the
+record reads as if that revoke instrument were never written, chosen over letting the fold
+oscillate forever the same way canonical-first is chosen over a tie, and by the identical
+discipline — a pure function of the set, never of arrival order.

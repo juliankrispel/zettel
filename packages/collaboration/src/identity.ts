@@ -264,6 +264,16 @@ const REVOKE_DUPLICATE_REASON = (seat: string): string =>
   "where two chain-valid revokes retire the same seat, the canonically-first wins (spec §5, " +
   "reusing §3a rule 2's adjudication).";
 
+// Fix round 2 (task-1 review Findings 4/5, controller ruling): the paradox-resolution reason.
+// `self-defeating revocation: voided` is a verbatim fragment worth pinning — a permanently voided
+// revoke instrument is deterministically chosen over letting the fold oscillate forever, the same
+// way canonical-first is chosen over a tie, never by consulting arrival order.
+const REVOKE_VOIDED_REASON = (name: string): string =>
+  `identity: ${name} is not chain-valid — self-defeating revocation: voided (spec §5 amendment: a ` +
+  "revoke that would invalidate itself through the frontier it declares is deterministically void " +
+  "— the record reads as if that instrument were never written — chosen over oscillation the same " +
+  "way canonical-first is chosen over ties; never by consulting arrival order).";
+
 // Ruling 12 (task-7 review, Important): ADR 027 claims a renamed file "fails verification by
 // construction," but nothing checked it — `verifySignature` takes only the file's bytes, never
 // its name, and `classifyRecord` used `p.name` solely as a map key / canonical-order tiebreak.
@@ -635,46 +645,58 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
   // discovering a chain-valid revoke can retroactively invalidate txns (and cascade through grants
   // they themselves issued) that an earlier pass had already accepted.
   //
-  // Fix round 1 (task-1 review Finding 1): the first version of this ratcheted EVERY exclusion
-  // `computeRevocation` found — including a revoke that merely LOST a canonical-first tiebreak
-  // against another revoke of the same seat. That is wrong: a duplicate-loser is a RELATIVE
-  // adjudication among currently-valid contenders — exactly rule-2's grant case above, which
-  // already gets this right by re-deriving candidates fresh every restart and never ratcheting
-  // losers. If the WINNER it lost to later falls (because the winner's own signer turns out to be
-  // revoked — a live construction: two revokes of seat S, the canonically-first one signed by a
-  // seat that a THIRD revoke later revokes), the loser must become the new winner. Ratcheting it
-  // out permanently — as the first version did — left it excluded forever with a reason that had
-  // stopped being true.
+  // Fix round 2 (controller ruling, task-1 review Findings 4/5): fix round 1 ratcheted a SECOND
+  // category permanently — bad-target/rank-fail revokes and grant-cascade frontier exclusions —
+  // reasoning they were "stable" because a grant's validity only ever shrinks. Two live
+  // constructions proved that false:
+  //   - F4: founder grants nik twice, different keys (G1 canonical-first and rule-2's winner, G2
+  //     the loser). A founder self-revoke at frontier 15 makes G1 (signed by the now-revoked
+  //     founder, above 15) fall — and G2, previously LOSING rule 2, is now the sole surviving
+  //     grant and WINS. A revoke naming G2 had been permanently BAD_TARGET-excluded back when G2
+  //     was still losing; ratcheting that exclusion left the revoke inert even once its target
+  //     became chain-valid.
+  //   - F5: bb grants aa (GC). zz revokes bb at frontier 2 (RB); GC, signed by bb whose range
+  //     exceeds 2, cascade-falls. A THIRD revoke then revokes zz at frontier 1, and RB (signed by
+  //     zz, above 1) itself falls — bb was never actually revoked. But GC's fall had already been
+  //     ratcheted off the now-dead RB, leaving aa permanently, wrongly unauthorized.
+  // Both are the identical disease fix round 1 diagnosed for duplicate-loser revokes (Finding 1)
+  // and re-grants (Finding 3), just one layer further down: NOTHING computed from a `revoked` map
+  // is safe to treat as a permanent fact, because `revoked` itself is not monotone — any winner
+  // can fall, and anything computed FROM that winner must be free to fall with it.
   //
-  // The fix separates two mechanically different kinds of fact:
+  // The ruling: abandon consequence-ratcheting entirely. Revocation is PURE ITERATION on the
+  // `revoked` map, computed by `runRound` below:
   //
-  //   - PERMANENT (the `excluded` ratchet, monotonic, never shrinks): bad-target and rank-fail
-  //     revokes (stable — the named grant's validity and the static rank comparison never
-  //     reverse), and any grant- or revoke-CARRYING file signed by a seat this record has
-  //     established as revoked (by an EARLIER round's settled `revoked` map — never the same
-  //     round's own in-progress answer, which is what made the ORIGINAL self-referential case
-  //     converge: a self-revoke above its own declared frontier excludes ITSELF one round after
-  //     its own revocation was tentatively established, and once excluded, no revoke instrument
-  //     remains, so the seat was never revoked after all — see identity-fold.test.ts's
-  //     "self-defeating" case). Ratcheting these is safe because they are established from a
-  //     STRICTLY EARLIER round's frozen answer, so they can only ever accumulate.
-  //   - FRESH (recomputed from scratch every round, fed forward but never ratcheted): the winning
-  //     revoke per seat, chosen canonical-first among whichever candidates SURVIVE the permanent
-  //     exclusions above. A loser this round can be a winner next round; a winner can become a
-  //     loser once its own signer falls. This is inert to ratchet — a losing revoke never had any
-  //     effect on `authorized` or on anyone else's `revoked` entry, so recomputing it fresh every
-  //     round cannot itself cause oscillation. The "never re-granted" rule (spec §5) is ALSO
-  //     fresh, not ratcheted: it lives entirely inside `runClosure`'s early check above, driven by
-  //     whatever `revoked` is fed forward this round, so a re-grant that was wrongly blocked while
-  //     a seat's revocation looked live un-blocks itself the moment that revocation is found
-  //     invalid (task-1 review Finding 3) — no separate bookkeeping needed.
+  //   revoked_0 = {}. Each round, `runRound(revoked_n, voided)` recomputes EVERYTHING fresh —
+  //   the grant closure (re-grant check and the frontier rule against revoked_n, applied to every
+  //   grant- and revoke-carrying file), then revoke adjudication (bad-target, rank,
+  //   canonical-first per seat) over THAT round's fresh valid set, skipping permanently `voided`
+  //   revokes — producing revoked_{n+1}. Nothing from round n's exclusions carries into round
+  //   n+1's computation; only `revoked_n` itself and the permanent `voided` set do. Converged when
+  //   revoked_{n+1} equals revoked_n.
   //
-  // Termination: `excluded` only grows, keyed by a finite file-name set (bounded by
-  // `parsed.length`), so it reaches a fixed point in at most `parsed.length` outer restarts — the
-  // rule-2 restart bound, one level up. `revoked` (fed forward, not ratcheted) is, for a FIXED
-  // `excluded`, a deterministic function of `excluded` alone (Phase A and the fresh per-seat
-  // adjudication are both pure), so once `excluded` stops growing, `revoked` stops changing too —
-  // it cannot independently oscillate without `excluded` also changing, and `excluded` is capped.
+  // The one thing pure iteration cannot resolve on its own is a genuine paradox: a revocation that
+  // would invalidate the very instrument that established it (a self-revoke above its own declared
+  // frontier is the simplest case — spec §5's "self-defeating" construction). That does not
+  // converge; it OSCILLATES, `revoked` cycling between two or more states forever. The fix detects
+  // this (a `revoked` state repeating within a segment without having converged) and resolves it
+  // deterministically rather than looping: across the repeated cycle, find every revoke instrument
+  // whose chain-validity as a CANDIDATE flips from one round to another (proof that its aliveness,
+  // not just its winner status, depends on which round happens to be asked — the signature of the
+  // paradox or a knock-on of it), and permanently VOID the canonically-LAST flipper — the same
+  // comparator canonical-first uses elsewhere, never arrival order. Then restart the WHOLE
+  // iteration from revoked = {}, carrying only `voided` forward. `voided` is the one thing in this
+  // design that IS a permanent, monotonically-growing set — and it is sound to ratchet, unlike
+  // fix round 1's mistake, because a voided file is never reconsidered as a candidate again by
+  // ANY later computation, so there is nothing left that could depend on a stale answer about it.
+  //
+  // Termination: each void permanently removes one revoke-carrying file from ever being a
+  // candidate again, so there are at most `revokeFiles.length` voids — each one restarts a fresh
+  // segment. Within one segment, the `revoked` map is drawn from a finite universe (bounded by the
+  // txn count), so a segment that does not converge must repeat a state within a bounded number of
+  // rounds, at which point a void fires. The combined cap below — `(revokeFiles.length + 2) *
+  // (parsed.length + 2)` — is generous on both axes; hitting it means this argument has a bug, not
+  // that the record is malformed (the existing style: never silently non-terminate).
   const byName = new Map<string, Parsed>(parsed.map((p) => [p.name, p]));
 
   interface RevokeCandidate {
@@ -685,18 +707,58 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     readonly position: number;
   }
 
-  // `computeRevocation` runs over one SETTLED closure result, plus `revokedIn` — the `revoked` map
-  // Phase A was ACTUALLY run with to produce that `settled` (an earlier round's frozen answer, or
-  // {} on round 1). `revokedIn`, never this call's own in-progress answer, is what the permanent
-  // frontier checks below key off — that is the one-hop-per-round propagation that makes the
-  // self-referential case converge instead of oscillate (see the comment above).
-  const computeRevocation = (
-    settled: { readonly valid: ReadonlySet<string> },
-    revokedIn: ReadonlyMap<string, RevokeInfo>,
-  ): { revoked: Map<string, RevokeInfo>; permanent: Map<string, string>; duplicateLosers: Map<string, string> } => {
-    const permanent = new Map<string, string>();
-    const bySeat = new Map<string, RevokeCandidate[]>();
+  // Every revoke-carrying file in the record — the finite universe voiding draws from.
+  const revokeFiles: readonly (Parsed & { env: TxnEnvelopeV1 })[] = parsed.filter(
+    (p): p is Parsed & { env: TxnEnvelopeV1 } => p.env !== null && p.env.tv === 1 && p.env.revoke !== undefined,
+  );
 
+  const serializeRevoked = (m: ReadonlyMap<string, RevokeInfo>): string =>
+    JSON.stringify(
+      [...m.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([seat, info]) => [seat, info.frontier, info.by, info.grant]),
+    );
+  const sameRevoked = (a: ReadonlyMap<string, RevokeInfo>, b: ReadonlyMap<string, RevokeInfo>): boolean =>
+    serializeRevoked(a) === serializeRevoked(b);
+
+  interface Round {
+    readonly settled: { authorized: Map<string, string[]>; valid: Set<string>; quarantined: Map<string, string> };
+    readonly revokedOut: Map<string, RevokeInfo>;
+    readonly aliveRevokeFiles: ReadonlySet<string>;
+    readonly duplicateLosers: Map<string, string>;
+    readonly badTargetOrRank: Map<string, string>;
+  }
+
+  // One round of the pure iteration: EVERYTHING recomputed fresh from `revokedIn` and the
+  // permanent `voided` set — nothing from a previous round's exclusions is assumed (see the
+  // section comment above; this is the fix for Findings 4 and 5).
+  const runRound = (revokedIn: ReadonlyMap<string, RevokeInfo>, voided: ReadonlySet<string>): Round => {
+    // Grant- or revoke-carrying files signed by a seat `revokedIn` marks revoked, above that
+    // seat's frontier — recomputed FRESH from `revokedIn` alone every round, fed into Phase A as
+    // its pre-quarantine set. Voided revokes are pre-quarantined here too, every round, forever.
+    const excludedThisRound = new Map<string, string>();
+    for (const p of parsed) {
+      if (p === first) continue;
+      if (voided.has(p.name)) {
+        excludedThisRound.set(p.name, REVOKE_VOIDED_REASON(p.name));
+        continue;
+      }
+      const env = p.env;
+      if (env === null || env.tv !== 1) continue; // tv:0/unparseable/mismatch: runClosure's own job
+      if (env.grant === undefined && env.revoke === undefined) continue; // plain writes: leaf pass below
+      const info = revokedIn.get(env.agent);
+      if (info !== undefined && rangeEnd(env.range) > info.frontier) {
+        excludedThisRound.set(p.name, REVOKE_FRONTIER_REASON(p.name, info.frontier));
+      }
+    }
+    const settled = closureToFixpoint(excludedThisRound, revokedIn);
+
+    // Revoke adjudication over THIS round's fresh `settled.valid` — bad-target and rank are
+    // recomputed every round (Finding 4's fix: a grant that loses rule 2 today can win it
+    // tomorrow if today's winner falls, so a revoke naming it must be free to reconsider).
+    const bySeat = new Map<string, RevokeCandidate[]>();
+    const aliveRevokeFiles = new Set<string>();
+    const badTargetOrRank = new Map<string, string>();
     for (const p of parsed) {
       if (!settled.valid.has(p.name)) continue;
       const env = p.env;
@@ -707,110 +769,111 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
         target !== undefined && settled.valid.has(grantName) &&
         target.env !== null && target.env.tv === 1 && target.env.grant !== undefined;
       if (!targetIsValidGrant) {
-        permanent.set(p.name, REVOKE_BAD_TARGET_REASON(grantName)); // stable: settled.valid only shrinks
+        badTargetOrRank.set(p.name, REVOKE_BAD_TARGET_REASON(grantName));
         continue;
       }
       const revokedSeat = (target!.env as TxnEnvelopeV1).grant!.seat;
       const authorityOk = env.agent === founderSeat || revokedSeat === env.agent || revokedSeat < env.agent;
       if (!authorityOk) {
-        permanent.set(p.name, REVOKE_RANK_REASON(env.agent, revokedSeat)); // stable: a pure name comparison
+        badTargetOrRank.set(p.name, REVOKE_RANK_REASON(env.agent, revokedSeat));
         continue;
       }
-      // Disqualify a candidate whose OWN signer is already established (by the EARLIER round that
-      // produced `revokedIn`) as revoked, above that seat's frontier — this is the self-referential
-      // case (env.agent === revokedSeat, the candidate excludes itself) and the cross-seat cascade
-      // case (Finding 1: a revoke signed by a seat that a DIFFERENT revoke has since retired) via
-      // the identical mechanism. Permanent, because `revokedIn` is frozen history by the time this
-      // runs, never this call's own answer.
-      const signerInfo = revokedIn.get(env.agent);
-      if (signerInfo !== undefined && rangeEnd(env.range) > signerInfo.frontier) {
-        permanent.set(p.name, REVOKE_FRONTIER_REASON(p.name, signerInfo.frontier));
-        continue;
-      }
+      aliveRevokeFiles.add(p.name);
       const list = bySeat.get(revokedSeat) ?? [];
       list.push({ name: p.name, agent: env.agent, frontier: env.revoke.frontier, grantName, position: position.get(p.name) ?? 0 });
       bySeat.set(revokedSeat, list);
     }
 
-    // FRESH per round: canonical-first among the SURVIVORS above (spec §5, reusing §3a rule 2's
-    // adjudication — the same `byPosition` comparator). Never ratcheted: a loser here is inert (it
-    // authorized nothing, retired nothing), so if the winner it lost to is later permanently
-    // excluded (its signer falls), the pool shrinks and this recomputes a new winner from what
-    // remains — Finding 1's exact fix.
-    const revoked = new Map<string, RevokeInfo>();
+    // Canonical-first wins where two chain-valid revokes retire the same seat (spec §5, reusing
+    // §3a rule 2's adjudication — the same `byPosition` comparator), recomputed fresh every round.
+    const revokedOut = new Map<string, RevokeInfo>();
     const duplicateLosers = new Map<string, string>();
     for (const [seat, candidates] of bySeat) {
       const ranked = byPosition(candidates);
       const winner = ranked[0]!;
-      revoked.set(seat, { frontier: winner.frontier, by: winner.agent, grant: winner.grantName });
+      revokedOut.set(seat, { frontier: winner.frontier, by: winner.agent, grant: winner.grantName });
       for (const loser of ranked.slice(1)) duplicateLosers.set(loser.name, REVOKE_DUPLICATE_REASON(seat));
     }
 
-    // GRANTS signed by an already-established-revoked seat, above that seat's frontier: the
-    // cascade (B revoked above F had granted C above F -> C's grant falls). Permanent, same
-    // reasoning as the revoke-candidate check above — `revokedIn` is frozen by the time this runs.
-    // (A grant's OWN "never re-granted" exclusion is deliberately NOT computed here — see the
-    // top-of-section comment; it lives entirely inside `runClosure`, fresh every round.)
-    for (const p of parsed) {
-      if (!settled.valid.has(p.name) || permanent.has(p.name)) continue;
-      const env = p.env;
-      if (env === null || env.tv !== 1 || env.grant === undefined) continue;
-      const signerInfo = revokedIn.get(env.agent);
-      if (signerInfo !== undefined && rangeEnd(env.range) > signerInfo.frontier) {
-        permanent.set(p.name, REVOKE_FRONTIER_REASON(p.name, signerInfo.frontier));
+    return { settled, revokedOut, aliveRevokeFiles, duplicateLosers, badTargetOrRank };
+  };
+
+  // The outer iteration. `voided` is the ONLY permanent state across restarts — everything else
+  // is recomputed from scratch every round of every segment (see the section comment above).
+  const CAP = (revokeFiles.length + 2) * (parsed.length + 2); // termination argument above
+  let totalRounds = 0;
+  const voided = new Set<string>();
+
+  let finalRound: Round | undefined;
+
+  segments: for (;;) {
+    let revokedState = new Map<string, RevokeInfo>();
+    // Ordered history of every `revoked` state this segment has fed into a round, so a repeat can
+    // be recognized and the cycle it closes read back out.
+    const history: { readonly aliveRevokeFiles: ReadonlySet<string> }[] = [];
+    const seenAt = new Map<string, number>(); // serialized revoked state -> index into `history`
+
+    for (;;) {
+      totalRounds += 1;
+      if (totalRounds > CAP) {
+        throw new Error(
+          "identity: revocation's fixed point did not converge within the expected bound — this " +
+          "is an implementation bug in classifyRecord, not a malformed record.",
+        );
       }
+      const key = serializeRevoked(revokedState);
+      const repeatsAt = seenAt.get(key);
+      if (repeatsAt !== undefined) {
+        // CYCLE: this `revoked` state already produced a round earlier in this segment — spec
+        // §5's paradox (a self-defeating revocation oscillating forever). Read the repeated cycle
+        // back: a revoke instrument FLIPS if it was a live candidate in some round of the cycle
+        // and not others — genuine chain-validity cannot depend on which round is asked, so a
+        // flipper is provably the paradox (or a knock-on of it). Void the canonically-LAST
+        // flipper and restart the segment from {}.
+        const cycle = history.slice(repeatsAt);
+        const firstRoundAlive = cycle[0]!.aliveRevokeFiles;
+        const flipping = revokeFiles
+          .map((p) => p.name)
+          .filter((name) => !voided.has(name))
+          .filter((name) => cycle.some((round) => round.aliveRevokeFiles.has(name) !== firstRoundAlive.has(name)));
+        if (flipping.length === 0) {
+          throw new Error(
+            "identity: a revocation cycle repeated with no flipping revoke instrument — this is " +
+            "an implementation bug in classifyRecord, not a malformed record.",
+          );
+        }
+        const ranked = byPosition(flipping.map((name) => ({ name })));
+        voided.add(ranked[ranked.length - 1]!.name);
+        continue segments;
+      }
+      const round = runRound(revokedState, voided);
+      history.push({ aliveRevokeFiles: round.aliveRevokeFiles });
+      seenAt.set(key, history.length - 1);
+      if (sameRevoked(round.revokedOut, revokedState)) {
+        finalRound = round;
+        break segments;
+      }
+      revokedState = round.revokedOut;
     }
-
-    return { revoked, permanent, duplicateLosers };
-  };
-
-  const sameRevoked = (a: ReadonlyMap<string, RevokeInfo>, b: ReadonlyMap<string, RevokeInfo>): boolean => {
-    if (a.size !== b.size) return false;
-    for (const [seat, info] of a) {
-      const other = b.get(seat);
-      if (other === undefined || other.frontier !== info.frontier || other.by !== info.by || other.grant !== info.grant) return false;
-    }
-    return true;
-  };
-
-  let excluded = new Map<string, string>(); // PERMANENT ratchet: bad-target, rank-fail, established-frontier-fall
-  let revoked = new Map<string, RevokeInfo>(); // FRESH, fed forward (not ratcheted) into Phase A's early check
-  let settled = closureToFixpoint(excluded, revoked);
-  const EXCLUDE_RESTART_CAP = parsed.length + 2; // termination argument above; hitting this is a bug
-  let excludeRestarts = 0;
-  let duplicateLosers = new Map<string, string>(); // from the round that converges — used in the final pass
-  for (;;) {
-    const computed = computeRevocation(settled, revoked);
-    const fresh = [...computed.permanent].filter(([name]) => !excluded.has(name));
-    duplicateLosers = computed.duplicateLosers;
-    // Converged when there is nothing NEW to permanently exclude AND feeding the freshly-derived
-    // `revoked` map back into Phase A (for the early "never re-granted" check) and into the next
-    // round's frontier checks would not change anything — i.e., this round's `settled` was
-    // computed WITH a `revoked` that matches what this round PRODUCES.
-    if (fresh.length === 0 && sameRevoked(revoked, computed.revoked)) {
-      revoked = computed.revoked;
-      break;
-    }
-    excludeRestarts += 1;
-    if (excludeRestarts > EXCLUDE_RESTART_CAP) {
-      throw new Error(
-        "identity: revocation's exclusion set did not reach a fixed point within the expected " +
-        "bound — this is an implementation bug in classifyRecord, not a malformed record.",
-      );
-    }
-    excluded = new Map([...excluded, ...fresh]);
-    revoked = computed.revoked;
-    settled = closureToFixpoint(excluded, revoked);
   }
 
-  // Two final, stateless passes over the now-FINAL `settled` + `revoked` — neither feeds back into
-  // anything else, so neither needs another restart:
-  //   1. duplicate-loser revokes from the converging round (fresh per round; see above).
+  // `finalRound` is always assigned before `break segments` above.
+  const { settled, revokedOut: revoked, duplicateLosers, badTargetOrRank } = finalRound!;
+
+  // Final, stateless passes over the now-FINAL `settled` + `revoked` — none feed back into
+  // anything else, so none need another round:
+  //   1. bad-target/rank-fail and duplicate-loser revokes from the converging round.
   //   2. the frontier rule applied to PLAIN writes (no `grant`, no `revoke`) — a plain write
   //      authorizes nothing and retires nothing, so its own chain-validity never feeds `authorized`
   //      or `revoked`, and computing it once, at the end, is sufficient and correct.
   const finalValid = new Set(settled.valid);
   const finalQuarantined = new Map(settled.quarantined);
+  for (const [name, reason] of badTargetOrRank) {
+    if (finalValid.has(name)) {
+      finalValid.delete(name);
+      finalQuarantined.set(name, reason);
+    }
+  }
   for (const [name, reason] of duplicateLosers) {
     if (finalValid.has(name)) {
       finalValid.delete(name);

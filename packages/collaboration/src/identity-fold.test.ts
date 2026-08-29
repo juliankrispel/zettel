@@ -576,6 +576,10 @@ test("revoke: a self-revoke whose OWN range sits above the frontier it declares 
     expect(r.valid.has(revoke.name)).toBe(false); // the revoke txn itself quarantines
     expect(r.valid.has(laterWrite.name)).toBe(true); // nothing else of nik's is touched
     expect(r.authorized.get("nik")).toEqual([nik.publicKey]);
+    // Fix round 2 (controller ruling): the paradox is resolved by deterministic voiding, not by
+    // ratcheting a plain frontier violation — pin the verbatim reason fragment.
+    const q = r.quarantined.find((x) => x.name === revoke.name);
+    expect(q?.reason).toMatch(/self-defeating revocation: voided/);
   };
   check(classifyRecord(set));
   for (const p of shuffles(set, 8)) check(classifyRecord(p));
@@ -654,6 +658,100 @@ test("revoke: frontier boundary — rangeEnd exactly F stays valid, F+1 quaranti
     if (r.kind !== "signed") return;
     expect(r.valid.has(atFrontier.name)).toBe(true);
     expect(r.valid.has(pastFrontier.name)).toBe(false);
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+// --- Fix round 2 (controller ruling): pure iteration, no consequence-ratcheting at all ---
+
+test("revoke: a bad-target revoke becomes effective once its target grant becomes the rule-2 winner — the re-review's Finding-4 construction (spec §5, deterministic under shuffle)", () => {
+  const nik1 = mintKeypair();
+  const nik2 = mintKeypair();
+  const birth = birthOf("julian");
+  // G1: founder grants nik, canonically first (seq 3), rangeEnd 20 -- wins rule 2 today.
+  const G1 = grantAt("julian", founder, "nik", nik1.publicKey, 3, "1-20", "julian.1-20.json");
+  // G2: founder grants nik AGAIN, different key, seq 4 (later) -- loses rule 2's tiebreak today,
+  // rangeEnd 2 (small, so it survives any frontier the founder later declares against themselves).
+  const G2 = grantAt("julian", founder, "nik", nik2.publicKey, 4, "1-2", "julian.1-2.json");
+  // The founder self-revokes (naming the founding txn) at frontier 15: G1 (signed by the
+  // now-revoked founder, rangeEnd 20 > 15) falls; G2 (rangeEnd 2 <= 15) survives and becomes the
+  // SOLE, and therefore winning, grant for nik. Distinct carrier LENGTHS from R2 below -- both are
+  // julian-signed revokes, and same-length carrier text would allocate the same range/filename.
+  const selfRevoke = revokeBy("julian", founder, birth.name, 15, 5, "self-rev");
+  // R2 names G2 as its target -- bad-target on the VERY FIRST round (G2 is still rule-2's loser
+  // then), but chain-valid once the fold converges and G2 has become nik's winning grant. Own
+  // rangeEnd stays well under the founder's frontier (15) either way.
+  const R2 = revokeBy("julian", founder, G2.name, 0, 6, "r2-revoke");
+  const set = [birth, G1, G2, selfRevoke, R2];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.revoked.get("julian")).toEqual({ frontier: 15, by: "julian", grant: birth.name });
+    expect(r.authorized.get("nik")).toEqual([nik2.publicKey]); // G2 is the converged winner
+    expect(r.valid.has(G1.name)).toBe(false); // cascade-fell: signed by the now-revoked founder
+    expect(r.valid.has(G2.name)).toBe(true);
+    expect(r.valid.has(R2.name)).toBe(true); // R2 is effective, not permanently bad-target
+    expect(r.revoked.get("nik")).toEqual({ frontier: 0, by: "julian", grant: G2.name });
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: a grant-cascade exclusion un-falls once the revocation that caused it is itself invalidated — the re-review's Finding-5 construction (spec §5, deterministic under shuffle)", () => {
+  const bb = mintKeypair();
+  const zz = mintKeypair();
+  const aa = mintKeypair();
+  // Distinct carrier LENGTHS: both grants are julian-signed, so same-length carrier text would
+  // allocate the same range and collide on filename (the class of bug the grantBy/writeBy `label`
+  // comments already warn about above).
+  const Gbb = grantBy("julian", founder, "bb", bb.publicKey, 3, "to-bb");
+  const Gzz = grantBy("julian", founder, "zz", zz.publicKey, 4, "grant-to-zz");
+  // bb grants aa (GC), rangeEnd 5. Explicit name matches the explicit range (agent.range.json).
+  const GC = grantAt("bb", bb, "aa", aa.publicKey, 5, "1-5", "bb.1-5.json");
+  // zz revokes bb via Gbb at frontier 2, own rangeEnd 10 -- GC (signed by bb, rangeEnd 5 > 2)
+  // cascade-falls once this lands.
+  const RB = revokeAt("zz", zz, Gbb.name, 2, 6, "1-10", "zz.1-10.json");
+  // The founder then revokes zz via Gzz at frontier 1 -- RB (signed by zz, own rangeEnd 10 > 1)
+  // itself falls, so bb is NEVER actually revoked in the converged answer, and GC must un-fall.
+  const RZ = revokeBy("julian", founder, Gzz.name, 1, 7, "rz");
+  const set = [birthOf("julian"), Gbb, Gzz, GC, RB, RZ];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.revoked.get("zz")).toEqual({ frontier: 1, by: "julian", grant: Gzz.name });
+    expect(r.revoked.has("bb")).toBe(false); // RB fell -- bb was never actually revoked
+    expect(r.valid.has(RB.name)).toBe(false);
+    expect(r.valid.has(GC.name)).toBe(true); // un-fallen
+    expect(r.authorized.get("aa")).toEqual([aa.publicKey]);
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: a mutual self-defeating pair — void the canonically-LAST flipper, not the first (spec §5 amendment; sabotage target)", () => {
+  const zz = mintKeypair();
+  const GZ = grantBy("julian", founder, "zz", zz.publicKey, 3, "to-zz");
+  const birth = birthOf("julian");
+  // RAB: julian revokes zz via GZ, frontier 2, own rangeEnd 3, seq 10 -- canonically FIRST.
+  const RAB = revokeAt("julian", founder, GZ.name, 2, 10, "1-3", "julian.1-3.json");
+  // RBA: zz revokes julian via the founding txn, frontier 1, own rangeEnd 5, seq 11 --
+  // canonically LAST. Whichever of RAB/RBA wins round 1 makes the OTHER's signer look revoked,
+  // and the other's own range (3 for RAB against a frontier of 1; 5 for RBA against a frontier of
+  // 2) exceeds that frontier either way -- a genuine mutual paradox, not resolvable by iteration
+  // alone. The ruling: void the canonically-LAST flipper (RBA) -- zz ends up revoked via RAB,
+  // julian is never revoked, RBA is the one that quarantines as voided.
+  const RBA = revokeAt("zz", zz, birth.name, 1, 11, "1-5", "zz.1-5.json");
+  const set = [birth, GZ, RAB, RBA];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.revoked.get("zz")).toEqual({ frontier: 2, by: "julian", grant: GZ.name });
+    expect(r.revoked.has("julian")).toBe(false);
+    expect(r.valid.has(RAB.name)).toBe(true);
+    expect(r.valid.has(RBA.name)).toBe(false);
+    const q = r.quarantined.find((x) => x.name === RBA.name);
+    expect(q?.reason).toMatch(/self-defeating revocation: voided/);
   };
   check(classifyRecord(set));
   for (const p of shuffles(set, 8)) check(classifyRecord(p));
