@@ -317,6 +317,47 @@ const isFoundingSelfGrant = (p: Parsed): boolean => {
   return verifySignature(p.raw).ok;
 };
 
+// The canonical total order over a txn SET (spec §3a) — shared by classifyRecord's fold below
+// and foundingTxnFile, so the trichotomy's own case-1 entry point and the founding-file lookup
+// can never diverge. (seq, agent, from-counter), extended with the full `range` string and the
+// file `name` as deterministic tail keys (task-2 review Finding 2: without them a tie on the
+// first three components falls through to `Array.prototype.sort`'s stability, which silently
+// preserves the input SET's arrival order — exactly the leak the spec's convergence promise
+// forbids). A pure function of the parsed set. Files that fail to parse sort last.
+const orderKey = (p: Parsed): readonly [number, string, number, string, string] =>
+  p.env === null
+    ? [Number.MAX_SAFE_INTEGER, p.name, 0, "", p.name]
+    : [p.env.seq, p.env.agent, fromCounter(p.env.range), p.env.range, p.name];
+const strCmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const canonicalCompare = (a: Parsed, b: Parsed): number => {
+  const ka = orderKey(a);
+  const kb = orderKey(b);
+  return ka[0] - kb[0] || strCmp(ka[1], kb[1]) || ka[2] - kb[2] || strCmp(ka[3], kb[3]) || strCmp(ka[4], kb[4]);
+};
+
+// The founding txn FILE (spec §2: `recordId = sha256(founding self-grant file bytes)` — the raw
+// FILE, never a re-serialization). The canonically-first txn in the set, when it also
+// chain-validates as the founding self-grant (`isFoundingSelfGrant`, the identical test
+// classifyRecord's case-1 entry point uses below). Exported so a caller that only needs the
+// founding file — sync-manifest.ts's `recordIdOf` — never re-derives the canonical order or the
+// self-grant test. `null` for an empty set, an unsigned set (case 3), or a malformed-signed set
+// (case 2, a tampered/deleted birth) — `recordIdOf`'s "only signed records sync" contract (spec
+// §2) falls out of this for free, with no separate case analysis of its own.
+export const foundingTxnFile = (
+  txns: readonly { name: string; json: string }[],
+): { name: string; json: string } | null => {
+  if (txns.length === 0) return null;
+  const parsed: Parsed[] = txns.map((t) => {
+    try {
+      return { name: t.name, raw: t.json, env: parseAnyTxn(t.json) };
+    } catch (e) {
+      return { name: t.name, raw: t.json, env: null, err: (e as Error).message };
+    }
+  });
+  const first = [...parsed].sort(canonicalCompare)[0]!;
+  return isFoundingSelfGrant(first) ? { name: first.name, json: first.raw } : null;
+};
+
 export const classifyRecord = (txns: readonly { name: string; json: string }[]): RecordClass => {
   const parsed: Parsed[] = txns.map((t) => {
     try {
@@ -326,24 +367,9 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     }
   });
 
-  // The canonical total order — (seq, agent, from-counter), extended with the full `range`
-  // string and the file name as deterministic tail keys (task-2 review Finding 2: without them,
-  // a tie on the first three components fell through to `Array.prototype.sort`'s stability,
-  // which silently preserves the `txns` array's ARRIVAL order — exactly the leak the spec's
-  // convergence promise forbids. Two hand-crafted files can share `(seq, agent, from-counter)`
-  // while differing in the full range or the name; both are set properties, so the order stays
-  // total and arrival-free). A pure function of the parsed set. Files that fail to parse at all
-  // sort last (they cannot found a record and are opaque quarantine candidates in a signed one).
-  const orderKey = (p: Parsed): readonly [number, string, number, string, string] =>
-    p.env === null
-      ? [Number.MAX_SAFE_INTEGER, p.name, 0, "", p.name]
-      : [p.env.seq, p.env.agent, fromCounter(p.env.range), p.env.range, p.name];
-  const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  const sorted = [...parsed].sort((a, b) => {
-    const ka = orderKey(a);
-    const kb = orderKey(b);
-    return ka[0] - kb[0] || cmp(ka[1], kb[1]) || ka[2] - kb[2] || cmp(ka[3], kb[3]) || cmp(ka[4], kb[4]);
-  });
+  // The canonical order — shared `canonicalCompare`/`orderKey` (module scope, above), never
+  // re-derived here so this fold's case-1 entry point and `foundingTxnFile` can never diverge.
+  const sorted = [...parsed].sort(canonicalCompare);
   // Canonical position of every file by name — used ONLY for rule 2's tiebreak, never to walk
   // the set in any other order.
   const position = new Map<string, number>(sorted.map((p, i) => [p.name, i]));
