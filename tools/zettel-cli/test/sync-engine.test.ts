@@ -16,7 +16,7 @@ import { serveRoots } from "../../butler/src/serve.ts";
 import { relayClient, type RelayClient } from "../src/relay-client.ts";
 import { syncOnce, collisionSentence, type SyncReport } from "../src/sync-engine.ts";
 import {
-  ContainmentRefusal, loadBinding, saveBinding, listBindings, type SyncBinding,
+  ContainmentRefusal, loadBinding, saveBinding, listBindings, syncRootDefault, type SyncBinding,
 } from "../src/sync-state.ts";
 import { readDir } from "../src/doc-io.ts";
 import { cmdServe } from "../src/serve-verb.ts";
@@ -31,13 +31,20 @@ import { defaultHeldRoot } from "../src/custody.ts";
 
 const REAL_KEYS_ROOT = defaultKeysRoot(process.env);
 const REAL_HELD_ROOT = defaultHeldRoot(process.env);
+// `syncRootDefault` (sync-state.ts) is this task's own addition to the host-state family
+// `REAL_KEYS_ROOT`/`REAL_HELD_ROOT` already guard — every test below passes an explicit
+// `syncRoot`/`syncRootA`/`syncRootB`, never this default, so the real one must stay untouched
+// exactly like the other two.
+const REAL_SYNC_ROOT = syncRootDefault;
 const snapshot = (dir: string): readonly string[] | null =>
   existsSync(dir) ? [...readdirSync(dir)].sort() : null;
 const beforeKeys = snapshot(REAL_KEYS_ROOT);
 const beforeHeld = snapshot(REAL_HELD_ROOT);
+const beforeSync = snapshot(REAL_SYNC_ROOT);
 after(() => {
   assert.deepEqual(snapshot(REAL_KEYS_ROOT), beforeKeys, "must never touch the developer's real keys root");
   assert.deepEqual(snapshot(REAL_HELD_ROOT), beforeHeld, "must never touch the developer's real held root");
+  assert.deepEqual(snapshot(REAL_SYNC_ROOT), beforeSync, "must never touch the developer's real sync root");
 });
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
@@ -237,62 +244,118 @@ test("syncOnce: offline catch-up — three A-writes with no B sync in between, o
   }
 });
 
-test("syncOnce: a same-name divergent fixture is a collision on both sides, the verbatim remedy sentence fires, and a fourth ordinary txn still crosses", async () => {
+test("syncOnce: a same-name divergent fixture is a collision on BOTH of two genuine hosts, the verbatim remedy sentence fires on each, an unrelated txn still crosses on each, and a second no-op round re-warns", async () => {
   const relay = await startRelay("sync-engine-collision-relay-");
   try {
     const founding = birthOf("julian");
     const recordId = await createMailbox(relay.origin, founding);
     const client = relayClient(relay.origin);
 
-    // "Device one" already pushed a write under this name.
-    const deviceOne = writeAt("julian", founder, 5, "5-5", "julian.5-5.json", "device one text");
-    const posted = await client.postTxn(recordId, { name: deviceOne.name, json: deviceOne.json });
+    // The relay already holds one write under this name (some earlier, already-synced party —
+    // never edited, never re-derived below; this is the fixed point both hosts diverge from).
+    const onRelay = writeAt("julian", founder, 5, "5-5", "julian.5-5.json", "already on the relay");
+    const posted = await client.postTxn(recordId, { name: onRelay.name, json: onRelay.json });
     assert.equal(posted.status, 201);
 
-    // "Device two" (this host, dirA) independently signed a DIFFERENT transaction under the
-    // SAME filename — the restored-from-backup shape spec §4 names, built here as a fresh
-    // fixture file, never as an edit of an existing one. Plus one ordinary, unrelated write
+    // TWO GENUINE HOSTS, each independently signed a DIFFERENT transaction under the SAME
+    // filename — the restored-from-backup shape spec §4 names — as a fresh fixture file, never
+    // an edit of an existing one, and DIFFERENT from each other too (deviceB's text is its own,
+    // not a copy of deviceA's), so a bug that let one host's report leak into the other's would
+    // be visible in the byte-compare below. Each host also carries one UNRELATED, ordinary write
     // that must still cross despite the collision sitting right beside it.
-    const deviceTwo = writeAt("julian", founder, 5, "5-5", "julian.5-5.json", "device two text");
-    const ordinary = writeAt("julian", founder, 6, "6-6", "julian.6-6.json", "ordinary");
-    const dirA = makeDocDir("sync-engine-collision-a-", [founding, deviceTwo, ordinary]);
+    const deviceA = writeAt("julian", founder, 5, "5-5", "julian.5-5.json", "host A's own divergent text");
+    const ordinaryA = writeAt("julian", founder, 6, "6-6", "julian.6-6.json", "host A's ordinary write");
+    const dirA = makeDocDir("sync-engine-collision-a-", [founding, deviceA, ordinaryA]);
     const syncRootA = tmp("sync-engine-collision-syncroot-a-");
+
+    const deviceB = writeAt("julian", founder, 5, "5-5", "julian.5-5.json", "host B's own divergent text");
+    const ordinaryB = writeAt("julian", founder, 7, "7-7", "julian.7-7.json", "host B's ordinary write");
+    const dirB = makeDocDir("sync-engine-collision-b-", [founding, deviceB, ordinaryB]);
+    const syncRootB = tmp("sync-engine-collision-syncroot-b-");
+
     const keysRoot = tmp("sync-engine-collision-keys-");
     const bindingA: SyncBinding = { recordId, relay: relay.origin, dir: dirA, collisions: [], pendingInvites: [] };
+    const bindingB: SyncBinding = { recordId, relay: relay.origin, dir: dirB, collisions: [], pendingInvites: [] };
 
-    const warnings: string[] = [];
-    const report = await syncOnce({ binding: bindingA, client, keysRoot, syncRoot: syncRootA, warn: (l) => warnings.push(l) });
+    // ---- host A ----
+    const warningsA: string[] = [];
+    const reportA = await syncOnce({ binding: bindingA, client, keysRoot, syncRoot: syncRootA, warn: (l) => warningsA.push(l) });
 
-    assert.deepEqual(report.pushed, [ordinary.name], "the ordinary txn still crossed");
-    assert.deepEqual(report.fetched, []);
-    assert.deepEqual(report.refused, []);
-    assert.equal(report.collisions.length, 1);
-    const [collision] = report.collisions;
-    assert.equal(collision!.name, deviceTwo.name);
-    // Both hashes present, and they are NOT equal — the divergence is actually visible.
-    assert.notEqual(collision!.hereHash, collision!.thereHash);
-    assert.deepEqual([collision!.hereHash, collision!.thereHash].sort(), [hashOf(deviceOne.json), hashOf(deviceTwo.json)].sort());
-
-    assert.equal(warnings.length, 1);
-    assert.equal(warnings[0], collisionSentence(deviceTwo.name));
+    assert.deepEqual(reportA.pushed, [ordinaryA.name], "A's own unrelated txn still crossed");
+    assert.deepEqual(reportA.fetched, [], "A never fetches the colliding name");
+    assert.deepEqual(reportA.refused, []);
+    assert.equal(reportA.collisions.length, 1);
+    assert.equal(reportA.collisions[0]!.name, deviceA.name);
+    assert.notEqual(reportA.collisions[0]!.hereHash, reportA.collisions[0]!.thereHash);
+    assert.deepEqual(
+      [reportA.collisions[0]!.hereHash, reportA.collisions[0]!.thereHash].sort(),
+      [hashOf(onRelay.json), hashOf(deviceA.json)].sort(),
+      "A's collision names ITS OWN bytes as hereHash and the relay's stored bytes as thereHash",
+    );
+    assert.equal(warningsA.length, 1);
+    assert.equal(warningsA[0], collisionSentence(deviceA.name));
     assert.match(
-      warnings[0]!,
+      warningsA[0]!,
       /^collision: julian\.5-5\.json — the same seat has signed different transactions under one name; a seat lives on exactly one host — mint a fresh seat for the second device$/,
     );
 
-    // Persisted in the binding, so a SECOND round (nothing new) still warns — the collision is
-    // never silently cleared by this engine; the protocol never resolves one on its own.
-    const stored = loadBinding(syncRootA, recordId);
-    assert.deepEqual(stored?.collisions, report.collisions);
+    // ---- host B: a SEPARATE dir, a SEPARATE binding, a SEPARATE syncOnce call — the reviewer's
+    // own live probe, committed as coverage. If a hypothetical implementation only recorded a
+    // collision on the FIRST call it ever saw (a shared, un-reset accumulator; a manifest cached
+    // across calls; anything that made B silently inherit A's already-settled state), B's own
+    // assertions below — read from B's OWN binding, against B's OWN bytes — are what would catch
+    // it; A's assertions alone cannot, since A never calls into B's code path at all. ----
+    const warningsB: string[] = [];
+    const reportB = await syncOnce({ binding: bindingB, client, keysRoot, syncRoot: syncRootB, warn: (l) => warningsB.push(l) });
 
-    const warnings2: string[] = [];
-    const report2 = await syncOnce({ binding: stored!, client, keysRoot, syncRoot: syncRootA, warn: (l) => warnings2.push(l) });
-    assert.deepEqual(report2.pushed, []);
-    assert.equal(report2.collisions.length, 1);
-    assert.equal(warnings2.length, 1, "still warned, even though nothing is NEW this round");
+    assert.deepEqual(reportB.pushed, [ordinaryB.name], "B's own unrelated txn still crossed");
+    // B also fetches A's ordinary write -- it landed on the relay in between, and B never had it.
+    assert.deepEqual(reportB.fetched, [ordinaryA.name]);
+    assert.deepEqual(reportB.refused, []);
+    assert.equal(reportB.collisions.length, 1, "B independently detects its OWN divergence, not A's");
+    assert.equal(reportB.collisions[0]!.name, deviceB.name);
+    assert.notEqual(reportB.collisions[0]!.hereHash, reportB.collisions[0]!.thereHash);
+    assert.deepEqual(
+      [reportB.collisions[0]!.hereHash, reportB.collisions[0]!.thereHash].sort(),
+      [hashOf(onRelay.json), hashOf(deviceB.json)].sort(),
+      "B's collision names ITS OWN bytes as hereHash — NOT deviceA's — and the same relay-stored thereHash A saw",
+    );
+    assert.equal(warningsB.length, 1);
+    assert.equal(warningsB[0], collisionSentence(deviceB.name));
 
-    // The colliding file was never fetched, overwritten, or removed on A's own disk.
-    assert.equal(readFileSync(join(dirA, "txns", deviceTwo.name), "utf8"), deviceTwo.json);
+    // ---- neither host absorbed the other's (or the relay's) bytes: byte-compare after ----
+    // All three of `onRelay`/`deviceA`/`deviceB` share the identical filename ("julian.5-5.json")
+    // — that IS the collision — so the meaningful check is which BYTES sit under that one shared
+    // path on each host's own disk, never a different-name existence check.
+    const onDiskA = readFileSync(join(dirA, "txns", "julian.5-5.json"), "utf8");
+    const onDiskB = readFileSync(join(dirB, "txns", "julian.5-5.json"), "utf8");
+    assert.equal(onDiskA, deviceA.json, "A's colliding file is still exactly A's own bytes");
+    assert.notEqual(onDiskA, deviceB.json, "A never absorbed B's bytes");
+    assert.notEqual(onDiskA, onRelay.json, "A never absorbed the relay's stored bytes");
+    assert.equal(onDiskB, deviceB.json, "B's colliding file is still exactly B's own bytes");
+    assert.notEqual(onDiskB, deviceA.json, "B never absorbed A's bytes");
+    assert.notEqual(onDiskB, onRelay.json, "B never absorbed the relay's stored bytes");
+
+    // Persisted in EACH host's OWN binding — never shared, never merged across hosts.
+    const storedA = loadBinding(syncRootA, recordId);
+    const storedB = loadBinding(syncRootB, recordId);
+    assert.deepEqual(storedA?.collisions, reportA.collisions);
+    assert.deepEqual(storedB?.collisions, reportB.collisions);
+    assert.notDeepEqual(storedA?.collisions, storedB?.collisions, "the two hosts' collisions are about DIFFERENT local bytes, not copies of each other");
+
+    // ---- a second no-op round, on EACH host, still re-warns — the collision is never silently
+    // cleared by this engine; the protocol never resolves one on its own ----
+    const warningsA2: string[] = [];
+    const reportA2 = await syncOnce({ binding: storedA!, client, keysRoot, syncRoot: syncRootA, warn: (l) => warningsA2.push(l) });
+    assert.deepEqual(reportA2.pushed, []);
+    assert.equal(reportA2.collisions.length, 1);
+    assert.equal(warningsA2.length, 1, "A still warned, even though nothing is NEW this round");
+
+    const warningsB2: string[] = [];
+    const reportB2 = await syncOnce({ binding: storedB!, client, keysRoot, syncRoot: syncRootB, warn: (l) => warningsB2.push(l) });
+    assert.deepEqual(reportB2.pushed, []);
+    assert.equal(reportB2.collisions.length, 1);
+    assert.equal(warningsB2.length, 1, "B still warned, even though nothing is NEW this round");
   } finally {
     await relay.stop();
   }
