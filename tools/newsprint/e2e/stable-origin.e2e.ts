@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,5 +68,6 @@ test("reader-local state survives a server restart at the stable origin", async 
       .toBe("survived"); // same origin, same browser memory — the debt rung zero repays
   } finally {
     reap(run.child);
+    rmSync(home, { recursive: true, force: true });
   }
 });
