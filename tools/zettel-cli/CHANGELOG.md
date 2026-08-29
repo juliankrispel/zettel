@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.43.0
+
+- New verb **`zettel relay [--port <port>] [--state-dir <dir>]`** (spec:
+  `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §3): a small self-hostable mailbox
+  server for signed records, so two hosts that cannot reach each other directly can exchange
+  transactions through it. Unlike `zettel serve`, a relay binds every interface, not just
+  `127.0.0.1` — it is meant to be reached from elsewhere. Reads are capability-by-knowledge (the
+  record id IS the read token); the one write check is the spam gate — a posted transaction must
+  be chain-valid against the mailbox's own current set, or it is refused, quoting the fold's own
+  reason. The relay never merges, orders, or adjudicates. Mailboxes live under `--state-dir`
+  (default `$XDG_DATA_HOME/zettel/relay`), retained forever. The butler's wire protocol bumps to
+  v5 for the new `/.well-known/zettel/relay/...` namespace.
+
 ## 0.42.0
 
 - Kasten records can now be **born signed** (spec: `docs/superpowers/specs/2026-08-28-kasten-identity-design.md`,

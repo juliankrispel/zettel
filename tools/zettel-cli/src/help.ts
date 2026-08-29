@@ -511,6 +511,25 @@ export const VERBS: Record<string, VerbHelp> = {
       "because a process this command did not start is not its to kill. Where\n" +
       "nothing answers, it reports the number in the note and leaves both alone.",
   },
+  relay: {
+    usage: "zettel relay [--port <port>] [--state-dir <dir>]",
+    example: "zettel relay",
+    prose:
+      "Runs a relay: a small, self-hostable mailbox server for signed records\n" +
+      "(the sync design's spec §3), so two hosts can exchange transactions with\n" +
+      "neither one reachable by the other directly.\n" +
+      "Unlike 'zettel serve', a relay binds every interface, not just 127.0.0.1 --\n" +
+      "it is meant to be reached from elsewhere. Its access control is different\n" +
+      "too: reads are capability-by-knowledge (the record id IS the read token,\n" +
+      "high-entropy and unguessable), and the one write check is the spam gate --\n" +
+      "a posted transaction must be chain-valid against the mailbox's own current\n" +
+      "set, or it is refused with the fold's own reason. The relay never merges,\n" +
+      "orders, or adjudicates; every host re-verifies everything at its own door.\n" +
+      "Mailboxes live under --state-dir (default $XDG_DATA_HOME/zettel/relay),\n" +
+      "one directory per record id, retained forever -- store-and-forward, no\n" +
+      "expiry. --port picks a fixed port; omitted, the operating system chooses\n" +
+      "and this command prints where it landed. Ctrl-C stops it.",
+  },
   seat: {
     usage: "zettel seat [--global] <dir-or-name> [name]",
     example: "zettel seat --global julian-krispel",
