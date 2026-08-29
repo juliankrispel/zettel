@@ -49,11 +49,12 @@ const SEAT = "julian-krispel";
 /** The record every session births, and therefore the name it is served under. */
 const DOC_NAME = "r";
 
-// NO `freePort` ANY MORE, and its absence is load-bearing. Two hand-picked ports existed because
-// the harness started two servers and had to tell each one where to listen. `zettel serve` binds
-// `127.0.0.1:0` — the OS chooses and the discovery note records — so there is no port to pick, and
-// a helper that picked one would be inviting somebody to hand it to a server that will ignore it.
-// (It was also a release-then-rebind race: bind :0, close, hand the number on, hope.)
+// THE HARNESS PINS `--port 0`, AND THE PIN IS LOAD-BEARING. Production `zettel serve` claims the
+// configured port (default 9388, stable-origin spec § 2) — which on a developer's machine may be
+// a REAL live host, and an unpinned session would ADOPT it: green tests against somebody's
+// actual documents. Ephemeral-per-session keeps every suite isolated; the discovery note still
+// says where each one landed, which is how `untilServing` finds it. The ONE gate that needs a
+// FIXED port (stable-origin.e2e.ts — origin stability is its subject) probes a free one itself.
 
 /**
  * Wait until `url` ANSWERS — 200, not merely "the socket accepted the connection".
@@ -328,7 +329,7 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
   expect(added.status, `roots add: ${added.stderr || added.stdout}`).toBe(0);
 
   let output = "";
-  const server = spawn("node", ["--import", TSX_LOADER, CLI_ENTRY, "serve"], {
+  const server = spawn("node", ["--import", TSX_LOADER, CLI_ENTRY, "serve", "--port", "0"], {
     cwd: home,
     stdio: ["ignore", "pipe", "pipe"],
     env: {
