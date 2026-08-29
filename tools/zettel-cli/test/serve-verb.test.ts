@@ -188,37 +188,39 @@ test("the live host reports its build and start time at /.well-known/zettel", as
   assert.equal(body.startedAt, handle.record.startedAt, "one start, one timestamp — the note and the handshake agree");
 });
 
-test("a second serve refuses while a live one holds the note, names the running server, and leaves no socket behind", async (t: TestContext) => {
+test("a second serve on the same note adopts the live host, names it in the receipt, and leaves no socket behind", async (t: TestContext) => {
   const opts = sandbox();
   rootWith(opts, "margin");
   const first = await cmdServe(opts);
   t.after(() => first.stop());
 
   const before = boundServers();
-  await assert.rejects(
-    () => cmdServe(opts),
-    (err: Error) => {
-      assert.ok(err.message.includes(first.origin), `the refusal must name where the running server is, got: ${err.message}`);
-      const scrubbed = withoutOrigin(err.message, first.origin);
-      assert.match(scrubbed, /already running/, `the reason must be that one is already up, got: ${scrubbed}`);
-      assert.match(
-        scrubbed, new RegExp(String.raw`\bpid ${process.pid}\b`),
-        `the refusal must name the process to act on, got: ${scrubbed}`,
-      );
-      assert.match(scrubbed, /Nothing was started/, `it must say what did NOT happen, got: ${scrubbed}`);
-      // A HEALTHY SERVER IS STOPPED OVER HTTP, NEVER SIGNALLED. This branch fires only when the
-      // handshake SUCCEEDED, so `serve --stop` reaches it -- and the comment directly below this
-      // refusal in serve-verb.ts already promises the pid is never killed. Suggesting `kill` here
-      // contradicted the one rule the whole discovery design is built on.
-      assert.doesNotMatch(scrubbed, /\bkill\b/, `a live server must not be killed by suggestion, got: ${scrubbed}`);
-      assert.match(scrubbed, /serve --stop/, `it must name the command that stops it, got: ${scrubbed}`);
-      assert.match(scrubbed, /serve --status/, `and the one that shows the way in, got: ${scrubbed}`);
-      return true;
-    },
-  );
+  const second = await cmdServe(opts);
+  assert.equal(second.adopted, true, "a live host on the claimed note is adopted, not refused");
+  assert.equal(second.origin, first.origin, "the live host wins; nothing second was started");
 
-  assert.equal(boundServers(), before, "the refused serve left a listening socket bound behind its own error");
-  assert.deepEqual(readServer(opts), first.record, "the standing note must survive the refusal untouched");
+  const said = opts.lines.join("\n");
+  assert.ok(said.includes(first.origin), `the receipt must name where the running server is, got: ${said}`);
+  const scrubbed = withoutOrigin(said, first.origin);
+  assert.match(scrubbed, /already running/, `the receipt must say one is already up, got: ${scrubbed}`);
+  assert.match(
+    scrubbed, new RegExp(String.raw`\bpid ${process.pid}\b`),
+    `the receipt must name the process, got: ${scrubbed}`,
+  );
+  // A HEALTHY SERVER IS STOPPED OVER HTTP, NEVER SIGNALLED. This branch fires only when the
+  // handshake SUCCEEDED -- the comment beside the adoption arm in serve-verb.ts already promises
+  // the pid is never killed. Suggesting `kill` here would contradict the one rule the whole
+  // discovery design is built on.
+  assert.doesNotMatch(scrubbed, /\bkill\b/, `a live server must not be killed by suggestion, got: ${scrubbed}`);
+
+  assert.equal(boundServers(), before, "the adopted serve closed its own listener and left no second one behind");
+  assert.deepEqual(readServer(opts), first.record, "the standing note must survive adoption untouched");
+
+  // The adopted handle is inert: stopping it must not stop the real host.
+  await second.stop();
+  const res = await fetch(`${first.origin}/.well-known/zettel`);
+  assert.equal(res.status, 200, "the live host survived the adopted handle's stop()");
+  await res.body?.cancel();
 });
 
 test("a serve whose standing note points at nothing alive takes it over, and never signals the pid it found", async (t: TestContext) => {

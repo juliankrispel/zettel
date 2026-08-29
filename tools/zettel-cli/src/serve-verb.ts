@@ -16,9 +16,9 @@ import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
-import { handshake } from "./handshake.ts";
+import { handshake, type ServerFacts } from "./handshake.ts";
 import {
-  claimServer, originOfRecord, releaseServer, replaceServer,
+  claimServer, originOfRecord, readServer, releaseServer, replaceServer,
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
 import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
@@ -32,7 +32,7 @@ import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
 import { postWake } from "./wake-post.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
-import { readServePortChecked } from "./serve-config.ts";
+import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
 //
@@ -119,6 +119,11 @@ export interface ServeHandle {
    * from another one.
    */
   readonly whenStopped: Promise<void>;
+  /** True when this invocation found a live host and adopted it (spec § 5): nothing was
+   *  started, `stop()` is a no-op that stops NOTHING (the live host is not ours to stop), and
+   *  `whenStopped` is already resolved so the process drains and exits 0 — which is what lets
+   *  the launchd heartbeat stand down instead of looping (spec § 5/§ 6). */
+  readonly adopted: boolean;
 }
 
 const listen = (server: Server, port: number): Promise<void> =>
@@ -568,6 +573,53 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   }, countersignPollMs);
   countersignTimer.unref();
 
+  // THE ADOPTION ARM (spec § 5). A live host answering a completed handshake is not an error to
+  // paper over and no longer an error at all: the person who typed `zettel serve` wants their
+  // zettel in front of them, and the launchd heartbeat (spec § 6) types it every five minutes
+  // wanting exactly this exit-0 stand-down. Nothing is killed, nothing second is started, and
+  // the receipt keeps the old refusal's bones so the same sentence still names pid and port.
+  const adopt = async (
+    origin: string,
+    facts: ServerFacts,
+    o: { readonly heal: boolean; readonly boundListener: boolean },
+  ): Promise<ServeHandle> => {
+    clearInterval(countersignTimer);
+    for (const c of sseAborts) c.abort();
+    if (o.boundListener) await shutDown(server);
+    const livePort = Number(new URL(origin).port);
+    let note = readServer(opts);
+    // HEAL ONLY FROM A COMPLETED HANDSHAKE, and only when the note is absent or names a memory
+    // that is not the one that just answered. The healed pid+epoch are the LIVE host's own, so
+    // its releaseServer still matches and releases correctly — this is "correcting a note", the
+    // same licence replaceServer claims for provably-stale ones. Without it, an ensureServer
+    // spawn whose child adopted would poll a noteless state dir for 20s on every verb.
+    if (o.heal && (note === null || note.epoch !== facts.epoch)) {
+      note = {
+        protocol: facts.protocol, port: livePort, pid: facts.pid, epoch: facts.epoch,
+        roots: [...facts.roots],
+        // The host's own claim where it made one; the healing moment otherwise (an older host
+        // that predates § 7) — a claimed timestamp, like every timestamp in this system.
+        startedAt: facts.startedAt ?? new Date().toISOString(),
+      };
+      replaceServer(note, opts);
+    }
+    const n = facts.documents.length;
+    log(`a zettel server is already running at ${origin} (pid ${facts.pid}), serving ${n} document${n === 1 ? "" : "s"}.`);
+    if (askPort !== 0 && livePort !== askPort) {
+      log(`it is serving on port ${livePort}, not the configured ${askPort} — 'zettel serve --stop', then start again (or re-run 'zettel serve install') to move it.`);
+    }
+    const suppressed = opts.noBrowser === true || !!env["ZETTEL_NO_BROWSER"];
+    log(suppressed ? "not opened (--no-browser)" : "opening it in your browser");
+    if (!suppressed) (opts.openBrowser ?? ((url: string) => openInBrowser(url, env)))(`${origin}/`);
+    return {
+      origin,
+      record: note ?? { protocol: facts.protocol, port: livePort, pid: facts.pid, epoch: facts.epoch, roots: [...facts.roots], startedAt: facts.startedAt ?? "" },
+      adopted: true,
+      stop: async () => {},
+      whenStopped: Promise.resolve(),
+    };
+  };
+
   // ONE SSE SUBSCRIPTION PER BOUND RECORD (spec §4's "an SSE subscription per bound record") —
   // opened for whatever bindings exist at boot (the loop below), AND for any binding
   // `zettel_share` (task 5) mints mid-run via the `onShared` hook passed into `zettelTools`
@@ -699,7 +751,23 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // route has already answered by the time this runs -- see butler's serve.ts.
     onStopRequested: () => { void stop(); },
   });
-  await listen(server, askPort);
+  try {
+    await listen(server, askPort);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+    // THE PORT ITSELF IS ASKED, not only the note: the note may be gone (a wiped state dir)
+    // while the host lives. Only a completed handshake turns "something is on 9388" into
+    // "MY host is on 9388" — a foreign squatter can never earn an adoption or a note.
+    const origin = `http://127.0.0.1:${askPort}`;
+    const shake = await handshake(origin);
+    if (shake.ok) return adopt(origin, shake.facts, { heal: true, boundListener: false });
+    clearInterval(countersignTimer);
+    for (const c of sseAborts) c.abort();
+    throw new Error(
+      `serve: port ${askPort} is in use by something that is not a zettel server. Nothing was started. ` +
+      `Choose another port in ${serveConfigPath({ configDir: opts.configDir }, env)}, or pass --port 0 for a one-off ephemeral server.`,
+    );
+  }
   // The BOUND port, never the requested one. `listen(0)` means "you choose"; `address()` is the
   // only place the answer exists, and writing the 0 we asked for would publish an address nobody
   // can connect to.
@@ -726,18 +794,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const origin = standing === null ? null : originOfRecord(standing);
     const shake = origin === null ? null : await handshake(origin);
     if (shake !== null && shake.ok) {
-      // A LIVE SERVER IS NOT AN ERROR TO PAPER OVER. Two servers on one shelf is the defect this
-      // whole shape exists to abolish, so the second one refuses -- and closes its own listener
-      // first, so a refusal never leaves a socket bound behind a thrown error.
-      for (const c of sseAborts) c.abort();
-      await shutDown(server);
-      throw new Error(
-        `serve: a zettel server is already running at ${origin} (pid ${shake.facts.pid}), ` +
-        `serving ${shake.facts.documents.length} document${shake.facts.documents.length === 1 ? "" : "s"}. ` +
-        "Nothing was started. `zettel serve --status` lists every document and its URL. " +
-        "To run this one instead, stop that server with `zettel serve --stop` — which asks it " +
-        "over HTTP, the same way everything else here does.",
-      );
+      // A live server is not an error to paper over — and no longer an error at all: adopt it.
+      // The note it holds already proved itself by answering, so no healing on this arm.
+      return adopt(origin as string, shake.facts, { heal: false, boundListener: true });
     }
     // A FAILED HANDSHAKE REWRITES THE FILE. It NEVER kills the pid: a process signals only what it
     // spawned, and the pid in a stale record may long since have been recycled into somebody's
@@ -777,7 +836,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   );
   for (const line of banner(origin, roots, documentCount, browserSuppressed, useColor)) log(line);
   if (!browserSuppressed) (opts.openBrowser ?? ((url) => openInBrowser(url, env)))(shelfUrl);
-  return { origin, record, stop, whenStopped };
+  return { origin, record, stop, whenStopped, adopted: false };
 };
 
 /**
