@@ -10,6 +10,128 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.47.0
+
+- **Security fix (Critical, final-review C1):** `zettel_join`'s redeem claim no longer carries the
+  invite's raw one-time secret. The relay's join box is readable by anyone holding a record's
+  (public) id — that is spec §3's own design — and the box previously stored the secret verbatim,
+  so reading it handed out a usable credential; a flood past the box's 64-entry cap could then
+  evict the honest claim and let a forged claim win the countersign. `redeemPayload` now posts a
+  key-bound `proof = sha256(secret + "\n" + pubkey)`, computed over the invitee's own posted public
+  key; the inviter's host keeps the raw secret (never posted) and recomputes the identical proof
+  over whatever pubkey a claim carries. A caller that inspected a join claim's wire shape directly
+  (rather than through `zettel_join`/`zettel_invite`) needs to unlearn `{ token, seat, pubkey }` —
+  it is now `{ proof, seat, pubkey }`. The joins box still evicts oldest-first past the cap
+  (unchanged): a flood can still displace a pending claim (the existing pending-sentence remedy —
+  "redeem the invite again" — still applies), but it can no longer hijack one, because a replayed
+  proof only ever validates for the specific pubkey it was computed over.
+- **Fix (Important, final-review I1):** the sync doorbell now fires from every write door, not
+  only `POST /txn`. Every MCP write tool (`writeAtDoor`) and `zettel_grant` (`grantAtDoor`) now
+  push a shared, already-`zettel_share`'d record to its relay on their own success path — before
+  this, an agent host that only ever spoke MCP propagated nothing until an unrelated raw
+  `POST /txn` or a server restart happened. Separately, the countersign loop (spec §6) now also
+  runs on an independent, bounded timer (`zettel serve`'s new internal `countersignPollMs`, real
+  default 3000ms) whenever a binding carries a pending invite — before this, an inviter's host
+  that wrote nothing of its own could deadlock a join forever, because a join posts no txn and so
+  triggers no SSE event either.
+- **Fix (Important, final-review I2):** the frontier (spec §5: a revoked seat's above-frontier
+  writes never chain-validate again) is now enforced on all three write paths, not one. The host
+  door's `POST /txn` `tv:0` branch used to sign a posted body and answer 201 before the frontier
+  check ran; `writeAtDoor` (every MCP write tool's path) ran no set-level frontier check at all,
+  because a revoked seat is still `authorized` — revocation is frontier-scoped, not
+  de-authorization. Both now refuse an above-frontier write with the fold's own reason before
+  anything lands, matching the relay's spam gate and the `tv:1` `POST /txn` path, which already
+  enforced this.
+- **Fix (Important, final-review I3):** joining a record no longer risks minting a key under the
+  founder's seat name inside the joiner's own keystore. `zettel_join` keeps a local mirror of its
+  own pending claim (unchanged, spec §6), which made the joiner's own countersign loop
+  indistinguishable from the inviter's and, every sync round, forever, called `keyFor` for the
+  founder's seat — which mints on first use. The countersign loop now checks (via the new
+  `hasKeyFor`, `keystore.ts`) whether this host already holds a key file for the record's founder
+  *before* ever calling `keyFor` for it; only the actual founder's host ever does, so a non-founder
+  host's countersign attempt now skips out before anything is minted.
+
+## 0.46.0
+
+- New MCP tool **`zettel_revoke({ record, seat, target })`** (spec:
+  `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §5): revokes `target`'s key from a
+  signed record's trust chain. `seat` is the revoker — signs the revoke; `target` is the seat
+  being revoked. Resolves `target`'s chain-valid grant by name (retirement-by-name, ADR 019; the
+  founding txn itself when `target` is the founder), computes `frontier = max(rangeEnd(range))`
+  over every file `target` itself signed that is currently chain-valid in this replica (0 if
+  none), and refuses BEFORE minting when the acting seat lacks authority: authority mirrors
+  granting — the founder revokes anyone, a non-founder revokes only a seat sorting strictly below
+  their own, and any seat may revoke itself. Pushes to the relay when the record is already
+  `zettel_share`'d. The receipt carries three verbatim sentences: the frontier itself ("revoked
+  &lt;seat&gt; at frontier &lt;N&gt;: their transactions numbered above &lt;N&gt; are quarantined
+  everywhere this revocation reaches"), the honest limit on the frontier as a claim ("the frontier
+  is your claim of the highest counter you held; a false-low frontier vandalizes the reading, not
+  the record"), and the read-forever property revocation does NOT touch ("revocation does not
+  revoke reading: anyone holding this record's id can read everything it ever writes;
+  read-eviction needs a new record (succession) or E2E encryption (future slice)").
+- The host's `POST /txn` door (`acceptTxn`, spec §4/§5) now prefixes every refusal `refused: `,
+  matching the relay's own spam gate convention — a controller ruling deferred from task 4's
+  review: the two doors' refusal text for the identical above-frontier arrival is now
+  byte-identical. Any caller that inspected this door's refusal text verbatim (rather than
+  matching a substring) needs the new prefix; the fold's own reason strings are unchanged.
+
+## 0.45.0
+
+- New MCP tools **`zettel_invite({ record, seat })`** and **`zettel_join({ blob, name? })`** (spec:
+  `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §6): invites over a shared record.
+  `zettel_invite` mints a one-time pasteable blob for `seat` to join — §3a is validated at MINT
+  time (rank, an already-bound seat, a self-grant), so a stranger never stands in the doorway at
+  redemption; the receipt carries the blob and the verbatim sentence "anyone holding this invite
+  can claim the seat &lt;seat&gt;; send it over a channel you trust". `zettel_join` redeems a blob:
+  fetches the shared record from its relay, lands it into a new held record (readable at once),
+  mints a local keypair for the promised seat, and posts the redeem claim to the relay's join box.
+  The seat is ungranted until the inviter's host countersigns (`zettel serve`'s sync loop, on
+  every doorbell/SSE tick, and at startup catch-up) — until then, write tools refuse with "your
+  join is pending — &lt;granter seat&gt; has not countersigned yet; if it never lands, redeem the
+  invite again (a flooded relay join box drops the oldest claims)", and `sync.pending` (now filled
+  in, was always `[]`) lists the seat. The pending state is derived from the record's own bytes
+  plus the posted join — nothing is stored or cleaned up. This slice's countersign loop signs with
+  the record's founder key (the founder is exempt from §3a's rank rule, so it can complete any
+  rank-valid invite); `zettel_invite` itself refuses to mint unless this exact host already holds
+  the founder's own key. Redemption is single-use: countersigning discards the stored token hash,
+  so a second redemption of the same blob is ignored.
+- Fixed a latent race in the sync engine: a long-lived SSE subscription's own `syncOnce` call used
+  to spread its ENTIRE (possibly long-stale) `SyncBinding` snapshot back to disk when persisting
+  its own `collisions` update, silently reverting any other field (e.g. a concurrently-minted
+  invite's `pendingInvites` entry) that had changed in the meantime. It now merges against the
+  freshest on-disk binding, updating only the field it actually owns.
+
+## 0.44.0
+
+- New MCP tool **`zettel_share({ record, relay })`** (spec:
+  `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §9): shares a signed held record via
+  a relay — creates the relay's mailbox, pushes the full record, and binds this host to keep
+  syncing it (`zettel serve`'s live sync loop, both push-on-write and receive-over-SSE, starts for
+  a share's binding immediately, mid-run, with no server restart). Idempotent: re-sharing to the
+  SAME relay mints no second binding and re-pushes only what changed. Re-sharing an already-bound
+  record to a DIFFERENT relay refuses — one record, one relay — naming the standing relay and the
+  remedy, rather than reaching the relay and failing there. Refuses an unsigned record: "this
+  record is unsigned; only signed records sync — signing is a birth property (zettel_create births
+  signed records)". An unreachable relay now refuses naming the operation and the relay's origin
+  (e.g. "relay unreachable at http://host:port (create): ...") instead of Node's own bare `fetch
+  failed`.
+- `zettel_list_records` and the lifecycle listing (`GET /.well-known/zettel/records`) gain an
+  optional `sync: { relay, recordId, pending, collisions }` field per record, present only once
+  `zettel_share` has bound it. `pending` is always `[]` for now — a later release fills it in.
+
+## 0.43.0
+
+- New verb **`zettel relay [--port <port>] [--state-dir <dir>]`** (spec:
+  `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §3): a small self-hostable mailbox
+  server for signed records, so two hosts that cannot reach each other directly can exchange
+  transactions through it. Unlike `zettel serve`, a relay binds every interface, not just
+  `127.0.0.1` — it is meant to be reached from elsewhere. Reads are capability-by-knowledge (the
+  record id IS the read token); the one write check is the spam gate — a posted transaction must
+  be chain-valid against the mailbox's own current set, or it is refused, quoting the fold's own
+  reason. The relay never merges, orders, or adjudicates. Mailboxes live under `--state-dir`
+  (default `$XDG_DATA_HOME/zettel/relay`), retained forever. The butler's wire protocol bumps to
+  v5 for the new `/.well-known/zettel/relay/...` namespace.
+
 ## 0.42.0
 
 - Kasten records can now be **born signed** (spec: `docs/superpowers/specs/2026-08-28-kasten-identity-design.md`,

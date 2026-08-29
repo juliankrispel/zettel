@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { defaultKeysRoot, keyFor } from "../src/keystore.ts";
+import { defaultKeysRoot, hasKeyFor, keyFor } from "../src/keystore.ts";
 
 // ALWAYS a fresh temp keysRoot — never the real default (Task-7-slice-1 lesson: a test that
 // touches `~/.local/share/zettel/keys` is a test that can poison a developer's real keystore).
@@ -105,4 +105,30 @@ test('keyFor refuses "." — it does not normalize back to keysRoot and mint a s
 
 test('keyFor refuses the empty seat — it does not normalize to keysRoot and mint a sibling', () => {
   probesOutsideKeysRoot("");
+});
+
+// I3 (final review): `hasKeyFor` is `keyFor`'s read-only sibling -- a caller that must answer
+// "does this host already hold a key for this seat" without ever minting one as a side effect of
+// asking (serve-verb.ts's `runCountersign`, guarding against minting a key under ANOTHER seat's
+// name on a non-founder host).
+test("hasKeyFor: false before any key exists, true after keyFor mints one, and never mints itself", () => {
+  const root = tmp("keystore-haskeyfor-");
+  assert.equal(hasKeyFor("julian", root), false, "nothing minted yet");
+  assert.deepEqual(readdirSync(root), [], "hasKeyFor minted nothing");
+
+  keyFor("julian", root);
+  assert.equal(hasKeyFor("julian", root), true, "the file keyFor just minted is now visible");
+  assert.equal(hasKeyFor("nik", root), false, "a DIFFERENT seat's key is still absent");
+});
+
+test("hasKeyFor: a slash seat, and every containment-refused seat, answer false rather than throw", () => {
+  const root = tmp("keystore-haskeyfor-slash-");
+  assert.equal(hasKeyFor("cc/x", root), false);
+  keyFor("cc/x", root);
+  assert.equal(hasKeyFor("cc/x", root), true);
+
+  for (const seat of ["../evil", "..", ".", ""]) {
+    assert.doesNotThrow(() => hasKeyFor(seat, root));
+    assert.equal(hasKeyFor(seat, root), false, `seat ${JSON.stringify(seat)} names no key inside this keystore`);
+  }
 });

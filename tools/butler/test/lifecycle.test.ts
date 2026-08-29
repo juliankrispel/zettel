@@ -110,6 +110,51 @@ test("signedOf absent: the lifecycle list carries no signed field at all -- byte
   } finally { await stop(); }
 });
 
+// TASK 5 (spec §9): the sync block. `ServeOptions.syncOf` is TYPE-ONLY here for the identical
+// reason `signedOf` is -- resolving a record's recordId/binding needs `@zettel/collaboration`'s
+// `recordIdOf` and zettel-cli's own `sync-state.ts`, both zettel-cli concerns this
+// zero-dependency relay must not import. The real implementation is wired in `serve-verb.ts`.
+// This is plumbing only: a fake hook, proving it is called per record, that a `null` answer
+// omits the `sync` key rather than writing one, and that the hook's ABSENCE leaves every existing
+// caller byte-identical -- the same three-way contract `signedOf`'s own tests just proved.
+test("syncOf, when injected, adds a sync block per record on the lifecycle list, and null omits the key", async () => {
+  const root = tmp("life-sync-root-"); record(join(root, "margin.zettel"));
+  const held = tmp("life-sync-held-");
+  const custody = fakeCustody(held);
+  const calls: string[] = [];
+  const syncOf = (dir: string): { relay: string; recordId: string; pending: string[]; collisions: string[] } | null => {
+    calls.push(dir);
+    if (!dir.endsWith("margin.zettel")) return null;
+    return { relay: "http://relay.example", recordId: "abc123", pending: [], collisions: ["julian.5-5.json"] };
+  };
+  const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), { heldRoot: held, custody, syncOf });
+  try {
+    await post(base, RECORDS, { name: "notebook", seat: "julian" });
+    const list = await (await fetch(`${base}${RECORDS}`)).json() as
+      { name: string; custody: string; sync?: { relay: string; recordId: string; pending: string[]; collisions: string[] } }[];
+    const byName = new Map(list.map((e) => [e.name, e]));
+    assert.deepEqual(
+      byName.get("margin")?.sync,
+      { relay: "http://relay.example", recordId: "abc123", pending: [], collisions: ["julian.5-5.json"] },
+      "the fake hook's binding for margin's directory lands verbatim",
+    );
+    assert.equal("sync" in (byName.get("notebook") ?? {}), false, "a null answer omits the sync key, never a null value");
+    assert.ok(calls.length >= 2, "the hook was called once per listed record");
+  } finally { await stop(); }
+});
+
+test("syncOf absent: the lifecycle list carries no sync field at all -- byte-identical to every pre-task-5 caller", async () => {
+  const root = tmp("life-nosync-root-"); record(join(root, "margin.zettel"));
+  const held = tmp("life-nosync-held-");
+  const custody = fakeCustody(held);
+  const { base, stop } = await serving(() => ({ kind: "ok", roots: [root] }), { heldRoot: held, custody }); // no syncOf
+  try {
+    await post(base, RECORDS, { name: "notebook", seat: "julian" });
+    const list = await (await fetch(`${base}${RECORDS}`)).json() as Record<string, unknown>[];
+    for (const entry of list) assert.equal("sync" in entry, false, `${JSON.stringify(entry)} must carry no "sync" key`);
+  } finally { await stop(); }
+});
+
 test("birth refuses a name already on the shelf — either custody — and a server without custody", async () => {
   const root = tmp("life-collide-"); record(join(root, "margin.zettel"));
   const held = tmp("life-collide-held-");

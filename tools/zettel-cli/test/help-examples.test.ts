@@ -481,8 +481,10 @@ test("example: zettel serve comes up on loopback serving the shelf, and SIGINT t
   );
 });
 
-// The three above own their verbs; everything else is run to completion and must exit 0.
-const LONG_RUNNING = new Set(["attend", "watch", "serve"]);
+// The four above own their verbs; everything else is run to completion and must exit 0. `relay`
+// never exits on its own (same shape as `serve`) and its own spawn coverage lives in
+// tools/zettel-cli/test/relay.test.ts, so it is excluded here rather than duplicated.
+const LONG_RUNNING = new Set(["attend", "watch", "serve", "relay"]);
 
 for (const [verb, v] of Object.entries(VERBS)) {
   if (LONG_RUNNING.has(verb)) continue;

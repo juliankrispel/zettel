@@ -87,3 +87,47 @@ test("grant.keys must be a list — length is the caller's rule, the format carr
   const env = parseAnyTxn(signed.json) as { grant?: { keys: readonly string[] } };
   expect(Array.isArray(env.grant?.keys)).toBe(true);
 });
+
+// --- revoke field (spec §5 / ADR 027 amendment) ---
+
+test("a well-formed `revoke` field parses (spec §5)", () => {
+  const { publicKey, privateKeyPem } = mintKeypair();
+  const signed = signTxnFile(someTxn(), { key: publicKey, revoke: { grant: "julian.0.json", frontier: 12 } }, privateKeyPem);
+  const env = parseAnyTxn(signed.json) as { revoke?: { grant: string; frontier: number } };
+  expect(env.revoke).toEqual({ grant: "julian.0.json", frontier: 12 });
+});
+
+test("`revoke.grant` must be a string — a non-string grant is rejected with a named error", () => {
+  const { publicKey, privateKeyPem } = mintKeypair();
+  const signed = signTxnFile(someTxn(), { key: publicKey, revoke: { grant: "julian.0.json", frontier: 0 } }, privateKeyPem);
+  const tampered = signed.json.replace('"grant":"julian.0.json"', '"grant":7');
+  expect(() => parseAnyTxn(tampered)).toThrow(/revoke/);
+});
+
+test("`revoke.frontier` must be a non-negative integer — negative is rejected", () => {
+  const { publicKey, privateKeyPem } = mintKeypair();
+  const signed = signTxnFile(someTxn(), { key: publicKey, revoke: { grant: "julian.0.json", frontier: 0 } }, privateKeyPem);
+  const tampered = signed.json.replace('"frontier":0', '"frontier":-1');
+  expect(() => parseAnyTxn(tampered)).toThrow(/revoke/);
+});
+
+test("`revoke.frontier` must be a non-negative integer — a non-integer is rejected", () => {
+  const { publicKey, privateKeyPem } = mintKeypair();
+  const signed = signTxnFile(someTxn(), { key: publicKey, revoke: { grant: "julian.0.json", frontier: 0 } }, privateKeyPem);
+  const tampered = signed.json.replace('"frontier":0', '"frontier":1.5');
+  expect(() => parseAnyTxn(tampered)).toThrow(/revoke/);
+});
+
+test("extra keys inside `revoke` are rejected, distinct from the top-level allowlist check", () => {
+  const { publicKey, privateKeyPem } = mintKeypair();
+  const signed = signTxnFile(someTxn(), { key: publicKey, revoke: { grant: "julian.0.json", frontier: 0 } }, privateKeyPem);
+  const tampered = signed.json.replace('"frontier":0', '"frontier":0,"extra":true');
+  expect(() => parseAnyTxn(tampered)).toThrow(/revoke/);
+});
+
+test("the old unknown-field rejection still fires for `bogus: true` at the top level", () => {
+  const { publicKey, privateKeyPem } = mintKeypair();
+  const signed = signTxnFile(someTxn(), { key: publicKey }, privateKeyPem);
+  const tampered = signed.json.replace('"agent":', '"bogus":true,"agent":');
+  expect(() => parseAnyTxn(tampered)).toThrow(/bogus/);
+});

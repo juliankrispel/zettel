@@ -118,6 +118,96 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * list" both; the MCP tool had it, this route did not).
    */
   readonly signedOf?: (dir: string) => boolean;
+  /**
+   * The `sync` block (spec §9) for a record at `dir` on this host's shelf — relay, recordId,
+   * pending (Task 6 fills this in; the field ships now so its shape is stable), and collision
+   * names. Injected like `signedOf`, and for the same law: resolving a record's `recordId` needs
+   * `@zettel/collaboration`'s `recordIdOf`, and its binding lives in `sync-state.ts`'s
+   * `loadBinding` — both zettel-cli concerns this zero-dependency relay must not import. The real
+   * implementation (`mcp-tools.ts`'s own `syncBlockFor`, the same shape `zettel_list_records`
+   * answers with) is wired in `serve-verb.ts`'s `cmdServe`.
+   *
+   * `null` for a record with no binding — the hook itself always answers SOMETHING (never
+   * `undefined`), so this router's own fold ("was a hook even injected" vs. "did it answer with a
+   * binding") stays two honest questions instead of one ambiguous one. Absent hook, absent
+   * `sync` key altogether — the same present-or-omitted contract `signedOf` already keeps.
+   */
+  readonly syncOf?: (dir: string) => {
+    readonly relay: string;
+    readonly recordId: string;
+    readonly pending: readonly string[];
+    readonly collisions: readonly string[];
+  } | null;
+  /**
+   * The relay's mailboxes (spec §3, the Kasten sync design) — injected exactly like
+   * `custody`/`mcp`/`grantAtDoor`, and for the same law: gating a posted transaction against a
+   * mailbox's own chain validity needs `@zettel/collaboration`'s `classifyRecord`, which this
+   * zero-dependency relay must not import. Declared HERE rather than in `zettel-cli` (unlike
+   * `CustodyHandlers`/`McpCtx`) because `RelayHandlers`' shape is itself plain data — every
+   * field is a primitive or `unknown` — so it costs this file nothing to own it directly, and a
+   * reader of ONE file sees the whole wire contract this router's relay routes speak.
+   *
+   * Absent, EVERY relay route answers 404 — not 503, unlike custody/mcp/grant. Those three
+   * routes serve documents this process may or may not hold; the relay namespace is not "this
+   * server's own document surface with one capability missing," it is a second protocol this
+   * router merely knows how to carry. A server started without it carries no trace of it at all.
+   */
+  readonly relay?: RelayHandlers;
+}
+
+/**
+ * The relay's mailbox surface (spec §3): store-and-forward for one signed record's txn set,
+ * behind a capability-by-knowledge id. Every method is synchronous and returns a status+body
+ * pair rather than writing the response itself — the router (below) owns HTTP; this contract
+ * owns none of it, so the CLI-side implementation (`relayHandlers`, tools/zettel-cli/src/
+ * relay-handlers.ts) can be unit-tested with no HTTP server at all, and this file's own tests
+ * can fake it with no `@zettel/collaboration` import (the zero-dependency law).
+ *
+ * The relay "authenticates nobody" (spec §3): reads are capability-by-knowledge (the record id
+ * IS the token), and the ONE write check — `txnPost`'s spam gate — is a chain-validity fold, not
+ * an identity check. Nothing here signs, orders, or adjudicates; a relay that lied about bytes
+ * is caught by the very signatures it moved.
+ */
+export interface RelayHandlers {
+  /** `POST records` — verify the founding txn is a chain-valid founding self-grant, derive the
+   *  record id from its bytes, and create the mailbox. 201 `{recordId}` on a fresh mailbox, 200
+   *  `{recordId, ok: true, idempotent: true}` re-creating an identical one, 4xx on a tampered or
+   *  unsigned founding txn or a base/founding mismatch under an already-taken id. */
+  readonly create: (body: { readonly base: string; readonly founding: { readonly name: string; readonly json: string } }) =>
+    { readonly status: number; readonly body: unknown };
+  /** `GET records/<id>/manifest` — `{manifest: {name, hash}[]}`, sorted by name (spec §4). 404 for
+   *  an unknown id. */
+  readonly manifest: (recordId: string) => { readonly status: number; readonly body: unknown };
+  /** `GET records/<id>/base` — the mailbox's `base.json` bytes, verbatim. 404 for an unknown id. */
+  readonly base: (recordId: string) => { readonly status: number; readonly body: unknown };
+  /** `GET records/<id>/txns/<name>` — one txn file's bytes, verbatim. 404 for an unknown mailbox
+   *  or an unknown name. */
+  readonly txnGet: (recordId: string, name: string) => { readonly status: number; readonly body: unknown };
+  /** `POST records/<id>/txns` — the spam gate (spec §3): chain-valid against the mailbox's own
+   *  current set PLUS the posted file → 201 `{ok: true}`. An existing name, identical bytes →
+   *  200 `{ok: true, idempotent: true}`. An existing name, different bytes → 409, naming both
+   *  hashes, never overwritten. Not chain-valid → 403, quoting the fold's own reason. */
+  readonly txnPost: (recordId: string, body: { readonly name: string; readonly json: string }) =>
+    { readonly status: number; readonly body: unknown };
+  /** `POST records/<id>/joins` — the invite box (spec §6): bounded, oldest evicted first, stored
+   *  verbatim — claims, not truths; the relay cannot verify a join token. */
+  readonly joinPost: (recordId: string, body: unknown) => { readonly status: number; readonly body: unknown };
+  /** `GET records/<id>/joins` — every claim currently in the box. */
+  readonly joinList: (recordId: string) => { readonly status: number; readonly body: unknown };
+  /** The catch-up primitive `GET records/<id>/events` is built on: `{cursor, names}`, the txn
+   *  names landed since `cursor` and the cursor to resume from next. Synchronous and
+   *  unit-testable on its own (relay.test.ts) — the ROUTE below calls this once, on connect, for
+   *  the immediate replay, then calls `subscribe` for everything after. A wake-up signal only —
+   *  reconciliation is always a manifest diff (spec §4), never a replay of missed events. */
+  readonly eventsSince: (recordId: string, cursor: number) => { readonly status: number; readonly body: unknown };
+  /** Register `onEvent` to fire with a txn's name the moment it lands in `recordId`'s mailbox
+   *  (`create`'s founding write, or a `txnPost` that reaches `valid`) — the SSE route's live-push
+   *  half, the same "publish to every open connection" shape `server.ts`'s own `/events` route
+   *  uses (`publish`/`book.clients`), scoped to one mailbox instead of one process's seats.
+   *  Returns the unsubscribe function; the route calls it from the connection's `close` handler.
+   *  A recordId with no mailbox (yet, or ever) is not an error here — nothing ever fires, and the
+   *  route itself has already 404'd via `eventsSince` before a subscription would be attempted. */
+  readonly subscribe: (recordId: string, onEvent: (name: string) => void) => () => void;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -184,6 +274,22 @@ const GRANT = `${RECORDS}/grant`;
 
 /** Where a client speaks MCP JSON-RPC. Under the handshake, same reason. */
 const MCP = `${WELL_KNOWN}/mcp`;
+
+/** Where a client speaks to the relay (spec §3). Under the handshake, same reason: "relay" is
+ *  unconstructible as a document name (`shelf.ts` prunes dot-prefixed directories), so this
+ *  namespace steals nothing. */
+const RELAY_RECORDS = `${WELL_KNOWN}/relay/records`;
+
+/** One SSE frame naming a landed txn — the relay's own minimal dialect (a `name` only; it moves
+ *  no bytes, `GET .../txns/<name>` does that), the same `event: <type>\ndata: <json>\n\n` shape
+ *  `server.ts`'s `eventFrame` uses for its own `/events` route. */
+const relayEventFrame = (name: string): string => `event: txn\ndata: ${JSON.stringify({ name })}\n\n`;
+
+/** How often the relay's SSE connections get a comment frame to keep an idle socket (and any
+ *  proxy between here and the caller) from deciding nothing is there — same purpose as
+ *  `server.ts`'s own per-record heartbeat, a much longer period here since a mailbox has no
+ *  lease/grace machinery counting on traffic. */
+const RELAY_SSE_HEARTBEAT_MS = 15_000;
 
 /** Everything the shelf knows about one document, for `GET /`. */
 interface ShelfEntry { readonly name: string; readonly path: string; readonly root: string }
@@ -509,13 +615,20 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     if (pathname === RECORDS) {
       if (req.method === "GET") {
         const signedOf = opts.signedOf;
+        const syncOf = opts.syncOf;
         const entries = refreshed().docs.map((doc) => {
           const base = custodyOf(doc.path) === "held"
             ? { name: doc.name, custody: "held" as const }
             : { name: doc.name, custody: "file" as const, dir: doc.path };
           // signed OMITTED (not `signed: false`) when no hook was injected -- byte-identical to
           // every pre-M2 caller/test. See `ServeOptions.signedOf`.
-          return signedOf === undefined ? base : { ...base, signed: signedOf(doc.path) };
+          const withSigned = signedOf === undefined ? base : { ...base, signed: signedOf(doc.path) };
+          // sync OMITTED both when no hook was injected AND when the hook answers `null` (no
+          // binding for this record) -- same present-or-omitted contract as `signed`. See
+          // `ServeOptions.syncOf`.
+          if (syncOf === undefined) return withSigned;
+          const sync = syncOf(doc.path);
+          return sync === null ? withSigned : { ...withSigned, sync };
         });
         return sendJson(res, 200, JSON.stringify(entries));
       }
@@ -631,6 +744,167 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         sendJson(res, reply.status, reply.body);
       }).catch((err: Error) => refuseBody(req, res, err));
       return;
+    }
+
+    // THE RELAY (spec §3): a mailbox store-and-forward surface, entirely separate from this
+    // process's own document shelf — a mailbox has no `dir`, no seat, no editor. Injected like
+    // custody/mcp/grant, but ABSENT means the WHOLE NAMESPACE is unconstructible (404 for every
+    // relay route, never 503): unlike custody/mcp/grant, which serve documents this process may
+    // or may not hold, a `zettel serve` without a relay injected carries no trace of the relay
+    // protocol at all — there is no "relay with one capability missing" to report unavailable.
+    if (pathname === RELAY_RECORDS || pathname.startsWith(`${RELAY_RECORDS}/`)) {
+      const relay = opts.relay;
+      if (relay === undefined) {
+        return sendJson(res, 404, JSON.stringify({ error: `no relay route for ${req.method} ${pathname}` }));
+      }
+
+      if (pathname === RELAY_RECORDS) {
+        if (req.method !== "POST") {
+          return sendJson(res, 405, JSON.stringify({ error: `creating a mailbox is a POST to ${RELAY_RECORDS}; ${req.method} is not answered here` }));
+        }
+        void readBody(req, 4 * 1024 * 1024).then((raw) => {
+          let asked: { base?: unknown; founding?: unknown };
+          try { asked = JSON.parse(raw) as typeof asked; }
+          catch {
+            return sendJson(res, 400, JSON.stringify({
+              error: "a mailbox creation is a JSON object: {\"base\": …, \"founding\": {\"name\": …, \"json\": …}}",
+            }));
+          }
+          if (typeof asked.base !== "string") {
+            return sendJson(res, 400, JSON.stringify({ error: "\"base\" must be the base.json bytes, as a string" }));
+          }
+          const founding = asked.founding as { name?: unknown; json?: unknown } | null | undefined;
+          if (typeof founding !== "object" || founding === null
+            || typeof founding.name !== "string" || typeof founding.json !== "string") {
+            return sendJson(res, 400, JSON.stringify({
+              error: "\"founding\" must be {\"name\": …, \"json\": …}, both strings",
+            }));
+          }
+          const result = relay.create({ base: asked.base, founding: { name: founding.name, json: founding.json } });
+          return sendJson(res, result.status, JSON.stringify(result.body));
+        }).catch((err: Error) => refuseBody(req, res, err));
+        return;
+      }
+
+      // A sub-resource under one mailbox: "<id>/<tail...>". `<name>` (the `/txns/<name>` leaf)
+      // can itself carry a `/` — a slash seat's own convention, same as every other txn name in
+      // this codebase — so this splits on the FIRST `/` only, never re-splits the whole path.
+      const rest = pathname.slice(RELAY_RECORDS.length + 1);
+      const slash = rest.indexOf("/");
+      if (slash === -1) {
+        return sendJson(res, 404, JSON.stringify({ error: `no relay route for ${req.method} ${pathname}` }));
+      }
+      const recordId = rest.slice(0, slash);
+      const tail = rest.slice(slash); // starts with "/"
+
+      if (tail === "/manifest") {
+        if (req.method !== "GET") {
+          return sendJson(res, 405, JSON.stringify({ error: `the manifest is a GET; ${req.method} is not answered here` }));
+        }
+        const r = relay.manifest(recordId);
+        return sendJson(res, r.status, JSON.stringify(r.body));
+      }
+      if (tail === "/base") {
+        if (req.method !== "GET") {
+          return sendJson(res, 405, JSON.stringify({ error: `base.json is a GET; ${req.method} is not answered here` }));
+        }
+        const r = relay.base(recordId);
+        return sendJson(res, r.status, JSON.stringify(r.body));
+      }
+      // SSE, per spec §3's own words ("SSE stream of newly landed txn names, for live sync") —
+      // NOT a poll. `eventsSince` still does every byte of the actual work: it is the catch-up
+      // source (called once, here, for the immediate replay past `?cursor=`) AND stays the
+      // synchronous, unit-testable seam relay-handlers.ts's tests drive directly. This route is
+      // only transport around it, exactly as `server.ts`'s own `handleEvents` is transport
+      // around its record's state — a live txn after that is delivered through `subscribe`,
+      // never by the caller polling this route again.
+      if (tail === "/events") {
+        if (req.method !== "GET") {
+          return sendJson(res, 405, JSON.stringify({ error: `events is a GET; ${req.method} is not answered here` }));
+        }
+        const cursorParam = url.searchParams.get("cursor");
+        const parsedCursor = cursorParam === null ? 0 : Number(cursorParam);
+        const cursor = Number.isFinite(parsedCursor) && parsedCursor >= 0 ? Math.floor(parsedCursor) : 0;
+
+        // Answered as ordinary JSON, not SSE, when there is nothing to stream — a missing
+        // mailbox or an escaping recordId is a 404/400 a caller can read like any other relay
+        // route's refusal, not a stream that opens and then has nothing to say.
+        const initial = relay.eventsSince(recordId, cursor);
+        if (initial.status !== 200) {
+          return sendJson(res, initial.status, JSON.stringify(initial.body));
+        }
+
+        req.socket.setTimeout(0);
+        res.socket?.setTimeout(0);
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+
+        // Guarded like every other client write in this file: a socket that died between
+        // `writeHead` and here is ordinary traffic (the `close` handler below cleans up), not a
+        // throw that should take the router down.
+        const write = (frame: string): void => { try { res.write(frame); } catch { /* socket already gone */ } };
+
+        const { names } = initial.body as { readonly cursor: number; readonly names: readonly string[] };
+        for (const name of names) write(relayEventFrame(name));
+        write(": connected\n\n"); // a comment frame flushes headers immediately, same as server.ts's own route
+
+        // SUBSCRIBE AFTER THE CATCH-UP, IN THE SAME SYNCHRONOUS TICK. Nothing async separates
+        // `eventsSince` (above) from `subscribe` (here) — no `await`, no queued microtask — so no
+        // other request on this single-threaded process can land a txn in the gap between "read
+        // the snapshot" and "start listening past it." A txn is therefore delivered exactly once:
+        // in the replay above if it landed before this line, or through `onEvent` below if not.
+        const unsubscribe = relay.subscribe(recordId, (name) => write(relayEventFrame(name)));
+        const heartbeat = setInterval(() => write(": heartbeat\n\n"), RELAY_SSE_HEARTBEAT_MS);
+        req.on("close", () => {
+          clearInterval(heartbeat);
+          unsubscribe();
+        });
+        return;
+      }
+      if (tail === "/joins") {
+        if (req.method === "GET") {
+          const r = relay.joinList(recordId);
+          return sendJson(res, r.status, JSON.stringify(r.body));
+        }
+        if (req.method === "POST") {
+          void readBody(req, 16384).then((raw) => {
+            let body: unknown;
+            try { body = JSON.parse(raw); }
+            catch { return sendJson(res, 400, JSON.stringify({ error: "a join entry is a JSON value" })); }
+            const r = relay.joinPost(recordId, body);
+            return sendJson(res, r.status, JSON.stringify(r.body));
+          }).catch((err: Error) => refuseBody(req, res, err));
+          return;
+        }
+        return sendJson(res, 405, JSON.stringify({ error: `joins speaks GET and POST; ${req.method} is not answered here` }));
+      }
+      if (tail === "/txns") {
+        if (req.method !== "POST") {
+          return sendJson(res, 405, JSON.stringify({ error: `posting a txn is a POST to .../txns; ${req.method} is not answered here` }));
+        }
+        void readBody(req, 4 * 1024 * 1024).then((raw) => {
+          let asked: { name?: unknown; json?: unknown };
+          try { asked = JSON.parse(raw) as typeof asked; }
+          catch {
+            return sendJson(res, 400, JSON.stringify({ error: "a txn post is a JSON object: {\"name\": …, \"json\": …}" }));
+          }
+          if (typeof asked.name !== "string" || typeof asked.json !== "string") {
+            return sendJson(res, 400, JSON.stringify({ error: "a txn post names both \"name\" and \"json\", as strings" }));
+          }
+          const r = relay.txnPost(recordId, { name: asked.name, json: asked.json });
+          return sendJson(res, r.status, JSON.stringify(r.body));
+        }).catch((err: Error) => refuseBody(req, res, err));
+        return;
+      }
+      if (tail.startsWith("/txns/")) {
+        if (req.method !== "GET") {
+          return sendJson(res, 405, JSON.stringify({ error: `a txn file is a GET; ${req.method} is not answered here` }));
+        }
+        const name = tail.slice("/txns/".length);
+        const r = relay.txnGet(recordId, name);
+        return sendJson(res, r.status, JSON.stringify(r.body));
+      }
+
+      return sendJson(res, 404, JSON.stringify({ error: `no relay route for ${req.method} ${pathname}` }));
     }
 
     // THE HANDSHAKE, AND WHY IT IS AT THIS PATH RATHER THAN `/hello`.

@@ -1,6 +1,6 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign as edSign, verify as edVerify, type KeyObject } from "node:crypto";
 import { canonicalJson } from "@zettel/model";
-import { opToPlain, plainToOp, txnFromJson, type TxnEnvelope, type TxnMeta } from "./txn-io.ts";
+import { opToPlain, plainToOp, rangeEnd, txnFromJson, type TxnEnvelope, type TxnMeta } from "./txn-io.ts";
 
 // THE tv:1 ENVELOPE (ADR 027). tv:0 is txn-io's and untouched; this module owns the signed
 // dialect: key (signer pubkey, spki-der-b64url), optional grant, sig over the canonical
@@ -8,10 +8,17 @@ import { opToPlain, plainToOp, txnFromJson, type TxnEnvelope, type TxnMeta } fro
 // form — the fixed point — so this module's writer is the only writer of tv:1 bytes.
 
 export interface Grant { readonly seat: string; readonly keys: readonly string[] }
+// The revoke field (spec §5 / ADR 027 amendment 2026-08-29): retirement-by-name (ADR 019)
+// applied to keys. `grant` is the FILENAME of the grant txn being retired — never "the seat's
+// current key," never anything resolved by arrival order. `frontier` is the highest counter of
+// the revoked seat's writes the revoker's replica held at revocation time; it is the revoker's
+// CLAIM, unverifiable by construction (spec §5, "the honest limit").
+export interface Revoke { readonly grant: string; readonly frontier: number }
 export interface TxnEnvelopeV1 extends Omit<TxnEnvelope, "tv"> {
   readonly tv: 1;
   readonly key: string;
   readonly grant?: Grant;
+  readonly revoke?: Revoke;
   readonly sig?: string;
 }
 
@@ -34,13 +41,15 @@ export const txnToJsonV1 = (env: Omit<TxnEnvelopeV1, "tv">): string =>
     ops: env.ops.map(opToPlain),
     key: env.key,
     ...(env.grant !== undefined ? { grant: env.grant } : {}),
+    ...(env.revoke !== undefined ? { revoke: env.revoke } : {}),
     ...(env.sig !== undefined ? { sig: env.sig } : {}),
   });
 
-// The exact tv:1 top-level field set (ADR 027). Strict-reject anything else (ADR 014 strict-parse
-// precedent: reject, never normalize) — a lossy parse that silently drops unrecognized fields
-// would let `verifySignature`'s re-canonicalization launder a junk field the signer never saw.
-const TV1_FIELDS = new Set(["tv", "agent", "range", "seq", "meta", "ops", "key", "grant", "sig"]);
+// The exact tv:1 top-level field set (ADR 027, amended 2026-08-29 to add `revoke` — spec §5).
+// Strict-reject anything else (ADR 014 strict-parse precedent: reject, never normalize) — a lossy
+// parse that silently drops unrecognized fields would let `verifySignature`'s re-canonicalization
+// launder a junk field the signer never saw.
+const TV1_FIELDS = new Set(["tv", "agent", "range", "seq", "meta", "ops", "key", "grant", "revoke", "sig"]);
 
 export const parseAnyTxn = (json: string): TxnEnvelope | TxnEnvelopeV1 => {
   const o = JSON.parse(json) as Record<string, unknown>;
@@ -68,6 +77,22 @@ export const parseAnyTxn = (json: string): TxnEnvelope | TxnEnvelopeV1 => {
     grant = { seat: g["seat"], keys: g["keys"] as readonly string[] };
   }
 
+  let revoke: Revoke | undefined;
+  if (o["revoke"] !== undefined) {
+    const rv = o["revoke"] as Record<string, unknown> | null;
+    if (
+      rv === null || typeof rv !== "object" ||
+      typeof rv["grant"] !== "string" ||
+      typeof rv["frontier"] !== "number" || !Number.isInteger(rv["frontier"]) || rv["frontier"] < 0 ||
+      Object.keys(rv).length !== 2
+    )
+      throw new Error(
+        "identity: tv:1 envelope `revoke` must be `{ grant: string, frontier: number }` with " +
+        "`frontier` a non-negative integer and no extra keys",
+      );
+    revoke = { grant: rv["grant"], frontier: rv["frontier"] };
+  }
+
   let sig: string | undefined;
   if (o["sig"] !== undefined) {
     if (typeof o["sig"] !== "string") throw new Error("identity: tv:1 envelope `sig` must be a string when present");
@@ -83,6 +108,7 @@ export const parseAnyTxn = (json: string): TxnEnvelope | TxnEnvelopeV1 => {
     ops: (o["ops"] as readonly unknown[]).map(plainToOp),
     key: o["key"],
     ...(grant !== undefined ? { grant } : {}),
+    ...(revoke !== undefined ? { revoke } : {}),
     ...(sig !== undefined ? { sig } : {}),
   };
 };
@@ -128,7 +154,7 @@ export const verifySignature = (
 // construction (the fixed point ADR 027 names).
 export const signTxnFile = (
   file: { name: string; json: string },
-  opts: { key: string; grant?: Grant },
+  opts: { key: string; grant?: Grant; revoke?: Revoke },
   signWith: string,
 ): { name: string; json: string } => {
   const parsed = parseAnyTxn(file.json);
@@ -140,6 +166,7 @@ export const signTxnFile = (
     ops: parsed.ops,
     key: opts.key,
     ...(opts.grant !== undefined ? { grant: opts.grant } : {}),
+    ...(opts.revoke !== undefined ? { revoke: opts.revoke } : {}),
   };
   const payload = txnToJsonV1(unsigned);
   const sig = b64url(edSign(null, Buffer.from(payload, "utf8"), createPrivateKey(signWith)));
@@ -157,6 +184,12 @@ export const signTxnFile = (
 // unconditional, not scoped to a fixpoint pass). See `classifyRecord`'s case-1 branch below for
 // the closure-then-global-adjudication mechanism and its termination argument.
 
+// A seat's revocation (spec §5): the WINNING chain-valid revoke for that seat, once the
+// canonical-first adjudication (reused from §3a rule 2, below) has settled among any competing
+// revokes. `grant` is the filename of the grant txn it retires — retirement by name (ADR 019),
+// never "the seat's current key."
+export interface RevokeInfo { readonly frontier: number; readonly by: string; readonly grant: string }
+
 export type RecordClass =
   | { readonly kind: "unsigned"; readonly skipped: readonly { readonly name: string; readonly reason: string }[] }
   | {
@@ -165,6 +198,7 @@ export type RecordClass =
       readonly authorized: ReadonlyMap<string, readonly string[]>;
       readonly valid: ReadonlySet<string>;
       readonly quarantined: readonly { readonly name: string; readonly reason: string }[];
+      readonly revoked: ReadonlyMap<string, RevokeInfo>;
     }
   | { readonly kind: "malformed-signed"; readonly reason: string; readonly withheld: readonly string[] };
 
@@ -202,6 +236,43 @@ const SIGNATURE_REASON = (name: string, reason: string): string =>
   `identity: ${name} does not chain-validate — signature check failed (${reason}).`;
 
 const TV0_IN_SIGNED_REASON = "identity: a tv:0 transaction in a signed record is not chain-valid.";
+
+// --- Revocation reasons (spec §5 / ADR 027 amendment 2026-08-29). The two reason FRAGMENTS below
+// are VERBATIM API (task-1 brief): later doors compose their own sentences around these exact
+// substrings, so wording either fragment differently is a defect, not a style choice.
+
+const REVOKE_FRONTIER_REASON = (name: string, frontier: number): string =>
+  `identity: ${name} is not chain-valid — revoked at frontier ${frontier}: range ends above it ` +
+  "(spec §5: at-or-under a revocation's frontier stays valid forever; above it, never, in every replica and every arrival order).";
+
+const REVOKE_RETIRED_REGRANT_REASON = (seat: string): string =>
+  `identity: grant to ${seat} is not chain-valid — grant retired by revocation (spec §5: a ` +
+  "revoked seat name is never re-granted; one-seat-one-key's canonical-first binding already forbids it).";
+
+const REVOKE_BAD_TARGET_REASON = (grantName: string): string =>
+  `identity: revoke names \`${grantName}\`, which is not a chain-valid grant in this record — ` +
+  "a revoke's `revoke.grant` must name a chain-valid grant file by filename (spec §5, retirement by name).";
+
+const REVOKE_RANK_REASON = (revoker: string, revokedSeat: string): string =>
+  `identity: revoke by ${revoker} of ${revokedSeat} violates the rank rule — ${revokedSeat} does ` +
+  `not sort strictly below ${revoker}, and ${revoker} is not the founder and not revoking themselves ` +
+  "(spec §5: authority mirrors granting — the founder revokes anyone, a non-founder revokes only " +
+  "seats sorting strictly below their own, and self-revocation is always allowed).";
+
+const REVOKE_DUPLICATE_REASON = (seat: string): string =>
+  `identity: revoke of ${seat} does not carry the canonically-first retirement for that seat — ` +
+  "where two chain-valid revokes retire the same seat, the canonically-first wins (spec §5, " +
+  "reusing §3a rule 2's adjudication).";
+
+// Fix round 2 (task-1 review Findings 4/5, controller ruling): the paradox-resolution reason.
+// `self-defeating revocation: voided` is a verbatim fragment worth pinning — a permanently voided
+// revoke instrument is deterministically chosen over letting the fold oscillate forever, the same
+// way canonical-first is chosen over a tie, never by consulting arrival order.
+const REVOKE_VOIDED_REASON = (name: string): string =>
+  `identity: ${name} is not chain-valid — self-defeating revocation: voided (spec §5 amendment: a ` +
+  "revoke that would invalidate itself through the frontier it declares is deterministically void " +
+  "— the record reads as if that instrument were never written — chosen over oscillation the same " +
+  "way canonical-first is chosen over ties; never by consulting arrival order).";
 
 // Ruling 12 (task-7 review, Important): ADR 027 claims a renamed file "fails verification by
 // construction," but nothing checked it — `verifySignature` takes only the file's bytes, never
@@ -246,6 +317,47 @@ const isFoundingSelfGrant = (p: Parsed): boolean => {
   return verifySignature(p.raw).ok;
 };
 
+// The canonical total order over a txn SET (spec §3a) — shared by classifyRecord's fold below
+// and foundingTxnFile, so the trichotomy's own case-1 entry point and the founding-file lookup
+// can never diverge. (seq, agent, from-counter), extended with the full `range` string and the
+// file `name` as deterministic tail keys (task-2 review Finding 2: without them a tie on the
+// first three components falls through to `Array.prototype.sort`'s stability, which silently
+// preserves the input SET's arrival order — exactly the leak the spec's convergence promise
+// forbids). A pure function of the parsed set. Files that fail to parse sort last.
+const orderKey = (p: Parsed): readonly [number, string, number, string, string] =>
+  p.env === null
+    ? [Number.MAX_SAFE_INTEGER, p.name, 0, "", p.name]
+    : [p.env.seq, p.env.agent, fromCounter(p.env.range), p.env.range, p.name];
+const strCmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const canonicalCompare = (a: Parsed, b: Parsed): number => {
+  const ka = orderKey(a);
+  const kb = orderKey(b);
+  return ka[0] - kb[0] || strCmp(ka[1], kb[1]) || ka[2] - kb[2] || strCmp(ka[3], kb[3]) || strCmp(ka[4], kb[4]);
+};
+
+// The founding txn FILE (spec §2: `recordId = sha256(founding self-grant file bytes)` — the raw
+// FILE, never a re-serialization). The canonically-first txn in the set, when it also
+// chain-validates as the founding self-grant (`isFoundingSelfGrant`, the identical test
+// classifyRecord's case-1 entry point uses below). Exported so a caller that only needs the
+// founding file — sync-manifest.ts's `recordIdOf` — never re-derives the canonical order or the
+// self-grant test. `null` for an empty set, an unsigned set (case 3), or a malformed-signed set
+// (case 2, a tampered/deleted birth) — `recordIdOf`'s "only signed records sync" contract (spec
+// §2) falls out of this for free, with no separate case analysis of its own.
+export const foundingTxnFile = (
+  txns: readonly { name: string; json: string }[],
+): { name: string; json: string } | null => {
+  if (txns.length === 0) return null;
+  const parsed: Parsed[] = txns.map((t) => {
+    try {
+      return { name: t.name, raw: t.json, env: parseAnyTxn(t.json) };
+    } catch (e) {
+      return { name: t.name, raw: t.json, env: null, err: (e as Error).message };
+    }
+  });
+  const first = [...parsed].sort(canonicalCompare)[0]!;
+  return isFoundingSelfGrant(first) ? { name: first.name, json: first.raw } : null;
+};
+
 export const classifyRecord = (txns: readonly { name: string; json: string }[]): RecordClass => {
   const parsed: Parsed[] = txns.map((t) => {
     try {
@@ -255,24 +367,9 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     }
   });
 
-  // The canonical total order — (seq, agent, from-counter), extended with the full `range`
-  // string and the file name as deterministic tail keys (task-2 review Finding 2: without them,
-  // a tie on the first three components fell through to `Array.prototype.sort`'s stability,
-  // which silently preserves the `txns` array's ARRIVAL order — exactly the leak the spec's
-  // convergence promise forbids. Two hand-crafted files can share `(seq, agent, from-counter)`
-  // while differing in the full range or the name; both are set properties, so the order stays
-  // total and arrival-free). A pure function of the parsed set. Files that fail to parse at all
-  // sort last (they cannot found a record and are opaque quarantine candidates in a signed one).
-  const orderKey = (p: Parsed): readonly [number, string, number, string, string] =>
-    p.env === null
-      ? [Number.MAX_SAFE_INTEGER, p.name, 0, "", p.name]
-      : [p.env.seq, p.env.agent, fromCounter(p.env.range), p.env.range, p.name];
-  const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  const sorted = [...parsed].sort((a, b) => {
-    const ka = orderKey(a);
-    const kb = orderKey(b);
-    return ka[0] - kb[0] || cmp(ka[1], kb[1]) || ka[2] - kb[2] || cmp(ka[3], kb[3]) || cmp(ka[4], kb[4]);
-  });
+  // The canonical order — shared `canonicalCompare`/`orderKey` (module scope, above), never
+  // re-derived here so this fold's case-1 entry point and `foundingTxnFile` can never diverge.
+  const sorted = [...parsed].sort(canonicalCompare);
   // Canonical position of every file by name — used ONLY for rule 2's tiebreak, never to walk
   // the set in any other order.
   const position = new Map<string, number>(sorted.map((p, i) => [p.name, i]));
@@ -348,6 +445,8 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
 
   const runClosure = (
     pins: ReadonlyMap<string, string>,
+    excluded: ReadonlyMap<string, string>,
+    revoked: ReadonlyMap<string, RevokeInfo>,
   ): {
     authorized: Map<string, string[]>;
     valid: Set<string>;
@@ -365,12 +464,20 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
       seatCandidates.set(seat, list);
     };
 
-    // tv:0 files, unparseable files, and filename/envelope mismatches (Ruling 12) never become
-    // chain-valid regardless of the fixpoint — decide them immediately, order-free, identically
-    // in every run: none of these three depend on `authorized` or any other pass state.
+    // tv:0 files, unparseable files, filename/envelope mismatches (Ruling 12), and files the
+    // REVOCATION restart below has permanently excluded never become chain-valid regardless of
+    // the fixpoint — decide them immediately, order-free, identically in every run: none of these
+    // depend on `authorized` or any other pass state. `excluded` is fed in from the OUTER
+    // revocation loop (spec §5) — a file frontier-quarantined or blocked as a re-grant of a
+    // revoked seat, pre-decided so it can never re-enter `valid` on a later pass or restart.
     const pending: (Parsed & { env: TxnEnvelopeV1 })[] = [];
     for (const p of parsed) {
       if (p === first) continue;
+      const excludedReason = excluded.get(p.name);
+      if (excludedReason !== undefined) {
+        quarantined.set(p.name, excludedReason);
+        continue;
+      }
       if (p.env === null) {
         quarantined.set(p.name, PARSE_FAILURE_REASON(p.err));
         continue;
@@ -432,6 +539,28 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
         }
         if (g.keys.length !== 1) {
           quarantined.set(p.name, KEY_LENGTH_REASON(g.seat, g.keys.length));
+          changed = true;
+          continue;
+        }
+        // Spec §5: "a revoked seat name is never re-granted." Checked BEFORE rule 2's own
+        // duplicate-key logic (below), and against every grant but the retained original. This
+        // check is the ONLY thing in this design that catches a re-grant of a revoked seat — fix
+        // round 1 (task-1 review Finding 3) deliberately removed the earlier draft's second,
+        // computeRevocation-side check, so there is no backup here. Two distinct failure modes if
+        // this check were absent: a re-grant using a DIFFERENT key than the retired original would
+        // still be quarantined by rule 2's own duplicate-key logic below, but with the WRONG,
+        // misleading reason (ONE_KEY_REASON, not this one); a re-grant using the SAME key as the
+        // retired original would NOT be caught by anything else — rule 2 treats a same-key repeat
+        // as a harmless idempotent duplicate (its own carve-out) and lands it VALID, silently
+        // re-authorizing a revoked seat with its old key. `revoked` here is fed forward by the
+        // revocation loop below, never ratcheted (fix round 1, Finding 3): it starts {} on the
+        // first outer round (revocation isn't known yet), so this check activates only once a
+        // round has established the seat's revocation, and it stops activating again the moment a
+        // LATER round finds that revocation invalid — see the revocation loop's comment for why
+        // that self-correction is safe and bounded.
+        const revokeInfo = revoked.get(g.seat);
+        if (revokeInfo !== undefined && p.name !== revokeInfo.grant) {
+          quarantined.set(p.name, REVOKE_RETIRED_REGRANT_REASON(g.seat));
           changed = true;
           continue;
         }
@@ -499,38 +628,301 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     return { authorized, valid, quarantined, seatCandidates };
   };
 
-  let pins = new Map<string, string>();
-  let result = runClosure(pins);
-  const RESTART_CAP = parsed.length + 2; // termination argument above; hitting this is a bug
-  let restarts = 0;
-  for (;;) {
-    const nextPins = new Map(pins);
-    let repinned = false;
-    for (const [seat, candidates] of result.seatCandidates) {
-      if (seat === founderSeat) continue; // the founder's key is fixed at birth, never recontested
-      const trueWinner = byPosition(candidates)[0]!;
-      if (result.authorized.get(seat)?.[0] !== trueWinner.key) {
-        nextPins.set(seat, trueWinner.key);
-        repinned = true;
+  // `closureToFixpoint(excluded, revoked)` runs `runClosure` under the rule-2 pins-restart loop
+  // above to ITS OWN internal fixed point, for a given (fixed, for this call) `excluded` set and
+  // `revoked` map. Extracted so the revocation loop below can call it fresh with a GROWN
+  // `excluded` set (and a freshly-derived `revoked`) on each of ITS restarts — the rule-2
+  // machinery inside is reused verbatim, unaware that anything above it is iterating too.
+  const closureToFixpoint = (
+    excluded: ReadonlyMap<string, string>,
+    revoked: ReadonlyMap<string, RevokeInfo>,
+  ): { authorized: Map<string, string[]>; valid: Set<string>; quarantined: Map<string, string> } => {
+    let pins = new Map<string, string>();
+    let result = runClosure(pins, excluded, revoked);
+    const RESTART_CAP = parsed.length + 2; // termination argument above; hitting this is a bug
+    let restarts = 0;
+    for (;;) {
+      const nextPins = new Map(pins);
+      let repinned = false;
+      for (const [seat, candidates] of result.seatCandidates) {
+        if (seat === founderSeat) continue; // the founder's key is fixed at birth, never recontested
+        const trueWinner = byPosition(candidates)[0]!;
+        if (result.authorized.get(seat)?.[0] !== trueWinner.key) {
+          nextPins.set(seat, trueWinner.key);
+          repinned = true;
+        }
+      }
+      if (!repinned) break;
+      restarts += 1;
+      if (restarts > RESTART_CAP) {
+        throw new Error(
+          "identity: rule-2 global adjudication did not reach a fixed point within the expected " +
+          "bound — this is an implementation bug in classifyRecord, not a malformed record.",
+        );
+      }
+      pins = nextPins;
+      result = runClosure(pins, excluded, revoked);
+    }
+    return { authorized: result.authorized, valid: result.valid, quarantined: result.quarantined };
+  };
+
+  // REVOCATION (spec §5). This is a SECOND, OUTER fixed point layered on top of the rule-2 one
+  // above — necessary because revocation is non-monotone with respect to the ordinary grant fold:
+  // discovering a chain-valid revoke can retroactively invalidate txns (and cascade through grants
+  // they themselves issued) that an earlier pass had already accepted.
+  //
+  // Fix round 2 (controller ruling, task-1 review Findings 4/5): fix round 1 ratcheted a SECOND
+  // category permanently — bad-target/rank-fail revokes and grant-cascade frontier exclusions —
+  // reasoning they were "stable" because a grant's validity only ever shrinks. Two live
+  // constructions proved that false:
+  //   - F4: founder grants nik twice, different keys (G1 canonical-first and rule-2's winner, G2
+  //     the loser). A founder self-revoke at frontier 15 makes G1 (signed by the now-revoked
+  //     founder, above 15) fall — and G2, previously LOSING rule 2, is now the sole surviving
+  //     grant and WINS. A revoke naming G2 had been permanently BAD_TARGET-excluded back when G2
+  //     was still losing; ratcheting that exclusion left the revoke inert even once its target
+  //     became chain-valid.
+  //   - F5: bb grants aa (GC). zz revokes bb at frontier 2 (RB); GC, signed by bb whose range
+  //     exceeds 2, cascade-falls. A THIRD revoke then revokes zz at frontier 1, and RB (signed by
+  //     zz, above 1) itself falls — bb was never actually revoked. But GC's fall had already been
+  //     ratcheted off the now-dead RB, leaving aa permanently, wrongly unauthorized.
+  // Both are the identical disease fix round 1 diagnosed for duplicate-loser revokes (Finding 1)
+  // and re-grants (Finding 3), just one layer further down: NOTHING computed from a `revoked` map
+  // is safe to treat as a permanent fact, because `revoked` itself is not monotone — any winner
+  // can fall, and anything computed FROM that winner must be free to fall with it.
+  //
+  // The ruling: abandon consequence-ratcheting entirely. Revocation is PURE ITERATION on the
+  // `revoked` map, computed by `runRound` below:
+  //
+  //   revoked_0 = {}. Each round, `runRound(revoked_n, voided)` recomputes EVERYTHING fresh —
+  //   the grant closure (re-grant check and the frontier rule against revoked_n, applied to every
+  //   grant- and revoke-carrying file), then revoke adjudication (bad-target, rank,
+  //   canonical-first per seat) over THAT round's fresh valid set, skipping permanently `voided`
+  //   revokes — producing revoked_{n+1}. Nothing from round n's exclusions carries into round
+  //   n+1's computation; only `revoked_n` itself and the permanent `voided` set do. Converged when
+  //   revoked_{n+1} equals revoked_n.
+  //
+  // The one thing pure iteration cannot resolve on its own is a genuine paradox: a revocation that
+  // would invalidate the very instrument that established it (a self-revoke above its own declared
+  // frontier is the simplest case — spec §5's "self-defeating" construction). That does not
+  // converge; it OSCILLATES, `revoked` cycling between two or more states forever. The fix detects
+  // this (a `revoked` state repeating within a segment without having converged) and resolves it
+  // deterministically rather than looping: across the repeated cycle, find every revoke instrument
+  // whose chain-validity as a CANDIDATE flips from one round to another (proof that its aliveness,
+  // not just its winner status, depends on which round happens to be asked — the signature of the
+  // paradox or a knock-on of it), and permanently VOID the canonically-LAST flipper — the same
+  // comparator canonical-first uses elsewhere, never arrival order. Then restart the WHOLE
+  // iteration from revoked = {}, carrying only `voided` forward. `voided` is the one thing in this
+  // design that IS a permanent, monotonically-growing set — and it is sound to ratchet, unlike
+  // fix round 1's mistake, because a voided file is never reconsidered as a candidate again by
+  // ANY later computation, so there is nothing left that could depend on a stale answer about it.
+  //
+  // Termination: each void permanently removes one revoke-carrying file from ever being a
+  // candidate again, so there are at most `revokeFiles.length` voids — each one restarts a fresh
+  // segment. Within one segment, the `revoked` map is drawn from a finite universe (bounded by the
+  // txn count), so a segment that does not converge must repeat a state within a bounded number of
+  // rounds, at which point a void fires. The combined cap below — `(revokeFiles.length + 2) *
+  // (parsed.length + 2)` — is generous on both axes; hitting it means this argument has a bug, not
+  // that the record is malformed (the existing style: never silently non-terminate).
+  const byName = new Map<string, Parsed>(parsed.map((p) => [p.name, p]));
+
+  interface RevokeCandidate {
+    readonly name: string;
+    readonly agent: string;
+    readonly frontier: number;
+    readonly grantName: string;
+    readonly position: number;
+  }
+
+  // Every revoke-carrying file in the record — the finite universe voiding draws from.
+  const revokeFiles: readonly (Parsed & { env: TxnEnvelopeV1 })[] = parsed.filter(
+    (p): p is Parsed & { env: TxnEnvelopeV1 } => p.env !== null && p.env.tv === 1 && p.env.revoke !== undefined,
+  );
+
+  const serializeRevoked = (m: ReadonlyMap<string, RevokeInfo>): string =>
+    JSON.stringify(
+      [...m.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([seat, info]) => [seat, info.frontier, info.by, info.grant]),
+    );
+  const sameRevoked = (a: ReadonlyMap<string, RevokeInfo>, b: ReadonlyMap<string, RevokeInfo>): boolean =>
+    serializeRevoked(a) === serializeRevoked(b);
+
+  interface Round {
+    readonly settled: { authorized: Map<string, string[]>; valid: Set<string>; quarantined: Map<string, string> };
+    readonly revokedOut: Map<string, RevokeInfo>;
+    readonly aliveRevokeFiles: ReadonlySet<string>;
+    readonly duplicateLosers: Map<string, string>;
+    readonly badTargetOrRank: Map<string, string>;
+  }
+
+  // One round of the pure iteration: EVERYTHING recomputed fresh from `revokedIn` and the
+  // permanent `voided` set — nothing from a previous round's exclusions is assumed (see the
+  // section comment above; this is the fix for Findings 4 and 5).
+  const runRound = (revokedIn: ReadonlyMap<string, RevokeInfo>, voided: ReadonlySet<string>): Round => {
+    // Grant- or revoke-carrying files signed by a seat `revokedIn` marks revoked, above that
+    // seat's frontier — recomputed FRESH from `revokedIn` alone every round, fed into Phase A as
+    // its pre-quarantine set. Voided revokes are pre-quarantined here too, every round, forever.
+    const excludedThisRound = new Map<string, string>();
+    for (const p of parsed) {
+      if (p === first) continue;
+      if (voided.has(p.name)) {
+        excludedThisRound.set(p.name, REVOKE_VOIDED_REASON(p.name));
+        continue;
+      }
+      const env = p.env;
+      if (env === null || env.tv !== 1) continue; // tv:0/unparseable/mismatch: runClosure's own job
+      if (env.grant === undefined && env.revoke === undefined) continue; // plain writes: leaf pass below
+      const info = revokedIn.get(env.agent);
+      if (info !== undefined && rangeEnd(env.range) > info.frontier) {
+        excludedThisRound.set(p.name, REVOKE_FRONTIER_REASON(p.name, info.frontier));
       }
     }
-    if (!repinned) break;
-    restarts += 1;
-    if (restarts > RESTART_CAP) {
-      throw new Error(
-        "identity: rule-2 global adjudication did not reach a fixed point within the expected " +
-        "bound — this is an implementation bug in classifyRecord, not a malformed record.",
-      );
+    const settled = closureToFixpoint(excludedThisRound, revokedIn);
+
+    // Revoke adjudication over THIS round's fresh `settled.valid` — bad-target and rank are
+    // recomputed every round (Finding 4's fix: a grant that loses rule 2 today can win it
+    // tomorrow if today's winner falls, so a revoke naming it must be free to reconsider).
+    const bySeat = new Map<string, RevokeCandidate[]>();
+    const aliveRevokeFiles = new Set<string>();
+    const badTargetOrRank = new Map<string, string>();
+    for (const p of parsed) {
+      if (!settled.valid.has(p.name)) continue;
+      const env = p.env;
+      if (env === null || env.tv !== 1 || env.revoke === undefined) continue;
+      const grantName = env.revoke.grant;
+      const target = byName.get(grantName);
+      const targetIsValidGrant =
+        target !== undefined && settled.valid.has(grantName) &&
+        target.env !== null && target.env.tv === 1 && target.env.grant !== undefined;
+      if (!targetIsValidGrant) {
+        badTargetOrRank.set(p.name, REVOKE_BAD_TARGET_REASON(grantName));
+        continue;
+      }
+      const revokedSeat = (target!.env as TxnEnvelopeV1).grant!.seat;
+      const authorityOk = env.agent === founderSeat || revokedSeat === env.agent || revokedSeat < env.agent;
+      if (!authorityOk) {
+        badTargetOrRank.set(p.name, REVOKE_RANK_REASON(env.agent, revokedSeat));
+        continue;
+      }
+      aliveRevokeFiles.add(p.name);
+      const list = bySeat.get(revokedSeat) ?? [];
+      list.push({ name: p.name, agent: env.agent, frontier: env.revoke.frontier, grantName, position: position.get(p.name) ?? 0 });
+      bySeat.set(revokedSeat, list);
     }
-    pins = nextPins;
-    result = runClosure(pins);
+
+    // Canonical-first wins where two chain-valid revokes retire the same seat (spec §5, reusing
+    // §3a rule 2's adjudication — the same `byPosition` comparator), recomputed fresh every round.
+    const revokedOut = new Map<string, RevokeInfo>();
+    const duplicateLosers = new Map<string, string>();
+    for (const [seat, candidates] of bySeat) {
+      const ranked = byPosition(candidates);
+      const winner = ranked[0]!;
+      revokedOut.set(seat, { frontier: winner.frontier, by: winner.agent, grant: winner.grantName });
+      for (const loser of ranked.slice(1)) duplicateLosers.set(loser.name, REVOKE_DUPLICATE_REASON(seat));
+    }
+
+    return { settled, revokedOut, aliveRevokeFiles, duplicateLosers, badTargetOrRank };
+  };
+
+  // The outer iteration. `voided` is the ONLY permanent state across restarts — everything else
+  // is recomputed from scratch every round of every segment (see the section comment above).
+  const CAP = (revokeFiles.length + 2) * (parsed.length + 2); // termination argument above
+  let totalRounds = 0;
+  const voided = new Set<string>();
+
+  let finalRound: Round | undefined;
+
+  segments: for (;;) {
+    let revokedState = new Map<string, RevokeInfo>();
+    // Ordered history of every `revoked` state this segment has fed into a round, so a repeat can
+    // be recognized and the cycle it closes read back out.
+    const history: { readonly aliveRevokeFiles: ReadonlySet<string> }[] = [];
+    const seenAt = new Map<string, number>(); // serialized revoked state -> index into `history`
+
+    for (;;) {
+      totalRounds += 1;
+      if (totalRounds > CAP) {
+        throw new Error(
+          "identity: revocation's fixed point did not converge within the expected bound — this " +
+          "is an implementation bug in classifyRecord, not a malformed record.",
+        );
+      }
+      const key = serializeRevoked(revokedState);
+      const repeatsAt = seenAt.get(key);
+      if (repeatsAt !== undefined) {
+        // CYCLE: this `revoked` state already produced a round earlier in this segment — spec
+        // §5's paradox (a self-defeating revocation oscillating forever). Read the repeated cycle
+        // back: a revoke instrument FLIPS if it was a live candidate in some round of the cycle
+        // and not others — genuine chain-validity cannot depend on which round is asked, so a
+        // flipper is provably the paradox (or a knock-on of it). Void the canonically-LAST
+        // flipper and restart the segment from {}.
+        const cycle = history.slice(repeatsAt);
+        const firstRoundAlive = cycle[0]!.aliveRevokeFiles;
+        const flipping = revokeFiles
+          .map((p) => p.name)
+          .filter((name) => !voided.has(name))
+          .filter((name) => cycle.some((round) => round.aliveRevokeFiles.has(name) !== firstRoundAlive.has(name)));
+        if (flipping.length === 0) {
+          throw new Error(
+            "identity: a revocation cycle repeated with no flipping revoke instrument — this is " +
+            "an implementation bug in classifyRecord, not a malformed record.",
+          );
+        }
+        const ranked = byPosition(flipping.map((name) => ({ name })));
+        voided.add(ranked[ranked.length - 1]!.name);
+        continue segments;
+      }
+      const round = runRound(revokedState, voided);
+      history.push({ aliveRevokeFiles: round.aliveRevokeFiles });
+      seenAt.set(key, history.length - 1);
+      if (sameRevoked(round.revokedOut, revokedState)) {
+        finalRound = round;
+        break segments;
+      }
+      revokedState = round.revokedOut;
+    }
+  }
+
+  // `finalRound` is always assigned before `break segments` above.
+  const { settled, revokedOut: revoked, duplicateLosers, badTargetOrRank } = finalRound!;
+
+  // Final, stateless passes over the now-FINAL `settled` + `revoked` — none feed back into
+  // anything else, so none need another round:
+  //   1. bad-target/rank-fail and duplicate-loser revokes from the converging round.
+  //   2. the frontier rule applied to PLAIN writes (no `grant`, no `revoke`) — a plain write
+  //      authorizes nothing and retires nothing, so its own chain-validity never feeds `authorized`
+  //      or `revoked`, and computing it once, at the end, is sufficient and correct.
+  const finalValid = new Set(settled.valid);
+  const finalQuarantined = new Map(settled.quarantined);
+  for (const [name, reason] of badTargetOrRank) {
+    if (finalValid.has(name)) {
+      finalValid.delete(name);
+      finalQuarantined.set(name, reason);
+    }
+  }
+  for (const [name, reason] of duplicateLosers) {
+    if (finalValid.has(name)) {
+      finalValid.delete(name);
+      finalQuarantined.set(name, reason);
+    }
+  }
+  for (const p of parsed) {
+    if (!finalValid.has(p.name)) continue;
+    const env = p.env;
+    if (env === null || env.tv !== 1 || env.grant !== undefined || env.revoke !== undefined) continue;
+    const info = revoked.get(env.agent);
+    if (info !== undefined && rangeEnd(env.range) > info.frontier) {
+      finalValid.delete(p.name);
+      finalQuarantined.set(p.name, REVOKE_FRONTIER_REASON(p.name, info.frontier));
+    }
   }
 
   return {
     kind: "signed",
     founder: founderSeat,
-    authorized: result.authorized,
-    valid: result.valid,
-    quarantined: byPosition([...result.quarantined].map(([name, reason]) => ({ name, reason }))),
+    authorized: settled.authorized,
+    valid: finalValid,
+    quarantined: byPosition([...finalQuarantined].map(([name, reason]) => ({ name, reason }))),
+    revoked,
   };
 };

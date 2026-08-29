@@ -36,4 +36,9 @@
 // `POST /.well-known/zettel/records/grant` -- new surface a v3 client never asks for, so on its
 // own this half would be the "when it is arguable, bump" rule; the wire-shape change above is
 // the half that is not arguable.
-export const PROTOCOL_VERSION = 4;
+//
+// v5 (2026-08-29): Kasten sync (spec: 2026-08-29-kasten-sync-design.md). The relay --
+// `/.well-known/zettel/relay/records[/<id>/manifest|base|txns[/<name>]|joins|events]` -- new
+// surface a v4 client never asks for, so this is again the "when it is arguable, bump" rule: a
+// v5 client speaking to a v4 relay would see 404s it cannot tell from "no such mailbox."
+export const PROTOCOL_VERSION = 5;

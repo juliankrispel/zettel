@@ -54,6 +54,7 @@ import { serverBaseFor } from "./server-address.ts";
 import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots.ts";
 import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
+import { cmdRelay } from "./relay-verb.ts";
 import { cmdLinks } from "./links-verb.ts";
 import { clearWorking, markWorking, settlementStatus } from "./interaction-state.ts";
 import { branchRootFor } from "./branch-root.ts";
@@ -1465,6 +1466,12 @@ const MESSAGE_ARG = PARSED.options["message"] ?? null;
 const RESUME_ARG = PARSED.options["resume"] ?? null;
 const CODEX_THREAD_ARG = PARSED.options["codex-thread"] ?? null;
 const MAX_TURNS_ARG = PARSED.options["max-turns"] ?? null;
+// `zettel relay`'s own two options — declared here rather than reusing `--port`'s old, dead
+// declaration silently: `port` sits in CLI_OPTIONS.value already (retired from `edit`, per
+// CLAUDE.md's rule that a retired option's declaration stays so the parser keeps recognising it),
+// and this is that same name given a live meaning again, for a different verb.
+const RELAY_PORT_ARG = PARSED.options["port"] ?? null;
+const RELAY_STATE_DIR_ARG = PARSED.options["state-dir"] ?? null;
 const argv = PARSED.positionals;
 
 const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expect", "--require-fresh"] as const;
@@ -1815,6 +1822,19 @@ const main = async (): Promise<void> => {
     if (flags.has("stop")) await cmdServeStop();
     else if (flags.has("status")) await cmdServeStatus();
     else await cmdServe({ noBrowser: flags.has("no-browser") });
+  }
+  // `zettel relay` also takes no positional -- the port and the state directory are options, and
+  // there is no document to name: a mailbox is addressed by the recordId a caller learns from
+  // `create`, not by anything this command line could spell.
+  else if (verb === "relay") {
+    if (dir !== undefined || rest.length > 0) usage();
+    if (RELAY_PORT_ARG !== null && !/^\d+$/.test(RELAY_PORT_ARG)) {
+      throw new Error(`zettel relay: --port must be a non-negative integer, not ${JSON.stringify(RELAY_PORT_ARG)}. Nothing was started.`);
+    }
+    await cmdRelay({
+      ...(RELAY_PORT_ARG === null ? {} : { port: Number(RELAY_PORT_ARG) }),
+      ...(RELAY_STATE_DIR_ARG === null ? {} : { stateDir: RELAY_STATE_DIR_ARG }),
+    });
   }
   else if (verb === "seat") {
     if (flags.has("global")) {
