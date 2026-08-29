@@ -9,6 +9,13 @@
 // export here therefore throws loudly rather than silently no-op, so a future code path that
 // accidentally reaches this module in the browser fails fast and named, instead of behaving as if
 // signing quietly succeeded or verification quietly passed.
+//
+// kasten-sync slice, task-2 fix round: the same barrel now also re-exports `sync-manifest.ts`,
+// which imports `createHash` from `node:crypto` for `recordIdOf`/`manifestOf`'s content hashes
+// (spec §2, §4) — a THIRD site pulling this stub in transitively, same mechanism as the two
+// above. Sync manifests are the host's job, not Newsprint's: the sync engine and relay both run
+// on the Kasten side, and the browser never reconciles a manifest itself, so `createHash` gets
+// the identical loud-throw treatment as its five siblings below, not a silent no-op.
 
 const unreachable = (name: string): never => {
   throw new Error(
@@ -21,3 +28,9 @@ export const createPublicKey = (..._args: unknown[]): never => unreachable("crea
 export const generateKeyPairSync = (..._args: unknown[]): never => unreachable("generateKeyPairSync");
 export const sign = (..._args: unknown[]): never => unreachable("sign");
 export const verify = (..._args: unknown[]): never => unreachable("verify");
+
+export const createHash = (..._args: unknown[]): never => {
+  throw new Error(
+    "sync manifests are the host's job; the browser never hashes them — node:crypto is stubbed in the newsprint bundle (called: createHash)",
+  );
+};
