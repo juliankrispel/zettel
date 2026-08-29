@@ -52,8 +52,8 @@ const readMeter = (page: Page): Promise<PostMeter> =>
  *
  * The page has unsaved words in it, so the property under test is that it recovers WITHOUT a
  * reload; a reload is precisely the thing that would lose them. That rules out starting a second
- * `zettel serve`: it binds `127.0.0.1:0` by design (the OS chooses, the discovery note records),
- * so it can never land back on the address this tab is talking to.
+ * `zettel serve` without `--port 0`: a second serve adopts the running host (discovery note records
+ * the stable address), so it can never land back on the address this tab is talking to.
  *
  * `revive-roots.ts` can, because it takes the port: `serveRoots` over the session's home, bound
  * where the killed server stood. The shelf names `<home>/r.zettel` as `r`, so `/r/doc`, `/r/txn`
