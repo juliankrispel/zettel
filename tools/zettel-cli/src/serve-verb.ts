@@ -23,7 +23,7 @@ import {
 } from "./discovery.ts";
 import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
 import { resolve as resolveShelfName, scan, shelfFor, shelve } from "./shelf.ts";
-import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
+import { BUILD_SHA, BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 import { versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
@@ -274,6 +274,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // server that minted its own and a file that recorded a second would drift, and drift is exactly
   // what the handshake exists to catch.
   const epoch = randomUUID();
+  // WHO AM I, FOR ANY TERMINAL THAT ASKS (spec § 7): the build stamp makes a stale RUNNING
+  // host visible; startedAt is the same value the note carries — one start, one timestamp.
+  const startedAt = new Date().toISOString();
 
   // THE PAGE BEFORE THE PORT. See `buildSurface`. Skipped when the caller INJECTED a static dir:
   // that directory is theirs, already whatever they made it, and building newsprint's would be
@@ -640,6 +643,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const server = serveRoots(() => readRootsChecked(opts), {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
+    // WHO AM I, FOR ANY TERMINAL THAT ASKS (spec § 7): the build stamp makes a stale RUNNING
+    // host visible; startedAt is the same value the note carries — one start, one timestamp.
+    build: BUILD_SHA,
+    startedAt,
     heldRoot,
     custody,
     mcp: (body, ctx) => handleMcp(tools, body, ctx),
@@ -704,7 +711,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     pid: process.pid,
     epoch,
     roots: [...roots],
-    startedAt: new Date().toISOString(),
+    startedAt,
   };
 
   const claim = claimServer(record, opts);

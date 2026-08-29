@@ -177,6 +177,17 @@ test("the running server reports the SAME epoch the discovery file carries", asy
   assert.equal(facts.epoch, noted!.epoch, "the SERVER's epoch and the FILE's epoch must be one value");
 });
 
+test("the live host reports its build and start time at /.well-known/zettel", async (t: TestContext) => {
+  const opts = sandbox();
+  rootWith(opts, "r");
+  const handle = await cmdServe(opts);
+  t.after(() => handle.stop());
+  const res = await fetch(`${handle.origin}/.well-known/zettel`);
+  const body = await res.json() as { build?: unknown; startedAt?: unknown };
+  assert.equal(typeof body.build, "string");
+  assert.equal(body.startedAt, handle.record.startedAt, "one start, one timestamp — the note and the handshake agree");
+});
+
 test("a second serve refuses while a live one holds the note, names the running server, and leaves no socket behind", async (t: TestContext) => {
   const opts = sandbox();
   rootWith(opts, "margin");
