@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultStateDir } from "./discovery.ts";
 import { cliEntry, spawnArgsFor } from "./paths.ts";
+import { readServePortChecked } from "./serve-config.ts";
 
 // THE LOGIN ITEM — A DELIBERATE OPERATOR ACT, NEVER A SIDE EFFECT (spec § 6). Exactly two
 // things touch the plist: these two subcommands, run by a person. ensureServer never installs,
@@ -115,7 +116,13 @@ export const cmdServeInstall = (opts: InstallOpts = {}): void => {
     throw new Error(`serve install: launchctl bootstrap failed — ${boot.detail || `status ${boot.status}`}. The plist is written at ${file}; nothing is loaded.`);
   }
   log(`installed the login item ${LAUNCHD_LABEL} — ${file}`);
-  log(`zettel serve now starts at login, restarts on crash, and re-checks itself every ${START_INTERVAL_S}s.`);
+  // Spec § 6: the receipt names the port it will claim. Install is not the place to resolve an
+  // unreadable serve.json (that refusal belongs to `serve` itself at boot) — so on that path this
+  // line simply says nothing false, and the plain sentence below stands unchanged.
+  const portRead = readServePortChecked({}, env);
+  log(portRead.kind === "ok"
+    ? `zettel serve now starts at login on port ${portRead.port}, restarts on crash, and re-checks itself every ${START_INTERVAL_S}s.`
+    : `zettel serve now starts at login, restarts on crash, and re-checks itself every ${START_INTERVAL_S}s.`);
   log(`its output lands in ${logPath}. Re-run this command after upgrading zettel — reinstall is the restart.`);
   log("remove it with 'zettel serve uninstall'.");
 };

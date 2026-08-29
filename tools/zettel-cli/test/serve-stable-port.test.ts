@@ -196,7 +196,7 @@ test("a NON-zettel squatter on the port refuses, naming port, chooser, and both 
   const port = await new Promise<number>((resolve) => squatter.listen(0, "127.0.0.1", () => resolve((squatter.address() as AddressInfo).port)));
   try {
     await assert.rejects(cmdServe({ ...opts, port }), (err: Error) => {
-      assert.match(err.message, new RegExp(`port ${port} is in use by something that is not a zettel server`, "u"));
+      assert.match(err.message, new RegExp(`port ${port} \\(--port\\) is in use by something that is not a zettel server`, "u"));
       assert.match(err.message, /Nothing was started\./u);
       assert.ok(err.message.includes(serveConfigPath(opts)), "names the durable remedy");
       assert.match(err.message, /--port 0/u, "names the one-off remedy");

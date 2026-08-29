@@ -29,6 +29,8 @@ test("gate 4: install writes the unit — every plist key asserted — and boots
     assert.ok(plist.includes(`<string>${arg}</string>`), `ProgramArguments carries ${arg}`);
   }
   assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/u);
+  // Spec § 6: the receipt names the port it will claim (fixture has no serve.json → default 9388).
+  assert.match(f.lines.join("\n"), /starts at login on port 9388, restarts on crash, and re-checks itself every 300s\./u);
   // Crash-only KeepAlive: --stop keeps meaning stop; adoption's exit 0 stands the unit down.
   assert.match(plist, /<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key>\s*<false\/>\s*<\/dict>/u);
   // The heartbeat that closes adoption's supervision hole (spec § 5/§ 6 pin).

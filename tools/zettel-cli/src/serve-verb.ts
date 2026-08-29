@@ -790,8 +790,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     }
     clearInterval(countersignTimer);
     for (const c of sseAborts) c.abort();
+    // NAME THE CHOOSER (spec § 3 Path B: "the port, who chose it, and the doors out") -- --port
+    // when this run passed one, else whatever readServePortChecked resolved (serve.json or the
+    // baked-in default), so the refusal points at the actual knob to turn.
+    const chooser = opts.port !== undefined ? "--port" : portRead.source === "serve.json" ? "serve.json" : "the default";
     throw new Error(
-      `serve: port ${askPort} is in use by something that is not a zettel server. Nothing was started. ` +
+      `serve: port ${askPort} (${chooser}) is in use by something that is not a zettel server. Nothing was started. ` +
       `Choose another port in ${serveConfigPath({ configDir: opts.configDir }, env)}, or pass --port 0 for a one-off ephemeral server.`,
     );
   }
