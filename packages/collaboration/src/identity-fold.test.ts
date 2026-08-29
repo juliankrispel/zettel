@@ -580,3 +580,81 @@ test("revoke: a self-revoke whose OWN range sits above the frontier it declares 
   check(classifyRecord(set));
   for (const p of shuffles(set, 8)) check(classifyRecord(p));
 });
+
+// --- Fix round 1 (task-1 review): a duplicate-loser revoke must NOT be permanently ratcheted ---
+
+test("revoke: a duplicate-loser revoke becomes the winner once the revoke it lost to falls — the reviewer's Finding-1 construction (spec §5, deterministic under shuffle)", () => {
+  const nik = mintKeypair();
+  const zz = mintKeypair();
+  const GN = grantBy("julian", founder, "nik", nik.publicKey, 3, "to-nik");
+  const GZ = grantBy("julian", founder, "zz", zz.publicKey, 4, "to-zz");
+  // R0: zz revokes nik via GN, own range end 5, seq 5 -- canonically FIRST among the two revokes
+  // of nik, so it wins the round-1 tiebreak against R1 below. zz has authority ("nik" < "zz").
+  const R0 = revokeAt("zz", zz, GN.name, 3, 5, "1-5", "zz.1-5.json");
+  // R1: julian (founder) ALSO revokes nik via GN, at frontier 1, seq 6 -- canonically LATER, so it
+  // loses the round-1 tiebreak against R0.
+  const R1 = revokeBy("julian", founder, GN.name, 1, 6, "r1");
+  // RZ: julian revokes zz via GZ at frontier 2. zz's own revoke R0 has range end 5 > 2, so R0
+  // falls -- it was signed by a seat (zz) this record now establishes as revoked above its own
+  // frontier. Once R0 falls, R1 is the ONLY surviving revoke of nik, and must become the winner --
+  // NOT stay excluded under R0's now-stale "duplicate loser" verdict.
+  const RZ = revokeBy("julian", founder, GZ.name, 2, 7, "rz");
+  const set = [birthOf("julian"), GN, GZ, R0, R1, RZ];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.revoked.get("nik")).toEqual({ frontier: 1, by: "julian", grant: GN.name });
+    expect(r.revoked.get("zz")).toEqual({ frontier: 2, by: "julian", grant: GZ.name });
+    expect(r.valid.has(R1.name)).toBe(true); // the former loser is now the sole valid revoke of nik
+    expect(r.valid.has(R0.name)).toBe(false); // R0 falls -- signed by zz, above zz's own frontier
+    expect(r.valid.has(RZ.name)).toBe(true);
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: a blocked re-grant un-blocks once the revocation that blocked it is itself invalidated (spec §5, Finding-3 fixture, deterministic under shuffle)", () => {
+  const nik = mintKeypair();
+  const zz = mintKeypair();
+  const GN = grantBy("julian", founder, "nik", nik.publicKey, 3, "to-nik");
+  const GZ = grantBy("julian", founder, "zz", zz.publicKey, 4, "to-zz");
+  // zz revokes nik via GN, own range end 3, frontier 1 -- the ONLY revoke of nik.
+  const Rzn = revokeAt("zz", zz, GN.name, 1, 5, "1-3", "zz.1-3.json");
+  // julian revokes zz via GZ at frontier 0 -- Rzn (signed by zz, range end 3) falls (3 > 0), and
+  // since it was nik's ONLY revoke instrument, nik ends up NOT revoked at all once this settles.
+  const Rz = revokeBy("julian", founder, GZ.name, 0, 6, "rz");
+  // A re-grant of nik with the SAME key as GN: while nik's revocation (via Rzn) still looks live,
+  // Phase A's early "never re-granted" check blocks this transiently -- but it must un-block once
+  // Rzn is found to have fallen, landing VALID as an ordinary same-key idempotent duplicate (rule
+  // 2's own carve-out), never quarantined with the retirement reason.
+  const regrant = grantBy("julian", founder, "nik", nik.publicKey, 7, "regrant");
+  const set = [birthOf("julian"), GN, GZ, Rzn, Rz, regrant];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.revoked.has("nik")).toBe(false); // Rzn fell -- nik's only revoke instrument is gone
+    expect(r.revoked.get("zz")).toEqual({ frontier: 0, by: "julian", grant: GZ.name });
+    expect(r.valid.has(Rzn.name)).toBe(false);
+    expect(r.valid.has(regrant.name)).toBe(true); // un-blocked, not stuck on the stale reason
+    expect(r.authorized.get("nik")).toEqual([nik.publicKey]);
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});
+
+test("revoke: frontier boundary — rangeEnd exactly F stays valid, F+1 quarantines (pin, deterministic under shuffle)", () => {
+  const nik = mintKeypair();
+  const grant = grantBy("julian", founder, "nik", nik.publicKey, 3);
+  const atFrontier = writeAt("nik", nik, 5, "1-7", "nik.1-7.json"); // rangeEnd exactly 7
+  const pastFrontier = writeAt("nik", nik, 6, "8-8", "nik.8-8.json"); // rangeEnd 8 = F+1
+  const revoke = revokeBy("julian", founder, grant.name, 7, 7, "rvb");
+  const set = [birthOf("julian"), grant, atFrontier, pastFrontier, revoke];
+  const check = (r: ReturnType<typeof classifyRecord>): void => {
+    expect(r.kind).toBe("signed");
+    if (r.kind !== "signed") return;
+    expect(r.valid.has(atFrontier.name)).toBe(true);
+    expect(r.valid.has(pastFrontier.name)).toBe(false);
+  };
+  check(classifyRecord(set));
+  for (const p of shuffles(set, 8)) check(classifyRecord(p));
+});

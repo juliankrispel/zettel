@@ -507,12 +507,21 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
           continue;
         }
         // Spec §5: "a revoked seat name is never re-granted." Checked BEFORE rule 2's own
-        // duplicate-key logic (below), and against every grant but the retained original —
-        // because rule 2 alone is not enough: a re-grant using the SAME key as the retired
-        // original would otherwise read as an "idempotent duplicate" (rule 2's own carve-out) and
-        // land VALID, silently re-authorizing a revoked seat with its old key. `revoked` is empty
-        // on the first outer round (revocation isn't known yet) and gets threaded in by the
-        // revocation loop below once it is — this file only ever loses ground on a later round.
+        // duplicate-key logic (below), and against every grant but the retained original. This
+        // check is the ONLY thing in this design that catches a re-grant of a revoked seat — fix
+        // round 1 (task-1 review Finding 3) deliberately removed the earlier draft's second,
+        // computeRevocation-side check, so there is no backup here. Two distinct failure modes if
+        // this check were absent: a re-grant using a DIFFERENT key than the retired original would
+        // still be quarantined by rule 2's own duplicate-key logic below, but with the WRONG,
+        // misleading reason (ONE_KEY_REASON, not this one); a re-grant using the SAME key as the
+        // retired original would NOT be caught by anything else — rule 2 treats a same-key repeat
+        // as a harmless idempotent duplicate (its own carve-out) and lands it VALID, silently
+        // re-authorizing a revoked seat with its old key. `revoked` here is fed forward by the
+        // revocation loop below, never ratcheted (fix round 1, Finding 3): it starts {} on the
+        // first outer round (revocation isn't known yet), so this check activates only once a
+        // round has established the seat's revocation, and it stops activating again the moment a
+        // LATER round finds that revocation invalid — see the revocation loop's comment for why
+        // that self-correction is safe and bounded.
         const revokeInfo = revoked.get(g.seat);
         if (revokeInfo !== undefined && p.name !== revokeInfo.grant) {
           quarantined.set(p.name, REVOKE_RETIRED_REGRANT_REASON(g.seat));
@@ -624,24 +633,48 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
   // REVOCATION (spec §5). This is a SECOND, OUTER fixed point layered on top of the rule-2 one
   // above — necessary because revocation is non-monotone with respect to the ordinary grant fold:
   // discovering a chain-valid revoke can retroactively invalidate txns (and cascade through grants
-  // they themselves issued) that an earlier pass had already accepted. The safe shape (task-1
-  // brief): run the grant fixpoint (`closureToFixpoint`, untouched machinery), adjudicate
-  // chain-valid revokes canonical-first over the SETTLED result, quarantine everything the
-  // revocation implies, and if that quarantine set contains anything NEW, restart the whole
-  // closure with it permanently excluded — never merely patched in place, since an excluded
-  // grant can itself have authorized things that must now unwind (the same cascade reasoning
-  // rule-2's restart already relies on).
+  // they themselves issued) that an earlier pass had already accepted.
   //
-  // `excluded` here is a RATCHET, not a recomputed set: once a file is excluded it is never
-  // removed, even if a LATER round's fresh computation (over a DIFFERENT settled result) would no
-  // longer independently justify excluding it. This is what makes a genuinely self-referential
-  // construction converge instead of oscillate — a self-revoke whose own range sits above the
-  // frontier it declares excludes ITSELF on discovery; once excluded, the seat it would have
-  // revoked is no longer revoked at all (no valid revoke instrument remains), and the next round's
-  // fresh computation finds nothing further to add — see identity-fold.test.ts's "self-defeating"
-  // case. Termination: `excluded` only grows, is keyed by a finite set of file names (bounded by
-  // `parsed.length`), so it reaches a fixed point in at most `parsed.length` outer restarts —
-  // exactly the shape of the rule-2 restart bound above, one level up.
+  // Fix round 1 (task-1 review Finding 1): the first version of this ratcheted EVERY exclusion
+  // `computeRevocation` found — including a revoke that merely LOST a canonical-first tiebreak
+  // against another revoke of the same seat. That is wrong: a duplicate-loser is a RELATIVE
+  // adjudication among currently-valid contenders — exactly rule-2's grant case above, which
+  // already gets this right by re-deriving candidates fresh every restart and never ratcheting
+  // losers. If the WINNER it lost to later falls (because the winner's own signer turns out to be
+  // revoked — a live construction: two revokes of seat S, the canonically-first one signed by a
+  // seat that a THIRD revoke later revokes), the loser must become the new winner. Ratcheting it
+  // out permanently — as the first version did — left it excluded forever with a reason that had
+  // stopped being true.
+  //
+  // The fix separates two mechanically different kinds of fact:
+  //
+  //   - PERMANENT (the `excluded` ratchet, monotonic, never shrinks): bad-target and rank-fail
+  //     revokes (stable — the named grant's validity and the static rank comparison never
+  //     reverse), and any grant- or revoke-CARRYING file signed by a seat this record has
+  //     established as revoked (by an EARLIER round's settled `revoked` map — never the same
+  //     round's own in-progress answer, which is what made the ORIGINAL self-referential case
+  //     converge: a self-revoke above its own declared frontier excludes ITSELF one round after
+  //     its own revocation was tentatively established, and once excluded, no revoke instrument
+  //     remains, so the seat was never revoked after all — see identity-fold.test.ts's
+  //     "self-defeating" case). Ratcheting these is safe because they are established from a
+  //     STRICTLY EARLIER round's frozen answer, so they can only ever accumulate.
+  //   - FRESH (recomputed from scratch every round, fed forward but never ratcheted): the winning
+  //     revoke per seat, chosen canonical-first among whichever candidates SURVIVE the permanent
+  //     exclusions above. A loser this round can be a winner next round; a winner can become a
+  //     loser once its own signer falls. This is inert to ratchet — a losing revoke never had any
+  //     effect on `authorized` or on anyone else's `revoked` entry, so recomputing it fresh every
+  //     round cannot itself cause oscillation. The "never re-granted" rule (spec §5) is ALSO
+  //     fresh, not ratcheted: it lives entirely inside `runClosure`'s early check above, driven by
+  //     whatever `revoked` is fed forward this round, so a re-grant that was wrongly blocked while
+  //     a seat's revocation looked live un-blocks itself the moment that revocation is found
+  //     invalid (task-1 review Finding 3) — no separate bookkeeping needed.
+  //
+  // Termination: `excluded` only grows, keyed by a finite file-name set (bounded by
+  // `parsed.length`), so it reaches a fixed point in at most `parsed.length` outer restarts — the
+  // rule-2 restart bound, one level up. `revoked` (fed forward, not ratcheted) is, for a FIXED
+  // `excluded`, a deterministic function of `excluded` alone (Phase A and the fresh per-seat
+  // adjudication are both pure), so once `excluded` stops growing, `revoked` stops changing too —
+  // it cannot independently oscillate without `excluded` also changing, and `excluded` is capped.
   const byName = new Map<string, Parsed>(parsed.map((p) => [p.name, p]));
 
   interface RevokeCandidate {
@@ -652,32 +685,16 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     readonly position: number;
   }
 
-  // `computeRevocation` finds the winning revoke per seat and everything its effect implies, over
-  // one SETTLED closure result. It splits its findings in two, and the split is the load-bearing
-  // design decision that makes a self-referential revocation (below) converge instead of
-  // oscillate:
-  //
-  //   - STRUCTURAL exclusions: grant- or revoke-CARRYING files. These are "load-bearing" in the
-  //     brief's sense — a grant feeds `authorized`, a revoke feeds `revoked`, so excluding one can
-  //     change what OTHER files resolve to. These alone feed the ratchet restart below.
-  //   - LEAF exclusions: plain writes (no `grant`, no `revoke`) frontier-violating a revoked
-  //     seat. A plain write authorizes nothing and retires nothing, so excluding it can never
-  //     change any OTHER file's resolution — it is computed ONCE, after the structural ratchet
-  //     below has already reached ITS fixed point, directly from the final `revoked` map.
-  //
-  // Why the split matters: a self-revoke whose own range sits above the frontier it declares is
-  // its own structural exclusion (it is revoke-carrying) — ratcheting it out is correct and
-  // stable, since without it there is no revoke instrument left, so the seat was never revoked at
-  // all. But a SEAT's ordinary later writes (leaf) are a CONSEQUENCE of whatever `revoked` turns
-  // out to be, not a cause of anything — ratcheting them from an early, later-overturned `revoked`
-  // guess would wrongly weld them out forever even after the revocation that would have excluded
-  // them is itself found to be no revocation. Recomputing leaf exclusions fresh, once, from the
-  // FINAL `revoked` map is what keeps this correct without needing leaf exclusions to
-  // participate in the ratchet's restart at all.
+  // `computeRevocation` runs over one SETTLED closure result, plus `revokedIn` — the `revoked` map
+  // Phase A was ACTUALLY run with to produce that `settled` (an earlier round's frozen answer, or
+  // {} on round 1). `revokedIn`, never this call's own in-progress answer, is what the permanent
+  // frontier checks below key off — that is the one-hop-per-round propagation that makes the
+  // self-referential case converge instead of oscillate (see the comment above).
   const computeRevocation = (
     settled: { readonly valid: ReadonlySet<string> },
-  ): { revoked: Map<string, RevokeInfo>; structural: Map<string, string> } => {
-    const structural = new Map<string, string>();
+    revokedIn: ReadonlyMap<string, RevokeInfo>,
+  ): { revoked: Map<string, RevokeInfo>; permanent: Map<string, string>; duplicateLosers: Map<string, string> } => {
+    const permanent = new Map<string, string>();
     const bySeat = new Map<string, RevokeCandidate[]>();
 
     for (const p of parsed) {
@@ -690,13 +707,24 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
         target !== undefined && settled.valid.has(grantName) &&
         target.env !== null && target.env.tv === 1 && target.env.grant !== undefined;
       if (!targetIsValidGrant) {
-        structural.set(p.name, REVOKE_BAD_TARGET_REASON(grantName));
+        permanent.set(p.name, REVOKE_BAD_TARGET_REASON(grantName)); // stable: settled.valid only shrinks
         continue;
       }
       const revokedSeat = (target!.env as TxnEnvelopeV1).grant!.seat;
       const authorityOk = env.agent === founderSeat || revokedSeat === env.agent || revokedSeat < env.agent;
       if (!authorityOk) {
-        structural.set(p.name, REVOKE_RANK_REASON(env.agent, revokedSeat));
+        permanent.set(p.name, REVOKE_RANK_REASON(env.agent, revokedSeat)); // stable: a pure name comparison
+        continue;
+      }
+      // Disqualify a candidate whose OWN signer is already established (by the EARLIER round that
+      // produced `revokedIn`) as revoked, above that seat's frontier — this is the self-referential
+      // case (env.agent === revokedSeat, the candidate excludes itself) and the cross-seat cascade
+      // case (Finding 1: a revoke signed by a seat that a DIFFERENT revoke has since retired) via
+      // the identical mechanism. Permanent, because `revokedIn` is frozen history by the time this
+      // runs, never this call's own answer.
+      const signerInfo = revokedIn.get(env.agent);
+      if (signerInfo !== undefined && rangeEnd(env.range) > signerInfo.frontier) {
+        permanent.set(p.name, REVOKE_FRONTIER_REASON(p.name, signerInfo.frontier));
         continue;
       }
       const list = bySeat.get(revokedSeat) ?? [];
@@ -704,41 +732,36 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
       bySeat.set(revokedSeat, list);
     }
 
-    // Canonical-first wins where two chain-valid revokes retire the same seat (spec §5, reusing
-    // §3a rule 2's adjudication verbatim: the SAME `byPosition` canonical-order comparator, over
-    // the fully SETTLED valid set — no per-pass artifact is possible here, unlike rule 2's own
-    // restart, because every candidate is visible at once instead of arriving pass-by-pass).
+    // FRESH per round: canonical-first among the SURVIVORS above (spec §5, reusing §3a rule 2's
+    // adjudication — the same `byPosition` comparator). Never ratcheted: a loser here is inert (it
+    // authorized nothing, retired nothing), so if the winner it lost to is later permanently
+    // excluded (its signer falls), the pool shrinks and this recomputes a new winner from what
+    // remains — Finding 1's exact fix.
     const revoked = new Map<string, RevokeInfo>();
+    const duplicateLosers = new Map<string, string>();
     for (const [seat, candidates] of bySeat) {
       const ranked = byPosition(candidates);
       const winner = ranked[0]!;
       revoked.set(seat, { frontier: winner.frontier, by: winner.agent, grant: winner.grantName });
-      for (const loser of ranked.slice(1)) structural.set(loser.name, REVOKE_DUPLICATE_REASON(seat));
+      for (const loser of ranked.slice(1)) duplicateLosers.set(loser.name, REVOKE_DUPLICATE_REASON(seat));
     }
 
-    // The frontier rule, restricted here to STRUCTURAL files (grant- or revoke-carrying) signed by
-    // a revoked seat — this is what lets a cascade (B revoked above F had granted C above F) fall
-    // through the ratchet below, and what lets a self-revoke's own above-frontier range exclude
-    // ITSELF. Plain writes are deliberately excluded from this pass; see the final pass below.
+    // GRANTS signed by an already-established-revoked seat, above that seat's frontier: the
+    // cascade (B revoked above F had granted C above F -> C's grant falls). Permanent, same
+    // reasoning as the revoke-candidate check above — `revokedIn` is frozen by the time this runs.
+    // (A grant's OWN "never re-granted" exclusion is deliberately NOT computed here — see the
+    // top-of-section comment; it lives entirely inside `runClosure`, fresh every round.)
     for (const p of parsed) {
-      if (!settled.valid.has(p.name) || structural.has(p.name)) continue;
+      if (!settled.valid.has(p.name) || permanent.has(p.name)) continue;
       const env = p.env;
-      if (env === null || env.tv !== 1) continue;
-      if (env.grant === undefined && env.revoke === undefined) continue; // leaf — handled after convergence
-      const info = revoked.get(env.agent);
-      if (info !== undefined && rangeEnd(env.range) > info.frontier) {
-        structural.set(p.name, REVOKE_FRONTIER_REASON(p.name, info.frontier));
-        continue;
-      }
-      if (env.grant !== undefined) {
-        const targetInfo = revoked.get(env.grant.seat);
-        if (targetInfo !== undefined && p.name !== targetInfo.grant) {
-          structural.set(p.name, REVOKE_RETIRED_REGRANT_REASON(env.grant.seat));
-        }
+      if (env === null || env.tv !== 1 || env.grant === undefined) continue;
+      const signerInfo = revokedIn.get(env.agent);
+      if (signerInfo !== undefined && rangeEnd(env.range) > signerInfo.frontier) {
+        permanent.set(p.name, REVOKE_FRONTIER_REASON(p.name, signerInfo.frontier));
       }
     }
 
-    return { revoked, structural };
+    return { revoked, permanent, duplicateLosers };
   };
 
   const sameRevoked = (a: ReadonlyMap<string, RevokeInfo>, b: ReadonlyMap<string, RevokeInfo>): boolean => {
@@ -750,18 +773,20 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     return true;
   };
 
-  let excluded = new Map<string, string>();
-  let revoked = new Map<string, RevokeInfo>(); // fed INTO Phase A as the "never re-granted" check's view
+  let excluded = new Map<string, string>(); // PERMANENT ratchet: bad-target, rank-fail, established-frontier-fall
+  let revoked = new Map<string, RevokeInfo>(); // FRESH, fed forward (not ratcheted) into Phase A's early check
   let settled = closureToFixpoint(excluded, revoked);
   const EXCLUDE_RESTART_CAP = parsed.length + 2; // termination argument above; hitting this is a bug
   let excludeRestarts = 0;
+  let duplicateLosers = new Map<string, string>(); // from the round that converges — used in the final pass
   for (;;) {
-    const computed = computeRevocation(settled);
-    const fresh = [...computed.structural].filter(([name]) => !excluded.has(name));
-    // Converged when there is nothing NEW to structurally exclude AND feeding the freshly-derived
-    // `revoked` map back into Phase A (for the early "never re-granted" check) would not change
-    // what Phase A itself just produced — i.e., the `revoked` this round's `settled` was computed
-    // WITH already matches the `revoked` this round's `settled` PRODUCES.
+    const computed = computeRevocation(settled, revoked);
+    const fresh = [...computed.permanent].filter(([name]) => !excluded.has(name));
+    duplicateLosers = computed.duplicateLosers;
+    // Converged when there is nothing NEW to permanently exclude AND feeding the freshly-derived
+    // `revoked` map back into Phase A (for the early "never re-granted" check) and into the next
+    // round's frontier checks would not change anything — i.e., this round's `settled` was
+    // computed WITH a `revoked` that matches what this round PRODUCES.
     if (fresh.length === 0 && sameRevoked(revoked, computed.revoked)) {
       revoked = computed.revoked;
       break;
@@ -778,11 +803,20 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     settled = closureToFixpoint(excluded, revoked);
   }
 
-  // The leaf pass (comment above `computeRevocation`): apply the frontier rule to plain writes,
-  // once, from the now-FINAL `revoked` map — no restart needed, since a plain write's own
-  // chain-validity never feeds back into `authorized` or `revoked`.
+  // Two final, stateless passes over the now-FINAL `settled` + `revoked` — neither feeds back into
+  // anything else, so neither needs another restart:
+  //   1. duplicate-loser revokes from the converging round (fresh per round; see above).
+  //   2. the frontier rule applied to PLAIN writes (no `grant`, no `revoke`) — a plain write
+  //      authorizes nothing and retires nothing, so its own chain-validity never feeds `authorized`
+  //      or `revoked`, and computing it once, at the end, is sufficient and correct.
   const finalValid = new Set(settled.valid);
   const finalQuarantined = new Map(settled.quarantined);
+  for (const [name, reason] of duplicateLosers) {
+    if (finalValid.has(name)) {
+      finalValid.delete(name);
+      finalQuarantined.set(name, reason);
+    }
+  }
   for (const p of parsed) {
     if (!finalValid.has(p.name)) continue;
     const env = p.env;
