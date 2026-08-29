@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
-import { defaultStateDir, discoveryPath, readServer } from "../src/discovery.ts";
+import { defaultStateDir, discoveryPath, readServer, replaceServer } from "../src/discovery.ts";
 import { defaultHeldRoot } from "../src/custody.ts";
 import { defaultKeysRoot } from "../src/keystore.ts";
 import { defaultConfigDir } from "../src/seat.ts";
@@ -335,4 +335,25 @@ test("gate: the exit-0 adoption path is real end to end — a spawned CLI proces
   } finally {
     await first.stop();
   }
+});
+
+test("gate 4a: a heartbeat tick where the host DIED starts a fresh one — dead note and all", async () => {
+  const opts = sandbox();
+  withRoot(opts);
+  const port = await probePort();
+  const first = await cmdServe({ ...opts, port });
+  await first.stop(); // the port is free and the note is released — "the adopted host died"
+  // A tick with the unit's exact posture (same argv semantics: configured port, no browser)
+  // must produce a live server again, not an adoption of a ghost.
+  const tick = await cmdServe({ ...opts, port, noBrowser: true });
+  assert.equal(tick.adopted, false, "nothing to adopt: this tick IS the recovery");
+  assert.equal(tick.origin, `http://127.0.0.1:${port}`);
+  // Stale-note variant: the host died WITHOUT releasing (a real crash leaves the note).
+  const staleNote = { ...tick.record, pid: 99999999, epoch: "gone" };
+  await tick.stop();
+  replaceServer(staleNote, opts);
+  const tick2 = await cmdServe({ ...opts, port, noBrowser: true });
+  assert.equal(tick2.adopted, false, "a note pointing at nothing alive is taken over, not adopted");
+  assert.equal(readServer(opts)?.epoch, tick2.record.epoch);
+  await tick2.stop();
 });
