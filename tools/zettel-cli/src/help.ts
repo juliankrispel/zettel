@@ -530,6 +530,28 @@ export const VERBS: Record<string, VerbHelp> = {
       "expiry. --port picks a fixed port; omitted, the operating system chooses\n" +
       "and this command prints where it landed. Ctrl-C stops it.",
   },
+  runner: {
+    usage: "zettel runner [--port <port>] [--config-dir <dir>]",
+    example: "zettel runner",
+    prose:
+      "Runs a stock agent-hub runner: a small, opt-in HTTP daemon that receives a\n" +
+      "wake (POST /wake with a JSON envelope of recordId/record/seat/file/seq) and\n" +
+      "spawns an agent to answer it. This is the second half of the RCE defense\n" +
+      "started at the wake's grammar gate -- a wake that fails validation spawns\n" +
+      "NOTHING, and every accepted wake is exec'd as an argv array (never a shell\n" +
+      "string, never 'sh -c'), so no field can inject shell syntax.\n" +
+      "The exec template lives at --config-dir (default $XDG_CONFIG_HOME/zettel)\n" +
+      "in a file named runner.json: { \"exec\": [\"claude\", \"-p\", \"{seat}\"] }. Each\n" +
+      "{recordId}/{record}/{seat}/{file}/{seq} token becomes exactly one argv\n" +
+      "element; the same fields are also exported as ZETTEL_RECORDID / ZETTEL_RECORD\n" +
+      "/ ZETTEL_SEAT / ZETTEL_FILE / ZETTEL_SEQ env vars. Default exec is\n" +
+      "[\"claude\", \"-p\"] when no runner.json is present.\n" +
+      "Dedupes identical (recordId, seat, file) wakes and coalesces concurrent\n" +
+      "wakes for the same (recordId, seat) into the one already in flight, so a\n" +
+      "host may fire on every event without tracking spawns itself.\n" +
+      "--port picks a fixed port; omitted, the operating system chooses. Ctrl-C\n" +
+      "stops it.",
+  },
   seat: {
     usage: "zettel seat [--global] <dir-or-name> [name]",
     example: "zettel seat --global julian-krispel",

@@ -10,6 +10,23 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.48.0
+
+- **New verb:** `zettel runner` — a stock, opt-in HTTP daemon for the agent hub. It receives a
+  wake (`POST /wake` with a JSON envelope of `recordId`/`record`/`seat`/`file`/`seq`), validates
+  it through the same grammar `parseWake` already enforces (a malformed or hostile field rejects
+  the whole wake and spawns nothing), and spawns the configured agent CLI to answer it. This is
+  the second half of the RCE defense: every spawn is `spawn(argv[0], argv.slice(1), { env })` —
+  an argv array, never a shell string, never `sh -c` — so no wake field can inject shell syntax.
+  The exec template is read from `--config-dir` (default `$XDG_CONFIG_HOME/zettel`) in
+  `runner.json`: `{ "exec": ["claude", "-p", "{seat}"] }`; each `{recordId}`/`{record}`/`{seat}`/
+  `{file}`/`{seq}` token becomes exactly one argv element, and the same fields are exported as
+  `ZETTEL_RECORDID`/`ZETTEL_RECORD`/`ZETTEL_SEAT`/`ZETTEL_FILE`/`ZETTEL_SEQ` env vars. Default
+  exec is `["claude", "-p"]` when no `runner.json` is present. The daemon dedupes identical
+  `(recordId, seat, file)` wakes and coalesces concurrent wakes for the same `(recordId, seat)`
+  into the spawn already in flight, so a host can fire on every event without tracking spawns
+  itself.
+
 ## 0.47.0
 
 - **Security fix (Critical, final-review C1):** `zettel_join`'s redeem claim no longer carries the

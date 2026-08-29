@@ -55,6 +55,7 @@ import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots
 import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
 import { cmdRelay } from "./relay-verb.ts";
+import { cmdRunner } from "./runner-verb.ts";
 import { cmdLinks } from "./links-verb.ts";
 import { clearWorking, markWorking, settlementStatus } from "./interaction-state.ts";
 import { branchRootFor } from "./branch-root.ts";
@@ -1472,6 +1473,12 @@ const MAX_TURNS_ARG = PARSED.options["max-turns"] ?? null;
 // and this is that same name given a live meaning again, for a different verb.
 const RELAY_PORT_ARG = PARSED.options["port"] ?? null;
 const RELAY_STATE_DIR_ARG = PARSED.options["state-dir"] ?? null;
+// `zettel runner`'s own two options, same shape as relay's above: `port` is the same shared
+// declaration (RELAY_PORT_ARG and this both read PARSED.options["port"] — the two verbs are
+// mutually exclusive on a command line, so there is nothing to disambiguate), and `config-dir`
+// is new -- where the exec template (runner.json) is read from, injectable so tests never touch
+// the developer's real ~/.config/zettel.
+const RUNNER_CONFIG_DIR_ARG = PARSED.options["config-dir"] ?? null;
 const argv = PARSED.positionals;
 
 const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expect", "--require-fresh"] as const;
@@ -1834,6 +1841,19 @@ const main = async (): Promise<void> => {
     await cmdRelay({
       ...(RELAY_PORT_ARG === null ? {} : { port: Number(RELAY_PORT_ARG) }),
       ...(RELAY_STATE_DIR_ARG === null ? {} : { stateDir: RELAY_STATE_DIR_ARG }),
+    });
+  }
+  // `zettel runner` also takes no positional -- the port and the config directory are options,
+  // and there is no document to name: the daemon receives wakes over HTTP for whichever record
+  // a caller's wake payload names, not one fixed at the command line.
+  else if (verb === "runner") {
+    if (dir !== undefined || rest.length > 0) usage();
+    if (RELAY_PORT_ARG !== null && !/^\d+$/.test(RELAY_PORT_ARG)) {
+      throw new Error(`zettel runner: --port must be a non-negative integer, not ${JSON.stringify(RELAY_PORT_ARG)}. Nothing was started.`);
+    }
+    await cmdRunner({
+      ...(RELAY_PORT_ARG === null ? {} : { port: Number(RELAY_PORT_ARG) }),
+      ...(RUNNER_CONFIG_DIR_ARG === null ? {} : { configDir: RUNNER_CONFIG_DIR_ARG }),
     });
   }
   else if (verb === "seat") {
