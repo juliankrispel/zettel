@@ -153,9 +153,35 @@ definition, having just written. A mention of a *different* seat summons
 normally. This skip is load-bearing on the synced arm (§ 6): an agent's own
 reply travels out to the relay and back onto its own host as a sync arrival, so
 without the author-skip a self-mention would loop the agent back onto itself
-through the relay. Beyond that skip the host's job is: envelope in → matched? →
-author? → POST → return. All remaining loop-safety lives in the runner's
-idempotency (§ 5, rider 1).
+through the relay. A mention of a *different* seat summons normally.
+
+**A host summons only the seats it is the home of (the homed-seat check).** A
+`runners.json` entry registers a *prefix* — a namespace — not a seat, and a
+prefix is shared: on a record you and another operator collaborate on, both of
+you plausibly run Claude Code and both hosts register `cc/`. A synced mention of
+`cc/foo` — *your* seat — then lands on the other host, matches `cc/`, and would
+spawn a session for a seat whose key and identity live on *your* machine (a
+signed record refuses that session's writes at the door, noisily; an unsigned
+one lets it mint the two-Clients-one-seat corruption the one-seat-one-host law
+exists to forbid). So the prefix match alone *manufactures* the violation the
+law names, and the law needs a mechanism on this path, not an appeal to the
+supported flow:
+
+- **Signed record — a bytes-fact.** The host fires only if its keystore holds a
+  key for the mentioned seat (`hasKeyFor(seat)` over `$XDG_DATA_HOME/zettel/keys`,
+  the slice-3 identity surface). No local key → not my seat → no POST, exactly
+  symmetrical with the author-skip. This routes a synced mention of `cc/foo` to
+  the single host that can actually *be* `cc/foo`, so double-summon is
+  unconstructible by mechanism.
+- **Unsigned record — named as operator responsibility.** There is no key-fact
+  to check, so the homed-seat check cannot apply; prefix registration on a
+  *shared unsigned* record is the operator's responsibility, and the recommended
+  posture is **share signed** — which Kasten births by default (slice 3), so the
+  default flow is safe by construction.
+
+Beyond these the host's job is: envelope in → prefix match? → author-skip →
+homed-seat check → POST → return. All remaining loop-safety lives in the
+runner's idempotency (§ 5, rider 1).
 
 ## 5. The stock runner daemon (`zettel runner`)
 
@@ -253,12 +279,17 @@ written on another operator's host reaches yours as a sync arrival; the sync
 engine announces it through `onLanded`; dispatch fires. This is the collaborative
 setting the hub exists for, and it is *new wiring*, honestly — not a reuse.
 
-**Double-summon stays unconstructible under the one-seat-one-host law.** When
-two hosts hold the same record, each host's `runners.json` registers *its own*
-seats; the same seat live on two hosts is already outside the supported flow
-(slice 4 § 8, the `(name, hash)` collision tripwire). So a synced mention for
-`cc/foo` fires only the host whose config claims `cc/`, and record-is-one-
-writer-per-seat is what keeps two runners from racing one seat.
+**Double-summon is unconstructible by mechanism, not by appeal.** `runners.json`
+registers *prefixes*, and prefixes are shared namespaces — so two hosts holding
+one record both plausibly match `cc/`. What keeps a synced `cc/foo` mention from
+firing on both is the **homed-seat check** (§ 4): on a signed record each host
+fires only for seats it holds a key for, and a seat's key lives on exactly one
+host, so exactly one host summons. On an unsigned shared record that fact does
+not exist and the safety is the operator's, with *share signed* (Kasten's
+default) the recommended posture. This is a real check on the dispatch path, not
+a restatement of slice 4 § 8's `(name, hash)` collision tripwire — the tripwire
+catches two hosts *writing* one seat; the homed-seat check stops two hosts
+*summoning* it.
 
 ## 7. Testing — the scene, and the RCE, made boring
 
@@ -285,6 +316,12 @@ writer-per-seat is what keeps two runners from racing one seat.
   path**, because that is where an agent's own reply travels out to the relay
   and back onto its own host, and the author-skip is the guard that stops it
   knocking on its own door (§ 4).
+- **Homed-seat check gates the synced arm (the one-seat-one-host mechanism).** A
+  synced mention of a signed-record seat for which the host holds **no local
+  key** fires nothing — asserted on the Producer-2 arm with a keystore that has
+  no key for the mentioned seat. This is what makes double-summon unconstructible
+  by mechanism rather than by appeal (§ 4, § 6): the host that is not `cc/foo`'s
+  home stays silent.
 - **The push arm is door-only.** A door-originated landing pushes to the relay
   (`onWrote`'s preserved job); a sync-originated landing does **not** re-push.
   Assert the outbound push consumer fires on the door arm and not on the sync
