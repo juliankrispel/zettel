@@ -58,6 +58,10 @@ const sandbox = (): Sandbox => {
     // real $XDG_DATA_HOME/zettel/keys.
     keysRoot: join(base, "keys"),
     noBrowser: true,
+    // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+    // claim the real default (9388) — colliding with sibling suites and with any live host on
+    // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+    port: 0,
     lines,
     log: (line: string) => { lines.push(line); },
   };
@@ -161,6 +165,12 @@ test("a real `zettel serve` process stops when asked over HTTP, releases its not
   const base = realpathSync(mkdtempSync(join(tmpdir(), "serve-child-")));
   const configDir = join(base, "config-home", "zettel");
   const root = rootWith({ configDir }, "margin", "roadmap");
+  // `zettel serve`'s subprocess claims the CONFIGURED port (default 9388) — which on this
+  // machine may be a REAL live host, which this spawn would then ADOPT (or fail to bind, since
+  // adoption is not this task's job — see Task 4). Port 0 ALWAYS in tests, same reason and same
+  // rule as every in-process fixture in this suite.
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, "serve.json"), JSON.stringify({ port: 0 }));
   // A REAL CHILD PROCESS runs the REAL `zettel serve`, which now mkdirs a held root at startup
   // unconditionally (spec §3) — XDG_DATA_HOME must be scoped here exactly as XDG_STATE_HOME and
   // XDG_CONFIG_HOME already are, or this spawned process touches the developer's real

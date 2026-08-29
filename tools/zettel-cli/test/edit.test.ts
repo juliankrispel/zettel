@@ -76,7 +76,15 @@ const sandbox = (seat = "julian"): Sandbox => {
   };
   delete env["ZETTEL_SERVER"];
   delete env["ZETTEL_OPENER"];
-  return { base, stateDir: join(base, "state", "zettel"), configDir: join(base, "config", "zettel"), env };
+  const configDir = join(base, "config", "zettel");
+  // `edit`'s real fallback spawns a real, detached `zettel serve`, which now claims the
+  // CONFIGURED port (default 9388) — which on this machine may be a REAL live host, which that
+  // spawn would then ADOPT (or fail to bind, since adoption is not this task's job — see
+  // Task 4). Port 0 ALWAYS in tests, same reason and same rule as every other fixture that can
+  // reach a real `zettel serve` boot.
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, "serve.json"), JSON.stringify({ port: 0 }));
+  return { base, stateDir: join(base, "state", "zettel"), configDir, env };
 };
 
 /** A root holding one record, ready to be served. Realpathed: `shelf.ts` realpaths what it walks. */

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { linksSweeperEntry } from "../src/paths.ts";
@@ -77,6 +77,14 @@ test("the packed tarball installs into a bare directory and works end to end", a
     XDG_DATA_HOME: join(tmp, "xdg", "data"),
     NPM_CONFIG_CACHE: join(tmp, "npm-cache"),
   };
+  // `edit`'s real fallback spawns a real, detached `zettel serve`, which now claims the
+  // CONFIGURED port (default 9388) — which on this machine may be a REAL live host, which that
+  // spawn would then ADOPT (or fail to bind, since adoption is not this task's job — see
+  // Task 4). Port 0 ALWAYS in tests, same reason and same rule as every other fixture that can
+  // reach a real `zettel serve` boot.
+  const configDirForServe = join(XDG.XDG_CONFIG_HOME, "zettel");
+  mkdirSync(configDirForServe, { recursive: true });
+  writeFileSync(join(configDirForServe, "serve.json"), JSON.stringify({ port: 0 }));
   const stateDir = join(stateHome, "zettel");
 
   t.after(async () => {

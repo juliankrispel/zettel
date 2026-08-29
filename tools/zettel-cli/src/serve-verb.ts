@@ -32,6 +32,7 @@ import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
 import { postWake } from "./wake-post.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
+import { readServePortChecked } from "./serve-config.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
 //
@@ -55,6 +56,9 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
   readonly log?: (line: string) => void;
   /** Suppress the shelf tab. Detached starts always set this; explicit `serve` does not. */
   readonly noBrowser?: boolean;
+  /** The port to claim. Overrides serve.json; 0 = the OS picks (tests, deliberate multi-instance).
+   *  Absent: serve.json in the config home, else DEFAULT_SERVE_PORT (serve-config.ts). */
+  readonly port?: number;
   /** The environment owns ZETTEL_NO_BROWSER, ZETTEL_OPENER and NO_COLOR. */
   readonly env?: NodeJS.ProcessEnv;
   /** Injected by tests so opening a shelf is observable without touching a real browser. */
@@ -117,11 +121,11 @@ export interface ServeHandle {
   readonly whenStopped: Promise<void>;
 }
 
-const listen = (server: Server): Promise<void> =>
+const listen = (server: Server, port: number): Promise<void> =>
   new Promise<void>((resolve, reject) => {
     const failed = (err: Error): void => reject(err);
     server.once("error", failed);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(port, "127.0.0.1", () => {
       server.off("error", failed);
       resolve();
     });
@@ -253,6 +257,16 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const said = (err as Error).message.replace(/^zettel:\s*/u, "");
     throw new Error(`serve: ${said} Nothing was started.`);
   }
+
+  // THE PORT, RESOLVED ONCE, STRICT AT BOOT (spec § 2): flag/injection → serve.json → 9388.
+  // Same posture as the runners and roots reads above — boot is the one moment a person is
+  // watching a terminal, and a port that silently fell back would move the origin every shell
+  // rung depends on (spec § 1).
+  const portRead = readServePortChecked({ configDir: opts.configDir }, env);
+  if (portRead.kind === "unreadable") {
+    throw new Error(`serve: ${portRead.reason} Nothing was started.`);
+  }
+  const askPort = opts.port ?? portRead.port;
 
   // ONE EPOCH, ONE DEFINITION. It is minted here because here is where it is WRITTEN DOWN: the
   // discovery file carries it and the server reports it at /.well-known/zettel, and a client
@@ -678,7 +692,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // route has already answered by the time this runs -- see butler's serve.ts.
     onStopRequested: () => { void stop(); },
   });
-  await listen(server);
+  await listen(server, askPort);
   // The BOUND port, never the requested one. `listen(0)` means "you choose"; `address()` is the
   // only place the answer exists, and writing the 0 we asked for would publish an address nobody
   // can connect to.

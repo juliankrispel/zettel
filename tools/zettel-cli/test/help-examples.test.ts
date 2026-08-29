@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,6 +65,13 @@ const ENV = {
   // ~/.local/share/zettel/held.
   XDG_DATA_HOME: join(ROOT, "data"),
 };
+
+// `zettel serve`'s example runs verbatim, and serve now claims the configured port (default
+// 9388) — which on this machine may be a REAL live host, which the example would then ADOPT.
+// The sandboxed config home pins the example to an ephemeral port; the example line itself
+// stays byte-for-byte what the help prints.
+mkdirSync(join(ROOT, "config", "zettel"), { recursive: true });
+writeFileSync(join(ROOT, "config", "zettel", "serve.json"), JSON.stringify({ port: 0 }));
 
 const zettel = (args: string[]): string =>
   execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {

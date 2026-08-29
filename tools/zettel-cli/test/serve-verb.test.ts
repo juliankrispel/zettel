@@ -64,6 +64,10 @@ const sandbox = (): Sandbox => {
     // $XDG_DATA_HOME/zettel/keys too.
     keysRoot: join(base, "keys"),
     noBrowser: true,
+    // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+    // claim the real default (9388) — colliding with sibling suites and with any live host on
+    // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+    port: 0,
     lines,
     log: (line: string) => { lines.push(line); },
   };

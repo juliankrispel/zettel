@@ -171,6 +171,10 @@ const hostRoots = (label: string): HostRoots => {
         configDir: join(base2, "config"), stateDir: join(base2, "state"), staticDir,
         heldRoot, keysRoot: join(base2, "keys"), syncRoot: join(base2, "sync"),
         noBrowser: true, log: () => {}, onSyncDone: opts.onSyncDone,
+        // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+        // claim the real default (9388) — colliding with sibling suites and with any live host on
+        // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+        port: 0,
       });
       return { origin, heldRoot, stop };
     },
