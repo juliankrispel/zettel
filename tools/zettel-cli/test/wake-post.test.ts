@@ -24,3 +24,24 @@ test("postWake: a refused connection resolves without throwing", async () => {
   await postWake("http://127.0.0.1:1/wake", wake, { timeoutMs: 200, log: (l) => logs.push(l) });
   assert.ok(logs.some((l) => /wake/i.test(l)));   // failure was logged, not raised
 });
+
+test("postWake: a hung connection is cut at timeoutMs and resolves without throwing", async () => {
+  const logs: string[] = [];
+  // The handler accepts the connection but never responds — proves the
+  // AbortController timer (not ECONNREFUSED) is what ends the request.
+  const server = createServer((_req: IncomingMessage, _res: ServerResponse) => {
+    // intentionally never call res.end()
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const start = Date.now();
+    await postWake(`http://127.0.0.1:${port}/wake`, wake, { timeoutMs: 100, log: (l) => logs.push(l) });
+    const elapsed = Date.now() - start;
+    assert.ok(logs.some((l) => /wake/i.test(l)));   // abort landed in the catch, was logged
+    assert.ok(elapsed < 2000, `expected the timeout to fire quickly, took ${elapsed}ms`);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
