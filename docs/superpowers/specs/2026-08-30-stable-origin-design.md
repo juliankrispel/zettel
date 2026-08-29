@@ -194,6 +194,18 @@ in front of me."**
   down instead of entering a refusal-restart throttle loop. The old
   refuse-with-error behaviour would have made the login item fight every
   host it did not itself start.
+- **Adoption's clean exit ends launchd's supervision, so the unit carries a
+  heartbeat** (`StartInterval`, § 6). Without it, the common case degrades
+  always-on: a verb's `ensureServer` spawns a host at 9:00, login at 9:30
+  adopts and exits 0 — launchd's job ended *successfully*, and its KeepAlive
+  watches only processes it is currently running — so when that adopted host
+  dies at 14:00, nothing restarts it until the next login. "Always-on" would
+  quietly mean "on until whichever host you happened to adopt dies," which on
+  a machine where `ensureServer` spawns hosts routinely is most days. The
+  heartbeat re-pokes the unit on an interval: a healthy tick adopts and exits
+  in milliseconds as a **genuine no-op** (no browser — `--no-browser` is in
+  the ProgramArguments — no note churn, nothing logged as trouble); a
+  dead-host tick starts a fresh host. Both halves are gated (§ 10).
 
 This is a behaviour change to a documented surface (an invocation that
 errored now succeeds) — a **minor** version bump by the changelog's own test,
@@ -218,6 +230,15 @@ never installs; no verb installs as a bonus; the host never installs itself.
   - `KeepAlive: {SuccessfulExit: false}` — a crash relaunches; a clean exit
     (an HTTP `--stop`, an adoption stand-down) stays down. `--stop` keeps
     meaning stop.
+  - `StartInterval: 300` — the heartbeat that closes adoption's supervision
+    hole (§ 5): KeepAlive only watches a process launchd itself is running,
+    and an adoption tick's clean exit ends that job, so the death of an
+    *adopted* host (one `ensureServer` spawned before login) would otherwise
+    go uncaught until the next login. Every five minutes launchd re-runs the
+    unit: live host → adopt, exit 0, milliseconds, no observable side effect;
+    dead host → a fresh one, within the interval. Crashes of launchd's own
+    host still restart instantly via KeepAlive; the interval is only the
+    ceiling on recovering hosts launchd never owned.
   - `StandardOutPath`/`StandardErrorPath`: `$XDG_STATE_HOME/zettel/serve.log`
     (process facts belong in the state dir) — the first time a detached
     host's refusals are readable anywhere, which is worth having independent
@@ -353,9 +374,21 @@ the version-and-changelog law.
 4. **Install/uninstall idempotent, plist asserted.** With injected
    LaunchAgents dir + launchctl runner: install writes the plist (content
    asserted — label, ProgramArguments incl. absolute entry, RunAtLoad,
-   KeepAlive shape, log paths, XDG stamping present iff set in env) and
-   issues bootout+bootstrap argv; install twice converges to the same plist;
-   uninstall issues bootout + removes; uninstall twice reports and exits 0.
+   KeepAlive shape, StartInterval, log paths, XDG stamping present iff set in
+   env) and issues bootout+bootstrap argv; install twice converges to the
+   same plist; uninstall issues bootout + removes; uninstall twice reports
+   and exits 0.
+4a. **Adopted-host death is recovered by the heartbeat.** With the unit
+   installed and a *non-launchd* host live (spawned the way `ensureServer`
+   spawns), kill that host and assert a heartbeat tick restores service —
+   simulated at the verb level (a fresh `serve` invocation with the unit's
+   exact argv starts a host where the dead one stood), with the real
+   five-minute wall-clock pass living in the runsheet (§ 11), not in CI.
+4b. **The healthy tick is a genuine no-op.** A `serve` invocation with the
+   unit's argv against a live host: exits 0, opens no browser, leaves the
+   note byte-identical (pid+epoch unchanged), and logs nothing above its
+   adoption receipt — a five-minute heartbeat must never become five-minute
+   noise.
 5. **Reader-local state survives a restart** — the motivating claim, gated:
    a Playwright test (newsprint e2e harness) against a fixed-port host writes
    a localStorage key at the origin, restarts the host (same config/state),
@@ -383,7 +416,12 @@ Handed over, never declared held by an agent:
 6. Reopen `http://127.0.0.1:9388` — pane widths, fold, and read ledger as
    left in step 3.
 7. `zettel serve` in a terminal — adoption receipt, browser opens, exit 0.
-8. Optional teardown check: `zettel serve uninstall`, log out/in, `--status`
+8. The heartbeat, on the wall clock: `kill <pid>` from step 5's status (the
+   one deliberate exception to signals-only-what-you-spawned — it is your
+   host, under your login, for this test), wait out one `StartInterval`, and
+   `--status` shows a fresh pid at the same origin with no hand on a
+   terminal.
+9. Optional teardown check: `zettel serve uninstall`, log out/in, `--status`
    reports no server.
 
 The always-on card is marked held only when this sheet has run under
