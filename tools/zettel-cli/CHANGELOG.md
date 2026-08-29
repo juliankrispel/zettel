@@ -10,6 +10,30 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.49.0
+
+- **The origin is stable.** `zettel serve` now claims a configured port — 9388 by default, or
+  whatever `serve.json` in your config directory says (`{"port": 4711}`) — so
+  `http://127.0.0.1:9388` survives restarts: browser per-origin state (pane widths, the fold,
+  read positions) stops fragmenting across dead origins, and an installable web app has an
+  address that outlives the process. `--port <n>` overrides for one run; `--port 0` keeps the
+  old OS-picks behaviour as an explicit act for tests and deliberate second instances. The
+  discovery note is still the only way anything finds the server; nothing assumes the number.
+- **A second `serve` adopts instead of erroring.** Finding a live host, it prints the standing
+  receipt (origin, pid, document count), opens the shelf in your browser (`--no-browser`
+  suppresses), and exits 0 — nothing second is started, nothing is killed. A wiped or stale
+  discovery note is healed from the live host's own handshake. A non-zettel process squatting
+  the port still refuses, naming the port, `serve.json`, and `--port 0`.
+- **New subcommands: `zettel serve install` / `uninstall`** (macOS). Writes and bootstraps a
+  launchd login item: starts at login, restarts on crash (clean exits — `--stop`, adoption —
+  stay down), re-checks itself every 300s so a host launchd never owned is still recovered.
+  Installing is always your act, never a side effect; re-running `install` after an upgrade is
+  the restart. Logs land in the state dir's `serve.log`. Linux/systemd is a named follow-up;
+  `install` refuses there with a sentence saying so.
+- **`--status` names the running host's build** (`/.well-known/zettel` now reports `build` and
+  `startedAt`) and says when it is older than the CLI asking — the staleness nag, extended from
+  invocations to the long-running host.
+
 ## 0.48.0
 
 - **New verb:** `zettel runner` — a stock, opt-in HTTP daemon for the agent hub. It receives a
