@@ -10,6 +10,37 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.48.0
+
+- **New verb:** `zettel runner` — a stock, opt-in HTTP daemon for the agent hub. It receives a
+  wake (`POST /wake` with a JSON envelope of `recordId`/`record`/`seat`/`file`/`seq`), validates
+  it through the same grammar `parseWake` already enforces (a malformed or hostile field rejects
+  the whole wake and spawns nothing), and spawns the configured agent CLI to answer it. This is
+  the second half of the RCE defense: every spawn is `spawn(argv[0], argv.slice(1), { env })` —
+  an argv array, never a shell string, never `sh -c` — so no wake field can inject shell syntax.
+  The exec template is read from `--config-dir` (default `$XDG_CONFIG_HOME/zettel`) in
+  `runner.json`: `{ "exec": ["claude", "-p", "{seat}"] }`; each `{recordId}`/`{record}`/`{seat}`/
+  `{file}`/`{seq}` token becomes exactly one argv element, and the same fields are exported as
+  `ZETTEL_RECORDID`/`ZETTEL_RECORD`/`ZETTEL_SEAT`/`ZETTEL_FILE`/`ZETTEL_SEQ` env vars. Default
+  exec is `["claude", "-p"]` when no `runner.json` is present. The daemon dedupes identical
+  `(recordId, seat, file)` wakes and coalesces concurrent wakes for the same `(recordId, seat)`
+  into the spawn already in flight, so a host can fire on every event without tracking spawns
+  itself.
+- **Host dispatch:** `zettel serve` now summons agents. When a transaction lands mentioning a seat
+  this host holds a key for, the host POSTs an envelope-only wake (`{recordId, record, seat, file,
+  seq}`) to the matching webhook from `runners.json` and forgets — fire-and-forget, so a down
+  runner never blocks or fails the write. It fires for both locally-written and sync-fetched
+  (cross-host) transactions. The host itself never spawns a process; every spawn happens in the
+  separate opt-in `zettel runner` daemon. A transaction never summons its own author, and on a
+  signed record the host only summons seats it holds a key for, so exactly one host summons a
+  given seat.
+- **New config:** `runners.json` — operator-authored runner registrations read from
+  `$XDG_CONFIG_HOME/zettel/runners.json` (else `~/.config/zettel/`): a JSON array of
+  `{ "prefix": "cc/", "url": "http://..." }`. Prefixes match seats at whole `/`-segment
+  boundaries (`cc/` matches `cc/foo`, not `ccleaner/bot`), and the longest match wins. The file is
+  read live, so adding or changing a runner takes effect without restarting the host; there is no
+  runtime registration API, and the file is the only trust boundary.
+
 ## 0.47.0
 
 - **Security fix (Critical, final-review C1):** `zettel_join`'s redeem claim no longer carries the

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { join, resolve as resolvePath } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -8,7 +8,7 @@ import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
-import { checkGrantRules, grantAtDoor } from "./identity-door.ts";
+import { checkGrantRules, grantAtDoor, type OnLanded } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
 import { classifyRecord, recordIdOf } from "@zettel/collaboration";
@@ -29,6 +29,9 @@ import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
 import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
+import { decideDispatch } from "./dispatch.ts";
+import { postWake } from "./wake-post.ts";
+import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
 //
@@ -81,6 +84,18 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
    *  inviter host that writes nothing and receives no SSE txn frame — a join posts no txn, so it
    *  emits no SSE event either) is provable without a bare sleep. */
   readonly countersignPollMs?: number;
+  /** Task 6 (spec §6) test hook: fires on EVERY `onLanded` ring, door or sync, naming the
+   *  file(s) that landed and the provenance — the observable seam a test uses to prove both
+   *  producers ring (a door write, a synced fetch) without reaching into private state. The real
+   *  dispatch consumer (task 7) runs on the same ring, unconditionally on both arms; this hook
+   *  fires alongside it, purely for observation. */
+  readonly onLandedObserved?: OnLanded;
+  /** Task 6 test hook: fires exactly when the outbound-push consumer QUEUES a push round for a
+   *  landing — the door arm only (never for `"sync"`), and only when the landed `dir` actually
+   *  has a sync binding to push through. This is the precise, mechanism-level proof the
+   *  provenance gate exists — decoupled from whatever the relay's own manifest diff would or
+   *  would not have re-sent, which stays a no-op for a just-fetched file regardless of the gate. */
+  readonly onPushObserved?: (dir: string) => void;
 }
 
 /** A running server, and the one way to stop it. */
@@ -174,6 +189,30 @@ const buildSurface = async (log: (line: string) => void): Promise<void> => {
  */
 export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> => {
   const log = opts.log ?? ((line: string) => console.log(line));
+  const env = opts.env ?? process.env;
+
+  // THE RUNNERS TABLE (spec §3, Task 7): STRICT at boot, mirroring the roots read just below --
+  // a typo in `runners.json` must surface at the one moment a person is watching a terminal, not
+  // silently drop dispatch for every mention from then on. `runnersNow` re-reads on every landing
+  // (the live-roots idiom `readRootsChecked`/`serveRoots` already use) but is TOLERANT there: a
+  // config that goes bad mid-run must not crash the doorbell, only keep serving the last table
+  // that parsed. `readRunnersChecked({ configDir: opts.configDir }, env)` treats an ABSENT file as
+  // `{kind:"ok", entries:[]}` (runners-config.ts) -- a host with no runners configured boots fine
+  // and simply never dispatches, which `dispatchLanded` below short-circuits on cheaply.
+  const bootRunners = readRunnersChecked({ configDir: opts.configDir }, env);
+  if (bootRunners.kind === "unreadable") {
+    throw new Error(`serve: ${bootRunners.reason} Nothing was started.`);
+  }
+  let lastGoodRunners: readonly RunnerEntry[] = bootRunners.entries;
+  const runnersNow = (): readonly RunnerEntry[] => {
+    const r = readRunnersChecked({ configDir: opts.configDir }, env);
+    if (r.kind === "unreadable") {
+      log(`serve: ${r.reason} (keeping last-good runner table)`);
+      return lastGoodRunners;
+    }
+    lastGoodRunners = r.entries;
+    return r.entries;
+  };
 
   // THE STRICT READ, AND WHY IT IS HERE RATHER THAN IN THE BUTLER.
   //
@@ -234,14 +273,20 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
 
   // THE HOST'S CUSTODY AND ITS FIRST CALLER (spec §4). Both injected here, where the CLI's
   // knowledge lives, for the same reason seatFor is: the relay routes, it does not mint.
-  const heldRoot = opts.heldRoot ?? defaultHeldRoot(opts.env ?? process.env);
+  const heldRoot = opts.heldRoot ?? defaultHeldRoot(env);
   // THE KEYSTORE, AND WHERE SIGNED-BY-DEFAULT ACTUALLY LANDS (spec §5, controller Ruling 1).
   // `custodyHandlers`/`zettelTools` themselves stay opt-in on `keysRoot` -- every OTHER caller in
   // this codebase passes none, and births `tv:0` exactly as before -- but THIS is the one wiring
   // that turns signing on for the real host: `zettel serve` births, MCP writes and `POST /txn`
   // writes to a signed record all sign with keys from the SAME root from here on.
-  const keysRoot = opts.keysRoot ?? defaultKeysRoot(opts.env ?? process.env);
+  const keysRoot = opts.keysRoot ?? defaultKeysRoot(env);
   const custody = custodyHandlers(heldRoot, { keysRoot });
+  // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
+  // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
+  // `XDG_DATA_HOME` must resolve the same way everywhere this process reasons about a held
+  // record's identity -- the grant resolver below, AND (Task 7) the dispatch consumer's own
+  // record-name resolver.
+  const heldRootReal = realpathSync(heldRoot);
 
   // THE HOST SYNC ENGINE (spec §4): runs inside `zettel serve`, per bound record. Sync state —
   // relay URL, recordId <-> local dir binding, collisions — lives under `syncRoot`, never inside
@@ -378,6 +423,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     try {
       const report = await syncOnce({ binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot });
       opts.onSyncDone?.(fresh.dir, report);
+      // PRODUCER 2 (task 6, spec §6): a file this round FETCHED (never minted at this door — see
+      // sync-engine.ts's own door comment) rings the SAME `onLanded` bell a door write rings,
+      // provenance `"sync"` — only when something actually landed, so an empty round (nothing new
+      // either direction) stays silent, exactly like an empty push never rang the old `onWrote`.
+      if (report.fetched.length > 0) onLanded(fresh.dir, report.fetched, "sync");
     } catch (err) {
       log(`sync: ${fresh.recordId} — ${(err as Error).message}`);
     }
@@ -390,24 +440,96 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const target = resolvePath(dir);
     return listBindings(syncRoot).find((b) => resolvePath(b.dir) === target) ?? null;
   };
-  // THE DOORBELL, ONE MECHANISM, THREADED TO EVERY WRITE DOOR (I1, final review). Before this it
-  // fired from exactly one place -- `POST /txn`'s own success path below -- so `writeAtDoor` (the
-  // path EVERY MCP write tool takes) and `grantAtDoor` (`zettel_grant`) wrote straight to disk and
-  // returned: an agent host that only speaks MCP propagated nothing, ever, until an unrelated raw
-  // `POST /txn` or a restart happened. Scheduled as a microtask rather than awaited: every caller
-  // of this (the door below, `writeAtDoor`, `grantAtDoor`) writes SYNCHRONOUSLY just before
-  // calling it, so a microtask queued here runs only once that write has actually landed on disk —
-  // after which `runSync`'s own `readDir` sees it. Fire-and-forget by design: none of these doors'
-  // own responses should wait on a relay round-trip, and a push failure is logged, never thrown
-  // back at the writer (its write already succeeded locally, which is the truth that matters).
-  const onWrote = (dir: string): void => {
+  // THE HELD RECORD NAME FOR A DIRECTORY (task 7) -- the same shelf `grantCtx.resolveDir` below
+  // walks, in the other direction: given a `dir` that just landed a write, find the `Shelved` it
+  // matches and take its `.name`. Not cached, exactly like `grantCtx`'s own resolver and the
+  // router's own `ctx.list()` (butler's serve.ts, `refreshed()`) -- a fresh `scan`/`shelve` per
+  // call, correctness over caching, since a name that went stale (a root added or removed
+  // mid-run) is worse than the cost of rewalking. Falls back to the directory's own basename
+  // (minus the `.zettel` suffix) on the — should-never-happen — chance a landing fires for a
+  // directory the shelf cannot see at all, so dispatch still has SOME name to put in the wake
+  // rather than silently dropping it.
+  const recordNameFor = (dir: string): string => {
+    const target = resolvePath(dir);
+    const found = shelve(scan([...roots, heldRootReal]).docs).docs.find((d) => resolvePath(d.path) === target);
+    return found?.name ?? basename(dir).replace(/\.zettel$/u, "");
+  };
+  // THE DISPATCH CONSUMER (task 7, spec §4/§6). Wired into `onLanded` below for BOTH arms -- a
+  // mention summons its runner whether it arrived through this host's own door or through a
+  // synced fetch; the provenance gate a few lines down is for the OUTBOUND PUSH alone, never for
+  // dispatch. `runnersNow()` re-reads `runners.json` live (defined at boot, above) so a table
+  // edited after this process started takes effect on the very next landing, no restart. Every
+  // POST is `void`-ed (`postWake` itself never throws) -- a hung or hostile runner endpoint must
+  // never block, delay, or fail the write that is summoning it, which already succeeded locally
+  // before this consumer ever runs. This function NEVER spawns a process: it only builds an HTTP
+  // POST body and hands it to `fetch` inside `postWake` -- the host summons, it does not run.
+  const dispatchLanded = (dir: string, files: readonly string[]): void => {
+    const runners = runnersNow();
+    if (runners.length === 0) return; // no runners configured -- nothing could ever match
     const binding = bindingForDir(dir);
-    if (binding !== null) queueMicrotask(() => { void runSync(binding); });
+    const { txns } = readDir(dir);
+    const recordId = binding?.recordId ?? recordIdOf(txns); // null on an unsigned record
+    const record = recordNameFor(dir);
+    const signed = classifyRecord(txns).kind !== "unsigned";
+    const homed = (seat: string): boolean => hasKeyFor(seat, keysRoot);
+    for (const name of files) {
+      let env0: unknown;
+      try {
+        env0 = JSON.parse(readFileSync(join(dir, "txns", name), "utf8"));
+      } catch {
+        continue; // an unreadable/malformed txn file names nothing to dispatch about
+      }
+      const ctx = { recordId, record, file: name, signed, homed, runners };
+      for (const { url, wake } of decideDispatch(env0, ctx)) void postWake(url, wake, { log });
+    }
+  };
+  // THE ONE BELL, TWO PRODUCERS, PROVENANCE-GATED CONSUMERS (task 6, spec §6). Before this it was
+  // `onWrote(dir)` -- a single-arm doorbell that ONLY the door side ever rang (I1, final review):
+  // `writeAtDoor` (the path EVERY MCP write tool takes), `grantAtDoor` (`zettel_grant`), and
+  // `POST /txn`'s own success path below, all writing SYNCHRONOUSLY just before ringing it, so a
+  // push queued here runs only once that write has actually landed on disk. `onLanded` widens this
+  // to a second producer -- `runSync` above, ringing `"sync"` after a fetch actually lands -- so a
+  // later consumer (dispatch, Task 7) can react to EITHER kind of landing. The one EXISTING
+  // consumer, the outbound push below, stays door-only ON PURPOSE: a file this host just fetched
+  // FROM the relay is already there: pushing it back is at best a no-op round-trip and at worst
+  // the loop this gate exists to forbid, and provenance is exactly what lets a consumer tell "I
+  // just wrote this" from "I just learned this landed somewhere else."
+  //
+  // Fire-and-forget by design, same as before: none of these doors' own responses should wait on
+  // a relay round-trip, and a push failure is logged, never thrown back at the writer (its write
+  // already succeeded locally, which is the truth that matters).
+  const onLanded: OnLanded = (dir, files, provenance) => {
+    // CONSUMER — OUTBOUND PUSH, DOOR ARM ONLY. Preserves I1's exact push shape
+    // (`bindingForDir` + `queueMicrotask(runSync)`) for `"door"`; never fires it for `"sync"`.
+    if (provenance === "door") {
+      const binding = bindingForDir(dir);
+      if (binding !== null) {
+        opts.onPushObserved?.(dir);
+        queueMicrotask(() => { void runSync(binding); });
+      }
+    }
+    // CONSUMER — DISPATCH (task 7). Both arms, always -- see `dispatchLanded`'s own comment above.
+    // DEFERRED VIA `queueMicrotask`, same as the push consumer just above, and for the identical
+    // reason: `wrappedAcceptTxn` (below) rings `onLanded` for the DOOR arm BEFORE the file is
+    // actually on disk -- butler's own `handlePostTxn` (tools/butler/src/server.ts) calls
+    // `acceptTxn` (this door's decision) and only writes the bytes to `txns/` AFTER it returns.
+    // `dispatchLanded` reads each landed file straight off disk (`readFileSync`), so calling it
+    // synchronously here would race that write and silently see ENOENT on every door landing —
+    // exactly the failure this comment exists to prevent a future edit from reintroducing. A
+    // microtask queued here runs only once the CURRENT synchronous stretch fully unwinds, which
+    // for `handlePostTxn` includes its own `writeFileSync` (no `await` sits between the two), so
+    // by the time this runs the file is guaranteed present -- true for the sync arm and for
+    // `writeAtDoor`/`grantAtDoor` (both write-then-ring already) too, so this is a no-op timing
+    // change for every OTHER call site.
+    queueMicrotask(() => dispatchLanded(dir, files));
+    // Observable via the test hook below so a test can prove both arms ring without reaching
+    // into private state.
+    opts.onLandedObserved?.(dir, files, provenance);
   };
   const doorAcceptTxn = acceptTxn(keysRoot);
   const wrappedAcceptTxn: NonNullable<ServeOptions["acceptTxn"]> = (docDir, name, body) => {
     const decision = doorAcceptTxn(docDir, name, body);
-    if (decision.ok) onWrote(docDir);
+    if (decision.ok) onLanded(docDir, [name], "door");
     return decision;
   };
 
@@ -479,12 +601,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
   for (const binding of listBindings(syncRoot)) subscribeSse(binding);
 
-  const tools = zettelTools(custody, { keysRoot }, { syncRoot, onShared: subscribeSse, onWrote });
-  // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
-  // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
-  // `XDG_DATA_HOME` must resolve the same way on both sides of this process, or the grant
-  // resolver below and the router would disagree about a held record's identity.
-  const heldRootReal = realpathSync(heldRoot);
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot, onShared: subscribeSse, onLanded });
   // THE GRANT DOOR'S OWN RESOLVER (spec §3a, §7). `grantAtDoor`'s curried shape
   // (`grantAtDoor(ctx, keysRoot)`, tools/zettel-cli/src/identity-door.ts) takes no ctx at CALL
   // time -- unlike the MCP handler, which the router hands a live ctx on every request -- so its
@@ -518,7 +635,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     acceptTxn: wrappedAcceptTxn,
     // THE GRANT DOOR (spec §3a, §7): the SAME `grantAtDoor` `zettel_grant`'s MCP tool calls,
     // curried over this process's own resolver above -- "two doors, one law."
-    grantAtDoor: grantAtDoor(grantCtx, keysRoot, { onWrote }),
+    grantAtDoor: grantAtDoor(grantCtx, keysRoot, { onLanded }),
     // THE `signed` FLAG (spec §7, final-review M2): the real implementation behind
     // `ServeOptions.signedOf`'s type-only injection. SAME test `zettel_list_records` already
     // answers with (mcp-tools.ts) -- `!== "unsigned"` rather than `=== "signed"` so a
@@ -633,7 +750,6 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
 
   const origin = originOfRecord(record);
   const shelfUrl = `${origin}/`;
-  const env = opts.env ?? process.env;
   const browserSuppressed = opts.noBrowser === true || !!env["ZETTEL_NO_BROWSER"];
   const useColor = opts.color ?? (
     opts.log === undefined && process.stdout.isTTY === true && env["NO_COLOR"] === undefined
