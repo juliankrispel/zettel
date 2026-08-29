@@ -1831,7 +1831,13 @@ const main = async (): Promise<void> => {
     if (flags.has("stop") && flags.has("status")) usage();
     if (flags.has("stop")) await cmdServeStop();
     else if (flags.has("status")) await cmdServeStatus();
-    else await cmdServe({ noBrowser: flags.has("no-browser") });
+    else await cmdServe({
+      noBrowser: flags.has("no-browser"),
+      // `--config-dir` (spec §3, Task 7): the SAME flag `zettel runner` already reads --
+      // `runners.json` lives beside `roots.json`, one config directory per host, and a caller
+      // testing the whole hub end-to-end points both `serve` and `runner` at the same temp dir.
+      ...(RUNNER_CONFIG_DIR_ARG === null ? {} : { configDir: RUNNER_CONFIG_DIR_ARG }),
+    });
   }
   // `zettel relay` also takes no positional -- the port and the state directory are options, and
   // there is no document to name: a mailbox is addressed by the recordId a caller learns from
