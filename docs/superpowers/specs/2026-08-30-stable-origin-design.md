@@ -144,6 +144,9 @@ a wiped state dir):
   (`serve.json`, the flag, or the default), and the doors out — *"something
   that is not a zettel server is using port 9388. Set another port in
   `<config>/serve.json`, or pass `--port 0` for a one-off ephemeral server."*
+- A zettel server speaking another protocol refuses with the handshake's own
+  mismatch message — the three handshake failures stay apart here as
+  everywhere (ruled during implementation, 2026-08-30).
 
 **Shared machines, named honestly.** Loopback port space is machine-global,
 so on a multi-user machine the second person's `serve` meets the first
