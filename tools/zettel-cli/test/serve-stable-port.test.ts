@@ -1,13 +1,25 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
-import { discoveryPath, readServer } from "../src/discovery.ts";
+import { defaultStateDir, discoveryPath, readServer } from "../src/discovery.ts";
+import { defaultHeldRoot } from "../src/custody.ts";
+import { defaultKeysRoot } from "../src/keystore.ts";
+import { defaultConfigDir } from "../src/seat.ts";
 import { addRoot } from "../src/roots.ts";
 import { serveConfigPath } from "../src/serve-config.ts";
+import { saveBinding, type SyncBinding } from "../src/sync-state.ts";
+import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
+
+const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 // Same containment rules as serve-verb.test.ts: every fixture injects configDir, stateDir,
 // heldRoot, keysRoot, staticDir so nothing touches the developer's real XDG homes.
@@ -92,8 +104,11 @@ test("gates 2+3: a second serve on the same port adopts — receipt, browser, no
   try {
     const noteBefore = readFileSync(discoveryPath(opts), "utf8");
     const opened: string[] = [];
+    // HERMETIC, not just sandboxed dirs: without `env: {}` this reads the developer's REAL
+    // ZETTEL_NO_BROWSER (house pattern, serve-verb.test.ts:305-307). `log` is not overridden here
+    // -- `opts.log` (from `sandbox()`) already routes into `opts.lines`, the spread above.
     const second = await cmdServe({
-      ...opts, port, log: (l: string) => { opts.lines.push(l); },
+      ...opts, port, env: {},
       noBrowser: false, openBrowser: (url: string) => { opened.push(url); },
     });
     // Gate 2: the receipt, and nothing started.
@@ -190,5 +205,134 @@ test("a NON-zettel squatter on the port refuses, naming port, chooser, and both 
   } finally {
     for (const s of sockets) s.destroy();
     await new Promise((r) => squatter.close(r));
+  }
+});
+
+test("a version-mismatched zettel host on the configured port refuses with the handshake's own mismatch message, never 'not a zettel server'", async () => {
+  // CONTROLLER RULING (amends spec §3 Path B, 2026-08-30): a peer that answers the well-known
+  // route with a DIFFERENT protocol integer is still a zettel server -- the three handshake
+  // failures (unreachable, not-a-zettel-server, version-mismatch) must stay apart on this arm
+  // exactly as they do everywhere else `handshake()` is consulted.
+  const opts = sandbox();
+  withRoot(opts);
+  const theirs = PROTOCOL_VERSION + 1;
+  const stranger = createHttpServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ protocol: theirs, pid: 999999 }));
+  });
+  const port = await new Promise<number>((resolve) => stranger.listen(0, "127.0.0.1", () => resolve((stranger.address() as AddressInfo).port)));
+  try {
+    await assert.rejects(cmdServe({ ...opts, port }), (err: Error) => {
+      assert.match(err.message, new RegExp(`protocol ${theirs};`, "u"), `must name the peer's protocol, got: ${err.message}`);
+      assert.match(err.message, new RegExp(`speaks ${PROTOCOL_VERSION}\\.`, "u"), `must name this install's protocol, got: ${err.message}`);
+      assert.doesNotMatch(err.message, /not a zettel server/u, `a version-mismatched HOST answered the handshake -- it IS a zettel server, got: ${err.message}`);
+      assert.match(err.message, /Nothing was started\./u);
+      return true;
+    });
+  } finally { await new Promise((r) => stranger.close(r)); }
+});
+
+test("adoption aborts the SSE retry loop of every sync binding it opened, not just the closed listener", async () => {
+  // FINDING 1 (review round): `for (const c of sseAborts) c.abort()` had no gate -- every OTHER
+  // fixture has zero sync bindings, so deleting it left the suite green. A binding whose relay
+  // nothing answers makes `subscribeSse`'s loop observable: its fetch throws (connection
+  // refused), the catch logs "... dropped (...); retrying", and it re-arms a RETRY_MS (2000ms)
+  // timer -- unless aborted, in which case `if (controller.signal.aborted) return;` suppresses
+  // the log and the `while` loop's own condition ends it, for good, at whatever point the abort
+  // actually lands (no race: the check happens at settle-time, not at abort-time).
+  const opts = sandbox();
+  withRoot(opts);
+  const syncRoot = mkdtempSync(join(tmpdir(), "adopt-sync-"));
+  const port = await probePort();
+  const first = await cmdServe({ ...opts, port, syncRoot });
+  try {
+    const deadPort = await probePort(); // bound-then-freed: nothing answers here
+    const binding: SyncBinding = {
+      recordId: "adoption-sse-gate", relay: `http://127.0.0.1:${deadPort}`, dir: syncRoot,
+      collisions: [], pendingInvites: [],
+    };
+    // Saved AFTER `first` boots, so `first`'s own boot-time `listBindings` scan never sees it --
+    // only the ADOPTING second `cmdServe` (which re-scans `syncRoot` at its own boot) does.
+    saveBinding(syncRoot, binding);
+
+    const tickLines: string[] = [];
+    const second = await cmdServe({ ...opts, port, syncRoot, noBrowser: true, log: (l: string) => tickLines.push(l) });
+    assert.equal(second.adopted, true);
+
+    const RETRY_MS = 2000; // subscribeSse's own constant (serve-verb.ts) -- mirrored, not imported
+    const before = tickLines.length;
+    await new Promise((r) => setTimeout(r, RETRY_MS + 500));
+    const after = tickLines.slice(before);
+    assert.ok(
+      after.every((l) => !l.includes("retrying")),
+      "adoption must abort the SSE retry loop it opened for this binding -- a live loop re-arms " +
+      `and keeps logging past adoption. New lines:\n${after.join("\n")}`,
+    );
+  } finally { await first.stop(); }
+});
+
+test("gate: the exit-0 adoption path is real end to end — a spawned CLI process exits 0 in budget, printing the receipt and the --no-browser line", async () => {
+  // FINDING 2 (controller ruling, extends the brief): exit 0 is the launchd contract, and no
+  // gate anywhere observed a REAL exit code -- every other gate reads `.adopted` off an
+  // in-process handle. This spawns the actual CLI entry point against a live in-process host on
+  // the SAME serve.json-configured port, the unit's own posture (spec §6 ProgramArguments: same
+  // port, `--no-browser`).
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "adopt-exit0-")));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    XDG_CONFIG_HOME: join(base, "config"),
+    XDG_STATE_HOME: join(base, "state"),
+    XDG_DATA_HOME: join(base, "data"),
+  };
+  const configDir = defaultConfigDir(env);
+  const stateDir = defaultStateDir(env);
+  const heldRoot = defaultHeldRoot(env);
+  const keysRoot = defaultKeysRoot(env);
+
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "adopt-exit0-root-")));
+  const dir = join(root, "r.zettel");
+  mkdirSync(join(dir, "txns"), { recursive: true });
+  writeFileSync(join(dir, "base.json"), JSON.stringify({ blocks: [] }));
+  assert.equal(addRoot(root, { configDir }).kind, "added");
+
+  const port = await probePort();
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(serveConfigPath({ configDir }), JSON.stringify({ port }));
+
+  // `staticDir` is injected for the IN-PROCESS host only, skipping the newsprint build it would
+  // otherwise trigger -- the spawned child below has no such flag and builds its own, exactly
+  // like a real invocation.
+  const first = await cmdServe({
+    configDir, stateDir, heldRoot, keysRoot, port, noBrowser: true, env: {},
+    staticDir: join(base, "static"), log: () => {},
+  });
+  try {
+    const BUDGET_MS = 30_000;
+    const started = Date.now();
+    const child = spawn("node", ["--import", TSX_LOADER, CLI_ENTRY, "serve", "--no-browser"], {
+      env, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout?.on("data", (d: Buffer) => { out += String(d); });
+    child.stderr?.on("data", (d: Buffer) => { out += String(d); });
+    const code = await new Promise<number | null>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(`the heartbeat's exit-0 path did not exit within its ${BUDGET_MS}ms budget. Output so far:\n${out}`));
+      }, BUDGET_MS);
+      child.on("exit", (c) => { clearTimeout(timer); resolve(c); });
+    });
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < BUDGET_MS, `exited at ${elapsed}ms, inside the ${BUDGET_MS}ms budget -- not merely killed at the deadline`);
+    // THE LAUNCHD CONTRACT ITSELF -- a real subprocess, a real exit code, not an in-process
+    // handle's `.adopted` field standing in for it.
+    assert.equal(
+      code, 0,
+      `the launchd heartbeat's KeepAlive:{SuccessfulExit:false} depends on this exit code; got ${code}. Output:\n${out}`,
+    );
+    assert.match(out, /a zettel server is already running at/u, `must print the adoption receipt, got:\n${out}`);
+    assert.match(out, /not opened \(--no-browser\)/u, `must print the --no-browser line, got:\n${out}`);
+  } finally {
+    await first.stop();
   }
 });

@@ -16,7 +16,7 @@ import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
-import { handshake, type ServerFacts } from "./handshake.ts";
+import { handshake, mismatchMessage, type ServerFacts } from "./handshake.ts";
 import {
   claimServer, originOfRecord, readServer, releaseServer, replaceServer,
   type DiscoveryOpts, type ServerRecord,
@@ -613,7 +613,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     if (!suppressed) (opts.openBrowser ?? ((url: string) => openInBrowser(url, env)))(`${origin}/`);
     return {
       origin,
-      record: note ?? { protocol: facts.protocol, port: livePort, pid: facts.pid, epoch: facts.epoch, roots: [...facts.roots], startedAt: facts.startedAt ?? "" },
+      // ABSENCE REFUSES; IT NEVER SUBSTITUTES (house law) -- the same claimed-timestamp rule the
+      // healed note above uses, not an empty string standing in for a value nobody supplied.
+      record: note ?? {
+        protocol: facts.protocol, port: livePort, pid: facts.pid, epoch: facts.epoch,
+        roots: [...facts.roots], startedAt: facts.startedAt ?? new Date().toISOString(),
+      },
       adopted: true,
       stop: async () => {},
       whenStopped: Promise.resolve(),
@@ -761,6 +766,16 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const origin = `http://127.0.0.1:${askPort}`;
     const shake = await handshake(origin);
     if (shake.ok) return adopt(origin, shake.facts, { heal: true, boundListener: false });
+    // A VERSION-MISMATCHED HOST IS STILL A ZETTEL SERVER (controller ruling, amends spec §3 Path
+    // B, 2026-08-30). "Not a zettel server" would be false of a peer that answered the SAME
+    // well-known route with a protocol integer this build does not speak -- the three handshake
+    // failures (unreachable, not-a-zettel-server, version-mismatch) stay apart here exactly as
+    // they do everywhere else `handshake()` is consulted.
+    if (!shake.ok && shake.reason === "version-mismatch") {
+      clearInterval(countersignTimer);
+      for (const c of sseAborts) c.abort();
+      throw new Error(`serve: ${mismatchMessage(shake, origin)} Nothing was started.`);
+    }
     clearInterval(countersignTimer);
     for (const c of sseAborts) c.abort();
     throw new Error(
