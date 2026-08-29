@@ -37,27 +37,40 @@ const asResult = async (res: Response): Promise<RelayResult> => ({ status: res.s
 export const relayClient = (url: string): RelayClient => {
   const origin = url.endsWith("/") ? url.slice(0, -1) : url;
 
-  const get = async (path: string): Promise<RelayResult> => asResult(await fetch(`${origin}${path}`));
-  const post = async (path: string, body: unknown): Promise<RelayResult> =>
+  // NAME THE OPERATION AND THE ORIGIN (fix round 1, LOW). A dead relay -- refused connection,
+  // DNS failure, anything `fetch` itself throws for rather than answers with a status -- used to
+  // surface as Node's own bare `fetch failed`, naming neither which relay nor which call was
+  // being attempted. Every `get`/`post` caller below passes its own operation name, so EVERY
+  // method on this client inherits the wrapped message for free, in one place.
+  const wrapped = async (op: string, run: () => Promise<Response>): Promise<Response> => {
+    try {
+      return await run();
+    } catch (err) {
+      throw new Error(`relay unreachable at ${origin} (${op}): ${(err as Error).message}`);
+    }
+  };
+  const get = async (op: string, path: string): Promise<RelayResult> =>
+    asResult(await wrapped(op, () => fetch(`${origin}${path}`)));
+  const post = async (op: string, path: string, body: unknown): Promise<RelayResult> =>
     asResult(
-      await fetch(`${origin}${path}`, {
+      await wrapped(op, () => fetch(`${origin}${path}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
-      }),
+      })),
     );
 
   return {
-    create: (body) => post(RELAY_RECORDS, body),
-    manifest: (recordId) => get(`${RELAY_RECORDS}/${recordId}/manifest`),
-    base: (recordId) => get(`${RELAY_RECORDS}/${recordId}/base`),
+    create: (body) => post("create", RELAY_RECORDS, body),
+    manifest: (recordId) => get("manifest", `${RELAY_RECORDS}/${recordId}/manifest`),
+    base: (recordId) => get("base", `${RELAY_RECORDS}/${recordId}/base`),
     // `name` may itself carry a `/` (a slash seat's own convention, same as every txn name in
     // this codebase) — inserted verbatim, exactly as the relay's own route splits it back out
     // (`tail.slice("/txns/".length)`, `tools/butler/src/serve.ts`), never URI-encoded.
-    fetchTxn: (recordId, name) => get(`${RELAY_RECORDS}/${recordId}/txns/${name}`),
-    postTxn: (recordId, file) => post(`${RELAY_RECORDS}/${recordId}/txns`, file),
-    postJoin: (recordId, body) => post(`${RELAY_RECORDS}/${recordId}/joins`, body),
-    listJoins: (recordId) => get(`${RELAY_RECORDS}/${recordId}/joins`),
-    eventsSince: (recordId, cursor) => get(`${RELAY_RECORDS}/${recordId}/events?cursor=${cursor}`),
+    fetchTxn: (recordId, name) => get("fetchTxn", `${RELAY_RECORDS}/${recordId}/txns/${name}`),
+    postTxn: (recordId, file) => post("postTxn", `${RELAY_RECORDS}/${recordId}/txns`, file),
+    postJoin: (recordId, body) => post("postJoin", `${RELAY_RECORDS}/${recordId}/joins`, body),
+    listJoins: (recordId) => get("listJoins", `${RELAY_RECORDS}/${recordId}/joins`),
+    eventsSince: (recordId, cursor) => get("eventsSince", `${RELAY_RECORDS}/${recordId}/events?cursor=${cursor}`),
   };
 };

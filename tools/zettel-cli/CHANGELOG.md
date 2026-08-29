@@ -16,10 +16,14 @@ now does what its help already said — visible bug fixes included. When in doub
   `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §9): shares a signed held record via
   a relay — creates the relay's mailbox, pushes the full record, and binds this host to keep
   syncing it (`zettel serve`'s live sync loop, both push-on-write and receive-over-SSE, starts for
-  a share's binding immediately, mid-run, with no server restart). Idempotent: sharing an
-  already-shared record mints no second binding and re-pushes only what changed. Refuses an
-  unsigned record: "this record is unsigned; only signed records sync — signing is a birth
-  property (zettel_create births signed records)".
+  a share's binding immediately, mid-run, with no server restart). Idempotent: re-sharing to the
+  SAME relay mints no second binding and re-pushes only what changed. Re-sharing an already-bound
+  record to a DIFFERENT relay refuses — one record, one relay — naming the standing relay and the
+  remedy, rather than reaching the relay and failing there. Refuses an unsigned record: "this
+  record is unsigned; only signed records sync — signing is a birth property (zettel_create births
+  signed records)". An unreachable relay now refuses naming the operation and the relay's origin
+  (e.g. "relay unreachable at http://host:port (create): ...") instead of Node's own bare `fetch
+  failed`.
 - `zettel_list_records` and the lifecycle listing (`GET /.well-known/zettel/records`) gain an
   optional `sync: { relay, recordId, pending, collisions }` field per record, present only once
   `zettel_share` has bound it. `pending` is always `[]` for now — a later release fills it in.

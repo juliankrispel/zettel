@@ -169,6 +169,16 @@ export const unsignedShareRefusal =
   "this record is unsigned; only signed records sync — signing is a birth property " +
   "(zettel_create births signed records)";
 
+// ONE RECORD, ONE RELAY (fix round 1, MEDIUM). Idempotency keys on `recordId` alone, so a bare
+// "does a binding already exist" check cannot tell "re-share to the SAME relay" (idempotent, the
+// original design) from "re-share to a DIFFERENT relay" (an accident this record's binding never
+// asked for) apart. Naming the standing relay AND the remedy up front, rather than letting the
+// caller discover the mismatch as a raw `syncOnce` failure against a mailbox that was never
+// created there (a 404 wire error naming neither this rule nor a way out).
+export const alreadySharedElsewhereRefusal = (existingRelay: string): string =>
+  `this record is already shared to ${existingRelay}; one record, one relay — re-share to the ` +
+  "same relay, or unbind first (a future verb)";
+
 // THE `sync` BLOCK (spec §9): `zettel_list_records` and the lifecycle listing (serve-verb.ts's
 // `syncOf` hook wired into butler's `GET /.well-known/zettel/records`) attach this per record,
 // present ONLY when a binding exists — `undefined`, never a null/empty placeholder, so an
@@ -210,8 +220,9 @@ export const zettelTools = (
   {
     name: "zettel_list_records",
     description:
-      "Every record on this host's shelf, with its custody (held = app-held; file = file-backed) " +
-      "and whether it is a signed record (spec §2).",
+      "Every record on this host's shelf, with its custody (held = app-held; file = file-backed), " +
+      "whether it is a signed record (spec §2), and its sync block (relay, recordId, pending, " +
+      "collisions) when zettel_share has bound it (spec §9).",
     inputSchema: { type: "object", properties: {} },
     call: async (_args, ctx) => JSON.stringify(ctx.list().map((e) => {
       const signed = classifyRecord(readDir(e.dir).txns).kind !== "unsigned";
@@ -703,8 +714,10 @@ export const zettelTools = (
     name: "zettel_share",
     description:
       "Share a signed record via a relay (spec §9): creates the relay's mailbox (idempotent -- " +
-      "sharing an already-shared record binds nothing new and pushes whatever changed since), " +
-      "pushes the full record, and binds this host to keep syncing it. Refuses an unsigned record.",
+      "sharing an already-shared record to the SAME relay binds nothing new and pushes whatever " +
+      "changed since), pushes the full record, and binds this host to keep syncing it. Refuses an " +
+      "unsigned record, and refuses re-sharing an already-bound record to a DIFFERENT relay " +
+      "(one record, one relay).",
     inputSchema: {
       type: "object",
       properties: {
@@ -736,11 +749,20 @@ export const zettelTools = (
           throw new Error(`share: ${args["record"]} carries no live signed founding self-grant to share (${reason}).`);
         }
 
-        const client = relayClient(relay);
         // IDEMPOTENT RE-SHARE: bindings key on `recordId`, one file per id (sync-state.ts), so a
         // second `zettel_share` for the same record finds its own binding and mints nothing new
         // -- `onShared` fires ONLY the first time, when a binding is actually born.
         let binding = loadBinding(sync.syncRoot, recordId);
+        // ONE RECORD, ONE RELAY (fix round 1, MEDIUM). Checked BEFORE anything below runs: a
+        // caller who typed (or was given) a different relay for an already-bound record must
+        // never reach `syncOnce` against a mailbox that was never created there -- that surfaced
+        // as a raw `manifest fetch ... 404` wire error naming neither this rule nor a remedy.
+        // The standing binding is left EXACTLY as it was: no `saveBinding`, no `onShared`, no
+        // `syncOnce` call on this path at all.
+        if (binding !== null && binding.relay !== relay) {
+          throw new Error(alreadySharedElsewhereRefusal(binding.relay));
+        }
+        const client = relayClient(relay);
         if (binding === null) {
           const created = await client.create({ base: baseJson, founding: { name: founding.name, json: founding.json } });
           if (created.status !== 201 && created.status !== 200) {

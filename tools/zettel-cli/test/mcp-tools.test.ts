@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import {
   Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
@@ -12,7 +12,9 @@ import { readThreads } from "@zettel/marginalia";
 import { applyOp, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
-import { zettelTools, survivorReceipt, unsignedShareRefusal } from "../src/mcp-tools.ts";
+import {
+  zettelTools, survivorReceipt, unsignedShareRefusal, alreadySharedElsewhereRefusal,
+} from "../src/mcp-tools.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { bodyReadings } from "../src/reading.ts";
@@ -1102,6 +1104,94 @@ test("zettel_share: sharing twice is idempotent -- same recordId, no duplicate b
   } finally {
     await relay.stop();
   }
+});
+
+// Fix round 1, MEDIUM: idempotency keys on `recordId` alone, so a bare "binding exists" check
+// cannot tell "re-share to the SAME relay" (idempotent) from "re-share to a DIFFERENT relay" (an
+// accident) apart. Probed live: before this fix, the second call below reached `syncOnce` against
+// a mailbox that was never created on relay B, surfacing a raw wire error naming neither the rule
+// nor a remedy. Now it refuses up front, and relay A's binding is provably untouched.
+test(
+  "zettel_share: re-sharing an already-bound record to a DIFFERENT relay refuses, and the original binding is untouched",
+  async () => {
+    const held = tmp("tools-share-elsewhere-");
+    const keysRoot = tmp("tools-share-elsewhere-keys-");
+    const syncRoot = tmp("tools-share-elsewhere-sync-");
+    const custody = custodyHandlers(held, { keysRoot });
+    const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+    const ctx = ctxOver(held);
+    custody.birth("elsewhere", "julian");
+
+    const relayA = await startRelay("tools-share-elsewhere-relay-a-");
+    const relayB = await startRelay("tools-share-elsewhere-relay-b-");
+    try {
+      const r1 = JSON.parse(await toolNamed(tools, "zettel_share").call(
+        { record: "elsewhere", relay: relayA.origin }, ctx)) as { recordId: string; relay: string; pushed: string[] };
+      const before = listBindings(syncRoot);
+      assert.equal(before.length, 1);
+      assert.equal(before[0]!.relay, relayA.origin);
+
+      await assert.rejects(
+        toolNamed(tools, "zettel_share").call({ record: "elsewhere", relay: relayB.origin }, ctx),
+        (err: Error) => {
+          assert.equal(
+            err.message, alreadySharedElsewhereRefusal(relayA.origin),
+            "the refusal names the STANDING relay, verbatim, never the one just attempted",
+          );
+          return true;
+        },
+      );
+
+      const after = listBindings(syncRoot);
+      assert.equal(after.length, 1, "still exactly one binding -- no second one was minted for relay B");
+      assert.deepEqual(after, before, "the original binding is byte-identical to before the refused attempt");
+      assert.equal(after[0]!.recordId, r1.recordId);
+
+      // And relay B genuinely never learned of this record -- the refusal fired before any
+      // network call toward it, not merely before a receipt was returned.
+      const manifestB = await relayClient(relayB.origin).manifest(r1.recordId);
+      assert.equal(manifestB.status, 404, "relay B holds no mailbox for this record at all");
+    } finally {
+      await relayA.stop();
+      await relayB.stop();
+    }
+  },
+);
+
+// Fix round 1, LOW: a dead relay used to surface Node's own bare `fetch failed` from deep inside
+// `syncOnce`. Reuses roster-absence.test.ts's own "closed port" trick (listen on port 0, then
+// close it -- freed but unlikely to be reclaimed by anything else mid-test) for a deterministic,
+// real ECONNREFUSED rather than a made-up host.
+const closedPort = (): Promise<number> =>
+  new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as AddressInfo;
+      srv.close(() => resolve(port));
+    });
+  });
+
+test("zettel_share: a dead relay surfaces a named error (operation + origin), never a bare 'fetch failed'", async () => {
+  const held = tmp("tools-share-dead-");
+  const keysRoot = tmp("tools-share-dead-keys-");
+  const syncRoot = tmp("tools-share-dead-sync-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+  const ctx = ctxOver(held);
+  custody.birth("dead", "julian");
+
+  const port = await closedPort();
+  const deadOrigin = `http://127.0.0.1:${port}`;
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_share").call({ record: "dead", relay: deadOrigin }, ctx),
+    (err: Error) => {
+      assert.match(err.message, new RegExp(`relay unreachable at ${deadOrigin.replace(/[.]/g, "\\.")} \\(create\\)`));
+      assert.doesNotMatch(err.message, /^fetch failed$/, "never the bare, unnamed Node message");
+      return true;
+    },
+  );
+  assert.deepEqual(listBindings(syncRoot), [], "a dead relay at share time leaves no binding");
 });
 
 // ── the live loop receives for a binding `zettel_share` mints MID-RUN, no restart ───────────
