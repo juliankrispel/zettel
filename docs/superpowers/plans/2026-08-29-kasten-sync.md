@@ -116,7 +116,12 @@ Semantics (spec §5, normative):
 - [ ] **Step 6: amend ADR 027** — allowlist line gains `revoke`; add a short "Amendment
   (2026-08-29, sync slice)" section stating the field's shape, the frontier rule, and
   that an 0.42.0 binary strict-quarantines a revoke txn (one file, named skip) by
-  design.
+  design. The amendment MUST include this lineage sentence (Julian's ruling,
+  2026-08-29, near-verbatim): "Frontier-quarantine is retirement-by-name over a counter
+  range — the revoke names the grant file it retires and the frontier is part of the
+  retirement's content, a pure set function whose excluded set only grows; it is
+  ADR 019's lineage, never a comparison-resolved register — re-reading history was
+  never the sin, consulting arrival was, and no step here does."
 - [ ] **Step 7: run suites** (`npx vitest run packages/collaboration` from root; expect
   all green) **and commit** (identity.ts, both test files, the ADR).
 
@@ -376,8 +381,8 @@ Flows:
   every existing write door already refuses — this task only upgrades the sentence:
   when the binding shows a join was posted for the acting seat and no chain-valid grant
   exists yet, write refusals read
-  `"your join is pending — <granter seat> has not countersigned yet"`. Listings show
-  the seat under `sync.pending`. **Derived from record bytes + the posted join; no
+  `"your join is pending — <granter seat> has not countersigned yet; if it never lands, redeem the invite again (a flooded relay join box drops the oldest claims)"`.
+  Listings show the seat under `sync.pending`. **Derived from record bytes + the posted join; no
   stored pending flag to clean up.**
 - Countersign loop (in `cmdServe`, on joins events + on startup catch-up): for each
   join entry, sha256 the token; match against `pendingInvites`; on match → re-run
@@ -415,8 +420,9 @@ Flows:
   filename from the fold; computes `frontier = max(rangeEnd(range))` over the seat's
   **valid** files in the local replica (0 if none); authority check (founder / strictly
   -below / self); signs and lands the revoke txn; pushes when bound. Receipt, verbatim
-  sentences:
-  `"revoked <seat> at frontier <N>: their transactions numbered above <N> are quarantined everywhere this revocation reaches"`
+  sentences (all three):
+  `"revoked <seat> at frontier <N>: their transactions numbered above <N> are quarantined everywhere this revocation reaches"`,
+  `"the frontier is your claim of the highest counter you held; a false-low frontier vandalizes the reading, not the record"`,
   and
   `"revocation does not revoke reading: anyone holding this record's id can read everything it ever writes; read-eviction needs a new record (succession) or E2E encryption (future slice)"`.
   Door refusals (host `acceptTxn` and relay gate) for an above-frontier arrival read

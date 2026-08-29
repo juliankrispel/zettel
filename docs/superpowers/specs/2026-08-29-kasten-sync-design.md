@@ -165,10 +165,14 @@ goes one step beyond the ruling as given):
   requires either E2E encryption (§7 — its biggest bite) or abandoning the mailbox for a
   fresh one, which is record succession by another name. Users will assume otherwise, so
   Kasten says it where they can hear it: the revoke receipt carries the sentence.
-- **The honest limit**, unchanged from the ruling: revocation ejects a departed or lost
-  key from the conversation; it cannot un-say anything, and a truly hostile member is
-  handled by record succession — fork to a new record, new membership — exactly as
-  today.
+- **The honest limit**, per the ruling and its 2026-08-29 qualification: revocation
+  ejects a departed or lost key from the conversation; it **cannot un-say anything
+  at-or-under its frontier** — and the frontier itself is the revoker's *claim* of the
+  highest counter they held, unverifiable by construction. A false-low frontier is
+  member-grade **vandalism of the reading, not of the record**: visible (quarantine is
+  loud), non-destructive (the files remain), recoverable by succession, and inside the
+  trust boundary like every member-grade attack. A truly hostile member is handled by
+  record succession — fork to a new record, new membership — exactly as today.
 
 ## 6. Invites: one pasteable blob; the grant stays a human signature
 
@@ -266,4 +270,7 @@ records, the Doc serialization (ADR 015), deletion-LWW, or the identity fold's s
 semantics beyond the `revoke` extension named here. The CLI stays filesystem-direct;
 relays and sync belong to Kasten's doors. Multi-relay federation is not designed here —
 but nothing above depends on there being exactly one relay, and the frontier-in-fold
-decision is what keeps that future honest.
+decision is what keeps that future honest. One named future, noted not built: if the
+re-offer-forever cost of §4 (permanently-invalid mailbox files re-checked each catch-up)
+ever bites at real record scale, the move is a negative cache keyed by
+`(file hash, membership-fold state)` — never by name or by time.
