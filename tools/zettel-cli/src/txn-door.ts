@@ -119,5 +119,29 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
       if (!check.ok) return { ok: false, refusal: check.refusal };
     }
 
+    // THE FRONTIER (spec §5): "doors still refuse ... at both doors." Key authorization alone
+    // (above) answers "is this seat currently granted at all" — it says nothing about a
+    // REVOKED seat's writes above the revoker's frontier, which is a property of classifying
+    // this file TOGETHER WITH the existing set, not of the seat's current authorization (a
+    // revoked seat's at-or-under-frontier writes stay valid forever; only above-frontier writes
+    // fall — spec §5's own rule, `classifyRecord`'s job). The relay's spam gate
+    // (relay-handlers.ts's `txnPost`) already runs this exact check for the identical reason;
+    // this mirrors it so an above-frontier arrival is refused HERE — before it ever touches the
+    // held record — rather than landing as silent, permanently-quarantined landfill that only a
+    // later read would notice.
+    const augmented = classifyRecord([...txns, { name, json: body }]);
+    // Unreachable: `cls.kind === "signed"` already (the fallthrough above), and one more
+    // well-formed file can only ever join or extend that SAME founding chain -- kind is a
+    // property of the founding txn alone, never of an additional non-founding file. Named
+    // rather than asserted away, so a future divergence between this and `classifyRecord`
+    // fails loudly here instead of mis-refusing with a confusing message.
+    if (augmented.kind !== "signed") {
+      return { ok: false, refusal: "identity: this record carries no live signed trust chain to write into." };
+    }
+    if (!augmented.valid.has(name)) {
+      const reason = augmented.quarantined.find((q) => q.name === name)?.reason ?? "identity: not chain-valid.";
+      return { ok: false, refusal: reason };
+    }
+
     return { ok: true, bytes: body };
   };

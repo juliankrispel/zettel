@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -14,7 +14,7 @@ import { readDir } from "./doc-io.ts";
 import { classifyRecord } from "@zettel/collaboration";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
-import { serveRoots } from "../../butler/src/serve.ts";
+import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 import { handshake } from "./handshake.ts";
 import {
@@ -25,6 +25,9 @@ import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
 import { resolve as resolveShelfName, scan, shelfFor, shelve } from "./shelf.ts";
 import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 import { versionLine } from "./version.ts";
+import { relayClient } from "./relay-client.ts";
+import { syncOnce, type SyncReport } from "./sync-engine.ts";
+import { listBindings, syncRootDefault, type SyncBinding } from "./sync-state.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
 //
@@ -62,6 +65,16 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
    * births, MCP writes and `POST /txn` writes to a signed record with keys from this root: one
    * root, threaded through every door, so a seat's key is the same key everywhere it writes. */
   readonly keysRoot?: string;
+  /** Host sync state (spec §4): relay bindings live here, one JSON file per recordId — never
+   *  inside the record. Tests inject a temp dir — NEVER the real `$XDG_DATA_HOME/zettel/sync` —
+   *  the real verb defaults there (see sync-state.ts). */
+  readonly syncRoot?: string;
+  /** Test hook: fires once per completed sync round for a bound record — a push the local-write
+   *  doorbell triggered, or a fetch the relay's SSE triggered — naming the record's directory and
+   *  the round's report. Tests await this instead of a timer or a sleep-poll: the live loop below
+   *  is genuinely asynchronous (real HTTP, real SSE), and this is its one synchronous-with-the-
+   *  actual-work completion signal. */
+  readonly onSyncDone?: (dir: string, report: SyncReport) => void;
 }
 
 /** A running server, and the one way to stop it. */
@@ -250,6 +263,94 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     },
   };
 
+  // THE HOST SYNC ENGINE (spec §4): runs inside `zettel serve`, per bound record. Sync state —
+  // relay URL, recordId <-> local dir binding, collisions — lives under `syncRoot`, never inside
+  // any record (sync-state.ts). Two triggers, one primitive (`syncOnce`, sync-engine.ts):
+  //   - the DOORBELL (the same "a local write landed" moment Newsprint's own SSE rides) — a
+  //     write that lands through THIS process's own `POST /txn` door pushes to the relay.
+  //   - the relay's own SSE, one subscription per bound record — an event fetches (through the
+  //     door, never a raw write) and reconciles both directions again on every (re)connect.
+  const syncRoot = opts.syncRoot ?? syncRootDefault;
+  const runSync = async (binding: SyncBinding): Promise<void> => {
+    try {
+      const report = await syncOnce({ binding, client: relayClient(binding.relay), keysRoot, syncRoot });
+      opts.onSyncDone?.(binding.dir, report);
+    } catch (err) {
+      log(`sync: ${binding.recordId} — ${(err as Error).message}`);
+    }
+  };
+  // Bindings are looked up FRESH on every write, never cached at boot — a binding created after
+  // this process started (a future `zettel sync bind`, run while `zettel serve` keeps going) must
+  // still push on its very next local write, not only after a restart.
+  const bindingForDir = (dir: string): SyncBinding | null => {
+    const target = resolvePath(dir);
+    return listBindings(syncRoot).find((b) => resolvePath(b.dir) === target) ?? null;
+  };
+  const doorAcceptTxn = acceptTxn(keysRoot);
+  const wrappedAcceptTxn: NonNullable<ServeOptions["acceptTxn"]> = (docDir, name, body) => {
+    const decision = doorAcceptTxn(docDir, name, body);
+    // Scheduled as a microtask rather than awaited here: `acceptTxn` is a SYNCHRONOUS decision
+    // (butler's `handlePostTxn` writes the file synchronously right after this returns, with no
+    // `await` between), so a microtask queued here runs only once that write has actually landed
+    // on disk — after which `runSync`'s own `readDir` sees it. Fire-and-forget: `POST /txn`'s own
+    // response must not wait on a relay round-trip, and a push failure is logged, never thrown
+    // back at the poster (its write already succeeded locally, which is the truth that matters).
+    if (decision.ok) {
+      const binding = bindingForDir(docDir);
+      if (binding !== null) queueMicrotask(() => { void runSync(binding); });
+    }
+    return decision;
+  };
+
+  // ONE SSE SUBSCRIPTION PER BOUND RECORD, opened for whatever bindings exist at boot (spec §4's
+  // "an SSE subscription per bound record"). A binding created later starts pushing on its own
+  // next local write (see `bindingForDir` above) but only gains its RECEIVE side on the next
+  // `zettel serve` start — an accepted scope limit for this slice, not a silent gap: nothing here
+  // claims to hot-register a subscription for a binding minted after boot.
+  const sseAborts: AbortController[] = [];
+  const subscribeSse = (binding: SyncBinding): void => {
+    const controller = new AbortController();
+    sseAborts.push(controller);
+    const RETRY_MS = 2000;
+    const url = `${binding.relay}/.well-known/zettel/relay/records/${binding.recordId}/events`;
+    void (async () => {
+      while (!controller.signal.aborted) {
+        try {
+          const res = await fetch(url, { signal: controller.signal });
+          if (res.status !== 200 || res.body === null) {
+            await new Promise((r) => setTimeout(r, RETRY_MS));
+            continue;
+          }
+          // ON (RE)CONNECT, A MANIFEST DIFF BOTH DIRECTIONS (spec §4) — not only the events this
+          // stream happens to replay: a connection opened after this host was offline for a
+          // while must catch up on everything it missed, and a manifest diff is what already
+          // does that (`eventsSince`/SSE replay is a wake-up signal only, never the catch-up
+          // mechanism itself — the fold is the decider, see sync-engine.ts).
+          await runSync(binding);
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let boundary: number;
+            while ((boundary = buf.indexOf("\n\n")) !== -1) {
+              const frame = buf.slice(0, boundary);
+              buf = buf.slice(boundary + 2);
+              if (frame.startsWith("event: txn")) await runSync(binding);
+            }
+          }
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          log(`sync: SSE for ${binding.recordId} dropped (${(err as Error).message}); retrying`);
+        }
+        if (!controller.signal.aborted) await new Promise((r) => setTimeout(r, RETRY_MS));
+      }
+    })();
+  };
+  for (const binding of listBindings(syncRoot)) subscribeSse(binding);
+
   const server = serveRoots(() => readRootsChecked(opts), {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
@@ -259,7 +360,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // THE WRITE DOOR (spec §4/§5): `POST /txn` on a signed record now signs a `tv:0` post at the
     // door, verifies a `tv:1` post, and refuses an unauthorized or tampered one -- same
     // `keysRoot`, so a seat's key is one key wherever it writes. Unsigned records: untouched.
-    acceptTxn: acceptTxn(keysRoot),
+    acceptTxn: wrappedAcceptTxn,
     // THE GRANT DOOR (spec §3a, §7): the SAME `grantAtDoor` `zettel_grant`'s MCP tool calls,
     // curried over this process's own resolver above -- "two doors, one law."
     grantAtDoor: grantAtDoor(grantCtx, keysRoot),
@@ -320,6 +421,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       // A LIVE SERVER IS NOT AN ERROR TO PAPER OVER. Two servers on one shelf is the defect this
       // whole shape exists to abolish, so the second one refuses -- and closes its own listener
       // first, so a refusal never leaves a socket bound behind a thrown error.
+      for (const c of sseAborts) c.abort();
       await shutDown(server);
       throw new Error(
         `serve: a zettel server is already running at ${origin} (pid ${shake.facts.pid}), ` +
@@ -342,6 +444,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     stopped = true;
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    for (const c of sseAborts) c.abort();
     // Ours only: `releaseServer` compares pid AND epoch, so a successor that already took the name
     // over keeps it. Deleting somebody else's claim would leave a live server nobody can find.
     releaseServer(record, opts);

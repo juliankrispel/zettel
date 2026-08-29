@@ -252,6 +252,62 @@ test("M1: a rank-violating tv:1 grant BODY posted to POST /txn is refused with t
   assert.equal(readDir(dir).txns.length, 2);
 });
 
+// THE FRONTIER (spec §5): "doors still refuse ... at both doors." Key authorization alone
+// answers "is this seat currently granted at all," which says nothing about a REVOKED seat's
+// writes above the revoker's frontier -- a property of classifying the arriving file TOGETHER
+// WITH the existing set (`classifyRecord`'s own job), not of current authorization. Mirrors the
+// relay's spam gate (relay-handlers.ts's `txnPost`), which already enforces this identical rule.
+test("the frontier: an above-frontier tv:1 arrival is refused at the door (verbatim fold reason), an at-frontier one still lands", () => {
+  const held = tmp("txn-door-frontier-");
+  const keysRoot = tmp("txn-door-frontier-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("notebook", "julian");
+  const dir = join(held, "notebook.zettel");
+
+  const founderKey = keyFor("julian", keysRoot);
+  const nikKey = keyFor("nik", keysRoot);
+
+  const { baseJson, txns } = readDir(dir);
+  const grantCarrier = new Client("julian", baseJson, txns).append(".", "test", 0);
+  const grantSigned = signTxnFile(
+    grantCarrier, { key: founderKey.publicKey, grant: { seat: "nik", keys: [nikKey.publicKey] } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, grantSigned);
+
+  // julian revokes nik at frontier 5 -- the revoker's own claim (spec §5), never verified.
+  const { baseJson: b2, txns: t2 } = readDir(dir);
+  const revokeCarrier = new Client("julian", b2, t2).append(".", "test", 0);
+  const revokeSigned = signTxnFile(
+    revokeCarrier, { key: founderKey.publicKey, revoke: { grant: grantSigned.name, frontier: 5 } }, founderKey.privateKeyPem,
+  );
+  writeTxn(dir, revokeSigned);
+
+  const before = readDir(dir);
+  assert.equal(classifyRecord(before.txns).kind, "signed");
+  const door = acceptTxn(keysRoot);
+
+  const writeAt = (range: string, name: string, text: string): { name: string; json: string } => {
+    const f = new Client("nik", before.baseJson, before.txns).append(text, "test", 0);
+    const edited = f.json.replace(/"range":"[^"]*"/, `"range":"${range}"`);
+    return signTxnFile({ name, json: edited }, { key: nikKey.publicKey }, nikKey.privateKeyPem);
+  };
+
+  // ABOVE the frontier -- arriving fresh at the door (never landed by any other means, exactly
+  // the shape a sync fetch hands it): refused, never written.
+  const above = writeAt("6-6", "nik.6-6.json", "above the frontier");
+  const decision = door(dir, above.name, above.json);
+  assert.equal(decision.ok, false);
+  if (decision.ok) throw new Error("unreachable");
+  // Task-1's exact fragment, quoted verbatim -- never paraphrased.
+  assert.match(decision.refusal, /revoked at frontier 5: range ends above it/);
+  assert.equal(readDir(dir).txns.length, before.txns.length, "refused, so nothing landed");
+
+  // AT the frontier -- still valid forever, every replica, every arrival order (spec §5).
+  const atFrontier = writeAt("0-5", "nik.0-5.json", "at the frontier");
+  const okDecision = door(dir, atFrontier.name, atFrontier.json);
+  assert.equal(okDecision.ok, true);
+});
+
 // The grant ROUTE's own behavior is unaffected by M1's fix: `checkGrantRules` is a new, separate
 // function that `grantAtDoor` does not call (see its own comment in identity-door.ts). Proven
 // directly: the identical rank-violating grant, submitted through `grantAtDoor` itself, refuses
