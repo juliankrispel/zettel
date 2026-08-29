@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { matchRunner, readRunnersChecked, runnersPath, type RunnerEntry } from "../src/runners-config.ts";
@@ -44,4 +44,12 @@ test("readRunnersChecked: a bad entry is unreadable", () => {
   const dir = tmpCfg();
   writeFileSync(runnersPath({ configDir: dir }), JSON.stringify([{ prefix: "cc/" }]));
   assert.equal(readRunnersChecked({ configDir: dir }).kind, "unreadable");
+});
+
+test("readRunnersChecked: a non-ENOENT read error (runners.json is a directory) fails loudly, not silently ok", () => {
+  const dir = tmpCfg();
+  // EISDIR is a portable way to trigger a non-ENOENT readFileSync error without chmod.
+  mkdirSync(runnersPath({ configDir: dir }));
+  const r = readRunnersChecked({ configDir: dir });
+  assert.equal(r.kind, "unreadable");
 });

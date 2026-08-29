@@ -37,6 +37,23 @@ test("parseWake: a non-numeric seq is rejected", () => {
   assert.equal(parseWake({ ...good, seq: "5; rm -rf /" }), null);
 });
 
+test("parseWake: a hostile record (path traversal) is rejected", () => {
+  assert.equal(parseWake({ ...good, record: "../../etc/passwd" }), null);
+});
+
+test("parseWake: a hostile record (shell metacharacters) is rejected", () => {
+  assert.equal(parseWake({ ...good, record: "a; reboot" }), null);
+});
+
+test("parseWake: a legit record name is accepted", () => {
+  assert.equal(parseWake({ ...good, record: "collab-stress" })?.record, "collab-stress");
+});
+
+test("parseWake: a missing record is rejected", () => {
+  const { record, ...rest } = good;
+  assert.equal(parseWake(rest), null);
+});
+
 // ---- cmdRunner: the daemon ------------------------------------------------
 
 // A fake spawn that records calls and never launches a process. It also lets a test hold a
@@ -94,6 +111,18 @@ test("cmdRunner: two files for one seat while a spawn is in flight → coalesced
   await post(h.origin, good);                              // spawns, stays in flight
   await post(h.origin, { ...good, file: "cc/foo.4-4.json" });  // different file, seat in flight
   assert.equal(sp.calls.length, 1);                        // coalesced, not a second spawn
+  await h.stop();
+});
+
+test("cmdRunner: two different unsigned records (recordId: null), same seat → both spawn (not coalesced)", async () => {
+  const sp = recordingSpawn();
+  const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
+  // Both unsigned (recordId: null), same seat, one spawn in flight (never fired exit) — with the
+  // old `recordId ?? null` key, these two DIFFERENT records would collapse into one idempotency
+  // space and the second wake would be silently coalesced away.
+  await post(h.origin, { ...good, recordId: null, record: "alpha" });
+  await post(h.origin, { ...good, recordId: null, record: "beta" });
+  assert.equal(sp.calls.length, 2, "two distinct unsigned records must not coalesce into one spawn");
   await h.stop();
 });
 

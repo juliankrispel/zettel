@@ -48,7 +48,12 @@ export const readRunnersChecked = (
   const path = runnersPath(opts, env);
   let raw: string;
   try { raw = readFileSync(path, "utf8"); }
-  catch { return { kind: "ok", entries: [] }; }        // absent = no runners, a valid state
+  catch (err) {
+    // Absent file = no runners, a valid state. Anything else (permission-denied, EISDIR, ...)
+    // fails loudly per spec §3 rather than silently booting with zero runners.
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { kind: "ok", entries: [] };
+    return { kind: "unreadable", reason: `runners.json could not be read: ${(err as Error).message} (${path})` };
+  }
   let parsed: unknown;
   try { parsed = JSON.parse(raw); }
   catch { return { kind: "unreadable", reason: `runners.json is not valid JSON (${path})` }; }

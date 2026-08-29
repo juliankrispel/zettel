@@ -77,8 +77,13 @@ const subst = (argv: readonly string[], w: ValidWake): string[] =>
 // once already — git then renders the file as opaque binary and the diff shows no readable
 // history). JSON.stringify of a tuple has no such failure mode: every element is escaped, the
 // array shape makes the field boundaries unambiguous, and the result is plain, greppable text.
-const K3 = (w: ValidWake): string => JSON.stringify([w.recordId ?? null, w.seat, w.file]); // dedupe
-const K2 = (w: ValidWake): string => JSON.stringify([w.recordId ?? null, w.seat]);         // coalesce
+// `recordId` is `null` for every unsigned record — falling back to `null` there collapses ALL
+// unsigned records into one idempotency space, so a second unsigned record's wake for the same
+// seat is silently coalesced away and never spawns. Fall back to `record` (the local name,
+// always present, single-host) instead: signed records still key on their stable hash (surviving
+// a rename), unsigned records disambiguate by name.
+const K3 = (w: ValidWake): string => JSON.stringify([w.recordId ?? w.record, w.seat, w.file]); // dedupe
+const K2 = (w: ValidWake): string => JSON.stringify([w.recordId ?? w.record, w.seat]);         // coalesce
 
 /**
  * `zettel runner` — an opt-in HTTP daemon that receives a wake (POST /wake) and spawns the
