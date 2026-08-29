@@ -146,9 +146,16 @@ backstops:
   by the reader, not lost. This is *why* fire-and-forget is correct, not a
   corner cut.
 
-The host has **no `self` seat** and applies no self-mention skip of its own;
-loop-safety lives entirely in the runner's idempotency (§ 5, rider 1). The
-host's only job is: envelope in → matched? → POST → return.
+**A transaction never summons its own author.** The host applies one skip, the
+generalization of `decideWake`'s `agent === self` guard: a mention of seat `X`
+in a transaction *authored by* `X` fires nothing — the author is present by
+definition, having just written. A mention of a *different* seat summons
+normally. This skip is load-bearing on the synced arm (§ 6): an agent's own
+reply travels out to the relay and back onto its own host as a sync arrival, so
+without the author-skip a self-mention would loop the agent back onto itself
+through the relay. Beyond that skip the host's job is: envelope in → matched? →
+author? → POST → return. All remaining loop-safety lives in the runner's
+idempotency (§ 5, rider 1).
 
 ## 5. The stock runner daemon (`zettel runner`)
 
@@ -206,30 +213,52 @@ seat)`:
 Because the runner — not the host — decides spawn-fresh vs. coalesce vs. no-op,
 "the host fires always" can never mean double-spawn.
 
-## 6. Where dispatch hangs, and sync
+## 6. Where dispatch hangs — a new landing seam
 
-Dispatch is a **new consumer of the existing doorbell**, not a new watch loop.
-The host already fires `onWrote` on every write door (slice 4:
-`writeAtDoor` / `grantAtDoor` / `POST /txn` / the relay's SSE arrival, all
-routed in `serve-verb.ts`). Dispatch subscribes to that same seam: each new
-transaction → `mentionedSeats` → prefix match → POST. No document load; the work
-is CLI-side, so **butler stays zero-dependency** (type-only injected hooks, as
-established slices 1–4).
+Dispatch needs a **new seam; `onWrote` today is outbound-only.** The prior
+draft's "dispatch reuses the existing doorbell" claim was checked against the
+code and is false: in `serve-verb.ts`, `onWrote(dir)` (:403) is the *outbound
+push* hook — `queueMicrotask(() => runSync(binding))`, wired only into the local
+write doors (`wrappedAcceptTxn` :410, `writeAtDoor` / `grantAtDoor` :521) — and
+the relay-SSE arrival path never touches it: `subscribeSse` reacts to a `txn`
+frame by calling `runSync(binding)` **directly** (:471). Both paths run
+`runSync`, but `runSync` is the *transport* — it fetches the missing files onto
+disk inside the sync engine — **not a notification**. There is no arrival bell
+on the synced path at all. Hang dispatch on `onWrote` and every cross-host
+mention is silent — redline 4's exact nightmare.
 
-**Synced arrivals fire too — this is not optional.** A mention written on
-another operator's host reaches yours as a **relay arrival**, not a local write.
-If the doorbell only rang for locally-minted transactions, every cross-host
-mention would be silent and the hub would fail in precisely the collaborative
-setting it exists for. Dispatch therefore fires for synced arrivals on the same
-footing as local writes — the relay-SSE path already routes through the same
-`onWrote` in slice 4, so this is a reuse, not a new path.
+**The fix is one landing seam, not two patches** — the two-doors law applied to
+noticing. Introduce a single `onLanded(dir, files)` bell with **one definition
+of "a transaction arrived on this host," two producers, and N consumers**:
+
+- **Producer 1 — the door.** Where `onWrote` fires today (a door accepts a
+  local write), the code also rings `onLanded`.
+- **Producer 2 — the sync engine.** As `runSync` writes fetched files onto disk
+  (`sync-engine.ts`), it rings `onLanded` with those files. This is the seam
+  that does not exist today and is the real Task-6 work: thread an `onLanded`
+  callback into the sync engine so a landed remote transaction is announced, not
+  merely written.
+- **Consumer — dispatch.** For every landed transaction, from *either*
+  producer: `mentionedSeats` → author-skip (§ 4) → prefix match → POST. No
+  document load; the work is CLI-side, so **butler stays zero-dependency**.
+- **Consumer — the outbound push**, for the **door-originated arm only.** A
+  locally written transaction still needs pushing to the relay (today's
+  `onWrote` job); a sync-fetched transaction must *not* be re-pushed — it came
+  *from* the relay. So `onLanded` carries provenance (door vs. sync), and the
+  push consumer acts on door-originated landings only. `onWrote`'s behaviour is
+  preserved; it simply becomes one consumer of one arm of the new bell.
+
+**Synced arrivals now fire because Producer 2 rings the bell.** A mention
+written on another operator's host reaches yours as a sync arrival; the sync
+engine announces it through `onLanded`; dispatch fires. This is the collaborative
+setting the hub exists for, and it is *new wiring*, honestly — not a reuse.
 
 **Double-summon stays unconstructible under the one-seat-one-host law.** When
 two hosts hold the same record, each host's `runners.json` registers *its own*
 seats; the same seat live on two hosts is already outside the supported flow
 (slice 4 § 8, the `(name, hash)` collision tripwire). So a synced mention for
-`cc/foo` fires only the host whose config claims `cc/`, and the record-is-one-
-writer-per-seat invariant is what keeps two runners from racing one seat.
+`cc/foo` fires only the host whose config claims `cc/`, and record-is-one-
+writer-per-seat is what keeps two runners from racing one seat.
 
 ## 7. Testing — the scene, and the RCE, made boring
 
@@ -245,8 +274,21 @@ writer-per-seat invariant is what keeps two runners from racing one seat.
   write still completes; the failure is logged, not raised.
 - **Never spawns:** assert the host process's child count stays zero across a
   dispatch.
-- **Synced arrival dispatches:** a mention delivered via the relay-SSE path
-  fires the webhook exactly as a local write does.
+- **Synced arrival dispatches (the redline-4 gate).** A mention that lands via
+  the **sync engine** — an SSE-`txn`-frame / `runSync`-fetch fixture, not a
+  local door write — fires the webhook. This is the gate that would have caught
+  the `onWrote`-is-outbound-only conflation; it is a required arm. Assert the
+  bell (`onLanded`, Producer 2) rings on a fetched file and dispatch consumes
+  it.
+- **Author-skip holds on both arms.** A transaction authored by `cc/foo` that
+  mentions `cc/foo` fires nothing — asserted explicitly **on the synced-arrival
+  path**, because that is where an agent's own reply travels out to the relay
+  and back onto its own host, and the author-skip is the guard that stops it
+  knocking on its own door (§ 4).
+- **The push arm is door-only.** A door-originated landing pushes to the relay
+  (`onWrote`'s preserved job); a sync-originated landing does **not** re-push.
+  Assert the outbound push consumer fires on the door arm and not on the sync
+  arm (provenance honored), so a fetched file is not bounced back to the relay.
 - **Live config:** editing `runners.json` mid-run changes the next dispatch
   without a restart; a malformed mid-run edit keeps the last-good table and
   warns.
@@ -299,9 +341,12 @@ Deferrals carry their reasons so no later slice re-litigates or silently
 
 ## 9. What this slice does not change
 
-- The append-only record covenant, tv:0/tv:1 envelopes, the door refusals, and
-  the sync/relay machinery of slices 1–4 are untouched. The hub is a *reader* of
-  the write doorbell and a *writer* of webhook POSTs; it mutates no record.
+- The append-only record covenant, tv:0/tv:1 envelopes, and the door refusals of
+  slices 1–4 are untouched. The one change to existing machinery is additive: a
+  new `onLanded` bell that the sync engine and the write doors both ring (§ 6),
+  with the outbound push preserved as a consumer of its door-originated arm. The
+  hub is a *reader* of that landing seam and a *writer* of webhook POSTs; it
+  mutates no record.
 - `zettel watch` is not modified. Its spawn path was already removed (it decides
   and tells a human); this slice does not restore it. Automated summoning
   returns only through the host→webhook→opt-in-runner path, which keeps the
