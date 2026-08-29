@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.44.0
+
+- New MCP tool **`zettel_share({ record, relay })`** (spec:
+  `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §9): shares a signed held record via
+  a relay — creates the relay's mailbox, pushes the full record, and binds this host to keep
+  syncing it (`zettel serve`'s live sync loop, both push-on-write and receive-over-SSE, starts for
+  a share's binding immediately, mid-run, with no server restart). Idempotent: sharing an
+  already-shared record mints no second binding and re-pushes only what changed. Refuses an
+  unsigned record: "this record is unsigned; only signed records sync — signing is a birth
+  property (zettel_create births signed records)".
+- `zettel_list_records` and the lifecycle listing (`GET /.well-known/zettel/records`) gain an
+  optional `sync: { relay, recordId, pending, collisions }` field per record, present only once
+  `zettel_share` has bound it. `pending` is always `[]` for now — a later release fills it in.
+
 ## 0.43.0
 
 - New verb **`zettel relay [--port <port>] [--state-dir <dir>]`** (spec:

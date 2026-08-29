@@ -1,18 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, signTxnFile } from "@zettel/collaboration";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import {
+  Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
+} from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
 import { applyOp, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
-import { zettelTools, survivorReceipt } from "../src/mcp-tools.ts";
+import { zettelTools, survivorReceipt, unsignedShareRefusal } from "../src/mcp-tools.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { bodyReadings } from "../src/reading.ts";
 import { keyFor } from "../src/keystore.ts";
+import { relayHandlers } from "../src/relay-handlers.ts";
+import { relayClient } from "../src/relay-client.ts";
+import { serveRoots } from "../../butler/src/serve.ts";
+import { cmdServe } from "../src/serve-verb.ts";
+import { addRoot } from "../src/roots.ts";
+import { listBindings } from "../src/sync-state.ts";
+import type { SyncReport } from "../src/sync-engine.ts";
 
 // The harness normally registers this at CLI dispatch time (index.ts's own module-scope
 // `registerCommentIsland()`); this test file never imports index.ts (its own module-scope CLI
@@ -970,3 +981,229 @@ for (const [label, junkJson] of [
     assert.ok(bodyReadings(viaLoadDoc).some((r) => r.text === "a legitimate line despite the junk."));
   });
 }
+
+// ── Task 5: `zettel_share` and sync-aware listings (spec §9) ────────────────────────────────
+//
+// `zettel_share` creates a relay mailbox for a signed held record, pushes the full record
+// (`syncOnce`, Task 4), and saves the binding (sync-state.ts). `zettel_list_records` grows an
+// optional `sync` block, present only once a binding exists. Fixtures below adapt relay.test.ts's
+// and sync-engine.test.ts's own in-process relay helper verbatim -- same shape, same reasoning.
+
+const startRelay = async (label: string): Promise<{ readonly origin: string; readonly stop: () => Promise<void> }> => {
+  const stateDir = tmp(label);
+  const handlers = relayHandlers(stateDir);
+  const server: Server = serveRoots(() => ({ kind: "ok", roots: [] }), { relay: handlers });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    stop: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
+  };
+};
+
+test(
+  "zettel_share: creates the mailbox, pushes the full record, the id matches recordIdOf, and the listing shows the sync block",
+  async () => {
+    const held = tmp("tools-share-");
+    const keysRoot = tmp("tools-share-keys-");
+    const syncRoot = tmp("tools-share-sync-");
+    const custody = custodyHandlers(held, { keysRoot });
+    const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+    const ctx = ctxOver(held);
+
+    custody.birth("shared", "julian");
+    const dir = join(held, "shared.zettel");
+    // Grow the record beyond its founding txn -- the founding itself lands via the relay's own
+    // `create`, so this is the one file whose PUSH this test can actually observe.
+    const grown = readDir(dir);
+    const seatKey = keyFor("julian", keysRoot);
+    const author = new Client("julian", grown.baseJson, grown.txns);
+    const appended = author.append("hello, relay.", "test/share", 0);
+    writeTxn(dir, signTxnFile(appended, { key: seatKey.publicKey }, seatKey.privateKeyPem));
+
+    const relay = await startRelay("tools-share-relay-");
+    try {
+      const receipt = JSON.parse(await toolNamed(tools, "zettel_share").call(
+        { record: "shared", relay: relay.origin }, ctx)) as { recordId: string; relay: string; pushed: string[] };
+
+      const { txns } = readDir(dir);
+      assert.equal(receipt.recordId, recordIdOf(txns));
+      assert.equal(receipt.relay, relay.origin);
+      assert.deepEqual(receipt.pushed, [appended.name]);
+
+      const bindings = listBindings(syncRoot);
+      assert.equal(bindings.length, 1);
+      assert.equal(bindings[0]!.recordId, receipt.recordId);
+      assert.equal(bindings[0]!.relay, relay.origin);
+      assert.equal(bindings[0]!.dir, dir);
+
+      const listed = JSON.parse(await toolNamed(tools, "zettel_list_records").call({}, ctx)) as
+        { name: string; sync?: { relay: string; recordId: string; pending: string[]; collisions: string[] } }[];
+      const entry = listed.find((e) => e.name === "shared");
+      assert.ok(entry, "the shared record is still on the shelf");
+      assert.deepEqual(entry!.sync, { relay: relay.origin, recordId: receipt.recordId, pending: [], collisions: [] });
+
+      // The relay actually holds the pushed content -- proven independently of the tool's own
+      // receipt, straight off the relay's own manifest route.
+      const manifest = await relayClient(relay.origin).manifest(receipt.recordId);
+      assert.equal(manifest.status, 200);
+      const names = (manifest.body as { manifest: { name: string }[] }).manifest.map((m) => m.name);
+      assert.ok(names.includes(appended.name), "the appended txn actually landed on the relay");
+    } finally {
+      await relay.stop();
+    }
+  },
+);
+
+test("zettel_share: refuses an unsigned record, verbatim", async () => {
+  const held = tmp("tools-share-unsigned-");
+  const keysRoot = tmp("tools-share-unsigned-keys-");
+  const syncRoot = tmp("tools-share-unsigned-sync-");
+  const custody = custodyHandlers(held); // no keysRoot -- an UNSIGNED birth
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+  const ctx = ctxOver(held);
+  custody.birth("plain", "julian");
+
+  const relay = await startRelay("tools-share-unsigned-relay-");
+  try {
+    await assert.rejects(
+      toolNamed(tools, "zettel_share").call({ record: "plain", relay: relay.origin }, ctx),
+      (err: Error) => {
+        assert.equal(err.message, unsignedShareRefusal, "the refusal is the verbatim spec §9 sentence, never paraphrased");
+        return true;
+      },
+    );
+    assert.deepEqual(listBindings(syncRoot), [], "a refused share mints no binding");
+  } finally {
+    await relay.stop();
+  }
+});
+
+test("zettel_share: sharing twice is idempotent -- same recordId, no duplicate binding", async () => {
+  const held = tmp("tools-share-dup-");
+  const keysRoot = tmp("tools-share-dup-keys-");
+  const syncRoot = tmp("tools-share-dup-sync-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot });
+  const ctx = ctxOver(held);
+  custody.birth("dup", "julian");
+
+  const relay = await startRelay("tools-share-dup-relay-");
+  try {
+    const r1 = JSON.parse(await toolNamed(tools, "zettel_share").call(
+      { record: "dup", relay: relay.origin }, ctx)) as { recordId: string; relay: string; pushed: string[] };
+    const r2 = JSON.parse(await toolNamed(tools, "zettel_share").call(
+      { record: "dup", relay: relay.origin }, ctx)) as { recordId: string; relay: string; pushed: string[] };
+
+    assert.equal(r1.recordId, r2.recordId);
+    assert.equal(r2.relay, relay.origin);
+    assert.deepEqual(r2.pushed, [], "nothing new to push the second time");
+    assert.equal(listBindings(syncRoot).length, 1, "no duplicate binding was minted");
+  } finally {
+    await relay.stop();
+  }
+});
+
+// ── the live loop receives for a binding `zettel_share` mints MID-RUN, no restart ───────────
+//
+// Task 4's boot loop (serve-verb.ts) only opens an SSE subscription for bindings that already
+// exist when `zettel serve` starts. This is the controller note this task's brief carries:
+// `zettel_share` must ALSO start the live receive subscription, at share time, via the SAME
+// `subscribeSse` the boot loop uses -- wired through `zettelTools`'s `sync.onShared` hook.
+
+const MCP_PATH = "/.well-known/zettel/mcp";
+let nextMcpId = 0;
+const mcpCall = async (origin: string, method: string, params: unknown): Promise<Record<string, unknown>> => {
+  const res = await fetch(`${origin}${MCP_PATH}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++nextMcpId, method, params }),
+  });
+  const parsed = (await res.json()) as { result?: Record<string, unknown>; error?: { message: string } };
+  assert.equal(parsed.error, undefined, `MCP error from ${method}: ${parsed.error?.message}`);
+  return parsed.result!;
+};
+const mcpTool = async (origin: string, name: string, args: Record<string, unknown>): Promise<string> => {
+  const r = await mcpCall(origin, "tools/call", { name, arguments: args });
+  const content = (r["content"] as { text: string }[])[0]!.text;
+  assert.equal(r["isError"], false, `${name} refused: ${content}`);
+  return content;
+};
+
+const withTimeout = <T,>(p: Promise<T>, ms: number, label: string): Promise<T> =>
+  Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(label)), ms).unref())]);
+
+test(
+  "zettel_share: a binding created MID-RUN starts its live receive subscription immediately, with no server restart",
+  { timeout: 60_000 },
+  async () => {
+    const relay = await startRelay("tools-share-live-relay-");
+    let stop: (() => Promise<void>) | null = null;
+    try {
+      const base = tmp("tools-share-live-");
+      const root = join(base, "root");
+      mkdirSync(root, { recursive: true });
+      assert.equal(addRoot(root, { configDir: join(base, "config") }).kind, "added");
+      const heldRoot = join(base, "held");
+      const keysRoot = join(base, "keys");
+      // EMPTY at boot -- proves the binding below is minted DURING this run, not read off disk
+      // at startup.
+      const syncRoot = join(base, "sync");
+      const staticDir = join(base, "static");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>newsprint</title>");
+
+      let recordDir = "";
+      let onFetched: (() => void) | null = null;
+      const fetched = new Promise<void>((resolve) => { onFetched = resolve; });
+      const reports: SyncReport[] = [];
+
+      const { origin, stop: stopServe } = await cmdServe({
+        configDir: join(base, "config"), stateDir: join(base, "state"), staticDir,
+        heldRoot, keysRoot, syncRoot, noBrowser: true, log: () => {},
+        onSyncDone: (dir, report) => {
+          reports.push(report);
+          if (recordDir !== "" && dir === recordDir && report.fetched.length > 0) onFetched?.();
+        },
+      });
+      stop = stopServe;
+
+      const birthReceipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "shared3", seat: "julian" })) as
+        { name: string; custody: string };
+      assert.equal(birthReceipt.custody, "held");
+      recordDir = join(heldRoot, "shared3.zettel");
+
+      assert.deepEqual(listBindings(syncRoot), [], "no binding exists yet -- the share below happens mid-run");
+
+      const shareReceipt = JSON.parse(await mcpTool(origin, "zettel_share", { record: "shared3", relay: relay.origin })) as
+        { recordId: string; relay: string; pushed: string[] };
+      const recordId = shareReceipt.recordId;
+      assert.equal(listBindings(syncRoot).length, 1, "the share minted exactly one binding, mid-run");
+
+      // The brief's "second client/host or direct relay post" alternative: sign a fresh txn with
+      // the SAME founder key -- read straight from this host's own keystore, exactly as a second
+      // device sharing the seat would -- and post it to the relay directly, bypassing this
+      // server's own `/txn` door entirely. If the subscription `zettel_share` started mid-run
+      // (via `onShared`) is real, this server's OWN `runSync` fetches it back, through its own
+      // door, with no further prompting.
+      const { baseJson, txns } = readDir(recordDir);
+      const seatKey = keyFor("julian", keysRoot);
+      const author = new Client("julian", baseJson, txns);
+      const authored = author.append("posted directly to the relay, from elsewhere.", "test/share-live", 0);
+      const signed = signTxnFile(authored, { key: seatKey.publicKey }, seatKey.privateKeyPem);
+      const posted = await relayClient(relay.origin).postTxn(recordId, { name: signed.name, json: signed.json });
+      assert.equal(posted.status, 201, JSON.stringify(posted.body));
+
+      await withTimeout(
+        fetched, 30_000,
+        "the mid-run binding never received -- the live loop only covers bindings present at boot",
+      );
+
+      const landed = readDir(recordDir).txns.find((t) => t.name === signed.name);
+      assert.ok(landed, "the directly-posted txn never landed on this server's own disk");
+    } finally {
+      if (stop) await stop();
+      await relay.stop();
+    }
+  },
+);

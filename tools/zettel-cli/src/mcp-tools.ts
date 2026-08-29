@@ -1,4 +1,6 @@
-import { Client, classifyRecord, loadDoc, txnFromJson, type TxnFile } from "@zettel/collaboration";
+import {
+  Client, classifyRecord, foundingTxnFile, loadDoc, recordIdOf, txnFromJson, type TxnFile,
+} from "@zettel/collaboration";
 import { readThreads, seatsInDoc } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
 import { readDir, withTxnMessage } from "./doc-io.ts";
@@ -7,6 +9,9 @@ import { findReadings, renderFindText } from "./find.ts";
 import { requireHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
 import { grantAtDoor, writeAtDoor } from "./identity-door.ts";
+import { relayClient } from "./relay-client.ts";
+import { syncOnce } from "./sync-engine.ts";
+import { loadBinding, saveBinding, type SyncBinding } from "./sync-state.ts";
 import type { CustodyHandlers } from "./custody.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
 
@@ -18,8 +23,13 @@ import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
 // counter; the second writeTxn would refuse on wx (safe — the record cannot corrupt), but a
 // refusal for a race the host caused is the host's to prevent. A promise chain per dir is the
 // whole lock; the map is module-level because the host is one process.
+//
+// `act` may return `T` OR `Promise<T>` — every write tool but `zettel_share` returns a plain
+// string synchronously; `zettel_share` awaits a relay round-trip (mailbox create, `syncOnce`)
+// INSIDE its locked section, so its own `act` is `async`. `.then(act, act)` flattens either
+// shape into the identical `Promise<T>` this function has always returned.
 const locks = new Map<string, Promise<unknown>>();
-const withLock = <T>(dir: string, act: () => T): Promise<T> => {
+const withLock = <T>(dir: string, act: () => T | Promise<T>): Promise<T> => {
   const prev = locks.get(dir) ?? Promise.resolve();
   const next = prev.then(act, act);
   locks.set(dir, next.then(() => undefined, () => undefined));
@@ -153,6 +163,29 @@ export const survivorReceipt = (
   return JSON.stringify(unverified.length === 0 ? withSurvivors : { ...withSurvivors, unverified });
 };
 
+// THE VERBATIM REFUSAL (spec §9, task-5 brief): a defect if paraphrased anywhere it fires —
+// `recordIdOf`'s own "only signed records sync" contract (identity.ts) named in prose here.
+export const unsignedShareRefusal =
+  "this record is unsigned; only signed records sync — signing is a birth property " +
+  "(zettel_create births signed records)";
+
+// THE `sync` BLOCK (spec §9): `zettel_list_records` and the lifecycle listing (serve-verb.ts's
+// `syncOf` hook wired into butler's `GET /.well-known/zettel/records`) attach this per record,
+// present ONLY when a binding exists — `undefined`, never a null/empty placeholder, so an
+// unbound record's JSON carries no `sync` key at all (mirrors `signed`'s own present-or-omitted
+// shape a few lines below). `pending` stays `[]` until Task 6 fills it in; the field ships now so
+// its shape never has to change out from under a caller who already reads it.
+const syncBlockFor = (
+  dir: string, sync: { readonly syncRoot: string } | undefined,
+): { readonly relay: string; readonly recordId: string; readonly pending: readonly string[]; readonly collisions: readonly string[] } | undefined => {
+  if (sync === undefined) return undefined;
+  const recordId = recordIdOf(readDir(dir).txns);
+  if (recordId === null) return undefined;
+  const binding = loadBinding(sync.syncRoot, recordId);
+  if (binding === null) return undefined;
+  return { relay: binding.relay, recordId: binding.recordId, pending: [], collisions: binding.collisions.map((c) => c.name) };
+};
+
 // EVERY `call` IS `async` ON PURPOSE: a refusal thrown before the first await must arrive as a
 // rejection, which is the one shape both handleMcp's try/await and a test's assert.rejects see.
 //
@@ -160,9 +193,19 @@ export const survivorReceipt = (
 // every EXISTING caller in this codebase passes only `custody` (Task 7 threads a real
 // `{ keysRoot }` through `serve-verb.ts`'s tool wiring), so an unsigned-record caller's tools
 // stay byte-identical to before this task.
+//
+// `sync` (spec §9, task-5): the host sync root, plus `onShared` — a registration seam fired
+// exactly once, synchronously, right after `zettel_share` PERSISTS a brand-new binding (never on
+// an idempotent re-share, which touches no new binding). `serve-verb.ts` is the one real caller,
+// and it wires this to the SAME `subscribeSse` its own boot loop uses for every binding present
+// at start — so a record shared MID-RUN gains its live receive subscription immediately, with no
+// server restart (controller note, task-5 brief: Task 4's own boot loop only covers bindings that
+// already existed when `zettel serve` started). Optional and additive, exactly like `identity`:
+// every existing caller passes none, and `zettel_share` itself refuses outright when absent.
 export const zettelTools = (
   custody: CustodyHandlers | null,
   identity?: { readonly keysRoot: string },
+  sync?: { readonly syncRoot: string; readonly onShared?: (binding: SyncBinding) => void },
 ): readonly McpTool[] => [
   {
     name: "zettel_list_records",
@@ -172,9 +215,11 @@ export const zettelTools = (
     inputSchema: { type: "object", properties: {} },
     call: async (_args, ctx) => JSON.stringify(ctx.list().map((e) => {
       const signed = classifyRecord(readDir(e.dir).txns).kind !== "unsigned";
-      return e.custody === "held"
+      const base = e.custody === "held"
         ? { name: e.name, custody: e.custody, signed }
         : { name: e.name, custody: e.custody, dir: e.dir, signed };
+      const syncBlock = syncBlockFor(e.dir, sync);
+      return syncBlock === undefined ? base : { ...base, sync: syncBlock };
     })),
   },
   {
@@ -651,6 +696,67 @@ export const zettelTools = (
         const result = grantAtDoor(ctx, identity.keysRoot)({ record, seat, grantee, key: keyArg });
         if (!result.ok) throw new Error(result.refusal);
         return result.receipt;
+      });
+    },
+  },
+  {
+    name: "zettel_share",
+    description:
+      "Share a signed record via a relay (spec §9): creates the relay's mailbox (idempotent -- " +
+      "sharing an already-shared record binds nothing new and pushes whatever changed since), " +
+      "pushes the full record, and binds this host to keep syncing it. Refuses an unsigned record.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: { type: "string" },
+        relay: { type: "string", description: "the relay's origin, e.g. http://host:port" },
+      },
+      required: ["record", "relay"],
+    },
+    call: async (args, ctx) => {
+      if (sync === undefined) throw new Error("this host holds no sync root; it was started without one");
+      if (identity === undefined) throw new Error("this host holds no keystore; it was started without a keys root");
+      const { dir } = found(ctx, args["record"]);
+      const relay = asString(args, "relay");
+      return withLock(dir, async () => {
+        const { baseJson, txns } = readDir(dir);
+        const cls = classifyRecord(txns);
+        // THE VERBATIM REFUSAL (spec §9) -- never paraphrased. `recordIdOf`'s own contract
+        // (identity.ts) is "only signed records sync"; this is that contract's user-facing voice.
+        if (cls.kind === "unsigned") throw new Error(unsignedShareRefusal);
+        const founding = foundingTxnFile(txns);
+        const recordId = recordIdOf(txns);
+        if (founding === null || recordId === null) {
+          // Case 2 (malformed-signed): a tampered/deleted birth. Unreachable while `cls.kind`
+          // stayed "signed" all the way through this read (recordIdOf's founding lookup and
+          // classifyRecord's own founding-file test are the identical `isFoundingSelfGrant`
+          // check) -- named here anyway, mirroring relay-handlers.ts's own `create` handler,
+          // rather than a non-null assertion that would crash instead of refuse.
+          const reason = cls.kind === "malformed-signed" ? cls.reason : "identity: not a chain-valid founding self-grant.";
+          throw new Error(`share: ${args["record"]} carries no live signed founding self-grant to share (${reason}).`);
+        }
+
+        const client = relayClient(relay);
+        // IDEMPOTENT RE-SHARE: bindings key on `recordId`, one file per id (sync-state.ts), so a
+        // second `zettel_share` for the same record finds its own binding and mints nothing new
+        // -- `onShared` fires ONLY the first time, when a binding is actually born.
+        let binding = loadBinding(sync.syncRoot, recordId);
+        if (binding === null) {
+          const created = await client.create({ base: baseJson, founding: { name: founding.name, json: founding.json } });
+          if (created.status !== 201 && created.status !== 200) {
+            const body = created.body as { readonly error?: string };
+            throw new Error(
+              `share: the relay refused to create the mailbox (${created.status}): ` +
+              (body.error ?? JSON.stringify(created.body)),
+            );
+          }
+          binding = { recordId, relay, dir, collisions: [], pendingInvites: [] };
+          saveBinding(sync.syncRoot, binding);
+          sync.onShared?.(binding);
+        }
+
+        const report = await syncOnce({ binding, client, keysRoot: identity.keysRoot, syncRoot: sync.syncRoot });
+        return JSON.stringify({ recordId, relay, pushed: report.pushed });
       });
     },
   },

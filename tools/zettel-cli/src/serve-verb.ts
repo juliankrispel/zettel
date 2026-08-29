@@ -11,7 +11,7 @@ import { defaultKeysRoot } from "./keystore.ts";
 import { grantAtDoor } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
-import { classifyRecord } from "@zettel/collaboration";
+import { classifyRecord, recordIdOf } from "@zettel/collaboration";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
@@ -27,7 +27,7 @@ import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 import { versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
-import { listBindings, syncRootDefault, type SyncBinding } from "./sync-state.ts";
+import { listBindings, loadBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
 //
@@ -236,32 +236,6 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // writes to a signed record all sign with keys from the SAME root from here on.
   const keysRoot = opts.keysRoot ?? defaultKeysRoot(opts.env ?? process.env);
   const custody = custodyHandlers(heldRoot, { keysRoot });
-  const tools = zettelTools(custody, { keysRoot });
-  // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
-  // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
-  // `XDG_DATA_HOME` must resolve the same way on both sides of this process, or the grant
-  // resolver below and the router would disagree about a held record's identity.
-  const heldRootReal = realpathSync(heldRoot);
-  // THE GRANT DOOR'S OWN RESOLVER (spec §3a, §7). `grantAtDoor`'s curried shape
-  // (`grantAtDoor(ctx, keysRoot)`, tools/zettel-cli/src/identity-door.ts) takes no ctx at CALL
-  // time -- unlike the MCP handler, which the router hands a live ctx on every request -- so its
-  // `{ resolveDir }` has to be built HERE, before the router even exists. A small, standalone
-  // mirror of what the router's own `lookUp`/`custodyOf` do internally (butler's serve.ts):
-  // duplication accepted here because a grant is rare, human-paced traffic, not a hot path, and
-  // re-walking both the configured roots and the held root on every call keeps this resolver
-  // honest about the SAME shelf the router itself serves. Never throws: an unreadable root
-  // resolves to "no such record" here rather than surfacing a roots-config problem through the
-  // grant door -- `serveRoots`'s own live-roots handling is the place that problem is reported.
-  const grantCtx = {
-    resolveDir: (name: string): { readonly dir: string } | null => {
-      try {
-        const found = resolveShelfName(shelve(scan([...roots, heldRootReal]).docs), name);
-        return found.kind === "one" ? { dir: found.doc.path } : null;
-      } catch {
-        return null;
-      }
-    },
-  };
 
   // THE HOST SYNC ENGINE (spec §4): runs inside `zettel serve`, per bound record. Sync state —
   // relay URL, recordId <-> local dir binding, collisions — lives under `syncRoot`, never inside
@@ -270,6 +244,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   //     write that lands through THIS process's own `POST /txn` door pushes to the relay.
   //   - the relay's own SSE, one subscription per bound record — an event fetches (through the
   //     door, never a raw write) and reconciles both directions again on every (re)connect.
+  //
+  // Defined BEFORE `tools` (unlike earlier slices of this file) so `zettel_share`'s own
+  // `onShared` hook — task 5 — can be wired straight to `subscribeSse` below: a record shared
+  // MID-RUN gains its live receive subscription immediately, not only on the next boot.
   const syncRoot = opts.syncRoot ?? syncRootDefault;
   const runSync = async (binding: SyncBinding): Promise<void> => {
     try {
@@ -280,8 +258,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     }
   };
   // Bindings are looked up FRESH on every write, never cached at boot — a binding created after
-  // this process started (a future `zettel sync bind`, run while `zettel serve` keeps going) must
-  // still push on its very next local write, not only after a restart.
+  // this process started (a `zettel_share` mid-run, task 5) must still push on its very next
+  // local write, not only after a restart.
   const bindingForDir = (dir: string): SyncBinding | null => {
     const target = resolvePath(dir);
     return listBindings(syncRoot).find((b) => resolvePath(b.dir) === target) ?? null;
@@ -302,11 +280,12 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     return decision;
   };
 
-  // ONE SSE SUBSCRIPTION PER BOUND RECORD, opened for whatever bindings exist at boot (spec §4's
-  // "an SSE subscription per bound record"). A binding created later starts pushing on its own
-  // next local write (see `bindingForDir` above) but only gains its RECEIVE side on the next
-  // `zettel serve` start — an accepted scope limit for this slice, not a silent gap: nothing here
-  // claims to hot-register a subscription for a binding minted after boot.
+  // ONE SSE SUBSCRIPTION PER BOUND RECORD (spec §4's "an SSE subscription per bound record") —
+  // opened for whatever bindings exist at boot (the loop below), AND for any binding
+  // `zettel_share` (task 5) mints mid-run via the `onShared` hook passed into `zettelTools`
+  // below: both call this SAME function, so a share created after boot gains its receive side
+  // immediately, with no restart required, closing the scope limit an earlier slice of this file
+  // named here.
   const sseAborts: AbortController[] = [];
   const subscribeSse = (binding: SyncBinding): void => {
     const controller = new AbortController();
@@ -351,6 +330,33 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
   for (const binding of listBindings(syncRoot)) subscribeSse(binding);
 
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot, onShared: subscribeSse });
+  // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
+  // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
+  // `XDG_DATA_HOME` must resolve the same way on both sides of this process, or the grant
+  // resolver below and the router would disagree about a held record's identity.
+  const heldRootReal = realpathSync(heldRoot);
+  // THE GRANT DOOR'S OWN RESOLVER (spec §3a, §7). `grantAtDoor`'s curried shape
+  // (`grantAtDoor(ctx, keysRoot)`, tools/zettel-cli/src/identity-door.ts) takes no ctx at CALL
+  // time -- unlike the MCP handler, which the router hands a live ctx on every request -- so its
+  // `{ resolveDir }` has to be built HERE, before the router even exists. A small, standalone
+  // mirror of what the router's own `lookUp`/`custodyOf` do internally (butler's serve.ts):
+  // duplication accepted here because a grant is rare, human-paced traffic, not a hot path, and
+  // re-walking both the configured roots and the held root on every call keeps this resolver
+  // honest about the SAME shelf the router itself serves. Never throws: an unreadable root
+  // resolves to "no such record" here rather than surfacing a roots-config problem through the
+  // grant door -- `serveRoots`'s own live-roots handling is the place that problem is reported.
+  const grantCtx = {
+    resolveDir: (name: string): { readonly dir: string } | null => {
+      try {
+        const found = resolveShelfName(shelve(scan([...roots, heldRootReal]).docs), name);
+        return found.kind === "one" ? { dir: found.doc.path } : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+
   const server = serveRoots(() => readRootsChecked(opts), {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
@@ -375,6 +381,17 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // directory walk, and correctness over caching: a cached answer could go stale exactly when a
     // birth or a grant just landed.
     signedOf: (dir: string) => classifyRecord(readDir(dir).txns).kind !== "unsigned",
+    // THE `sync` BLOCK (spec §9, task 5): the real implementation behind `ServeOptions.syncOf`'s
+    // type-only injection — the SAME shape `zettel_list_records`'s own `syncBlockFor`
+    // (mcp-tools.ts) answers with, `null` for a record with no binding rather than an omitted
+    // field, since the router's own fold (above) is what decides omission vs. inclusion.
+    syncOf: (dir: string) => {
+      const recordId = recordIdOf(readDir(dir).txns);
+      if (recordId === null) return null;
+      const binding = loadBinding(syncRoot, recordId);
+      if (binding === null) return null;
+      return { relay: binding.relay, recordId: binding.recordId, pending: [], collisions: binding.collisions.map((c) => c.name) };
+    },
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one
     // click after the shelf did its job. The per-document seat first, since that is the one this

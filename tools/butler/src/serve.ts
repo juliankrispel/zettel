@@ -119,6 +119,26 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    */
   readonly signedOf?: (dir: string) => boolean;
   /**
+   * The `sync` block (spec §9) for a record at `dir` on this host's shelf — relay, recordId,
+   * pending (Task 6 fills this in; the field ships now so its shape is stable), and collision
+   * names. Injected like `signedOf`, and for the same law: resolving a record's `recordId` needs
+   * `@zettel/collaboration`'s `recordIdOf`, and its binding lives in `sync-state.ts`'s
+   * `loadBinding` — both zettel-cli concerns this zero-dependency relay must not import. The real
+   * implementation (`mcp-tools.ts`'s own `syncBlockFor`, the same shape `zettel_list_records`
+   * answers with) is wired in `serve-verb.ts`'s `cmdServe`.
+   *
+   * `null` for a record with no binding — the hook itself always answers SOMETHING (never
+   * `undefined`), so this router's own fold ("was a hook even injected" vs. "did it answer with a
+   * binding") stays two honest questions instead of one ambiguous one. Absent hook, absent
+   * `sync` key altogether — the same present-or-omitted contract `signedOf` already keeps.
+   */
+  readonly syncOf?: (dir: string) => {
+    readonly relay: string;
+    readonly recordId: string;
+    readonly pending: readonly string[];
+    readonly collisions: readonly string[];
+  } | null;
+  /**
    * The relay's mailboxes (spec §3, the Kasten sync design) — injected exactly like
    * `custody`/`mcp`/`grantAtDoor`, and for the same law: gating a posted transaction against a
    * mailbox's own chain validity needs `@zettel/collaboration`'s `classifyRecord`, which this
@@ -595,13 +615,20 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     if (pathname === RECORDS) {
       if (req.method === "GET") {
         const signedOf = opts.signedOf;
+        const syncOf = opts.syncOf;
         const entries = refreshed().docs.map((doc) => {
           const base = custodyOf(doc.path) === "held"
             ? { name: doc.name, custody: "held" as const }
             : { name: doc.name, custody: "file" as const, dir: doc.path };
           // signed OMITTED (not `signed: false`) when no hook was injected -- byte-identical to
           // every pre-M2 caller/test. See `ServeOptions.signedOf`.
-          return signedOf === undefined ? base : { ...base, signed: signedOf(doc.path) };
+          const withSigned = signedOf === undefined ? base : { ...base, signed: signedOf(doc.path) };
+          // sync OMITTED both when no hook was injected AND when the hook answers `null` (no
+          // binding for this record) -- same present-or-omitted contract as `signed`. See
+          // `ServeOptions.syncOf`.
+          if (syncOf === undefined) return withSigned;
+          const sync = syncOf(doc.path);
+          return sync === null ? withSigned : { ...withSigned, sync };
         });
         return sendJson(res, 200, JSON.stringify(entries));
       }
