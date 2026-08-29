@@ -10,7 +10,7 @@ import { blockReading, bodyReadings, renderBody, renderThreads, type BlockReadin
 import { findReadings, renderFindText } from "./find.ts";
 import { requireHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
-import { grantAtDoor, revokeAtDoor, writeAtDoor } from "./identity-door.ts";
+import { grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { keyFor } from "./keystore.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce } from "./sync-engine.ts";
@@ -236,11 +236,13 @@ export const zettelTools = (
   sync?: {
     readonly syncRoot: string;
     readonly onShared?: (binding: SyncBinding) => void;
-    /** I1 (final review): fired after a write actually LANDS through `writeAtDoor`/`grantAtDoor`
-     *  — `serve-verb.ts`'s real wiring is the SAME `bindingForDir` + `queueMicrotask(runSync)`
-     *  shape `wrappedAcceptTxn` (`POST /txn`'s own doorbell) already uses, so an MCP write now
-     *  rings the identical bell a raw wire write always has. */
-    readonly onWrote?: (dir: string) => void;
+    /** I1 (final review), widened task 6 (spec §6): fired after a write actually LANDS through
+     *  `writeAtDoor`/`grantAtDoor`, naming the file(s) written and the provenance — always
+     *  `"door"` here, since every MCP write is a door write, never a sync fetch. `serve-verb.ts`'s
+     *  real wiring is the SAME `bindingForDir` + `queueMicrotask(runSync)` shape
+     *  `wrappedAcceptTxn` (`POST /txn`'s own doorbell) already uses for its `"door"` arm, so an
+     *  MCP write now rings the identical bell a raw wire write always has. */
+    readonly onLanded?: OnLanded;
   },
 ): readonly McpTool[] => [
   {
@@ -730,7 +732,7 @@ export const zettelTools = (
       // through `found`), so that branch is reachable there and merely redundant, never wrong, here.
       const entry = found(ctx, record);
       return withLock(entry.dir, () => {
-        const result = grantAtDoor(ctx, identity.keysRoot, sync && { onWrote: sync.onWrote })({ record, seat, grantee, key: keyArg });
+        const result = grantAtDoor(ctx, identity.keysRoot, sync && { onLanded: sync.onLanded })({ record, seat, grantee, key: keyArg });
         if (!result.ok) throw new Error(result.refusal);
         return result.receipt;
       });

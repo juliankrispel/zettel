@@ -14,6 +14,19 @@ import { loadBinding } from "./sync-state.ts";
 // `zettel_grant` here and (Task 7) the butler's `POST /.well-known/zettel/records/grant` route:
 // "two doors, one law," not two independently-drifting refusal ladders.
 
+// THE ONE BELL (task 6, spec §6): every producer of a locally-landed write rings this SAME
+// `OnLanded` hook, naming which door it came through. `"door"` is every write THIS host's own
+// keystore signed and landed — `writeAtDoor`, `grantAtDoor`, and `POST /txn`'s own
+// `wrappedAcceptTxn` (serve-verb.ts). `"sync"` is a file the host's own sync engine FETCHED from
+// a relay (serve-verb.ts's `runSync` wrapper, over `syncOnce`'s own `report.fetched`) — never
+// minted at this door, so `writeAtDoor`/`grantAtDoor` never ring it themselves. The provenance is
+// what lets a consumer (serve-verb.ts's own outbound push, today; dispatch, Task 7) tell "I just
+// wrote this" from "I just learned this landed somewhere else" — the two have opposite obligations
+// (a door write must propagate outward; a sync fetch must NOT be re-pushed back to where it came
+// from, or every fetch becomes a push in a loop).
+export type Provenance = "door" | "sync";
+export type OnLanded = (dir: string, files: readonly string[], provenance: Provenance) => void;
+
 /** Every key chain-valid-authorized for `seat` in this record, or `[]` when the record carries
  *  no live trust chain to consult at all — unsigned, or a broken/malformed signed chain; neither
  *  has an `authorized` map, so nothing is ever authorized against it. */
@@ -71,12 +84,12 @@ export const writeAtDoor = (
   seat: string,
   txns: readonly TxnFile[],
   identity?: { readonly keysRoot: string },
-  sync?: { readonly syncRoot: string; readonly onWrote?: (dir: string) => void },
+  sync?: { readonly syncRoot: string; readonly onLanded?: OnLanded },
 ): void => {
   const cls = classifyRecord(txns);
   if (cls.kind === "unsigned") {
     writeTxn(dir, file);
-    sync?.onWrote?.(dir);
+    sync?.onLanded?.(dir, [file.name], "door");
     return;
   }
   const seatKey = identity === undefined ? null : keyFor(seat, identity.keysRoot);
@@ -106,7 +119,7 @@ export const writeAtDoor = (
   }
 
   writeTxn(dir, signed);
-  sync?.onWrote?.(dir);
+  sync?.onLanded?.(dir, [signed.name], "door");
 };
 
 export interface GrantArgs {
@@ -215,7 +228,7 @@ export const grantAtDoor = (
   // restart happened. Optional and additive, exactly like `writeAtDoor`'s own `sync` param: every
   // caller that passes none (every pre-existing test, and any grant door with no sync root
   // configured) sees byte-identical behavior to before this fix.
-  sync?: { readonly onWrote?: (dir: string) => void },
+  sync?: { readonly onLanded?: OnLanded },
 ) => (args: GrantArgs): GrantResult => {
   const entry = ctx.resolveDir(args.record);
   if (entry === null) return { ok: false, refusal: `no record named ${JSON.stringify(args.record)} on this shelf` };
@@ -295,7 +308,7 @@ export const grantAtDoor = (
     granterKey.privateKeyPem,
   );
   writeTxn(dir, signed);
-  sync?.onWrote?.(dir);
+  sync?.onLanded?.(dir, [signed.name], "door");
   return { ok: true, receipt: JSON.stringify({ granted: grantee, by: granter }) };
 };
 

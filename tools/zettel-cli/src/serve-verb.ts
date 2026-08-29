@@ -8,7 +8,7 @@ import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
-import { checkGrantRules, grantAtDoor } from "./identity-door.ts";
+import { checkGrantRules, grantAtDoor, type OnLanded } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
 import { classifyRecord, recordIdOf } from "@zettel/collaboration";
@@ -81,6 +81,18 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
    *  inviter host that writes nothing and receives no SSE txn frame — a join posts no txn, so it
    *  emits no SSE event either) is provable without a bare sleep. */
   readonly countersignPollMs?: number;
+  /** Task 6 (spec §6) test hook: fires on EVERY `onLanded` ring, door or sync, naming the
+   *  file(s) that landed and the provenance — the observable seam a test uses to prove both
+   *  producers ring (a door write, a synced fetch) without reaching into private state. This is
+   *  also where Task 7's dispatch consumer plugs in; today it is a stub — observing here, doing
+   *  nothing else. */
+  readonly onLandedObserved?: OnLanded;
+  /** Task 6 test hook: fires exactly when the outbound-push consumer QUEUES a push round for a
+   *  landing — the door arm only (never for `"sync"`), and only when the landed `dir` actually
+   *  has a sync binding to push through. This is the precise, mechanism-level proof the
+   *  provenance gate exists — decoupled from whatever the relay's own manifest diff would or
+   *  would not have re-sent, which stays a no-op for a just-fetched file regardless of the gate. */
+  readonly onPushObserved?: (dir: string) => void;
 }
 
 /** A running server, and the one way to stop it. */
@@ -378,6 +390,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     try {
       const report = await syncOnce({ binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot });
       opts.onSyncDone?.(fresh.dir, report);
+      // PRODUCER 2 (task 6, spec §6): a file this round FETCHED (never minted at this door — see
+      // sync-engine.ts's own door comment) rings the SAME `onLanded` bell a door write rings,
+      // provenance `"sync"` — only when something actually landed, so an empty round (nothing new
+      // either direction) stays silent, exactly like an empty push never rang the old `onWrote`.
+      if (report.fetched.length > 0) onLanded(fresh.dir, report.fetched, "sync");
     } catch (err) {
       log(`sync: ${fresh.recordId} — ${(err as Error).message}`);
     }
@@ -390,24 +407,39 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const target = resolvePath(dir);
     return listBindings(syncRoot).find((b) => resolvePath(b.dir) === target) ?? null;
   };
-  // THE DOORBELL, ONE MECHANISM, THREADED TO EVERY WRITE DOOR (I1, final review). Before this it
-  // fired from exactly one place -- `POST /txn`'s own success path below -- so `writeAtDoor` (the
-  // path EVERY MCP write tool takes) and `grantAtDoor` (`zettel_grant`) wrote straight to disk and
-  // returned: an agent host that only speaks MCP propagated nothing, ever, until an unrelated raw
-  // `POST /txn` or a restart happened. Scheduled as a microtask rather than awaited: every caller
-  // of this (the door below, `writeAtDoor`, `grantAtDoor`) writes SYNCHRONOUSLY just before
-  // calling it, so a microtask queued here runs only once that write has actually landed on disk —
-  // after which `runSync`'s own `readDir` sees it. Fire-and-forget by design: none of these doors'
-  // own responses should wait on a relay round-trip, and a push failure is logged, never thrown
-  // back at the writer (its write already succeeded locally, which is the truth that matters).
-  const onWrote = (dir: string): void => {
-    const binding = bindingForDir(dir);
-    if (binding !== null) queueMicrotask(() => { void runSync(binding); });
+  // THE ONE BELL, TWO PRODUCERS, PROVENANCE-GATED CONSUMERS (task 6, spec §6). Before this it was
+  // `onWrote(dir)` -- a single-arm doorbell that ONLY the door side ever rang (I1, final review):
+  // `writeAtDoor` (the path EVERY MCP write tool takes), `grantAtDoor` (`zettel_grant`), and
+  // `POST /txn`'s own success path below, all writing SYNCHRONOUSLY just before ringing it, so a
+  // push queued here runs only once that write has actually landed on disk. `onLanded` widens this
+  // to a second producer -- `runSync` above, ringing `"sync"` after a fetch actually lands -- so a
+  // later consumer (dispatch, Task 7) can react to EITHER kind of landing. The one EXISTING
+  // consumer, the outbound push below, stays door-only ON PURPOSE: a file this host just fetched
+  // FROM the relay is already there: pushing it back is at best a no-op round-trip and at worst
+  // the loop this gate exists to forbid, and provenance is exactly what lets a consumer tell "I
+  // just wrote this" from "I just learned this landed somewhere else."
+  //
+  // Fire-and-forget by design, same as before: none of these doors' own responses should wait on
+  // a relay round-trip, and a push failure is logged, never thrown back at the writer (its write
+  // already succeeded locally, which is the truth that matters).
+  const onLanded: OnLanded = (dir, files, provenance) => {
+    // CONSUMER — OUTBOUND PUSH, DOOR ARM ONLY. Preserves I1's exact push shape
+    // (`bindingForDir` + `queueMicrotask(runSync)`) for `"door"`; never fires it for `"sync"`.
+    if (provenance === "door") {
+      const binding = bindingForDir(dir);
+      if (binding !== null) {
+        opts.onPushObserved?.(dir);
+        queueMicrotask(() => { void runSync(binding); });
+      }
+    }
+    // CONSUMER — DISPATCH (stub, task 6; filled in Task 7). Observable via the test hook below so
+    // this task's seam test can prove both arms ring without reaching into private state.
+    opts.onLandedObserved?.(dir, files, provenance);
   };
   const doorAcceptTxn = acceptTxn(keysRoot);
   const wrappedAcceptTxn: NonNullable<ServeOptions["acceptTxn"]> = (docDir, name, body) => {
     const decision = doorAcceptTxn(docDir, name, body);
-    if (decision.ok) onWrote(docDir);
+    if (decision.ok) onLanded(docDir, [name], "door");
     return decision;
   };
 
@@ -479,7 +511,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
   for (const binding of listBindings(syncRoot)) subscribeSse(binding);
 
-  const tools = zettelTools(custody, { keysRoot }, { syncRoot, onShared: subscribeSse, onWrote });
+  const tools = zettelTools(custody, { keysRoot }, { syncRoot, onShared: subscribeSse, onLanded });
   // Realpathed AFTER custody's construction, which already `mkdirSync`s heldRoot -- mirrors
   // `serveRoots`'s own realpath of the held root (butler's serve.ts): a symlinked
   // `XDG_DATA_HOME` must resolve the same way on both sides of this process, or the grant
@@ -518,7 +550,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     acceptTxn: wrappedAcceptTxn,
     // THE GRANT DOOR (spec §3a, §7): the SAME `grantAtDoor` `zettel_grant`'s MCP tool calls,
     // curried over this process's own resolver above -- "two doors, one law."
-    grantAtDoor: grantAtDoor(grantCtx, keysRoot, { onWrote }),
+    grantAtDoor: grantAtDoor(grantCtx, keysRoot, { onLanded }),
     // THE `signed` FLAG (spec §7, final-review M2): the real implementation behind
     // `ServeOptions.signedOf`'s type-only injection. SAME test `zettel_list_records` already
     // answers with (mcp-tools.ts) -- `!== "unsigned"` rather than `=== "signed"` so a
