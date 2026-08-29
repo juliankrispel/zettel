@@ -115,7 +115,12 @@ both paths must land on the same answers:
 
 **Path A — bind succeeds, claim taken (today's path).** Bind 9388, then
 `claimServer` says taken and the standing note's origin answers the handshake.
-Today this refuses; under § 5 it **adopts**. If the standing host answers on a
+Today this refuses; under § 5 it **adopts**. One guard, ruled during
+implementation (2026-08-30): adoption requires the answered epoch to differ
+from this process's own — a stale note naming the very port this invocation
+just bound makes the handshake reach our own listener, and a server must
+never adopt itself; epoch equality proves the note stale and falls through to
+the takeover path. If the standing host answers on a
 *different* port than the one just bound (an old ephemeral host still running,
 or a `serve.json` edit while the old host lives), adoption still wins — one
 host per person is the invariant, and the live one is the person's host — and
