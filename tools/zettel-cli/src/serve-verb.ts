@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,7 +8,7 @@ import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot } from "./keystore.ts";
-import { grantAtDoor } from "./identity-door.ts";
+import { checkGrantRules, grantAtDoor } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
 import { classifyRecord, recordIdOf } from "@zettel/collaboration";
@@ -27,7 +27,8 @@ import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 import { versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
-import { listBindings, loadBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
+import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
+import { pendingSeatsFor } from "./invite.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE.
 //
@@ -249,13 +250,114 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // `onShared` hook — task 5 — can be wired straight to `subscribeSse` below: a record shared
   // MID-RUN gains its live receive subscription immediately, not only on the next boot.
   const syncRoot = opts.syncRoot ?? syncRootDefault;
-  const runSync = async (binding: SyncBinding): Promise<void> => {
+
+  // THE COUNTERSIGN LOOP (spec §6): "the inviter's host, on seeing the join-request (SSE while
+  // online, catch-up poll otherwise), verifies the token against its stored hash, re-checks §3a,
+  // signs a real grant txn with the inviter's own key, and pushes it." The joins box carries no
+  // dedicated SSE event (only landed TXN names do, `relayEventFrame`, butler's serve.ts) -- so
+  // this polls the relay's `GET .../joins` on the SAME cadence `runSync` already runs on (every
+  // doorbell, every SSE reconnect, every SSE txn frame), which is honest and test-drivable with no
+  // timer of its own: a no-op fast path (`pendingInvites.length === 0`) makes this free for every
+  // binding that has never minted an invite.
+  //
+  // SIGNS WITH THE RECORD'S FOUNDER KEY, always -- not "whoever originally minted the invite" (the
+  // binding's own `pendingInvites` shape, fixed by task 4, carries only `{seat, tokenHash}`, no
+  // granter). This is sound, not a shortcut: the founder is exempt from §3a's rank rule (identity.ts
+  // FOUNDER_EXEMPT_NOTE), so a founder-held key can complete ANY grant that already passed the
+  // mint-time §3a check (rank was checked against the ACTUAL granter then; the founder's own grant
+  // is unconditionally rank-valid now) -- `zettel_invite` itself refuses to mint at all unless this
+  // exact host already holds the founder's own key, so a mint that succeeds is a countersign this
+  // loop can always complete once the invitee redeems it.
+  const runCountersign = async (binding: SyncBinding): Promise<void> => {
+    if (binding.pendingInvites.length === 0) return;
     try {
-      const report = await syncOnce({ binding, client: relayClient(binding.relay), keysRoot, syncRoot });
-      opts.onSyncDone?.(binding.dir, report);
+      const client = relayClient(binding.relay);
+      const res = await client.listJoins(binding.recordId);
+      if (res.status !== 200) return;
+      const { joins } = res.body as { readonly joins: readonly { readonly body: unknown }[] };
+
+      let remaining = binding.pendingInvites;
+      // The hashes this ROUND itself discards -- tracked separately from `remaining` so the final
+      // save below can MERGE against whatever the freshest on-disk binding holds (see comment
+      // there), rather than overwrite it with this round's own possibly-stale snapshot.
+      const discardedHashes: string[] = [];
+      for (const entry of joins) {
+        const body = entry.body as { readonly token?: unknown; readonly seat?: unknown; readonly pubkey?: unknown };
+        if (typeof body.token !== "string" || typeof body.seat !== "string" || typeof body.pubkey !== "string") {
+          continue; // a claim, not a truth (spec §6/§3) -- a malformed one is simply ignored
+        }
+        const hash = createHash("sha256").update(body.token).digest("hex");
+        // Matched on BOTH the token hash AND the promised seat -- the token hash alone identifies
+        // OUR invite, but trusting the relay-carried `seat` blindly would let a redemption rebind
+        // an intercepted token to a DIFFERENT (higher-privilege) seat name than the one this host
+        // actually promised at mint time. `possession is identity` (spec §6) means possessing the
+        // TOKEN authorizes exactly the seat this host bound to it, never whatever seat a posted
+        // claim happens to say.
+        const match = remaining.find((p) => p.tokenHash === hash && p.seat === body.seat);
+        if (match === undefined) continue; // no match -- ignore (claims, not truths)
+
+        const { txns } = readDir(binding.dir);
+        const cls = classifyRecord(txns);
+        if (cls.kind !== "signed") continue;
+        // RE-RUN §3a (spec §6): the record may have changed since mint (a revoke, another grant).
+        const check = checkGrantRules(cls, cls.founder, body.seat, [body.pubkey]);
+        if (!check.ok) { log(`countersign: ${check.refusal}`); continue; }
+
+        // SIGN THE GRANT EXACTLY AS `grantAtDoor` DOES -- reused, not re-derived. `ctx.resolveDir`
+        // is trivial here: this loop already knows the exact directory, no shelf-name lookup
+        // needed.
+        const result = grantAtDoor(
+          { resolveDir: () => ({ dir: binding.dir }) }, keysRoot,
+        )({ record: binding.recordId, seat: cls.founder, grantee: body.seat, key: body.pubkey });
+        if (!result.ok) { log(`countersign: ${result.refusal}`); continue; }
+
+        // SINGLE-USE: discard the stored hash so a second redemption of the same blob (a fresh
+        // key, or a replay) finds nothing left to match.
+        remaining = remaining.filter((p) => p !== match);
+        discardedHashes.push(match.tokenHash);
+      }
+      if (discardedHashes.length > 0) {
+        // MERGED AGAINST THE FRESHEST ON-DISK BINDING (task 6, same class of fix as
+        // sync-engine.ts's own `syncOnce`): a concurrent `zettel_invite` may have appended a
+        // DIFFERENT seat's pendingInvite while this round's `listJoins` round-trip was in flight —
+        // removing ONLY the hashes this round itself discarded (never overwriting the whole array
+        // with this round's own stale snapshot) means that concurrent addition survives.
+        const discarded = new Set(discardedHashes);
+        const latest = loadBinding(syncRoot, binding.recordId) ?? binding;
+        const mergedPending = latest.pendingInvites.filter((p) => !discarded.has(p.tokenHash));
+        saveBinding(syncRoot, { ...latest, pendingInvites: mergedPending });
+        // PUSH THE NEWLY-LANDED GRANT(S) immediately, rather than waiting for the next doorbell/
+        // SSE tick -- the same relay round-trip `runSync` performs, called directly (not through
+        // `runSync`, which would re-enter this function for no reason: `mergedPending` already
+        // reflects every discard this round).
+        const report = await syncOnce({
+          binding: { ...latest, pendingInvites: mergedPending }, client, keysRoot, syncRoot,
+        });
+        opts.onSyncDone?.(binding.dir, report);
+      }
     } catch (err) {
-      log(`sync: ${binding.recordId} — ${(err as Error).message}`);
+      log(`countersign: ${binding.recordId} — ${(err as Error).message}`);
     }
+  };
+
+  // RELOADED FRESH, never trusting the caller's own copy: `subscribeSse` below captures ONE
+  // `binding` object at subscribe-time and reuses it for every reconnect and every SSE tick for
+  // the life of that subscription — without this reload, `runCountersign`'s own `saveBinding` (a
+  // discard, once a grant lands) would never be visible to that SAME closure's NEXT call, and a
+  // long-lived SSE connection would keep re-matching an already-countersigned claim on every
+  // subsequent tick (harmless to chain validity — a same-key re-grant is not a conflict — but not
+  // single-use, which is the property spec §6 promises). `bindingForDir`'s own callers already
+  // reload fresh (doc comment below), so this is a no-op re-read there and the ONLY fix where it
+  // actually matters.
+  const runSync = async (binding: SyncBinding): Promise<void> => {
+    const fresh = loadBinding(syncRoot, binding.recordId) ?? binding;
+    try {
+      const report = await syncOnce({ binding: fresh, client: relayClient(fresh.relay), keysRoot, syncRoot });
+      opts.onSyncDone?.(fresh.dir, report);
+    } catch (err) {
+      log(`sync: ${fresh.recordId} — ${(err as Error).message}`);
+    }
+    await runCountersign(fresh);
   };
   // Bindings are looked up FRESH on every write, never cached at boot — a binding created after
   // this process started (a `zettel_share` mid-run, task 5) must still push on its very next
@@ -386,11 +488,15 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // (mcp-tools.ts) answers with, `null` for a record with no binding rather than an omitted
     // field, since the router's own fold (above) is what decides omission vs. inclusion.
     syncOf: (dir: string) => {
-      const recordId = recordIdOf(readDir(dir).txns);
+      const { txns } = readDir(dir);
+      const recordId = recordIdOf(txns);
       if (recordId === null) return null;
       const binding = loadBinding(syncRoot, recordId);
       if (binding === null) return null;
-      return { relay: binding.relay, recordId: binding.recordId, pending: [], collisions: binding.collisions.map((c) => c.name) };
+      return {
+        relay: binding.relay, recordId: binding.recordId,
+        pending: pendingSeatsFor(txns, binding.pendingInvites), collisions: binding.collisions.map((c) => c.name),
+      };
     },
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one

@@ -1,9 +1,10 @@
 import {
-  classifyRecord, envelopeOf, FOUNDER_EXEMPT_NOTE, nextCounterFor, parseAnyTxn, signTxnFile, txnToJson,
+  classifyRecord, envelopeOf, FOUNDER_EXEMPT_NOTE, nextCounterFor, parseAnyTxn, recordIdOf, signTxnFile, txnToJson,
   type RecordClass, type TxnFile,
 } from "@zettel/collaboration";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { keyFor } from "./keystore.ts";
+import { loadBinding } from "./sync-state.ts";
 
 // KASTEN SIGNS AT THE DOOR (spec §4, §5, §7). `writeAtDoor` is the one place mcp-tools.ts's
 // write tools route their mint(s) through instead of calling doc-io's `writeTxn` directly.
@@ -24,6 +25,32 @@ const authorizedKeysFor = (cls: RecordClass, seat: string): readonly string[] =>
 export const noKeySentence = (seat: string): string =>
   `${seat} holds no granted key in this record; ask a member to zettel_grant one`;
 
+// THE VERBATIM PENDING SENTENCE (spec §6, Julian's binding amendment): "the pending state is
+// visible and honest, not a spinner." A defect if paraphrased anywhere it fires.
+export const pendingSentence = (granterSeat: string): string =>
+  `your join is pending — ${granterSeat} has not countersigned yet; if it never lands, redeem the ` +
+  "invite again (a flooded relay join box drops the oldest claims)";
+
+// UPGRADES `noKeySentence` when the true cause is a redeemed-but-not-yet-countersigned invite
+// (spec §6), rather than "nobody ever invited this seat at all." Deliberately does NOT import
+// invite.ts (which itself imports `checkGrantRules` from THIS file) — importing it back here
+// would be a cycle, so the small "is this seat's own pending claim still unmatched" test is
+// inlined instead of shared as `pendingSeatsFor` (invite.ts's own copy, used by the LISTINGS
+// side, which has no such constraint). `sync` is optional and additive, exactly like `identity`:
+// a caller with no sync root gets today's bare `noKeySentence`, byte-identical to before.
+const pendingSentenceIfJoined = (
+  cls: SignedRecordClass, seat: string, txns: readonly TxnFile[], sync?: { readonly syncRoot: string },
+): string | undefined => {
+  if (sync === undefined) return undefined;
+  const recordId = recordIdOf(txns);
+  if (recordId === null) return undefined;
+  const binding = loadBinding(sync.syncRoot, recordId);
+  if (binding === null) return undefined;
+  if ((cls.authorized.get(seat) ?? []).length > 0) return undefined; // already granted -- not pending
+  if (!binding.pendingInvites.some((p) => p.seat === seat)) return undefined;
+  return pendingSentence(cls.founder);
+};
+
 // THE WRITE DOOR (spec §4/§5). `txns` is the SAME bytes the caller's own `clientFor` already
 // read via `readDir` to build its `Client` — classification is a pure in-memory fold over data
 // already read, never a second `readDir`. An unsigned record's write is unchanged: today's
@@ -32,12 +59,19 @@ export const noKeySentence = (seat: string): string =>
 // key is already `authorized` in the record's own trust chain — in which case the file is
 // signed with that key (the founding-self-grant-free form: no `grant`, an ordinary write) before
 // `writeTxn` ever sees it, so it passes `writeTxn`'s `tv:0`-into-signed choke as `tv:1`.
+//
+// `sync` (spec §6, task 6): optional and additive, exactly like `identity` — every caller that
+// passes none sees today's bare `noKeySentence` on refusal, byte-identical to before this task.
+// `serve-verb.ts`'s real wiring passes it (via `mcp-tools.ts`'s `zettelTools`), so a seat that
+// redeemed an invite but has not yet been countersigned reads the honest pending sentence instead
+// of the generic "nobody granted you anything" one.
 export const writeAtDoor = (
   dir: string,
   file: TxnFile,
   seat: string,
   txns: readonly TxnFile[],
   identity?: { readonly keysRoot: string },
+  sync?: { readonly syncRoot: string },
 ): void => {
   const cls = classifyRecord(txns);
   if (cls.kind === "unsigned") {
@@ -47,7 +81,8 @@ export const writeAtDoor = (
   const seatKey = identity === undefined ? null : keyFor(seat, identity.keysRoot);
   const authorizedKeys = authorizedKeysFor(cls, seat);
   if (seatKey === null || !authorizedKeys.includes(seatKey.publicKey)) {
-    throw new Error(noKeySentence(seat));
+    const pending = cls.kind === "signed" ? pendingSentenceIfJoined(cls, seat, txns, sync) : undefined;
+    throw new Error(pending ?? noKeySentence(seat));
   }
   writeTxn(dir, signTxnFile(file, { key: seatKey.publicKey }, seatKey.privateKeyPem));
 };

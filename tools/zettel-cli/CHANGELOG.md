@@ -10,6 +10,32 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.45.0
+
+- New MCP tools **`zettel_invite({ record, seat })`** and **`zettel_join({ blob, name? })`** (spec:
+  `docs/superpowers/specs/2026-08-29-kasten-sync-design.md` §6): invites over a shared record.
+  `zettel_invite` mints a one-time pasteable blob for `seat` to join — §3a is validated at MINT
+  time (rank, an already-bound seat, a self-grant), so a stranger never stands in the doorway at
+  redemption; the receipt carries the blob and the verbatim sentence "anyone holding this invite
+  can claim the seat &lt;seat&gt;; send it over a channel you trust". `zettel_join` redeems a blob:
+  fetches the shared record from its relay, lands it into a new held record (readable at once),
+  mints a local keypair for the promised seat, and posts the redeem claim to the relay's join box.
+  The seat is ungranted until the inviter's host countersigns (`zettel serve`'s sync loop, on
+  every doorbell/SSE tick, and at startup catch-up) — until then, write tools refuse with "your
+  join is pending — &lt;granter seat&gt; has not countersigned yet; if it never lands, redeem the
+  invite again (a flooded relay join box drops the oldest claims)", and `sync.pending` (now filled
+  in, was always `[]`) lists the seat. The pending state is derived from the record's own bytes
+  plus the posted join — nothing is stored or cleaned up. This slice's countersign loop signs with
+  the record's founder key (the founder is exempt from §3a's rank rule, so it can complete any
+  rank-valid invite); `zettel_invite` itself refuses to mint unless this exact host already holds
+  the founder's own key. Redemption is single-use: countersigning discards the stored token hash,
+  so a second redemption of the same blob is ignored.
+- Fixed a latent race in the sync engine: a long-lived SSE subscription's own `syncOnce` call used
+  to spread its ENTIRE (possibly long-stale) `SyncBinding` snapshot back to disk when persisting
+  its own `collisions` update, silently reverting any other field (e.g. a concurrently-minted
+  invite's `pendingInvites` entry) that had changed in the meantime. It now merges against the
+  freshest on-disk binding, updating only the field it actually owns.
+
 ## 0.44.0
 
 - New MCP tool **`zettel_share({ record, relay })`** (spec:

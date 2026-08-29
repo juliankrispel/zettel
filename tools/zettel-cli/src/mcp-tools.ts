@@ -1,17 +1,24 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
-  Client, classifyRecord, foundingTxnFile, loadDoc, recordIdOf, txnFromJson, type TxnFile,
+  Client, classifyRecord, foundingTxnFile, loadDoc, parseAnyTxn, recordIdOf, txnFromJson, type TxnFile,
 } from "@zettel/collaboration";
 import { readThreads, seatsInDoc } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
-import { readDir, withTxnMessage } from "./doc-io.ts";
+import { readDir, writeTxn, withTxnMessage } from "./doc-io.ts";
 import { blockReading, bodyReadings, renderBody, renderThreads, type BlockReading } from "./reading.ts";
 import { findReadings, renderFindText } from "./find.ts";
 import { requireHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
 import { grantAtDoor, writeAtDoor } from "./identity-door.ts";
+import { keyFor } from "./keystore.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce } from "./sync-engine.ts";
+import { acceptTxn } from "./txn-door.ts";
 import { loadBinding, saveBinding, type SyncBinding } from "./sync-state.ts";
+import {
+  joinHeldDir, mintInvite, parseInvite, pendingSeatsFor, redeemPayload, tokenHashOf,
+} from "./invite.ts";
 import type { CustodyHandlers } from "./custody.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
 
@@ -46,6 +53,13 @@ const asString = (args: Record<string, unknown>, key: string): string => {
   const v = args[key];
   if (typeof v !== "string" || v === "") throw new Error(`${key} is required: {"${key}": …}`);
   return v;
+};
+// `zettel_join`'s default held-record name when no `name` arg is given: the promised seat, made
+// filesystem/shelf-safe -- a slash seat's own convention (`cc/x`) would otherwise be read as a
+// nested path by `recordDirName`.
+const slugify = (seat: string): string => {
+  const s = seat.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return s === "" ? "invite" : s;
 };
 // Returns the Client alongside the SAME `txns` it was built from — WHOLE-SET, so a write door
 // can classify the record (signed/unsigned/malformed-signed, spec §2/§4) without a second
@@ -189,11 +203,15 @@ const syncBlockFor = (
   dir: string, sync: { readonly syncRoot: string } | undefined,
 ): { readonly relay: string; readonly recordId: string; readonly pending: readonly string[]; readonly collisions: readonly string[] } | undefined => {
   if (sync === undefined) return undefined;
-  const recordId = recordIdOf(readDir(dir).txns);
+  const { txns } = readDir(dir);
+  const recordId = recordIdOf(txns);
   if (recordId === null) return undefined;
   const binding = loadBinding(sync.syncRoot, recordId);
   if (binding === null) return undefined;
-  return { relay: binding.relay, recordId: binding.recordId, pending: [], collisions: binding.collisions.map((c) => c.name) };
+  return {
+    relay: binding.relay, recordId: binding.recordId,
+    pending: pendingSeatsFor(txns, binding.pendingInvites), collisions: binding.collisions.map((c) => c.name),
+  };
 };
 
 // EVERY `call` IS `async` ON PURPOSE: a refusal thrown before the first await must arrive as a
@@ -327,8 +345,8 @@ export const zettelTools = (
         // actual verb in a real refusal message.
         const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
         const reply = c.replyMarkdown(thread, text, "comment/mcp", Date.now(), seatsInDoc(c.doc));
-        writeAtDoor(dir, file, seat, txns, identity);
-        writeAtDoor(dir, reply, seat, txns, identity);
+        writeAtDoor(dir, file, seat, txns, identity, sync);
+        writeAtDoor(dir, reply, seat, txns, identity, sync);
         return receipt({ thread }, unverified);
       });
     },
@@ -354,7 +372,7 @@ export const zettelTools = (
         // vocabulary instead of a sentence naming this door and where a real handle is printed.
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reply", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        writeAtDoor(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, txns, identity);
+        writeAtDoor(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, txns, identity, sync);
         return receipt({ replied: thread }, unverified);
       });
     },
@@ -376,7 +394,7 @@ export const zettelTools = (
         // Client.append itself raises the M2.5 markdown-subset refusals (unsupported block/mark,
         // heading level, list nesting, tables, empty markdown) — let them propagate, unmodified.
         const file = c.append(markdown, "append/mcp", Date.now());
-        writeAtDoor(dir, file, seat, txns, identity);
+        writeAtDoor(dir, file, seat, txns, identity, sync);
         return receipt({ appended: createdBlockHandles(c.doc, file.json) }, unverified);
       });
     },
@@ -423,7 +441,7 @@ export const zettelTools = (
         // filename (withTxnMessage, doc-io.ts), so it is applied to the SAME file object that
         // is both written and handed to survivorReceipt below.
         const written = typeof message === "string" && message !== "" ? withTxnMessage(result.file, message) : result.file;
-        writeAtDoor(dir, written, seat, txns, identity);
+        writeAtDoor(dir, written, seat, txns, identity, sync);
         return survivorReceipt({ revised: handle }, c.doc, written, "revise", unverified);
       });
     },
@@ -452,7 +470,7 @@ export const zettelTools = (
           [{ offset: block.markerOffset, count: block.to - block.markerOffset }], "remove/mcp", Date.now(),
         );
         const written = typeof message === "string" && message !== "" ? withTxnMessage(file, message) : file;
-        writeAtDoor(dir, written, seat, txns, identity);
+        writeAtDoor(dir, written, seat, txns, identity, sync);
         return survivorReceipt({ removed: handle }, c.doc, written, "remove", unverified);
       });
     },
@@ -473,7 +491,7 @@ export const zettelTools = (
         const { client: c, txns, unverified } = clientFor(dir, seat);
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        writeAtDoor(dir, c.resolve(thread, "resolve/mcp", Date.now()), seat, txns, identity);
+        writeAtDoor(dir, c.resolve(thread, "resolve/mcp", Date.now()), seat, txns, identity, sync);
         return receipt({ resolved: thread }, unverified);
       });
     },
@@ -494,7 +512,7 @@ export const zettelTools = (
         const { client: c, txns, unverified } = clientFor(dir, seat);
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reopen", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        writeAtDoor(dir, c.reopen(thread, "reopen/mcp", Date.now()), seat, txns, identity);
+        writeAtDoor(dir, c.reopen(thread, "reopen/mcp", Date.now()), seat, txns, identity, sync);
         return receipt({ reopened: thread }, unverified);
       });
     },
@@ -535,7 +553,7 @@ export const zettelTools = (
         if (owner !== first.handle) {
           throw new Error(`react: ${targetArg} is not a target in thread ${first.handle}`);
         }
-        writeAtDoor(dir, c.react(first.handle, inner.handle, emoji, value ?? true, "react/mcp", Date.now()), seat, txns, identity);
+        writeAtDoor(dir, c.react(first.handle, inner.handle, emoji, value ?? true, "react/mcp", Date.now()), seat, txns, identity, sync);
         return receipt({ reacted: value ?? true, emoji, on: inner.handle, thread: first.handle }, unverified);
       });
     },
@@ -569,7 +587,7 @@ export const zettelTools = (
           if (reply.thread.handle !== thread.handle) {
             throw new Error(`retract: ${reply.handle} is a REPLY in thread ${reply.thread.handle}, not in ${thread.handle}`);
           }
-          writeAtDoor(dir, c.retractReply(thread.handle, reply.handle, "retract/mcp", Date.now()), seat, txns, identity);
+          writeAtDoor(dir, c.retractReply(thread.handle, reply.handle, "retract/mcp", Date.now()), seat, txns, identity, sync);
           return receipt({ retracted: reply.handle, thread: thread.handle }, unverified);
         }
         // One positional: THE GRAIN GOVERNS (no ownership check -- buildRetractThread/
@@ -577,10 +595,10 @@ export const zettelTools = (
         // rank", per their own doc comments in packages/marginalia/src/comments.ts).
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "retract", surface: "mcp" });
         if (target.kind === "reply") {
-          writeAtDoor(dir, c.retractReply(target.thread.handle, target.handle, "retract/mcp", Date.now()), seat, txns, identity);
+          writeAtDoor(dir, c.retractReply(target.thread.handle, target.handle, "retract/mcp", Date.now()), seat, txns, identity, sync);
           return receipt({ retracted: target.handle, thread: target.thread.handle }, unverified);
         }
-        writeAtDoor(dir, c.retractThread(target.handle, "retract/mcp", Date.now()), seat, txns, identity);
+        writeAtDoor(dir, c.retractThread(target.handle, "retract/mcp", Date.now()), seat, txns, identity, sync);
         return receipt({ retracted: target.handle }, unverified);
       });
     },
@@ -614,7 +632,7 @@ export const zettelTools = (
           asker,
           optionText: materialize(c.doc).slice(option.from, option.to),
         }, "rule/mcp", Date.now());
-        writeAtDoor(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, txns, identity);
+        writeAtDoor(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, txns, identity, sync);
         return receipt({ ruled: option.handle, question: question.handle, thread, decidedFor: asker }, unverified);
       });
     },
@@ -655,7 +673,7 @@ export const zettelTools = (
         if (replyTarget.thread.handle !== threadTarget.handle) {
           throw new Error(`edit-reply: ${replyTarget.handle} is a REPLY in thread ${replyTarget.thread.handle}, not in ${threadTarget.handle}`);
         }
-        writeAtDoor(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, txns, identity);
+        writeAtDoor(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, txns, identity, sync);
         return receipt({ edited: replyTarget.handle, thread: threadTarget.handle }, unverified);
       });
     },
@@ -780,6 +798,156 @@ export const zettelTools = (
         const report = await syncOnce({ binding, client, keysRoot: identity.keysRoot, syncRoot: sync.syncRoot });
         return JSON.stringify({ recordId, relay, pushed: report.pushed });
       });
+    },
+  },
+  {
+    name: "zettel_invite",
+    description:
+      "Mint a one-time invite for `seat` to join a shared signed record (spec §6): a pasteable " +
+      "blob carrying the relay, record id, promised seat and a one-time secret. §3a is validated " +
+      "at MINT time (rank, an already-bound seat, a self-grant) so a stranger never stands in the " +
+      "doorway at redemption -- this host must hold the record's own founder key (only the " +
+      "founder's host countersigns, in this slice). The record must already be zettel_share'd.",
+    inputSchema: {
+      type: "object",
+      properties: { record: { type: "string" }, seat: { type: "string", description: "the seat being invited" } },
+      required: ["record", "seat"],
+    },
+    call: async (args, ctx) => {
+      if (sync === undefined) throw new Error("this host holds no sync root; it was started without one");
+      if (identity === undefined) throw new Error("this host holds no keystore; it was started without a keys root");
+      const { dir } = found(ctx, args["record"]);
+      const inviteeSeat = asString(args, "seat");
+      return withLock(dir, () => {
+        const { txns } = readDir(dir);
+        const cls = classifyRecord(txns);
+        if (cls.kind !== "signed") throw new Error(unsignedShareRefusal);
+        const recordId = recordIdOf(txns);
+        if (recordId === null) {
+          throw new Error(`invite: ${JSON.stringify(args["record"])} carries no live signed founding self-grant to invite into.`);
+        }
+        const binding = loadBinding(sync.syncRoot, recordId);
+        if (binding === null) {
+          throw new Error(`invite: ${JSON.stringify(args["record"])} is not shared yet; zettel_share it to a relay first`);
+        }
+        // ONLY THE FOUNDER'S OWN HOST COUNTERSIGNS (this slice, scope note): the countersign loop
+        // (serve-verb.ts) signs with the record's founder key -- the founder is exempt from §3a's
+        // rank rule, so it can complete ANY rank-valid invite regardless of who minted it. A host
+        // that does not hold the founder's own key would mint an invite that can NEVER be
+        // countersigned by this process -- refused here, loudly, rather than left to redeem into
+        // a permanently-pending join.
+        const founderKey = keyFor(cls.founder, identity.keysRoot);
+        if (!(cls.authorized.get(cls.founder) ?? []).includes(founderKey.publicKey)) {
+          throw new Error(
+            `invite: this host does not hold ${cls.founder}'s own key -- only the record's founder's ` +
+            "own host may mint invites (this slice's countersign loop signs with the founder's key)",
+          );
+        }
+        const { blob, tokenHash } = mintInvite({ binding, seat: inviteeSeat, granterSeat: cls.founder, files: txns });
+        saveBinding(sync.syncRoot, { ...binding, pendingInvites: [...binding.pendingInvites, { seat: inviteeSeat, tokenHash }] });
+        // THE VERBATIM POSSESSION SENTENCE (spec §6, Julian's binding amendment) -- a defect if
+        // paraphrased: whoever holds this blob IS the invitee, said plainly, in the receipt.
+        return JSON.stringify({
+          blob, seat: inviteeSeat,
+          note: `anyone holding this invite can claim the seat ${inviteeSeat}; send it over a channel you trust`,
+        });
+      });
+    },
+  },
+  {
+    name: "zettel_join",
+    description:
+      "Redeem an invite blob (spec §6): fetch the shared record from its relay, land it into a " +
+      "new held record (readable at once), mint a local keypair for the promised seat, and post " +
+      "the redeem claim to the relay's join box. The seat is ungranted until the inviter's host " +
+      "countersigns -- writes refuse with a pending sentence, and listings show the seat under " +
+      "sync.pending, until the grant lands by sync.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        blob: { type: "string" },
+        name: { type: "string", description: "optional shelf name for the new held record; default: the promised seat, slugified" },
+      },
+      required: ["blob"],
+    },
+    call: async (args, ctx) => {
+      if (custody === null) throw new Error("this host holds no custody; it was started without a held root");
+      if (sync === undefined) throw new Error("this host holds no sync root; it was started without one");
+      if (identity === undefined) throw new Error("this host holds no keystore; it was started without a keys root");
+      const invite = parseInvite(asString(args, "blob"));
+      const nameArg = args["name"];
+      const heldName = typeof nameArg === "string" && nameArg !== "" ? nameArg : slugify(invite.seat);
+      if (ctx.resolveDir(heldName) !== null) throw new Error(`a record named ${JSON.stringify(heldName)} is already on this shelf`);
+
+      const client = relayClient(invite.relay);
+      const baseRes = await client.base(invite.recordId);
+      if (baseRes.status !== 200) throw new Error(`join: the relay has no record ${invite.recordId} (${baseRes.status})`);
+      const manifestRes = await client.manifest(invite.recordId);
+      if (manifestRes.status !== 200) throw new Error(`join: could not read ${invite.recordId}'s manifest (${manifestRes.status})`);
+      const { base } = baseRes.body as { readonly base: string };
+      const manifestNames = (manifestRes.body as { readonly manifest: readonly { name: string }[] }).manifest.map((m) => m.name);
+
+      const fetchedByName = new Map<string, string>();
+      for (const name of manifestNames) {
+        const got = await client.fetchTxn(invite.recordId, name);
+        if (got.status !== 200) throw new Error(`join: could not fetch ${name} from the relay (${got.status})`);
+        fetchedByName.set(name, (got.body as { readonly json: string }).json);
+      }
+      const allTxns: TxnFile[] = manifestNames.map((name) => ({ name, json: fetchedByName.get(name)! }));
+      const founding = foundingTxnFile(allTxns);
+      if (founding === null) throw new Error(`join: the relay's record ${invite.recordId} carries no chain-valid founding self-grant`);
+
+      // LAND THROUGH THE DOOR -- the SAME verified path syncOnce's fetch side uses (never a raw
+      // write): the founding txn lands into an empty dir (byte-identical-unsigned-path,
+      // acceptTxn's own contract), already independently proven a real founding self-grant by
+      // `foundingTxnFile` above over the FULL fetched set; every other file lands through the
+      // door's full chain-validity fold, in an order (sorted by `seq`, the Lamport counter every
+      // txn in this codebase already carries) that lets a dependent grant find its own
+      // prerequisite already on disk.
+      const dir = joinHeldDir(custody.heldRoot, heldName);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "base.json"), base);
+      mkdirSync(join(dir, "txns"), { recursive: true });
+      const door = acceptTxn(identity.keysRoot);
+      const land = (file: TxnFile): void => {
+        const decision = door(dir, file.name, file.json);
+        if (!decision.ok) throw new Error(`join: could not land ${file.name} (${decision.refusal}); the copy is preserved for diagnosis`);
+        writeTxn(dir, { name: file.name, json: decision.bytes });
+      };
+      land(founding);
+      const rest = [...allTxns.filter((t) => t.name !== founding.name)].sort((a, b) => {
+        const sa = parseAnyTxn(a.json).seq;
+        const sb = parseAnyTxn(b.json).seq;
+        return sa - sb || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+      });
+      for (const file of rest) land(file);
+
+      // PROVE THE COPY (mirrors custody.ts's own exportTo): an id mismatch is evidence of a
+      // tampered or buggy relay, named loudly rather than trusted silently.
+      const landedId = recordIdOf(readDir(dir).txns);
+      if (landedId !== invite.recordId) {
+        throw new Error(`join: the landed record's id (${landedId}) does not match the invite's (${invite.recordId}); the copy is preserved for diagnosis`);
+      }
+
+      const seatKey = keyFor(invite.seat, identity.keysRoot);
+      const posted = await client.postJoin(invite.recordId, redeemPayload(invite, seatKey.publicKey));
+      if (posted.status !== 200 && posted.status !== 201) {
+        throw new Error(`join: the relay refused the join claim (${posted.status}): ${JSON.stringify(posted.body)}`);
+      }
+
+      // OUR OWN MIRROR OF THE PENDING CLAIM (spec §6): so THIS host's own listings/write-door
+      // refusals can answer "is my own join pending" without a live relay round-trip -- the SAME
+      // `pendingInvites` shape the inviter's binding carries, just read from the invitee's own
+      // side. Never cleaned up (absence refuses, it never substitutes): once the grant syncs in,
+      // `pendingSeatsFor` simply stops matching it.
+      const binding: SyncBinding = {
+        recordId: invite.recordId, relay: invite.relay, dir, collisions: [],
+        pendingInvites: [{ seat: invite.seat, tokenHash: tokenHashOf(invite.secret) }],
+      };
+      saveBinding(sync.syncRoot, binding);
+      sync.onShared?.(binding);
+
+      return JSON.stringify({ name: heldName, custody: "held", recordId: invite.recordId, seat: invite.seat });
     },
   },
 ];

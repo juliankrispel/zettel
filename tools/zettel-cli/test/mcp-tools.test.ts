@@ -1219,6 +1219,14 @@ const mcpTool = async (origin: string, name: string, args: Record<string, unknow
   assert.equal(r["isError"], false, `${name} refused: ${content}`);
   return content;
 };
+/** The refusal text of an MCP tool call expected to fail -- the mirror image of `mcpTool` above,
+ *  for asserting the EXACT wording of a refusal reached over the wire (not just that it refused). */
+const mcpToolRefused = async (origin: string, name: string, args: Record<string, unknown>): Promise<string> => {
+  const r = await mcpCall(origin, "tools/call", { name, arguments: args });
+  const content = (r["content"] as { text: string }[])[0]!.text;
+  assert.equal(r["isError"], true, `${name} was expected to refuse but it did not: ${content}`);
+  return content;
+};
 
 const withTimeout = <T,>(p: Promise<T>, ms: number, label: string): Promise<T> =>
   Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(label)), ms).unref())]);
@@ -1293,6 +1301,165 @@ test(
       assert.ok(landed, "the directly-posted txn never landed on this server's own disk");
     } finally {
       if (stop) await stop();
+      await relay.stop();
+    }
+  },
+);
+
+// ── Task 6: invites — mint, join, countersign, and the honest pending state (spec §6) ───────
+//
+// Two real `cmdServe` hosts (A = julian, the founder/inviter; B = nik, the invitee) talking to
+// ONE in-process relay, exactly the pattern task 5's mid-run subscription test uses — because the
+// countersign loop lives INSIDE `cmdServe`'s own live sync loop (serve-verb.ts), this is the one
+// flow that genuinely needs two real servers, not just two `zettelTools` instances sharing a
+// process.
+
+interface Host {
+  readonly origin: string;
+  readonly heldRoot: string;
+  readonly stop: () => Promise<void>;
+}
+
+/** A host's fixed roots, minted once — restarting against the SAME `HostRoots` (a fresh
+ *  `cmdServe(roots.open(...))` call after a previous one stopped) resumes the SAME held records
+ *  and the SAME sync bindings, exactly like a real "the inviter's machine comes back online." */
+interface HostRoots {
+  readonly open: (opts: { readonly onSyncDone?: (dir: string, report: SyncReport) => void }) => Promise<Host>;
+}
+
+const hostRoots = (label: string): HostRoots => {
+  const base = tmp(label);
+  const root = join(base, "root");
+  mkdirSync(root, { recursive: true });
+  assert.equal(addRoot(root, { configDir: join(base, "config") }).kind, "added");
+  const heldRoot = join(base, "held");
+  const staticDir = join(base, "static");
+  mkdirSync(staticDir, { recursive: true });
+  writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>newsprint</title>");
+  return {
+    open: async (opts) => {
+      const { origin, stop } = await cmdServe({
+        configDir: join(base, "config"), stateDir: join(base, "state"), staticDir,
+        heldRoot, keysRoot: join(base, "keys"), syncRoot: join(base, "sync"),
+        noBrowser: true, log: () => {}, onSyncDone: opts.onSyncDone,
+      });
+      return { origin, heldRoot, stop };
+    },
+  };
+};
+
+const PENDING_SENTENCE = (granter: string): string =>
+  `your join is pending — ${granter} has not countersigned yet; if it never lands, redeem the ` +
+  "invite again (a flooded relay join box drops the oldest claims)";
+
+test(
+  "invites: mint -> the sleeping inviter shows pending and refuses honestly -> countersign on wake -> grant syncs -> single-use",
+  { timeout: 90_000 },
+  async () => {
+    const relay = await startRelay("tools-invite-relay-");
+    const rootsA = hostRoots("tools-invite-a-");
+    let hostA: Host | null = null;
+    let hostB: Host | null = null;
+    let hostC: Host | null = null;
+    try {
+      hostA = await rootsA.open({});
+
+      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "shared6", seat: "julian" })) as
+        { name: string; custody: string };
+      assert.equal(createReceipt.custody, "held");
+
+      const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "shared6", relay: relay.origin })) as
+        { recordId: string };
+      const recordId = shareReceipt.recordId;
+
+      const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "shared6", seat: "nik" })) as
+        { blob: string; seat: string; note: string };
+      assert.equal(inviteReceipt.seat, "nik");
+      assert.equal(
+        inviteReceipt.note,
+        "anyone holding this invite can claim the seat nik; send it over a channel you trust",
+        "the verbatim possession sentence (spec §6), in the receipt",
+      );
+      const blob = inviteReceipt.blob;
+
+      // THE SLEEPING INVITER: A goes offline before B ever redeems.
+      await hostA.stop();
+      hostA = null;
+
+      // Host B (nik) joins while A is asleep.
+      let joinedDir = "";
+      let onFetched: (() => void) | null = null;
+      const fetched = new Promise<void>((resolve) => { onFetched = resolve; });
+      const rootsB = hostRoots("tools-invite-b-");
+      hostB = await rootsB.open({
+        onSyncDone: (dir, report) => {
+          if (joinedDir !== "" && dir === joinedDir && report.fetched.length > 0) onFetched?.();
+        },
+      });
+
+      const joinReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_join", { blob })) as
+        { name: string; custody: string; recordId: string; seat: string };
+      assert.equal(joinReceipt.custody, "held");
+      assert.equal(joinReceipt.recordId, recordId);
+      assert.equal(joinReceipt.seat, "nik");
+      joinedDir = join(hostB.heldRoot, `${joinReceipt.name}.zettel`);
+      assert.ok(existsSync(join(joinedDir, "base.json")), "the record is readable at once");
+
+      // B's write refuses -- A is asleep, nothing has countersigned -- with the VERBATIM pending
+      // sentence (spec §6, Julian's binding amendment), never the generic no-key sentence.
+      const refusal = await mcpToolRefused(
+        hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's first line", seat: "nik" },
+      );
+      assert.equal(refusal, PENDING_SENTENCE("julian"));
+
+      // And the listing shows the same fact, structurally.
+      const listedPending = JSON.parse(await mcpTool(hostB.origin, "zettel_list_records", {})) as
+        { name: string; sync?: { pending: string[] } }[];
+      assert.deepEqual(listedPending.find((e) => e.name === joinReceipt.name)?.sync?.pending, ["nik"]);
+
+      // A WAKES: restarting against the SAME roots (`rootsA`) picks the SAME held record and the
+      // SAME sync binding back up -- the boot loop subscribes, syncs, and the countersign loop
+      // finds B's already-posted claim waiting.
+      hostA = await rootsA.open({});
+
+      await withTimeout(fetched, 60_000, "the grant never synced to B -- the countersign loop never fired, or never pushed");
+
+      // B's write now lands for real.
+      const appendReceipt = JSON.parse(await mcpTool(hostB.origin, "zettel_append", { record: joinReceipt.name, markdown: "nik's first line", seat: "nik" })) as
+        { appended: string[] };
+      assert.ok(appendReceipt.appended.length > 0);
+
+      const landed = readDir(joinedDir).txns;
+      const cls = classifyRecord(landed);
+      assert.equal(cls.kind, "signed");
+      if (cls.kind !== "signed") throw new Error("unreachable");
+      assert.equal(cls.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(cls.quarantined)}`);
+      assert.ok((cls.authorized.get("nik") ?? []).length > 0, "nik is really authorized now");
+
+      const listedGranted = JSON.parse(await mcpTool(hostB.origin, "zettel_list_records", {})) as
+        { name: string; sync?: { pending: string[] } }[];
+      assert.deepEqual(listedGranted.find((e) => e.name === joinReceipt.name)?.sync?.pending, []);
+
+      // SINGLE-USE: a second redemption of the SAME blob (a fresh key, a fresh host) never gets a
+      // second grant, no matter how many countersign rounds run afterward.
+      hostC = await hostRoots("tools-invite-c-").open({});
+      const joinReceiptC = JSON.parse(await mcpTool(hostC.origin, "zettel_join", { blob })) as { name: string; seat: string };
+      assert.equal(joinReceiptC.seat, "nik");
+
+      const manifest = await relayClient(relay.origin).manifest(recordId);
+      assert.equal(manifest.status, 200);
+      const names = (manifest.body as { readonly manifest: readonly { name: string }[] }).manifest.map((m) => m.name);
+      const grantsForNik: string[] = [];
+      for (const name of names) {
+        const got = await relayClient(relay.origin).fetchTxn(recordId, name);
+        const env = JSON.parse((got.body as { readonly json: string }).json) as { readonly grant?: { readonly seat?: string } };
+        if (env.grant?.seat === "nik") grantsForNik.push(name);
+      }
+      assert.equal(grantsForNik.length, 1, `exactly one grant for nik must ever land, found: ${JSON.stringify(grantsForNik)}`);
+    } finally {
+      if (hostC) await hostC.stop();
+      if (hostB) await hostB.stop();
+      if (hostA) await hostA.stop();
       await relay.stop();
     }
   },

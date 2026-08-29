@@ -1,7 +1,7 @@
 import { diffManifests, hashOf, manifestOf } from "@zettel/collaboration";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { acceptTxn } from "./txn-door.ts";
-import { saveBinding, type SyncBinding } from "./sync-state.ts";
+import { loadBinding, saveBinding, type SyncBinding } from "./sync-state.ts";
 import type { RelayClient } from "./relay-client.ts";
 
 // THE HOST SYNC ENGINE (spec §4): set reconciliation on (name, hash) between one bound local
@@ -123,7 +123,16 @@ export const syncOnce = async (opts: SyncOnceOpts): Promise<SyncReport> => {
   // Persisted unconditionally, even when this round found nothing new, so a caller reading
   // `loadBinding` later (a `zettel sync status`, a future CLI surface) always sees the CURRENT
   // set — never a snapshot that is one collision (or one healed name) stale.
-  saveBinding(syncRoot, { ...binding, collisions });
+  //
+  // MERGED AGAINST THE FRESHEST ON-DISK BINDING, not the (possibly long-since-stale) `binding`
+  // this call started with (task 6 fix): a long-lived caller — `serve-verb.ts`'s SSE subscription
+  // holds ONE `SyncBinding` object for its entire connection lifetime and calls `syncOnce`
+  // repeatedly against it — used to spread that ENTIRE stale object back over whatever else had
+  // changed on disk in the meantime (e.g. `zettel_invite` appending a `pendingInvites` entry
+  // concurrently), silently reverting it the next time this round's save landed. Only `collisions`
+  // is this function's own field to own; every other field is read fresh and passed through
+  // unmodified, so a concurrent write to a field `syncOnce` never touches always survives.
+  saveBinding(syncRoot, { ...(loadBinding(syncRoot, binding.recordId) ?? binding), collisions });
 
   return { pushed, fetched, refused, collisions };
 };
