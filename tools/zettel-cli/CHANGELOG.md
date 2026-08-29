@@ -26,6 +26,20 @@ now does what its help already said — visible bug fixes included. When in doub
   `(recordId, seat, file)` wakes and coalesces concurrent wakes for the same `(recordId, seat)`
   into the spawn already in flight, so a host can fire on every event without tracking spawns
   itself.
+- **Host dispatch:** `zettel serve` now summons agents. When a transaction lands mentioning a seat
+  this host holds a key for, the host POSTs an envelope-only wake (`{recordId, record, seat, file,
+  seq}`) to the matching webhook from `runners.json` and forgets — fire-and-forget, so a down
+  runner never blocks or fails the write. It fires for both locally-written and sync-fetched
+  (cross-host) transactions. The host itself never spawns a process; every spawn happens in the
+  separate opt-in `zettel runner` daemon. A transaction never summons its own author, and on a
+  signed record the host only summons seats it holds a key for, so exactly one host summons a
+  given seat.
+- **New config:** `runners.json` — operator-authored runner registrations read from
+  `$XDG_CONFIG_HOME/zettel/runners.json` (else `~/.config/zettel/`): a JSON array of
+  `{ "prefix": "cc/", "url": "http://..." }`. Prefixes match seats at whole `/`-segment
+  boundaries (`cc/` matches `cc/foo`, not `ccleaner/bot`), and the longest match wins. The file is
+  read live, so adding or changing a runner takes effect without restarting the host; there is no
+  runtime registration API, and the file is the only trust boundary.
 
 ## 0.47.0
 
