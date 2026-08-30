@@ -129,6 +129,28 @@ describe("what replaced them", () => {
     expect(host).toMatch(/display:\s*contents/);
   });
 
+  // THE DOCK IS SIZED BY WHAT IT HOLDS. One clamp for every root sized the one you read in by the
+  // two you only scan: Threads/Changes/Notifications are lists and are fine at 24rem, a thread is
+  // prose. This pins that the reading frames get their own range and that it is genuinely wider.
+  //
+  // WHAT THIS CANNOT SAY: it reads the sheet as text, so it proves the rule EXISTS, not that a
+  // browser lays anything out differently. Rendered geometry belongs to the Playwright suite.
+  // Deletion is the failure this catches, and deletion is how the pair of rules above went missing
+  // for two commits.
+  test("the reading frames get a wider clamp than the list roots", () => {
+    const widened = /:root:has\(#pane\[data-frame="thread"\]\)[^{]*\{[^}]*\}/.exec(rules)?.[0] ?? "";
+    expect(widened, "a thread frame needs its own pane width range").not.toBe("");
+
+    const floor = /clamp\(\s*(\d+)rem/.exec(widened)?.[1];
+    const base = /--pane-effective-width:\s*clamp\(\s*\d+rem,[^,]+,\s*(\d+)rem/.exec(rules)?.[1];
+    expect(floor, "the widened clamp must state a floor").toBeDefined();
+    expect(base, "the base clamp must state a ceiling").toBeDefined();
+
+    // The reading floor is at least the list ceiling: a thread can never be narrower than the
+    // widest a list is allowed to be, whatever the reader has dragged the divider to.
+    expect(Number(floor)).toBeGreaterThanOrEqual(Number(base));
+  });
+
   test("a pushed frame hides the root it was pushed from, both ways round", () => {
     // THE RULES WERE A PAIR, AND ONE HALF LEFT CSS. `#pane-body`/`#pane-composer` are the thread's
     // organs, built imperatively so a repaint cannot replace a half-typed draft -- they are
