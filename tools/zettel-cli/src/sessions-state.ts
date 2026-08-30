@@ -92,6 +92,27 @@ const serialize = (rows: readonly SessionRow[]): string => `${JSON.stringify(row
  * Written to a sibling and renamed, same idiom as `replaceServer` in discovery.ts, so a concurrent
  * reader sees the old file or the new one and never half of either. `at` is always the caller's
  * value -- this module mints no timestamp of its own.
+ *
+ * A write reconstructs every OTHER seat's row from the closed `{seat, url, at}` shape (see
+ * `parseRow`) -- any field outside that schema does not survive a neighbor's write. Deliberate:
+ * the schema is closed until the spec grows it, same posture as `runners.json`'s quarantine.
+ *
+ * THE CONCURRENT-WRITER RACE, NAMED RATHER THAN HIDDEN. The rename makes each write atomic for
+ * READERS -- nobody ever sees a half-written file -- but it does nothing for WRITERS: this is a
+ * read-modify-write, and two processes registering DIFFERENT seats around the same moment can
+ * each read the file before the other's rename lands, so the second rename overwrites the first
+ * writer's row with a snapshot that predates it. Unlike `discovery.ts`'s single ServerRecord
+ * (replace-the-whole-file, nothing to merge), this file holds one row per seat, so there is a
+ * merge step for two writers to race over.
+ *
+ * The design accepts this rather than adding locking, because the loss self-heals: the renudge
+ * spec's re-arm heartbeat re-registers a seat's session on every re-claim (§2, "and re-registers
+ * on every re-arm -- the natural heartbeat, without building one"), so a row a race dropped is
+ * written again at the seat's next re-arm rather than staying lost. And the direction of the
+ * failure is the safe one -- a lost update means a seat's session link is briefly stale or
+ * missing, which is the same "over-ring is cheap, under-ring loses work silently" asymmetry §3
+ * argues for the nudge path: a missed registration costs nothing but a slightly late link, never
+ * a silently dropped mention.
  */
 export const registerSession = (
   seat: string,
