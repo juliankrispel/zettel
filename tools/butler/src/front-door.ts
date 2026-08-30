@@ -171,7 +171,7 @@ export const frontDoorPage = (entries: readonly FrontDoorEntry[]): string => {
     String(b.active ?? "").localeCompare(String(a.active ?? "")) || a.name.localeCompare(b.name));
 
   const body = sorted.length === 0
-    ? '    <p class="empty">nothing on this shelf yet — <code>zettel init &lt;dir&gt;</code> births a record.</p>'
+    ? '    <p class="empty">nothing here yet — <code>zettel init &lt;dir&gt;</code> births a record.</p>'
     : "    <ul>\n" + sorted.map((e) =>
         `      <li><a class="record" href="${recordHref(e.name, e.seat)}">${escapeHtml(e.name)}</a></li>`,
       ).join("\n") + "\n    </ul>";

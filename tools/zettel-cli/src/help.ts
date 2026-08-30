@@ -487,13 +487,18 @@ export const VERBS: Record<string, VerbHelp> = {
     example: "zettel serve",
     prose:
       "Serves every document under your configured folders, from one process.\n" +
-      "The shelf is at /, and each document is at /<name>/ — the same names\n" +
-      "'zettel roots' explains. Opened in a browser, / is a page listing every\n" +
-      "document with a link into it; asked for by anything else it stays the JSON\n" +
-      "list it has always been.\n" +
-      "Run directly, it opens that shelf in your browser and prints one compact,\n" +
-      "coloured startup receipt: build version, shelf link, document count,\n" +
-      "browser state and stop command. --no-browser (or ZETTEL_NO_BROWSER)\n" +
+      "Each document is at /<name>/ — the same names 'zettel roots' explains.\n" +
+      "Opened in a browser, / is the front door: it reopens whichever record\n" +
+      "you last read (seated, remembered per browser), falling back to the\n" +
+      "most recently active record when nothing is remembered, and naming\n" +
+      "'zettel init' or 'zettel seat' when there is nothing to open yet or no\n" +
+      "seat is chosen. Installable as Colophon (Add to Dock / Install app) via\n" +
+      "the manifest under /.app/, so the front door can sit in your dock like\n" +
+      "any other app. Asked for by anything else, / stays the JSON list it has\n" +
+      "always been, with seat and active added per entry (additive).\n" +
+      "Run directly, it opens that front door in your browser and prints one\n" +
+      "compact, coloured startup receipt: build version, origin, document\n" +
+      "count, browser state and stop command. --no-browser (or ZETTEL_NO_BROWSER)\n" +
       "suppresses the tab for automation; detached starts already use it.\n" +
       "The full document-by-document inventory remains in --status.\n" +
       "It binds 127.0.0.1 and nothing else: holding a seat is an unauthenticated\n" +
