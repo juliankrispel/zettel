@@ -220,8 +220,17 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
           </button>
           <h2 className="documents-title">Documents</h2>
         </header>
+        {/* A SEARCH ROW, NOT A LABELLED FIELD. "QUICK FIND" over a bordered box was two pieces of
+            chrome saying what a magnifier and a placeholder say between them -- and the box drew a
+            second surface inside a pane that has one. The glyph carries the meaning, the
+            placeholder carries the invitation, and the shortcut sits at the end where a reader
+            looks for it. `aria-label` on the input keeps the accessible name the visible label
+            used to supply, so nothing is lost by the eye's route being shorter. */}
         <div className="documents-query-wrap">
-          <label className="documents-query-label" htmlFor="documents-query">Quick Find</label>
+          <svg className="documents-query-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
           <input
             id="documents-query"
             className="documents-query"
@@ -236,13 +245,17 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
               : `documents-option-${state.docs.findIndex((doc) => doc.name === activeName)}`}
             autoComplete="off"
             spellcheck={false}
-            placeholder="Find a document…"
+            placeholder="Find a document"
             value={query}
             onInput={(event) => {
               setQuery(event.currentTarget.value);
               setPointedName(null);
             }}
           />
+          {/* The chord that opens this pane, said where the pane is. `aria-hidden` because the
+              button that opens it already carries `aria-keyshortcuts`; announcing it twice is how
+              a screen reader ends up reading a keyboard map. */}
+          <kbd className="documents-query-chord" aria-hidden="true">⌘P</kbd>
         </div>
       </div>
       <nav className="documents-list" aria-label="documents on this server">

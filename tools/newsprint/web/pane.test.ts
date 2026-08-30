@@ -37,6 +37,52 @@ const paneEl = (): HTMLElement => { const el = document.createElement("div"); do
 // and the thread in the dock are two columns apart, and once the reader has scrolled they are two
 // columns apart with nothing in common. Naming the section was the first attempt and does not do
 // it -- "§02 Approach" is true of every thread in that section.
+// WHO IS IN IT. The drawings carry the speakers in the thread's head and the app did not, so the
+// only way to learn whether an agent had been in a conversation was to read the whole of it.
+test("the thread's head names everyone who has spoken in it", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const human = new Client("julian", base);
+  const agent = new Client("agent/atlas", base);
+  const { handle, file } = human.comment(1, 7, "test", 1_785_000_000_000);
+  const opened = human.replyMarkdown(handle, "Is this right?", "test", 1_785_000_000_001);
+  agent.integrate([file, opened]);
+  const answered = agent.replyMarkdown(handle, "It is.", "test", 1_785_000_000_002);
+  human.integrate([answered]);
+  // julian speaks twice; he must appear once.
+  human.replyMarkdown(handle, "Then we are done.", "test", 1_785_000_000_003);
+  // A WITHDRAWN TURN IS NOT A CONTRIBUTION. `cc/passing` speaks and retracts it; listing that
+  // seat would tell a reader somebody is in a conversation they have left. Without this the
+  // guard in `speakersOf` is a line no test can lose.
+  // A WITHDRAWN TURN IS NOT A CONTRIBUTION: `cc/passing` speaks and takes it back, and must not
+  // be listed as being in a conversation it has left.
+  //
+  // MEASURED, NOT ASSUMED: `classify` drops a retracted reply from `thread.replies` altogether --
+  // this fixture's thread comes back holding one reply, julian's -- so the `deleted` guard inside
+  // `speakersOf` is belt-and-braces for a path this view does not currently receive, and deleting
+  // that guard leaves this test green. It is kept because `pane-view` filters on `deleted`
+  // elsewhere for the same reason, and because the day `classify` starts passing them through is
+  // the day this assertion starts earning its keep. What it pins TODAY is the reader's behaviour,
+  // which is worth pinning on its own.
+  const passing = new Client("cc/passing", base);
+  passing.integrate(human.files());
+  const withdrawn = passing.replyMarkdown(handle, "Never mind.", "test", 1_785_000_000_004);
+  const target = classify(passing.doc).open
+    .find((v) => v.thread.handle === handle)!.thread.replies.at(-1)!.handle;
+  const retraction = passing.retractReply(handle, target, "test", 1_785_000_000_005);
+  human.integrate([withdrawn, retraction]);
+
+  const el = paneEl();
+  const view = classify(human.doc).open.find((v) => v.thread.handle === handle)!;
+  renderPane({ view, paneEl: el, agent: "julian", onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  const seats = [...el.querySelectorAll(".pane-where-seat")].map((s) => s.textContent);
+  expect(seats, "each speaker once, in the order they first spoke").toEqual(["julian", "agent/atlas"]);
+  // FULL SEATS. The drawings shorten them ("atlas, julian") and that throws away the namespace,
+  // which is the half telling `agent/atlas` apart from a person called Atlas.
+  expect(seats.join()).toContain("agent/");
+  expect(seats, "a seat that withdrew is not in the room").not.toContain("cc/passing");
+});
+
 test("an opened thread leads with the passage it is about", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
@@ -823,6 +869,22 @@ test("a long thread folds its older turns and says how many it is holding", () =
   // The turns kept are the RECENT ones. Keeping the first three is the same arithmetic and
   // exactly the wrong end of the conversation.
   expect(el.textContent).toContain("turn number 9");
+  expect(el.textContent).not.toContain("turn number 0");
+});
+
+// FOUR IN, THREE OUT. The ceiling was six, so a thread had to run past half a dozen turns before
+// it folded anything and the common case -- five turns, one of them owed -- opened as a wall. The
+// drawings show fourteen turns with two visible. Pinned at the boundary, which is the only place
+// an off-by-one can hide.
+test("five turns is where a thread starts folding", () => {
+  const el = paneEl();
+  renderPane({ view: threadOf(5), paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  expect(el.querySelectorAll(".turn[data-reply]")).toHaveLength(3);
+  expect(el.querySelector(".turns-earlier")?.textContent).toBe("2 earlier turns");
+  // The turns kept are the RECENT ones -- the owed turn is the last one, which is the whole
+  // reason the fold exists.
+  expect(el.textContent).toContain("turn number 4");
   expect(el.textContent).not.toContain("turn number 0");
 });
 
