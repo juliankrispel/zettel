@@ -130,7 +130,7 @@ html {
 
 body {
   --pane-width: 24rem;
-  --pane-effective-width: clamp(20rem, var(--pane-width), 28rem);
+  --pane-effective-width: clamp(20rem, var(--pane-width), 50vw);
   --rail-width: 14rem;
   --rail-edge: max(1.5vw, calc((100vw - 62rem) / 2 - 15rem));
   --rail-gap: 1rem;
@@ -2056,7 +2056,18 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
    overlay on its own, which is the same answer the narrow layouts arrived at. */
 :root:has(#pane[data-frame="thread"]),
 :root:has(#pane[data-frame="block"]) {
-  --pane-effective-width: clamp(28rem, var(--pane-width), 46rem);
+  --pane-effective-width: clamp(28rem, var(--pane-width), 50vw);
+  /* THE MEASURE INSIDE THE MEASURE. Widening the pane alone buys nothing: its contents are capped
+     at `--pane-measure` below, so every extra pixel became margin. 42ch is right for a list beside
+     a 24rem pane and cramped for turns of prose; 64ch is the reading width the document already
+     uses the same argument for. The pane may be dragged to half the window; the prose inside it
+     still stops where prose should. */
+  --pane-measure: 64ch;
+  /* THE MEASURE INSIDE THE MEASURE. Widening the pane alone buys nothing: its contents are capped
+     at `--pane-measure` below, so every extra pixel became margin. 42ch is right for a list beside
+     a 24rem pane and cramped for turns of prose; 64ch is the reading width the document already
+     uses the same argument for. The pane may be dragged to half the window; the prose inside it
+     still stops where prose should. */
 }
 
 .zthread[data-thread-turn="theirs"] { text-decoration-color: rgb(var(--working-rgb) / 0.5); }
@@ -2536,9 +2547,12 @@ body.is-resizing-pane {
   color: var(--ink-muted);
   margin: 0 0 1rem;
 }
+/* One measure for everything the pane stacks vertically, named so the reading frames can raise it
+   without a second rule listing these same three selectors again. */
+:root { --pane-measure: 42ch; }
 .pane-context, .pane-replies, #pane-composer {
   box-sizing: border-box;
-  width: min(100%, 42ch);
+  width: min(100%, var(--pane-measure));
   margin-inline: auto;
 }
 .pane-replies { display: flex; flex-direction: column; gap: 1.15rem; }

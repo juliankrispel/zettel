@@ -240,7 +240,9 @@ test("the pane edge is a real keyboard separator with persisted Arrow and Home/E
   expect(resize.getAttribute("role")).toBe("separator");
   expect(resize.getAttribute("aria-orientation")).toBe("vertical");
   expect(resize.getAttribute("aria-valuemin")).toBe("320");
-  expect(resize.getAttribute("aria-valuemax")).toBe("448");
+  // Half of a 1200px window. The right pane's ceiling is a fraction now, not a rem band:
+  // it holds a reading surface, and a fixed ceiling spends nothing on a wide desk.
+  expect(resize.getAttribute("aria-valuemax")).toBe("600");
   expect(resize.getAttribute("aria-valuenow")).toBe("352");
 
   resize.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
@@ -251,7 +253,7 @@ test("the pane edge is a real keyboard separator with persisted Arrow and Home/E
   resize.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }));
   expect(document.body.style.getPropertyValue("--pane-width")).toBe("320px");
   resize.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
-  expect(document.body.style.getPropertyValue("--pane-width")).toBe("448px");
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("600px");
   resize.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
   expect(document.body.style.getPropertyValue("--pane-width")).toBe("320px");
   expect(changes).toBe(4);
@@ -261,7 +263,7 @@ test("the pane edge is a real keyboard separator with persisted Arrow and Home/E
 // shell used to own alone -- and prove both that it is still honoured and that it is re-judged
 // against the live window rather than trusted. Dropping it outright would silently reset the
 // width of every reader who had ever dragged the pane.
-test("an oversized saved width is clamped to 28rem at the live root size", () => {
+test("an oversized saved width is clamped to the live window's half, not to a rem band", () => {
   const { paneEl } = shellEls();
   document.documentElement.style.fontSize = "16px";
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
@@ -273,7 +275,8 @@ test("an oversized saved width is clamped to 28rem at the live root size", () =>
 
   createPaneShell({ paneEl, onClose: () => {}, storage });
 
-  expect(document.body.style.getPropertyValue("--pane-width")).toBe("448px");
+  // 920px saved, 1200px window: half of the window, not the old 448px rem ceiling.
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("600px");
 });
 
 test("the saved-width clamp follows a non-16px live root size", () => {
@@ -288,7 +291,9 @@ test("the saved-width clamp follows a non-16px live root size", () => {
 
   createPaneShell({ paneEl, onClose: () => {}, storage });
 
-  expect(document.body.style.getPropertyValue("--pane-width")).toBe("560px");
+  // The rem band still sets the FLOOR and still scales with the root size; the ceiling is the
+  // window's half (700px at 1400px), which beats 28rem-at-20px (560px) here.
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("700px");
 });
 
 test("open, close, and drag announce layout changes exactly when geometry changes", () => {

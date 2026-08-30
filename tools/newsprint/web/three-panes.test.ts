@@ -137,18 +137,43 @@ describe("what replaced them", () => {
   // browser lays anything out differently. Rendered geometry belongs to the Playwright suite.
   // Deletion is the failure this catches, and deletion is how the pair of rules above went missing
   // for two commits.
-  test("the reading frames get a wider clamp than the list roots", () => {
-    const widened = /:root:has\(#pane\[data-frame="thread"\]\)[^{]*\{[^}]*\}/.exec(rules)?.[0] ?? "";
-    expect(widened, "a thread frame needs its own pane width range").not.toBe("");
+  // THE DOCK IS SIZED BY WHAT IT HOLDS, and there are two levers, not one.
+  //
+  // Widening the PANE alone buys nothing: its contents were capped at a fixed 42ch, so every extra
+  // pixel became margin. That is exactly what the first version of this change shipped, and this
+  // gate exists because the earlier one could not see it -- it asserted the pane rule was wider,
+  // which was true and inert. So the measure is what is pinned here.
+  //
+  // WHAT THIS CANNOT SAY: it reads the sheet as text, so it proves the rules exist and relate
+  // correctly, not that a browser lays anything out. Rendered geometry belongs to Playwright.
+  test("a reading frame raises both the pane's floor and the measure inside it", () => {
+    const reading = /:root:has\(#pane\[data-frame="thread"\]\)[^{]*\{[^}]*\}/.exec(rules)?.[0] ?? "";
+    expect(reading, "a thread frame needs its own pane rule").not.toBe("");
 
-    const floor = /clamp\(\s*(\d+)rem/.exec(widened)?.[1];
-    const base = /--pane-effective-width:\s*clamp\(\s*\d+rem,[^,]+,\s*(\d+)rem/.exec(rules)?.[1];
-    expect(floor, "the widened clamp must state a floor").toBeDefined();
-    expect(base, "the base clamp must state a ceiling").toBeDefined();
+    const readingFloor = /--pane-effective-width:\s*clamp\(\s*(\d+)rem/.exec(reading)?.[1];
+    // The base declaration lives on `body`, not `:root` -- read it where it is rather than where
+    // it would be tidier, or this gate passes by finding nothing.
+    const baseFloor = /body\s*\{[^}]*?--pane-effective-width:\s*clamp\(\s*(\d+)rem/.exec(rules)?.[1];
+    expect(readingFloor, "the reading clamp must state a floor").toBeDefined();
+    expect(baseFloor, "the base clamp must state a floor").toBeDefined();
+    expect(Number(readingFloor)).toBeGreaterThan(Number(baseFloor));
 
-    // The reading floor is at least the list ceiling: a thread can never be narrower than the
-    // widest a list is allowed to be, whatever the reader has dragged the divider to.
-    expect(Number(floor)).toBeGreaterThanOrEqual(Number(base));
+    // The lever that changes what a reader actually sees.
+    const readingMeasure = /--pane-measure:\s*(\d+)ch/.exec(reading)?.[1];
+    const baseMeasure = /:root\s*\{\s*--pane-measure:\s*(\d+)ch/.exec(rules)?.[1];
+    expect(readingMeasure, "a reading frame must raise the measure, not just the frame")
+      .toBeDefined();
+    expect(baseMeasure, "the base measure must be declared once, as a variable").toBeDefined();
+    expect(Number(readingMeasure)).toBeGreaterThan(Number(baseMeasure));
+  });
+
+  test("the pane's contents read the measure variable rather than a literal", () => {
+    // The three stacked organs share one measure. A literal in this rule is how the reading
+    // frame's raise silently stops applying to one of them.
+    const rule = /\.pane-context,\s*\.pane-replies,\s*#pane-composer\s*\{[^}]*\}/.exec(rules)?.[0] ?? "";
+    expect(rule).not.toBe("");
+    expect(rule).toMatch(/var\(--pane-measure\)/);
+    expect(rule).not.toMatch(/\d+ch/);
   });
 
   test("a pushed frame hides the root it was pushed from, both ways round", () => {
