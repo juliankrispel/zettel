@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.51.0
+
+- The `@` menu offers the record's authors. It used to list only live connections and working
+  claims, so a seat that collaborates from outside the editor (MCP, CLI) was mentionable at
+  send time but undiscoverable by `@` — and a record whose other members were all such seats
+  gave `@` an empty menu. Authors now appear alongside live seats, absent ones unmarked by the
+  present dot; the absent row's screen-reader label says "away" (it said "working", which was
+  only true in the watcher-era world where absent implied a working claim).
+
 ## 0.50.1
 
 - The editor opens signed records. A record born through the custody door (the MCP's
