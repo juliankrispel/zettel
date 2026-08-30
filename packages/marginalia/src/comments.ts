@@ -807,37 +807,54 @@ export const buildEditReply = (
   const threadId = parsePositionId(thread);
   const body = bodyDocOf(doc, threadId);
   const firstMarkerId = parsePositionId(replyHandle);
+  const { start, len } = replyBlockRange(body, firstMarkerId); // fresh, every time — the ordinary
+  // edit path needs this regardless, so hoisting it above the freeze check (below) buys the
+  // freeze its cheap kind-read for free rather than paying a second lookup for it.
 
   // THE FREEZE (margin-questions spec §4, Task 6): a ruled question turn refuses every edit,
-  // whole-write, before the range lookup or a single op is minted. Read against `doc` (the doc
-  // this call was handed, at call time) rather than `body`/a slot derivative — a ruling is a
-  // SIBLING reply in this same thread, not part of the target reply's own [start, len) range, so
-  // only a thread-level reading (`readThreads`) can see it. `readThreads` is this file's own
-  // reader (defined further down, in this same module) — reusing it here is not a new
-  // `store.runs()` call site for the whole-record fence to count, and it is what keeps this
-  // refusal and the fold's `decided` state (question-card.ts's `questionCardOf`) sharing exactly
-  // one predicate (`rulingsTargeting`) rather than growing a second, driftable one.
+  // whole-write, before a single op is minted.
   //
-  // A NON-question turn, or a still-un-ruled question turn, is untouched: `targetTurn` either
-  // is not `kind: "question"` or `rulingsTargeting` comes back empty, and this falls straight
-  // through to the ordinary edit path below. Concurrency across hosts is legal by design (spec
-  // §4's crossed-writes law, pinned in
-  // packages/collaboration/src/margin-question-crossed-writes.test.ts): this door only ever
-  // consults the CALLER's own `doc`, so an edit that races a ruling on a different replica is not
-  // something this refusal can or should catch.
-  const threadRow = readThreads(doc).find((t) => t.handle === thread);
-  const targetTurn = threadRow?.replies.find((r) => r.handle === replyHandle);
-  if (threadRow !== undefined && targetTurn !== undefined && targetTurn.blocks[0]?.kind === "question") {
-    const ruling = rulingsTargeting(threadRow, targetTurn)[0];
-    if (ruling !== undefined) {
-      throw new Error(
-        `edit-reply: this question was ruled (${ruling.handle}); a ruled slate is frozen — ` +
-        "reply with dissent instead. Nothing was written.",
-      );
+  // A CHEAP SHORT-CIRCUIT GATES THE EXPENSIVE HALF (fix round 1, Important finding).
+  // `readThreads(doc)` is a full `materialize(doc)` + whole-record `doc.store.runs()` fold that
+  // builds EVERY thread and EVERY reply in the record — real, unconditional cost on every
+  // `buildEditReply` call if paid up front, for the overwhelming majority of edits that touch
+  // neither a question turn nor a ruled one. So it is gated behind the one fact that decides
+  // whether it could possibly be needed: the target reply's OWN first-block kind. Only a
+  // `question` turn can ever be frozen (a `ruling` reply never IS one — `validateReplyBlocks`'s
+  // shape pass refuses that shape outright), so every other kind (including a still-un-ruled
+  // question, checked next) never pays the fold at all.
+  //
+  // Read the SAME way `blockClaims` (this file's reader, further down) reads a block's kind: one
+  // `blockTypeAt` call against the marker's own live offset. `start` (from `replyBlockRange`
+  // above) IS that offset — `replyBlockRange` resolves the marker's own live-offset position, and
+  // the ordinary edit path already pays for it below, so this short-circuit adds no new O(record)
+  // read of its own, only an O(marks-on-one-block) one `attributesAt` call underneath.
+  if ((blockTypeAt(body, start) ?? "paragraph") === "question") {
+    // ONLY NOW is `readThreads(doc)` paid — reused, not duplicated: it is this file's own reader
+    // (defined further down, in this same module), so calling it here is not a new
+    // `store.runs()` call site for the whole-record fence to count, and it is what keeps this
+    // refusal and the fold's `decided` state (question-card.ts's `questionCardOf`) sharing
+    // exactly one predicate (`rulingsTargeting`) rather than growing a second, driftable one.
+    //
+    // A still-un-ruled question turn is untouched: `rulingsTargeting` comes back empty, and this
+    // falls straight through to the ordinary edit path below. Concurrency across hosts is legal
+    // by design (spec §4's crossed-writes law, pinned in
+    // packages/collaboration/src/margin-question-crossed-writes.test.ts): this door only ever
+    // consults the CALLER's own `doc`, so an edit that races a ruling on a different replica is
+    // not something this refusal can or should catch.
+    const threadRow = readThreads(doc).find((t) => t.handle === thread);
+    const targetTurn = threadRow?.replies.find((r) => r.handle === replyHandle);
+    if (threadRow !== undefined && targetTurn !== undefined) {
+      const ruling = rulingsTargeting(threadRow, targetTurn)[0];
+      if (ruling !== undefined) {
+        throw new Error(
+          `edit-reply: this question was ruled (${ruling.handle}); a ruled slate is frozen — ` +
+          "reply with dissent instead. Nothing was written.",
+        );
+      }
     }
   }
 
-  const { start, len } = replyBlockRange(body, firstMarkerId); // fresh, every time
   const path = [{ islandId: threadId, slotId: "body" }];
   const source = valid.length > 0 ? valid : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
 

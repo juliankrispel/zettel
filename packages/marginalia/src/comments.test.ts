@@ -139,6 +139,55 @@ describe("the freeze: a ruled question turn refuses edits", () => {
       .find((r) => r.handle === chatTurn.handle)!;
     expect(edited.blocks[0]!.text).toBe("edited chat");
   });
+
+  // Fix round 1, Important finding: `readThreads(doc)` is a full `materialize(doc)` +
+  // whole-record `doc.store.runs()` fold. Paying it unconditionally on every `buildEditReply`
+  // call — including edits that touch neither a question turn nor a ruled one — is real added
+  // per-edit cost with nothing to show for it. The fix gates the fold behind a cheap
+  // `blockTypeAt` read of the TARGET reply's own first-block kind (over `body`, the thread's own
+  // slot doc — a different store object from the record-level `doc` this test spies on).
+  //
+  // A duration assertion would be flaky and hard to size honestly (this fixture's whole record is
+  // tiny either way), so this instead counts calls to the RECORD-LEVEL `doc.store.runs` — the
+  // exact method `readThreads` calls (directly, and again inside `materialize`) and the one no
+  // non-question edit should ever reach, because `bodyDocOf`/`replyBlockRange`/`blockTypeAt` all
+  // work over `body`'s own store (a distinct object) or `doc.unplaced` (an O(1) map lookup;
+  // `seedThread`'s `buildComment` mints the thread UNPLACED, per its own doc comment). The spy
+  // wraps a spread copy of `doc.store` (the real store is `Object.freeze`d) rather than any
+  // production code, so nothing under test is contorted to make this observable.
+  test("(d) short-circuit: a NON-question edit never pays the readThreads/materialize record-wide fold", () => {
+    const seeded = seedThread();
+    const alloc = createAllocator("writer");
+    const chatTxn = buildReplyRich(seeded.doc, "writer", alloc, seeded.handle, [para("just chatting")]);
+    const afterChat = apply(seeded.doc, chatTxn);
+    const turn = readThreads(afterChat).find((t) => t.handle === seeded.handle)!.replies[0]!;
+    expect(turn.blocks[0]!.kind).toBe("paragraph");
+
+    let nonQuestionRunsCalls = 0;
+    const spiedNonQuestionDoc: Doc = {
+      ...afterChat,
+      store: { ...afterChat.store, runs: () => { nonQuestionRunsCalls++; return afterChat.store.runs(); } },
+    };
+    buildEditReply(spiedNonQuestionDoc, "writer", alloc, seeded.handle, turn.handle, [para("edited chat")]);
+    expect(nonQuestionRunsCalls, "a non-question edit must not call the record-level doc.store.runs at all").toBe(0);
+
+    // Positive control, over the SAME spying technique: a QUESTION-turn edit legitimately DOES
+    // pay the fold (it has to, to find any ruling), so the spy above intercepting real calls —
+    // not sitting inert — is proven by seeing it fire here.
+    const seeded2 = seedThread();
+    const alloc2 = createAllocator("writer2");
+    const askTxn = buildReplyRich(seeded2.doc, "writer2", alloc2, seeded2.handle, [q, opt("Ship now"), opt("Wait", true)]);
+    const afterAsk = apply(seeded2.doc, askTxn);
+    const qTurn = readThreads(afterAsk).find((t) => t.handle === seeded2.handle)!.replies[0]!;
+
+    let questionRunsCalls = 0;
+    const spiedQuestionDoc: Doc = {
+      ...afterAsk,
+      store: { ...afterAsk.store, runs: () => { questionRunsCalls++; return afterAsk.store.runs(); } },
+    };
+    buildEditReply(spiedQuestionDoc, "writer2", alloc2, seeded2.handle, qTurn.handle, [q, opt("Ship today"), opt("Wait", true)]);
+    expect(questionRunsCalls, "an un-ruled QUESTION turn's edit DOES pay the fold — proves the spy is live, not inert").toBeGreaterThan(0);
+  });
 });
 
 describe("shape refusals mint nothing", () => {
