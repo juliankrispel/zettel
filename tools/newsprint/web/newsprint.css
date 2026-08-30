@@ -3005,16 +3005,18 @@ body.is-resizing-pane {
   color: var(--ink-caption);
   font-size: 0.58rem;
 }
+/* `:first-of-type` MEANS FIRST OF ITS TAG, not first of its class -- so
+   `.pane-where-seat:first-of-type` asked for a seat that is also the first `span` among its
+   siblings, and the first span is the section numeral. It matched nothing, and the separator
+   before the seats simply never drew. The seats are one element now, which needs no such trick. */
 .pane-where-turns::before,
-.pane-where-seat:first-of-type::before {
+.pane-where-seats::before {
   content: "·";
   margin-right: 0.35rem;
   color: rgb(var(--ink-soft-rgb) / 0.5);
 }
 /* Seats are addresses, and this sheet sets addresses in mono everywhere it shows one. */
-.pane-where-seat { font-family: var(--font-address); }
-/* The comma rides tight against the seat before it, which a flex `gap` would not allow. */
-.pane-where-comma { margin-left: -0.3rem; }
+.pane-where-seats { font-family: var(--font-address); }
 .pane-where-ordinal {
   font-family: var(--font-address);
   color: var(--ink-muted);
