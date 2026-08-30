@@ -144,9 +144,32 @@ export const PaneThreadActions = ({ view, work, opts }: {
   />
 </>;
 
-export const PaneContextView = ({ view }: {
+/**
+ * The head of an open thread: where it is, and how big it is.
+ *
+ * NOT THE QUOTED BAND. A `.pane-excerpt` repeating the anchored prose used to live here and was
+ * deliberately removed -- with the document beside the pane it duplicated words already on screen,
+ * and pane.test.ts still holds that line. This says what the prose cannot: which section the
+ * conversation is in, and how many turns it runs to, which matters most exactly when the fold has
+ * hidden most of them.
+ *
+ * Both parts are omitted when unknown rather than filled in. A record with no headings has no
+ * section, and "Untitled" would be a worse answer than silence.
+ */
+export const PaneContextView = ({ view, section, turns }: {
   readonly view: ThreadView;
+  readonly section?: { readonly ordinal?: number; readonly title: string } | null;
+  readonly turns?: number;
 }) => <>
+  {(section != null || (turns !== undefined && turns > 0)) && <p className="pane-where">
+    {section != null && <>
+      {section.ordinal !== undefined &&
+        <span className="pane-where-ordinal">§{String(section.ordinal).padStart(2, "0")}</span>}
+      <span className="pane-where-section">{section.title}</span>
+    </>}
+    {turns !== undefined && turns > 0 &&
+      <span className="pane-where-turns">{turns} {turns === 1 ? "turn" : "turns"}</span>}
+  </p>}
   {view.orphaned && <p className="pane-note">{ORPHAN_SENTENCE}</p>}
 </>;
 

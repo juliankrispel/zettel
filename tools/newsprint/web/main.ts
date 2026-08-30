@@ -105,7 +105,7 @@ import {
   type AttributionPainter,
   timestampedCommitLocal,
 } from "./attribution.ts";
-import { createTableOfContents, type TableOfContents } from "./table-of-contents.ts";
+import { createTableOfContents, type TableOfContents, sectionOf } from "./table-of-contents.ts";
 import { createPassageMarker, type PassageMarker } from "./passage-marker.ts";
 import {
   createPassageArrivalController,
@@ -1448,6 +1448,9 @@ const paintPane = (): void => {
     view,
     paneEl: $("pane"),
     agent: AGENT,
+    // Re-derived every paint from the editor's own DOM, like the outline: a section number moves
+    // when a section is inserted above it, so remembering one would be remembering a stale place.
+    section: view === null ? null : sectionOf($("editor"), view.thread.handle),
     workingBranch: work?.state === "working" ? work.branch : null,
     editingHandle,
     onGoToAnchor: threadActionOpts.onGoToAnchor,

@@ -801,3 +801,51 @@ test("opening the fold shows every turn, and the control goes with it", () => {
   expect(el.querySelector(".turns-earlier")).toBeNull();
   expect(el.textContent).toContain("turn number 0");
 });
+
+// ---- the head of an open thread ---------------------------------------------------------------
+//
+// NOT the quoted band. `.pane-excerpt` repeated the anchored prose and was deliberately removed --
+// with the document beside the pane it duplicated words already on screen, and the test above
+// still holds that line. This says what the prose cannot: which section the conversation is in,
+// and how many turns it runs to, which matters most exactly when the fold has hidden most of them.
+test("an open thread says which section it is in and how many turns it holds", () => {
+  const el = paneEl();
+  renderPane({
+    view: threadOf(3), paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {},
+    section: { ordinal: 2, title: "Approach" },
+  });
+
+  const where = el.querySelector(".pane-where")!;
+  expect(where.textContent).toContain("§02");
+  expect(where.textContent).toContain("Approach");
+  expect(where.textContent).toContain("3 turns");
+
+  // The band that was removed on purpose stays removed.
+  expect(el.querySelector(".pane-excerpt")).toBeNull();
+});
+
+test("a record with no headings says nothing about a section rather than inventing one", () => {
+  const el = paneEl();
+  renderPane({
+    view: threadOf(3), paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {},
+    section: null,
+  });
+
+  const where = el.querySelector(".pane-where")!;
+  expect(where.textContent).toContain("3 turns");
+  expect(where.querySelector(".pane-where-section")).toBeNull();
+  expect(where.textContent).not.toContain("Untitled");
+});
+
+test("a sub-section is named without a number, because only top-level headings have one", () => {
+  const el = paneEl();
+  renderPane({
+    view: threadOf(1), paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {},
+    section: { title: "The first two weeks" },
+  });
+
+  const where = el.querySelector(".pane-where")!;
+  expect(where.textContent).toContain("The first two weeks");
+  expect(where.querySelector(".pane-where-ordinal")).toBeNull();
+  expect(where.textContent).toContain("1 turn");
+});

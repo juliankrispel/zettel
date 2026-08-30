@@ -19,6 +19,12 @@ export interface RenderPaneOpts {
   readonly onClose: () => void;
   readonly agent?: string;
   readonly onReact?: OnReact;
+  /**
+   * Where the thread sits in the document, for the head of the pane. Passed in rather than derived
+   * here because it comes from the editor's DOM, which this module does not hold -- and because a
+   * pane that went looking for the editor would be a second reader of the outline's walk.
+   */
+  readonly section?: { readonly ordinal?: number; readonly title: string } | null;
   readonly editingHandle?: string | null;
   readonly onEdit?: (handle: string) => void;
   readonly onRetractReply?: (handle: string) => void;
@@ -96,7 +102,11 @@ export const renderPane = (opts: RenderPaneOpts): void => {
   const sameThread = replies.dataset["thread"] === opts.view.thread.handle;
   const existingHandles = new Set(before.keys());
 
-  render(h(PaneContextView, { view: opts.view }), context);
+  render(h(PaneContextView, {
+    view: opts.view,
+    section: opts.section ?? null,
+    turns: opts.view.thread.replies.filter((reply) => !reply.deleted).length,
+  }), context);
   render(h(PaneRepliesView, {
     thread: opts.view.thread,
     opts,

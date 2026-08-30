@@ -2645,6 +2645,24 @@ body.is-resizing-pane {
 /* The orphan sentence: the record's only honest account of what an orphan's anchor once
    pointed at (no invented location, never silence). Quiet, not alarmed -- the same register
    the rail's dashed border already gives orphaned cards. */
+/* Where a thread is, and how big it is -- the head of an open thread. Deliberately NOT the quoted
+   band that used to sit here: with the document beside the pane that repeated words already on
+   screen. This says what the prose cannot. */
+.pane-where {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0 0 0.55rem;
+  color: var(--ink-caption);
+  font-size: 0.66rem;
+}
+.pane-where-ordinal {
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  color: var(--ink-muted);
+}
+.pane-where-section { color: var(--ink-soft); }
+.pane-where-turns { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+
 .pane-note {
   font-size: 0.82rem;
   color: var(--ink-muted);
