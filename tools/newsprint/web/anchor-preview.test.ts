@@ -8,7 +8,7 @@
 // pane READS. Everything below is a property of "previews, never becomes a second reading
 // surface": it cannot take the caret, it cannot move the prose, and it cannot go quiet when the
 // anchored text is damaged.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   ANCHOR_PREVIEW_HOST_ID,
   anchorPreviewHost,
@@ -115,6 +115,10 @@ const mount = (opts: { readonly hostInsideEditor?: boolean } = {}): Fixture => {
 };
 
 afterEach(() => {
+  // Fake timers are per-test state, and a file where one test leaves them on is a file where a
+  // later test's timing means something different from what it says. Restored centrally rather
+  // than trusted to every `finally`.
+  vi.useRealTimers();
   live?.teardown();
   live = null;
   document.body.replaceChildren();
@@ -262,12 +266,61 @@ describe("what the preview says", () => {
 });
 
 describe("when the popover appears and when it goes", () => {
-  test("moving off the anchor hides it", () => {
-    const { editor } = mount();
-    hover(anchorFor(LIVE));
-    expect(popovers()).toHaveLength(1);
-    leave(anchorFor(LIVE), editor.querySelector("#plain-prose"));
-    expect(popovers()).toHaveLength(0);
+  // LEAVING ASKS; IT DOES NOT PERFORM. The card outlives the pointer by a grace period, because
+  // every route to it that is not a straight line downward leaves the anchor first -- so hiding on
+  // the first `pointerout` made the one control reachable only by a movement nobody makes.
+  test("moving off the anchor hides it, once the grace period has run out", () => {
+    vi.useFakeTimers();
+    try {
+      const { editor } = mount();
+      hover(anchorFor(LIVE));
+      expect(popovers()).toHaveLength(1);
+
+      leave(anchorFor(LIVE), editor.querySelector("#plain-prose"));
+      // Still there: this is the window in which a hand corrects its aim.
+      expect(popovers()).toHaveLength(1);
+
+      vi.advanceTimersByTime(1_000);
+      expect(popovers()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("coming back to the anchor within the grace cancels the hide it started", () => {
+    vi.useFakeTimers();
+    try {
+      const { editor } = mount();
+      hover(anchorFor(LIVE));
+      leave(anchorFor(LIVE), editor.querySelector("#plain-prose"));
+      hover(anchorFor(LIVE));
+
+      // A pending hide that survived re-entry would tear the card away mid-reach -- the exact
+      // complaint, one indirection later.
+      vi.advanceTimersByTime(1_000);
+      expect(popovers()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("arriving at the card cancels the hide, however indirect the route there was", () => {
+    vi.useFakeTimers();
+    try {
+      const { editor } = mount();
+      hover(anchorFor(LIVE));
+
+      // The journey the bridge cannot help with: off the anchor sideways, across bare prose, and
+      // only then onto the card. `relatedTarget` names the prose, so nothing about this departure
+      // says where the pointer was heading -- only its arrival does.
+      leave(anchorFor(LIVE), editor.querySelector("#plain-prose"));
+      popover().dispatchEvent(pointer("pointerover"));
+
+      vi.advanceTimersByTime(1_000);
+      expect(popovers()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("moving from the anchor onto the popover keeps it, so the control is reachable", () => {
@@ -275,11 +328,14 @@ describe("when the popover appears and when it goes", () => {
     // unreachable in a real browser: the pointer has to cross the shell to get to the button, and
     // the anchor's own pointerout tears the popover down on the way. The shell stays hit-testable
     // and the hide rule reads `relatedTarget` instead.
+    vi.useFakeTimers();
     mount();
     hover(anchorFor(LIVE));
     leave(anchorFor(LIVE), popover());
     expect(popovers()).toHaveLength(1);
     leave(popover(), document.body);
+    expect(popovers()).toHaveLength(1); // the grace applies leaving the card too
+    vi.advanceTimersByTime(1_000);
     expect(popovers()).toHaveLength(0);
   });
 
