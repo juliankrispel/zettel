@@ -102,6 +102,21 @@ test("the same resize edge serves the contents and document-navigation occupants
 // reader who folds the outline has stopped wanting to read seven titles while they write, not
 // stopped wanting to know that section four is waiting on them. Folding now drops the WORDS and
 // keeps the ticks and their activity dots, which is the only part that was answering a question.
+// A BOUNDARY THAT APPEARS WHEN YOU TOUCH IT IS NOT A BOUNDARY. The shared edge painted nothing
+// until hovered, because it was thought of purely as a resize handle. It is also the line between
+// the navigation strip and the document, and without it the outline read as prose that had
+// drifted left.
+test("the shared edge is drawn at rest and answers the pointer", () => {
+  const rest = /^#contents-resize::after\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
+  expect(rest, "the edge needs its own rule").not.toBe("");
+  expect(rest, "a boundary is visible before it is reached for")
+    .toMatch(/background:\s*rgb\(var\(--ink-soft-rgb\) \/ 0\.16\)/);
+  // The handle still has somewhere to go, or making it visible would have cost the affordance.
+  expect(css).toMatch(
+    /#contents-resize:hover::after,[\s\S]*?#contents-resize::after \{ background: rgb\(var\(--accent-rgb\)/,
+  );
+});
+
 test("collapsing contents keeps the ticks and drops only the words", () => {
   const collapsed = /body\.is-left-collapsed\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
   const resize = /body\.is-left-collapsed:not\(\.is-left-open\) #contents-resize\s*\{([^}]*)\}/s

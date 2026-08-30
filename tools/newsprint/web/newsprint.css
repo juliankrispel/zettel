@@ -2994,13 +2994,19 @@ body.is-resizing-pane {
   width: 0.7rem;
   cursor: col-resize;
 }
+/* THE EDGE IS DRAWN, NOT DISCOVERED. This was `transparent` until hovered, on the theory that a
+   resize handle should announce itself only when reached for. But the line is doing two jobs and
+   only one of them is the handle: it is also the boundary between the navigation strip and the
+   document, and a boundary that appears when you touch it is not a boundary -- the outline read
+   as prose that had drifted left. Quiet at rest, accent under the pointer, so the affordance
+   still has somewhere to go. */
 #contents-resize::after {
   content: "";
   position: absolute;
   inset-block: 0;
   left: 50%;
   width: 1px;
-  background: transparent;
+  background: rgb(var(--ink-soft-rgb) / 0.16);
   transform: translateX(-50%);
   transition: background-color 120ms ease;
 }
