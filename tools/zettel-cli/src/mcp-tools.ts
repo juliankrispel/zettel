@@ -4,12 +4,12 @@ import {
   Client, classifyRecord, foundingTxnFile, loadDoc, parseAnyTxn, recordIdOf, txnFromJson,
   type InputBlockSpec, type TxnFile,
 } from "@zettel/collaboration";
-import { readThreads, seatsInDoc } from "@zettel/marginalia";
+import { questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
 import { readDir, writeTxn, withTxnMessage } from "./doc-io.ts";
 import { blockReading, bodyReadings, renderBody, renderThreads, type BlockReading } from "./reading.ts";
 import { findReadings, renderFindText } from "./find.ts";
-import { requireHandle } from "./handles.ts";
+import { requireHandle, resolveHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
 import { grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { keyFor } from "./keystore.ts";
@@ -616,12 +616,18 @@ export const zettelTools = (
   },
   {
     name: "zettel_rule",
-    description: "Rule on a question card: choose one option (by its block handle), deciding the question and summoning its asker.",
+    description:
+      "Rule on a question card. Body form: choose one option by its block handle, deciding the " +
+      "question and summoning its asker. Margin form (margin-questions spec §3/§4): pass a " +
+      "reply= handle naming a question turn plus `option` (the chosen option's 0-based ordinal " +
+      "over that turn's option blocks) — mints a branched ruling turn in the same thread, " +
+      "which is what the tap in the pane also mints. Either form summons the asker.",
     inputSchema: {
       type: "object",
       properties: {
         record: { type: "string" },
-        handle: { type: "string", description: "the chosen option's block handle" },
+        handle: { type: "string", description: "the chosen option's block handle, OR (with `option`) a question turn's reply= handle" },
+        option: { type: "number", description: "margin form only: the chosen option's 0-based ordinal over the question turn's option blocks" },
         note: { type: "string", description: "optional txn message" },
         seat: { type: "string" },
       },
@@ -632,8 +638,66 @@ export const zettelTools = (
       const handle = asString(args, "handle");
       const note = args["note"];
       const seat = asString(args, "seat");
+      const optionArg = args["option"];
       return withLock(dir, () => {
         const { client: c, txns, unverified } = clientFor(dir, seat);
+
+        // MARGIN FORM (spec §3/§4): the address is a question turn's reply= handle plus the
+        // option's 0-based ordinal — checked BEFORE the body path below so a reply handle never
+        // falls through to requireBlock's block-only refusal. `resolveHandle` only PEEKS at the
+        // grain (no throw), so an ordinary block handle still falls straight through to the
+        // unchanged body path beneath.
+        const peek = resolveHandle(c.doc, handle);
+        if (peek !== null && peek.kind === "reply") {
+          if (typeof optionArg !== "number") {
+            throw new Error('rule: a margin option is named by ordinal: {"option": <n>}');
+          }
+          const target = requireHandle(c.doc, dir, handle, { accept: ["reply"], door: "rule", surface: "mcp" });
+          if (target.kind !== "reply") throw new Error("rule: unreachable");
+          const turn = target.thread.replies.find((r) => r.handle === target.handle);
+          if (turn === undefined) throw new Error("rule: unreachable");
+          if (turn.blocks[0]?.kind !== "question") {
+            throw new Error(`rule: ${target.handle} is not a question turn`);
+          }
+          const slate = turn.blocks.filter((b) => b.kind === "option");
+          if (!Number.isInteger(optionArg) || optionArg < 0 || optionArg >= slate.length) {
+            throw new Error(
+              `rule: option ${JSON.stringify(optionArg)} is out of range — this question has ` +
+              `${slate.length} option(s), named by ordinal 0..${slate.length - 1}`,
+            );
+          }
+          const card = questionCardOf(target.thread, turn);
+          if (card?.decided) {
+            throw new Error(
+              `rule: this question was decided by ${card.decided.rulingHandle}; later turns are dissent — reply instead`,
+            );
+          }
+          const asker = turn.author; // the question turn's own minting seat (spec §4: "the summon is the branch")
+          const optionText = slate[optionArg]!.text;
+          const blocks: ReplyInputBlock[] = [
+            { kind: "ruling", ordinal: optionArg, text: optionText, spans: [], objects: [{ offset: 0, seat: asker }] },
+          ];
+          const file = c.replyBlocks(target.thread.handle, blocks, "rule/mcp", Date.now(), target.handle);
+          writeAtDoor(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, txns, identity, sync);
+          return receipt(
+            { ruled: optionArg, question: target.handle, thread: target.thread.handle, decidedFor: asker },
+            unverified,
+          );
+        }
+
+        // Final review wave, Minor #4(a) (house law: absence refuses, never substitutes):
+        // `option` only means anything alongside a margin (reply=) handle -- above, `peek`
+        // already proved this handle is not one. Falling through to the body form here would
+        // silently ignore a caller-supplied `option`, which is exactly the class this refusal
+        // closes.
+        if (optionArg !== undefined) {
+          throw new Error(
+            `rule: option names a margin ordinal, and ${handle} is a body block — pass a ` +
+            "reply= handle for a margin ruling, or drop option.",
+          );
+        }
+
+        // BODY FORM (unchanged).
         const option = requireBlock(c.doc, dir, handle, "rule");
         const question = requireQuestionParent(c.doc, option);
         const asker = question.markerId.agent; // askerSeatOf (index.ts ~150): the question marker's minting agent
@@ -651,10 +715,13 @@ export const zettelTools = (
   {
     name: "zettel_ask",
     description:
-      "Pose a tickable question card: a question block with nested option blocks, marked " +
-      "kind=question, optionally with one option marked as the asker's recommendation. Readers " +
-      "answer by tapping an option in the editor or with zettel_rule — either way the ruling " +
-      "decides the card and summons the asker.",
+      "Pose a tickable question card. With `thread` (a thread= handle, margin-questions spec §3): " +
+      "mints ONE reply turn in that thread's margin — a question block plus its option blocks, " +
+      "optionally one marked as the asker's recommendation, optionally branched (via `reply`) " +
+      "onto an existing reply in the same thread. Without `thread`: the body card, unchanged — a " +
+      "question block with nested option blocks, marked kind=question. Readers answer by tapping " +
+      "an option in the editor or with zettel_rule — either way the ruling decides the card and " +
+      "summons the asker.",
     inputSchema: {
       type: "object",
       properties: {
@@ -662,6 +729,8 @@ export const zettelTools = (
         question: { type: "string", description: "the question, one sentence" },
         options: { type: "array", items: { type: "string" }, description: "the choices; two to four is the house style" },
         recommended: { type: "number", description: "0-based index of the asker's recommended option" },
+        thread: { type: "string", description: "a thread= handle: mint the card as a reply turn in this thread's margin (spec §3), instead of the document body" },
+        reply: { type: "string", description: "optional, only with thread: a reply= handle in the same thread to branch the question turn onto (in-reply-to)" },
         seat: { type: "string" },
       },
       required: ["record", "question", "options", "seat"],
@@ -680,9 +749,58 @@ export const zettelTools = (
       if (recommended !== undefined && (typeof recommended !== "number" || !Number.isInteger(recommended) || recommended < 0 || recommended >= rawOptions.length)) {
         throw new Error(`ask: recommended names an option by 0-based index (0..${rawOptions.length - 1})`);
       }
+      const threadArg = args["thread"];
+      const replyArg = args["reply"];
+      // Final review wave, Minor #4(b) (house law: absence refuses, never substitutes): `reply`
+      // only means anything alongside `thread` -- without it, the call used to fall through to
+      // BODY MODE, silently ignoring `reply` rather than minting the branch the caller asked for.
+      if (typeof replyArg === "string" && replyArg !== "" && !(typeof threadArg === "string" && threadArg !== "")) {
+        throw new Error("ask: reply branches a margin question, which needs its thread — pass thread too, or drop reply.");
+      }
       return withLock(dir, () => {
         const { client: c, txns, unverified } = clientFor(dir, seat);
-        // The SAME structured shape the editor's /question command and the CLI's `append
+
+        // THREAD MODE (spec §3): the card lands as ONE reply turn in the thread's margin —
+        // never touching the document body. `reply` optionally branches the question turn onto
+        // an existing reply in the SAME thread (in-reply-to); the cross-thread check mirrors
+        // zettel_edit_reply's own (mcp-tools.ts, below).
+        if (typeof threadArg === "string" && threadArg !== "") {
+          const threadTarget = requireHandle(c.doc, dir, threadArg, { accept: ["thread"], door: "ask", surface: "mcp" });
+          if (threadTarget.kind !== "thread") throw new Error("ask: unreachable");
+          let replyTo: string | undefined;
+          if (typeof replyArg === "string" && replyArg !== "") {
+            const replyTarget = requireHandle(c.doc, dir, replyArg, { accept: ["reply"], door: "ask", surface: "mcp" });
+            if (replyTarget.kind !== "reply") throw new Error("ask: unreachable");
+            if (replyTarget.thread.handle !== threadTarget.handle) {
+              throw new Error(`ask: ${replyTarget.handle} is a REPLY in thread ${replyTarget.thread.handle}, not in ${threadTarget.handle}`);
+            }
+            replyTo = replyTarget.handle;
+          }
+          // The carrier (spec §2): one question block, then every option block in order, at
+          // most one carrying recommended=true. `validateReplyBlocks` (packages/marginalia)
+          // enforces the shape at mint time; this is the one legal shape zettel_ask ever builds.
+          const blocks: ReplyInputBlock[] = [
+            { kind: "question", text: question, spans: [] },
+            ...rawOptions.map((text, i) => ({
+              kind: "option", text, spans: [],
+              ...(i === recommended ? { recommended: true } : {}),
+            })),
+          ];
+          const file = c.replyBlocks(threadTarget.handle, blocks, "ask/mcp", Date.now(), replyTo);
+          writeAtDoor(dir, file, seat, txns, identity, sync);
+          // Read the new turn back the way the crossed-writes fixture does (client-core's own
+          // replyBlocks test): it mints exactly one new reply, landing last in the thread body's
+          // own slot order.
+          const updated = readThreads(c.doc).find((t) => t.handle === threadTarget.handle);
+          const turn = updated?.replies[updated.replies.length - 1];
+          if (turn === undefined) throw new Error("ask: could not read back the question turn this write just minted");
+          // The receipt names a COUNT, not option handles (spec §3): margin options are
+          // addressed by ordinal (zettel_rule { handle, option }), never by their own handle.
+          return receipt({ asked: turn.handle, thread: threadTarget.handle, options: rawOptions.length }, unverified);
+        }
+
+        // BODY MODE (byte-identical to CLI 0.52.0). The SAME structured shape the editor's
+        // /question command and the CLI's `append
         // --blocks` seed (question-card.e2e.ts): a list-item carrying the question, a nested
         // list of option list-items — the two-hop chain `zettel_rule`'s requireQuestionParent
         // (above) walks back up. Labels resolve within this write and are never stored.

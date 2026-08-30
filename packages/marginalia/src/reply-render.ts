@@ -10,6 +10,19 @@ export interface BlockRenderOpts {
   // arrives as a parameter; absent (a CLI render, a gate, a static export) means no chip is
   // marked as self, which is the correct rendering for a surface with no reading seat.
   readonly selfSeat?: string;
+  // margin-questions Task 8 (spec §5): DECIDED-ness and slate drift are THREAD-level facts
+  // (Task 2's `questionCardOf` folds a turn's own blocks together with the rulings branched
+  // onto it -- a single block, or even one turn's own blocks in isolation, cannot see that) --
+  // `blocksToHtml` cannot derive either on its own, so both arrive here as an optional bag. Kept
+  // optional so every existing call site (reply-render.test.ts, the CLI's own text renderer,
+  // etc.) keeps compiling unchanged. `decided` retires every `Choose` tap on THIS turn's
+  // `option` rows (spec §4: a decided card stops offering taps). `rulingQuoteMismatch` draws
+  // the honesty notice on THIS turn's `ruling` block, and ONLY makes sense when the caller has
+  // already established this reply IS the fold's own decided ruling (`decided.rulingHandle ===
+  // reply.handle`) whose quote no longer matches the current slate (spec §4, "the quote
+  // outranks the ordinal" -- never a silent re-resolution against the slate).
+  readonly decided?: boolean;
+  readonly rulingQuoteMismatch?: boolean;
 }
 
 // A mention chip: the seat's own colour (colour IS the agent), `data-seat` for anything that
@@ -93,6 +106,11 @@ const LIST_TAG: Readonly<Record<ReplyListFamily, "ul" | "ol">> = { bullet: "ul",
 export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOpts): string => {
   let out = "";
   let open: "ul" | "ol" | null = null;
+  // 0-based over the option blocks encountered so far IN THIS CALL -- one call renders one
+  // turn's blocks (spec §2: "a turn is one point"), and the ordinal is the address `zettel_rule`
+  // and Task 9's tap both use to name an option, so it must count every `option` block in
+  // document order, never reset by an intervening list/paragraph.
+  let optionOrdinal = 0;
   const close = () => { if (open !== null) { out += `</${open}>`; open = null; } };
   for (const b of blocks) {
     const family = REPLY_LIST_FAMILY[b.kind];
@@ -105,6 +123,40 @@ export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOp
       continue;
     }
     close();
+    // margin-questions Task 8 (spec §5): the DOM contract Task 9's click delegation targets.
+    // `question` gets no special wrapper here ("the turn's container gains nothing" -- brief) --
+    // it falls through to the plain `<p class="turn-body">` below, same as any paragraph.
+    if (b.kind === "option") {
+      const ordinal = optionOrdinal++;
+      const recommended = b.recommended === true
+        ? `<span class="margin-option-recommended">Recommended</span>` : "";
+      // Decided retires the tap -- a decided card no longer offers one (spec §4).
+      const tap = opts?.decided === true ? "" :
+        `<button type="button" class="margin-option-tap" data-margin-option-tap="${ordinal}">Choose</button>`;
+      out += `<div class="margin-option" data-margin-option="${ordinal}">${blockToHtml(b, opts)}${recommended}${tap}</div>`;
+      continue;
+    }
+    if (b.kind === "ruling") {
+      // The quote outranks the ordinal (spec §4): render straight from this block's own quoted
+      // text, always. The drift notice is testimony about whether that quote still matches the
+      // slate -- the caller's fact (Task 2's `questionCardOf`), never re-derived here.
+      //
+      // `objects` STRIPPED here, deliberately (Task 9) -- mirrors the CLI's own documented
+      // decision for the identical block (tools/zettel-cli/src/reply-blocks.ts's `renderReplyBlocks`,
+      // the "ruling" case's own comment): the mint (`zettel_rule`'s reply-grain arm, and this
+      // package's browser tap writer) carries an inline object at offset 0 purely to SUMMON the
+      // asker (spec §4, "the summon is the branch") -- it is not part of the testimony, and
+      // `questionCardOf`'s own `quote` (question-card.ts) already reads `block.text`, which never
+      // includes it either. Rendering it inline here would show a reader `ruled: "@cc/askerWait a
+      // week"` for what both the fold and the CLI agree is testimony reading `ruled: "Wait a
+      // week"`. `marks` are kept (a ruling's quote could in principle carry inline formatting);
+      // only `objects` is dropped.
+      const quoteBlock: ReplyBlock = { ...b, objects: [] };
+      const drift = opts?.rulingQuoteMismatch === true
+        ? `<span class="margin-ruling-drift">the options have since changed</span>` : "";
+      out += `<div class="margin-ruling">ruled: "${blockToHtml(quoteBlock, opts)}"</div>${drift}`;
+      continue;
+    }
     if (b.kind === "blockquote") { out += `<blockquote class="turn-body">${blockToHtml(b, opts)}</blockquote>`; continue; }
     if (b.kind === "code") {
       // A fenced block's text is escaped DIRECTLY rather than passed through `blockToHtml`:

@@ -1552,8 +1552,18 @@ const paintPane = (): void => {
         editingHandle = null;
         paintPane();
       } catch (err) {
-        if (!(err instanceof MintRefusedError)) throw err;
-        reportRefusal();
+        // Task 9 carry-forward (binding ruling from Task 6): this used to catch ONLY
+        // `MintRefusedError` and rethrow everything else -- which meant the freeze's own refusal
+        // (buildEditReply, comments.ts: "this question was ruled ...; a ruled slate is frozen")
+        // escaped UNCAUGHT past this handler on a browser edit of a ruled question turn, because
+        // it was a bare `Error`. It is now `RulingRefusedError` (RECORD state -- the question was
+        // decided since this editor opened), the SAME split `onOptionTap`'s catch already makes
+        // for the body card's tap: `MintRefusedError` (EDITOR state) shows the curated default,
+        // `RulingRefusedError` shows its own message, and anything else still rethrows -- a
+        // genuinely unexpected error must not be swallowed here either.
+        if (err instanceof MintRefusedError) { reportRefusal(); return; }
+        if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
+        throw err;
       }
     },
     onCancel: () => { closeTurnEditor(); editingHandle = null; paintPane(); },
@@ -1758,6 +1768,41 @@ $("editor").addEventListener("click", (event) => {
   // substitute a blank.
   const label = block.textContent?.trim().slice(0, 48);
   openChanges(block.id, label === undefined || label === "" ? undefined : label);
+});
+
+// THE MARGIN TAP (Task 9, margin-questions spec §3/§4/§5). A click on a card option's "Choose"
+// button reaches here through DELEGATION, not a preact `onClick`: `blocksToHtml`'s
+// `[data-margin-option-tap]` button (packages/marginalia's reply-render.ts) is raw HTML,
+// injected by pane-view.tsx's `TurnView` via `dangerouslySetInnerHTML` -- there is no vdom node
+// for preact to attach a handler to. A listener on `#pane` itself (stable across every repaint,
+// exactly like `#editor` above) is the only way in.
+//
+// The question turn's own handle is read off the button's containing `.turn[data-reply]` row
+// (pane-view.tsx's `TurnView` stamps every turn with it); the ordinal is the button's own
+// `data-margin-option-tap`. The THREAD handle needs no DOM lookup at all: `activeHandle` (module
+// scope) already names the one thread the pane is showing -- there is only ever one.
+//
+// TWO REFUSAL TYPES, the same split `onOptionTap` (below, the body card's own tap) already
+// makes: `MintRefusedError` is EDITOR state (not mounted, a composition still open) and shows
+// its own curated default; `RulingRefusedError` is RECORD state (the question was decided, or
+// changed, between render and click) and shows its own message. Neither is swallowed silently,
+// and neither is a bare `Error` that would rethrow past this catch uncaught.
+$("pane").addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const tapBtn = target?.closest<HTMLElement>("[data-margin-option-tap]") ?? null;
+  if (tapBtn === null) return;
+  const turnEl = tapBtn.closest<HTMLElement>(".turn[data-reply]");
+  const questionHandle = turnEl?.dataset["reply"];
+  const ordinalStr = tapBtn.dataset["marginOptionTap"];
+  if (activeHandle === null || questionHandle === undefined || ordinalStr === undefined) return;
+  const ordinal = Number(ordinalStr);
+  try {
+    writer?.ruleMargin(activeHandle, questionHandle, ordinal);
+  } catch (err) {
+    if (err instanceof MintRefusedError) { reportRefusal(); return; }
+    if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
+    throw err;
+  }
 });
 
 // INVARIANT: nothing in this repaint seam may be O(history). The editor's live doc

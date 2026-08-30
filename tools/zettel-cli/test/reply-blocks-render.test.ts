@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderThread } from "../src/reading.ts";
+import { renderReplyBlocks } from "../src/reply-blocks.ts";
 
 test("a list reply prints its bullets, continuation lines indented under the reply", () => {
   const thread = {
@@ -51,4 +52,15 @@ test("a paragraph-then-code reply indents every continuation line, including ins
     "    line2\n" +
     "    ```   reply=r",
   );
+});
+
+// Final review wave, Minor #3: `question-card.ts`'s fold quarantines a ruling whose ordinal is
+// unreadable (not a non-negative integer) out of the candidate set entirely (`hasReadableOrdinal`)
+// -- it never decides a card. The CLI's plain-text renderer must read the SAME shape honestly:
+// this is exactly the block the fold is refusing to trust, so it must not print a fabricated
+// `(option undefined)` clause, which is what a forged/hostile txn (no `ordinal` mark ever added)
+// used to produce.
+test("a ruling block with an unreadable ordinal renders its quote with no option clause", () => {
+  const forged = { text: "Wait", marks: [], kind: "ruling" } as never;
+  assert.equal(renderReplyBlocks([forged]), 'ruled: "Wait"');
 });

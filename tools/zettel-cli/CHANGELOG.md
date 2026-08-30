@@ -10,6 +10,44 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.54.0 — Margin questions
+
+- **`zettel_ask` gains `thread`**: pass a `thread=` handle (optionally `reply=`, to branch onto
+  an existing turn) and the question card mints as a reply turn in that thread's own margin,
+  never touching the document body. Without `thread`, `zettel_ask` is unchanged — the body card
+  ships exactly as 0.52.0 did; where questions belong in a given record stays the record's
+  culture, not the tool's. The margin receipt is `{asked: <new turn's handle>, thread,
+  options: <count>}` — a deliberate asymmetry from the body form's `options` (an array of the
+  minted option blocks' own handles): a margin option is addressed by ordinal, never by its own
+  handle, so there is nothing to hand back but a count.
+- **`zettel_rule` gains a reply-grain arm**: `{handle: <question turn's reply= handle>,
+  option: <0-based ordinal>}` mints a ruling turn branched onto the question (kind `ruling`,
+  quoting the chosen option's text) and summons the asker, alongside the existing body form.
+  Refuses by name: a reply handle without `option`, an ordinal past the slate, a target that
+  isn't a question turn, or a question already decided (a later ruling reads as dissent, never a
+  re-decision).
+- **The freeze**: once a question turn has a ruling, editing that turn — through
+  `zettel_edit_reply` or the pane's turn editor — refuses (`RulingRefusedError`), naming the
+  ruling that decided it; an un-ruled question still edits freely. The check is a cheap
+  short-circuit on the target's own block kind before it ever pays for the whole-thread fold, so
+  it costs nothing on the (overwhelming) majority of edits that touch neither a question nor a
+  ruling.
+- **The testimony rule**: a ruling's decided paint always renders from the ruling's own quoted
+  text — the quote outranks the ordinal, never a silent re-resolution against the current slate.
+  The freeze is a door rule and cannot stop cross-host concurrency: one seat can legally edit a
+  still-un-ruled question on its host while another rules a different ordinal on a second host,
+  and set union lands both. When a synced ruling's ordinal no longer names the option it quotes,
+  the CLI's reading and the pane's card both say so honestly (`— the options have since
+  changed`) rather than repainting silently against the edited slate.
+- **The pane**: a margin question turn renders as a tickable card — option rows, a Recommended
+  label, a Choose tap per option — and a tap mints the same branched ruling turn the MCP door
+  does (door `editor/ruling`, mirroring `zettel_rule`'s margin arm). A decided card retires its
+  taps and repaints from the record, not from local memory.
+- **The CLI reading degrades honestly**: readers older than the card still see `question`,
+  `option`, and `ruling` blocks as a plain sentence, indented list lines, and a quoted
+  `ruled: "..." (option n)` line — readable everywhere, tickable only where the pane is new
+  enough.
+
 ## 0.53.1
 
 - Loading a long-lived record no longer rebuilds the whole SumTree, or scans untouched

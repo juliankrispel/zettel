@@ -198,21 +198,70 @@ test("an untouched save of a bullet-plus-task list keeps them one tight list", (
 // record is what makes the remaining half unconstructible: a kind added to the vocabulary is a
 // COMPILE error here until someone writes the markdown that produces it, and then a RED until
 // the write path actually stores it. The promise the refusal message makes is kept by a gate.
-const MARKDOWN_FOR: Readonly<Record<Exclude<ReplyBlockKind, "paragraph">, string>> = {
-  "list-item": "- a",
-  "ordered-list-item": "1. a",
-  "task-list-item": "- [ ] a",
-  "blockquote": "> a",
-  "code": "```\na\n```",
+// margin-questions Task 1 added `question`/`option`/`ruling` to the vocabulary WITHOUT a markdown
+// spelling: they are STRUCTURED-DOOR-ONLY (comments.ts, `REPLY_BLOCK_KINDS`). Only `replyBlocks`
+// (the blocks door) can mint them, and the shape pass in `validateReplyBlocks` constrains what a
+// sample must look like to survive: a `question` needs >=2 `option`s immediately after it in the
+// same turn, and a `ruling` must be its turn's ONLY block. A recipe is therefore either markdown
+// (single line, single block back) or a pre-shaped `ReplyInputBlock[]` sent straight to the blocks
+// door -- and each recipe carries its own EXPECTED kind sequence, so the assertion below stays as
+// precise for the structured kinds as it always was for the markdown ones: not "kind appears
+// somewhere" but "the record holds exactly this sequence of kinds".
+//
+// Still `Readonly<Record<Exclude<ReplyBlockKind, "paragraph">, ReplyRecipe>>` -- TOTAL over every
+// granted kind, so a future addition to `REPLY_BLOCK_KINDS` is a compile error here until someone
+// supplies a recipe, exactly as before.
+type ReplyRecipe =
+  | { readonly door: "markdown"; readonly md: string }
+  | { readonly door: "blocks"; readonly blocks: readonly ReplyInputBlock[] };
+
+const RECIPE_FOR: Readonly<Record<Exclude<ReplyBlockKind, "paragraph">, ReplyRecipe>> = {
+  "list-item": { door: "markdown", md: "- a" },
+  "ordered-list-item": { door: "markdown", md: "1. a" },
+  "task-list-item": { door: "markdown", md: "- [ ] a" },
+  "blockquote": { door: "markdown", md: "> a" },
+  "code": { door: "markdown", md: "```\na\n```" },
+  // A question's options ride WITH it: a lone `question` block fails the shape pass ("a question
+  // offers at least two options"), so the sample proving `question` is exactly the sample proving
+  // `option` -- both entries below are identical and each is checked against its own expected
+  // kind sequence, so either can drift independently and still be caught.
+  "question": {
+    door: "blocks",
+    blocks: [
+      { kind: "question", text: "pick one", spans: [] },
+      { kind: "option", text: "a", spans: [] },
+      { kind: "option", text: "b", spans: [] },
+    ],
+  },
+  "option": {
+    door: "blocks",
+    blocks: [
+      { kind: "question", text: "pick one", spans: [] },
+      { kind: "option", text: "a", spans: [] },
+      { kind: "option", text: "b", spans: [] },
+    ],
+  },
+  // A ruling must be its turn's ONLY block (shape pass), and `ordinal` is required on it.
+  "ruling": {
+    door: "blocks",
+    blocks: [{ kind: "ruling", text: "a", spans: [], ordinal: 0 }],
+  },
 };
 
 test("every kind the vocabulary grants is one the write path actually stores", () => {
   for (const kind of REPLY_BLOCK_KINDS) {
     if (kind === "paragraph") continue; // the ground state: reached by writing prose, granted by nobody
     const { c, handle } = seed();
-    c.replyMarkdown(handle, MARKDOWN_FOR[kind], "test", 1001);
+    const recipe = RECIPE_FOR[kind];
+    const expectedKinds = recipe.door === "markdown" ? [kind] : recipe.blocks.map((b) => b.kind);
+    assert.ok(expectedKinds.includes(kind), `the sample for '${kind}' must actually contain it`);
+    if (recipe.door === "markdown") {
+      c.replyMarkdown(handle, recipe.md, "test", 1001);
+    } else {
+      c.replyBlocks(handle, recipe.blocks, "test", 1001);
+    }
     const blocks = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.blocks;
-    assert.deepEqual(blocks.map((b) => b.kind), [kind], `'${kind}' is granted, so it must reach the record`);
+    assert.deepEqual(blocks.map((b) => b.kind), expectedKinds, `'${kind}' is granted, so it must reach the record`);
   }
 });
 

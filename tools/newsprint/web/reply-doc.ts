@@ -79,6 +79,25 @@ const langAt = (draft: Doc, id: PositionId): string | undefined => {
   return typeof value === "string" ? value : undefined;
 };
 
+// `recommended` (option) and `ordinal` (ruling) are marker-level marks exactly like `lang` above
+// -- neither is a first-class BlockNode field the projection special-cases (unlike `checked`),
+// so each needs its own attributesAt read here, same shape as langAt. Final review wave,
+// Important #1/#2: dropping these silently strips a ruling's decided ordinal or an option's
+// recommendation on any local edit round-trip through this Doc.
+const recommendedAt = (draft: Doc, id: PositionId): boolean | undefined => {
+  const offset = offsetOf(draft, id);
+  if (offset === null) return undefined;
+  const value = attributesAt(draft, offset)["recommended"];
+  return value === true ? true : undefined;
+};
+
+const ordinalAt = (draft: Doc, id: PositionId): number | undefined => {
+  const offset = offsetOf(draft, id);
+  if (offset === null) return undefined;
+  const value = attributesAt(draft, offset)["ordinal"];
+  return typeof value === "number" ? value : undefined;
+};
+
 /** Read a browser-local reply Doc without routing it through Markdown. */
 export const replyBlocksFromDoc = (draft: Doc): ReplyInputBlock[] => {
   const out: ReplyInputBlock[] = [];
@@ -95,6 +114,8 @@ export const replyBlocksFromDoc = (draft: Doc): ReplyInputBlock[] => {
       kind,
       ...(kind === "code" && langAt(draft, block.id) !== undefined ? { lang: langAt(draft, block.id) } : {}),
       ...(kind === "task-list-item" ? { checked: block.checked ?? false } : {}),
+      ...(kind === "option" && recommendedAt(draft, block.id) !== undefined ? { recommended: true } : {}),
+      ...(kind === "ruling" && ordinalAt(draft, block.id) !== undefined ? { ordinal: ordinalAt(draft, block.id) } : {}),
       ...(nested || block.children.length > 0 ? { nested: true } : {}),
     });
   };
@@ -173,6 +194,12 @@ export const replyBlocksToDoc = (blocks: readonly ReplyBlock[], agent = "reply/d
     }
     if (block.kind === "task-list-item") {
       marks.push({ from: markerOffset, to: markerOffset + 1, type: "checked", value: block.checked ?? false });
+    }
+    if (block.kind === "option" && block.recommended === true) {
+      marks.push({ from: markerOffset, to: markerOffset + 1, type: "recommended", value: true });
+    }
+    if (block.kind === "ruling" && block.ordinal !== undefined) {
+      marks.push({ from: markerOffset, to: markerOffset + 1, type: "ordinal", value: block.ordinal });
     }
     appendInline(runs, block, alloc);
     offset += block.text.length + (block.objects?.length ?? 0);

@@ -10,6 +10,14 @@ import { commentThreadIsland, setResolved, react, summarizeReactions, COMMENT_MA
 import { MENTION_OBJECT } from "./mentions.js";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
+// margin-questions Task 6 (spec §4, "a ruled question freezes"): the ONE ruling-detection
+// predicate, shared by the fold (question-card.ts's `questionCardOf`) and this file's own
+// `buildEditReply` refusal below — "ONE decider, two doors" (this slice's own plan). This is a
+// same-package import, not a foreign dependency: question-card.ts's own import of `Reply`/`Thread`
+// from THIS file is `import type` only (verbatimModuleSyntax is on in this repo, so it is fully
+// erased at compile time) — there is no runtime cycle for a bundler or Node's ESM loader to trip
+// on, only a type-level one that TypeScript itself resolves lazily.
+import { rulingsTargeting } from "./question-card.js";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -39,11 +47,17 @@ const REPLY_CONT = "paragraph";    // continuation blocks within a reply
 // list — and being in this list is what makes `buildEditReply` retire it. Drift is a `tsc` error.
 //
 // `blockType` is named here for the list's sake, but the model owns its emission (`turnInto`) and
-// its reading (`blockTypeAt`); the other two are this package's to write and read.
+// its reading (`blockTypeAt`); the rest are this package's to write and read.
 const BLOCK_TYPE_MARK = "blockType";
 const LANG_MARK = "lang";
 const CHECKED_MARK = "checked";
-export const BLOCK_MARK_TYPES = [BLOCK_TYPE_MARK, LANG_MARK, CHECKED_MARK] as const;
+// margin-questions Task 1: `recommended` (option) and `ordinal` (ruling) — same precedent as
+// `lang`/`checked` above. Both MUST be in `BLOCK_MARK_TYPES`, for the same reason those two are:
+// that is the list `buildEditReply` retires from the marker it preserves, and being absent from
+// it is exactly the drift class this file's own comment (above) warns about.
+const RECOMMENDED_MARK = "recommended";
+const ORDINAL_MARK = "ordinal";
+export const BLOCK_MARK_TYPES = [BLOCK_TYPE_MARK, LANG_MARK, CHECKED_MARK, RECOMMENDED_MARK, ORDINAL_MARK] as const;
 export type BlockMarkType = (typeof BLOCK_MARK_TYPES)[number];
 
 // THE ONE REFERENCE A REPLY MAY CARRY (spec 2026-08-19-reply-branches-design.md §2). Value is
@@ -356,8 +370,13 @@ export const buildReply = (
 //
 // `paragraph` is IN the list because it is a block kind a reply can hold. It is not a grant: an
 // absent `InlinePara.kind` means paragraph, and no UI feature maps to it.
+// margin-questions Task 1 adds `question`/`option`/`ruling` — the flat carrier for margin
+// cards (docs/superpowers/specs/2026-08-30-margin-questions-design.md §2). They join this list
+// like any other kind: `ACCEPTED_REPLY_KINDS` (below) now names them in the refusal message,
+// and `REPLY_LIST_FAMILY` must account for all three (a compile error until it does — see there).
 export const REPLY_BLOCK_KINDS = [
   "paragraph", "list-item", "ordered-list-item", "task-list-item", "blockquote", "code",
+  "question", "option", "ruling",
 ] as const;
 export type ReplyBlockKind = (typeof REPLY_BLOCK_KINDS)[number];
 
@@ -379,6 +398,11 @@ export const REPLY_LIST_FAMILY: Readonly<Record<ReplyBlockKind, ReplyListFamily 
   "ordered-list-item": "ordered",
   "blockquote": null,
   "code": null,
+  // Not list items (spec §2): the DEGRADATION to list lines for old readers happens in the
+  // readers themselves (Task 7/8), not by making these kinds members of a list family here.
+  "question": null,
+  "option": null,
+  "ruling": null,
 };
 
 export interface ReplyInputBlock {
@@ -390,6 +414,8 @@ export interface ReplyInputBlock {
   readonly kind?: string;
   readonly lang?: string;        // `code` only
   readonly checked?: boolean;    // `task-list-item` only
+  readonly recommended?: boolean; // `option` only (margin-questions Task 1)
+  readonly ordinal?: number;      // `ruling` only, REQUIRED there (margin-questions Task 1)
   readonly nested?: boolean;     // parser/editor evidence that this block is below v1's flat root
   readonly unsupported?: string; // structured object/island evidence that v1 cannot store
 }
@@ -454,7 +480,56 @@ const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly Inline
     if (para.checked !== undefined && (kind !== "task-list-item" || typeof para.checked !== "boolean")) {
       throw new Error(`reply: block ${index + 1} has invalid task state metadata. Nothing was written.`);
     }
+    if (para.recommended !== undefined && (kind !== "option" || typeof para.recommended !== "boolean")) {
+      throw new Error(`reply: block ${index + 1} has invalid option metadata. Nothing was written.`);
+    }
+    if (para.ordinal !== undefined && kind !== "ruling") {
+      throw new Error(`reply: block ${index + 1} has invalid ruling metadata. Nothing was written.`);
+    }
   });
+
+  // THE SHAPE PASS (spec §2, §5): a question turn is one `question` block followed immediately
+  // by two or more `option` blocks (no other kind between), at most one `option` carrying
+  // `recommended`; a `ruling` names its chosen ordinal and is its turn's only block. This is a
+  // property of the WHOLE `paras` array — one reply builder call is one turn (agent instructions
+  // item 7: "a turn is one point") — so it runs once, after the per-block checks above, never
+  // per-block.
+  let sawQuestion = false;
+  let optionRunOpen = false; // true while walking the contiguous run of options right after a question
+  let optionCount = 0;
+  let recommendedCount = 0;
+  paras.forEach((para) => {
+    const kind = para.kind ?? "paragraph";
+    if (kind === "question") {
+      if (sawQuestion) throw new Error("reply: one question per turn. Nothing was written.");
+      sawQuestion = true;
+      optionRunOpen = true;
+      return;
+    }
+    if (kind === "option") {
+      if (!optionRunOpen) {
+        throw new Error("reply: an option block needs a question block above it in the same turn. Nothing was written.");
+      }
+      optionCount += 1;
+      if (para.recommended === true) recommendedCount += 1;
+      return;
+    }
+    optionRunOpen = false; // any non-option block ends the contiguous run
+  });
+  if (sawQuestion && optionCount < 2) {
+    throw new Error("reply: a question offers at least two options. Nothing was written.");
+  }
+  if (recommendedCount > 1) {
+    throw new Error("reply: at most one option is recommended. Nothing was written.");
+  }
+  paras.forEach((para) => {
+    if ((para.kind ?? "paragraph") !== "ruling") return;
+    if (!Number.isInteger(para.ordinal) || (para.ordinal as number) < 0) {
+      throw new Error("reply: a ruling names its option by ordinal. Nothing was written.");
+    }
+    if (paras.length !== 1) throw new Error("reply: a ruling is its own turn. Nothing was written.");
+  });
+
   return paras as readonly InlinePara[];
 };
 
@@ -573,6 +648,8 @@ const blockKindMarks = (
       out.push(addMark(postSlot, off, off + 1, type, alloc.alloc(1)[0]!, value, path));
     if (kind === "code" && para.lang !== undefined) emit(LANG_MARK, para.lang);
     if (kind === "task-list-item" && para.checked !== undefined) emit(CHECKED_MARK, para.checked);
+    if (kind === "option" && para.recommended === true) emit(RECOMMENDED_MARK, true);
+    if (kind === "ruling") emit(ORDINAL_MARK, para.ordinal);
   });
   return out;
 };
@@ -730,7 +807,62 @@ export const buildEditReply = (
   const threadId = parsePositionId(thread);
   const body = bodyDocOf(doc, threadId);
   const firstMarkerId = parsePositionId(replyHandle);
-  const { start, len } = replyBlockRange(body, firstMarkerId); // fresh, every time
+  const { start, len } = replyBlockRange(body, firstMarkerId); // fresh, every time — the ordinary
+  // edit path needs this regardless, so hoisting it above the freeze check (below) buys the
+  // freeze its cheap kind-read for free rather than paying a second lookup for it.
+
+  // THE FREEZE (margin-questions spec §4, Task 6): a ruled question turn refuses every edit,
+  // whole-write, before a single op is minted.
+  //
+  // A CHEAP SHORT-CIRCUIT GATES THE EXPENSIVE HALF (fix round 1, Important finding).
+  // `readThreads(doc)` is a full `materialize(doc)` + whole-record `doc.store.runs()` fold that
+  // builds EVERY thread and EVERY reply in the record — real, unconditional cost on every
+  // `buildEditReply` call if paid up front, for the overwhelming majority of edits that touch
+  // neither a question turn nor a ruled one. So it is gated behind the one fact that decides
+  // whether it could possibly be needed: the target reply's OWN first-block kind. Only a
+  // `question` turn can ever be frozen (a `ruling` reply never IS one — `validateReplyBlocks`'s
+  // shape pass refuses that shape outright), so every other kind (including a still-un-ruled
+  // question, checked next) never pays the fold at all.
+  //
+  // Read the SAME way `blockClaims` (this file's reader, further down) reads a block's kind: one
+  // `blockTypeAt` call against the marker's own live offset. `start` (from `replyBlockRange`
+  // above) IS that offset — `replyBlockRange` resolves the marker's own live-offset position, and
+  // the ordinary edit path already pays for it below, so this short-circuit adds no new O(record)
+  // read of its own, only an O(marks-on-one-block) one `attributesAt` call underneath.
+  if ((blockTypeAt(body, start) ?? "paragraph") === "question") {
+    // ONLY NOW is `readThreads(doc)` paid — reused, not duplicated: it is this file's own reader
+    // (defined further down, in this same module), so calling it here is not a new
+    // `store.runs()` call site for the whole-record fence to count, and it is what keeps this
+    // refusal and the fold's `decided` state (question-card.ts's `questionCardOf`) sharing
+    // exactly one predicate (`rulingsTargeting`) rather than growing a second, driftable one.
+    //
+    // A still-un-ruled question turn is untouched: `rulingsTargeting` comes back empty, and this
+    // falls straight through to the ordinary edit path below. Concurrency across hosts is legal
+    // by design (spec §4's crossed-writes law, pinned in
+    // packages/collaboration/src/margin-question-crossed-writes.test.ts): this door only ever
+    // consults the CALLER's own `doc`, so an edit that races a ruling on a different replica is
+    // not something this refusal can or should catch.
+    const threadRow = readThreads(doc).find((t) => t.handle === thread);
+    const targetTurn = threadRow?.replies.find((r) => r.handle === replyHandle);
+    if (threadRow !== undefined && targetTurn !== undefined) {
+      const ruling = rulingsTargeting(threadRow, targetTurn)[0];
+      if (ruling !== undefined) {
+        // `RulingRefusedError`, not a bare `Error` (Task 9 carry-forward from Task 6's binding
+        // ruling): this is RECORD STATE, exactly the same category `buildQuestionRuling`'s own
+        // refusals already are (this file, above) -- a peer ruled the question between this
+        // caller's render and their edit. Browser callers (tools/newsprint/web/main.ts's
+        // turn-editor save path) distinguish this from `MintRefusedError` (editor STATE) by
+        // type, the same two-refusal-types split `onOptionTap` already made for the body card's
+        // tap; a bare `Error` here is indistinguishable from a genuine bug and used to rethrow
+        // uncaught past that catch entirely.
+        throw new RulingRefusedError(
+          `edit-reply: this question was ruled (${ruling.handle}); a ruled slate is frozen — ` +
+          "reply with dissent instead. Nothing was written.",
+        );
+      }
+    }
+  }
+
   const path = [{ islandId: threadId, slotId: "body" }];
   const source = valid.length > 0 ? valid : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
 
@@ -914,6 +1046,8 @@ export interface ReplyBlock {
   readonly kind: ReplyBlockKind;   // REQUIRED: a reader may not ignore it
   readonly lang?: string;
   readonly checked?: boolean;
+  readonly recommended?: boolean;  // `option` only (margin-questions Task 1)
+  readonly ordinal?: number;       // `ruling` only (margin-questions Task 1)
 }
 // The raw handle a reply's carrier mark names, plus which of three states that name resolves
 // to in THIS slot (spec §4): `resolved` — a boundary this slot holds, live; `retracted` — a
@@ -1272,7 +1406,7 @@ const readReplies = (
     return hit === undefined ? { value, state: "missing" } : { value, state: hit.deleted ? "retracted" : "resolved" };
   };
 
-  // WHAT A BLOCK'S MARKER CLAIMS ABOUT IT — the three BLOCK_MARK_TYPES, read back at the marker's
+  // WHAT A BLOCK'S MARKER CLAIMS ABOUT IT — the BLOCK_MARK_TYPES, read back at the marker's
   // own live offset.
   //
   // A TOMBSTONED MARKER HAS NO LIVE OFFSET, and that is not a technicality. `offset` never
@@ -1287,7 +1421,9 @@ const readReplies = (
   // makes the wrong read unconstructible rather than merely discouraged. A dead block is a
   // `paragraph` with no attributes — `paragraph` because it is the ground state (`InlinePara.kind`
   // absent means paragraph), not because it is a safe-looking default.
-  const blockClaims = (markerOffset: number | null): { kind: ReplyBlockKind; lang?: string; checked?: boolean } => {
+  const blockClaims = (
+    markerOffset: number | null,
+  ): { kind: ReplyBlockKind; lang?: string; checked?: boolean; recommended?: boolean; ordinal?: number } => {
     if (markerOffset === null) return { kind: "paragraph" };
     const attrs = attributesAt(body, markerOffset);
     return {
@@ -1299,6 +1435,8 @@ const readReplies = (
       kind: (blockTypeAt(body, markerOffset) ?? "paragraph") as ReplyBlockKind,
       ...(typeof attrs[LANG_MARK] === "string" ? { lang: attrs[LANG_MARK] } : {}),
       ...(typeof attrs[CHECKED_MARK] === "boolean" ? { checked: attrs[CHECKED_MARK] } : {}),
+      ...(typeof attrs[RECOMMENDED_MARK] === "boolean" ? { recommended: attrs[RECOMMENDED_MARK] } : {}),
+      ...(typeof attrs[ORDINAL_MARK] === "number" ? { ordinal: attrs[ORDINAL_MARK] } : {}),
     };
   };
   const flush = () => {

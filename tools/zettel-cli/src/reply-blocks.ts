@@ -55,6 +55,32 @@ export const renderReplyBlocks = (blocks: readonly ReplyBlock[]): string => {
       case "task-list-item": lines.push(`- [${block.checked === true ? "x" : " "}] ${body}`); break;
       case "blockquote": lines.push(`> ${body}`); break;
       case "code": lines.push(`\`\`\`${block.lang ?? ""}`, body, "```"); break;
+      // margin-questions Task 7 (spec §2, §4, §7.5 — "readable everywhere, tickable where the
+      // pane is new enough"): the honest-degradation rendering. `question` reads as the plain
+      // sentence; `option` reads as a two-space list line with a `(recommended)` suffix on the
+      // flagged one; `ruling` reads as `ruled: "<quote>" (option <n>)`.
+      //
+      // The ruling's quote is `block.text` VERBATIM, never `body` (the mention-expanded,
+      // markdown-serialized form): spec §4's law is "the decided paint renders from the
+      // RULING'S OWN quoted text, always" and `questionCardOf` (question-card.ts) reads that
+      // same `quote = block.text` — the CLI must quote the identical string the fold does, not
+      // a presentation-layer derivative carrying an `@asker` mention stitched in at offset 0
+      // (`zettel_rule`'s margin arm mints that mention purely to summon the asker; it is not
+      // part of the testimony). The "— the options have since changed" honesty suffix needs the
+      // enclosing Thread to look up the target question turn's current slate, so it is not
+      // decided here — reading.ts's `renderReply` appends it once, at the one call site that
+      // has that context.
+      case "question": lines.push(body); break;
+      case "option": lines.push(`  - ${body}${block.recommended === true ? " (recommended)" : ""}`); break;
+      // The fold quarantines a ruling whose ordinal isn't a readable non-negative integer out of
+      // the candidate set entirely (question-card.ts's `hasReadableOrdinal`) -- it never decides
+      // a card. This reader must not fabricate an `(option undefined)` clause for exactly that
+      // block: same shape, same distrust.
+      case "ruling": lines.push(
+        Number.isInteger(block.ordinal) && (block.ordinal as number) >= 0
+          ? `ruled: "${block.text}" (option ${block.ordinal})`
+          : `ruled: "${block.text}"`,
+      ); break;
       default: { const unhandled: never = block.kind; throw new Error(`render reply: unhandled block kind ${String(unhandled)}`); }
     }
   });
