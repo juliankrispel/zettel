@@ -3022,7 +3022,11 @@ body.is-resizing-pane {
   color: var(--ink-muted);
 }
 .pane-where-section { color: var(--ink-soft); }
-.pane-where-turns { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+/* The count reads as part of the sentence, not as a right-hand column. `margin-inline-start: auto`
+   flung it to the far edge, which made sense when the line was two items and reads as a stray
+   number now the line is an address, a count and a cast -- with a middot in front of it pointing
+   at nothing. */
+.pane-where-turns { font-variant-numeric: tabular-nums; }
 
 .pane-note {
   font-size: 0.82rem;
