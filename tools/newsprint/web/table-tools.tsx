@@ -112,7 +112,7 @@ const IconButton = ({ label, disabled, danger, children, onClick }: IconButtonPr
   >{children}</Button>
 );
 
-const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
+const iconProps = { size: 16, strokeWidth: 1.6, "aria-hidden": "true" } as const;
 
 const TableToolbar = ({ context, selectedCount, canMerge, onSelectTable, onMerge, onSplit, onAddRow, onAddColumn, onRemoveRow, onRemoveColumn, onDelete }: {
   readonly context: TableContext;

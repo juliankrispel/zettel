@@ -186,7 +186,7 @@ interface ToolbarProps extends ToolbarState {
   onRemoveLink(): void;
 }
 
-const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
+const iconProps = { size: 16, strokeWidth: 1.6, "aria-hidden": "true" } as const;
 
 const FloatingToolbar = (props: ToolbarProps) => {
   const inputRef = useRef<HTMLInputElement>(null);

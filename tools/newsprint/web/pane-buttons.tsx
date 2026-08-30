@@ -51,7 +51,7 @@ export interface PaneButtonsHandlers {
   readonly onOpenRoot: (root: PaneRoot) => void;
 }
 
-const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
+const iconProps = { size: 16, strokeWidth: 1.6, "aria-hidden": "true" } as const;
 
 const Buttons = ({ state, handlers }: {
   readonly state: PaneButtonsState;
