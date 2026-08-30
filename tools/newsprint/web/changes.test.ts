@@ -46,6 +46,19 @@ const bareSource: ChangesSource = {
   logTxnAt: () => null,
 };
 
+test("a signed (tv:1) file still yields its act", () => {
+  // Signed records hold tv:1 envelopes. The ledger's parse-or-skip guard (pin (2)) is for
+  // UNDECODABLE files; a dialect this build speaks must not be skipped, or every signed
+  // record shows an empty Changes pane.
+  const acts = buildChangeActs([{
+    name: "julian.0.json",
+    json: JSON.stringify({ tv: 1, agent: "julian", range: "0", seq: 1, meta: { origin: "insert" }, ops: [], key: "MCowTESTKEY" }),
+  }], bareSource);
+
+  expect(acts).toHaveLength(1);
+  expect(acts[0]?.seat).toBe("julian");
+});
+
 test("an act carries the writer's seat, whether it is agent-shaped, and its file", () => {
   const acts = buildChangeActs([file("cc-review.0-3.json", { agent: "cc/review", range: "0-3", seq: 1 })], bareSource);
 

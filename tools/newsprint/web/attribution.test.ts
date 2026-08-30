@@ -11,12 +11,13 @@ import {
   tx,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { txnToJson, envelopeOf } from "@zettel/collaboration";
+import { txnToJson, txnToJsonV1, envelopeOf } from "@zettel/collaboration";
 import { loadDoc } from "@zettel/collaboration";
 import {
   agentShaped,
   applyBlockCaptions,
   blockCaptions,
+  claimsFromFiles,
   laneMarkText,
   buildAttributionIndex,
   captionText,
@@ -132,6 +133,16 @@ test("L1 named limit: deleting another hand leaves caption live-only", () => {
 
   expect(caption).toMatchObject({ seat: "julian", others: 0, time: 100 });
   expect(captionText(caption!, 100)).toContain("julian · just now");
+});
+
+test("claims survive a signed (tv:1) envelope file", () => {
+  // A signed record's files are tv:1 (key + sig alongside the tv:0 fields). The masthead's
+  // claims walk must speak both dialects, or opening any signed record throws before mount.
+  const base = doc(marker(pid("base", 0), "paragraph"));
+  const t1 = tx({ origin: "insert", agent: "alice" }, spliceAt(base, 1, 0, [text(pid("alice", 0), "a")]));
+  const signed = { name: "alice.0.json", json: txnToJsonV1({ ...envelopeOf(t1, "0", "test", { seq: 1, time: 1_000 }), key: "MCowTESTKEY" }) };
+
+  expect(claimsFromFiles([signed])).toEqual([{ agent: "alice", range: "0", time: 1_000 }]);
 });
 
 test("G-3: meta.time never reorders replay or projection", () => {

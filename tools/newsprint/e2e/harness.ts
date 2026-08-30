@@ -85,18 +85,22 @@ export const waitFor = async (url: string, ms = 20_000): Promise<void> => {
 /**
  * Run the CLI inside a session's home.
  *
- * BOTH XDG dirs are redirected under `cwd`, and that is a containment rule rather than tidiness:
- * `XDG_CONFIG_HOME` keeps a fixture out of the developer's `seats.json`/`roots.json`, and
+ * ALL THREE XDG dirs are redirected under `cwd`, and that is a containment rule rather than
+ * tidiness: `XDG_CONFIG_HOME` keeps a fixture out of the developer's `seats.json`/`roots.json`,
  * `XDG_STATE_HOME` keeps it out of their `server.json` — which is the note that says where their
- * REAL running server is. Without the second one, any verb that falls through to discovery would
- * find the machine's live server and start reading and writing somebody's actual documents.
+ * REAL running server is — and `XDG_DATA_HOME` keeps it out of their held root and keystore
+ * (`~/.local/share/zettel/{held,keys}`, custody.ts/keystore.ts). Without the second one, any verb
+ * that falls through to discovery would find the machine's live server and start reading and
+ * writing somebody's actual documents; without the third, any birth through the custody door
+ * would land a record in the developer's REAL private custody, signed with a key minted into
+ * their real keystore.
  */
 export const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) =>
   spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
     cwd, encoding: "utf8",
     env: {
       ...process.env, ZETTEL_AGENT: "",
-      XDG_CONFIG_HOME: configHomeOf(cwd), XDG_STATE_HOME: stateHomeOf(cwd),
+      XDG_CONFIG_HOME: configHomeOf(cwd), XDG_STATE_HOME: stateHomeOf(cwd), XDG_DATA_HOME: dataHomeOf(cwd),
       // Belt and braces with the `serve` spawn's own copy below: any verb reached through this
       // helper is automation, and no automation may open the developer's browser.
       ZETTEL_NO_BROWSER: "1",
@@ -109,6 +113,10 @@ export const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {})
 // the server writes.
 const configHomeOf = (home: string): string => join(home, "xdg");
 const stateHomeOf = (home: string): string => join(home, "state");
+const dataHomeOf = (home: string): string => join(home, "data");
+
+/** The session's held root — where a birth through the custody door lands (custody.ts). */
+export const heldRootOf = (home: string): string => join(dataHomeOf(home), "zettel", "held");
 /** Where `zettel serve` writes down the address it landed on. See zettel-cli/src/discovery.ts. */
 const discoveryNoteOf = (home: string): string => join(stateHomeOf(home), "zettel", "server.json");
 
@@ -190,7 +198,7 @@ const initByPrompt = (home: string, rec: string): string => {
     cwd: home, encoding: "utf8",
     env: {
       ...process.env, ZETTEL_AGENT: "",
-      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home),
+      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home), XDG_DATA_HOME: dataHomeOf(home),
     },
   });
   const both = `${r.stdout ?? ""}${r.stderr ?? ""}`;
@@ -334,7 +342,7 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env, ZETTEL_AGENT: "",
-      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home),
+      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home), XDG_DATA_HOME: dataHomeOf(home),
       // AND A REAL TAB IN THE DEVELOPER'S BROWSER, WITHOUT THIS. `serve`'s human-friendly startup
       // (0.22.0) opens the shelf in the machine's browser unless suppressed, and this harness
       // starts one server PER TEST -- so a full run of this directory opened a tab per session on

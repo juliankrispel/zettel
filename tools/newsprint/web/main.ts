@@ -17,7 +17,7 @@ import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "@zettel/collaboration";
 import { lostDeleteNotice, type BlockedDelete } from "@zettel/collaboration";
 import { nextCounterFor } from "@zettel/collaboration";
-import { txnFromJson, txnOf, rangeStart } from "@zettel/collaboration";
+import { parseAnyTxn, txnOf, rangeStart } from "@zettel/collaboration";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";
@@ -241,7 +241,7 @@ const asFiles = (txns: readonly { name: string; content: unknown }[]) =>
 // first counter) -- a batch of remote files must be applied to the live editor IN THIS ORDER,
 // or its doc could diverge from a re-derivation of the full doc.
 const compareOrder = (a: { json: string }, b: { json: string }): number => {
-  const ea = txnFromJson(a.json), eb = txnFromJson(b.json);
+  const ea = parseAnyTxn(a.json), eb = parseAnyTxn(b.json);
   return ea.seq !== eb.seq ? ea.seq - eb.seq
     : ea.agent < eb.agent ? -1 : ea.agent > eb.agent ? 1
       : rangeStart(ea.range) - rangeStart(eb.range);
@@ -502,7 +502,7 @@ const workMandateKey = (file: string, seat: string): string => `${file}\0${seat}
 const rememberWorkMandates = (files: readonly { readonly name: string; readonly json: string }[]): void => {
   for (const file of files) {
     try {
-      const txn = txnOf(txnFromJson(file.json));
+      const txn = txnOf(parseAnyTxn(file.json));
       for (const seat of mentionedSeats(txn)) {
         const mandate = mandateFromTxn(txn.ops, seat);
         if (mandate !== null) workMandates.set(workMandateKey(file.name, seat), mandate);
@@ -535,7 +535,7 @@ const rememberWorkMandates = (files: readonly { readonly name: string; readonly 
  */
 const seedAttentionFromRecord = (files: readonly { readonly name: string; readonly json: string }[]): void => {
   for (const f of [...files].sort(compareOrder)) {
-    const env = txnFromJson(f.json);
+    const env = parseAnyTxn(f.json);
     const activity = classifyTxnActivity(env.ops);
     const mentionsReader = mentionedSeats(env).includes(AGENT);
     arrivals.offer({
@@ -1055,7 +1055,7 @@ const paintAttention = (): void => {
 };
 
 const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =>
-  files.map((f) => txnFromJson(f.json).agent);
+  files.map((f) => parseAnyTxn(f.json).agent);
 
 const recomputeMentionSeats = (): void => {
   const inDoc = seatsFromEnvelopes(seatsInRecord);
@@ -1845,7 +1845,7 @@ const refresh = async (): Promise<void> => {
   // that does not yet hold the user's unflushed keystrokes would discard them.
   client.integrate(fresh);
   rememberWorkMandates(fresh);
-  const arriving = fresh.map((f) => txnOf(txnFromJson(f.json)));
+  const arriving = fresh.map((f) => txnOf(parseAnyTxn(f.json)));
   passageArrival?.clearIfAffected(footprintOf(client.doc, arriving));
   // `resolveAgainst: client.doc` (C1): `client.integrate` ran on the line above, so the Store's
   // doc already contains every one of these transactions. Resolving island types against IT --
@@ -1873,7 +1873,7 @@ const connect = (): void => {
   // transaction, never per keystroke, and the keypress ADR's O(record) bar is about typing.
   const tryEnvelope = (json: string) => {
     try {
-      return txnFromJson(json);
+      return parseAnyTxn(json);
     } catch {
       return null; // an undecodable envelope costs a label, never the feed
     }
