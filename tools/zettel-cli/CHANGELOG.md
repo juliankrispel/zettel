@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.54.1
+
+- The margin question card looks like a card. 0.54.0 shipped the card's structure and behavior
+  with no styles for its classes, so options rendered as bare prose with unstyled Choose buttons
+  jammed against the text and the Recommended label fused to the option before it. Option rows,
+  the taps, the Recommended label, the ruling line and the honesty notice now wear the pane's
+  own register.
+
 ## 0.54.0 — Margin questions
 
 - **`zettel_ask` gains `thread`**: pass a `thread=` handle (optionally `reply=`, to branch onto
