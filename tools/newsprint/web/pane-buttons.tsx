@@ -36,6 +36,15 @@ export interface PaneButtonsState {
   readonly unreadMentions: number;
   /** Whether anything in the whole record is unseen. A fact, not a quantity. */
   readonly unseenChanges: boolean;
+  /**
+   * Open threads whose last live turn is somebody else's -- what you owe this record.
+   *
+   * NOT `unreadMentions`, though they sit beside each other and both look like obligations. A
+   * mention is somebody naming you; this is the conversation stopping on their side. An agent that
+   * answered your question without saying your name has left you a turn to take and no mention at
+   * all, and that is the common case rather than the exotic one.
+   */
+  readonly waitingOnYou: number;
 }
 
 export interface PaneButtonsHandlers {
@@ -49,6 +58,15 @@ const Buttons = ({ state, handlers }: {
   readonly handlers: PaneButtonsHandlers;
 }) => (
   <div className="pane-buttons" role="group" aria-label="Panes">
+    {/* THE ARRIVAL LINE. Said in words, in the masthead, because the thing a long-lived record
+        has to answer in the first five seconds is "what do I owe this?" -- and a dot on a button
+        cannot say a number, nor say what the number is about. Absent at zero: a permanent
+        "0 waiting on you" is furniture that trains you to stop reading it. */}
+    {state.waitingOnYou > 0 && <button
+      type="button"
+      className="pane-arrival"
+      onClick={() => handlers.onOpenRoot("comments")}
+    >{state.waitingOnYou} waiting on you</button>}
     <Button
       className="pane-button"
       data-pane-button="changes"

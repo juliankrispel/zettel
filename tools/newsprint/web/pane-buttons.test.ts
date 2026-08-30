@@ -22,6 +22,7 @@ const paint = (over: Partial<PaneButtonsState> = {}, onOpen = (_r: string) => {}
     hasComments: over.hasComments ?? true,
     unreadMentions: over.unreadMentions ?? 0,
     unseenChanges: over.unseenChanges ?? false,
+    waitingOnYou: over.waitingOnYou ?? 0,
   }, { onOpenRoot: onOpen as never });
   return host;
 };
@@ -40,7 +41,7 @@ describe("GATE 4: a button for an empty set is not a button", () => {
     // a second host would prove only that the component can render a button, never that a live
     // page grows one.
     renderPaneButtons(host, {
-      root: null, hasComments: true, unreadMentions: 0, unseenChanges: false,
+      root: null, hasComments: true, unreadMentions: 0, unseenChanges: false, waitingOnYou: 0,
     }, { onOpenRoot: () => {} });
     expect(buttons(host)).toEqual(["changes", "comments", "notifications"]);
     expect(host.querySelectorAll("[data-pane-button='comments']")).toHaveLength(1);
@@ -106,4 +107,27 @@ describe("two badges, two meanings", () => {
     expect(host.querySelector("[data-pane-button='notifications']")?.getAttribute("aria-label"))
       .toBe("attention: nothing for you");
   });
+});
+
+// ---- the arrival line -------------------------------------------------------------------------
+//
+// What a long-lived record has to answer in the first five seconds is "what do I owe this?". A dot
+// on a button cannot say a number, nor say what the number is about, so this says it in words.
+test("the masthead says what you owe the record, in words and as a number", () => {
+  const host = paint({ waitingOnYou: 3 });
+  const line = host.querySelector<HTMLElement>(".pane-arrival");
+  expect(line, "an owed turn must be said, not implied by a dot").not.toBeNull();
+  expect(line!.textContent).toBe("3 waiting on you");
+});
+
+test("nothing owed says nothing at all, rather than zero", () => {
+  // A permanent "0 waiting on you" is furniture, and furniture is what people stop reading.
+  expect(paint({ waitingOnYou: 0 }).querySelector(".pane-arrival")).toBeNull();
+});
+
+test("the arrival line opens the threads, so the count is a way in and not a notice", () => {
+  const opened: string[] = [];
+  const host = paint({ waitingOnYou: 2 }, (root) => { opened.push(root); });
+  host.querySelector<HTMLElement>(".pane-arrival")!.click();
+  expect(opened).toEqual(["comments"]);
 });

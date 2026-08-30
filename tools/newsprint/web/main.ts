@@ -24,7 +24,7 @@ import { createLiveSync } from "./live-sync.ts";
 import { mountConversation, skipCollector } from "./boot.ts";
 import { shelfFromEntries } from "./record-links.ts";
 import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
-import { classify, type ThreadView } from "./threads.ts";
+import { classify, type ThreadView, anchorSummaries } from "./threads.ts";
 import { anchorPreviewHost, attachAnchorPreview, type AnchorPreviewState } from "./anchor-preview.tsx";
 import { documentsPaneHost, focusDocumentsQuery, hrefFor, renderDocumentsPane } from "./documents-pane.tsx";
 import { installRecordLinks } from "./record-links-adapter.ts";
@@ -992,6 +992,11 @@ const paintPaneButtons = (): void => {
     hasComments: doc === null ? false : classify(doc).open.length + classify(doc).group.length > 0,
     unreadMentions: attentionModel().unreadMentions,
     unseenChanges: changesViewNow().unseen,
+    // The same summary the prose anchors and the outline are drawn from, counted for this reader:
+    // one derivation of "whose turn", so the masthead cannot disagree with the page under it.
+    waitingOnYou: doc === null
+      ? 0
+      : [...anchorSummaries(doc, AGENT).values()].filter((s) => s.yourTurn).length,
   }, {
     onOpenRoot: (root: PaneRoot) => setPaneStack(openRoot(paneStack, root)),
   });
