@@ -322,8 +322,10 @@ header#masthead {
   backdrop-filter: blur(8px);
   font-size: 0.72rem;
   color: var(--ink-muted);
-  /* `header#masthead` has five children: the documents and new-document doors, F6's #region-skip
-     (clipped until focused), `.masthead-inner`'s grid, and the reader-local controls. Flex, not
+  /* `header#masthead` has four children: the documents door, F6's #region-skip (clipped until
+     focused), `.masthead-inner`'s grid, and the reader-local controls -- which is where the
+     new-document door now is, rather than a fifth child standing between the menu and the
+     record's name. Flex, not
      absolute positioning, so they claim real space from the header's own box instead of floating
      over whatever `.masthead-inner`'s own right-aligned children happen to be occupying at that
      same offset. Flex needs no track count -- only `.masthead-inner` does, and GATE 9 counts it. */

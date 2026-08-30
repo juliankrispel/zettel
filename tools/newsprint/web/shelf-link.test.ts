@@ -63,6 +63,25 @@ test("the shelf link is a sibling of the masthead grid, not a cell inside it", (
   expect(document.querySelector("header#masthead")!.children.length).toBeGreaterThanOrEqual(3);
 });
 
+// THE BAR'S FIRST WORD IS WHICH DOCUMENT YOU ARE IN. `#new-document` stood between the menu and
+// the record's name, so the header opened with a VERB -- and it is not even about this record: it
+// makes a different one on this server, which is the scope of the theme control and the documents
+// menu, not of the record toolbar.
+//
+// Asserted as an ORDER, not just as a parent, because "inside the local controls" and "after the
+// record's name" are two different claims and only the second is the one that was wrong.
+test("the create door does not stand in front of the record it is not about", () => {
+  document.documentElement.innerHTML = html;
+  const create = document.querySelector("#new-document");
+  const inner = document.querySelector(".masthead-inner");
+  expect(create, "the create door still exists").not.toBeNull();
+  expect(create!.closest(".masthead-local-controls"), "it is a reader-local control").not.toBeNull();
+  expect(
+    inner!.compareDocumentPosition(create!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    "it comes after the record's name, not before it",
+  ).toBeTruthy();
+});
+
 /**
  * GATE 9. The masthead grid has as many tracks as it has children.
  *
