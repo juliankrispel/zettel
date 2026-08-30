@@ -81,10 +81,15 @@ const Row = ({ view, unread, active, viewer, onOpen }: {
   // `summariseThread` is shared with the prose anchor's chip so the two cannot disagree: the list
   // used to count `replies.length` (retracted turns included) while the chip counted live ones.
   const summary = summariseThread(view.thread, viewer);
-  const replies = summary?.count ?? 0;
-  const author = summary?.lastSpeaker ?? "unknown seat";
-  const size = `${replies} ${replies === 1 ? "turn" : "turns"}`;
-  const label = `Thread on ${view.thread.anchorText.trim() === "" ? "a removed passage" : view.thread.anchorText}, ${size}, last from ${author}`;
+  const size = summary.lastSpeaker === null
+    ? "no turns yet"
+    : `${summary.count} ${summary.count === 1 ? "turn" : "turns"}`;
+  const passage = view.thread.anchorText.trim() === "" ? "a removed passage" : view.thread.anchorText;
+  // A thread nobody has spoken in has no seat to name, so the row names none rather than
+  // reporting an "unknown seat" -- which would describe a person who does not exist.
+  const label = summary.lastSpeaker === null
+    ? `Thread on ${passage}, no turns yet`
+    : `Thread on ${passage}, ${size}, last from ${summary.lastSpeaker}`;
   // An orphan's anchorText is the empty string, because `readThreads` resolves a dead anchor to
   // its collapse point. Rendering that as empty quotation marks would read as a bug; the
   // published sentence says what happened.
@@ -103,16 +108,20 @@ const Row = ({ view, unread, active, viewer, onOpen }: {
     >
       <span className={`comments-row-anchor${view.orphaned ? " is-orphaned" : ""}`}>{anchor}</span>
       <span className="comments-row-head">
-        {summary !== null && (
-          // The same two channels the prose anchor uses: colour for whose turn, shape for
-          // person-or-agent. A reader who cannot separate the two hues still has the shape.
-          <span
-            className="comments-row-turn"
-            data-thread-turn={summary.yourTurn ? "yours" : "theirs"}
-            data-thread-kind={summary.agentShaped ? "agent" : "person"}
-          />
-        )}
-        <span className="comments-row-author">{author}</span>
+        {/* The same two channels the prose anchor uses: colour for whose turn, shape for
+            person-or-agent -- and a third state for a thread nobody has spoken in, which has
+            neither. A reader who cannot separate the two hues still has the shape. */}
+        <span
+          className="comments-row-turn"
+          data-thread-turn={summary.lastSpeaker === null
+            ? "none"
+            : summary.yourTurn ? "yours" : "theirs"}
+          {...(summary.lastSpeaker === null
+            ? {}
+            : { "data-thread-kind": summary.agentShaped ? "agent" : "person" })}
+        />
+        {summary.lastSpeaker !== null &&
+          <span className="comments-row-author">{summary.lastSpeaker}</span>}
         <span className="comments-row-size">{size}</span>
         {unread > 0 && <span className="comments-row-unread">{unread} new</span>}
       </span>

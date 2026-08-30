@@ -472,7 +472,14 @@ export interface AnchorSummary {
   readonly count: number;        // live replies, the thread's depth
   readonly yourTurn: boolean;    // the last live reply is somebody else's
   readonly agentShaped: boolean; // ...and that somebody is an agent-shaped seat
-  readonly lastSpeaker: string;  // who that was, for surfaces with room to name them
+  /**
+   * Who spoke last, or `null` when nobody has yet.
+   *
+   * THE DISCRIMINANT. `yourTurn` and `agentShaped` are only meaningful beside a speaker: with none
+   * they are `false` because a boolean has to be something, not because the answer is "no". Branch
+   * on this, never on those.
+   */
+  readonly lastSpeaker: string | null;
 }
 
 // Keyed by thread handle, for the OPEN threads only -- the same set `decorationsFor` paints, so
@@ -489,10 +496,23 @@ export interface AnchorSummary {
  * reading 6, and on a thread you opened and an agent answered they named different people. Both
  * now come through here.
  */
-export const summariseThread = (thread: Thread, viewer: string): AnchorSummary | null => {
+export const summariseThread = (thread: Thread, viewer: string): AnchorSummary => {
   const live = thread.replies.filter((r) => !r.deleted);
   const last = live.at(-1);
-  if (last === undefined) return null;
+  // AN EMPTY THREAD IS STILL A THREAD, and it used to be invisible in three places at once.
+  //
+  // A comment exists from the moment it is opened; its first turn is written after. Between those
+  // two moments -- and for any thread whose turns were all retracted -- there are no replies, and
+  // this returned `null`: no chip in the prose, no count in the list, and `previewFor` refused to
+  // preview it. The record held an open conversation and the reading showed a coloured underline
+  // and nothing else. That is not an edge case; it is the state every comment passes through.
+  //
+  // So it summarises, and says what is true: no turns, and NO SPEAKER. `yourTurn` and
+  // `agentShaped` are unanswerable without one, so `lastSpeaker` is null and callers must branch
+  // on it rather than read two booleans that mean nothing.
+  if (last === undefined) {
+    return { count: 0, yourTurn: false, agentShaped: false, lastSpeaker: null };
+  }
   return {
     count: live.length,
     yourTurn: last.author !== viewer,
@@ -507,8 +527,7 @@ export const anchorSummaries = (
 ): ReadonlyMap<string, AnchorSummary> => {
   const out = new Map<string, AnchorSummary>();
   for (const v of classify(d).open) {
-    const summary = summariseThread(v.thread, viewer);
-    if (summary !== null) out.set(v.thread.handle, summary);
+    out.set(v.thread.handle, summariseThread(v.thread, viewer));
   }
   return out;
 };

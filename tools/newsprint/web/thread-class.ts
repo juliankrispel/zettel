@@ -89,7 +89,12 @@ export const decorateActiveAnchor = (
  */
 export const decorateAnchorChips = (
   editorEl: HTMLElement,
-  summaries: ReadonlyMap<string, { readonly count: number; readonly yourTurn: boolean; readonly agentShaped: boolean }>,
+  summaries: ReadonlyMap<string, {
+    readonly count: number;
+    readonly yourTurn: boolean;
+    readonly agentShaped: boolean;
+    readonly lastSpeaker: string | null;
+  }>,
 ): void => {
   for (const element of editorEl.querySelectorAll<HTMLElement>("[data-thread-count]")) {
     delete element.dataset["threadCount"];
@@ -99,8 +104,14 @@ export const decorateAnchorChips = (
   for (const [handle, summary] of summaries) {
     for (const element of editorEl.querySelectorAll<HTMLElement>(selectorFor(handle))) {
       element.dataset["threadCount"] = String(summary.count);
-      element.dataset["threadTurn"] = summary.yourTurn ? "yours" : "theirs";
-      element.dataset["threadKind"] = summary.agentShaped ? "agent" : "person";
+      // NO SPEAKER, NO CLAIM. An empty thread has nobody to be waiting on and nobody to be a
+      // person or an agent, so it gets its own turn value rather than borrowing "theirs" -- which
+      // would say the conversation is with someone, and there is no one.
+      element.dataset["threadTurn"] = summary.lastSpeaker === null
+        ? "none"
+        : summary.yourTurn ? "yours" : "theirs";
+      if (summary.lastSpeaker === null) delete element.dataset["threadKind"];
+      else element.dataset["threadKind"] = summary.agentShaped ? "agent" : "person";
     }
   }
 };

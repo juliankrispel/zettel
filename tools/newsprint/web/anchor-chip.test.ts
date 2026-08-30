@@ -126,12 +126,53 @@ test("a thread that leaves the open set has its chip cleared, not left showing a
   }
 });
 
-test("a thread whose every reply was retracted shows no chip rather than a depth of zero", () => {
+
+
+// ---- a thread nobody has spoken in ------------------------------------------------------------
+//
+// A comment exists from the moment it is opened; its first turn is written after. Between those
+// two moments -- and for any thread whose turns were all retracted -- there are no replies, and
+// the reading used to drop the conversation in three places at once: no chip in the prose, no
+// count in the list, and no hover at all. Found on a real record, on the very first thread anyone
+// looked at.
+test("an open thread with nothing said in it is still marked in the prose", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const client = new Client("julian", base);
   const bare = client.comment(at("rich"), at("rich") + 4, "test", 1_785_000_000_000);
 
-  // A thread with no live replies has no last speaker, so neither channel has anything true to
-  // say. Absence is the honest answer; "0" would be a claim about a conversation nobody had.
-  expect(anchorSummaries(client.doc, "julian").has(bare.handle)).toBe(false);
+  const summary = anchorSummaries(client.doc, "julian").get(bare.handle);
+  expect(summary, "an open conversation must not vanish for having no turns").toBeDefined();
+  expect(summary!.count).toBe(0);
+});
+
+test("with no speaker there is no turn and no kind, rather than a false one", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const client = new Client("julian", base);
+  const bare = client.comment(at("rich"), at("rich") + 4, "test", 1_785_000_000_000);
+
+  // `lastSpeaker` is the discriminant. `yourTurn` and `agentShaped` are false because a boolean
+  // has to be something -- not because the answers are "no" -- and callers must branch on the
+  // speaker rather than reading two booleans that mean nothing here.
+  expect(anchorSummaries(client.doc, "julian").get(bare.handle)!.lastSpeaker).toBeNull();
+});
+
+test("the empty thread's chip states no number and takes neither colour", () => {
+  const editorHost = document.createElement("div");
+  document.body.append(editorHost);
+  const handle = "1.anVsaWFu";
+  const span = document.createElement("span");
+  span.className = `zthread zthread-${handle}`;
+  editorHost.append(span);
+
+  decorateAnchorChips(editorHost, new Map([[handle, {
+    count: 0, yourTurn: false, agentShaped: false, lastSpeaker: null,
+  }]]));
+
+  expect(span.dataset["threadCount"]).toBe("0");
+  expect(span.dataset["threadTurn"]).toBe("none");
+  // Not "person": person-or-agent is unanswerable without a speaker, and a default would be a
+  // guess wearing the clothes of a fact.
+  expect(span.dataset["threadKind"]).toBeUndefined();
+
+  editorHost.remove();
 });

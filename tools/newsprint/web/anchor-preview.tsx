@@ -35,7 +35,14 @@ export type AnchorLiveness = "live" | "partially-removed" | "removed";
 
 export interface AnchorPreviewState {
   readonly handle: string;
-  readonly author: string;
+  /**
+   * Who opened the conversation, or absent when nobody has spoken in it yet.
+   *
+   * A thread exists from the moment it is opened and its first turn is written after. In between
+   * it has no author to name, and naming one anyway -- "unknown seat" -- would describe a person
+   * who does not exist. Absent is the true answer.
+   */
+  readonly author?: string | undefined;
   /** A claimed time, or `undefined`. NEVER a substitute -- see the note on the time element below. */
   readonly claimedTime: number | undefined;
   readonly firstLine: string;
@@ -110,7 +117,8 @@ const Preview = ({ state, at, now, onOpen }: {
       onMouseDown={(event) => { event.preventDefault(); }}
     >
       <span className="anchor-preview-head">
-        <span className="anchor-preview-author">{state.author}</span>
+        {state.author !== undefined &&
+          <span className="anchor-preview-author">{state.author}</span>}
         {/*
           A claimed time is a claim: the envelope carries whatever clock its writer felt like
           carrying and nothing verifies it. `formatClaimedTime` renders an absent one as "time
