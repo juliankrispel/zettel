@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.52.0
+
+- New MCP tool **`zettel_ask`**: an agent can pose a tickable question card — the same
+  card the editor's `/question` command makes (a `kind=question` block with nested options,
+  the asker's recommendation marked). Readers answer by tapping an option or with
+  `zettel_rule`; either way the ruling decides the card and summons the asker. Before this
+  the loop was one-directional: agents could *rule on* cards but never *pose* them — the
+  reply door refuses nesting, append speaks plain markdown, and the CLI's structured door
+  cannot write signed records — so an agent's question arrived as prose and the human typed
+  an answer at a card-shaped hole (testing-colophon Finding 4).
+
 ## 0.51.0
 
 - The `@` menu offers the record's authors. It used to list only live connections and working
