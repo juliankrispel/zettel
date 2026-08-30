@@ -305,12 +305,35 @@ describe("the menu and the left pane", () => {
 // WHAT THIS CANNOT SAY: it reads the sheet as text. It proves the two faces are declared once each
 // and applied to the right selectors, not that a browser resolved either.
 describe("the type says which voice is speaking", () => {
-  test("the two faces are declared as variables, so neither is a literal in two places", () => {
-    expect(rules).toMatch(/--font-document:\s*"Iowan Old Style"/);
+  test("the three faces are declared as variables, so none is a literal in two places", () => {
+    expect(rules).toMatch(/--font-document:\s*Literata/);
     expect(rules).toMatch(/--font-talk:\s*Inter/);
+    expect(rules).toMatch(/--font-address:\s*"IBM Plex Mono"/);
     // The body reads the variable rather than repeating the stack, which is how the two would
     // drift apart.
     expect(/body\s*\{[^}]*?font-family:\s*var\(--font-document\)/.test(rules)).toBe(true);
+    // The address face is the one that had drifted: thirty-eight rules each spelled out their
+    // own mono stack, which is thirty-eight places to change and thirty-eight chances to miss
+    // one. Nothing may name a mono family outside the token's own declaration.
+    const literals = rules.replace(/--font-address:[^;]*;/g, "").match(/"SF Mono"|Menlo|Consolas/g);
+    expect(literals, "mono stacks belong to --font-address alone").toBeNull();
+  });
+
+  // NAMING A FACE IS NOT HAVING IT. `--font-talk` asked for Inter for months and got it on the
+  // machines that happened to have Inter installed; everywhere else the page fell through to
+  // system-ui and rendered in San Francisco, silently, while the stylesheet said Inter. The
+  // document's serif never resolved to the design's face at all. A stack is a PREFERENCE; only
+  // an @font-face makes it a fact, which is why this gate reads for the rule and not the name.
+  test("each face is vendored, not merely wished for", () => {
+    for (const family of ["Literata", "Inter", "IBM Plex Mono"]) {
+      const face = new RegExp(`@font-face\\s*\\{[^}]*font-family:\\s*"${family}"[^}]*\\}`, "s");
+      expect(rules, `${family} is named but never loaded`).toMatch(face);
+    }
+    // Served from this repository's own static namespace. A CDN href would leave the page
+    // looking different offline -- which is when a local-first editor is most likely open --
+    // and would tell a third party about every reading of a private record.
+    expect(rules).toMatch(/src:\s*url\("\/\.app\/fonts\/[^"]+\.woff2"\)/);
+    expect(rules, "no face may be fetched from anywhere but here").not.toMatch(/@font-face[^}]*url\("https?:/s);
   });
 
   test("turns and the composer speak in the talk face", () => {
@@ -387,7 +410,7 @@ describe("the pane's surfaces are told apart by tone", () => {
     // name, block handles, section numbers. Uppercasing one destroys the slash-and-lowercase shape
     // that makes it recognisable as an address at all.
     const byline = /\.turn-byline\s*\{[^}]*\}/u.exec(rules)?.[0] ?? "";
-    expect(byline).toMatch(/font-family:[^;]*Mono/);
+    expect(byline).toMatch(/font-family:\s*var\(--font-address\)/);
     expect(byline).toMatch(/text-transform:\s*none/);
   });
 });

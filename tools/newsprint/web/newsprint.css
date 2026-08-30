@@ -5,6 +5,115 @@
    newsprint IS, not what the homepage was.
    The copied design language now lives here. */
 
+/* ---- THE THREE VOICES, VENDORED --------------------------------------------------------------
+
+   These were a WISH before this block existed. `--font-talk` named Inter and got it on the two
+   machines in the world with Inter installed; everywhere else the page fell through to
+   system-ui, which on a Mac is San Francisco -- a fine face, and not the one anything was drawn
+   in. The document's serif never resolved to the design's Literata at all: it asked for Iowan
+   Old Style, which no design ever named. So the surface has been rendering an approximation of
+   itself, and saying so nowhere.
+
+   Vendored, not linked: the files sit in this repository and are served from the same localhost
+   that serves the record. A local-first editor that needs a third party's CDN to look like
+   itself is not local-first, and a private record should not announce each of its readings to
+   Google.
+
+   LATIN AND LATIN-EXT ONLY. Anything outside those ranges falls through to the system stacks
+   named on the custom properties below, which is exactly what happened before any of this was
+   vendored -- so a Cyrillic or Greek passage is no worse off than it was, and the common case
+   stops guessing. Regenerate with `node tools/newsprint/web/app/fetch-fonts.mjs`. */
+
+@font-face {
+  font-family: "Literata";
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-italic-400-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-italic-400-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-normal-400-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-normal-400-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/inter-normal-400-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/inter-normal-400-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-400-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-400-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-600-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 @property --passage-highlight-alpha {
   syntax: "<number>";
   inherits: true;
@@ -135,11 +244,14 @@ body {
      rather than "this is the page" is a different voice. The pane inherited the document's serif,
      so a turn and a paragraph were set identically -- the distinction existed in the layout and
      nowhere in the type.
-     Not a bundled webfont: nothing here is loaded over the network, so this is a stack that
-     prefers Inter where a reader has it and falls back to whatever their system calls its
-     interface face. The RULE is the serif/sans split; the particular sans is a preference. */
-  --font-document: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+     Each stack still ends in a system fallback, and that is not vestigial: the vendored faces
+     cover latin and latin-ext, so a reader writing outside those ranges lands here. The RULE is
+     the serif/sans/mono split; the fallbacks keep it true when the vendored face cannot draw the
+     character. --font-address is the third voice, for seats and handles -- the things that are
+     addresses rather than sentences. */
+  --font-document: Literata, "Iowan Old Style", Charter, Georgia, serif;
   --font-talk: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-address: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
   --pane-width: 24rem;
   --pane-effective-width: clamp(20rem, var(--pane-width), 50vw);
   --rail-width: 14rem;
@@ -463,7 +575,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 .contents-link-ordinal {
   flex: 0 0 1.9rem;
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
 }
 .contents-link-activity {
@@ -487,7 +599,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 .contents-link-turn[data-thread-turn="yours"] { background: var(--accent); }
 .contents-link-count {
   color: var(--ink-caption);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.6rem;
   font-variant-numeric: tabular-nums;
 }
@@ -664,7 +776,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.7rem;
   letter-spacing: 0;
   text-transform: none;
@@ -691,7 +803,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   border: 1px solid currentColor;
   border-radius: 999px;
   background: rgb(var(--paper-raised-rgb) / 0.46);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.52rem;
   line-height: 1;
   letter-spacing: 0;
@@ -809,7 +921,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   background: rgb(var(--paper-raised-rgb) / 0.97);
   color: var(--ink-soft);
   box-shadow: 0 0.3rem 0.9rem rgb(var(--shadow-rgb) / 0.1);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.58rem;
   line-height: 1.35;
   letter-spacing: 0;
@@ -1051,7 +1163,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   border-radius: 5px;
   background: var(--paper);
   color: var(--ink);
-  font: 0.72rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.72rem/1.2 var(--font-address);
   outline: none;
 }
 .block-menu-search:focus {
@@ -1075,7 +1187,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   background: transparent;
   color: var(--ink-soft);
   cursor: pointer;
-  font: 0.76rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.76rem/1.2 var(--font-address);
   text-align: left;
 }
 .block-menu-item:hover,
@@ -1088,7 +1200,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 .block-menu-empty {
   padding: 0.75rem;
   color: var(--ink-muted);
-  font: 0.7rem/1.3 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.7rem/1.3 var(--font-address);
   text-align: center;
 }
 .table-tools-inner {
@@ -1137,7 +1249,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   min-width: 2.8rem;
   padding-inline: 0.35rem;
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
   text-align: center;
   white-space: nowrap;
@@ -1286,7 +1398,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   overflow: hidden;
   padding: 0 0.45rem;
   color: var(--ink-soft);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
   line-height: 28px;
   text-overflow: ellipsis;
@@ -1312,7 +1424,7 @@ a.floating-link-target:focus-visible {
   border-radius: 4px;
   background: rgb(var(--paper-raised-rgb) / 0.62);
   color: var(--ink);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
   letter-spacing: 0;
   padding: 0 0.45rem;
@@ -1416,7 +1528,7 @@ a.floating-link-target:focus-visible {
 #editor li.z-question-card > [data-z-question-ruled] {
   display: block;
   color: var(--ink-muted);
-  font: 0.66rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.66rem/1.25 var(--font-address);
   letter-spacing: 0.025em;
 }
 #editor li.z-question-card > [data-z-question-ruled] { color: var(--success); }
@@ -1460,7 +1572,7 @@ a.floating-link-target:focus-visible {
   border-radius: 999px;
   background: rgb(var(--accent-rgb) / 0.1);
   color: var(--accent);
-  font: 600 0.58rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 600 0.58rem/1.25 var(--font-address);
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }
@@ -1472,7 +1584,7 @@ a.floating-link-target:focus-visible {
   background: rgb(var(--paper-raised-rgb) / 0.9);
   color: var(--accent);
   cursor: pointer;
-  font: 0.64rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.64rem/1.2 var(--font-address);
 }
 #editor .z-option-tap {
   margin-left: auto;
@@ -1500,7 +1612,7 @@ a.floating-link-target:focus-visible {
   border-radius: 4px;
   background: var(--paper);
   color: var(--ink);
-  font: 0.74rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.74rem/1.25 var(--font-address);
   outline: none;
 }
 #editor .question-other-form input:focus {
@@ -1515,7 +1627,7 @@ a.floating-link-target:focus-visible {
   background: var(--paper-raised);
   color: var(--ink-soft);
   cursor: pointer;
-  font: 0.64rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.64rem/1.2 var(--font-address);
 }
 #editor .question-other-form button[type="submit"] { color: var(--accent); }
 #editor .question-other-form button:disabled { opacity: 0.35; cursor: default; }
@@ -1558,7 +1670,7 @@ a.floating-link-target:focus-visible {
   padding: 0.75rem 1rem;
   background: rgb(var(--ink-rgb) / 0.045);
   border-left: 1px solid rgb(var(--ink-rgb) / 0.18);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.86rem;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -1584,7 +1696,7 @@ a.floating-link-target:focus-visible {
 .composer-input blockquote { max-width: none; margin: 0.5rem 0; }
 .composer-input pre { margin: 0.5rem 0; padding: 0.5rem 0.7rem; font-size: 0.8rem; }
 #editor code {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.88em;   /* em, not rem: a code span inside a heading scales with it */
   font-variant-numeric: lining-nums;
   font-feature-settings: "onum" 0;
@@ -1809,7 +1921,7 @@ a.floating-link-target:focus-visible {
   margin-top: 0.35rem;
   color: var(--ink-caption);
   cursor: text;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.72rem;
   line-height: 1.45;
 }
@@ -1840,7 +1952,7 @@ a.floating-link-target:focus-visible {
   padding: 0.18rem 0.38rem;
   pointer-events: none;
   cursor: pointer;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.54rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1941,7 +2053,7 @@ body.is-image-zoom-open { overflow: hidden; }
 }
 .image-zoom-control:disabled { opacity: 0.32; cursor: default; }
 .image-zoom-reset {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
   letter-spacing: 0.02em;
 }
@@ -1980,7 +2092,7 @@ body.is-image-zoom-open { overflow: hidden; }
   margin: 0 auto;
   padding: 0.65rem 1rem 0.8rem;
   color: var(--ink-caption);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.66rem;
   line-height: 1.45;
   text-align: center;
@@ -2035,7 +2147,7 @@ body.is-image-zoom-open { overflow: hidden; }
   padding: 0.2rem 0.4rem;
   background: rgb(var(--paper-raised-rgb) / 0.86);
   color: var(--ink-caption);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
 }
 .image-upload-placeholder figcaption strong { font-weight: 600; }
@@ -2169,7 +2281,7 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   border-radius: 999px;
   background: var(--working);
   color: rgb(var(--paper-raised-rgb));
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62em;
   font-weight: 500;
   line-height: 1.5;
@@ -2280,7 +2392,7 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   border-color: rgb(var(--accent-rgb) / 0.8);
 }
 .record-link-offer-command code {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.8rem;
   background: rgb(var(--ink-rgb) / 0.07);
   padding: 0.12rem 0.4rem;
@@ -2612,7 +2724,7 @@ body.is-resizing-pane {
   background: rgb(var(--paper-raised-rgb) / 0.98);
   color: var(--ink-soft);
   box-shadow: 0 0.3rem 0.9rem rgb(var(--shadow-rgb) / 0.1);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.58rem;
   font-weight: 400;
   line-height: 1.35;
@@ -2665,7 +2777,7 @@ body.is-resizing-pane {
   font-size: 0.66rem;
 }
 .pane-where-ordinal {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   color: var(--ink-muted);
 }
 .pane-where-section { color: var(--ink-soft); }
@@ -2730,7 +2842,7 @@ body.is-resizing-pane {
      addresses in mono: the record name in the masthead, block handles, `§01`. Uppercasing one
      destroys the slash-and-lowercase shape that makes it recognisable as an address at all, and
      it shouted over the turn it was labelling. */
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.68rem;
   font-weight: 500;
   letter-spacing: 0;
@@ -3044,7 +3156,7 @@ body.is-left-open #left-pane {
   min-width: 0;
   margin: 0;
   color: var(--ink-soft);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.72rem;
   font-weight: 600;
   line-height: 1.3;
@@ -3059,7 +3171,7 @@ body.is-left-open #left-pane {
   display: block;
   margin: 0 0 0.28rem 0.12rem;
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.54rem;
   font-weight: 600;
   line-height: 1.35;
@@ -3093,7 +3205,7 @@ body.is-left-open #left-pane {
   padding: 0 0.4rem 0.3rem;
   border-bottom: 1px solid rgb(var(--accent-rgb) / 0.12);
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.56rem;
   font-weight: 500;
   line-height: 1.4;
@@ -3126,7 +3238,7 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 .documents-row-root {
   margin-top: 0.1rem;
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.56rem;
   font-weight: 400;
   line-height: 1.35;
@@ -3208,7 +3320,7 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   background: color-mix(in srgb, var(--agent-color) 16%, rgb(var(--paper-raised-rgb) / 0.8));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--worker-state-color) 13%, transparent);
   color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.58rem;
   font-weight: 600;
   line-height: 1;
@@ -4093,7 +4205,7 @@ body.is-resizing-composer {
 
 .attention-heading {
   margin: 0.5rem 0 0.3rem;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.54rem;
   font-weight: 400;
   letter-spacing: 0.1em;
@@ -4130,7 +4242,7 @@ body.is-resizing-composer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.6rem;
   letter-spacing: 0;
   color: var(--ink-soft);
@@ -4161,7 +4273,7 @@ body.is-resizing-composer {
   border-radius: 2px;
   background: rgb(var(--success-rgb) / 0.1);
   color: var(--success);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.48rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -4188,7 +4300,7 @@ body.is-resizing-composer {
 .attention-entry-body { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.3rem; min-width: 0; }
 .attention-entry-summary { font-size: 0.76rem; color: var(--ink); }
 .attention-entry-claimed {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.54rem;
   letter-spacing: 0;
   color: rgb(var(--ink-muted-rgb) / 0.95);
@@ -4199,7 +4311,7 @@ body.is-resizing-composer {
   border-radius: 2px;
   background: var(--danger);
   color: var(--paper-raised);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.48rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
