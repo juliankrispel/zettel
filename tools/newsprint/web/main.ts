@@ -1008,10 +1008,12 @@ const paintPaneButtons = (): void => {
 const commentsRootState = (): CommentsRootState => {
   const doc = editor?.doc ?? null;
   if (doc === null) {
-    return { open: [], resolved: [], tab: commentsTab, unreadByThread: new Map(), activeHandle };
+    return { open: [], resolved: [], tab: commentsTab, unreadByThread: new Map(), activeHandle, viewer: AGENT };
   }
   const { open, resolved } = partitionThreads(classify(doc));
-  return { open, resolved, tab: commentsTab, unreadByThread: cachedUnreadThreadMessages, activeHandle };
+  // `AGENT` is the same seat the editor mounts under, so "whose turn" in the list and "whose
+  // turn" on the prose anchor are answered against one reader.
+  return { open, resolved, tab: commentsTab, unreadByThread: cachedUnreadThreadMessages, activeHandle, viewer: AGENT };
 };
 
 const commentsHandlers: CommentsRootHandlers = {

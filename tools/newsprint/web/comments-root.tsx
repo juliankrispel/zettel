@@ -19,7 +19,7 @@
 // sort orders wearing a mode. These are two DISJOINT SETS with different lifecycles: an open
 // thread is work, a resolved one is an archive you visit deliberately.
 import { render } from "preact";
-import { ORPHAN_SENTENCE, type ThreadClassification, type ThreadView } from "./threads.ts";
+import { ORPHAN_SENTENCE, summariseThread, type ThreadClassification, type ThreadView } from "./threads.ts";
 
 export type CommentsTab = "open" | "resolved";
 
@@ -29,6 +29,13 @@ export interface CommentsRootState {
   readonly tab: CommentsTab;
   readonly unreadByThread: ReadonlyMap<string, number>;
   readonly activeHandle: string | null;
+  /**
+   * The reader's own seat, because "whose turn" is a question about THEM.
+   *
+   * A summary computed once for the record would get one of any two readers wrong: the thread
+   * waiting on julian is not waiting on atlas, and both are looking at the same list.
+   */
+  readonly viewer: string;
 }
 
 export interface CommentsRootHandlers {
@@ -59,16 +66,25 @@ export const partitionThreads = (classification: ThreadClassification): {
   };
 };
 
-const Row = ({ view, unread, active, onOpen }: {
+const Row = ({ view, unread, active, viewer, onOpen }: {
   readonly view: ThreadView;
   readonly unread: number;
   readonly active: boolean;
+  readonly viewer: string;
   readonly onOpen: (handle: string) => void;
 }) => {
-  const replies = view.thread.replies.length;
-  const author = view.thread.replies[0]?.author ?? "unknown seat";
-  const size = `${replies} ${replies === 1 ? "reply" : "replies"}`;
-  const label = `Thread by ${author}, ${size}`;
+  // WHAT A THREAD IS CALLED. It used to be called by its opener -- "advisor/claude, 7 replies" --
+  // which names the one participant you are certainly not answering, and says nothing about what
+  // the conversation is ABOUT until the second line. For a conversation anchored to a document the
+  // passage is the better identity, so it leads and the seat became its caption.
+  //
+  // `summariseThread` is shared with the prose anchor's chip so the two cannot disagree: the list
+  // used to count `replies.length` (retracted turns included) while the chip counted live ones.
+  const summary = summariseThread(view.thread, viewer);
+  const replies = summary?.count ?? 0;
+  const author = summary?.lastSpeaker ?? "unknown seat";
+  const size = `${replies} ${replies === 1 ? "turn" : "turns"}`;
+  const label = `Thread on ${view.thread.anchorText.trim() === "" ? "a removed passage" : view.thread.anchorText}, ${size}, last from ${author}`;
   // An orphan's anchorText is the empty string, because `readThreads` resolves a dead anchor to
   // its collapse point. Rendering that as empty quotation marks would read as a bug; the
   // published sentence says what happened.
@@ -85,12 +101,21 @@ const Row = ({ view, unread, active, onOpen }: {
       aria-current={active ? "true" : undefined}
       onClick={() => onOpen(view.thread.handle)}
     >
+      <span className={`comments-row-anchor${view.orphaned ? " is-orphaned" : ""}`}>{anchor}</span>
       <span className="comments-row-head">
+        {summary !== null && (
+          // The same two channels the prose anchor uses: colour for whose turn, shape for
+          // person-or-agent. A reader who cannot separate the two hues still has the shape.
+          <span
+            className="comments-row-turn"
+            data-thread-turn={summary.yourTurn ? "yours" : "theirs"}
+            data-thread-kind={summary.agentShaped ? "agent" : "person"}
+          />
+        )}
         <span className="comments-row-author">{author}</span>
         <span className="comments-row-size">{size}</span>
         {unread > 0 && <span className="comments-row-unread">{unread} new</span>}
       </span>
-      <span className={`comments-row-anchor${view.orphaned ? " is-orphaned" : ""}`}>{anchor}</span>
     </button>
   );
 };
@@ -148,6 +173,7 @@ export const CommentsRoot = ({ state, handlers }: {
                 view={view}
                 unread={state.unreadByThread.get(view.thread.handle) ?? 0}
                 active={view.thread.handle === state.activeHandle}
+                viewer={state.viewer}
                 onOpen={handlers.onOpenThread}
               />
             ))}

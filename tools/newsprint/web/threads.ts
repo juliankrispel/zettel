@@ -463,26 +463,43 @@ export interface AnchorSummary {
   readonly count: number;        // live replies, the thread's depth
   readonly yourTurn: boolean;    // the last live reply is somebody else's
   readonly agentShaped: boolean; // ...and that somebody is an agent-shaped seat
+  readonly lastSpeaker: string;  // who that was, for surfaces with room to name them
 }
 
 // Keyed by thread handle, for the OPEN threads only -- the same set `decorationsFor` paints, so
 // a chip can never appear on a span that has no decoration under it. A thread whose replies have
 // all been retracted yields no entry: the underline stays, the chip does not appear, and nothing
 // claims a depth of zero.
+/**
+ * One thread's summary, or `null` when it has no live reply to summarise.
+ *
+ * THE ONE WRITER. The prose anchor and the thread list are two readings of the same fact, and
+ * they were free to disagree: the list counted `replies.length` (retracted turns included) and
+ * named `replies[0].author` (the OPENER), while the anchor counted live replies and named the
+ * last speaker. On a thread with one retracted turn the list said "7 replies" under a chip
+ * reading 6, and on a thread you opened and an agent answered they named different people. Both
+ * now come through here.
+ */
+export const summariseThread = (thread: Thread, viewer: string): AnchorSummary | null => {
+  const live = thread.replies.filter((r) => !r.deleted);
+  const last = live.at(-1);
+  if (last === undefined) return null;
+  return {
+    count: live.length,
+    yourTurn: last.author !== viewer,
+    agentShaped: agentShaped(last.author),
+    lastSpeaker: last.author,
+  };
+};
+
 export const anchorSummaries = (
   d: Doc,
   viewer: string,
 ): ReadonlyMap<string, AnchorSummary> => {
   const out = new Map<string, AnchorSummary>();
   for (const v of classify(d).open) {
-    const live = v.thread.replies.filter((r) => !r.deleted);
-    const last = live.at(-1);
-    if (last === undefined) continue;
-    out.set(v.thread.handle, {
-      count: live.length,
-      yourTurn: last.author !== viewer,
-      agentShaped: agentShaped(last.author),
-    });
+    const summary = summariseThread(v.thread, viewer);
+    if (summary !== null) out.set(v.thread.handle, summary);
   }
   return out;
 };

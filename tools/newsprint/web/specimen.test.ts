@@ -55,7 +55,7 @@ test("it is reachable from the expanded group, and reads end to end", () => {
   // reachable and readable, not merely counted in a summary line.
   const { resolved } = partitionThreads(r);
   renderCommentsRoot(listEl, {
-    open: [], resolved, tab: "resolved", unreadByThread: new Map(), activeHandle: null,
+    open: [], resolved, tab: "resolved", unreadByThread: new Map(), activeHandle: null, viewer: "julian",
   }, { onTab: () => {}, onOpenThread: () => {} });
   const entry = listEl.querySelector<HTMLElement>(`.comments-row[data-thread="${HANDLE}"]`);
   expect(entry, "the orphan is IN the resolved tab, not merely counted").not.toBe(null);

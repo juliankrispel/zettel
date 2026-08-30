@@ -155,7 +155,7 @@ describe("what replaced them", () => {
     const atRoot = openRoot(CLOSED, "comments");
     const commentsRoot = {
       kind: "comments",
-      state: { open: [], resolved: [], tab: "open", unreadByThread: new Map(), activeHandle: null },
+      state: { open: [], resolved: [], tab: "open", unreadByThread: new Map(), activeHandle: null, viewer: "julian" },
     } as const;
 
     renderPaneChrome(pane, { stack: atRoot, root: commentsRoot }, handlers);
