@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import {
   Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
 } from "@zettel/collaboration";
-import { readThreads } from "@zettel/marginalia";
+import { questionCardOf, readThreads } from "@zettel/marginalia";
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
@@ -2056,4 +2056,113 @@ test("zettel_ask refuses a slate it could not render as a card", async () => {
   );
   const { txns } = readDir(join(held, "notebook.zettel"));
   assert.equal(txns.length, 1, "refusals mint nothing: only the birth transaction exists");
+});
+
+// ── Task 4 (margin-questions spec §3): zettel_ask {thread} — the question turn lands as a reply
+// turn in the thread's margin, never touching the document body. Fixture mirrors the tracer at
+// the top of this file: grow the empty birth block through the kernel directly, then open a
+// thread on it via zettel_comment (slice-1 surface) to get a thread= handle to ask into.
+const threadFixture = async (
+  tools: readonly McpTool[], ctx: McpCtx, dir: string,
+): Promise<{ threadHandle: string; openingReply: string }> => {
+  const grown = readDir(dir);
+  const author = new Client("cc/host-fixture", grown.baseJson, grown.txns);
+  writeTxn(dir, author.append("The first line of the notebook.", "test/fixture"));
+  const read2 = await toolNamed(tools, "zettel_read").call({ record: "notebook" }, ctx);
+  const handle2 = read2.split("\n").find((l) => l.includes("first line"))!.trim().split(/\s+/)[0]!;
+  const commented = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "notebook", handle: handle2, text: "kickoff", seat: "cc/asker" }, ctx)) as { thread: string };
+  const { baseJson, txns } = readDir(dir);
+  const doc = loadDoc(baseJson, txns);
+  const openingReply = readThreads(doc).find((t) => t.handle === commented.thread)!.replies[0]!.handle;
+  return { threadHandle: commented.thread, openingReply };
+};
+
+test("zettel_ask {thread}: mints ONE reply turn in the margin — question+options readable, un-decided, receipt carries a COUNT not handles", async () => {
+  const held = tmp("tools-ask-thread-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { threadHandle } = await threadFixture(tools, ctx, dir);
+
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "cc/asker", thread: threadHandle,
+    question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"], recommended: 1,
+  }, ctx)) as { asked: string; thread: string; options: number };
+
+  assert.ok(asked.asked, "the receipt names the new turn's reply handle");
+  assert.equal(asked.thread, threadHandle);
+  assert.equal(asked.options, 2, "spec §3: the receipt carries a COUNT of options, never option handles");
+
+  const { baseJson, txns } = readDir(dir);
+  const doc = loadDoc(baseJson, txns);
+  const thread = readThreads(doc).find((t) => t.handle === threadHandle)!;
+  assert.equal(thread.replies.length, 2, "exactly one new turn landed (the opening comment, plus this one)");
+  const turn = thread.replies.find((r) => r.handle === asked.asked)!;
+  assert.ok(turn, "the minted turn reads back by the receipt's own handle");
+  assert.equal(turn.blocks[0]?.kind, "question");
+  assert.equal(turn.blocks[0]?.text, "Ship it now, or wait?");
+  assert.equal(turn.blocks[1]?.kind, "option");
+  assert.equal(turn.blocks[1]?.text, "Ship now");
+  assert.equal(turn.blocks[1]?.recommended, undefined);
+  assert.equal(turn.blocks[2]?.kind, "option");
+  assert.equal(turn.blocks[2]?.text, "Wait a week");
+  assert.equal(turn.blocks[2]?.recommended, true);
+
+  const card = questionCardOf(thread, turn);
+  assert.ok(card, "questionCardOf recognizes the minted turn as a card");
+  assert.equal(card!.decided, null, "no ruling has landed yet — un-decided");
+  assert.equal(card!.question, "Ship it now, or wait?");
+  assert.deepEqual(card!.options, [
+    { text: "Ship now", recommended: false },
+    { text: "Wait a week", recommended: true },
+  ]);
+});
+
+test("zettel_ask {thread, reply}: the reply arg records the branch (in-reply-to)", async () => {
+  const held = tmp("tools-ask-branch-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { threadHandle, openingReply } = await threadFixture(tools, ctx, dir);
+
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "cc/asker", thread: threadHandle, reply: openingReply,
+    question: "Which way?", options: ["a", "b"],
+  }, ctx)) as { asked: string; thread: string; options: number };
+
+  const { baseJson, txns } = readDir(dir);
+  const doc = loadDoc(baseJson, txns);
+  const turn = readThreads(doc).find((t) => t.handle === threadHandle)!.replies.find((r) => r.handle === asked.asked)!;
+  assert.equal(turn.inReplyTo?.state, "resolved");
+  assert.equal(turn.inReplyTo?.value, openingReply, "the branch targets the reply named by the reply= arg");
+});
+
+test("zettel_ask {thread}: a handle that is not a thread refuses via requireHandle's own sentence", async () => {
+  const held = tmp("tools-ask-badthread-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const grown = readDir(dir);
+  const author = new Client("cc/host-fixture", grown.baseJson, grown.txns);
+  writeTxn(dir, author.append("The first line of the notebook.", "test/fixture"));
+  const read2 = await toolNamed(tools, "zettel_read").call({ record: "notebook" }, ctx);
+  const blockHandle = read2.split("\n").find((l) => l.includes("first line"))!.trim().split(/\s+/)[0]!;
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_ask").call({
+      record: "notebook", seat: "cc/asker", thread: blockHandle,
+      question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"],
+    }, ctx),
+    /ask: .* names a BLOCK, and ask takes a THREAD/,
+    "requireHandle's own grain-mismatch sentence, not a bespoke door refusal",
+  );
+  const { txns } = readDir(dir);
+  assert.equal(txns.length, 2, "the refusal mints nothing: birth + the fixture's own append, no ask txn");
 });
