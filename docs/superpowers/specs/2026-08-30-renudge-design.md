@@ -80,9 +80,29 @@ routes:
    "the POST was handed off."
 3. Write **nothing**. No txn, no mark, no claimed time. A nudge that worked
    leaves no trace in the record, deliberately: the record is the queue and
-   the wake is only a doorbell (hub law, quoted, not re-derived). Repeated
-   nudges are the runner's dedup problem, which the hub spec §2 already
-   assigns to it in so many words.
+   the wake is only a doorbell (hub law, quoted, not re-derived).
+
+**The dedupe correction (operator pin, load-bearing).** The hub runner as
+shipped remembers a wake it *acted on* in a map bounded by size, not
+lifetime — so a byte-identical nudge after a spawn that died unanswered is a
+**no-op**: nothing spawns, nothing answers, and the chip implied a ring that
+did nothing. That is suppression-by-memory one layer down: the map remembers
+*acted*, but **acted isn't answered**, and the truth of answered lives in the
+record, not in a runner's cache. This slice therefore corrects the runner's
+scope — no new machinery, record-is-truth licensing it:
+
+- **The dedupe map is an in-flight guard, not a ledger of the past.** An
+  entry exists only while its spawn is alive; it clears when the spawn
+  exits. A nudge during a live spawn correctly folds into it (unchanged); a
+  nudge after a dead one finds no entry and spawns fresh.
+- The costs are one-sided by design: **over-ringing** a seat whose mention
+  was already answered costs one cheap session that reads the record, finds
+  nothing unanswered, and exits — the record is the decider, so a spare ring
+  is pennies. **Under-ringing loses work silently**, the expensive class this
+  project has paid for four times.
+- So the safety sentence reads, corrected: the in-flight guard makes
+  re-sending safe *during* a spawn, and the map's exit-clearing makes it
+  *effective* after one.
 
 Refusals, whole-request, by name:
 
@@ -106,6 +126,11 @@ surface's registry+runner facts:
 - Both facts present → link leads, nudge follows (the ruling's layering).
 - Neither → the chip stays exactly as it is today; renudge adds nothing to a
   seat nobody can reach.
+- **The chip's receipt vocabulary says *rang*, never *answered*** (operator
+  rider): "nudged cc/foo" is a delivery fact, and whether anyone comes is
+  the record's to show — the chip must not imply otherwise. Delivery is not
+  attention, down to the word choice; it is one string, and it is a gate
+  (§7.5), not a style note.
 
 **Coordination note, binding:** the pane chrome is mid-repaint by the
 design-language pass (`cc/colophon-thread-rows`, 0.55.x). The UI arm of this
@@ -145,14 +170,22 @@ rather than painting a competing one. The plan must order it so.
 3. The nudge route: against a record with a genuinely unanswered mention and
    a stub runner, `POST /nudge` re-delivers a wake **byte-identical** to the
    one the original landing dispatched (assert equality against the stub's
-   first capture — the dedup contract only holds for identical bytes); the
+   first capture — the in-flight guard only coalesces identical bytes); the
    two refusals fire by name; a nudge writes zero txns (assert the count).
+   **And the behavioral arm, red-first against today's runner:** a nudge
+   after a spawn that exited without answering must spawn AGAIN — this gate
+   is red against the shipped size-bounded acted-on map and goes green only
+   when the map clears on spawn exit (§3's correction). The stub-capture arm
+   and this real-runner arm stand side by side; neither substitutes for the
+   other.
 4. The layering: the roster surface reports link-vs-nudge per the §4 table,
    unit-tested at the facts level (registry row present/absent × runner
    match), independent of chip markup.
 5. Browser gate (last, per §4's coordination note): a chip on a seat with a
    stub runner and no registration shows Nudge; a real click reaches the stub
-   runner; a registered seat's chip leads with the link. And the appearance
-   is a gate this time: the chip's menu carries the pane's own register —
-   the margin card shipped styleless because no gate looked, and this slice
-   does not repeat that.
+   runner; a registered seat's chip leads with the link; and the
+   post-click receipt says **rang, never answered** — assert the string
+   (§4's rider is a gate, not a style note). And the appearance is a gate
+   this time: the chip's menu carries the pane's own register — the margin
+   card shipped styleless because no gate looked, and this slice does not
+   repeat that.
