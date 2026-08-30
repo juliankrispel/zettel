@@ -58,12 +58,13 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    */
   readonly staticDir?: string;
   /**
-   * Which seat to offer for a document on the shelf page, given its directory.
+   * Which seat to offer for a document, given its directory -- read by both the front door's
+   * fallback list (front-door.ts) and the raw JSON at `GET /`.
    *
    * A FUNCTION rather than a map, and injected rather than read here, because where a person's
    * seats are written down is the CLI's business: this server relays records and would other-
    * wise have to grow an opinion about a config file it has no other reason to know exists.
-   * Absent, shelf links carry no seat -- which is what every test that predates the page wants.
+   * Absent, links carry no seat -- which is what every test that predates the door wants.
    */
   readonly seatFor?: (docPath: string) => string | null;
   /**
@@ -568,8 +569,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       documents,
       // TWO DIFFERENT PROBLEMS WITH TWO DIFFERENT REMEDIES, so two fields rather than one list.
       // A folder that cannot be walked is fixed by fixing the folder; a config that cannot be read
-      // is fixed by fixing the file. Folding them together would make the shelf page say one
-      // sentence about two situations.
+      // is fixed by fixing the file. Folding them together would make the one place that reports
+      // both -- `zettel serve --status` -- say one sentence about two situations. (The front door's
+      // HTML does not render either field at all; see the comment on that gap in
+      // tools/zettel-cli/test/serve-stop.test.ts.)
       unreachableRoots: built.unreachable.map((t) => ({ root: t.root, reason: t.reason })),
       rootsProblem,
       // OPTIONAL BY CONSTRUCTION: spread-when-present, so an injector that says nothing produces

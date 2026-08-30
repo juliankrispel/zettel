@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { serveRoots } from "../src/serve.ts";
-import { prefersHtml } from "../src/front-door.ts";
+import { frontDoorPage, prefersHtml } from "../src/front-door.ts";
 
 const bootRoot = (...names: readonly string[]): string => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "door-")));
@@ -86,8 +86,13 @@ test("/.app/ answers before any document could — and a missing file is a 404 s
 const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
 test("a browser at / gets the front door: manifest linked, records as anchors, active-descending", async () => {
-  const root = bootRoot("quiet", "busy");
-  writeFileSync(join(root, "busy.zettel", "txns", "julian.0.json"), "{}");
+  // `zeal` is the newer (active) record and `quiet` the older one -- and `zeal` sorts LAST
+  // alphabetically, so `indexOf("/zeal/") < indexOf("/quiet/")` below can only pass because the
+  // list is ordered by active descending. With an alphabetically-first newer record (the original
+  // `busy`/`quiet` pairing) this assertion would stay green even if the sort degraded to name
+  // order, because busy-before-quiet is what name order gives you too.
+  const root = bootRoot("quiet", "zeal");
+  writeFileSync(join(root, "zeal.zettel", "txns", "julian.0.json"), "{}");
   const past = new Date("2020-01-01T00:00:00Z");
   utimesSync(join(root, "quiet.zettel", "base.json"), past, past);
   const { base, stop } = await serving([root], {
@@ -101,10 +106,11 @@ test("a browser at / gets the front door: manifest linked, records as anchors, a
     assert.ok(html.includes("<title>Colophon</title>"), "the page is Colophon");
     assert.ok(html.includes('rel="manifest"') && html.includes("/.app/manifest.webmanifest"), "manifest linked");
     assert.ok(html.includes('rel="apple-touch-icon"'), "apple-touch-icon linked");
-    assert.ok(html.includes('href="/busy/?as=julian"') && html.includes('href="/quiet/?as=julian"'),
+    assert.ok(html.includes('href="/zeal/?as=julian"') && html.includes('href="/quiet/?as=julian"'),
       `both records as seated anchors, got:\n${html}`);
-    assert.ok(html.indexOf("/busy/") < html.indexOf("/quiet/"),
-      "the fallback list is ordered by active descending — the pile is not alphabetical");
+    assert.ok(html.indexOf("/zeal/") < html.indexOf("/quiet/"),
+      "the fallback list is ordered by active descending — the pile is not alphabetical " +
+      "(zeal is newer but sorts after quiet alphabetically, so this can only pass via active-descending)");
   } finally { await stop(); }
 });
 
@@ -140,6 +146,35 @@ test("the door and the surface agree on the last-record key", async () => {
   const { LAST_RECORD_KEY: butlerKey } = await import("../src/front-door.ts");
   const { LAST_RECORD_KEY: newsprintKey } = await import("../../newsprint/web/last-record.ts");
   assert.equal(butlerKey, newsprintKey);
+});
+
+// ── frontDoorPage as a pure function, hand-built entries ────────────────────────────────────────
+//
+// Three more gates restored from the retired shelf-page.test.ts (git show be1301a0^) and adapted
+// to `frontDoorPage`, which is exported and pure precisely so these can call it directly rather
+// than booting a server and a filesystem fixture that cannot produce every input worth checking
+// (a record named with markup, for one -- bootRoot writes a real directory, and `<b>bold</b>`
+// is not a legal directory name).
+
+test("frontDoorPage escapes a markup name — it appears as text, never as a live tag", () => {
+  const html = frontDoorPage([{ name: "<b>bold</b>", seat: "julian", active: "2020-01-01T00:00:00Z" }]);
+  assert.ok(html.includes("&lt;b&gt;bold&lt;/b&gt;"), `the name must be escaped, got:\n${html}`);
+  assert.ok(!html.includes("<b>bold</b>"), `the raw tag must never appear live, got:\n${html}`);
+});
+
+test("frontDoorPage encodes a seat with URL-meaningful characters in the href, never pastes it", () => {
+  const html = frontDoorPage([{ name: "margin", seat: "agent/session-7f3a", active: "2020-01-01T00:00:00Z" }]);
+  assert.ok(html.includes("?as=agent%2Fsession-7f3a"), `the seat must be percent-encoded, got:\n${html}`);
+  assert.ok(!html.includes("?as=agent/session-7f3a"), `the raw slash must never reach the href, got:\n${html}`);
+});
+
+test("frontDoorPage still lists an entry with no seat, as an anchor with no ?as=", () => {
+  const html = frontDoorPage([{ name: "margin", seat: null, active: "2020-01-01T00:00:00Z" }]);
+  // The exact href, quote-terminated right after the trailing slash: if a seat had been appended
+  // the href would read `/margin/?as=...` and this substring would not match.
+  assert.ok(html.includes('href="/margin/"'), `a seatless entry must still be an anchor, got:\n${html}`);
+  assert.ok(!html.includes("/margin/?as="),
+    `no seat means the margin anchor itself carries no ?as=, got:\n${html}`);
 });
 
 // ── The door wears newsprint's clothes, and these two gates are why that is safe ───────────────
