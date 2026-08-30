@@ -140,9 +140,21 @@ export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOp
       // The quote outranks the ordinal (spec §4): render straight from this block's own quoted
       // text, always. The drift notice is testimony about whether that quote still matches the
       // slate -- the caller's fact (Task 2's `questionCardOf`), never re-derived here.
+      //
+      // `objects` STRIPPED here, deliberately (Task 9) -- mirrors the CLI's own documented
+      // decision for the identical block (tools/zettel-cli/src/reply-blocks.ts's `renderReplyBlocks`,
+      // the "ruling" case's own comment): the mint (`zettel_rule`'s reply-grain arm, and this
+      // package's browser tap writer) carries an inline object at offset 0 purely to SUMMON the
+      // asker (spec §4, "the summon is the branch") -- it is not part of the testimony, and
+      // `questionCardOf`'s own `quote` (question-card.ts) already reads `block.text`, which never
+      // includes it either. Rendering it inline here would show a reader `ruled: "@cc/askerWait a
+      // week"` for what both the fold and the CLI agree is testimony reading `ruled: "Wait a
+      // week"`. `marks` are kept (a ruling's quote could in principle carry inline formatting);
+      // only `objects` is dropped.
+      const quoteBlock: ReplyBlock = { ...b, objects: [] };
       const drift = opts?.rulingQuoteMismatch === true
         ? `<span class="margin-ruling-drift">the options have since changed</span>` : "";
-      out += `<div class="margin-ruling">ruled: "${blockToHtml(b, opts)}"</div>${drift}`;
+      out += `<div class="margin-ruling">ruled: "${blockToHtml(quoteBlock, opts)}"</div>${drift}`;
       continue;
     }
     if (b.kind === "blockquote") { out += `<blockquote class="turn-body">${blockToHtml(b, opts)}</blockquote>`; continue; }

@@ -847,7 +847,15 @@ export const buildEditReply = (
     if (threadRow !== undefined && targetTurn !== undefined) {
       const ruling = rulingsTargeting(threadRow, targetTurn)[0];
       if (ruling !== undefined) {
-        throw new Error(
+        // `RulingRefusedError`, not a bare `Error` (Task 9 carry-forward from Task 6's binding
+        // ruling): this is RECORD STATE, exactly the same category `buildQuestionRuling`'s own
+        // refusals already are (this file, above) -- a peer ruled the question between this
+        // caller's render and their edit. Browser callers (tools/newsprint/web/main.ts's
+        // turn-editor save path) distinguish this from `MintRefusedError` (editor STATE) by
+        // type, the same two-refusal-types split `onOptionTap` already made for the body card's
+        // tap; a bare `Error` here is indistinguishable from a genuine bug and used to rethrow
+        // uncaught past that catch entirely.
+        throw new RulingRefusedError(
           `edit-reply: this question was ruled (${ruling.handle}); a ruled slate is frozen — ` +
           "reply with dissent instead. Nothing was written.",
         );

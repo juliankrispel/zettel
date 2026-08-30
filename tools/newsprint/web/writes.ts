@@ -43,7 +43,10 @@ import { boundaryAfterBlock } from "@zettel/editor";
 import {
   tableIsland,
 } from "@zettel/island-table";
-import { bodyEndOffset, buildQuestionRuling, parseMentions, RulingRefusedError, type ReplyInputBlock, type RulingTarget } from "@zettel/marginalia";
+import {
+  bodyEndOffset, buildQuestionRuling, parseMentions, questionCardOf, readThreads, RulingRefusedError,
+  type ReplyInputBlock, type RulingTarget,
+} from "@zettel/marginalia";
 import {
   apply,
   marker,
@@ -152,6 +155,18 @@ export interface Writer {
   rule(question: RulingTarget, option: RulingTarget, asker: string, optionText: string): string;
   /** Append an attributed unlisted option and choose it without replacing the asker's choices. */
   answerOther(question: RulingTarget, asker: string, answer: string): string;
+  // THE MARGIN TAP (Task 9, margin-questions spec §3/§4): mints the SAME ruling shape
+  // `zettel_rule`'s reply-grain arm does (tools/zettel-cli/src/mcp-tools.ts's margin form) --
+  // one reply turn, kind "ruling", branched onto the question turn (`in-reply-to`), quoting the
+  // option's text AS READ NOW (re-derived from `client.doc` at mint time, never from whatever
+  // the DOM happened to render at some earlier paint) and carrying an inline mention of the
+  // asker (spec §4: "the summon is the branch"). Door `"editor/ruling"` -- deliberately NOT
+  // `"rule/mcp"`, which names the MCP entrance, not this one; two doors, one write shape, per
+  // spec §3's "mirroring how the body card's tap and `zettel_rule` already share `Client.rule`".
+  // Throws `RulingRefusedError` for every domain refusal (not a question turn, ordinal out of
+  // range, already decided) -- RECORD state, same category `rule`/`answerOther` above already
+  // use -- so callers can catch it by type exactly like the body card's own tap does.
+  ruleMargin(threadHandle: string, questionHandle: string, ordinal: number): void;
 }
 
 const questionBlock = (nodes: readonly ChildNode[], question: PositionId): BlockNode | null => {
@@ -392,6 +407,46 @@ export const createWriter = (deps: WriteDeps): Writer => {
       postAndApply(file);
       if (handle === null) throw new Error("question: unlisted answer produced no handle");
       return handle;
+    },
+    ruleMargin(threadHandle, questionHandle, ordinal) {
+      ensureFlushed();
+      // Re-derived from `client.doc` HERE, at mint time -- never from whatever the click's own
+      // render happened to show. This is what "text: <option's text as read NOW>" (task-9-brief)
+      // means: two hosts can legally race a still-un-ruled question's edit against a ruling on a
+      // different ordinal (spec §4's crossed-writes law), so the only text this write can honor
+      // is the record's own, right now -- the same discipline `zettel_rule`'s margin arm
+      // (mcp-tools.ts) already keeps.
+      const threadRow = readThreads(client.doc).find((t) => t.handle === threadHandle);
+      if (threadRow === undefined) {
+        throw new RulingRefusedError("rule: this thread was removed from this record — nothing was written.");
+      }
+      const turn = threadRow.replies.find((r) => r.handle === questionHandle);
+      if (turn === undefined) {
+        throw new RulingRefusedError("rule: this question turn was removed from this record — nothing was written.");
+      }
+      if (turn.blocks[0]?.kind !== "question") {
+        throw new RulingRefusedError(`rule: ${questionHandle} is not a question turn — nothing was written.`);
+      }
+      const slate = turn.blocks.filter((b) => b.kind === "option");
+      if (!Number.isInteger(ordinal) || ordinal < 0 || ordinal >= slate.length) {
+        throw new RulingRefusedError(
+          `rule: option ${ordinal} is out of range — this question has ${slate.length} option(s), ` +
+          `nothing was written.`,
+        );
+      }
+      const card = questionCardOf(threadRow, turn);
+      if (card?.decided) {
+        throw new RulingRefusedError(
+          `rule: this question was decided by ${card.decided.rulingHandle}; later turns are dissent — ` +
+          "reply instead. Nothing was written.",
+        );
+      }
+      const asker = turn.author; // the question turn's own minting seat (spec §4: "the summon is the branch")
+      const optionText = slate[ordinal]!.text;
+      const blocks: ReplyInputBlock[] = [
+        { kind: "ruling", ordinal, text: optionText, spans: [], objects: [{ offset: 0, seat: asker }] },
+      ];
+      postAndApply(client.replyBlocks(threadHandle, blocks, "editor/ruling", Date.now(), questionHandle));
     },
   };
 };
