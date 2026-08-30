@@ -25,7 +25,7 @@ const SEAT = "cc/tarball-test";
 const relativeRefs = (html: string): string[] =>
   [...html.matchAll(/\b(?:src|href)\s*=\s*"([^"]+)"/g)]
     .map((m) => m[1]!)
-    .filter((u) => !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(u));
+    .filter((u) => !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\/)/i.test(u));
 
 const run = (cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = {}): string =>
   execFileSync(cmd, args, { cwd, encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
@@ -125,6 +125,11 @@ test("the packed tarball installs into a bare directory and works end to end", a
   assert.ok(refs.length >= 2, `index.html must reference at least a script and a stylesheet, got: ${refs.join(", ")}`);
   for (const ref of refs) {
     assert.ok(existsSync(join(staticDir, ref)), `index.html asks for '${ref}'; the tarball ships no newsprint-static/${ref}`);
+  }
+
+  for (const f of ["app/manifest.webmanifest", "app/icon-192.png", "app/icon-512.png",
+                   "app/icon-maskable.png", "app/apple-touch-icon.png"]) {
+    assert.ok(existsSync(join(staticDir, f)), `the tarball ships no newsprint-static/${f} — the installed app has no mark`);
   }
 
   // BYTE-IDENTITY, asserted rather than assumed. The copy step in build.mjs exists so the

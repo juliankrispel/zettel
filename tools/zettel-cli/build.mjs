@@ -130,6 +130,10 @@ export const build = async () => {
   for (const f of ["index.html", "newsprint.css"]) {
     await cp(join(TOOLS, "newsprint/web", f), join(DIST, "newsprint-static", f));
   }
+
+  // The Colophon chrome (manifest + icons) rides beside the page it installs — served at
+  // /.app/ from <staticDir>/app in both source and bundle mode, so the layouts stay identical.
+  await cp(join(TOOLS, "newsprint/web/app"), join(DIST, "newsprint-static/app"), { recursive: true });
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) await build();
