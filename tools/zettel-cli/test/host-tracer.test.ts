@@ -68,6 +68,10 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
 
   const { origin, stop } = await cmdServe({
     configDir, stateDir, staticDir, heldRoot, keysRoot, noBrowser: true, log: () => {},
+    // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+    // claim the real default (9388) — colliding with sibling suites and with any live host on
+    // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+    port: 0,
   });
   try {
     // Birth, through the first caller.

@@ -44,6 +44,12 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * it down still wants.
    */
   readonly epoch?: string;
+  /** The build the CLI stamped (paths.ts BUILD_SHA) — reported at /.well-known/zettel so a
+   *  stale RUNNING host is visible from any terminal (stable-origin spec § 7). Optional: the
+   *  butler itself has no build identity; the CLI injects its own. */
+  readonly build?: string;
+  /** When this server came up, ISO — same value the discovery note carries. */
+  readonly startedAt?: string;
   /**
    * The editor's static chrome — `index.html`, its stylesheet and its bundle.
    *
@@ -352,7 +358,11 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
   const idle = idleWatch(opts.idleExit);
   const {
     idleExit: _idleExit, epoch: givenEpoch, onStopRequested: _onStopRequested, seatFor,
-    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, ...recordOpts
+    // Renamed on the way out: `build` (below) is already the name of this closure's own root
+    // walker (see the `const build = (roots) => ...` a few lines down) -- a second `const build`
+    // in the same scope would be a duplicate declaration, not a shadow.
+    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, build: buildStamp,
+    startedAt, ...recordOpts
   } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
   // builds -- and, when the caller supplied it, the same one it wrote in the discovery file.
@@ -530,6 +540,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // sentence about two situations.
       unreachableRoots: built.unreachable.map((t) => ({ root: t.root, reason: t.reason })),
       rootsProblem,
+      // OPTIONAL BY CONSTRUCTION: spread-when-present, so an injector that says nothing produces
+      // a body without the keys — absence must read as "did not say", never as null-the-string.
+      ...(buildStamp === undefined ? {} : { build: buildStamp }),
+      ...(startedAt === undefined ? {} : { startedAt }),
     });
   };
 

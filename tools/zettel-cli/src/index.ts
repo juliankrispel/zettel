@@ -54,6 +54,7 @@ import { serverBaseFor } from "./server-address.ts";
 import { addRoot, displayRoot, readRoots, removeRoot, rootIsLive } from "./roots.ts";
 import { cmdServe } from "./serve-verb.ts";
 import { cmdServeStatus, cmdServeStop } from "./serve-control.ts";
+import { cmdServeInstall, cmdServeUninstall } from "./serve-install.ts";
 import { cmdRelay } from "./relay-verb.ts";
 import { cmdRunner } from "./runner-verb.ts";
 import { cmdLinks } from "./links-verb.ts";
@@ -1482,6 +1483,9 @@ const RELAY_STATE_DIR_ARG = PARSED.options["state-dir"] ?? null;
 // ~/.config/zettel.
 const RUNNER_PORT_ARG = PARSED.options["port"] ?? null;
 const RUNNER_CONFIG_DIR_ARG = PARSED.options["config-dir"] ?? null;
+// `zettel serve`'s own `--port`, same shared `"port"` option as relay's and runner's above
+// (mutually exclusive on a command line, so nothing to disambiguate at read time).
+const SERVE_PORT_ARG = PARSED.options["port"] ?? null;
 const argv = PARSED.positionals;
 
 const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expect", "--require-fresh"] as const;
@@ -1820,24 +1824,37 @@ const main = async (): Promise<void> => {
     }
   }
   else if (verb === "roots") { cmdRoots(dir, rest[0]); }
-  // `zettel serve` takes NO arguments -- not a port, not a document. The port is the OS's to
-  // choose (see serve-verb.ts) and the documents come from the configured roots, so there is
-  // nothing here for a caller to get wrong. It returns once it is listening and never resolves
-  // into an exit: the listener holds the process open until a signal stops it.
+  // `zettel serve` takes at most ONE positional — `install` or `uninstall`, the two deliberate
+  // operator acts that manage the login item (serve-install.ts). The port comes from --port,
+  // serve.json, or the default (serve-config.ts); the documents come from the configured roots.
+  // Run bare, it returns once it is listening and the listener holds the process open — or, when
+  // a live host already holds the port, it adopts: receipt, browser, exit 0 (spec § 5).
   else if (verb === "serve") {
-    if (dir !== undefined || rest.length > 0) usage();
+    if (rest.length > 0) usage();
+    if (dir !== undefined) {
+      if (dir !== "install" && dir !== "uninstall") usage();
+      if (flags.has("stop") || flags.has("status") || SERVE_PORT_ARG !== null) usage();
+      if (dir === "install") cmdServeInstall();
+      else cmdServeUninstall();
+    }
     // `--stop` and `--status` are mutually exclusive: each is a different question about the one
     // running server, and a caller who typed both has not said which answer they want.
-    if (flags.has("stop") && flags.has("status")) usage();
-    if (flags.has("stop")) await cmdServeStop();
+    else if (flags.has("stop") && flags.has("status")) usage();
+    else if (flags.has("stop")) await cmdServeStop();
     else if (flags.has("status")) await cmdServeStatus();
-    else await cmdServe({
-      noBrowser: flags.has("no-browser"),
-      // `--config-dir` (spec §3, Task 7): the SAME flag `zettel runner` already reads --
-      // `runners.json` lives beside `roots.json`, one config directory per host, and a caller
-      // testing the whole hub end-to-end points both `serve` and `runner` at the same temp dir.
-      ...(RUNNER_CONFIG_DIR_ARG === null ? {} : { configDir: RUNNER_CONFIG_DIR_ARG }),
-    });
+    else {
+      if (SERVE_PORT_ARG !== null && !/^\d+$/.test(SERVE_PORT_ARG)) {
+        throw new Error(`zettel serve: --port must be a non-negative integer, not ${JSON.stringify(SERVE_PORT_ARG)}. Nothing was started.`);
+      }
+      await cmdServe({
+        noBrowser: flags.has("no-browser"),
+        // `--config-dir` (spec §3, Task 7): the SAME flag `zettel runner` already reads --
+        // `runners.json` lives beside `roots.json`, one config directory per host, and a caller
+        // testing the whole hub end-to-end points both `serve` and `runner` at the same temp dir.
+        ...(RUNNER_CONFIG_DIR_ARG === null ? {} : { configDir: RUNNER_CONFIG_DIR_ARG }),
+        ...(SERVE_PORT_ARG === null ? {} : { port: Number(SERVE_PORT_ARG) }),
+      });
+    }
   }
   // `zettel relay` also takes no positional -- the port and the state directory are options, and
   // there is no document to name: a mailbox is addressed by the recordId a caller learns from

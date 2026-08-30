@@ -103,6 +103,10 @@ const sandbox = (opts: { readonly roots?: boolean } = {}): Sandbox => {
   };
   delete env["ZETTEL_SERVER"];
   const configDir = join(base, "config", "zettel");
+  // Port 0 ALWAYS in tests: the race test above never injects `spawn:`, so the REAL default
+  // spawns a REAL, detached `zettel serve` that would otherwise resolve the real 9388 default.
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, "serve.json"), JSON.stringify({ port: 0 }));
   // A CONFIGURED ROOT IS A PRECONDITION OF SPAWNING, so the default sandbox has one.
   //
   // It did not used to be, and every fallthrough-to-spawn gate here was written before it was:

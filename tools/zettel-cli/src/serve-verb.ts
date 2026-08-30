@@ -16,14 +16,14 @@ import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
-import { handshake } from "./handshake.ts";
+import { handshake, mismatchMessage, type ServerFacts } from "./handshake.ts";
 import {
-  claimServer, originOfRecord, releaseServer, replaceServer,
+  claimServer, originOfRecord, readServer, releaseServer, replaceServer,
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
 import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
 import { resolve as resolveShelfName, scan, shelfFor, shelve } from "./shelf.ts";
-import { BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
+import { BUILD_SHA, BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
 import { versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
@@ -32,21 +32,30 @@ import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
 import { postWake } from "./wake-post.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
+import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
 
-// ONE SERVER PER PERSON, STARTED ON PURPOSE.
+// ONE SERVER PER PERSON, STARTED ON PURPOSE -- by a hand at a terminal, or by
+// the login item that a hand installed (`zettel serve install`). There is no
+// second, private way to start one, because two ways to start a server is two
+// answers to "is one already running".
 //
-// `zettel serve` is the whole of the "start a server" story: `ensureServer` spawns exactly this
-// verb, and a person who prefers a terminal they can watch runs exactly this verb. There is no
-// second, private way to start one, because two ways to start a server is two answers to "is one
-// already running".
+// LOOPBACK IS THE ACCESS CONTROL, and it is the ONLY access control. `?as=<seat>`
+// and `POST /seat/release` are unauthenticated SELF-CLAIMS -- anyone who can
+// reach the port can hold any seat and drop anyone else's. Binding 127.0.0.1 is
+// therefore not a default to be relaxed by a flag: it is the security boundary.
 //
-// LOOPBACK IS THE ACCESS CONTROL, and it is the ONLY access control. `?as=<seat>` and
-// `POST /seat/release` are unauthenticated SELF-CLAIMS -- anyone who can reach the port can hold
-// any seat and drop anyone else's. Binding 127.0.0.1 is therefore not a default to be relaxed by a
-// flag: it is the security boundary. Port 0, equally deliberately -- the OS picks, the discovery
-// file records where it landed, and nothing probes a range. A range is a fixed port wearing a
-// costume: it collides with whatever else is on the machine, and it invites a second server to
-// assume the first one's address is free.
+// THE PORT IS CONFIGURED, DEFAULT 9388 (serve.json; --port overrides; --port 0
+// keeps the old "OS picks" behaviour for tests and deliberate second instances).
+// Until 2026-08-30 this bound port 0 by conviction: "a fixed port is a costume;
+// it collides and invites a second server." Half of that conviction stands --
+// the DISCOVERY FILE, not the number, is still the referee, and no client ever
+// assumes 9388 -- but the collision fear is answered in code (the single-
+// instance check refuses/adopts with a sentence naming pid and port), and the
+// front-door ruling (docs/records-and-repos.zettel, "rung zero") measured what
+// ephemeral ports cost: no installable web app, and reader-local state (pane
+// widths, the fold, read ledgers) fragmenting across dead origins on every
+// restart. A stable origin is the ruling; the old comment was reasonable and is
+// superseded, which is different from being wrong.
 
 export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
   /** Injected by tests; the real verb serves newsprint's chrome. */
@@ -55,6 +64,9 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
   readonly log?: (line: string) => void;
   /** Suppress the shelf tab. Detached starts always set this; explicit `serve` does not. */
   readonly noBrowser?: boolean;
+  /** The port to claim. Overrides serve.json; 0 = the OS picks (tests, deliberate multi-instance).
+   *  Absent: serve.json in the config home, else DEFAULT_SERVE_PORT (serve-config.ts). */
+  readonly port?: number;
   /** The environment owns ZETTEL_NO_BROWSER, ZETTEL_OPENER and NO_COLOR. */
   readonly env?: NodeJS.ProcessEnv;
   /** Injected by tests so opening a shelf is observable without touching a real browser. */
@@ -115,13 +127,18 @@ export interface ServeHandle {
    * from another one.
    */
   readonly whenStopped: Promise<void>;
+  /** True when this invocation found a live host and adopted it (spec § 5): nothing was
+   *  started, `stop()` is a no-op that stops NOTHING (the live host is not ours to stop), and
+   *  `whenStopped` is already resolved so the process drains and exits 0 — which is what lets
+   *  the launchd heartbeat stand down instead of looping (spec § 5/§ 6). */
+  readonly adopted: boolean;
 }
 
-const listen = (server: Server): Promise<void> =>
+const listen = (server: Server, port: number): Promise<void> =>
   new Promise<void>((resolve, reject) => {
     const failed = (err: Error): void => reject(err);
     server.once("error", failed);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(port, "127.0.0.1", () => {
       server.off("error", failed);
       resolve();
     });
@@ -254,12 +271,25 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     throw new Error(`serve: ${said} Nothing was started.`);
   }
 
+  // THE PORT, RESOLVED ONCE, STRICT AT BOOT (spec § 2): flag/injection → serve.json → 9388.
+  // Same posture as the runners and roots reads above — boot is the one moment a person is
+  // watching a terminal, and a port that silently fell back would move the origin every shell
+  // rung depends on (spec § 1).
+  const portRead = readServePortChecked({ configDir: opts.configDir }, env);
+  if (portRead.kind === "unreadable") {
+    throw new Error(`serve: ${portRead.reason} Nothing was started.`);
+  }
+  const askPort = opts.port ?? portRead.port;
+
   // ONE EPOCH, ONE DEFINITION. It is minted here because here is where it is WRITTEN DOWN: the
   // discovery file carries it and the server reports it at /.well-known/zettel, and a client
   // judging a park against the file's copy has to be judging the same value the server means. A
   // server that minted its own and a file that recorded a second would drift, and drift is exactly
   // what the handshake exists to catch.
   const epoch = randomUUID();
+  // WHO AM I, FOR ANY TERMINAL THAT ASKS (spec § 7): the build stamp makes a stale RUNNING
+  // host visible; startedAt is the same value the note carries — one start, one timestamp.
+  const startedAt = new Date().toISOString();
 
   // THE PAGE BEFORE THE PORT. See `buildSurface`. Skipped when the caller INJECTED a static dir:
   // that directory is theirs, already whatever they made it, and building newsprint's would be
@@ -551,6 +581,58 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   }, countersignPollMs);
   countersignTimer.unref();
 
+  // THE ADOPTION ARM (spec § 5). A live host answering a completed handshake is not an error to
+  // paper over and no longer an error at all: the person who typed `zettel serve` wants their
+  // zettel in front of them, and the launchd heartbeat (spec § 6) types it every five minutes
+  // wanting exactly this exit-0 stand-down. Nothing is killed, nothing second is started, and
+  // the receipt keeps the old refusal's bones so the same sentence still names pid and port.
+  const adopt = async (
+    origin: string,
+    facts: ServerFacts,
+    o: { readonly heal: boolean; readonly boundListener: boolean },
+  ): Promise<ServeHandle> => {
+    clearInterval(countersignTimer);
+    for (const c of sseAborts) c.abort();
+    if (o.boundListener) await shutDown(server);
+    const livePort = Number(new URL(origin).port);
+    let note = readServer(opts);
+    // HEAL ONLY FROM A COMPLETED HANDSHAKE, and only when the note is absent or names a memory
+    // that is not the one that just answered. The healed pid+epoch are the LIVE host's own, so
+    // its releaseServer still matches and releases correctly — this is "correcting a note", the
+    // same licence replaceServer claims for provably-stale ones. Without it, an ensureServer
+    // spawn whose child adopted would poll a noteless state dir for 20s on every verb.
+    if (o.heal && (note === null || note.epoch !== facts.epoch)) {
+      note = {
+        protocol: facts.protocol, port: livePort, pid: facts.pid, epoch: facts.epoch,
+        roots: [...facts.roots],
+        // The host's own claim where it made one; the healing moment otherwise (an older host
+        // that predates § 7) — a claimed timestamp, like every timestamp in this system.
+        startedAt: facts.startedAt ?? new Date().toISOString(),
+      };
+      replaceServer(note, opts);
+    }
+    const n = facts.documents.length;
+    log(`a zettel server is already running at ${origin} (pid ${facts.pid}), serving ${n} document${n === 1 ? "" : "s"}.`);
+    if (askPort !== 0 && livePort !== askPort) {
+      log(`it is serving on port ${livePort}, not the configured ${askPort} — 'zettel serve --stop', then start again (or re-run 'zettel serve install') to move it.`);
+    }
+    const suppressed = opts.noBrowser === true || !!env["ZETTEL_NO_BROWSER"];
+    log(suppressed ? "not opened (--no-browser)" : "opening it in your browser");
+    if (!suppressed) (opts.openBrowser ?? ((url: string) => openInBrowser(url, env)))(`${origin}/`);
+    return {
+      origin,
+      // ABSENCE REFUSES; IT NEVER SUBSTITUTES (house law) -- the same claimed-timestamp rule the
+      // healed note above uses, not an empty string standing in for a value nobody supplied.
+      record: note ?? {
+        protocol: facts.protocol, port: livePort, pid: facts.pid, epoch: facts.epoch,
+        roots: [...facts.roots], startedAt: facts.startedAt ?? new Date().toISOString(),
+      },
+      adopted: true,
+      stop: async () => {},
+      whenStopped: Promise.resolve(),
+    };
+  };
+
   // ONE SSE SUBSCRIPTION PER BOUND RECORD (spec §4's "an SSE subscription per bound record") —
   // opened for whatever bindings exist at boot (the loop below), AND for any binding
   // `zettel_share` (task 5) mints mid-run via the `onShared` hook passed into `zettelTools`
@@ -626,6 +708,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   const server = serveRoots(() => readRootsChecked(opts), {
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
+    // WHO AM I, FOR ANY TERMINAL THAT ASKS (spec § 7): the build stamp makes a stale RUNNING
+    // host visible; startedAt is the same value the note carries — one start, one timestamp.
+    build: BUILD_SHA,
+    startedAt,
     heldRoot,
     custody,
     mcp: (body, ctx) => handleMcp(tools, body, ctx),
@@ -678,7 +764,41 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // route has already answered by the time this runs -- see butler's serve.ts.
     onStopRequested: () => { void stop(); },
   });
-  await listen(server);
+  try {
+    await listen(server, askPort);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+    // THE PORT ITSELF IS ASKED, not only the note: the note may be gone (a wiped state dir)
+    // while the host lives. Only a completed handshake turns "something is on 9388" into
+    // "MY host is on 9388" — a foreign squatter can never earn an adoption or a note.
+    //
+    // NO SELF-HANDSHAKE GUARD NEEDED HERE, unlike the claim-taken arm below: EADDRINUSE means
+    // OUR OWN `listen()` just failed to bind, so this process holds no listener at this address --
+    // whoever answers the handshake below cannot possibly be us.
+    const origin = `http://127.0.0.1:${askPort}`;
+    const shake = await handshake(origin);
+    if (shake.ok) return adopt(origin, shake.facts, { heal: true, boundListener: false });
+    // A VERSION-MISMATCHED HOST IS STILL A ZETTEL SERVER (controller ruling, amends spec §3 Path
+    // B, 2026-08-30). "Not a zettel server" would be false of a peer that answered the SAME
+    // well-known route with a protocol integer this build does not speak -- the three handshake
+    // failures (unreachable, not-a-zettel-server, version-mismatch) stay apart here exactly as
+    // they do everywhere else `handshake()` is consulted.
+    if (!shake.ok && shake.reason === "version-mismatch") {
+      clearInterval(countersignTimer);
+      for (const c of sseAborts) c.abort();
+      throw new Error(`serve: ${mismatchMessage(shake, origin)} Nothing was started.`);
+    }
+    clearInterval(countersignTimer);
+    for (const c of sseAborts) c.abort();
+    // NAME THE CHOOSER (spec § 3 Path B: "the port, who chose it, and the doors out") -- --port
+    // when this run passed one, else whatever readServePortChecked resolved (serve.json or the
+    // baked-in default), so the refusal points at the actual knob to turn.
+    const chooser = opts.port !== undefined ? "--port" : portRead.source === "serve.json" ? "serve.json" : "the default";
+    throw new Error(
+      `serve: port ${askPort} (${chooser}) is in use by something that is not a zettel server. Nothing was started. ` +
+      `Choose another port in ${serveConfigPath({ configDir: opts.configDir }, env)}, or pass --port 0 for a one-off ephemeral server.`,
+    );
+  }
   // The BOUND port, never the requested one. `listen(0)` means "you choose"; `address()` is the
   // only place the answer exists, and writing the 0 we asked for would publish an address nobody
   // can connect to.
@@ -690,7 +810,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     pid: process.pid,
     epoch,
     roots: [...roots],
-    startedAt: new Date().toISOString(),
+    startedAt,
   };
 
   const claim = claimServer(record, opts);
@@ -704,24 +824,27 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const standing = claim.existing;
     const origin = standing === null ? null : originOfRecord(standing);
     const shake = origin === null ? null : await handshake(origin);
-    if (shake !== null && shake.ok) {
-      // A LIVE SERVER IS NOT AN ERROR TO PAPER OVER. Two servers on one shelf is the defect this
-      // whole shape exists to abolish, so the second one refuses -- and closes its own listener
-      // first, so a refusal never leaves a socket bound behind a thrown error.
-      for (const c of sseAborts) c.abort();
-      await shutDown(server);
-      throw new Error(
-        `serve: a zettel server is already running at ${origin} (pid ${shake.facts.pid}), ` +
-        `serving ${shake.facts.documents.length} document${shake.facts.documents.length === 1 ? "" : "s"}. ` +
-        "Nothing was started. `zettel serve --status` lists every document and its URL. " +
-        "To run this one instead, stop that server with `zettel serve --stop` — which asks it " +
-        "over HTTP, the same way everything else here does.",
-      );
+    // THE SELF-HANDSHAKE TRAP. Unlike the EADDRINUSE arm below, THIS bind already succeeded --
+    // so a stale note that happens to name the SAME port we just bound sends the handshake
+    // straight back to our own just-opened listener, which of course answers `ok: true` with
+    // OUR OWN facts. Without the epoch check, that reads as "a live host is here" and this
+    // process ADOPTS ITSELF: shuts its own listener down and exits 0, leaving no server at all --
+    // and every subsequent launchd heartbeat tick repeats the self-adoption forever, breaking
+    // spec §6's crash recovery. The epoch is the one thing a stale note cannot have guessed: it
+    // names THIS process's memory, minted fresh a few lines above, so `shake.facts.epoch !==
+    // epoch` is exactly "the answer came from somebody else" -- pids recycle, epochs don't
+    // (discovery.ts's own doctrine). When the epochs match, control falls through to
+    // `replaceServer` below, so this server takes the name and keeps running.
+    if (shake !== null && shake.ok && shake.facts.epoch !== epoch) {
+      // A live server is not an error to paper over — and no longer an error at all: adopt it.
+      // The note it holds already proved itself by answering, so no healing on this arm.
+      return adopt(origin as string, shake.facts, { heal: false, boundListener: true });
     }
-    // A FAILED HANDSHAKE REWRITES THE FILE. It NEVER kills the pid: a process signals only what it
+    // A FAILED HANDSHAKE REWRITES THE FILE -- and so does a SUCCESSFUL one that turned out to be
+    // ourselves (the epoch check above). It NEVER kills the pid: a process signals only what it
     // spawned, and the pid in a stale record may long since have been recycled into somebody's
-    // editor. Unreachable, not-a-zettel-server and version-mismatch are one answer here -- the
-    // note is wrong, and correcting a note is all we are entitled to do.
+    // editor. Unreachable, not-a-zettel-server, version-mismatch, and self are one answer here --
+    // the note is wrong, and correcting a note is all we are entitled to do.
     replaceServer(record, opts);
   }
 
@@ -756,7 +879,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   );
   for (const line of banner(origin, roots, documentCount, browserSuppressed, useColor)) log(line);
   if (!browserSuppressed) (opts.openBrowser ?? ((url) => openInBrowser(url, env)))(shelfUrl);
-  return { origin, record, stop, whenStopped };
+  return { origin, record, stop, whenStopped, adopted: false };
 };
 
 /**

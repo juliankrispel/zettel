@@ -28,6 +28,9 @@ export interface ServerFacts {
   readonly documents: readonly string[];
   readonly unreachableRoots: readonly { readonly root: string; readonly reason: string }[];
   readonly rootsProblem: string | null;
+  /** The host's build stamp, or null: the host did not say (a build that predates § 7). */
+  readonly build: string | null;
+  readonly startedAt: string | null;
 }
 
 export type Handshake =
@@ -151,7 +154,20 @@ export const handshake = async (
     return notUs(`${origin} answered with a "rootsProblem" that is neither a string nor null`);
   }
 
-  return { ok: true, facts: { protocol: theirs, epoch, pid, roots, documents, unreachableRoots, rootsProblem } };
+  // OPTIONAL PAIR (stable-origin spec § 7): absent reads as "the host did not say" — an older
+  // build, which is itself the signal — but PRESENT and mistyped refuses like every other field:
+  // strictness is about what was said, and these were said.
+  const { build, startedAt } = said;
+  if (build !== undefined && typeof build !== "string") return notUs(`${origin} answered with a "build" that is not a string`);
+  if (startedAt !== undefined && typeof startedAt !== "string") return notUs(`${origin} answered with a "startedAt" that is not a string`);
+
+  return {
+    ok: true,
+    facts: {
+      protocol: theirs, epoch, pid, roots, documents, unreachableRoots, rootsProblem,
+      build: build ?? null, startedAt: startedAt ?? null,
+    },
+  };
 };
 
 /**

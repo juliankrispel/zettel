@@ -1405,6 +1405,10 @@ test(
       const { origin, stop: stopServe } = await cmdServe({
         configDir: join(base, "config"), stateDir: join(base, "state"), staticDir,
         heldRoot, keysRoot, syncRoot, noBrowser: true, log: () => {},
+        // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+        // claim the real default (9388) — colliding with sibling suites and with any live host on
+        // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+        port: 0,
         onSyncDone: (dir, report) => {
           reports.push(report);
           if (recordDir !== "" && dir === recordDir && report.fetched.length > 0) onFetched?.();
@@ -1545,6 +1549,10 @@ const hostRoots = (label: string): HostRoots => {
         configDir: join(base, "config"), stateDir: join(base, "state"), staticDir,
         heldRoot, keysRoot: join(base, "keys"), syncRoot: join(base, "sync"),
         noBrowser: true, log: () => {}, onSyncDone: opts.onSyncDone,
+        // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+        // claim the real default (9388) — colliding with sibling suites and with any live host on
+        // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+        port: 0,
       });
       return { origin, heldRoot, stop };
     },
@@ -1707,6 +1715,10 @@ const openFixWaveHost = async (
     heldRoot, keysRoot, syncRoot: join(base, "sync"),
     noBrowser: true, log: () => {},
     onSyncDone: opts.onSyncDone, countersignPollMs: opts.countersignPollMs,
+    // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+    // claim the real default (9388) — colliding with sibling suites and with any live host on
+    // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+    port: 0,
   });
   return { origin, heldRoot, keysRoot, stop };
 };

@@ -128,6 +128,43 @@ test("a body that parses but is missing a field is not-a-zettel-server, not a ha
   }
 });
 
+test("handshake: build and startedAt ride along when the host says them, and are null when it does not", async () => {
+  // Stub A: a current host.
+  const a = await answering({
+    protocol: PROTOCOL_VERSION, epoch: "e", pid: 1, roots: [], documents: [], unreachableRoots: [], rootsProblem: null,
+    build: "abc1234", startedAt: "2026-08-30T00:00:00.000Z",
+  });
+  try {
+    const shakeA = await handshake(a.origin, { timeoutMs: 1000 });
+    assert.ok(shakeA.ok);
+    if (!shakeA.ok) return;
+    assert.equal(shakeA.facts.build, "abc1234");
+    assert.equal(shakeA.facts.startedAt, "2026-08-30T00:00:00.000Z");
+  } finally { await a.stop(); }
+
+  // Stub B: an older host that predates the fields. Absence is an ANSWER, not a refusal.
+  const b = await answering({
+    protocol: PROTOCOL_VERSION, epoch: "e", pid: 1, roots: [], documents: [], unreachableRoots: [], rootsProblem: null,
+  });
+  try {
+    const shakeB = await handshake(b.origin, { timeoutMs: 1000 });
+    assert.ok(shakeB.ok);
+    if (!shakeB.ok) return;
+    assert.equal(shakeB.facts.build, null);
+    assert.equal(shakeB.facts.startedAt, null);
+  } finally { await b.stop(); }
+
+  // Stub C: present but mistyped refuses -- strict when said, exactly like every other field.
+  const c = await answering({
+    protocol: PROTOCOL_VERSION, epoch: "e", pid: 1, roots: [], documents: [], unreachableRoots: [], rootsProblem: null,
+    build: 42,
+  });
+  try {
+    const shakeC = await handshake(c.origin, { timeoutMs: 1000 });
+    assert.ok(!shakeC.ok && shakeC.reason === "not-a-zettel-server");
+  } finally { await c.stop(); }
+});
+
 test("a non-200 from the well-known route is not-a-zettel-server", async () => {
   const { origin, stop } = await answering({ protocol: PROTOCOL_VERSION }, 500);
   try {

@@ -136,6 +136,10 @@ test(
       host = await cmdServe({
         configDir: join(base, "config"), stateDir: join(base, "state"), staticDir,
         heldRoot, keysRoot, syncRoot, noBrowser: true, log: () => {},
+        // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+        // claim the real default (9388) — colliding with sibling suites and with any live host on
+        // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+        port: 0,
         onLandedObserved: (dir, files, prov) => { landed.push({ files, prov }); watcher.poke(); },
         onPushObserved: (dir) => { pushed.push(dir); watcher.poke(); },
         // Pokes the watcher once per completed sync round -- the ONLY event correlated with
@@ -330,6 +334,10 @@ const bootDispatchHost = async (
   const host = await cmdServe({
     configDir, stateDir: join(base, "state"), staticDir,
     heldRoot, keysRoot, syncRoot, noBrowser: true, log: () => {},
+    // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+    // claim the real default (9388) — colliding with sibling suites and with any live host on
+    // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+    port: 0,
     ...overrides,
   });
   return { base, host, configDir, keysRoot, heldRoot };

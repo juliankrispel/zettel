@@ -483,7 +483,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "documents the day the outer one is removed.",
   },
   serve: {
-    usage: "zettel serve [--no-browser] [--stop] [--status]",
+    usage: "zettel serve [install|uninstall] [--port <port>] [--no-browser] [--stop] [--status]",
     example: "zettel serve",
     prose:
       "Serves every document under your configured folders, from one process.\n" +
@@ -496,20 +496,34 @@ export const VERBS: Record<string, VerbHelp> = {
       "browser state and stop command. --no-browser (or ZETTEL_NO_BROWSER)\n" +
       "suppresses the tab for automation; detached starts already use it.\n" +
       "The full document-by-document inventory remains in --status.\n" +
-      "It binds a port the operating system chooses, on\n" +
-      "127.0.0.1 and nothing else: holding a seat is an unauthenticated self-claim,\n" +
-      "so the loopback bind is the whole of the access control, not a default.\n" +
+      "It binds 127.0.0.1 and nothing else: holding a seat is an unauthenticated\n" +
+      "self-claim, so the loopback bind is the whole of the access control, not a\n" +
+      "default. The port is configured and stable — 9388 unless serve.json in your\n" +
+      "config directory says otherwise — so the origin survives restarts: your\n" +
+      "browser's per-origin state (pane widths, the fold, read positions) stays\n" +
+      "yours, and an installed web app has an address that will still exist\n" +
+      "tomorrow. --port overrides for one run; --port 0 asks the OS to pick, for\n" +
+      "tests and deliberate second instances. On a shared machine, give each\n" +
+      "person their own port in serve.json — loopback ports are machine-global.\n" +
       "Where it landed is written down in your state directory, so every other\n" +
       "command finds this server without being told — and starts one for you if\n" +
-      "none is running. A second serve refuses while a live one holds that note and\n" +
-      "names the running one. A note pointing at nothing alive is taken over rather\n" +
-      "than believed, and the process it named is never signalled: a note can be\n" +
+      "none is running. A second serve never starts a second server: finding a\n" +
+      "live one, it says so, opens it in your browser, and exits 0 — adoption,\n" +
+      "not an error. A note pointing at nothing alive is taken over rather than\n" +
+      "believed, and the process it named is never signalled: a note can be\n" +
       "stale, and its number may belong to something else entirely by now.\n" +
       "Ctrl-C stops it and takes the note with it.\n" +
+      "'zettel serve install' writes a macOS login item (launchd): the server\n" +
+      "starts at login, restarts on crash, and re-checks itself every five\n" +
+      "minutes. Installing is always your act, never a side effect, and re-running\n" +
+      "install after an upgrade is how you restart onto the new build.\n" +
+      "'zettel serve uninstall' removes it, stopping the host it was running.\n" +
       "--status says where the running server is, what protocol it speaks, and what\n" +
-      "is on its shelf. --stop asks it to stop, over HTTP — it is never signalled,\n" +
-      "because a process this command did not start is not its to kill. Where\n" +
-      "nothing answers, it reports the number in the note and leaves both alone.",
+      "is on its shelf. --status also names the running host's build, and says so\n" +
+      "when it is older than this install. --stop asks it to stop, over HTTP — it\n" +
+      "is never signalled, because a process this command did not start is not its\n" +
+      "to kill. Where nothing answers, it reports the number in the note and\n" +
+      "leaves both alone.",
   },
   relay: {
     usage: "zettel relay [--port <port>] [--state-dir <dir>]",

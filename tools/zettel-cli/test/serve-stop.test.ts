@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdServe, type ServeVerbOpts } from "../src/serve-verb.ts";
-import { cmdServeStatus, cmdServeStop } from "../src/serve-control.ts";
+import { cmdServeStatus, cmdServeStop, staleBuildNag } from "../src/serve-control.ts";
 import { discoveryPath, readServer } from "../src/discovery.ts";
 import { addRoot, rootsPath } from "../src/roots.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
@@ -48,6 +48,10 @@ const sandbox = (): Sandbox => {
     // real $XDG_DATA_HOME/zettel/keys.
     keysRoot: join(base, "keys"),
     noBrowser: true,
+    // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+    // claim the real default (9388) — colliding with sibling suites and with any live host on
+    // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+    port: 0,
     lines,
     log: (line: string) => { lines.push(line); },
   };
@@ -313,6 +317,75 @@ const deafServer = async (record: { pid: number; epoch: string; documents: strin
     close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }),
   };
 };
+
+/**
+ * A server that answers `/.well-known/zettel` with a complete handshake body and a note pointing
+ * at it — for Task 5's `build`/`startedAt` gates, which read `cmdServeStatus`'s report of `facts`
+ * and have no business with `--stop`'s wait-for-release machinery `deafServer` above exists for.
+ *
+ * `facts.build`/`facts.startedAt` are included in the body only when the caller names them, so
+ * `stubStatusServer({})` reproduces a host that predates `§ 7` — the field is simply absent, never
+ * `null` on the wire (`handshake.ts` reads "absent" as "the host did not say").
+ */
+const stubStatusServer = async (
+  facts: { readonly build?: string; readonly startedAt?: string },
+): Promise<{ readonly origin: string; readonly opts: Sandbox; readonly lines: string[]; readonly close: () => Promise<void> }> => {
+  const opts = sandbox();
+  const root = rootWith(opts, "margin");
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      protocol: PROTOCOL_VERSION, epoch: "stub-status", pid: 777777,
+      roots: [root], documents: ["margin"],
+      unreachableRoots: [], rootsProblem: null,
+      ...(facts.build !== undefined ? { build: facts.build } : {}),
+      ...(facts.startedAt !== undefined ? { startedAt: facts.startedAt } : {}),
+    }));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const { port } = server.address() as AddressInfo;
+  const origin = `http://127.0.0.1:${port}`;
+  mkdirSync(opts.stateDir, { recursive: true });
+  writeFileSync(discoveryPath(opts), JSON.stringify({
+    protocol: PROTOCOL_VERSION, port, pid: 777777, epoch: "stub-status",
+    roots: [root], startedAt: "2026-08-13T10:00:00.000Z",
+  }));
+  return {
+    origin, opts, lines: opts.lines,
+    close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }),
+  };
+};
+
+test("--status names the host's build, and nags when this CLI's stamp differs", async () => {
+  // Stub host reporting build "aaaaaaa" while this CLI (source mode) cannot compare — no nag,
+  // but the build line still prints.
+  const { opts, lines, close } = await stubStatusServer({ build: "aaaaaaa", startedAt: "2026-08-30T00:00:00.000Z" });
+  try {
+    await cmdServeStatus(opts);
+    const said = lines.join("\n");
+    assert.match(said, /build\s+aaaaaaa/u);
+    assert.match(said, /started\s+2026-08-30T00:00:00\.000Z/u);
+    // Source-mode CLI (BUILD_SHA === "source") must NOT claim staleness it cannot judge.
+    assert.doesNotMatch(said, /Restart it to serve the newer build/u);
+  } finally { await close(); }
+});
+
+test("--status against a host that predates build reporting says so, and does not invent a stamp", async () => {
+  const { opts, lines, close } = await stubStatusServer({});
+  try {
+    await cmdServeStatus(opts);
+    assert.match(lines.join("\n"), /build\s+\(the host did not say — its build predates 0\.49\.0\)/u);
+  } finally { await close(); }
+});
+
+test("staleBuildNag compares bare shas, dirty-insensitive, and stays silent on source/unknown", () => {
+  assert.equal(staleBuildNag("aaa1111", "aaa1111"), null);
+  assert.equal(staleBuildNag("aaa1111-dirty", "aaa1111"), null);
+  assert.match(staleBuildNag("aaa1111", "bbb2222") ?? "", /the running host is build aaa1111; this install is bbb2222\. Restart it to serve the newer build: 'zettel serve install' \(installed hosts — reinstall is the restart\) or 'zettel serve --stop' and your next command starts a fresh one\./u);
+  assert.equal(staleBuildNag(null, "bbb2222"), null);
+  assert.equal(staleBuildNag("aaa1111", "source"), null);
+  assert.equal(staleBuildNag("aaa1111", "unknown"), null);
+});
 
 test("a server that acknowledges the stop and keeps its note is reported as still standing, never as stopped", async (t: TestContext) => {
   // WAIT ON THE NOTE, NOT ON THE ACKNOWLEDGEMENT. The 200 says the request was heard; the note

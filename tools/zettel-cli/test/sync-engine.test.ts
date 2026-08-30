@@ -497,6 +497,10 @@ test(
       const { origin: originA, stop: stopServeA } = await cmdServe({
         configDir: join(baseA, "config"), stateDir: join(baseA, "state"), staticDir: staticDirA,
         heldRoot: heldRootA, keysRoot: keysRootA, syncRoot: syncRootA, noBrowser: true, log: () => {},
+        // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+        // claim the real default (9388) — colliding with sibling suites and with any live host on
+        // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+        port: 0,
       });
       stopA = stopServeA;
 
@@ -545,6 +549,10 @@ test(
       const { stop: stopServeB } = await cmdServe({
         configDir: join(baseB, "config"), stateDir: join(baseB, "state"), staticDir: staticDirB,
         heldRoot: heldRootB, keysRoot: keysRootB, syncRoot: syncRootB, noBrowser: true, log: () => {},
+        // Port 0 ALWAYS in tests: node runs test files concurrently, and an unpinned fixture would
+        // claim the real default (9388) — colliding with sibling suites and with any live host on
+        // the developer's machine (and, worse, ADOPTING one — Task 4). See the plan's global rule.
+        port: 0,
         onSyncDone: (dir, report) => {
           syncReports.push(report);
           if (dir === nbDirB && report.fetched.length > 0) onFetched?.();

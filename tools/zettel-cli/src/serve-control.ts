@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { discoveryPath, originOfRecord, readServer, type DiscoveryOpts } from "./discovery.ts";
 import { handshake, mismatchMessage, type Handshake, type ServerFacts } from "./handshake.ts";
+import { BUILD_SHA } from "./paths.ts";
 import { displayRoot } from "./roots.ts";
 
 // FINDING THE SERVER, AND ENDING IT — the two questions a long-lived detached process forces.
@@ -50,6 +51,23 @@ export type StatusOutcome =
   | { readonly kind: "unreachable"; readonly origin: string; readonly pid: number };
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * One line when the running host's build is not this install's, or null (spec § 7).
+ *
+ * Compared only when BOTH sides name real shas: a source-mode side has no build to be stale, and
+ * "unknown" cannot be compared to anything — version.ts draws the same line for the CLI's own
+ * nag. `-dirty` is stripped: the sha still names the commit, and dirtiness is version.ts's beat.
+ */
+export const staleBuildNag = (hostBuild: string | null, cliBuild: string = BUILD_SHA): string | null => {
+  if (hostBuild === null) return null;
+  const bare = (s: string): string => s.replace(/-dirty$/u, "");
+  for (const s of [hostBuild, cliBuild]) if (s === "source" || s === "unknown") return null;
+  if (bare(hostBuild) === bare(cliBuild)) return null;
+  return `the running host is build ${hostBuild}; this install is ${cliBuild}. ` +
+    `Restart it to serve the newer build: 'zettel serve install' (installed hosts — reinstall is the restart) ` +
+    `or 'zettel serve --stop' and your next command starts a fresh one.`;
+};
 
 /**
  * Why a note did not turn into a fact, in words, for a person holding a terminal.
@@ -214,6 +232,10 @@ export const cmdServeStatus = async (opts: ServeControlOpts = {}): Promise<Statu
   // would be reporting a stale port as the address to open.
   const { facts } = shake;
   log(`zettel is serving ${origin} — pid ${facts.pid}, protocol ${facts.protocol}`);
+  log(`  build     ${facts.build ?? "(the host did not say — its build predates 0.49.0)"}`);
+  if (facts.startedAt !== null) log(`  started   ${facts.startedAt}`);
+  const nag = staleBuildNag(facts.build);
+  if (nag !== null) log(nag);
   if (facts.documents.length === 0) {
     // The same statement the banner makes, for the same reason: a blank list reads as broken.
     log(`  no documents yet under ${facts.roots.join(", ")}`);
