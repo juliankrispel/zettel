@@ -2971,11 +2971,31 @@ body.is-resizing-pane {
 .turns-earlier, .pane-note {
   font-family: var(--font-talk);
 }
-/* A thread row's leading line is the ANCHORED PROSE, quoted. It is the document speaking, so it
-   keeps the document's face -- the same reason the pane head does not repeat it at all. */
-.comments-row-anchor { font-family: var(--font-document); }
+/* A thread row's leading line is the ANCHORED PROSE, quoted, and so is the head of an opened
+   thread. Both are the document speaking rather than somebody talking about it, so both keep the
+   document's face. (The head USED to omit the passage entirely -- see `PaneQuote`.) */
+.comments-row-anchor, .pane-quote { font-family: var(--font-document); }
 
-.turn { min-width: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.18); padding-top: 0.72rem; }
+/* The passage the thread is about, at its head. A left rule rather than a box: the pane has one
+   surface, and this is a quotation, which is what a margin rule has meant in print for centuries.
+   Its colour is the same question the anchor's underline answers -- whose turn -- so the quote
+   and the underline in the prose agree at a glance. */
+.pane-quote {
+  margin: 0 0 0.55rem;
+  border-left: 2px solid rgb(var(--accent-rgb) / 0.5);
+  padding: 0.05rem 0 0.05rem 0.7rem;
+  color: var(--ink);
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.pane-quote[data-thread-turn="theirs"] { border-left-color: rgb(var(--working-rgb) / 0.55); }
+.pane-quote[data-thread-turn="none"] { border-left-color: rgb(var(--ink-muted-rgb) / 0.4); }
+
+/* NO RULE BETWEEN TURNS. Each turn already opens with its own byline -- a seat name in mono, at a
+   different size and colour from the body above it -- so the boundary was being drawn twice, and
+   the second drawing was the one that made a conversation look like a table. Space separates them
+   now, which is what separates paragraphs everywhere else on this page. */
+.turn { min-width: 0; padding-top: 0.1rem; }
 .turn.is-arriving { animation: turn-arrival 160ms ease-out; }
 @keyframes turn-arrival { from { opacity: 0; } to { opacity: 1; } }
 .turn:first-child { border-top: none; padding-top: 0; }

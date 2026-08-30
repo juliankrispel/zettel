@@ -348,8 +348,12 @@ describe("the type says which voice is speaking", () => {
   test("quoted document text keeps the document's face, because that is what it is showing", () => {
     // A thread row leads with the anchored prose. It is the document speaking, not somebody
     // talking about it, and setting it in the talk face would say the opposite.
-    const rule = /\.comments-row-anchor\s*\{[^}]*font-family[^}]*\}/.exec(rules)?.[0] ?? "";
+    // BOTH places the document is quoted: the list row's leading line, and the head of an opened
+    // thread. The head used to omit the passage entirely, on the theory that the reader had just
+    // clicked it -- which stops being true the moment they scroll.
+    const rule = /^\.comments-row-anchor[^{]*\{[^}]*font-family[^}]*\}/mu.exec(rules)?.[0] ?? "";
     expect(rule).toMatch(/var\(--font-document\)/);
+    expect(rule, "the opened thread's quote is the document speaking too").toContain(".pane-quote");
   });
 });
 

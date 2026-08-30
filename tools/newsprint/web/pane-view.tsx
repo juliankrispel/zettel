@@ -3,7 +3,7 @@ import { useRef, useState } from "preact/hooks";
 import type { AgentWorkView } from "./agent-work.ts";
 import { initialOf } from "./mention-menu.ts";
 import { ReactionRow } from "./reactions-view.tsx";
-import { ORPHAN_SENTENCE, type ThreadView } from "./threads.ts";
+import { ORPHAN_SENTENCE, summariseThread, type ThreadView } from "./threads.ts";
 import type { RenderPaneOpts } from "./pane.ts";
 import { Button } from "./ui.tsx";
 
@@ -156,11 +156,48 @@ export const PaneThreadActions = ({ view, work, opts }: {
  * Both parts are omitted when unknown rather than filled in. A record with no headings has no
  * section, and "Untitled" would be a worse answer than silence.
  */
-export const PaneContextView = ({ view, section, turns }: {
+/**
+ * THE PASSAGE THIS THREAD IS ABOUT, QUOTED AT ITS HEAD.
+ *
+ * This is the answer to the oldest complaint against a margin: "there is a bit of mental work to
+ * do in order to associate the highlighted passage with the talk." The underline in the prose and
+ * the thread in the dock are two columns apart, and once the reader has scrolled, they are two
+ * columns apart with nothing in common. Naming the section was the first attempt and it does not
+ * do it -- "§02 Approach" is true of every thread in that section.
+ *
+ * IN THE DOCUMENT'S FACE, because that is what it is: the document speaking, not somebody talking
+ * about it -- the same rule `.comments-row-anchor` follows in the list.
+ *
+ * An anchor's text can legitimately be empty (measured: thread 379.anVsaWFu, {from:1125,to:1125}),
+ * and a thread whose passage was deleted has no passage to show. Both render nothing rather than
+ * an empty pair of quotation marks, and the orphan note below already says what happened.
+ */
+const PaneQuote = ({ view, viewer }: { readonly view: ThreadView; readonly viewer?: string }) => {
+  const passage = view.thread.anchorText?.trim() ?? "";
+  if (passage === "" || view.orphaned) return null;
+  // THE SAME QUESTION THE UNDERLINE ANSWERS, so the quote here and the mark in the prose agree at
+  // a glance. Read from `summariseThread` rather than recomputed: one writer decides whose turn a
+  // thread is on, and the chip, the list row and this rule all read it.
+  //
+  // The attribute goes on the ELEMENT the stylesheet selects. An earlier draft hung it on `#pane`
+  // and styled `#pane[data-thread-turn] .pane-quote` -- nothing in the app writes that attribute
+  // on `#pane`, so both coloured variants were rules that could never match.
+  const turn = viewer === undefined
+    ? undefined
+    : summariseThread(view.thread, viewer).lastSpeaker === null
+      ? "none"
+      : summariseThread(view.thread, viewer).yourTurn ? "yours" : "theirs";
+  return <blockquote className="pane-quote" data-thread-turn={turn}>{`\u201C${passage}\u201D`}</blockquote>;
+};
+
+export const PaneContextView = ({ view, section, turns, viewer }: {
   readonly view: ThreadView;
   readonly section?: { readonly ordinal?: number; readonly title: string } | null;
   readonly turns?: number;
+  /** The seat reading. Absent in callers that have no seat; the quote then takes no side's colour. */
+  readonly viewer?: string;
 }) => <>
+  <PaneQuote view={view} viewer={viewer} />
   {(section != null || turns !== undefined) && <p className="pane-where">
     {section != null && <>
       {section.ordinal !== undefined &&
