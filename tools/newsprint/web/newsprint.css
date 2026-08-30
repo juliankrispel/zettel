@@ -3109,23 +3109,40 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 .comments-row[aria-current="true"] { background: rgb(var(--paper-passage-rgb) / 0.35); }
 .comments-row.is-unread { border-left: 2px solid rgb(var(--accent-rgb) / 0.5); padding-left: 0.3rem; }
 .comments-row.is-resolved { opacity: 0.78; }
+/* Baseline alignment was right when this line led with a name; it is wrong now that it carries a
+   dot, which has no baseline to sit on. */
 .comments-row-head {
   display: flex;
-  align-items: baseline;
-  gap: 0.4rem;
+  align-items: center;
+  gap: 0.36rem;
   font-size: 0.68rem;
 }
-.comments-row-author { font-weight: 600; color: var(--ink); }
+/* The seat is metadata now: the passage above it is the thread's name, so this line is the
+   caption under it rather than the headline over it. */
+.comments-row-author { font-weight: 500; color: var(--ink-soft); font-size: 0.72rem; }
+/* The list's echo of the prose anchor's chip -- same two channels, same meanings, no numeral
+   (the turn count is spelled out beside it). Colour is whose turn; shape is person or agent. */
+.comments-row-turn {
+  flex-shrink: 0;
+  width: 0.44rem;
+  height: 0.44rem;
+  border-radius: 999px;
+  background: var(--working);
+}
+.comments-row-turn[data-thread-turn="yours"] { background: var(--accent); }
+.comments-row-turn[data-thread-kind="agent"] { border-radius: 0.1rem; }
 .comments-row-size { color: var(--ink-caption); }
 .comments-row-unread {
   margin-left: auto;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
+/* THE THREAD'S NAME, so it reads like one: document ink at reading weight, above the caption
+   rather than below it. It was `--ink-subtle` when it was a preview under a headline. */
 .comments-row-anchor {
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   line-height: 1.45;
-  color: var(--ink-subtle);
+  color: var(--ink);
   /* Two lines of the anchored prose is enough to recognise a thread; more turns an index into a
      transcript, which is what the pane below it is for. */
   display: -webkit-box;

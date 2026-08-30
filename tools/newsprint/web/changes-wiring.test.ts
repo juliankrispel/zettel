@@ -330,7 +330,7 @@ describe("the dock is shared, so the chrome needs a host of its own", () => {
 
     renderPaneChrome(pane, {
       stack: openRoot(CLOSED, "comments"),
-      root: { kind: "comments", state: { open: [], resolved: [], tab: "open", unreadByThread: new Map(), activeHandle: null } },
+      root: { kind: "comments", state: { open: [], resolved: [], tab: "open", unreadByThread: new Map(), activeHandle: null, viewer: "julian" } },
     }, chromeHandlers);
 
     expect(pane.querySelector(".changes"), "the ledger is gone without anyone clearing it").toBeNull();

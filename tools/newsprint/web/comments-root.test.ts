@@ -22,7 +22,10 @@ afterEach(() => {
 });
 
 const view = (handle: string, over: Partial<Omit<ThreadView, "thread">> & {
-  readonly replies?: readonly { author: string; handle: string }[];
+  // `deleted` is part of the fixture because live-vs-retracted is now a distinction the row
+  // MAKES: it counts live replies only, and a retracted last turn changes who the thread is
+  // waiting on. A helper that could not express a retracted reply could not set up that case.
+  readonly replies?: readonly { author: string; handle: string; deleted?: boolean }[];
   readonly anchorText?: string;
 } = {}): ThreadView => ({
   thread: {
@@ -77,6 +80,7 @@ const paint = (over: Partial<CommentsRootState> = {}, onOpenThread = (_h: string
     tab: over.tab ?? "open",
     unreadByThread: over.unreadByThread ?? new Map(),
     activeHandle: over.activeHandle ?? null,
+    viewer: over.viewer ?? "julian",
   }, { onTab: () => {}, onOpenThread });
   return host;
 };
@@ -91,15 +95,60 @@ describe("the list", () => {
     expect(rowHandles(paint({ ...state, tab: "resolved" }))).toEqual(["t-done"]);
   });
 
-  test("a row names its hand, its size, and the words it is anchored to", () => {
+  // A THREAD IS CALLED BY ITS PASSAGE, and named by whoever spoke LAST.
+  //
+  // This row used to lead with `replies[0].author` -- the person who opened the thread, who is the
+  // one participant you are certainly not answering -- and to say nothing about what the
+  // conversation was about until the second line. For a conversation anchored to a document the
+  // passage is the better identity, so it leads and the seat became its caption.
+  test("a row is named by its passage, and by whoever spoke last rather than who opened it", () => {
     const host = paint({ open: [view("t1", {
       replies: [{ author: "advisor/claude", handle: "r0" }, { author: "julian", handle: "r1" }],
       anchorText: "the epoch-mismatch row",
     })] });
     const row = host.querySelector(".comments-row")!;
-    expect(row.textContent).toContain("advisor/claude");
-    expect(row.textContent).toContain("2 replies");
     expect(row.textContent).toContain("the epoch-mismatch row");
+    expect(row.textContent).toContain("julian");            // last speaker
+    expect(row.textContent).not.toContain("advisor/claude"); // not the opener
+    expect(row.textContent).toContain("2 turns");
+
+    // The passage comes FIRST in the DOM, not merely somewhere in it -- a row that said the
+    // right words in the wrong order would satisfy every `toContain` above.
+    const parts = [...row.children].map((el) => el.className);
+    expect(parts[0]).toContain("comments-row-anchor");
+  });
+
+  test("the row's turn marker carries the same two channels as the prose anchor", () => {
+    // `julian` reading a thread an agent spoke in last: waiting on them, and the counterpart is
+    // agent-shaped. Colour would be enough for most readers; shape is what carries it for the
+    // ones for whom these two hues are the same hue.
+    const host = paint({ open: [view("t1", {
+      replies: [{ author: "julian", handle: "r0" }, { author: "agent/atlas", handle: "r1" }],
+    })] });
+    const mark = host.querySelector<HTMLElement>(".comments-row-turn")!;
+    expect(mark.dataset["threadTurn"]).toBe("yours");
+    expect(mark.dataset["threadKind"]).toBe("agent");
+  });
+
+  test("the same row reads differently to the seat that spoke last", () => {
+    const replies = [{ author: "julian", handle: "r0" }, { author: "agent/atlas", handle: "r1" }];
+    const asAtlas = paint({ open: [view("t1", { replies })], viewer: "agent/atlas" });
+    expect(asAtlas.querySelector<HTMLElement>(".comments-row-turn")!.dataset["threadTurn"])
+      .toBe("theirs");
+  });
+
+  test("a thread whose replies were all retracted shows no turn marker and no count", () => {
+    // The list and the prose anchor now count the same way -- live replies only. Before, the row
+    // counted `replies.length` including retracted turns, so it could read "7 replies" beneath a
+    // chip reading 6 on the very same thread.
+    const host = paint({ open: [view("t1", {
+      replies: [{ author: "julian", handle: "r0", deleted: true }],
+      anchorText: "still anchored",
+    })] });
+    const row = host.querySelector(".comments-row")!;
+    expect(row.querySelector(".comments-row-turn")).toBeNull();
+    expect(row.textContent).toContain("0 turns");
+    expect(row.textContent).toContain("still anchored");
   });
 
   test("an orphan says its anchor is gone rather than showing empty quotation", () => {
@@ -170,7 +219,7 @@ describe("the list", () => {
   });
 
   test("the active thread is marked as current, exactly once", () => {
-    const host = paint({ open: [view("a"), view("b")], activeHandle: "b" });
+    const host = paint({ open: [view("a"), view("b")], activeHandle: "b", viewer: "julian" });
     const current = [...host.querySelectorAll("[aria-current='true']")];
     expect(current).toHaveLength(1);
     expect((current[0] as HTMLElement).dataset["thread"]).toBe("b");
