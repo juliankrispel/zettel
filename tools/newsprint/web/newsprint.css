@@ -486,16 +486,19 @@ header#masthead {
 
 .masthead-inner {
   display: grid;
-  /* TWO children -- #record-tools and #pane-buttons -- so two tracks.
-     It has been two before and three before: two while the masthead had two children, three when
-     the attention bell arrived, and two again now that #comment-controls has retired with the
-     rail and the bell has become one of the three pane buttons.
+  /* THREE children -- #record-tools, #record-status and #pane-buttons -- so three tracks.
+     The count has moved four times now: two while the masthead had two children, three when the
+     attention bell arrived, two again once #comment-controls retired with the rail and the bell
+     became a pane button, and three now that the arrival line has left that button row to stand
+     beside the record's name.
+     The NAME takes its content and may shrink; the STATE takes the slack, which is what keeps the
+     buttons hard right and the divider hard against the name.
      THE TRAP, EVERY TIME: adding a child without widening the template does not overflow, it
      silently WRAPS onto an implicit second row, and jsdom does no layout so the unit suite is
      blind to it. GATE 9 (shelf-link.test.ts) counts the tracks against the children by parsing
      this very declaration, so the two can no longer drift -- but a gate is not a substitute for
      opening the actual page and looking at it, which is the other half of that gate. */
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.7rem;
   box-sizing: border-box;

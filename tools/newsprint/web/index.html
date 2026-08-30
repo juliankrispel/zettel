@@ -72,11 +72,6 @@
           <span id="new-document-status" role="status" aria-live="polite"></span>
         </form>
       </details>
-      <!-- THE RECORD'S STATE, beside the record's name. "1 waiting on you" is a fact about this
-           document, so it sits with the document's identity rather than at the far right among
-           the controls that decide what the pane is showing -- where it read as a caption on a
-           button row. Empty until there is something owed; see `renderArrival`. -->
-      <div id="record-status"></div>
       <!-- F6's home. The keyboard-help popover retired, and the rule that replaced it is that
            every shortcut is named by the control that performs its action -- which left F6, the
            region cycle, with nowhere to be named: regions are landmarks, not controls. Cutting
@@ -97,6 +92,16 @@
       >next region</button>
       <div class="masthead-inner">
         <div id="record-tools"></div>
+        <!-- THE RECORD'S STATE, AFTER THE RECORD'S NAME. "1 waiting on you" is a fact about this
+             document, so it stands with the document's identity rather than at the far right
+             among the controls that decide what the pane is showing, where it read as a caption
+             on a button row.
+             It has to be INSIDE this grid to be after the name: `#record-tools` is the grid's
+             first track, so a sibling of the grid can only ever precede or follow the whole
+             thing -- which is how the first attempt put "8 waiting on you" in front of the
+             record it is about. Third child, third track; GATE 9 counts them.
+             Empty until something is owed; see `renderArrival`. -->
+        <div id="record-status"></div>
         <!-- The three pane buttons -- Changes, Comments (only when the document has any), and
              Notifications. This slot held `#attention`, the bell whose popover was a surface of
              its own; the bell's LABEL survives on the Notifications button and its popover does
