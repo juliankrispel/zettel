@@ -295,3 +295,37 @@ describe("the menu and the left pane", () => {
     expect(rules).toMatch(/padding-left:\s*var\(--left-reserve\)/);
   });
 });
+
+// ---- serif is the document, sans is the talk ---------------------------------------------------
+//
+// One surface carries both a record and the conversation about it, and a reader has to tell them
+// apart without being told. The pane INHERITED the document's serif, so a turn and a paragraph
+// were set identically: the distinction lived in the layout and nowhere in the type.
+//
+// WHAT THIS CANNOT SAY: it reads the sheet as text. It proves the two faces are declared once each
+// and applied to the right selectors, not that a browser resolved either.
+describe("the type says which voice is speaking", () => {
+  test("the two faces are declared as variables, so neither is a literal in two places", () => {
+    expect(rules).toMatch(/--font-document:\s*"Iowan Old Style"/);
+    expect(rules).toMatch(/--font-talk:\s*Inter/);
+    // The body reads the variable rather than repeating the stack, which is how the two would
+    // drift apart.
+    expect(/body\s*\{[^}]*?font-family:\s*var\(--font-document\)/.test(rules)).toBe(true);
+  });
+
+  test("turns and the composer speak in the talk face", () => {
+    const rule = /\.turn-bodies[^{]*\{[^}]*\}/.exec(rules)?.[0] ?? "";
+    expect(rule).not.toBe("");
+    expect(rule).toMatch(/var\(--font-talk\)/);
+    for (const selector of [".turn-body", ".turn-byline", "#pane-composer"]) {
+      expect(rule, `${selector} belongs to the talk`).toContain(selector);
+    }
+  });
+
+  test("quoted document text keeps the document's face, because that is what it is showing", () => {
+    // A thread row leads with the anchored prose. It is the document speaking, not somebody
+    // talking about it, and setting it in the talk face would say the opposite.
+    const rule = /\.comments-row-anchor\s*\{[^}]*font-family[^}]*\}/.exec(rules)?.[0] ?? "";
+    expect(rule).toMatch(/var\(--font-document\)/);
+  });
+});

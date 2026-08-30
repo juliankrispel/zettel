@@ -457,6 +457,15 @@ export const decorationsFor = (d: Doc): Decoration[] =>
 //     copper and verdigris simulate to a contrast ratio of 1.00 under protanopia: colour alone
 //     is not a channel for ~1 in 12 male readers.
 //
+// A HEURISTIC, AND THE STYLESHEET SAYS SO ELSEWHERE. `.turn-byline` in newsprint.css carries a
+// standing rule -- "declared seat kind does not exist yet ... name-shape selectors and guessed
+// agent italics are forbidden" -- and `agentShaped` is exactly a name-shape guess. It is right
+// under THIS repo's grammar, where every agent is namespaced and every human is bare, and wrong
+// under others: a human seated as `team/nik` renders as an agent, and AGENTS.md warns in as many
+// words that the grammar does not travel. It is used here and not in the byline because a chip has
+// no second channel to spare, not because the objection stops applying. When a DECLARED seat kind
+// exists, this reads that and the guess retires.
+//
 // Both facts describe the LAST LIVE REPLY, deliberately: that is the turn you would be
 // answering, so it is the one a reader is deciding about.
 export interface AnchorSummary {
