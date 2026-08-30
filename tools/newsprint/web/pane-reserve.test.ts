@@ -87,9 +87,29 @@ const withTripwires = (body: () => void): readonly string[] => {
 describe("pane bounds", () => {
   test("each side has its own rem band, and the band scales with the root font size", () => {
     expect(boundsFor("left", 2000, 16)).toEqual({ min: 192, max: 384 });
-    expect(boundsFor("right", 2000, 16)).toEqual({ min: 320, max: 448 });
     expect(boundsFor("left", 2000, 20)).toEqual({ min: 240, max: 480 });
-    expect(boundsFor("right", 2000, 20)).toEqual({ min: 400, max: 560 });
+    // The right MINIMUM still scales with the root font size; its ceiling is the window's, below.
+    expect(boundsFor("right", 2000, 16).min).toBe(320);
+    expect(boundsFor("right", 2000, 20).min).toBe(400);
+  });
+
+  // THE RIGHT PANE MAY BE DRAGGED TO HALF THE WINDOW. Its 28rem ceiling came from the single-pane
+  // shell, where the pane held lists; it holds a reading surface now. On a wide desk a fixed
+  // ceiling is the wrong shape of limit -- at 2560px it leaves the document 1800px, far past any
+  // readable measure, so the surplus buys nothing.
+  test("the right pane's ceiling is half the window once that beats its rem band", () => {
+    expect(boundsFor("right", 2000, 16).max).toBe(1000);
+    expect(boundsFor("right", 2560, 16).max).toBe(1280);
+
+    // On a laptop half the window is LESS than the old rem ceiling, and the rem band is what
+    // binds -- so this widens the desk without narrowing anything smaller.
+    expect(boundsFor("right", 800, 16).max).toBe(448);
+  });
+
+  test("the left pane keeps its rem ceiling: the fraction is the right pane's alone", () => {
+    // Proven separately because one shared code path would make it far too easy to widen both by
+    // accident, and the outline has no reading measure to grow into.
+    expect(boundsFor("left", 2560, 16).max).toBe(384);
   });
 
   test("a pane can never be wider than the window it sits in", () => {
@@ -102,13 +122,15 @@ describe("pane bounds", () => {
 
   test("bounds are whole pixels even when the root font size is fractional", () => {
     expect(boundsFor("left", 2000, 16.5)).toEqual({ min: 198, max: 396 });
-    expect(boundsFor("right", 2000, 17.3)).toEqual({ min: 346, max: 484 });
+    // The right ceiling is the window fraction here, which is already whole; its MIN is the
+    // fractional-rem value under test.
+    expect(boundsFor("right", 2000, 17.3)).toEqual({ min: 346, max: 1000 });
   });
 
   test("an unusable root font size falls back to 16 rather than producing a zero-width pane", () => {
     expect(boundsFor("left", 2000, 0)).toEqual({ min: 192, max: 384 });
     expect(boundsFor("left", 2000, Number.NaN)).toEqual({ min: 192, max: 384 });
-    expect(boundsFor("right", 2000, -16)).toEqual({ min: 320, max: 448 });
+    expect(boundsFor("right", 2000, -16)).toEqual({ min: 320, max: 1000 });
   });
 
   test("clampWidth pins into the band and rounds to whole pixels", () => {

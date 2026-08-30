@@ -42,6 +42,20 @@ const BAND_REM: Readonly<Record<PaneSide, PaneBounds>> = {
   right: { min: 20, max: 28 },
 };
 
+/**
+ * The right pane may ALSO be dragged out to half the window, whichever of the two is larger.
+ *
+ * WHY A FRACTION AND NOT A BIGGER REM. The 28rem ceiling was inherited from the single-pane shell,
+ * where the pane held lists. It holds a reading surface now, and on a wide desk a fixed ceiling is
+ * the wrong shape of limit: at 2560px it leaves the document 1800px, which is far past any
+ * readable measure, so the surplus is spent on nothing. A fraction hands that surplus to whichever
+ * side can use it while staying honest on a laptop, where half of 1024 is less than the old
+ * ceiling and the rem band is what binds.
+ *
+ * It is a ceiling on the DRAG, not a width. Nothing here makes the pane wider on its own.
+ */
+const RIGHT_MAX_FRACTION = 0.5;
+
 const FALLBACK_ROOT_FONT_SIZE = 16;
 
 /**
@@ -68,7 +82,10 @@ export const boundsFor = (side: PaneSide, viewportWidth: number, rootFontSize: n
   const rem = usableRootFontSize(rootFontSize);
   const room = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : Number.POSITIVE_INFINITY;
   const band = BAND_REM[side];
-  const max = Math.min(room, band.max * rem);
+  const ceiling = side === "right"
+    ? Math.max(band.max * rem, room * RIGHT_MAX_FRACTION)
+    : band.max * rem;
+  const max = Math.min(room, ceiling);
   const min = Math.min(max, band.min * rem);
   return { min: Math.round(min), max: Math.round(max) };
 };
