@@ -266,7 +266,7 @@ const InviteAgent = ({ opts, win }: { readonly opts: RecordToolsOptions; readonl
           );
         }}
       >
-        <Bot size={16} strokeWidth={1.9} aria-hidden="true" />
+        <Bot size={16} strokeWidth={1.6} aria-hidden="true" />
       </Button>
       {/* Rendered only while it is true. An empty live region that is always present announces
           nothing, and an occupied one that is never cleared announces something stale. */}

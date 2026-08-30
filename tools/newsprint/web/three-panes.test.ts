@@ -329,3 +329,37 @@ describe("the type says which voice is speaking", () => {
     expect(rule).toMatch(/var\(--font-document\)/);
   });
 });
+
+// ---- the dock is a surface laid over the page, not a region of it ------------------------------
+//
+// Measured on a real record: the pane and the page were `--paper-soft` and `--paper` -- two values
+// apart -- so the two separated by a hairline rather than by tone and the pane read as part of the
+// document. The composer, also `--paper-soft`, was invisible against its own pane.
+//
+// WHAT THIS CANNOT SAY: it reads the sheet as text, so it proves the three surfaces name three
+// different tokens, not that a browser paints them apart.
+describe("the pane's surfaces are told apart by tone", () => {
+  const value = (selector: string): string =>
+    new RegExp(`${selector}\\s*\\{[^}]*background:\\s*var\\((--paper[a-z-]*)\\)`, "u")
+      .exec(rules)?.[1] ?? "";
+
+  test("the dock is raised above the page, and the composer sits back from the dock", () => {
+    const pane = value("#pane");
+    const composer = value("#pane-composer");
+    expect(pane, "the pane needs an explicit surface").not.toBe("");
+    expect(composer, "the composer needs an explicit surface").not.toBe("");
+    expect(pane).not.toBe(composer);
+    // Named rather than asserted by value: both are theme-owned, so the darkroom inverts them
+    // together and a hard-coded colour here would pin only the light theme.
+    expect(pane).toBe("--paper-raised");
+  });
+
+  test("a seat name is set as the address it is", () => {
+    // `cc/alex-reply` is an address, and this app already sets addresses in mono -- the record
+    // name, block handles, section numbers. Uppercasing one destroys the slash-and-lowercase shape
+    // that makes it recognisable as an address at all.
+    const byline = /\.turn-byline\s*\{[^}]*\}/u.exec(rules)?.[0] ?? "";
+    expect(byline).toMatch(/font-family:[^;]*Mono/);
+    expect(byline).toMatch(/text-transform:\s*none/);
+  });
+});
