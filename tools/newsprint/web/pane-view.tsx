@@ -1,4 +1,5 @@
 import { agentColor, blocksToHtml, foldBranches, questionCardOf, type Branch, type BlockRenderOpts, type Thread } from "@zettel/marginalia";
+import { Fragment } from "preact";
 import { useRef, useState } from "preact/hooks";
 import type { AgentWorkView } from "./agent-work.ts";
 import { initialOf } from "./mention-menu.ts";
@@ -14,7 +15,10 @@ type PaneIconName = "close" | "edit" | "locate" | "reopen" | "resolve" | "retrac
 const iconPaths: Record<PaneIconName, readonly string[]> = {
   close: ["M18 6 6 18", "M6 6l12 12"],
   edit: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"],
-  locate: ["M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2", "M21 17v2a2 2 0 0 1-2 2h-2", "M7 21H5a2 2 0 0 1-2-2v-2", "M7 8h10", "M7 12h7", "M7 16h10"],
+  // A CROSSHAIR, which is what the drawings use and what the verb means: point at the passage in
+  // the page. The frame-with-lines glyph that stood here drew a small document, so the control
+  // that finds a place in the prose was illustrated as a piece of prose.
+  locate: ["M12 3v3", "M12 18v3", "M3 12h3", "M18 12h3", "M12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3"],
   reopen: ["M3 12a9 9 0 1 0 3-6.7", "M3 3v5h5"],
   resolve: ["M20 11.4v.6a8 8 0 1 1-4.7-7.3", "m8.8 11.8 2.3 2.3 7-7"],
   retract: ["M3 6h18", "M8 6V4h8v2", "M19 6l-1 14H6L5 6", "M10 11v5", "M14 11v5"],
@@ -172,6 +176,21 @@ export const PaneThreadActions = ({ view, work, opts }: {
  * and a thread whose passage was deleted has no passage to show. Both render nothing rather than
  * an empty pair of quotation marks, and the orphan note below already says what happened.
  */
+/**
+ * Everyone who has actually spoken here, in the order they first did.
+ *
+ * Live turns only: a retracted turn is not a contribution, and listing its author would tell a
+ * reader somebody is in a conversation they have withdrawn from.
+ */
+const speakersOf = (thread: ThreadView["thread"]): readonly string[] => {
+  const seen = new Set<string>();
+  for (const reply of thread.replies) {
+    if (reply.deleted) continue;
+    seen.add(reply.author);
+  }
+  return [...seen];
+};
+
 const PaneQuote = ({ view, viewer }: { readonly view: ThreadView; readonly viewer?: string }) => {
   const passage = view.thread.anchorText?.trim() ?? "";
   if (passage === "" || view.orphaned) return null;
@@ -210,6 +229,16 @@ export const PaneContextView = ({ view, section, turns, viewer }: {
         nothing when there is not. */}
     {turns !== undefined && turns > 0 &&
       <span className="pane-where-turns">{turns} {turns === 1 ? "turn" : "turns"}</span>}
+    {/* WHO IS IN IT. The drawings carry this and the app did not, so the only way to learn
+        whether an agent had been in a thread was to read the whole thread.
+        FULL SEATS, not the drawings' short names. "atlas, julian, rachel" is prettier and it
+        throws away the namespace, which is the half that distinguishes `agent/atlas` from a
+        person called Atlas -- and this app's own byline rule already refuses to reshape an
+        address for looks. Long seats wrap; a wrapped line is cheaper than an ambiguous one. */}
+    {speakersOf(view.thread).map((seat, index) => <Fragment key={seat}>
+      {index > 0 && <span className="pane-where-comma" aria-hidden="true">,</span>}
+      <span className="pane-where-seat">{seat}</span>
+    </Fragment>)}
   </p>}
   {view.orphaned && <p className="pane-note">{ORPHAN_SENTENCE}</p>}
 </>;
@@ -414,9 +443,16 @@ const BranchGroup = ({ branch, opts, existingHandles, animateNew, thread }: {
  *
  * Not tuned to a screen height -- the pane scrolls, so height is not the problem. The problem is
  * that the turn waiting on you is the LAST one, and a long thread puts it furthest from where the
- * pane opens. Six is roughly where scanning a thread stops being reading it.
+ * pane opens.
+ *
+ * SIX WAS TOO PATIENT. The drawings show a fourteen-turn thread with TWO turns visible and the
+ * rest behind one line, and that is the reading the owner asked for -- "at first glance we only
+ * see the last 2 or 3 messages". At a ceiling of six a thread had to run past half a dozen turns
+ * before it folded anything, so the common case -- four or five turns, one of them owed -- opened
+ * as a wall. Four in, three out: a five-turn thread folds two, which is the first point at which
+ * folding buys more than the line it costs.
  */
-const TURNS_CEILING = 6;
+const TURNS_CEILING = 4;
 const TURNS_TAIL = 3;
 
 export const PaneRepliesView = ({

@@ -364,6 +364,25 @@ describe("the type says which voice is speaking", () => {
     expect(rules).toMatch(/^\.documents-pane \{ font-family: var\(--font-talk\); \}/mu);
   });
 
+  // MEASURED OFF THE DRAWINGS, not chosen. At the 1440 artboard the document body is 19px and a
+  // turn is Inter 15px/24px, so a turn is 0.79x the document and a byline 0.58x. Newsprint had
+  // the pane at 1.0x -- a reply as loud as the page it was about, the two voices differing only
+  // in face. `rem` IS the document's own size here (`html` sets the fluid scale, `body` never
+  // overrides it), so the ratio holds at every width rather than only at 1440.
+  test("the talk is set smaller than the document, in the drawings' proportion", () => {
+    const bodies = /^\.turn-bodies\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+    expect(bodies, "the turn body needs its own rule").not.toBe("");
+    expect(bodies).toMatch(/font-size:\s*0\.79rem/);
+    expect(bodies).toMatch(/line-height:\s*1\.62/);
+
+    const byline = /^\.turn-byline\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+    expect(byline).toMatch(/font-size:\s*0\.58rem/);
+
+    // What you type is the size of what you read, or a reply changes size when it is sent.
+    const field = /^\.composer-input\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+    expect(field).toMatch(/font-size:\s*0\.79rem/);
+  });
+
   test("turns and the composer speak in the talk face", () => {
     const rule = /\.turn-bodies[^{]*\{[^}]*\}/.exec(rules)?.[0] ?? "";
     expect(rule).not.toBe("");

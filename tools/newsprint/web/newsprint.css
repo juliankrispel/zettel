@@ -2992,14 +2992,29 @@ body.is-resizing-pane {
   font-style: italic;
 }
 
+/* THE ADDRESS, THE COUNT, AND WHO IS IN IT -- on one line, wrapping rather than truncating,
+   because a seat cut in half is a seat you cannot look up. The `·` between groups is drawn by the
+   sheet rather than written into the markup: a separator is punctuation between things, so it
+   belongs to whatever is beside it, and a copied line should not carry stray middots. */
 .pane-where {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.35rem;
   margin: 0 0 0.55rem;
   color: var(--ink-caption);
-  font-size: 0.66rem;
+  font-size: 0.58rem;
 }
+.pane-where-turns::before,
+.pane-where-seat:first-of-type::before {
+  content: "·";
+  margin-right: 0.35rem;
+  color: rgb(var(--ink-soft-rgb) / 0.5);
+}
+/* Seats are addresses, and this sheet sets addresses in mono everywhere it shows one. */
+.pane-where-seat { font-family: var(--font-address); }
+/* The comma rides tight against the seat before it, which a flex `gap` would not allow. */
+.pane-where-comma { margin-left: -0.3rem; }
 .pane-where-ordinal {
   font-family: var(--font-address);
   color: var(--ink-muted);
@@ -3049,7 +3064,10 @@ body.is-resizing-pane {
   width: min(100%, var(--pane-measure));
   margin-inline: auto;
 }
-.pane-replies { display: flex; flex-direction: column; gap: 1.15rem; }
+/* MORE AIR BETWEEN TURNS, because there is no rule between them any more: spacing is the only
+   thing left saying where one ends. At 1.15rem with the old 1.0rem type the gap was smaller than
+   a line of the turn it was separating. */
+.pane-replies { display: flex; flex-direction: column; gap: 1.5rem; }
 /* THE TALK, IN THE TALK'S VOICE. Everything a person or an agent SAYS about the document, plus
    the chrome around it. Quoted document text is deliberately not in this list -- see
    `.comments-row-anchor` below, which stays in the document's own face because that is what it is
@@ -3095,19 +3113,38 @@ body.is-resizing-pane {
      destroys the slash-and-lowercase shape that makes it recognisable as an address at all, and
      it shouted over the turn it was labelling. */
   font-family: var(--font-address);
-  font-size: 0.68rem;
+  /* 0.58x the document, from the drawings: 11px mono against a 19px body. It was 0.68rem, which
+     put the label within a whisker of the turn it labels. */
+  font-size: 0.58rem;
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
   color: var(--ink-subtle);
-  margin-bottom: 0.32rem;
+  margin-bottom: 0.42rem;
 }
 .turn-body {
   margin: 0;
   font-size: 0.94rem;
   line-height: 1.6;
 }
-.turn-bodies { min-width: 0; }
+/* THE TALK IS SMALLER THAN THE DOCUMENT, and the app had them the same size.
+   Measured off the drawings rather than guessed: at the 1440 artboard the document body is 19px
+   and a turn is Inter 15px/24px -- so a turn is 0.79x the document at a leading of 1.6. Newsprint
+   set the pane at 1.0x, inheriting `body` untouched, so a reply was as loud as the page it was
+   about and the two voices differed only in face. Stated in `rem`, which IS the document's own
+   size here (`html` sets the fluid scale and `body` never overrides it), so the ratio holds at
+   every window width instead of only at 1440.
+   THIS IS ALSO WHERE THE "LIGHTER" COMES FROM. The design's body ink and this sheet's `--ink`
+   are the same colour to any eye -- two hundredths apart per channel. What made the app's margin
+   look heavy was 21.5px of it at a tight measure; smaller type at a looser leading is the whole
+   difference, and no colour changes hands. (Written without the hex: the theme gate scans this
+   whole file, comments included, and it is right to -- a literal in a comment is a literal
+   somebody copies.) */
+.turn-bodies {
+  min-width: 0;
+  font-size: 0.79rem;
+  line-height: 1.62;
+}
 .turn-body + .turn-body { margin-top: 0.4rem; }
 .turn-body .mention {
   font-weight: 600;
@@ -4332,8 +4369,10 @@ body.is-resizing-composer {
   overscroll-behavior: contain;
   scroll-padding-block: 0.65rem;
   font-family: inherit;
-  font-size: 0.94rem;
-  line-height: 1.5;
+  /* WHAT YOU TYPE IS THE SIZE OF WHAT YOU READ. The field was 0.94rem while the turns around it
+     were 1.0rem and are now 0.79 -- so a reply changed size the moment it was sent. */
+  font-size: 0.79rem;
+  line-height: 1.62;
   color: var(--ink-soft);
   /* No box. The composer sits INSIDE the pane's own paper and had been wearing a second,
      paler sheet of its own — the only surface on the page to do so. The pane's top rule
