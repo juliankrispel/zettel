@@ -508,6 +508,41 @@ body.is-left-collapsed #contents { display: none; }
 }
 .contents-item[data-level="2"] .contents-link::before { width: 78%; }
 .contents-item[data-level="3"] .contents-link::before { width: 56%; }
+/* THE OUTLINE SAYS WHERE THE WORK IS, not only where the sections are.
+   Three lanes -- numeral, title, activity -- each a fixed width whether or not it is filled, so
+   the titles stay in line down a list where only some rows carry a number or a count. */
+.contents-link-ordinal {
+  flex: 0 0 1.9rem;
+  color: var(--ink-muted);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.62rem;
+}
+.contents-link-activity {
+  flex: 0 0 1.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.22rem;
+}
+/* Colour only, and knowingly. At an AGGREGATE a section's dot stands for several threads, so
+   "person or agent" is not a question it can answer -- there is no single counterpart to shape.
+   The count beside it is the second channel; a reader who cannot separate the hues still learns
+   that work is here and how much, and loses only whether it is theirs. On a single anchor, where
+   that answer is actionable, shape carries it. */
+.contents-link-turn {
+  width: 0.36rem;
+  height: 0.36rem;
+  border-radius: 999px;
+  background: var(--working);
+}
+.contents-link-turn[data-thread-turn="yours"] { background: var(--accent); }
+.contents-link-count {
+  color: var(--ink-caption);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.6rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .contents-link-label {
   position: absolute;
   top: 50%;

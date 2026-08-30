@@ -55,7 +55,21 @@ const ContentsView = ({ entries, hrefFor, onNavigate }: ContentsViewProps) => {
             href={hrefFor(entry.key)}
             onClick={(event) => onNavigate(event, entry.key)}
           >
+            {/* Fixed-width slots, filled or not: the numeral and the count are LANES, and a row
+                that simply omitted an empty one would shunt every title beside it out of line. */}
+            <span className="contents-link-ordinal" aria-hidden="true">
+              {entry.ordinal === undefined ? "" : `§${String(entry.ordinal).padStart(2, "0")}`}
+            </span>
             <span className="contents-link-label">{entry.title}</span>
+            <span className="contents-link-activity">
+              {entry.threads > 0 && <>
+                <span
+                  className="contents-link-turn"
+                  data-thread-turn={entry.waiting ? "yours" : "theirs"}
+                />
+                <span className="contents-link-count">{entry.threads}</span>
+              </>}
+            </span>
           </a>
         </li>
       )}

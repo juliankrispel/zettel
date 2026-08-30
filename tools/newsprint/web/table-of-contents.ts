@@ -4,12 +4,24 @@ export interface ContentsEntry {
   readonly key: string;
   readonly level: 1 | 2 | 3;
   readonly title: string;
+  /**
+   * `§01`, `§02` … over the TOP-LEVEL headings only, so a section has a name a thread can be
+   * addressed by. Sub-headings carry none: a number that reset under every parent would name two
+   * different places the same thing.
+   */
+  readonly ordinal?: number;
+  /** Open threads anchored inside this section, INCLUDING its sub-sections. */
+  readonly threads: number;
+  /** At least one of them is waiting on the reader -- the outline's half of the anchor's colour. */
+  readonly waiting: boolean;
 }
 
 export interface TableOfContents {
   /** Queue one derivation from the editor DOM. Repeated calls in a frame coalesce. */
   refresh(): void;
 }
+
+import { handleFromClassList } from "./thread-class.ts";
 
 const HEADING_SELECTOR = "h1[data-z], h2[data-z], h3[data-z]";
 
@@ -18,17 +30,64 @@ const normalizedTitle = (heading: HTMLElement): string => {
   return title || "Untitled heading";
 };
 
-/** Derive the visible document outline, in document order, from the editor's canonical DOM. */
-export const contentsEntries = (editorHost: HTMLElement): readonly ContentsEntry[] =>
-  [...editorHost.querySelectorAll<HTMLElement>(HEADING_SELECTOR)].flatMap((heading) => {
-    const key = heading.dataset["z"];
-    if (key === undefined) return [];
-    return [{
-      key,
-      level: Number(heading.tagName.slice(1)) as 1 | 2 | 3,
-      title: normalizedTitle(heading),
-    }];
+/**
+ * Derive the visible document outline, in document order, from the editor's canonical DOM.
+ *
+ * WHY THE ANCHORS ARE WALKED WITH THE HEADINGS. The outline used to be structure alone -- headings
+ * and nothing else -- so on a record with four open conversations it told you where the SECTIONS
+ * were and not where the WORK was. Both live in this same DOM, in the same order, so one pass over
+ * the two selectors attributes every anchor to the heading above it. No offsets, no measuring, no
+ * second source of truth about where a thread sits.
+ *
+ * DEDUPED BY HANDLE, because a decoration spanning a block boundary paints one thread as several
+ * elements (`decorationsFor` says so in as many words). Counting elements would report a thread
+ * that straddles a paragraph twice.
+ *
+ * ROLLED UP, because a section containing a sub-section contains its conversations too: a reader
+ * scanning top-level rows for where the work is must not be told "none" by a parent whose child
+ * holds three.
+ */
+export const contentsEntries = (editorHost: HTMLElement): readonly ContentsEntry[] => {
+  const rows: { key: string; level: 1 | 2 | 3; title: string; ordinal?: number;
+                own: Set<string>; waiting: boolean }[] = [];
+  let ordinal = 0;
+
+  for (const el of editorHost.querySelectorAll<HTMLElement>(`${HEADING_SELECTOR}, [data-thread-count]`)) {
+    if (el.dataset["z"] !== undefined && el.matches(HEADING_SELECTOR)) {
+      const level = Number(el.tagName.slice(1)) as 1 | 2 | 3;
+      if (level === 1) ordinal += 1;
+      rows.push({
+        key: el.dataset["z"], level, title: normalizedTitle(el),
+        ...(level === 1 ? { ordinal } : {}),
+        own: new Set(), waiting: false,
+      });
+      continue;
+    }
+    const row = rows.at(-1);
+    if (row === undefined) continue; // an anchor above the first heading belongs to no section
+    const handle = handleFromClassList(el.classList);
+    if (handle === null || row.own.has(handle)) continue;
+    row.own.add(handle);
+    if (el.dataset["threadTurn"] === "yours") row.waiting = true;
+  }
+
+  // Roll each row's own anchors up into every shallower heading still open above it.
+  return rows.map((row, i) => {
+    let threads = row.own.size;
+    let waiting = row.waiting;
+    for (let j = i + 1; j < rows.length; j += 1) {
+      const below = rows[j]!;
+      if (below.level <= row.level) break;
+      threads += below.own.size;
+      waiting = waiting || below.waiting;
+    }
+    return {
+      key: row.key, level: row.level, title: row.title,
+      ...(row.ordinal === undefined ? {} : { ordinal: row.ordinal }),
+      threads, waiting,
+    };
   });
+};
 
 const headingFor = (editorHost: HTMLElement, key: string): HTMLElement | null =>
   [...editorHost.querySelectorAll<HTMLElement>(HEADING_SELECTOR)]

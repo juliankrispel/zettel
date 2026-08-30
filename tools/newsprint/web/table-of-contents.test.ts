@@ -23,10 +23,13 @@ test("contentsEntries derives all three heading levels in document order", () =>
     heading("h2", "a:2", ""),
   );
 
+  // `ordinal` numbers the TOP-LEVEL headings only -- a number that reset under every parent would
+  // name two different places the same thing. `threads`/`waiting` are the outline's half of the
+  // anchor's chip: no anchors in this fixture, so zero and false rather than absent.
   expect(contentsEntries(editor)).toEqual([
-    { key: "a:1", level: 1, title: "A document" },
-    { key: "a:3", level: 3, title: "A detail with spacing" },
-    { key: "a:2", level: 2, title: "Untitled heading" },
+    { key: "a:1", level: 1, title: "A document", ordinal: 1, threads: 0, waiting: false },
+    { key: "a:3", level: 3, title: "A detail with spacing", threads: 0, waiting: false },
+    { key: "a:2", level: 2, title: "Untitled heading", threads: 0, waiting: false },
   ]);
 });
 
@@ -59,7 +62,10 @@ test("the apparatus stays absent without headings and renders a navigable outlin
   expect(host.firstElementChild?.tagName).toBe("OL");
   expect(host.querySelector(".contents-heading")).toBeNull();
   expect(host.querySelector("summary, details, .contents-count")).toBeNull();
-  expect([...host.querySelectorAll(".contents-link")].map((el) => el.textContent))
+  // Read the LABEL, not the link: the link now also carries an `aria-hidden` section numeral and
+  // an activity lane, and asserting on the whole link's text would make every future lane a
+  // failing test rather than a passing one.
+  expect([...host.querySelectorAll(".contents-link-label")].map((el) => el.textContent))
     .toEqual(["Working title", "First section"]);
   expect([...host.querySelectorAll(".contents-item")].map((el) => (el as HTMLElement).dataset["level"]))
     .toEqual(["1", "2"]);
@@ -208,5 +214,86 @@ test("refresh coalesces a burst and preserves the list shell when a title change
   frames.shift()!(1);
 
   expect(host.querySelector(".contents-list")).toBe(list);
-  expect(host.querySelector(".contents-link")?.textContent).toBe("After");
+  expect(host.querySelector(".contents-link-label")?.textContent).toBe("After");
+});
+
+// ---- the outline says where the WORK is -------------------------------------------------------
+//
+// It used to be structure alone: on a record with four open conversations it told you where the
+// sections were and nothing about which of them was waiting on you. Anchors carry their own
+// summary in the same DOM (thread-class.ts writes it), so one walk over headings and anchors
+// together attributes each conversation to the heading above it -- no offsets, no measuring, and
+// no second source of truth about where a thread sits.
+const anchored = (handle: string, over: { turn?: string; count?: string } = {}) => {
+  const el = document.createElement("span");
+  el.className = `zthread zthread-${handle}`;
+  el.dataset["threadCount"] = over.count ?? "2";
+  el.dataset["threadTurn"] = over.turn ?? "theirs";
+  return el;
+};
+
+test("a section counts the conversations anchored inside it", () => {
+  const editor = document.createElement("div");
+  editor.append(
+    heading("h1", "s1", "Situation"),
+    anchored("1.anVsaWFu"),
+    anchored("2.anVsaWFu"),
+    heading("h1", "s2", "Approach"),
+  );
+
+  const [first, second] = contentsEntries(editor);
+  expect(first).toMatchObject({ title: "Situation", ordinal: 1, threads: 2 });
+  expect(second).toMatchObject({ title: "Approach", ordinal: 2, threads: 0 });
+});
+
+test("a parent counts its children's conversations, so scanning top-level rows cannot miss work", () => {
+  const editor = document.createElement("div");
+  editor.append(
+    heading("h1", "s1", "Approach"),
+    anchored("1.anVsaWFu"),
+    heading("h2", "s1a", "The first two weeks"),
+    anchored("2.anVsaWFu"),
+    anchored("3.anVsaWFu"),
+    heading("h1", "s2", "Scope"),
+    anchored("4.anVsaWFu"),
+  );
+
+  const entries = contentsEntries(editor);
+  expect(entries[0]).toMatchObject({ title: "Approach", threads: 3 }); // its own, plus the child's
+  expect(entries[1]).toMatchObject({ title: "The first two weeks", threads: 2 });
+  expect(entries[2]).toMatchObject({ title: "Scope", threads: 1 });
+});
+
+test("one thread painted as several spans is one conversation, not several", () => {
+  // `decorationsFor` emits one range per block for a thread that straddles a block boundary, so
+  // the same handle can appear as more than one element. Counting elements would report a thread
+  // that crosses a paragraph twice.
+  const editor = document.createElement("div");
+  editor.append(heading("h1", "s1", "Situation"), anchored("1.anVsaWFu"), anchored("1.anVsaWFu"));
+
+  expect(contentsEntries(editor)[0]).toMatchObject({ threads: 1 });
+});
+
+test("a section waits on you if any conversation in it does, including in a sub-section", () => {
+  const editor = document.createElement("div");
+  editor.append(
+    heading("h1", "s1", "Approach"),
+    anchored("1.anVsaWFu", { turn: "theirs" }),
+    heading("h2", "s1a", "The first two weeks"),
+    anchored("2.anVsaWFu", { turn: "yours" }),
+    heading("h1", "s2", "Scope"),
+    anchored("3.anVsaWFu", { turn: "theirs" }),
+  );
+
+  const entries = contentsEntries(editor);
+  expect(entries[0]).toMatchObject({ waiting: true });  // rolled up from its child
+  expect(entries[1]).toMatchObject({ waiting: true });
+  expect(entries[2]).toMatchObject({ waiting: false });
+});
+
+test("an anchor above the first heading belongs to no section rather than to the wrong one", () => {
+  const editor = document.createElement("div");
+  editor.append(anchored("1.anVsaWFu"), heading("h1", "s1", "Situation"));
+
+  expect(contentsEntries(editor)[0]).toMatchObject({ title: "Situation", threads: 0 });
 });
