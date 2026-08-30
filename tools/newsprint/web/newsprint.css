@@ -2699,6 +2699,13 @@ body.is-resizing-pane {
    screen. This says what the prose cannot. */
 /* A thread nobody has written in yet. Quiet, and a sentence rather than a shrug -- it names the
    state and points at the one thing to do about it. */
+/* AN EMPTY THREAD DOES NOT CLAIM A SCREENFUL. `#pane-body` is `flex: 1 0 auto` on purpose --
+   short conversations spend the pane's spare height so the composer sits at the bottom where the
+   hand expects it. With NO turns that pins one italic line at the top of a thousand pixels of
+   nothing, which reads as breakage rather than as an invitation. So the one case where the rule
+   backfires opts out of it, and the composer rises to meet the sentence. */
+#pane-body:has(.pane-empty) { flex: 0 0 auto; }
+
 .pane-empty {
   margin: 0.4rem 0 0;
   color: var(--ink-caption);

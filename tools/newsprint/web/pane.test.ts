@@ -849,3 +849,19 @@ test("a sub-section is named without a number, because only top-level headings h
   expect(where.querySelector(".pane-where-ordinal")).toBeNull();
   expect(where.textContent).toContain("1 turn");
 });
+
+test("an empty thread says it once, not once in the head and again in the body", () => {
+  // The list row says "no turns yet" because a row has no body to say it in. This pane has one,
+  // two lines below — and a screen that says the same thing twice teaches a reader to read
+  // neither. So the head carries a number when there is one and nothing when there is not.
+  const el = paneEl();
+  renderPane({
+    view: threadOf(0), paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {},
+    section: { ordinal: 1, title: "What's next?" },
+  });
+
+  expect(el.querySelector(".pane-empty")?.textContent).toContain("No turns yet");
+  expect(el.querySelector(".pane-where-turns")).toBeNull();
+  expect(el.querySelector(".pane-where")?.textContent).toContain("What's next?");
+  expect((el.textContent!.match(/[Nn]o turns yet/g) ?? []).length).toBe(1);
+});
