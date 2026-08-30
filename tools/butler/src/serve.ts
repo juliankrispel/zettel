@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -11,7 +11,7 @@ import {
 import type { RootsRead } from "../../zettel-cli/src/roots.ts";
 import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
-import { prefersHtml, shelfPage } from "./shelf-page.ts";
+import { prefersHtml, frontDoorPage } from "./front-door.ts";
 import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
 import type { McpCtx, McpReply } from "../../zettel-cli/src/mcp.ts";
 
@@ -58,12 +58,13 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    */
   readonly staticDir?: string;
   /**
-   * Which seat to offer for a document on the shelf page, given its directory.
+   * Which seat to offer for a document, given its directory -- read by both the front door's
+   * fallback list (front-door.ts) and the raw JSON at `GET /`.
    *
    * A FUNCTION rather than a map, and injected rather than read here, because where a person's
    * seats are written down is the CLI's business: this server relays records and would other-
    * wise have to grow an opinion about a config file it has no other reason to know exists.
-   * Absent, shelf links carry no seat -- which is what every test that predates the page wants.
+   * Absent, links carry no seat -- which is what every test that predates the door wants.
    */
   readonly seatFor?: (docPath: string) => string | null;
   /**
@@ -220,7 +221,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
   ".map": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
   ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".woff2": "font/woff2",
-  ".txt": "text/plain",
+  ".txt": "text/plain", ".webmanifest": "application/manifest+json",
 };
 
 /**
@@ -266,6 +267,10 @@ type Routed = Exclude<ReturnType<typeof resolveName>, { kind: "unknown" }>;
 /** Where a client asks "are you a zettel server, and which one". See the router for why here. */
 const WELL_KNOWN = "/.well-known/zettel";
 
+/** Where the app chrome (manifest, icons) lives — dot-first, unconstructible as a document name
+ *  for the same reason `WELL_KNOWN` is (see the router). */
+const APP_CHROME = "/.app/";
+
 /** Where a client asks this server to stop. Under the handshake, for the same reason it is. */
 const STOP = `${WELL_KNOWN}/stop`;
 
@@ -298,7 +303,33 @@ const relayEventFrame = (name: string): string => `event: txn\ndata: ${JSON.stri
 const RELAY_SSE_HEARTBEAT_MS = 15_000;
 
 /** Everything the shelf knows about one document, for `GET /`. */
-interface ShelfEntry { readonly name: string; readonly path: string; readonly root: string }
+interface ShelfEntry {
+  readonly name: string; readonly path: string; readonly root: string;
+  readonly seat: string | null; readonly active: string | null;
+}
+
+/**
+ * When this record last changed: the newest txn-file mtime, or base.json's for a record that has
+ * never been written to. Claimed by the filesystem, not by txn `meta` — meta timestamps are
+ * unverified by covenant, and mtime is what "recently active" means to the person who was here.
+ */
+const newestActivity = (docPath: string): string | null => {
+  let newest = 0;
+  const consider = (file: string): void => {
+    try { const t = statSync(file).mtimeMs; if (t > newest) newest = t; } catch {}
+  };
+  const walk = (dir: string): void => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p); else consider(p);
+    }
+  };
+  walk(join(docPath, "txns"));
+  if (newest === 0) consider(join(docPath, "base.json"));
+  return newest === 0 ? null : new Date(newest).toISOString();
+};
 
 /** The one error `readBody` rejects with on a limit breach -- distinguished from a stream
  * `error` event so the router can respond BEFORE tearing the connection down (see below). */
@@ -509,6 +540,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       name: doc.name,
       path: doc.path,
       root: rootFor(doc.path),
+      seat: seatFor === undefined ? null : seatFor(doc.path),
+      active: newestActivity(doc.path),
     }));
     return JSON.stringify(entries);
   };
@@ -536,8 +569,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       documents,
       // TWO DIFFERENT PROBLEMS WITH TWO DIFFERENT REMEDIES, so two fields rather than one list.
       // A folder that cannot be walked is fixed by fixing the folder; a config that cannot be read
-      // is fixed by fixing the file. Folding them together would make the shelf page say one
-      // sentence about two situations.
+      // is fixed by fixing the file. Folding them together would make the one place that reports
+      // both -- `zettel serve --status` -- say one sentence about two situations. (The front door's
+      // HTML does not render either field at all; see the comment on that gap in
+      // tools/zettel-cli/test/serve-stop.test.ts.)
       unreachableRoots: built.unreachable.map((t) => ({ root: t.root, reason: t.reason })),
       rootsProblem,
       // OPTIONAL BY CONSTRUCTION: spread-when-present, so an injector that says nothing produces
@@ -942,22 +977,35 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return sendJson(res, 200, helloJson());
     }
 
+    // `/.app/...` IS THE SAME LAW AS `/.well-known/...` ABOVE: `shelf.ts`'s `scan` prunes any
+    // dot-prefixed directory, so no document name can ever begin with `.` — the app chrome
+    // (manifest, icons) is unconstructible as a document path, not merely reserved. Matched
+    // before the shelf split for the same reason WELL_KNOWN is: no document is consulted first.
+    if (pathname.startsWith(APP_CHROME)) {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return sendJson(res, 405, JSON.stringify({ error: `the app chrome is a GET; ${req.method} is not answered here` }));
+      }
+      if (staticRoot === null) {
+        return sendJson(res, 404, JSON.stringify({ error: "this server carries no browser surface" }));
+      }
+      return void sendFile(res, resolvePath(join(staticRoot, "app")), pathname.slice(APP_CHROME.length));
+    }
+
     if (pathname === "/" || pathname === "") {
       // ONE URL, TWO REPRESENTATIONS, decided by what the caller asked for. `/` is the only root
       // path that cannot collide with a document name, so it has to be both the machine list and
       // the page a person is handed. `prefersHtml` requires an EXPLICIT `text/html`, so a bare
       // wildcard -- every fetch() and curl, the editor page here included -- still gets JSON.
       if (prefersHtml(req.headers.accept)) {
-        const docs = refreshed().docs.map((doc) => ({
+        // The same trio the JSON answers below (name/seat/active) — computed once, so the page and
+        // the list it fetches for its redirect can never disagree about what is on this server.
+        const entries = refreshed().docs.map((doc) => ({
           name: doc.name,
-          path: doc.path,
           seat: seatFor === undefined ? null : seatFor(doc.path),
+          active: newestActivity(doc.path),
         }));
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        return void res.end(shelfPage(docs, cachedRoots, {
-          unreachable: built.unreachable,
-          rootsProblem,
-        }));
+        return void res.end(frontDoorPage(entries));
       }
       return sendJson(res, 200, shelfJson());
     }

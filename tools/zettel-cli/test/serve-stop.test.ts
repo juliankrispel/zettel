@@ -231,11 +231,14 @@ test("--status with no server says so and names `zettel serve` as the remedy", a
   assert.match(report, /`zettel serve`/, `and the remedy named, got:\n${report}`);
 });
 
-// THE THIRD OF THE THREE PLACES TROUBLE IS REPORTED. The handshake carries `unreachableRoots` and
-// `rootsProblem` (gated in butler's live-roots.test.ts); the shelf page renders them (gated in
-// butler's shelf-page.test.ts); this is the one a person reaches from a terminal, and it is the one
-// whose whole job is "what is this server doing". A shelf that is short for a reason must say the
-// reason HERE, or the person is left comparing a list against their memory.
+// THE THIRD OF THE THREE PLACES TROUBLE IS REPORTED -- and, since the front door replaced the shelf
+// page (be1301a0), the ONLY one a human reads: the handshake still carries `unreachableRoots` and
+// `rootsProblem` (gated in butler's live-roots.test.ts), but the front door's HTML
+// (tools/butler/src/front-door.ts's `frontDoorPage`) does not render them -- it inherited the
+// shelf page's palette, not its root-trouble banner, and no gate in butler/test/front-door.test.ts
+// covers this. This command is the one a person reaches from a terminal, and it is the one whose
+// whole job is "what is this server doing". A shelf that is short for a reason must say the reason
+// HERE, or the person is left comparing a list against their memory.
 //
 // END TO END, THROUGH A REAL SERVER, because both fields are produced by machinery this command
 // only reads: a hand-made handshake body would assert this file's own strings. The volume goes away

@@ -1,0 +1,229 @@
+// THE FRONT DOOR, FOR A PERSON.
+//
+// `GET /` has always answered with JSON: the list every machine client reads to turn a name into a
+// path. It is also the only address a person can be given that is guaranteed not to be a document
+// -- every other root path (`/shelf/`, `/documents/`) competes with the document namespace, because
+// a folder named `shelf.zettel` legitimately answers to `/shelf/`. So the page and the JSON share
+// one URL and are told apart by what the caller asked for.
+//
+// The page is a STRING BUILT HERE, with its styles inline, and depends on nothing else being built.
+// The editor's chrome is served per-document (`/<name>/newsprint.css`), so a stylesheet link would
+// have made the door depend on a document existing -- and on the surface bundle having been built
+// at all. A door that cannot be reached when the surface is broken is a door that is missing exactly
+// when it is needed most.
+//
+// Unlike the shelf it replaces, this page does not render root groupings: the documents pane inside
+// the editor is the shelf now (spec § 3). This is a FRONT DOOR, not a browse view — its job is to
+// get a returning reader back into the record they last held, and to hand a first-time reader one
+// clear verb when there is nothing here yet.
+
+/**
+ * Whether this caller wants the page rather than the list.
+ *
+ * A browser address bar sends `text/html,application/xhtml+xml,...`; `fetch()` and `curl` send the
+ * bare wildcard. So the test is an EXPLICIT mention of `text/html`, never a wildcard match: a
+ * wildcard means "anything", and answering "anything" with HTML would break every existing client
+ * of `GET /` — the editor page here included, which reads the shelf to find its own directory.
+ *
+ * `q=0` is honoured because it is the one thing a caller can say that explicitly REFUSES html, and
+ * a refusal that gets html anyway is worse than no negotiation at all.
+ */
+export const prefersHtml = (accept: string | undefined): boolean => {
+  if (accept === undefined) return false;
+  for (const part of accept.split(",")) {
+    const [type, ...params] = part.trim().split(";");
+    if (type?.trim().toLowerCase() !== "text/html") continue;
+    const q = params.map((p) => p.trim()).find((p) => p.toLowerCase().startsWith("q="));
+    return q === undefined || Number(q.slice(2)) > 0;
+  }
+  return false;
+};
+
+/** Must equal newsprint's web/last-record.ts LAST_RECORD_KEY — a test pins them together.
+ *  The key says newsprint, not Colophon: the surface owns its storage prefix (spec § 1). */
+export const LAST_RECORD_KEY = "newsprint:last-record";
+
+export interface FrontDoorEntry {
+  readonly name: string;
+  readonly seat: string | null;
+  readonly active: string | null;
+}
+
+const escapeHtml = (s: string): string =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** `/a/b/` for a possibly-nested record name, each segment URI-encoded. */
+const recordHref = (name: string, seat: string | null): string => {
+  const path = "/" + name.split("/").map(encodeURIComponent).join("/") + "/";
+  return seat === null ? path : `${path}?as=${encodeURIComponent(seat)}`;
+};
+
+// NEWSPRINT'S PALETTE, BY VALUE — a copy rather than a `<link>` because the editor's chrome is
+// served per document (`/<name>/newsprint.css`): linking it would make the door depend on a
+// document existing and on the surface having been built, and the door is most needed exactly when
+// the surface is broken.
+const STYLE = `
+  :root {
+    color-scheme: light;
+    --paper-rgb: 239 235 224;
+    --paper-chrome-rgb: 244 240 230;
+    --paper-raised-rgb: 255 253 248;
+    --ink-rgb: 26 23 18;
+    --ink-soft-rgb: 74 65 55;
+    --ink-muted-rgb: 141 134 122;
+    --accent-rgb: 122 74 31;
+    --accent-strong-rgb: 166 94 34;
+  }
+  :root[data-color-scheme="dark"] {
+    color-scheme: dark;
+    --paper-rgb: 24 22 19;
+    --paper-chrome-rgb: 31 28 24;
+    --paper-raised-rgb: 43 39 33;
+    --ink-rgb: 238 232 220;
+    --ink-soft-rgb: 207 197 183;
+    --ink-muted-rgb: 155 147 136;
+    --accent-rgb: 213 160 107;
+    --accent-strong-rgb: 229 163 94;
+  }
+  * { box-sizing: border-box; }
+  /* The measure is tied to the window, exactly as newsprint does it: a wide desk gets a larger page. */
+  html { font-size: clamp(16px, 0.81vw + 10.2px, 25px); }
+  body {
+    margin: 0;
+    background: rgb(var(--paper-rgb));
+    color: rgb(var(--ink-rgb));
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+    line-height: 1.72;
+    font-variant-numeric: oldstyle-nums;
+  }
+  main { max-width: 34rem; margin: 0 auto; padding: 4rem max(1rem, 2vw) 4rem; }
+  h1 {
+    font-size: 1.75rem; font-weight: 600; margin: 0 0 1.5rem;
+    color: rgb(var(--ink-rgb)); letter-spacing: 0.01em;
+  }
+  #door-status {
+    color: rgb(var(--ink-soft-rgb));
+    background: rgb(var(--paper-raised-rgb));
+    border-left: 2px solid rgb(var(--accent-rgb) / 0.55);
+    padding: 1rem 1.15rem;
+    font-size: 0.92rem;
+    margin: 0 0 1.75rem;
+  }
+  #door-status:empty { display: none; }
+  .empty {
+    color: rgb(var(--ink-soft-rgb));
+    background: rgb(var(--paper-raised-rgb));
+    border-left: 2px solid rgb(var(--accent-rgb) / 0.55);
+    padding: 1rem 1.15rem;
+    font-size: 0.92rem;
+    margin: 0;
+  }
+  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.14); }
+  li { border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14); }
+  a.record {
+    display: block;
+    padding: 0.65rem 0.5rem;
+    text-decoration: none;
+    color: rgb(var(--ink-rgb));
+    font-size: 1.05rem;
+    transition: background 90ms ease-out;
+  }
+  a.record:hover { background: rgb(var(--paper-raised-rgb)); color: rgb(var(--accent-strong-rgb)); }
+  a.record:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: -2px; }
+  code {
+    font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    font-size: 0.85em;
+    background: rgb(var(--accent-rgb) / 0.1);
+    padding: 0.1em 0.35em; border-radius: 2px;
+  }
+`;
+
+// Resolved BEFORE the page paints, from the same key and onto the same attributes the editor's own
+// preflight uses (see newsprint/web/index.html). localStorage is per ORIGIN and every document on
+// this server shares one, so a reader who chose dark inside a document gets a dark door — without
+// this, the one page with no bundle would be the one page that ignored their choice.
+const PREFLIGHT = `
+(() => {
+  let preference = "system";
+  try {
+    const saved = localStorage.getItem("newsprint:theme");
+    if (saved === "system" || saved === "light" || saved === "dark") preference = saved;
+  } catch {}
+  const dark = preference === "dark"
+    || (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = preference;
+  document.documentElement.dataset.colorScheme = dark ? "dark" : "light";
+})();
+`;
+
+/**
+ * The front door as a page: a redirect to whichever record you were last in, and a fallback list of
+ * every record on this server for everyone else.
+ *
+ * Sorted by `active` descending, nulls last, ties by name — NOT alphabetically. The-shelf record's
+ * lesson: an escape hatch that presents the pile alphabetically preserves the disease in the escape
+ * hatch, because the reason you are looking at the fallback list at all is that the redirect above
+ * did not know which record you wanted, and the record you actually want is almost always the one
+ * that changed most recently.
+ */
+export const frontDoorPage = (entries: readonly FrontDoorEntry[]): string => {
+  const sorted = [...entries].sort((a, b) =>
+    String(b.active ?? "").localeCompare(String(a.active ?? "")) || a.name.localeCompare(b.name));
+
+  const body = sorted.length === 0
+    ? '    <p class="empty">nothing here yet — <code>zettel init &lt;dir&gt;</code> births a record.</p>'
+    : "    <ul>\n" + sorted.map((e) =>
+        `      <li><a class="record" href="${recordHref(e.name, e.seat)}">${escapeHtml(e.name)}</a></li>`,
+      ).join("\n") + "\n    </ul>";
+
+  // The script fetches `/` as JSON rather than reading the embedded list above — spec § 3's shape:
+  // the page never depends on the script having run, and the script reads the server's current
+  // answer, not the page's snapshot. Only worth emitting when there is something to redirect to.
+  const script = entries.length === 0 ? "" : `<script>
+(async () => {
+  let last = null;
+  try { last = localStorage.getItem(${JSON.stringify(LAST_RECORD_KEY)}); } catch {}
+  let entries;
+  try {
+    const res = await fetch("/", { headers: { accept: "application/json" } });
+    if (!res.ok) return; // the anchor list is already on the page
+    entries = await res.json();
+  } catch { return; }
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  const byActive = [...entries].sort((a, b) =>
+    String(b.active ?? "").localeCompare(String(a.active ?? "")) || String(a.name).localeCompare(String(b.name)));
+  const chosen = entries.find((e) => e.name === last) ?? byActive[0];
+  if (chosen.seat == null) {
+    document.getElementById("door-status").textContent =
+      "no seat is chosen for " + chosen.name + " — run: zettel seat, then reload";
+    return;
+  }
+  location.replace("/" + chosen.name.split("/").map(encodeURIComponent).join("/")
+    + "/?as=" + encodeURIComponent(chosen.seat));
+})();
+</script>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colophon</title>
+<meta name="theme-color" content="#efebe0">
+<link rel="manifest" href="/.app/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/.app/apple-touch-icon.png">
+<link rel="icon" href="/.app/icon-192.png">
+<script>${PREFLIGHT}</script>
+<style>${STYLE}</style>
+</head>
+<body>
+  <main>
+    <h1>Colophon</h1>
+    <p id="door-status"></p>
+${body}
+  </main>
+  ${script}
+</body>
+</html>
+`;
+};

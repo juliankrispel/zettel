@@ -70,7 +70,7 @@ const Row = ({ doc, current, search, id, active, filtered, onPoint }: {
    * THE SEAT TRAVELS OR THE LINK IS A DEAD END. This surface reads `?as=<seat>` from its own URL
    * and REFUSES a seatless one by replacing the whole body with a message -- so a row linking to
    * `/other/` hands the reader a page that looks like navigation and then declines to be an
-   * editor. The shelf page has always handed out seated links for exactly this reason; a menu
+   * editor. The shelf page always handed out seated links for exactly this reason; a menu
    * that lists the same documents has to do the same thing.
    */
   readonly search: string;

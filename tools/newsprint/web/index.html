@@ -3,6 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Absolute hrefs, on purpose: this page is served at /<name>/, so a relative href would
+         resolve under the record's own path instead of the installed app's static namespace. -->
+    <link rel="manifest" href="/.app/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/.app/apple-touch-icon.png" />
+    <link rel="icon" href="/.app/icon-192.png" />
     <title>newsprint — the record, live</title>
     <!-- Resolve the reader-local theme before CSS paints. The bundled controller uses the same
          key and attributes after boot; this tiny preflight prevents a saved dark page flashing
@@ -32,7 +37,8 @@
            button now because what it does -- open a pane and render a fetched list -- cannot
            happen without the bundle at all, and a link that says "documents" while doing
            something else is worse than a control that is honestly inert. The escape hatch is not
-           lost: `/` is still the shelf, and the pane's own rows are still plain anchors.
+           lost: `/` is now the front door, whose fallback list is still plain anchors -- the
+           escape hatch survives as anchors, not chrome.
 
            THE ICON IS INLINE SVG, AND THAT IS THE SAME ARGUMENT. Every other glyph on this page
            is a lucide component rendered by the bundle; this one cannot be, because a picture

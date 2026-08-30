@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.50.0 — Colophon: the front door
+
+- Newsprint is installable as **Colophon**: `GET /.app/manifest.webmanifest` and icons under
+  `/.app/` (a dot-first namespace no document name can occupy), linked from every page —
+  Safari's Add to Dock and Chrome's Install both work against the stable origin.
+- `GET /` for a browser is the front door, replacing the shelf page: it reopens your
+  last-visited record seated as `?as=<seat>`, falls back to the most recently active record,
+  and refuses into named remedies (`zettel init`, `zettel seat`). The machine answer at `/`
+  is unchanged in shape but each entry gains `seat` and `active` (additive).
+- The in-newsprint documents pane is the shelf now; the standalone page is retired.
+
 ## 0.49.0
 
 - **The origin is stable.** `zettel serve` now claims a configured port — 9388 by default, or

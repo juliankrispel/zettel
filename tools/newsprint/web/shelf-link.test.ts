@@ -28,7 +28,7 @@ test("the masthead carries the menu that opens the documents pane", () => {
   expect(trigger!.getAttribute("aria-controls")).toBe("left-pane");
   expect(trigger!.getAttribute("aria-expanded"), "it says whether the pane is open").toBe("false");
 
-  // WHAT SURVIVED THE TRADE, and the reason it is acceptable: `/` is still the shelf, and the
+  // WHAT SURVIVED THE TRADE, and the reason it is acceptable: `/` is now the front door, and the
   // rows the pane renders are still real anchors a browser can follow, middle-click and open in
   // a new tab. The bundle-free escape route is the URL, not this control.
   expect(document.getElementById("left-pane"), "the pane it controls must exist").not.toBeNull();
