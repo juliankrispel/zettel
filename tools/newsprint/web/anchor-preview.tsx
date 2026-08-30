@@ -159,6 +159,20 @@ export const anchorPreviewHost = (parentEl: HTMLElement): HTMLElement => {
 /** How far below the anchor the popover sits, before the sheet's own offsets. */
 const GAP_PX = 6;
 
+// HOW LONG THE POPOVER SURVIVES THE POINTER LEAVING IT.
+//
+// The bridge below the anchor rescues exactly one path -- straight down. Every other way out of a
+// word fires `pointerout` with a paragraph as `relatedTarget`: a jitter off the top edge, a curve
+// that leaves sideways before descending, a pointer moving faster than the anchor is wide. Hiding
+// on the first such event means the card is only reachable by a deliberate, straight, slow
+// movement, which is not how anyone uses a mouse -- reported as "it disappears as soon as I reach
+// for it", and still true after the bridge alone.
+//
+// So leaving SCHEDULES the hide rather than performing it, and arriving anywhere that counts --
+// the anchor again, or the card -- cancels it. Long enough to cross a gap and correct a wobble;
+// short enough that a card you have actually left does not follow you around the page.
+const CLOSE_GRACE_MS = 280;
+
 const isTouch = (event: PointerEvent): boolean => event.pointerType === "touch";
 
 /**
@@ -200,10 +214,28 @@ export const attachAnchorPreview = (opts: AnchorPreviewOptions): (() => void) =>
     return handle === null ? null : { el, handle };
   };
 
+  // The scheduled hide, or `null` when none is pending. Held so that arriving at the popover can
+  // cancel a hide the pointer's own departure started a moment earlier.
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelHide = (): void => {
+    if (hideTimer === null) return;
+    clearTimeout(hideTimer);
+    hideTimer = null;
+  };
+
   const hide = (): void => {
+    cancelHide();
     if (shownFor === null) return;
     shownFor = null;
     render(null, hostEl);
+  };
+
+  // Leaving asks; arriving answers. Every departure routes through here rather than `hide` so a
+  // pointer on its way to the card is never punished for the route it took. Touch, teardown and
+  // "a different anchor is now showing" all still hide FLATLY -- none of them is a journey.
+  const hideAfterGrace = (): void => {
+    if (shownFor === null || hideTimer !== null) return;
+    hideTimer = setTimeout(() => { hideTimer = null; hide(); }, CLOSE_GRACE_MS);
   };
 
   const show = (el: HTMLElement, handle: string): void => {
@@ -230,9 +262,17 @@ export const attachAnchorPreview = (opts: AnchorPreviewOptions): (() => void) =>
     // keeps "touch has no hover" true rather than "touch has hover, briefly".
     if (isTouch(event)) { hide(); return; }
     const found = anchorAt(event.target);
-    if (found === null) { hide(); return; }
+    // Prose between the anchor and the card is part of the journey, not an exit from it, so
+    // crossing it ASKS to hide on the same grace as any other departure.
+    if (found === null) { hideAfterGrace(); return; }
+    cancelHide();
     show(found.el, found.handle);
   };
+
+  // Arriving at the card cancels the hide its own approach began. This is the half the bridge
+  // could not supply: the bridge makes the direct path continuous, and this forgives every
+  // other path that ends up here anyway.
+  const onHostOver = (): void => { cancelHide(); };
 
   // Leaving the anchor hides the popover -- unless the pointer is on its way INTO the popover.
   //
@@ -245,7 +285,7 @@ export const attachAnchorPreview = (opts: AnchorPreviewOptions): (() => void) =>
     if (shownFor === null) return;
     const related = event.relatedTarget;
     if (related instanceof Node && (hostEl.contains(related) || shownFor.contains(related))) return;
-    hide();
+    hideAfterGrace();
   };
 
   const onDown = (event: PointerEvent): void => {
@@ -269,13 +309,16 @@ export const attachAnchorPreview = (opts: AnchorPreviewOptions): (() => void) =>
   editorEl.addEventListener("pointerdown", onDown);
   editorEl.addEventListener("pointerup", onUp);
   hostEl.addEventListener("pointerout", onOut);
+  hostEl.addEventListener("pointerover", onHostOver);
 
   return () => {
+    cancelHide();
     editorEl.removeEventListener("pointerover", onOver);
     editorEl.removeEventListener("pointerout", onOut);
     editorEl.removeEventListener("pointerdown", onDown);
     editorEl.removeEventListener("pointerup", onUp);
     hostEl.removeEventListener("pointerout", onOut);
+    hostEl.removeEventListener("pointerover", onHostOver);
     shownFor = null;
     // Unconditional: a torn-down layer leaving its last popover on the screen is a card floating
     // over a document, which is the thing being retired.
