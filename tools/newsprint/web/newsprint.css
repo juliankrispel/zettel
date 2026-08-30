@@ -317,8 +317,10 @@ header#masthead {
   box-sizing: border-box;
   padding: 0.65rem 0;
   background: rgb(var(--paper-chrome-rgb) / 0.97);
+  /* A HAIRLINE, NOT A BAND. The inset shadow drew a 0.3rem shelf under the whole masthead --
+     five pixels of grey the eye reads as a second, thicker border, so the bar looked bolted on
+     rather than resting on the page. The 1px rule is the whole statement. */
   border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
-  box-shadow: inset 0 -0.3rem 0 rgb(var(--shadow-rgb) / 0.05);
   backdrop-filter: blur(8px);
   font-size: 0.72rem;
   color: var(--ink-muted);
@@ -2733,6 +2735,21 @@ body {
    lane for the dot; the compact form's 1.5rem buys neither, and cannot afford them. */
 body.is-left-collapsed {
   --left-outline-width: var(--contents-collapsed-width);
+  /* FOLDING IS A REQUEST FOR THE ROOM BACK, and until now it did not give any.
+     `--measure-pad-left` takes the widest of three occupants, and the ATTRIBUTION LANE arm
+     (~290px at this scale) was winning whether or not the outline was there -- so folding shrank
+     the rail from 300px to 68px and moved the prose not one pixel. Measured: the folded ticks
+     sat at x=318 with 318px of blank paper to their left, which is the whole of the complaint.
+     Folded, the gutter is the fold plus its gap, so the rail lands hard against the page's left
+     edge and the document takes everything that was being held for a lane it is not using.
+     THE TRADE, stated rather than hidden: a lit attribution mark (`data-lane-mark`, emitted only
+     for blocks that CHANGED since this reader was last here -- see attribution.ts) has less room
+     to hang in while the outline is folded. It is transient, it is rare, and it is the thing to
+     give up when a reader has explicitly asked for the space. */
+  --measure-pad-left: max(
+    var(--measure-xpad),
+    calc(var(--left-outline-width) + var(--zattrib-gap) + 1.4rem)
+  );
 }
 /* THE FOLDED RAIL'S EDGE IS THE SHARED EDGE, not a second line of its own -- see `#contents-resize`
    below, which now stays on screen while the rail is folded instead of vanishing with the drag it
@@ -2959,12 +2976,13 @@ body.is-resizing-pane {
    screen. This says what the prose cannot. */
 /* A thread nobody has written in yet. Quiet, and a sentence rather than a shrug -- it names the
    state and points at the one thing to do about it. */
-/* AN EMPTY THREAD DOES NOT CLAIM A SCREENFUL. `#pane-body` is `flex: 1 0 auto` on purpose --
-   short conversations spend the pane's spare height so the composer sits at the bottom where the
-   hand expects it. With NO turns that pins one italic line at the top of a thousand pixels of
-   nothing, which reads as breakage rather than as an invitation. So the one case where the rule
-   backfires opts out of it, and the composer rises to meet the sentence. */
-#pane-body:has(.pane-empty) { flex: 0 0 auto; }
+/* THE COMPOSER IS AT THE FLOOR, ALWAYS, and this is where a rule saying otherwise used to be.
+   `#pane-body` is `flex: 1 0 auto` so short conversations spend the pane's spare height and the
+   writing field sits where the hand goes for it. I carved out the empty thread on the grounds
+   that one italic line above a screenful of nothing "reads as breakage" -- and the cost was a
+   composer that floated at whatever height the conversation happened to reach, which is worse:
+   the one control a reader reaches for without looking stopped being in the same place twice.
+   Blank paper above a writing field is not breakage. It is room to write. */
 
 .pane-empty {
   margin: 0.4rem 0 0;
@@ -3166,11 +3184,14 @@ body.is-resizing-pane {
   position: fixed;
   top: var(--masthead-height, 3.25rem);
   bottom: 0;
-  /* JUST RIGHT OF THE OUTLINE, in the gutter between it and the prose. This read
-     `--left-visible-width - 0.35rem`, which measures from the VIEWPORT's left edge -- and the
-     outline does not start there: it is a block at the measure's content edge, translated left by
-     its own width. The two coordinate systems agreed only by accident, and stopped agreeing the
-     moment the fold had a width of its own. `--outline-left` is where the outline actually is. */
+  /* THE EDGE FOLLOWS WHICHEVER OCCUPANT IS STANDING, and they do not live in the same
+     coordinate system. The OUTLINE is a block at the measure's content edge translated left by
+     its own width, so its right edge is `--outline-left + --left-outline-width`. The DOCUMENTS
+     drawer is a real pane anchored to the viewport, so its right edge is `--left-visible-width`.
+     One expression for both was wrong twice: the original measured from the viewport and put the
+     edge on the prose once the fold had a width of its own; my correction measured from the
+     outline and, with the drawer open (`--left-outline-width: 0`), drew a line straight down the
+     middle of the shelf. */
   left: calc(var(--outline-left) + var(--left-outline-width) + 0.2rem);
   /* Above the document occupant (22), below the masthead (30): the shared edge must remain
      grabbable when the drawer, rather than the outline, fills the pane. */
@@ -3210,6 +3231,8 @@ body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accen
    events, so it cannot show a `col-resize` cursor over something that will not move. */
 body.is-left-collapsed:not(.is-left-open) #contents-resize { pointer-events: none; }
 body.is-left-open #contents-resize { pointer-events: auto; }
+/* The drawer's own edge, in the drawer's own coordinates. */
+body.is-left-open #contents-resize { left: calc(var(--left-visible-width, 0px) - 0.35rem); }
 
 #contents-toggle {
   position: fixed;
@@ -3616,7 +3639,10 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 /* ONE BOTTOM EDGE, drawn by whatever is last inside the header -- the bar when there are no tabs,
    the tab strip when there are. It used to be the header's own `border-bottom`, which sat below
    the tab strip's own rule; the retired thread excerpt added a third competing edge. */
-#pane-stack-header > :last-child { border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14); }
+/* ON THE HEADER, NOT ON ITS LAST CHILD. The header bleeds to the pane's edges with a negative
+   margin; its children sit inside the 2rem padding. A rule on the child stopped 2rem short at
+   both ends and read as an underline on the title rather than as the bottom of the frame. */
+#pane-stack-header { border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14); }
 /* [back] Title [actions] [close] -- the row that is identical for every root at every depth. */
 .pane-stack-bar {
   display: flex;
@@ -4223,8 +4249,15 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
   inset-block: 0;
   left: 50%;
   width: min(var(--pane-effective-width), 100vw);
-  background: var(--paper-soft);
-  box-shadow: 0 -0.45rem 0.8rem rgb(var(--shadow-rgb) / 0.035);
+  /* THE PANE'S OWN PAPER, and this pseudo-element is why the composer kept looking like a
+     different surface however many times its own `background` was corrected. A negative
+     `z-index` puts a child behind its parent's CONTENT but in front of the parent's BACKGROUND,
+     so this band was painting `--paper-soft` straight over the `--paper-raised` that
+     `#pane-composer` sets two rules up -- and the element's computed `background-color` said
+     "raised" the whole time, which is what made it look fixed and read wrong.
+     It exists to bleed the composer's ground out past `#pane`'s 2rem padding, which is a real
+     job; the colour was never part of it. */
+  background: var(--paper-raised);
   transform: translateX(-50%);
   pointer-events: none;
   transition: background-color 140ms ease, box-shadow 140ms ease;
