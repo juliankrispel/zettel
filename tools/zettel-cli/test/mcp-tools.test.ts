@@ -2167,6 +2167,30 @@ test("zettel_ask {thread}: a handle that is not a thread refuses via requireHand
   assert.equal(txns.length, 2, "the refusal mints nothing: birth + the fixture's own append, no ask txn");
 });
 
+// Final review wave, Minor #4(b) (house law: absence refuses, never substitutes): `reply` only
+// means anything alongside `thread` (it branches the new question turn onto an existing reply in
+// that thread's margin) — without `thread`, it used to be silently ignored and the call fell
+// through to BODY MODE, minting a body card the caller never asked for.
+test("zettel_ask: `reply` without `thread` refuses by name instead of silently ignoring reply", async () => {
+  const held = tmp("tools-ask-reply-no-thread-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { openingReply } = await threadFixture(tools, ctx, dir);
+
+  const txnCountBefore = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_ask").call({
+      record: "notebook", seat: "cc/asker", reply: openingReply,
+      question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"],
+    }, ctx),
+    /ask: reply branches a margin question, which needs its thread — pass thread too, or drop reply\./,
+  );
+  assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing");
+});
+
 // ── Task 5 (margin-questions spec §3/§4): zettel_rule's reply-grain arm — a tick by turn
 // handle + ordinal, minting a branched ruling turn that summons the asker. `threadFixture`
 // (above) mints the thread; `zettel_ask {thread}` mints the question turn to rule on.
@@ -2316,6 +2340,35 @@ test("zettel_rule reply form: an already-decided question refuses naming the ear
     new RegExp(`rule: this question was decided by ${rulingHandle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}; later turns are dissent — reply instead`),
   );
   assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing beyond the ask and the first ruling");
+});
+
+// Final review wave, Minor #4(a) (house law: absence refuses, never substitutes): passing
+// `option` alongside a BODY block handle used to fall straight through to the unchanged body
+// form, silently ignoring `option` — a caller who meant the margin form (a reply= handle) but
+// pasted a block handle by mistake got body-form behaviour with no signal anything was dropped.
+test("zettel_rule: a BLOCK handle plus `option` refuses by name instead of silently ignoring option", async () => {
+  const held = tmp("tools-rule-block-plus-option-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "cc/asker", question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"],
+  }, ctx)) as { asked: string; options: string[] };
+
+  const dir = join(held, "notebook.zettel");
+  const txnCountBefore = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_rule").call({
+      record: "notebook", seat: "julian", handle: asked.options[0]!, option: 0,
+    }, ctx),
+    new RegExp(
+      `rule: option names a margin ordinal, and ${asked.options[0]!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ` +
+      "is a body block — pass a reply= handle for a margin ruling, or drop option\\.",
+    ),
+  );
+  assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing");
 });
 
 // ── Task 6 (margin-questions spec §4, "a ruled question freezes"): the freeze lives in

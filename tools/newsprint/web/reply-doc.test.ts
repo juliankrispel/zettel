@@ -51,6 +51,32 @@ test("saved reply blocks seed and leave the browser editor structurally", () => 
   )).toBe(true);
 });
 
+// Final review wave, Important #1/#2: `ordinal` (ruling) and `recommended` (option) are
+// block-level marks exactly like `lang`/`checked` (comments.ts's blockKindMarks) -- the browser
+// editor's local Doc round-trip must carry them the same way, or a legal edit of a question/
+// ruling turn silently drops the field it read in with.
+test("a ruling's ordinal and an option's recommended flag survive the browser editor round-trip", () => {
+  const saved: ReplyBlock[] = [
+    { text: "Ship now, or wait?", marks: [], kind: "question" },
+    { text: "Ship now", marks: [], kind: "option" },
+    { text: "Wait", marks: [], kind: "option", recommended: true },
+  ];
+  const draft = replyBlocksToDoc(saved, "draft/local");
+  expect(replyBlocksFromDoc(draft)).toEqual([
+    { text: "Ship now, or wait?", spans: [], kind: "question" },
+    { text: "Ship now", spans: [], kind: "option" },
+    { text: "Wait", spans: [], kind: "option", recommended: true },
+  ]);
+
+  const ruling: ReplyBlock[] = [
+    { text: "Wait", marks: [], kind: "ruling", ordinal: 1, objects: [{ offset: 0, seat: "cc/asker" }] },
+  ];
+  const rulingDraft = replyBlocksToDoc(ruling, "draft/local");
+  expect(replyBlocksFromDoc(rulingDraft)).toEqual([
+    { text: "Wait", spans: [], kind: "ruling", ordinal: 1, objects: [{ offset: 0, seat: "cc/asker" }] },
+  ]);
+});
+
 test("browser draft ids are source-only; one reply transaction clone-and-remints every run", () => {
   const client = new Client("writer", HELLO_WORLD_BASE, []);
   const { handle } = client.comment(1, 6, "test", 1000);

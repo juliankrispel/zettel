@@ -72,7 +72,15 @@ export const renderReplyBlocks = (blocks: readonly ReplyBlock[]): string => {
       // has that context.
       case "question": lines.push(body); break;
       case "option": lines.push(`  - ${body}${block.recommended === true ? " (recommended)" : ""}`); break;
-      case "ruling": lines.push(`ruled: "${block.text}" (option ${block.ordinal})`); break;
+      // The fold quarantines a ruling whose ordinal isn't a readable non-negative integer out of
+      // the candidate set entirely (question-card.ts's `hasReadableOrdinal`) -- it never decides
+      // a card. This reader must not fabricate an `(option undefined)` clause for exactly that
+      // block: same shape, same distrust.
+      case "ruling": lines.push(
+        Number.isInteger(block.ordinal) && (block.ordinal as number) >= 0
+          ? `ruled: "${block.text}" (option ${block.ordinal})`
+          : `ruled: "${block.text}"`,
+      ); break;
       default: { const unhandled: never = block.kind; throw new Error(`render reply: unhandled block kind ${String(unhandled)}`); }
     }
   });

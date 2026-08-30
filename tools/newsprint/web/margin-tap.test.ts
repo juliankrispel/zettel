@@ -21,8 +21,7 @@ import { doc, marker, pid, serialize, type Allocator } from "@zettel/model";
 import { createEditor } from "@zettel/editor";
 import { isBodyBlock, questionCardOf, readThreads, RulingRefusedError, type ReplyInputBlock } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "@zettel/collaboration";
-import { nextCounterFor } from "@zettel/collaboration";
+import { Client, nextCounterFor } from "@zettel/collaboration";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-render.ts";
 

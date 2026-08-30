@@ -418,20 +418,20 @@ export const createWriter = (deps: WriteDeps): Writer => {
       // (mcp-tools.ts) already keeps.
       const threadRow = readThreads(client.doc).find((t) => t.handle === threadHandle);
       if (threadRow === undefined) {
-        throw new RulingRefusedError("rule: this thread was removed from this record — nothing was written.");
+        throw new RulingRefusedError("rule: this thread was removed from this record. Nothing was written.");
       }
       const turn = threadRow.replies.find((r) => r.handle === questionHandle);
       if (turn === undefined) {
-        throw new RulingRefusedError("rule: this question turn was removed from this record — nothing was written.");
+        throw new RulingRefusedError("rule: this question turn was removed from this record. Nothing was written.");
       }
       if (turn.blocks[0]?.kind !== "question") {
-        throw new RulingRefusedError(`rule: ${questionHandle} is not a question turn — nothing was written.`);
+        throw new RulingRefusedError(`rule: ${questionHandle} is not a question turn. Nothing was written.`);
       }
       const slate = turn.blocks.filter((b) => b.kind === "option");
       if (!Number.isInteger(ordinal) || ordinal < 0 || ordinal >= slate.length) {
         throw new RulingRefusedError(
-          `rule: option ${ordinal} is out of range — this question has ${slate.length} option(s), ` +
-          `nothing was written.`,
+          `rule: option ${ordinal} is out of range — this question has ${slate.length} option(s). ` +
+          "Nothing was written.",
         );
       }
       const card = questionCardOf(threadRow, turn);

@@ -121,6 +121,31 @@ test("a ruling whose quote no longer matches the slate at its ordinal draws the 
 // wins the paint ... Later rulings render as ordinary branch replies, dissent stays visible, the
 // card does not flicker"). It never gets the drift treatment -- it never won a paint to drift
 // away from -- and the card's own `decided` state still comes from the FIRST ruling.
+// Final review wave, Important #1: the Edit pencil throws uncaught on save for a ruling turn
+// (comments.ts's "a ruling names its option by ordinal" refusal, because the round-trip in
+// reply-doc.ts used to drop `ordinal`). The fix is to never offer the pencil on a ruling turn at
+// all -- a ruling is a decision, not prose; dissent (a later ruling) is the correction mechanism,
+// not an in-place edit (spec §4). An ordinary own turn is unaffected.
+test("a ruling turn authored by the reading seat renders no edit affordance; an ordinary own turn still does", () => {
+  const c = seatFixture();
+  const nextTime = timeSeq();
+  const b = c.comment(1, 7, "test", nextTime()).handle;
+  c.replyBlocks(b, [q("Ship now, or wait?"), opt("Ship now"), opt("Wait", true)], "julian", nextTime());
+  const qHandle = lastReplyHandle(c, b);
+  c.replyBlocks(b, [ruling("Wait", 1)], "julian", nextTime(), qHandle);
+
+  const { host, pane } = onePaneHost();
+  renderPane({ view: viewOf(c, b), paneEl: pane, agent: "julian", onReact: () => {}, ...noop });
+
+  const questionTurn = host.querySelector<HTMLElement>(`[data-reply="${qHandle}"]`)!;
+  const rulingHandle = viewOf(c, b).thread.replies.at(-1)!.handle;
+  const rulingTurn = host.querySelector<HTMLElement>(`[data-reply="${rulingHandle}"]`)!;
+
+  expect(questionTurn.querySelector("[aria-label='Edit reply']"), "an ordinary own turn still offers edit").not.toBe(null);
+  expect(rulingTurn.querySelector("[aria-label='Edit reply']"), "a ruling is a decision, not prose").toBe(null);
+  expect(rulingTurn.querySelector("[aria-label='Retract reply']"), "retract still applies to a ruling").not.toBe(null);
+});
+
 test("a second, later ruling on the same question is dissent: its own .margin-ruling draws no drift, and the card stays decided by the first", () => {
   const c = seatFixture();
   const nextTime = timeSeq();

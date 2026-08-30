@@ -282,12 +282,15 @@ const TurnView = ({ reply, opts, arriving, pointsAt, thread }: {
           onClick={() => opts.onReplyTarget?.(reply.handle)}
         >Reply</TextControl>}
         {opts.agent !== undefined && reply.author === opts.agent && <>
-          <IconButton
+          {/* A ruling is a decision, not prose (spec §4): its correction mechanism is a later
+              ruling read as dissent, never an in-place edit of the decision itself. Retract
+              still applies -- withdrawing a ruling is different from rewriting what it said. */}
+          {reply.blocks[0]?.kind !== "ruling" && <IconButton
             className="turn-control is-icon"
             label="Edit reply"
             icon="edit"
             onClick={() => opts.onEdit?.(reply.handle)}
-          />
+          />}
           <IconButton
             className="turn-control is-icon"
             label="Retract reply"

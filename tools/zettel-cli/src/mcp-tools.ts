@@ -685,6 +685,18 @@ export const zettelTools = (
           );
         }
 
+        // Final review wave, Minor #4(a) (house law: absence refuses, never substitutes):
+        // `option` only means anything alongside a margin (reply=) handle -- above, `peek`
+        // already proved this handle is not one. Falling through to the body form here would
+        // silently ignore a caller-supplied `option`, which is exactly the class this refusal
+        // closes.
+        if (optionArg !== undefined) {
+          throw new Error(
+            `rule: option names a margin ordinal, and ${handle} is a body block — pass a ` +
+            "reply= handle for a margin ruling, or drop option.",
+          );
+        }
+
         // BODY FORM (unchanged).
         const option = requireBlock(c.doc, dir, handle, "rule");
         const question = requireQuestionParent(c.doc, option);
@@ -739,6 +751,12 @@ export const zettelTools = (
       }
       const threadArg = args["thread"];
       const replyArg = args["reply"];
+      // Final review wave, Minor #4(b) (house law: absence refuses, never substitutes): `reply`
+      // only means anything alongside `thread` -- without it, the call used to fall through to
+      // BODY MODE, silently ignoring `reply` rather than minting the branch the caller asked for.
+      if (typeof replyArg === "string" && replyArg !== "" && !(typeof threadArg === "string" && threadArg !== "")) {
+        throw new Error("ask: reply branches a margin question, which needs its thread — pass thread too, or drop reply.");
+      }
       return withLock(dir, () => {
         const { client: c, txns, unverified } = clientFor(dir, seat);
 
