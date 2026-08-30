@@ -18,10 +18,23 @@ export interface QuestionCard {
   readonly decided: QuestionCardDecision | null;
 }
 
+// A ruling block's `ordinal` is READABLE iff it is a non-negative integer. `blockClaims`
+// (comments.ts) only sets `ordinal` at all when the underlying mark's value is `typeof ===
+// "number"`, so `undefined`, a non-integer, or a negative number all mean the same thing: this
+// block's ordinal claim cannot be trusted to name an option. `validateReplyBlocks` refuses every
+// such shape at the canonical door, so this is unreachable through `buildReplyRich` — it exists
+// for a write that bypassed the door (a hostile or corrupted mark), which is the class this
+// package quarantines rather than guesses at (`branches.ts`'s `rootOf`: "quarantine, never drop,
+// never guess"). See `question-card.test.ts`'s "(quarantine)" case for how one is constructed.
+const hasReadableOrdinal = (r: Reply): boolean =>
+  typeof r.blocks[0]?.ordinal === "number" && Number.isInteger(r.blocks[0].ordinal) && r.blocks[0].ordinal >= 0;
+
 // Every LIVE reply in `thread` that is a ruling branched onto `turn`: its `inReplyTo` names
 // `turn.handle` and RESOLVES there (spec §4 — a ruling targets the question turn itself, so a
 // "missing"/"retracted" classification means it is not naming this turn at all, or is naming a
-// turn this slot no longer holds live), its first block is kind `ruling`, and the reply itself is
+// turn this slot no longer holds live), its first block is kind `ruling` with a READABLE ordinal
+// (see `hasReadableOrdinal` — a ruling this slot cannot even name an option for is quarantined
+// out of the candidate set here, not defaulted to option 0 downstream), and the reply itself is
 // not retracted (`!deleted` — a retracted ruling renders as an ordinary dead branch turn, never a
 // decider).
 //
@@ -39,7 +52,8 @@ export const rulingsTargeting = (thread: Thread, turn: Reply): readonly Reply[] 
     !r.deleted &&
     r.inReplyTo?.state === "resolved" &&
     r.inReplyTo.value === turn.handle &&
-    r.blocks[0]?.kind === "ruling");
+    r.blocks[0]?.kind === "ruling" &&
+    hasReadableOrdinal(r));
 
 /** null when `turn` is not a question turn (blocks[0].kind !== "question"). */
 export const questionCardOf = (thread: Thread, turn: Reply): QuestionCard | null => {
@@ -56,7 +70,7 @@ export const questionCardOf = (thread: Thread, turn: Reply): QuestionCard | null
   if (ruling === undefined) return { question, options, decided: null };
 
   const block = ruling.blocks[0]!; // kind "ruling" per rulingsTargeting's filter
-  const ordinal = block.ordinal ?? 0; // validateReplyBlocks requires an integer ordinal on every ruling block
+  const ordinal = block.ordinal!; // hasReadableOrdinal (inside rulingsTargeting) already proved this is a non-negative integer
   const quote = block.text;
   // LAW (spec §4): the quote outranks the ordinal. Render from the ruling's own quoted text,
   // always; only the honesty flag depends on whether that quote still matches the current slate

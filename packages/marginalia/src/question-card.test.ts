@@ -1,6 +1,10 @@
-import { apply, arrayStore, createAllocator, marker, text, type Doc } from "@zettel/model";
 import {
-  buildComment, buildReplyRich, buildRetractReply, readThreads, type Reply, type ReplyInputBlock,
+  addMark, apply, arrayStore, createAllocator, marker, offsetOf, parsePositionId, pid, requireIsland,
+  serializePositionId, text, turnInto, tx, type Doc,
+} from "@zettel/model";
+import {
+  buildComment, buildReplyRich, buildRetractReply, IN_REPLY_TO_MARK, readThreads,
+  type Reply, type ReplyInputBlock,
 } from "./comments.js";
 import { questionCardOf, rulingsTargeting } from "./question-card.js";
 import { describe, expect, test } from "vitest";
@@ -32,6 +36,13 @@ const lastReply = (doc: Doc, handle: string): Reply => {
   const t = thread(doc, handle);
   return t.replies[t.replies.length - 1]!;
 };
+
+// Test-only seam for the two hostile fixtures below, mirroring branches-fixture.ts's own
+// `bodySlotOf`: resolve a thread's body slot the way `bodyDocOf` (comments.ts, not exported)
+// resolves it, so a raw op can be minted directly on it -- the same route a hostile/corrupted
+// write, or a forged claim from before this thread's own reply kinds existed, would take.
+const bodySlotOf = (d: Doc, threadHandle: string): Doc =>
+  requireIsland(d, parsePositionId(threadHandle)).island.slots["body"]!;
 
 test("(a) a plain turn is not a question card: null", () => {
   const seeded = seedThread();
@@ -178,6 +189,85 @@ test("(f) a retracted ruling does not decide", () => {
   expect(rulingsTargeting(t, turn)).toEqual([]);
   const card = questionCardOf(t, turn);
   expect(card!.decided).toBeNull();
+});
+
+// Fix round (reviewer's Important, self-flagged in the original report): a ruling whose ordinal
+// cannot be read must be quarantined out of the candidate set, never defaulted to option 0.
+// Unreachable through `buildReplyRich` (validateReplyBlocks refuses every such shape), so this
+// forges the block the way a hostile or corrupted write would -- a legal plain reply, branched
+// onto the question turn, whose marker is then RE-TYPED to "ruling" via a raw `turnInto`, with
+// no `ordinal` mark ever added.
+test("(quarantine) a ruling with an unreadable (missing) ordinal does not decide; the NEXT valid ruling does", () => {
+  const seeded = seedThread();
+  const qAlloc = createAllocator("asker");
+  const blocks = [q("Ship now, or wait?"), opt("Ship now"), opt("Wait", true)];
+  let doc = apply(seeded.doc, buildReplyRich(seeded.doc, "asker", qAlloc, seeded.handle, blocks));
+  const turnHandle = lastReply(doc, seeded.handle).handle;
+
+  // A legal plain reply, branched onto the question turn -- so far nothing a hostile write needed.
+  const forgedAlloc = createAllocator("mallory");
+  doc = apply(doc, buildReplyRich(doc, "mallory", forgedAlloc, seeded.handle, [{ text: "gotcha", spans: [] }], turnHandle));
+  const forgedHandle = lastReply(doc, seeded.handle).handle;
+
+  // Now the hostile part: force this marker's block type to "ruling" directly, bypassing
+  // `blockKindMarks`'s pairing with an `ordinal` mark entirely.
+  const slot = bodySlotOf(doc, seeded.handle);
+  const path = [{ islandId: parsePositionId(seeded.handle), slotId: "body" }];
+  const retype = turnInto(slot, parsePositionId(forgedHandle), "ruling", forgedAlloc.alloc(1)[0]!, path);
+  doc = apply(doc, tx({ origin: "hostile-retype", agent: "mallory" }, retype));
+
+  // A genuinely valid ruling, minted normally, branched onto the same turn AFTER the forged one.
+  const rAlloc = createAllocator("ruler");
+  doc = apply(doc, buildReplyRich(doc, "ruler", rAlloc, seeded.handle, [ruling("Wait", 1)], turnHandle));
+
+  const t = thread(doc, seeded.handle);
+  const turn = t.replies.find((r) => r.handle === turnHandle)!;
+
+  // Fixture sanity: the forged block really does read back as kind "ruling" with no ordinal.
+  const forged = t.replies.find((r) => r.handle === forgedHandle)!;
+  expect(forged.blocks[0]!.kind).toBe("ruling");
+  expect(forged.blocks[0]!.ordinal).toBeUndefined();
+
+  expect(rulingsTargeting(t, turn).map((r) => r.handle)).not.toContain(forgedHandle);
+  const card = questionCardOf(t, turn);
+  expect(card!.decided).not.toBeNull();
+  expect(card!.decided!.by).toBe("ruler");        // the valid ruling decides, not a guessed option 0
+  expect(card!.decided!.ordinal).toBe(1);
+});
+
+// Reviewer's Minor: pin `rulingsTargeting`'s `state === "resolved"` predicate directly, so a
+// future loosening of it (e.g. accepting "missing") goes red. A ruling whose in-reply-to claim
+// names a handle this thread NEVER held classifies as "missing" (comments.ts's `InReplyTo`,
+// spec §4) -- constructed the same way `branches-fixture.ts`'s `mintRawInReplyTo` does, inlined
+// here since that helper lives in the branches tests' own fixture module.
+test("(g) a ruling whose reference is 'missing' (names no boundary this thread ever held) does not decide", () => {
+  const seeded = seedThread();
+  const qAlloc = createAllocator("asker");
+  const blocks = [q("Ship now, or wait?"), opt("Ship now"), opt("Wait", true)];
+  let doc = apply(seeded.doc, buildReplyRich(seeded.doc, "asker", qAlloc, seeded.handle, blocks));
+  const turnHandle = lastReply(doc, seeded.handle).handle;
+
+  // A valid ruling block, minted with NO in-reply-to at all (top-level).
+  const rAlloc = createAllocator("ruler");
+  doc = apply(doc, buildReplyRich(doc, "ruler", rAlloc, seeded.handle, [ruling("Wait", 1)]));
+  const rulingHandle = lastReply(doc, seeded.handle).handle;
+
+  // A raw in-reply-to claim naming a handle this thread never held -- the "missing" state.
+  const slot = bodySlotOf(doc, seeded.handle);
+  const off = offsetOf(slot, parsePositionId(rulingHandle))!;
+  const path = [{ islandId: parsePositionId(seeded.handle), slotId: "body" }];
+  const bogus = serializePositionId(pid("nobody", 999));
+  const forgedRef = addMark(slot, off, off + 1, IN_REPLY_TO_MARK, rAlloc.alloc(1)[0]!, bogus, path);
+  doc = apply(doc, tx({ origin: "hostile-in-reply-to", agent: "ruler" }, forgedRef));
+
+  const t = thread(doc, seeded.handle);
+  const turn = t.replies.find((r) => r.handle === turnHandle)!;
+
+  const forged = t.replies.find((r) => r.handle === rulingHandle)!;
+  expect(forged.inReplyTo?.state).toBe("missing"); // fixture sanity
+
+  expect(rulingsTargeting(t, turn)).toEqual([]);
+  expect(questionCardOf(t, turn)!.decided).toBeNull();
 });
 
 describe("default reading (showDeleted omitted) agrees", () => {
