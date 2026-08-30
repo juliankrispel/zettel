@@ -124,6 +124,7 @@ import { installThemeControl } from "./theme.ts";
 import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
 import { actInk, createChangesLedger, createChangesView, createInkCache, type ActInk, type ChangeAct } from "./changes.ts";
 import type { ChangesPaneHandlers, ChangesPaneState } from "./changes-pane.tsx";
+import { rememberLastRecord } from "./last-record.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -161,18 +162,21 @@ if (AGENT === null) {
 }
 // THE LEDGER KEYS ON THE DOCUMENT'S NAME, NOT ITS URL. `?doc=` is gone -- it went with the seat
 // claim it used to prove -- and the obvious replacement, this page's own base, carries the PORT.
-// The server binds an ephemeral port, so its origin changes every time it restarts, and a key
-// containing the port would silently hand every document a fresh ledger on each restart: read
-// marks quietly reappearing as unread, with nothing on screen to say why.
+// Until 2026-08-30 the server bound an ephemeral port, so its origin changed every time it
+// restarted, and a key containing the port would silently hand every document a fresh ledger on
+// each restart: read marks quietly reappearing as unread, with nothing on screen to say why. As
+// of 2026-08-30 the port is stable (9388, docs/records-and-repos.zettel "rung zero" -- the
+// front-door slice) -- the old claim was reasonable and is superseded, which is different from
+// being wrong.
 //
-// The name is the stable part. It is derived from the roots rather than from the port, which is
-// exactly the property the shelf exists to give it, and it is unique per document on one server --
-// which is all this key has ever needed to be.
+// The name is the stable part regardless. It is derived from the roots rather than from the
+// origin, which is exactly the property the shelf exists to give it, and it is unique per
+// document on one server -- which is all this key has ever needed to be.
 //
-// (Reader-local storage is per browser ORIGIN, so an ephemeral port already costs this page its
-// localStorage across a restart. That is a separate consequence of the port ruling, noted where
-// someone will find it; keying on the name is still right, because it is the half of the problem
-// this file can actually fix.)
+// (Reader-local storage is per browser ORIGIN. Before 2026-08-30 an ephemeral port cost this page
+// its localStorage across every restart -- a separate consequence of the same port ruling, noted
+// where someone would find it. That cost is gone now the origin is stable; keying on the name is
+// still right, because "unique per document" was always the reason, not "survives a restart".)
 const ATTENTION_RECORD = location.pathname.replace(/^\/+|\/+$/g, "");
 
 // WHERE THIS RECORD LIVES ON DISK -- ASKED, NOT PASSED -- AND THE SAME ANSWER BUILDS THE SHELF.
@@ -2618,6 +2622,11 @@ const load = async (): Promise<void> => {
     restore: requestPassageRestore,
   });
   passageHash.start();
+
+  // The front door's redirect reads this on the NEXT visit to `/`. Last, because every refusal
+  // above throws before reaching here -- a boot that did not finish mounting must not be
+  // remembered as the record to reopen.
+  rememberLastRecord(localStorage, ATTENTION_RECORD);
 };
 
 // A bootstrap failure gets the SAME visible surface rather than a blank page and a console

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -134,4 +134,63 @@ test("prefersHtml answers on an explicit text/html and on nothing else", () => {
   // The one thing a caller can say that explicitly REFUSES html. Getting html anyway would be
   // worse than never negotiating at all.
   assert.equal(prefersHtml("text/html;q=0,application/json"), false, "q=0 is a refusal, not a preference");
+});
+
+test("the door and the surface agree on the last-record key", async () => {
+  const { LAST_RECORD_KEY: butlerKey } = await import("../src/front-door.ts");
+  const { LAST_RECORD_KEY: newsprintKey } = await import("../../newsprint/web/last-record.ts");
+  assert.equal(butlerKey, newsprintKey);
+});
+
+// ── The door wears newsprint's clothes, and these two gates are why that is safe ───────────────
+//
+// Restored from the retired shelf-page.test.ts (git show be1301a0^) and adapted to the front
+// door, which inherited the same by-value copy this pair used to guard: the page carries its
+// palette and its theme preflight BY VALUE rather than linking the editor's stylesheet, because
+// the chrome is served per document and the door must survive a surface that is broken or
+// unbuilt. A copy with nothing watching it is a lookalike that drifts on the first retune; these
+// fail when it does, and name the file to change.
+
+const readSrc = (...parts: readonly string[]): string =>
+  readFileSync(join(import.meta.dirname, "..", ...parts), "utf8");
+
+/** The `--name: value` pairs of one `:root` block, given the exact selector that opens it. */
+const tokensIn = (source: string, selector: string): Map<string, string> => {
+  const at = source.indexOf(selector);
+  assert.notEqual(at, -1, `no ${selector} block — this gate cannot check what it cannot find`);
+  const block = source.slice(at, source.indexOf("}", at));
+  const out = new Map<string, string>();
+  for (const [, name, value] of block.matchAll(/--([\w-]+):\s*([^;]+);/g)) out.set(name!, value!.trim());
+  return out;
+};
+
+test("the front door is painted in newsprint's own palette, not an approximation of it", () => {
+  const css = readSrc("..", "newsprint", "web", "newsprint.css");
+  const door = readSrc("src", "front-door.ts");
+  for (const selector of [":root {", ':root[data-color-scheme="dark"] {']) {
+    const theirs = tokensIn(css, selector);
+    const ours = tokensIn(door, selector);
+    assert.ok(ours.size >= 5, `the door must actually define tokens in ${selector}, found ${ours.size}`);
+    for (const [name, value] of ours) {
+      assert.equal(
+        value, theirs.get(name),
+        `--${name} in ${selector} has drifted from newsprint.css. The door copies that palette by ` +
+        "value (tools/butler/src/front-door.ts); update the copy, or stop claiming it is the same design.",
+      );
+    }
+  }
+});
+
+test("the front door resolves the reader's theme from the same key the editor writes", () => {
+  // localStorage is per ORIGIN and every document here shares one, so a reader who chose dark in a
+  // document must get a dark door. A different key would silently give them the default forever.
+  const door = readSrc("src", "front-door.ts");
+  const editor = readFileSync(
+    join(import.meta.dirname, "..", "..", "newsprint", "web", "index.html"), "utf8",
+  );
+  const key = /localStorage\.getItem\("([^"]+)"\)/;
+  const theirs = editor.match(key)?.[1];
+  assert.ok(theirs !== undefined, "the editor preflight no longer reads a storage key");
+  assert.equal(door.match(key)?.[1], theirs, "the door must read the key the editor writes");
+  assert.match(door, /dataset\.colorScheme = dark \? "dark" : "light"/, "and set the attribute the CSS keys on");
 });
