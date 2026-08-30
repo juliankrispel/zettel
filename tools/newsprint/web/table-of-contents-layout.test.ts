@@ -168,6 +168,16 @@ test("collapsing contents keeps the ticks and drops only the words", () => {
   // 109px column, which is a pane rather than a rail.
   expect(css).toMatch(/--contents-collapsed-width:\s*3rem;/);
 
+  // FOLDING GIVES THE ROOM BACK, which it did not for three builds. `--measure-pad-left` takes
+  // the widest of three occupants and the attribution-lane arm won whether or not the outline was
+  // there, so folding shrank the rail and moved the prose nowhere -- measured, 318px of blank
+  // paper to the left of the folded ticks. The folded gutter is the fold plus its gap, and
+  // nothing else.
+  expect(collapsed, "the fold must restate the gutter, not inherit it")
+    .toMatch(/--measure-pad-left:\s*max\(/s);
+  expect(collapsed, "and must not keep reserving the lane it is not using")
+    .not.toMatch(/--zattrib-lane/);
+
   // Nothing may hide the outline on the fold. Stated as an absence because that is the shape the
   // defect had -- one `display: none` under this selector, and every rule below it was moot.
   expect(css, "the folded rail is small, not gone")
