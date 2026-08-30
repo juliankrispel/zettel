@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Client, classifyRecord, foundingTxnFile, loadDoc, parseAnyTxn, recordIdOf, txnFromJson, type TxnFile,
+  Client, classifyRecord, foundingTxnFile, loadDoc, parseAnyTxn, recordIdOf, txnFromJson,
+  type InputBlockSpec, type TxnFile,
 } from "@zettel/collaboration";
 import { readThreads, seatsInDoc } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
@@ -644,6 +645,86 @@ export const zettelTools = (
         }, "rule/mcp", Date.now());
         writeAtDoor(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, txns, identity, sync);
         return receipt({ ruled: option.handle, question: question.handle, thread, decidedFor: asker }, unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_ask",
+    description:
+      "Pose a tickable question card: a question block with nested option blocks, marked " +
+      "kind=question, optionally with one option marked as the asker's recommendation. Readers " +
+      "answer by tapping an option in the editor or with zettel_rule — either way the ruling " +
+      "decides the card and summons the asker.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: { type: "string" },
+        question: { type: "string", description: "the question, one sentence" },
+        options: { type: "array", items: { type: "string" }, description: "the choices; two to four is the house style" },
+        recommended: { type: "number", description: "0-based index of the asker's recommended option" },
+        seat: { type: "string" },
+      },
+      required: ["record", "question", "options", "seat"],
+    },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const question = asString(args, "question");
+      const seat = asString(args, "seat");
+      if (question.trim() === "") throw new Error("ask: the question text is empty");
+      const rawOptions = args["options"];
+      if (!Array.isArray(rawOptions) || rawOptions.length === 0 || !rawOptions.every((o): o is string => typeof o === "string" && o.trim() !== "")) {
+        throw new Error("ask: options is an array of non-empty strings");
+      }
+      if (rawOptions.length < 2) throw new Error("ask: a question offers at least two options — one choice is not a question");
+      const recommended = args["recommended"];
+      if (recommended !== undefined && (typeof recommended !== "number" || !Number.isInteger(recommended) || recommended < 0 || recommended >= rawOptions.length)) {
+        throw new Error(`ask: recommended names an option by 0-based index (0..${rawOptions.length - 1})`);
+      }
+      return withLock(dir, () => {
+        const { client: c, txns, unverified } = clientFor(dir, seat);
+        // The SAME structured shape the editor's /question command and the CLI's `append
+        // --blocks` seed (question-card.e2e.ts): a list-item carrying the question, a nested
+        // list of option list-items — the two-hop chain `zettel_rule`'s requireQuestionParent
+        // (above) walks back up. Labels resolve within this write and are never stored.
+        const blocks: InputBlockSpec[] = [
+          { kind: "list", id: "Q-LIST", text: "", spans: [] },
+          { kind: "list-item", id: "Q", parent: "Q-LIST", text: question, spans: [] },
+          { kind: "list", id: "OPTS", parent: "Q", text: "", spans: [] },
+          ...rawOptions.map((text) => ({ kind: "list-item", parent: "OPTS", text, spans: [] })),
+        ];
+        const file = c.appendBlocks(blocks, undefined, undefined, "ask/mcp", Date.now());
+        writeAtDoor(dir, file, seat, txns, identity, sync);
+        // Read the minted blocks back by ordered text match: the question block is emitted
+        // before its options, and duplicate option texts resolve sequentially.
+        const readings = createdBlockHandles(c.doc, file.json)
+          .map((h) => blockReading(c.doc, h))
+          .filter((r): r is BlockReading => r !== null);
+        const qIdx = readings.findIndex((r) => r.text === question);
+        if (qIdx === -1) throw new Error("ask: could not read back the question block this write just minted");
+        const qBlock = readings[qIdx]!;
+        const optionHandles: string[] = [];
+        let cursor = qIdx + 1;
+        for (const optText of rawOptions) {
+          const idx = readings.findIndex((r, i) => i >= cursor && r.text === optText);
+          if (idx === -1) throw new Error("ask: could not read back an option block this write just minted");
+          optionHandles.push(readings[idx]!.handle);
+          cursor = idx + 1;
+        }
+        // The kind=question mark is what makes the structure a CARD — rule's own gate refuses
+        // an unmarked chain, and the browser renders the tap buttons off the same mark.
+        writeAtDoor(dir, c.setMarkerMark(qBlock.markerOffset, "kind", "question", "ask/mcp", Date.now()), seat, txns, identity, sync);
+        let recommendedHandle: string | undefined;
+        if (typeof recommended === "number") {
+          const optReading = blockReading(c.doc, optionHandles[recommended]!);
+          if (optReading === null) throw new Error("ask: could not re-read the recommended option after marking the question");
+          writeAtDoor(dir, c.setMarkerMark(optReading.markerOffset, "recommended", true, "ask/mcp", Date.now()), seat, txns, identity, sync);
+          recommendedHandle = optReading.handle;
+        }
+        return receipt({
+          asked: qBlock.handle,
+          options: optionHandles,
+          ...(recommendedHandle === undefined ? {} : { recommended: recommendedHandle }),
+        }, unverified);
       });
     },
   },

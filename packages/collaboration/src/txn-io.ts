@@ -127,7 +127,8 @@ export const envelopeOf = (
   ops: txn.ops,
 });
 
-// The Transaction the model's apply/rebase consume.
+// The Transaction the model's apply/rebase consume. Takes only the fields it reads, so both
+// envelope dialects (tv:0, and identity.ts's signed tv:1) can pass through one door.
 export const txnOf = (env: Pick<TxnEnvelope, "ops" | "meta">): Transaction => ({ ops: env.ops, meta: env.meta });
 
 // Format a counter range token (matches the butler filename's <counter-range>).

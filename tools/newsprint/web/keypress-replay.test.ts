@@ -53,13 +53,13 @@ const mountLikeMain = (docSeed: Doc, files: readonly { name: string; json: strin
   seatsInRecord.add("julian");
   let rosterSeats: readonly string[] = [];
   let cachedMentionable: readonly string[] = [];
-  let cachedMenuSeats = mentionableFrom(rosterSeats, [], "julian");
+  let cachedMenuSeats = mentionableFrom(rosterSeats, [], seatsFromEnvelopes(seatsInRecord), "julian");
   cachedMentionable = [...new Set([...rosterSeats, ...seatsFromEnvelopes(seatsInRecord)])].sort();
 
   const recomputeMentionSeats = (): void => {
     const inDoc = seatsFromEnvelopes(seatsInRecord);
     cachedMentionable = [...new Set([...rosterSeats, ...inDoc])].sort();
-    cachedMenuSeats = mentionableFrom(rosterSeats, [], "julian");
+    cachedMenuSeats = mentionableFrom(rosterSeats, [], inDoc, "julian");
     composer.refreshMentions();
   };
 

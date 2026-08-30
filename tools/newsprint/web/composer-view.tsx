@@ -91,7 +91,7 @@ const MentionMenu = ({ snapshot, onPick }: {
       className={`${index === snapshot.active ? "active " : ""}${seat.present ? "present" : ""}`.trim()}
       role="option"
       aria-selected={index === snapshot.active}
-      aria-label={seat.present ? `${seat.seat} - here now` : `${seat.seat} - working`}
+      aria-label={seat.present ? `${seat.seat} - here now` : `${seat.seat} - away`}
       key={seat.seat}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onPick(seat.seat)}

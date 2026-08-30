@@ -6,14 +6,17 @@ export interface MentionableSeat {
 export const initialOf = (seat: string): string =>
   (seat.split("/").at(-1)?.[0] ?? seat[0] ?? "?").toUpperCase();
 
-// The @ menu lists seats on the butler roster plus seats with a live working claim.
+// The @ menu lists seats on the butler roster, seats with a live working claim, and seats that
+// have written in the record — the same authors the send-time tokenizer already honours, so a
+// seat is never mentionable-but-undiscoverable (an MCP-side collaborator holds no connection).
 export const mentionableFrom = (
   roster: readonly string[],
   working: readonly string[],
+  authors: readonly string[],
   self: string,
 ): readonly MentionableSeat[] => {
   const present = new Set(roster);
-  return [...new Set([...roster, ...working])]
+  return [...new Set([...roster, ...working, ...authors])]
     .filter((seat) => seat !== self)
     .map((seat) => ({ seat, present: present.has(seat) }))
     .sort((a, b) => Number(b.present) - Number(a.present) || a.seat.localeCompare(b.seat));

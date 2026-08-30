@@ -1114,7 +1114,7 @@ const recomputeMentionSeats = (): void => {
   const inDoc = seatsFromEnvelopes(seatsInRecord);
   const workingSeats = workingClaims.map((claim) => claim.seat);
   cachedMentionable = [...new Set([...rosterSeats, ...workingSeats, ...inDoc])].sort();
-  cachedMenuSeats = mentionableFrom(rosterSeats, workingSeats, AGENT);
+  cachedMenuSeats = mentionableFrom(rosterSeats, workingSeats, inDoc, AGENT);
   composer.refreshMentions();
 };
 

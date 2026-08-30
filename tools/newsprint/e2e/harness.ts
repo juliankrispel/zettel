@@ -85,11 +85,15 @@ export const waitFor = async (url: string, ms = 20_000): Promise<void> => {
 /**
  * Run the CLI inside a session's home.
  *
- * BOTH XDG dirs are redirected under `cwd`, and that is a containment rule rather than tidiness:
- * `XDG_CONFIG_HOME` keeps a fixture out of the developer's `seats.json`/`roots.json`, and
+ * ALL THREE XDG dirs are redirected under `cwd`, and that is a containment rule rather than
+ * tidiness: `XDG_CONFIG_HOME` keeps a fixture out of the developer's `seats.json`/`roots.json`,
  * `XDG_STATE_HOME` keeps it out of their `server.json` — which is the note that says where their
- * REAL running server is. Without the second one, any verb that falls through to discovery would
- * find the machine's live server and start reading and writing somebody's actual documents.
+ * REAL running server is — and `XDG_DATA_HOME` keeps it out of their held root and keystore
+ * (`~/.local/share/zettel/{held,keys}`, custody.ts/keystore.ts). Without the second one, any verb
+ * that falls through to discovery would find the machine's live server and start reading and
+ * writing somebody's actual documents; without the third, any birth through the custody door
+ * would land a record in the developer's REAL private custody, signed with a key minted into
+ * their real keystore.
  */
 export const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) =>
   spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
@@ -110,6 +114,9 @@ export const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {})
 const configHomeOf = (home: string): string => join(home, "xdg");
 const stateHomeOf = (home: string): string => join(home, "state");
 const dataHomeOf = (home: string): string => join(home, "data");
+
+/** The session's held root — where a birth through the custody door lands (custody.ts). */
+export const heldRootOf = (home: string): string => join(dataHomeOf(home), "zettel", "held");
 /** Where `zettel serve` writes down the address it landed on. See zettel-cli/src/discovery.ts. */
 const discoveryNoteOf = (home: string): string => join(stateHomeOf(home), "zettel", "server.json");
 
@@ -396,10 +403,7 @@ export const typeInto = async (page: Page, text: string, delayMs = 30): Promise<
 };
 
 export const waitUntilReady = async (page: Page): Promise<void> => {
-  await expect(page.locator("#booting")).toBeHidden().catch(async (error: unknown) => {
-    const alarm = await page.locator("#alarm").textContent();
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\nalarm: ${alarm}`);
-  });
+  await expect(page.locator("#booting")).toBeHidden();
   await expect
     .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
     .toBe(true);

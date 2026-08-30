@@ -10,13 +10,43 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.51.0 — New Document in Colophon
+## 0.53.0 — New Document in Colophon
 
 - Newsprint's masthead and the empty Colophon front door can now birth a signed, app-held record
   through the existing lifecycle route. The inline headline becomes its name; no filesystem path
   is chosen, and the browser lands in the new record ready to write.
 - A signed birth's key-loss receipt appears once below the new record's masthead and can be
   dismissed. The empty door still names `zettel init` as the terminal creation path.
+
+## 0.52.0
+
+- New MCP tool **`zettel_ask`**: an agent can pose a tickable question card — the same
+  card the editor's `/question` command makes (a `kind=question` block with nested options,
+  the asker's recommendation marked). Readers answer by tapping an option or with
+  `zettel_rule`; either way the ruling decides the card and summons the asker. Before this
+  the loop was one-directional: agents could *rule on* cards but never *pose* them — the
+  reply door refuses nesting, append speaks plain markdown, and the CLI's structured door
+  cannot write signed records — so an agent's question arrived as prose and the human typed
+  an answer at a card-shaped hole (testing-colophon Finding 4).
+
+## 0.51.0
+
+- The `@` menu offers the record's authors. It used to list only live connections and working
+  claims, so a seat that collaborates from outside the editor (MCP, CLI) was mentionable at
+  send time but undiscoverable by `@` — and a record whose other members were all such seats
+  gave `@` an empty menu. Authors now appear alongside live seats, absent ones unmarked by the
+  present dot; the absent row's screen-reader label says "away" (it said "working", which was
+  only true in the watcher-era world where absent implied a working claim).
+
+## 0.50.1
+
+- The editor opens signed records. A record born through the custody door (the MCP's
+  `zettel_create_record`, `POST /.well-known/zettel/records`) holds tv:1 envelopes, and the
+  page parsed every served transaction with the tv:0-only parser — so opening any such record
+  raised the NOT CONNECTED banner (`txn-io: unsupported txn format tv 1`) and locked the page
+  read-only. The page's read paths (load, live arrivals, attribution, the Changes ledger) now
+  speak both dialects, as the Client underneath them already did; verification still lives at
+  the host's door, never in the browser.
 
 ## 0.50.0 — Colophon: the front door
 

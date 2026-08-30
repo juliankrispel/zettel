@@ -23,22 +23,35 @@ test("mention matching filters, ranks full names and readable tails, and has no 
 });
 
 test("mentionableFrom lists roster seats alphabetically", () => {
-  const got = mentionableFrom(["cc/zeta", "advisor/board"], [], "julian");
+  const got = mentionableFrom(["cc/zeta", "advisor/board"], [], [], "julian");
   expect(got.map((seat) => seat.seat)).toEqual(["advisor/board", "cc/zeta"]);
   expect(got.every((seat) => seat.present)).toBe(true);
 });
 
 test("mentionableFrom keeps a working seat reachable after its watcher disconnects", () => {
-  expect(mentionableFrom(["cc/live"], ["cc/working"], "julian")).toEqual([
+  expect(mentionableFrom(["cc/live"], ["cc/working"], [], "julian")).toEqual([
     { seat: "cc/live", present: true },
     { seat: "cc/working", present: false },
   ]);
 });
 
-test("mentionableFrom drops self and ignores record authorship", () => {
-  expect(mentionableFrom(["julian", "cc/newcomer"], [], "julian"))
+test("mentionableFrom offers record authors, absent unless live", () => {
+  // The ruling on testing-colophon Finding 3: a seat that has WRITTEN here is mentionable with
+  // autocomplete even when it holds no live connection and no working claim — an MCP-side
+  // collaborator must not be undiscoverable in its own record. Send-time already honoured
+  // authors; this makes the menu agree with it.
+  expect(mentionableFrom(["julian"], [], ["cc/scribe", "julian"], "julian")).toEqual([
+    { seat: "cc/scribe", present: false },
+  ]);
+  expect(mentionableFrom(["cc/scribe"], [], ["cc/scribe"], "julian")).toEqual([
+    { seat: "cc/scribe", present: true },
+  ]);
+});
+
+test("mentionableFrom drops self, even as a record author", () => {
+  expect(mentionableFrom(["julian", "cc/newcomer"], [], ["julian"], "julian"))
     .toEqual([{ seat: "cc/newcomer", present: true }]);
-  expect(mentionableFrom([], [], "julian")).toEqual([]);
+  expect(mentionableFrom([], [], [], "julian")).toEqual([]);
 });
 
 test("initialOf uses the readable seat tail", () => {
