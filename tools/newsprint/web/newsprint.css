@@ -2672,11 +2672,11 @@ body.is-left-collapsed #contents::after {
   right: calc((var(--zattrib-gap) + 1.4rem) * -1);
   width: 1px;
   height: 100dvh;
-  background: rgb(var(--ink-soft-rgb) / 0.16);
+  background: rgb(var(--ink-soft-rgb) / 0.28);
 }
 /* The chevron belongs at the head of the ticks it folds, not floating past their right edge.
    The general rule parks it just inside the outline's right edge, which is correct while the
-   outline is wide and wrong once it is a 4.5rem strip. */
+   outline is wide and lands 100px clear of the ticks once it is a 3rem strip. */
 body.is-left-collapsed #contents-toggle { left: var(--outline-left); }
 /* Dots in the folded rail, and only there: the responsive miniature has no lane to put one in.
    The COUNT stays hidden -- two digits do not fit beside a tick, and the dot already says the
@@ -2931,22 +2931,30 @@ body.is-resizing-pane {
 /* The fold at the top of a long thread. A control, not a caption: it says how many turns it is
    holding and opens them. Quiet on purpose -- it is the thing you scroll PAST to reach the turn
    that is waiting on you, and it should never compete with one. */
+/* THE SAME SLAB, IN THE SAME PANE. The resting reply field lost its fill for a reason that
+   applies here word for word: a wash inside a raised dock reads as a panel bolted into a panel,
+   and this one was a full-width block of it at the top of every long thread. What the control
+   owes the reader is a legible line saying how much is hidden and an obvious way to press it --
+   neither of which is the fill. A rule under the words does the separating; the words do the
+   rest, and answer the pointer themselves. */
 .turns-earlier {
   display: block;
   width: 100%;
   box-sizing: border-box;
   margin-bottom: 0.7rem;
-  padding: 0.45rem 0.6rem;
+  padding: 0.15rem 0 0.5rem;
   border: 0;
-  border-radius: 3px;
-  background: rgb(var(--accent-rgb) / 0.06);
-  color: var(--ink-soft);
+  border-bottom: 1px solid rgb(var(--ink-soft-rgb) / 0.16);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-caption);
   font: inherit;
   font-size: 0.72rem;
   text-align: left;
   cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
 }
-.turns-earlier:hover { background: rgb(var(--accent-rgb) / 0.1); color: var(--ink); }
+.turns-earlier:hover { color: var(--ink); border-bottom-color: rgb(var(--accent-rgb) / 0.45); }
 .turns-earlier:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 1px; }
 
 .pane-context, .pane-replies, #pane-composer {
@@ -3088,7 +3096,7 @@ body.is-resizing-pane {
   inset-block: 0;
   left: 50%;
   width: 1px;
-  background: rgb(var(--ink-soft-rgb) / 0.16);
+  background: rgb(var(--ink-soft-rgb) / 0.28);
   transform: translateX(-50%);
   transition: background-color 120ms ease;
 }

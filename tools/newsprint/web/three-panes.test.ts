@@ -458,6 +458,27 @@ test("an anchored passage is marked by a pen, not by a link's hairline", () => {
   expect(active).toMatch(/text-decoration-thickness:\s*3px/);
 });
 
+// ---- one pane, one surface -------------------------------------------------------------------
+//
+// THIS IS A CLASS, NOT A CONTROL. The resting reply field lost its fill because a wash inside a
+// raised dock reads as a panel bolted into a panel; the long-thread fold was a full-width block
+// of exactly that wash at the top of every long conversation, and survived two rounds of the
+// complaint because only the composer was ever looked at. Any RESTING fill inside the pane is the
+// same defect. Hovers are not -- they answer the pointer and then leave.
+test("nothing in the pane rests on a fill of its own", () => {
+  const slabs = [".turns-earlier", "#pane-composer:not\\(\\.is-editing\\) .composer-input"];
+  for (const selector of slabs) {
+    const rule = new RegExp(`^${selector}\\s*\\{[^}]*\\}`, "mu").exec(rules)?.[0] ?? "";
+    expect(rule, `${selector} needs its own rule`).not.toBe("");
+    expect(rule, `${selector} rests on a wash`).toMatch(/background:\s*transparent/);
+  }
+  // The fold still has to separate itself from the turns below it, and still has to answer the
+  // pointer -- deleting the affordance along with the fill is the easy wrong fix here too.
+  const fold = /^\.turns-earlier\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(fold).toMatch(/border-bottom:\s*1px/);
+  expect(rules).toMatch(/\.turns-earlier:hover \{[^}]*color:/);
+});
+
 test("an empty thread's selected anchor takes no side's colour", () => {
   // Its underline already takes neither. The ACTIVE wash was still the accent, so selecting it
   // said "waiting on you" about a conversation with no turn to be waiting on anybody.

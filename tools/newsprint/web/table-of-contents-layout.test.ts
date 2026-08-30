@@ -122,7 +122,7 @@ test("the shared edge is drawn at rest and answers the pointer", () => {
   const rest = /^#contents-resize::after\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
   expect(rest, "the edge needs its own rule").not.toBe("");
   expect(rest, "a boundary is visible before it is reached for")
-    .toMatch(/background:\s*rgb\(var\(--ink-soft-rgb\) \/ 0\.16\)/);
+    .toMatch(/background:\s*rgb\(var\(--ink-soft-rgb\) \/ 0\.28\)/);
   // The handle still has somewhere to go, or making it visible would have cost the affordance.
   expect(css).toMatch(
     /#contents-resize:hover::after,[\s\S]*?#contents-resize::after \{ background: rgb\(var\(--accent-rgb\)/,
