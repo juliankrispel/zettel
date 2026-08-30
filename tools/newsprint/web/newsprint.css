@@ -3837,6 +3837,16 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 .changes-band-count { flex: none; letter-spacing: 0.06em; color: var(--ink-caption); }
 .changes-band[data-band="since"] { color: var(--accent); }
 .changes-band[data-band="since"]::after { background: rgb(var(--accent-rgb) / 0.3); }
+/* The empty case keeps its sentence, so it has to keep its rule too. Deleting the old
+   `.changes-since` block along with the summary it styled left this inheriting the DOCUMENT serif
+   at body size: a headline announcing that nothing had happened. It is the pane, so it is the
+   talk's face, and it is a quiet note, so it is the caption's size. */
+.changes-since {
+  margin: 0 0 0.7rem;
+  font-family: var(--font-talk);
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
 
 .changes-scope { margin: 0 0 0.6rem; padding: 0.35rem 0.5rem; border-left: 2px solid rgb(var(--accent-rgb) / 0.4);
   background: rgb(var(--paper-passage-rgb) / 0.5); font-size: 0.72rem; color: var(--ink-soft); }
@@ -3853,8 +3863,14 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
    be invalid here. `color-mix` is this stylesheet's idiom for it -- see `.attention-seat`. */
 .changes-seat-chip { display: inline-grid; place-items: center; flex: none; width: 1.15rem; height: 1.15rem;
   border-radius: 999px;
-  background: var(--agent-color);
-  color: var(--paper-raised);
+  /* A WASH, DELIBERATELY, and this went the other way for one build. The argument for filling it
+     was that an 18% tint is a colour you have to look for -- true, and beside the point, because
+     `agentColor` hashes a seat name to an arbitrary hue. At 18% an off-palette hue is a tint; at
+     100% it is a purple disc in a room that is paper, copper and verdigris. The chip is identity,
+     which is a quiet job. Making these read like the drawings needs `agentColor` itself to draw
+     from this palette, which is a decision about the roster as much as about this pane. */
+  background: color-mix(in srgb, var(--agent-color) 18%, transparent);
+  color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
   font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; }
 
 .changes-act { border-top: 1px solid rgb(var(--accent-rgb) / 0.14); padding-bottom: 0.2rem; }
