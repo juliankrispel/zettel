@@ -75,12 +75,41 @@ test("the thread's head names everyone who has spoken in it", () => {
   const view = classify(human.doc).open.find((v) => v.thread.handle === handle)!;
   renderPane({ view, paneEl: el, agent: "julian", onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
 
-  const seats = [...el.querySelectorAll(".pane-where-seat")].map((s) => s.textContent);
-  expect(seats, "each speaker once, in the order they first spoke").toEqual(["julian", "agent/atlas"]);
+  const seats = el.querySelector<HTMLElement>(".pane-where-seats")!;
+  expect(seats.textContent, "each speaker once, in the order they first spoke")
+    .toBe("julian, agent/atlas");
   // FULL SEATS. The drawings shorten them ("atlas, julian") and that throws away the namespace,
   // which is the half telling `agent/atlas` apart from a person called Atlas.
-  expect(seats.join()).toContain("agent/");
-  expect(seats, "a seat that withdrew is not in the room").not.toContain("cc/passing");
+  expect(seats.textContent).toContain("agent/");
+  expect(seats.textContent, "a seat that withdrew is not in the room").not.toContain("cc/passing");
+  // Under the cap, so nothing is folded and there is nothing for a tooltip to reveal.
+  expect(seats.title).toBe("");
+});
+
+// THE DRAWINGS SHOW THREE SEATS AND A REAL RECORD HAS SIX. Measured on margin.zettel: the
+// untrimmed list wrapped to a second line and buried the address and the count it sits beside.
+test("a crowded thread names three seats and counts the rest", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const human = new Client("julian", base);
+  const { handle, file } = human.comment(1, 7, "test", 1_785_000_000_000);
+  human.replyMarkdown(handle, "one", "test", 1_785_000_000_001);
+  let time = 1_785_000_000_002;
+  const others = ["agent/atlas", "advisor/claude", "cc/codex", "agent/session-a8c4"];
+  for (const seat of others) {
+    const client = new Client(seat, base);
+    client.integrate(human.files());
+    const spoken = client.replyMarkdown(handle, `from ${seat}`, "test", time += 1);
+    human.integrate([spoken]);
+  }
+
+  const el = paneEl();
+  const view = classify(human.doc).open.find((v) => v.thread.handle === handle)!;
+  renderPane({ view, paneEl: el, agent: "julian", onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  const seats = el.querySelector<HTMLElement>(".pane-where-seats")!;
+  expect(seats.textContent).toBe("julian, agent/atlas, advisor/claude +2");
+  // FOLDED, NOT HIDDEN: the whole list is one hover away, which is what makes the trim honest.
+  expect(seats.title).toBe("julian, agent/atlas, advisor/claude, cc/codex, agent/session-a8c4");
 });
 
 test("an opened thread leads with the passage it is about", () => {

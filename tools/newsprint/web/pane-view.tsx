@@ -182,6 +182,9 @@ export const PaneThreadActions = ({ view, work, opts }: {
  * Live turns only: a retracted turn is not a contribution, and listing its author would tell a
  * reader somebody is in a conversation they have withdrawn from.
  */
+/** How many seats the head names before it starts counting the rest. The drawings show three. */
+const SEATS_SHOWN = 3;
+
 const speakersOf = (thread: ThreadView["thread"]): readonly string[] => {
   const seen = new Set<string>();
   for (const reply of thread.replies) {
@@ -215,7 +218,9 @@ export const PaneContextView = ({ view, section, turns, viewer }: {
   readonly turns?: number;
   /** The seat reading. Absent in callers that have no seat; the quote then takes no side's colour. */
   readonly viewer?: string;
-}) => <>
+}) => {
+  const speakers = speakersOf(view.thread);
+  return <>
   <PaneQuote view={view} viewer={viewer} />
   {(section != null || turns !== undefined) && <p className="pane-where">
     {section != null && <>
@@ -231,17 +236,23 @@ export const PaneContextView = ({ view, section, turns, viewer }: {
       <span className="pane-where-turns">{turns} {turns === 1 ? "turn" : "turns"}</span>}
     {/* WHO IS IN IT. The drawings carry this and the app did not, so the only way to learn
         whether an agent had been in a thread was to read the whole thread.
-        FULL SEATS, not the drawings' short names. "atlas, julian, rachel" is prettier and it
-        throws away the namespace, which is the half that distinguishes `agent/atlas` from a
-        person called Atlas -- and this app's own byline rule already refuses to reshape an
-        address for looks. Long seats wrap; a wrapped line is cheaper than an ambiguous one. */}
-    {speakersOf(view.thread).map((seat, index) => <Fragment key={seat}>
-      {index > 0 && <span className="pane-where-comma" aria-hidden="true">,</span>}
-      <span className="pane-where-seat">{seat}</span>
-    </Fragment>)}
+        FULL SEATS, not the drawings' short names: "atlas, julian" is prettier and throws away the
+        namespace, which is the half distinguishing `agent/atlas` from a person called Atlas.
+        BUT NOT ALL OF THEM. The drawings show three, and a real record has six -- measured on
+        margin.zettel, where the untrimmed list wrapped to a second line and buried the address and
+        the count it was meant to sit beside. Three and a remainder; the whole list is on the
+        line's `title`, so nothing is hidden, only folded. */}
+    {speakers.length > 0 && <span
+      className="pane-where-seats"
+      title={speakers.length > SEATS_SHOWN ? speakers.join(", ") : undefined}
+    >
+      {speakers.slice(0, SEATS_SHOWN).join(", ")}
+      {speakers.length > SEATS_SHOWN && ` +${speakers.length - SEATS_SHOWN}`}
+    </span>}
   </p>}
   {view.orphaned && <p className="pane-note">{ORPHAN_SENTENCE}</p>}
-</>;
+  </>;
+};
 
 type Reply = ThreadView["thread"]["replies"][number];
 
