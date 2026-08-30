@@ -58,10 +58,17 @@ test("the apparatus stays absent without headings and renders a navigable outlin
   frames.shift()!(1);
 
   expect(host.hidden).toBe(false);
-  expect(host.children).toHaveLength(2);
-  expect(host.firstElementChild?.tagName).toBe("OL");
+  // NAMED, NOT COUNTED. This read `children.length === 2` and `firstElementChild === "OL"`, which
+  // is a shape rather than a claim: it said nothing about WHICH two, so the only thing it could
+  // report about a third was that there was one. What it was protecting is that the outline is a
+  // list and nothing else -- no second widget, no disclosure, no count-of-counts -- and that
+  // survives below. The band is a label on the list, drawn only when the outline is unfolded; the
+  // key is drawn only when there is a dot to explain, which is why it is absent here.
+  expect([...host.children].map((el) => el.className || el.tagName))
+    .toEqual(["contents-band", "contents-list", "contents-scroll-cues"]);
   expect(host.querySelector(".contents-heading")).toBeNull();
   expect(host.querySelector("summary, details, .contents-count")).toBeNull();
+  expect(host.querySelector(".contents-key"), "no key without a dot to key").toBeNull();
   // Read the LABEL, not the link: the link now also carries an `aria-hidden` section numeral and
   // an activity lane, and asserting on the whole link's text would make every future lane a
   // failing test rather than a passing one.
@@ -72,6 +79,69 @@ test("the apparatus stays absent without headings and renders a navigable outlin
 
   (host.querySelectorAll<HTMLAnchorElement>(".contents-link")[1]!).click();
   expect(onNavigate).toHaveBeenCalledWith(section);
+});
+
+// ---- what the dots mean ------------------------------------------------------------------------
+//
+// Two hues answering "is this mine?" are unreadable until something says so once. The design
+// carries a key under the outline and the app carried none, so the copper and the verdigris were
+// decoration to anybody who had not been told.
+test("the outline keys its own dots, and only when it has some", () => {
+  const editor = document.createElement("div");
+  const host = document.createElement("nav");
+  const frames: FrameRequestCallback[] = [];
+  const quiet = heading("h2", "writer:1", "Nothing here");
+  editor.append(quiet);
+  document.body.append(host, editor);
+
+  const contents = createTableOfContents({
+    editorHost: editor,
+    host,
+    requestFrame: (callback) => frames.push(callback) - 1,
+  });
+  contents.refresh();
+  frames.shift()?.(0);
+  expect(host.querySelector(".contents-key"), "a key to nothing is an explanation of nothing")
+    .toBeNull();
+
+  // Give the heading a thread, the way a real anchor does: the outline rolls chip counts up.
+  // The HANDLE is what makes it an anchor to `contentsEntries` -- it dedupes by handle, because
+  // one thread's decoration can emit several ranges across a block. A bare `.zthread` with a
+  // count is skipped, which is exactly what the first draft of this fixture did.
+  const anchored = document.createElement("span");
+  anchored.className = "zthread zthread-1.anVsaWFu";
+  anchored.dataset["threadCount"] = "2";
+  anchored.dataset["threadTurn"] = "yours";
+  editor.append(anchored);
+  contents.refresh();
+  frames.shift()?.(1);
+
+  const key = host.querySelector(".contents-key");
+  expect(key, "a dot in the outline needs saying once").not.toBeNull();
+  expect(key!.textContent).toContain("waiting on you");
+  expect(key!.textContent).toContain("open, not yours");
+  // The key uses the SAME marks the rows use, so it cannot drift from the thing it explains.
+  expect(key!.querySelectorAll(".contents-link-turn")).toHaveLength(2);
+});
+
+test("a heading too long for its lane keeps the whole of itself on the link", () => {
+  // The lane clamps to two lines; measured on a real record, one heading ran to five and turned a
+  // list you scan into a paragraph you read. Truncation is only honest if nothing is lost.
+  const editor = document.createElement("div");
+  const host = document.createElement("nav");
+  const frames: FrameRequestCallback[] = [];
+  const long = "Branches - threads within threads, and the address they create";
+  editor.append(heading("h2", "writer:1", long));
+  document.body.append(host, editor);
+
+  createTableOfContents({
+    editorHost: editor,
+    host,
+    requestFrame: (callback) => frames.push(callback) - 1,
+  }).refresh();
+  frames.shift()?.(0);
+
+  expect(host.querySelector<HTMLElement>(".contents-link")!.title).toBe(long);
 });
 
 test("an overflowing outline exposes paging controls instead of looking clipped", async () => {
