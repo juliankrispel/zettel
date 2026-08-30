@@ -339,19 +339,47 @@ describe("the type says which voice is speaking", () => {
 // WHAT THIS CANNOT SAY: it reads the sheet as text, so it proves the three surfaces name three
 // different tokens, not that a browser paints them apart.
 describe("the pane's surfaces are told apart by tone", () => {
+  // ANCHORED AT LINE START, and that is not fussiness. `#pane-composer` also appears at the END of
+  // a grouped selector (`.pane-context, .pane-replies, #pane-composer`), and `.composer-send`
+  // appears again indented inside a reduced-motion query -- an unanchored search finds whichever
+  // comes first in the file and reports on a rule nobody asked about. Both of those happened.
+  const block = (selector: string): string =>
+    new RegExp(`^${selector}\\s*\\{[^}]*\\}`, "mu").exec(rules)?.[0] ?? "";
   const value = (selector: string): string =>
-    new RegExp(`${selector}\\s*\\{[^}]*background:\\s*var\\((--paper[a-z-]*)\\)`, "u")
-      .exec(rules)?.[1] ?? "";
+    /background:\s*var\((--paper[a-z-]*)\)/u.exec(block(selector))?.[1] ?? "";
 
-  test("the dock is raised above the page, and the composer sits back from the dock", () => {
+  // ONE SURFACE, DIVIDED BY RULES.
+  //
+  // The dock separates from the PAGE by tone -- it is raised, and the document recedes under it.
+  // Inside it, nothing does: the sticky header and the composer are the same paper as the pane,
+  // and what says where a heading ends or where writing begins is a hairline.
+  //
+  // This gate replaces one I wrote two commits earlier asserting the opposite -- that the composer
+  // "sits back" on its own tone. It looked reasonable written down and looked like a grey slab
+  // bolted to the bottom of the pane once it was on screen. Tones stack into panels; rules do not.
+  test("the dock is one raised surface, and its divisions are rules rather than tones", () => {
     const pane = value("#pane");
-    const composer = value("#pane-composer");
     expect(pane, "the pane needs an explicit surface").not.toBe("");
-    expect(composer, "the composer needs an explicit surface").not.toBe("");
-    expect(pane).not.toBe(composer);
-    // Named rather than asserted by value: both are theme-owned, so the darkroom inverts them
-    // together and a hard-coded colour here would pin only the light theme.
+    // Named rather than asserted by value: these are theme-owned, so the darkroom inverts them
+    // together and a hard-coded colour would pin only the light theme.
     expect(pane).toBe("--paper-raised");
+    expect(value("#pane-composer"), "the composer is the pane's own paper").toBe(pane);
+    expect(value("#pane-stack-header"), "the header is the pane's own paper").toBe(pane);
+
+    expect(block("#pane-composer"), "with no tone to divide it, the composer needs its rule")
+      .toMatch(/border-top:/);
+  });
+
+  test("the composer's controls do not shout over the turns they act on", () => {
+    // "REPLY" under every turn, and a filled black send button, were set like section headings --
+    // an action offered more emphatically than the thing it acts on.
+    for (const selector of ["\\.turn-control", "\\.composer-send"]) {
+      const rule = block(selector);
+      expect(rule, `${selector} needs a rule`).not.toBe("");
+      expect(rule, `${selector} should not be uppercased`).toMatch(/text-transform:\s*none/);
+    }
+    expect(block("\\.composer-send"), "the send button is not the only filled control here")
+      .toMatch(/background:\s*transparent/);
   });
 
   test("a seat name is set as the address it is", () => {
