@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.51.0 — Colophon: the surface looks like its drawings
+
+- **The three typefaces ship with the tool.** The stylesheet has been naming faces it did not
+  have: it asked for Inter and got it on machines that happened to have Inter installed, falling
+  through to the system interface face everywhere else, silently. Literata, Inter and IBM Plex
+  Mono are now served from `/.app/fonts/` by the same localhost that serves the record — no CDN,
+  so a record looks the same offline and reading one tells nobody.
+- The folded outline keeps its miniature — one tick per heading with its activity dot — instead
+  of leaving the page entirely. Folding drops the titles, which is what a reader folding it
+  wanted gone; it no longer drops the answer to "is anything waiting on me".
+- An anchored passage is marked at 2px, clear of its descenders, so it stops looking like a
+  hyperlink. The reply field loses its box and keeps its target. The left navigation strip has
+  a visible edge at rest.
+
 ## 0.50.0 — Colophon: the front door
 
 - Newsprint is installable as **Colophon**: `GET /.app/manifest.webmanifest` and icons under
