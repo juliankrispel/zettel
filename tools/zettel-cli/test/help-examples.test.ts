@@ -252,11 +252,6 @@ const substitute = (
     // Port 1 on loopback contacts nothing, which is what this gate wants -- what is under test is
     // that the example RUNS, not that a server answers.
     if (tok === "SERVER-ORIGIN") return "http://127.0.0.1:1";
-    // SHAPE-VALID and deliberately dead, same reasoning as SERVER-ORIGIN/RESUME-TOKEN just above:
-    // `--session` refuses anything that is not an http(s) URL before connecting, so a literal
-    // placeholder would refuse rather than run. Port 1 answers nothing, so `watch`'s example never
-    // reaches a real hello and `registerSession` is never actually called here.
-    if (tok === "SESSION-URL") return "http://127.0.0.1:1";
     // A REAL, EXISTING folder: `roots add` refuses a path it cannot read, so a placeholder that
     // resolved to something imaginary would make the example refuse and the gate would be
     // asserting that a refusal runs, not that the verb does.

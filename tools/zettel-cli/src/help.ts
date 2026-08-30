@@ -63,12 +63,7 @@ export interface VerbHelp {
 // RESUME-TOKEN above: no live process is needed to mint it, so the gate takes a real one straight
 // off its own fixture (`read <dir> --handles --json`'s `reading` field) and `--reading`/`--batch`
 // get a genuinely executable Example instead of the gap a prior review named and left open.
-// SESSION-URL (renudge, docs/superpowers/specs/2026-08-30-renudge-design.md §2) is dead in the
-// same way SERVER-ORIGIN and RESUME-TOKEN are: `--session` refuses a non-http(s) URL before
-// connecting, so a literal placeholder would refuse rather than run. A shape-valid loopback
-// address is substituted instead -- it answers nothing, `watch`'s example never reaches a real
-// hello, and `registerSession` is never called, exactly like the other two dead placeholders.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "SESSION-URL", "ROOT-DIR"] as const;
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE", "RESUME-TOKEN", "READING-TOKEN", "SERVER-ORIGIN", "ROOT-DIR"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -616,10 +611,8 @@ export const VERBS: Record<string, VerbHelp> = {
       "the configured XDG state directory (or ~/.local/state/zettel/lifecycle.jsonl).",
   },
   watch: {
-    usage: "zettel watch <dir> --server <origin> [--next] [--json] [--wake-on-agents] " +
-      "[--resume <token>] [--session <url>]",
-    example: "zettel watch thesis.zettel --server SERVER-ORIGIN --session SESSION-URL " +
-      "--resume RESUME-TOKEN --next --json",
+    usage: "zettel watch <dir> --server <origin> [--next] [--json] [--wake-on-agents] [--resume <token>]",
+    example: "zettel watch thesis.zettel --server SERVER-ORIGIN --resume RESUME-TOKEN --next --json",
     prose:
       "The generic host-adapter door for people building manual, Claude, or future\n" +
       "agent harnesses — not a lifecycle choice for a model turn. It notices mentions\n" +
@@ -641,25 +634,22 @@ export const VERBS: Record<string, VerbHelp> = {
       "unread open socket claim attention. With --json, the highest seq is a cursor\n" +
       "you can hand to 'read <dir> --since <seq>' to catch up after any gap. Watch and\n" +
       "attend invocation counts live in the machine-local lifecycle.jsonl state file,\n" +
-      "never in a record transaction. --session <url> registers this seat's own address\n" +
-      "(the address other people open to reach it) in this machine's own session\n" +
-      "registry at claim time and on every reconnect/re-arm — never in a record — so a\n" +
-      "chip that later wants to renudge a stuck mention can offer 'open the session'\n" +
-      "instead of starting a fresh one. It must be an http(s) URL and refuses before\n" +
-      "connecting otherwise; without it nothing is registered.",
+      "never in a record transaction.",
   },
   sessions: {
     usage: "zettel sessions",
     example: "zettel sessions",
     prose:
       "Prints this machine's session registry -- one line per seat, sorted by seat:\n" +
-      "'<seat>  <url>  (registered <iso-time>)'. A row is written by 'watch --session\n" +
-      "<url>' at claim time and on every reconnect/re-arm; this verb only reads it, and\n" +
-      "writes nothing itself. An empty registry prints 'no sessions registered.' A row\n" +
-      "this machine cannot parse is skipped with a warning on stderr, and every other\n" +
-      "row still prints -- one bad row must not blank the whole registry, same posture\n" +
-      "as 'runner's exec-template quarantine. A registry nobody can inspect is a\n" +
-      "registry nobody trusts.",
+      "'<seat>  <url>  (registered <iso-time>)'. This verb only reads the registry and\n" +
+      "writes nothing itself; nothing on this CLI writes a row yet -- registration is\n" +
+      "coming from a hosted MCP door in a following slice, not from a local watcher, so\n" +
+      "the population that motivated this registry (chat sessions with no CLI at all)\n" +
+      "is the one that can actually write to it. An empty registry prints 'no sessions\n" +
+      "registered.' A row this machine cannot parse is skipped with a warning on\n" +
+      "stderr, and every other row still prints -- one bad row must not blank the whole\n" +
+      "registry, same posture as 'runner's exec-template quarantine. A registry nobody\n" +
+      "can inspect is a registry nobody trusts.",
   },
   stat: {
     usage: "zettel stat <dir>",
@@ -748,11 +738,6 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           else — 'zettel edit' prints it as 'server:'. The document is never part
           of it: that comes from the <dir> you pass, so one place keeps one
           address and an origin naming a document is refused rather than believed.
-          SESSION-URL is 'watch --session's own address — the URL someone else
-          would open to reach THIS session. It must be an http(s) URL; anything
-          else is refused before connecting. Passing it registers the seat's
-          address at claim time and on every reconnect, machine-locally, never
-          in the record.
 
 The record history is append-only: every change is a new attributed transaction under txns/. Remove writes tombstones;
 it never deletes a transaction or rewrites history.`;

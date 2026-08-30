@@ -12,15 +12,14 @@ import { registerSession, sessionsPath } from "../src/sessions-state.ts";
 // registry nobody trusts". This is a CLI-level test, not a sessions-state.ts test (that file's
 // own round-trip is covered by test/sessions-state.test.ts): what is under test here is the VERB
 // -- dispatch, output shape, sort order, and the stderr/stdout split on a malformed row -- so it
-// spawns the real binary the way watch-session.test.ts does, rather than importing an internal
-// function nothing else names.
+// spawns the real binary rather than importing an internal function nothing else names.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 // Every test injects its own XDG_STATE_HOME, so no run can touch the developer's real
-// ~/.local/state/zettel -- same discipline as sessions-state.test.ts and watch-session.test.ts.
+// ~/.local/state/zettel -- same discipline as sessions-state.test.ts.
 const sandboxEnv = (): NodeJS.ProcessEnv => {
   const stateDir = realpathSync(mkdtempSync(join(tmpdir(), "sessions-verb-")));
   return { ...process.env, XDG_STATE_HOME: stateDir } as NodeJS.ProcessEnv;

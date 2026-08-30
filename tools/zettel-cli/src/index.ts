@@ -18,7 +18,7 @@ import { loadDoc, type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
-import { readSessions, registerSession } from "./sessions-state.ts";
+import { readSessions } from "./sessions-state.ts";
 import type { Wake } from "./watch/decide.ts";
 import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
@@ -485,22 +485,6 @@ const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
 // a terrible thing to hand someone as a "resume" command.
 const resumeWatchCommand = (opts: { dir: string; seat: string; base: string }): string =>
   `${cliInvocation()} --agent ${shellQuote(opts.seat)} watch ${shellQuote(opts.dir)} --server ${shellQuote(new URL(opts.base).origin)} --next --json`;
-
-// `--session <url>` refuses BEFORE connecting, same discipline as `--resume`'s shape check just
-// below it in the watch verb: registering a garbage URL only once a claim happened to land would
-// silently write it into sessions.json, where the renudge chip (docs/superpowers/specs/
-// 2026-08-30-renudge-design.md §2) would hand it to a human as "open the session" and fail on
-// click. `new URL` rather than a regex, so a caller gets the same tolerant parsing every other
-// URL in this CLI gets (server-address.ts's `originOf`) -- and still refuses a scheme this
-// registry has no use for (ftp:, mailto:, a bare host with no scheme at all).
-const isHttpUrl = (raw: string): boolean => {
-  try {
-    const url = new URL(raw);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-};
 
 const settleCommand = (opts: { dir: string; seat: string; base: string | null }): string =>
   `${cliInvocation()} --agent ${shellQuote(opts.seat)} settle` +
@@ -1483,10 +1467,6 @@ const REVISE_EXPECT = PARSED.options["expect"] ?? null;
 const REVISE_BATCH = PARSED.options["batch"] ?? null;
 const MESSAGE_ARG = PARSED.options["message"] ?? null;
 const RESUME_ARG = PARSED.options["resume"] ?? null;
-// `zettel watch --session <url>` -- the seat's own address, registered at claim time (renudge
-// design §2). Read here alongside every other flag this parse produces; validated where it is
-// consumed, in the watch verb below, the same split RESUME_ARG uses.
-const SESSION_ARG = PARSED.options["session"] ?? null;
 const CODEX_THREAD_ARG = PARSED.options["codex-thread"] ?? null;
 const MAX_TURNS_ARG = PARSED.options["max-turns"] ?? null;
 // `zettel relay`'s own two options — declared here rather than reusing `--port`'s old, dead
@@ -2166,14 +2146,6 @@ const main = async (): Promise<void> => {
         "paste the 'resume' token a prior 'watch --next --json' printed, verbatim.",
       );
     }
-    // `--session <url>` refuses BEFORE connecting, same discipline as `--resume` just above: no
-    // fetch has happened yet at this point in the function, so this fires for a bad URL even
-    // against a `--server` origin that itself contacts nothing.
-    if (SESSION_ARG !== null && !isHttpUrl(SESSION_ARG)) {
-      throw new Error(
-        `zettel watch: --session must be an http(s) URL, not ${SESSION_ARG} — the address other people open to reach this session.`,
-      );
-    }
     countLifecycleInvocation("watch", next ? "next" : "resident");
     // Captured from the stream's own onAnchor callback rather than computed here, because only
     // the connection knows its own cursor — see resumeTokenOf in watch/index.ts.
@@ -2187,11 +2159,6 @@ const main = async (): Promise<void> => {
       json: !next && flags.has("json"),
       resume: resume ?? undefined,
       onAnchor: (token) => { resumeToken = token; },
-      // WITHOUT --session THIS IS `undefined`, AND `runWatch` DEFAULTS IT TO A NO-OP — no registry
-      // write happens, byte-identical to before this flag existed. With it, every successful claim
-      // (the first connect AND every reconnect/re-arm — each one is a fresh hello) re-registers,
-      // which is deliberately the ONLY heartbeat this registry gets (sessions-state.ts's header).
-      onClaim: SESSION_ARG === null ? undefined : () => registerSession(self, SESSION_ARG, Date.now()),
       onNext: next ? (wake) => {
         void printWake(dir, self, wake, flags.has("json"), serverBaseFor(SERVER_FLAG, dir), resumeToken).finally(() => process.exit(0));
       } : undefined,

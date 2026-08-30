@@ -10,20 +10,32 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.56.0 — watch --session: a seat registers its own address
+## 0.56.0 — a runner that re-fires, and a session registry with no writer yet
 
-- **`zettel watch` gains `--session <url>`.** A session that claims a seat and knows its own
-  address now registers it, machine-locally, on every successful claim — the first connect and
-  every reconnect/re-arm alike — using the registry Task 2 shipped
-  (`sessions-state.ts`'s `registerSession`). It must be an http(s) URL; anything else refuses
-  before connecting, naming the value. Without the flag, behaviour is unchanged: nothing is
-  registered. This is the write side of renudge's "open the session" affordance
-  (`docs/superpowers/specs/2026-08-30-renudge-design.md` §2).
+- **A re-sent wake after its spawn exited now spawns again, instead of staying suppressed for
+  the life of the process.** The runner's dedupe was two independently-tracked sets, so a wake
+  acted on once stayed marked "acted" forever, even after the spawn it triggered had already
+  died unanswered. It is now one in-flight guard keyed by absorption, released the moment its
+  spawn exits or errors: a repeat of an identical wake still no-ops while that spawn is live, a
+  different wake for the same seat still coalesces onto it, and only a wake arriving *after* the
+  spawn is gone spawns fresh. Every runner built on this dedupe inherits the corrected behaviour
+  — a hub that used to require a manual re-nudge to recover from a dead spawn now recovers on
+  the next mention.
+- **A machine-local session registry**, `sessions.json` in state: one row per seat — url, and
+  the time it was registered — last writer wins, and a row is never expired on its own, because
+  "holds or last held a seat" is exactly the question this registry answers. **Nothing on this
+  branch writes to it yet.** The writer was going to be `zettel watch --session <url>`, but the
+  population this registry exists for — chat sessions (ChatGPT, Claude cowork) with no watch
+  loop and no CLI at all — can never call a CLI flag to register itself, and the population that
+  *can* call it (local `watch` sessions) is already served by the harness this registry was
+  built to route around. Registration is coming from a hosted MCP door in a following slice,
+  which also avoids making this file's one writer two: a CLI flag and an MCP door racing to
+  register the same seat.
 - **`zettel sessions` reads that registry.** One line per seat, sorted by seat —
   `<seat>  <url>  (registered <iso-time>)` — with `no sessions registered.` for an empty one. A
   row this machine cannot parse is skipped with a warning on stderr; every other row still
-  prints. The trivial reader half of the pair above: a registry nobody can inspect is a
-  registry nobody trusts.
+  prints. A registry nobody can inspect is a registry nobody trusts, even before anything writes
+  to it.
 
 ## 0.55.0 — Colophon: the surface looks like its drawings
 
