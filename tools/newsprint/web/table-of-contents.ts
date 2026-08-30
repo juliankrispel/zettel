@@ -89,6 +89,36 @@ export const contentsEntries = (editorHost: HTMLElement): readonly ContentsEntry
   });
 };
 
+/**
+ * Where in the document a thread sits: the section its anchor falls inside.
+ *
+ * A LOCATION, NOT AN IDENTITY. `§02 · Approach` is how a person says where something is; the
+ * handle is what the record calls it. Section numbers move when a section is inserted above, so
+ * this is never stored, never linked, and re-derived on every paint from the same walk the outline
+ * uses. Naming it `sectionOf` rather than `addressOf` is the same caution: the record has
+ * addresses, and they are not these.
+ *
+ * `null` for a thread anchored above the first heading, or in a record with no headings at all --
+ * which is most short records, and is not a defect to paper over with "Untitled".
+ */
+export const sectionOf = (
+  editorHost: HTMLElement,
+  handle: string,
+): { readonly ordinal?: number; readonly title: string } | null => {
+  let current: { ordinal?: number; title: string } | null = null;
+  let ordinal = 0;
+  for (const el of editorHost.querySelectorAll<HTMLElement>(`${HEADING_SELECTOR}, [data-thread-count]`)) {
+    if (el.dataset["z"] !== undefined && el.matches(HEADING_SELECTOR)) {
+      const level = Number(el.tagName.slice(1));
+      if (level === 1) ordinal += 1;
+      current = { ...(level === 1 ? { ordinal } : {}), title: normalizedTitle(el) };
+      continue;
+    }
+    if (handleFromClassList(el.classList) === handle) return current;
+  }
+  return null;
+};
+
 const headingFor = (editorHost: HTMLElement, key: string): HTMLElement | null =>
   [...editorHost.querySelectorAll<HTMLElement>(HEADING_SELECTOR)]
     .find((heading) => heading.dataset["z"] === key) ?? null;

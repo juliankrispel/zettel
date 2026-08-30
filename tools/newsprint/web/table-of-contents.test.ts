@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { contentsEntries, createTableOfContents } from "./table-of-contents.ts";
+import { contentsEntries, createTableOfContents, sectionOf } from "./table-of-contents.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -296,4 +296,35 @@ test("an anchor above the first heading belongs to no section rather than to the
   editor.append(anchored("1.anVsaWFu"), heading("h1", "s1", "Situation"));
 
   expect(contentsEntries(editor)[0]).toMatchObject({ title: "Situation", threads: 0 });
+});
+
+test("sectionOf places a thread in the section its anchor falls inside", () => {
+  const editor = document.createElement("div");
+  editor.append(
+    heading("h1", "s1", "Situation"),
+    anchored("1.anVsaWFu"),
+    heading("h1", "s2", "Approach"),
+    heading("h2", "s2a", "The first two weeks"),
+    anchored("2.anVsaWFu"),
+  );
+
+  expect(sectionOf(editor, "1.anVsaWFu")).toEqual({ ordinal: 1, title: "Situation" });
+  // The NEAREST heading wins, and a sub-heading carries no numeral of its own.
+  expect(sectionOf(editor, "2.anVsaWFu")).toEqual({ title: "The first two weeks" });
+});
+
+test("sectionOf says nothing rather than guessing when there is nothing to say", () => {
+  const editor = document.createElement("div");
+  editor.append(anchored("1.anVsaWFu"), heading("h1", "s1", "Situation"));
+
+  // Above the first heading, and in a record with no headings at all -- which is most short
+  // records. `null` is the honest answer; "Untitled" would be a worse one.
+  expect(sectionOf(editor, "1.anVsaWFu")).toBeNull();
+
+  const bare = document.createElement("div");
+  bare.append(anchored("9.anVsaWFu"));
+  expect(sectionOf(bare, "9.anVsaWFu")).toBeNull();
+
+  // A handle this record does not hold is also null, not the last section it happened to walk.
+  expect(sectionOf(editor, "404.anVsaWFu")).toBeNull();
 });
