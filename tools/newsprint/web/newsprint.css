@@ -2036,6 +2036,29 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
    OPEN STOPS BEING A HUE. `.zthread-active` used to say "this thread is in the pane" by switching
    to the accent -- which now collides with "waiting on you". So active keeps the thickness, the
    wash and the halo, in whatever colour the thread already is: emphasis, not a different word. */
+/* ---- the dock is sized by what it is holding ------------------------------
+   ONE WIDTH FOR EVERY ROOT WAS A WIDTH FOR THE CHEAPEST TENANT. The pane hosts three roots that
+   want different things: Threads, Changes and Notifications are LISTS, which are perfectly legible
+   at 24rem, and a thread is READING -- turns of prose, a quoted passage, and the composer you
+   answer in. Capped at 28rem for all of them, the one root you actually read in was sized by the
+   two you only scan.
+
+   So the clamp widens for the reading frames. `#pane[data-frame]` is written in exactly one place
+   (`paintPaneChrome`, main.ts) and already distinguishes them, so this reads that signal through
+   `:has()` rather than adding a second writer of the same fact to `body`.
+
+   The user's dragged `--pane-width` is not overridden -- only the range it is clamped INTO. Drag
+   narrow and threads still get 28rem; drag wide and lists still stop at 28rem.
+
+   NOTHING HERE NEEDS A BREAKPOINT. `--right-reserve` below already reserves the pane's whole width
+   only while the measure keeps `--measure-floor`, and otherwise reserves nothing and lets the pane
+   overlay. A wider pane simply crosses that threshold at a wider window: it degrades into an
+   overlay on its own, which is the same answer the narrow layouts arrived at. */
+:root:has(#pane[data-frame="thread"]),
+:root:has(#pane[data-frame="block"]) {
+  --pane-effective-width: clamp(28rem, var(--pane-width), 46rem);
+}
+
 .zthread[data-thread-turn="theirs"] { text-decoration-color: rgb(var(--working-rgb) / 0.5); }
 .zthread[data-thread-turn="yours"] { text-decoration-color: rgb(var(--accent-rgb) / 0.55); }
 .zthread.zthread-active[data-thread-turn="theirs"] {
