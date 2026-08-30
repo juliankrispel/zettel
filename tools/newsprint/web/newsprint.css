@@ -2618,6 +2618,27 @@ body.is-resizing-pane {
 /* One measure for everything the pane stacks vertically, named so the reading frames can raise it
    without a second rule listing these same three selectors again. */
 :root { --pane-measure: 42ch; }
+/* The fold at the top of a long thread. A control, not a caption: it says how many turns it is
+   holding and opens them. Quiet on purpose -- it is the thing you scroll PAST to reach the turn
+   that is waiting on you, and it should never compete with one. */
+.turns-earlier {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 0.7rem;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-radius: 3px;
+  background: rgb(var(--accent-rgb) / 0.06);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.72rem;
+  text-align: left;
+  cursor: pointer;
+}
+.turns-earlier:hover { background: rgb(var(--accent-rgb) / 0.1); color: var(--ink); }
+.turns-earlier:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 1px; }
+
 .pane-context, .pane-replies, #pane-composer {
   box-sizing: border-box;
   width: min(100%, var(--pane-measure));

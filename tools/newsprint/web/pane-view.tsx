@@ -1,5 +1,5 @@
 import { agentColor, blocksToHtml, foldBranches, type Branch } from "@zettel/marginalia";
-import { useRef } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import type { AgentWorkView } from "./agent-work.ts";
 import { initialOf } from "./mention-menu.ts";
 import { ReactionRow } from "./reactions-view.tsx";
@@ -306,6 +306,16 @@ const BranchGroup = ({ branch, opts, existingHandles, animateNew }: {
   </>;
 };
 
+/**
+ * How many turns a thread shows before it starts folding, and how many stay visible when it does.
+ *
+ * Not tuned to a screen height -- the pane scrolls, so height is not the problem. The problem is
+ * that the turn waiting on you is the LAST one, and a long thread puts it furthest from where the
+ * pane opens. Six is roughly where scanning a thread stops being reading it.
+ */
+const TURNS_CEILING = 6;
+const TURNS_TAIL = 3;
+
 export const PaneRepliesView = ({
   thread,
   opts,
@@ -322,14 +332,42 @@ export const PaneRepliesView = ({
   // every reply is trivially its own root with no turns, and this keeps that path physically
   // unreachable for the compat arm rather than relying on the fold happening to be a no-op.
   const grouped = thread.replies.some((reply) => reply.inReplyTo !== undefined);
-  if (!grouped) return <>
-    {thread.replies.filter((reply) => !reply.deleted).map((reply) => <TurnView
-      reply={reply}
-      opts={opts}
-      arriving={animateNew && !existingHandles.has(reply.handle)}
-      key={replyRenderKey(reply, opts.editingHandle)}
-    />)}
-  </>;
+
+  // A CEILING ON A LONG THREAD.
+  //
+  // A thread you return to after a week opens on its beginning, and the turn that is actually
+  // waiting on you is the one furthest from where the pane starts. Fourteen turns is a wall with
+  // the answer at the bottom of it. So past a ceiling the older turns fold, the recent ones stay,
+  // and the fold says how many it is holding.
+  //
+  // REMEMBERED PER THREAD, not per pane: the state is the HANDLE that was expanded, so opening a
+  // different thread folds again without an effect to run or a reset to forget. Nothing is
+  // destroyed by folding -- every turn is one click away, and the record never changed.
+  //
+  // ONLY THE FLAT PATH. A branched thread is a tree, and "the last three turns" is not a thing a
+  // tree has -- taking the last three of a flattened branch list would cut children away from
+  // parents and produce a shape the conversation never had. Branched threads render whole until
+  // there is a fold that understands branches.
+  const [expandedFor, setExpandedFor] = useState<string | null>(null);
+  if (!grouped) {
+    const live = thread.replies.filter((reply) => !reply.deleted);
+    const folded = expandedFor !== thread.handle && live.length > TURNS_CEILING;
+    const shown = folded ? live.slice(-TURNS_TAIL) : live;
+    const hidden = live.length - shown.length;
+    return <>
+      {folded && <button
+        type="button"
+        className="turns-earlier"
+        onClick={() => setExpandedFor(thread.handle)}
+      >{hidden} earlier {hidden === 1 ? "turn" : "turns"}</button>}
+      {shown.map((reply) => <TurnView
+        reply={reply}
+        opts={opts}
+        arriving={animateNew && !existingHandles.has(reply.handle)}
+        key={replyRenderKey(reply, opts.editingHandle)}
+      />)}
+    </>;
+  }
   return <>
     {foldBranches(thread).map((branch) => <BranchGroup
       key={branch.rootHandle}
