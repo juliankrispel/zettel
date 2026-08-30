@@ -3272,6 +3272,25 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 }
 
 /* ---- the pane buttons --------------------------------------------------------------- */
+/* The arrival line: what you owe this record, said in words next to the pane buttons. Quiet, but
+   ink rather than caption grey -- it is the one thing on the masthead that is about YOU. */
+.pane-arrival {
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  padding: 0.2rem 0.4rem;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--accent-rgb) / 0.5);
+  text-underline-offset: 0.2em;
+}
+.pane-arrival:hover { background: rgb(var(--accent-rgb) / 0.08); }
+.pane-arrival:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 1px; }
+
 .pane-buttons { display: flex; align-items: center; gap: 0.35rem; }
 .pane-button {
   position: relative;
