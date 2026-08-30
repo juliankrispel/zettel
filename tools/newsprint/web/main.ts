@@ -422,7 +422,6 @@ const previewFor = (handle: string): AnchorPreviewState | null => {
   const view = viewFor(editor.doc, handle);
   if (view === null) return null;
   const first = view.thread.replies.find((reply) => !reply.deleted);
-  if (first === undefined) return null;
   // THE TIME COMES FROM THE ARRIVAL LEDGER, not from the reply. A `Reply` carries no clock at all
   // -- the record keeps claimed times on the transaction envelope, and `buildAttention` is what
   // already reads them per thread. Deriving it from there rather than adding a second reader keeps
@@ -431,11 +430,19 @@ const previewFor = (handle: string): AnchorPreviewState | null => {
   // rather than borrowing the reader's own clock.
   const claimed = attentionModel().items
     .find((item) => item.thread === handle)?.claimedLast;
+  // AN EMPTY THREAD PREVIEWS AS AN EMPTY THREAD. This used to `return null` when a thread had no
+  // live reply, and `null` is the popover's word for "I cannot resolve this handle" -- so a
+  // conversation that existed, was decorated in the prose, and was listed in the pane simply had
+  // no hover at all. Every comment passes through that state between being opened and being
+  // written in, so it was not an edge case; it was the first thing anyone would hover.
+  //
+  // No author and no first line, because there is neither. `firstLine` says what is true of the
+  // thread rather than borrowing a sentence from somewhere else.
   return {
     handle,
-    author: first.author,
+    ...(first === undefined ? {} : { author: first.author }),
     claimedTime: claimed,
-    firstLine: first.text,
+    firstLine: first === undefined ? "No turns yet" : first.text,
     liveness: view.orphaned ? "removed" : "live",
   };
 };

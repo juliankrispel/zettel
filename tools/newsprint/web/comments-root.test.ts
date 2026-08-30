@@ -137,18 +137,56 @@ describe("the list", () => {
       .toBe("theirs");
   });
 
-  test("a thread whose replies were all retracted shows no turn marker and no count", () => {
-    // The list and the prose anchor now count the same way -- live replies only. Before, the row
-    // counted `replies.length` including retracted turns, so it could read "7 replies" beneath a
-    // chip reading 6 on the very same thread.
+  // AN EMPTY THREAD IS STILL A THREAD. A comment exists from the moment it is opened and its first
+  // turn is written after; between those two moments it has no replies. It used to vanish from the
+  // list, the prose and the popover at once -- and that is the state every comment passes through.
+  test("a thread nobody has spoken in is listed, and says so rather than saying zero", () => {
     const host = paint({ open: [view("t1", {
       replies: [{ author: "julian", handle: "r0", deleted: true }],
       anchorText: "still anchored",
     })] });
     const row = host.querySelector(".comments-row")!;
-    expect(row.querySelector(".comments-row-turn")).toBeNull();
-    expect(row.textContent).toContain("0 turns");
+
     expect(row.textContent).toContain("still anchored");
+    expect(row.textContent).toContain("no turns yet");
+    expect(row.textContent).not.toContain("0 turns");
+  });
+
+  test("with nobody to name, the row names nobody rather than an unknown seat", () => {
+    const host = paint({ open: [view("t1", {
+      replies: [{ author: "julian", handle: "r0", deleted: true }],
+    })] });
+    const row = host.querySelector(".comments-row")!;
+
+    // "unknown seat" describes a person who does not exist. There is no seat because nobody has
+    // spoken, which is a different fact and the true one.
+    expect(row.querySelector(".comments-row-author")).toBeNull();
+    expect(row.textContent).not.toContain("unknown");
+  });
+
+  test("the empty thread's mark takes neither colour, because there is no turn to be whose", () => {
+    const host = paint({ open: [view("t1", {
+      replies: [{ author: "julian", handle: "r0", deleted: true }],
+    })] });
+    const mark = host.querySelector<HTMLElement>(".comments-row-turn")!;
+
+    expect(mark, "an open thread is marked even with nothing said in it").not.toBeNull();
+    expect(mark.dataset["threadTurn"]).toBe("none");
+    // No kind either: person-or-agent is unanswerable without a speaker, and "person" would be a
+    // guess dressed as a fact.
+    expect(mark.dataset["threadKind"]).toBeUndefined();
+  });
+
+  test("the list and the prose count the same way: live replies only", () => {
+    // The row used to count `replies.length` including retracted turns, so it could read
+    // "7 replies" beneath a chip reading 6 on the very same thread.
+    const host = paint({ open: [view("t1", {
+      replies: [
+        { author: "julian", handle: "r0" },
+        { author: "agent/atlas", handle: "r1", deleted: true },
+      ],
+    })] });
+    expect(host.querySelector(".comments-row")!.textContent).toContain("1 turn");
   });
 
   test("an orphan says its anchor is gone rather than showing empty quotation", () => {

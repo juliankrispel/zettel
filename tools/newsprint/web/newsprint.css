@@ -2241,6 +2241,19 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 }
 .zthread[data-thread-turn="yours"]::after { background: var(--accent); }
 .zthread[data-thread-kind="agent"]::after { border-radius: 0.22em; }
+/* A THREAD WITH NOTHING SAID IN IT. It is open, so it is marked; it has no turns, so it states no
+   number, and no speaker, so it takes neither colour. An outline rather than a fill, which is the
+   same word this vocabulary already uses for absence. */
+.zthread[data-thread-turn="none"]::after {
+  content: "";
+  min-width: 0;
+  width: 0.44em;
+  height: 0.44em;
+  padding: 0;
+  background: none;
+  border: 1.5px solid rgb(var(--ink-muted-rgb) / 0.8);
+  vertical-align: 0.06em;
+}
 
 /* ---- record links: [[name]] -----------------------------------------------
    Three outcomes, one syntax (record-links.ts's CLASS_FOR). The distinction cannot rest on
@@ -3354,6 +3367,10 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 }
 .comments-row-turn[data-thread-turn="yours"] { background: var(--accent); }
 .comments-row-turn[data-thread-kind="agent"] { border-radius: 0.1rem; }
+.comments-row-turn[data-thread-turn="none"] {
+  background: none;
+  border: 1.5px solid rgb(var(--ink-muted-rgb) / 0.8);
+}
 .comments-row-size { color: var(--ink-caption); }
 .comments-row-unread {
   margin-left: auto;
