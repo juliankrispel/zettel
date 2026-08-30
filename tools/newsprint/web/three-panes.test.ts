@@ -391,3 +391,29 @@ describe("the pane's surfaces are told apart by tone", () => {
     expect(byline).toMatch(/text-transform:\s*none/);
   });
 });
+
+// ---- the resting composer is drawn, not filled -------------------------------------------------
+//
+// The field's resting box is deliberate: it "must read as a door rather than loose placeholder
+// copy", supplying a click target, a vertical centre and a hover response. What was wrong was the
+// FILL -- a grey wash that, against a raised dock, read as a slab bolted inside a panel. An
+// outline says the same three things and adds no third surface to a pane whose point is having
+// one. This pins the affordance and the absence of the wash together, because deleting the box to
+// chase the design would have been the easy wrong fix.
+test("the resting reply field keeps its target and loses its fill", () => {
+  const rule = /^#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(rule, "the resting field needs its own rule").not.toBe("");
+
+  expect(rule, "the door still has a border to be seen by").toMatch(/border:\s*1px/);
+  expect(rule, "and still a target to be clicked").toMatch(/min-height:/);
+  expect(rule, "but no surface of its own").toMatch(/background:\s*transparent/);
+});
+
+test("an empty thread's selected anchor takes no side's colour", () => {
+  // Its underline already takes neither. The ACTIVE wash was still the accent, so selecting it
+  // said "waiting on you" about a conversation with no turn to be waiting on anybody.
+  const rule = /^\.zthread\.zthread-active\[data-thread-turn="none"\]\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(rule, "the empty thread needs its own active treatment").not.toBe("");
+  expect(rule).not.toMatch(/--accent/);
+  expect(rule).toMatch(/--ink-muted-rgb/);
+});

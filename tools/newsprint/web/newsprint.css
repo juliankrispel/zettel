@@ -2198,6 +2198,14 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 
 .zthread[data-thread-turn="theirs"] { text-decoration-color: rgb(var(--working-rgb) / 0.5); }
 .zthread[data-thread-turn="yours"] { text-decoration-color: rgb(var(--accent-rgb) / 0.55); }
+/* The open thread with nothing said in it. Its underline already takes neither colour; its ACTIVE
+   wash was still the accent, so selecting it said "waiting on you" about a conversation that has
+   no turn to be waiting on anybody. Emphasis in the same neutral it already wears. */
+.zthread.zthread-active[data-thread-turn="none"] {
+  text-decoration-color: rgb(var(--ink-muted-rgb) / 0.9);
+  background: rgb(var(--ink-muted-rgb) / 0.12);
+  box-shadow: 0 0 0 0.08em rgb(var(--ink-muted-rgb) / 0.07);
+}
 .zthread.zthread-active[data-thread-turn="theirs"] {
   text-decoration-color: rgb(var(--working-rgb) / 0.92);
   background: rgb(var(--working-rgb) / 0.13);
@@ -3878,11 +3886,15 @@ body.is-resizing-composer {
 /* The ACTIVE editor stays unboxed, but its resting state must read as a door rather than loose
    placeholder copy. The full-width field supplies a click target, a vertical centre, and a
    visible hover response; focus removes this resting furniture as the composer expands. */
+/* A DOOR, DRAWN RATHER THAN FILLED. The resting field's job -- a click target, a vertical centre,
+   a hover response -- is kept; what goes is the grey wash, which against the raised dock read as a
+   slab bolted inside a panel rather than as a place to write. An outline says the same three
+   things and adds no third surface to a pane whose whole point is that it has one. */
 #pane-composer:not(.is-editing) .composer-input {
   min-height: 2.55rem;
-  border: none;
+  border: 1px solid rgb(var(--ink-rgb) / 0.14);
   border-radius: 3px;
-  background: rgb(var(--ink-muted-rgb) / 0.1);
+  background: transparent;
   padding: 0.5rem 0.72rem;
   box-shadow: none;
   transition:
@@ -3890,7 +3902,8 @@ body.is-resizing-composer {
     background-color 140ms ease;
 }
 #pane-composer:not(.is-editing) .composer-input:hover {
-  background: rgb(var(--ink-muted-rgb) / 0.16);
+  border-color: rgb(var(--ink-rgb) / 0.3);
+  background: rgb(var(--accent-rgb) / 0.04);
 }
 /* The generated label belongs to the HOST and is absolutely overlaid: putting ::before on the
    editable paragraph makes it part of the caret's inline flow and displaces the first insert. */
@@ -3900,9 +3913,10 @@ body.is-resizing-composer {
   content: attr(data-placeholder);
   position: absolute;
   top: 50%;
-  /* Flush with the writing it stands in for. The 0.72rem inset dated from the composer having a
-     box of its own; with no box it left the hint hanging off the text it is meant to occupy. */
-  left: 0;
+  /* Where the first typed character will land, which is inside the resting field's own padding.
+     I moved this to 0 believing the field had no box; the box is deliberate (see the door rule
+     above), so flush with the field's edge is flush with nothing the reader will ever type at. */
+  left: 0.72rem;
   /* A HINT, NOT A HEADING. At `--ink-soft` and weight 500 this was darker and heavier than the
      turn above it -- the loudest thing in an empty pane was the label for the empty field. */
   color: var(--ink-muted);
