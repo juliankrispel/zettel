@@ -220,7 +220,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
   ".map": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
   ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".woff2": "font/woff2",
-  ".txt": "text/plain",
+  ".txt": "text/plain", ".webmanifest": "application/manifest+json",
 };
 
 /**
@@ -265,6 +265,10 @@ type Routed = Exclude<ReturnType<typeof resolveName>, { kind: "unknown" }>;
 
 /** Where a client asks "are you a zettel server, and which one". See the router for why here. */
 const WELL_KNOWN = "/.well-known/zettel";
+
+/** Where the app chrome (manifest, icons) lives — dot-first, unconstructible as a document name
+ *  for the same reason `WELL_KNOWN` is (see the router). */
+const APP_CHROME = "/.app/";
 
 /** Where a client asks this server to stop. Under the handshake, for the same reason it is. */
 const STOP = `${WELL_KNOWN}/stop`;
@@ -968,6 +972,20 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         return sendJson(res, 405, JSON.stringify({ error: `the handshake is a GET; ${req.method} is not answered here` }));
       }
       return sendJson(res, 200, helloJson());
+    }
+
+    // `/.app/...` IS THE SAME LAW AS `/.well-known/...` ABOVE: `shelf.ts`'s `scan` prunes any
+    // dot-prefixed directory, so no document name can ever begin with `.` — the app chrome
+    // (manifest, icons) is unconstructible as a document path, not merely reserved. Matched
+    // before the shelf split for the same reason WELL_KNOWN is: no document is consulted first.
+    if (pathname.startsWith(APP_CHROME)) {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return sendJson(res, 405, JSON.stringify({ error: `the app chrome is a GET; ${req.method} is not answered here` }));
+      }
+      if (staticRoot === null) {
+        return sendJson(res, 404, JSON.stringify({ error: "this server carries no browser surface" }));
+      }
+      return void sendFile(res, resolvePath(join(staticRoot, "app")), pathname.slice(APP_CHROME.length));
     }
 
     if (pathname === "/" || pathname === "") {

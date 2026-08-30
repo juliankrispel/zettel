@@ -47,3 +47,37 @@ test("shelf JSON carries seat and active, and active orders by newest txn write"
     assert.match(newer.active, /^\d{4}-\d{2}-\d{2}T/, "active is ISO 8601");
   } finally { await stop(); }
 });
+
+const bootStatic = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "static-")));
+  mkdirSync(join(dir, "app"));
+  writeFileSync(join(dir, "index.html"), "<!doctype html><title>page</title>");
+  writeFileSync(join(dir, "app", "manifest.webmanifest"), JSON.stringify({ name: "Colophon", start_url: "/" }));
+  writeFileSync(join(dir, "app", "icon-192.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  return dir;
+};
+
+test("/.app/ serves the manifest with its own content-type, and icons as png", async () => {
+  const { base, stop } = await serving([bootRoot("margin")], { staticDir: bootStatic() });
+  try {
+    const man = await fetch(`${base}/.app/manifest.webmanifest`);
+    assert.equal(man.status, 200);
+    assert.match(man.headers.get("content-type") ?? "", /application\/manifest\+json/);
+    assert.equal(((await man.json()) as { name: string }).name, "Colophon");
+    const icon = await fetch(`${base}/.app/icon-192.png`);
+    assert.equal(icon.status, 200);
+    assert.match(icon.headers.get("content-type") ?? "", /image\/png/);
+  } finally { await stop(); }
+});
+
+test("/.app/ answers before any document could — and a missing file is a 404 sentence, not a shelf lookup", async () => {
+  const { base, stop } = await serving([bootRoot("app")], { staticDir: bootStatic() });
+  try {
+    // A record legitimately named `app` must not shadow the namespace (dot-first segments are
+    // unconstructible as document names — shelf.ts prunes them — but prove the routing order too).
+    const man = await fetch(`${base}/.app/manifest.webmanifest`);
+    assert.equal(man.status, 200, "the manifest wins even with a record named app on the shelf");
+    const missing = await fetch(`${base}/.app/no-such-file.png`);
+    assert.equal(missing.status, 404);
+  } finally { await stop(); }
+});
