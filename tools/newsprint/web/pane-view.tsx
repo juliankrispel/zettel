@@ -1,4 +1,4 @@
-import { agentColor, blocksToHtml, foldBranches, type Branch } from "@zettel/marginalia";
+import { agentColor, blocksToHtml, foldBranches, questionCardOf, type Branch, type BlockRenderOpts, type Thread } from "@zettel/marginalia";
 import { useRef } from "preact/hooks";
 import type { AgentWorkView } from "./agent-work.ts";
 import { initialOf } from "./mention-menu.ts";
@@ -189,9 +189,42 @@ const scrollToReply = (handle: string): void => {
   document.querySelector<HTMLElement>(`[data-reply="${handle}"]`)?.scrollIntoView();
 };
 
-const TurnView = ({ reply, opts, arriving, pointsAt }: {
+// margin-questions Task 8 (spec §5): DECIDED-ness and slate-drift are THREAD-level facts --
+// `questionCardOf` folds a turn's own blocks together with the rulings branched onto it, which
+// `blocksToHtml` (one turn's blocks, in isolation) cannot see -- so this is computed HERE, once
+// per turn, and handed down as `blocksToHtml`'s optional bag. Two turn shapes care:
+//   - a QUESTION turn (its own first block is kind "question") gets `decided`, straight from
+//     `questionCardOf(thread, reply).decided !== null` -- this is the controller ruling verbatim.
+//   - a RULING turn (its own first block is kind "ruling") gets `rulingQuoteMismatch`, but ONLY
+//     when this reply IS the fold's own decided ruling for the question turn it targets
+//     (`decided.rulingHandle === reply.handle`) AND that ruling's quote no longer matches the
+//     current slate (`decided.quoteMatchesSlate === false`) -- a later, non-deciding ruling (the
+//     fold's "dissent" case, spec §4) renders as an ordinary turn, no drift notice, because it
+//     never won the paint in the first place.
+// Every other turn shape gets `undefined`: `blocksToHtml`'s bag is optional precisely so a
+// plain-paragraph turn compiles and renders unchanged.
+const marginBlockOpts = (thread: Thread, reply: Reply): BlockRenderOpts | undefined => {
+  if (reply.blocks[0]?.kind === "question") {
+    const card = questionCardOf(thread, reply);
+    return card === null ? undefined : { decided: card.decided !== null };
+  }
+  if (reply.blocks[0]?.kind === "ruling") {
+    if (reply.inReplyTo?.state !== "resolved") return undefined;
+    const target = thread.replies.find((r) => r.handle === reply.inReplyTo!.value);
+    if (target === undefined) return undefined;
+    const card = questionCardOf(thread, target);
+    if (card === null || card.decided === null) return undefined;
+    return {
+      rulingQuoteMismatch: card.decided.rulingHandle === reply.handle && card.decided.quoteMatchesSlate === false,
+    };
+  }
+  return undefined;
+};
+
+const TurnView = ({ reply, opts, arriving, pointsAt, thread }: {
   readonly reply: Reply;
   readonly opts: RenderPaneOpts;
+  readonly thread: Thread;
   readonly arriving: boolean;
   /**
    * The immediate target of THIS turn's own carrier, when it names something other than the
@@ -229,7 +262,7 @@ const TurnView = ({ reply, opts, arriving, pointsAt }: {
         <TextControl label="Cancel edit" onClick={() => opts.onCancelEdit?.()}>Cancel</TextControl>
       </div>
     </> : <>
-      <div className="turn-bodies" dangerouslySetInnerHTML={{ __html: blocksToHtml(reply.blocks) }} />
+      <div className="turn-bodies" dangerouslySetInnerHTML={{ __html: blocksToHtml(reply.blocks, marginBlockOpts(thread, reply)) }} />
       {opts.agent !== undefined && opts.onReact !== undefined && <ReactionRow
         agent={opts.agent}
         target={reply.handle}
@@ -274,16 +307,18 @@ const TurnView = ({ reply, opts, arriving, pointsAt }: {
 // reply trivially its own root, no turns) byte-identical to the pre-branches flat rendering
 // below, the same discipline `renderThread` (zettel-cli/src/reading.ts) already keeps on the
 // text side.
-const BranchGroup = ({ branch, opts, existingHandles, animateNew }: {
+const BranchGroup = ({ branch, opts, existingHandles, animateNew, thread }: {
   readonly branch: Branch;
   readonly opts: RenderPaneOpts;
   readonly existingHandles: ReadonlySet<string>;
   readonly animateNew: boolean;
+  readonly thread: Thread;
 }) => {
   const rootNode = branch.root === null ? null : <TurnView
     reply={branch.root}
     opts={opts}
     arriving={animateNew && !existingHandles.has(branch.root.handle)}
+    thread={thread}
     key={replyRenderKey(branch.root, opts.editingHandle)}
   />;
 
@@ -300,6 +335,7 @@ const BranchGroup = ({ branch, opts, existingHandles, animateNew }: {
         opts={opts}
         arriving={animateNew && !existingHandles.has(turn.reply.handle)}
         pointsAt={turn.pointsAt}
+        thread={thread}
         key={replyRenderKey(turn.reply, opts.editingHandle)}
       />)}
     </div>
@@ -327,6 +363,7 @@ export const PaneRepliesView = ({
       reply={reply}
       opts={opts}
       arriving={animateNew && !existingHandles.has(reply.handle)}
+      thread={thread}
       key={replyRenderKey(reply, opts.editingHandle)}
     />)}
   </>;
@@ -337,6 +374,7 @@ export const PaneRepliesView = ({
       opts={opts}
       existingHandles={existingHandles}
       animateNew={animateNew}
+      thread={thread}
     />)}
   </>;
 };
