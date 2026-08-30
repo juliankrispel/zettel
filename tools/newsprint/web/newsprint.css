@@ -3385,16 +3385,65 @@ body.is-left-open #left-pane {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* THE BAND. Which reading of the shelf you are looking at, and the way to the other one. Same
+   grammar as the Changes pane's bands, because they are the same idea: a heading that names the
+   group it stands over. */
+.documents-band {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin: 0 0 0.45rem;
+  padding: 0 0.4rem;
+  font-family: var(--font-address);
+  font-size: 0.58rem;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.documents-band-toggle {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ink-caption);
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.documents-band-toggle:hover { color: var(--accent); }
+
+/* A ROW IS A NAME AND AN AGE, so the age is a column rather than something wedged after the
+   name: the whole point of an activity-ordered shelf is scanning the right-hand edge. `min-width:
+   0` on the name is what lets it ellipsise instead of shoving the age off the row -- a flex item
+   will not shrink below its content without it. */
 .documents-row {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
   border-radius: 2px;
   padding: 0.34rem 0.4rem;
   color: var(--ink-soft);
   font-size: 0.78rem;
   text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.documents-row-age {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-caption);
+  font-family: var(--font-address);
+  font-size: 0.58rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.documents-row-age[data-reading] { color: var(--accent); }
+.documents-footnote {
+  margin: 0.9rem 0 0;
+  padding: 0 0.4rem;
+  color: var(--ink-caption);
+  font-size: 0.62rem;
 }
 a.documents-row:hover,
 a.documents-row.is-active { background: rgb(var(--accent-rgb) / 0.08); color: var(--ink); }
@@ -3402,10 +3451,17 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 .documents-row-name,
 .documents-row-root {
   display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A record NAME is an address -- it is what you type after the origin -- and this shelf's design
+   sets addresses in mono everywhere else it shows one. */
+.documents-row-name { font-family: var(--font-address); font-size: 0.72rem; }
+/* The provenance line is a second row, not a second column, so it breaks the flex line. */
+.documents-row { flex-wrap: wrap; }
+.documents-row-root { flex: 1 0 100%; }
 .documents-row-root {
   margin-top: 0.1rem;
   color: var(--ink-muted);
@@ -3420,6 +3476,7 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   color: var(--ink);
   font-weight: 600;
   background: rgb(var(--paper-passage-rgb) / 0.4);
+  box-shadow: inset 2px 0 0 var(--accent);
   cursor: default;
 }
 .documents-error,

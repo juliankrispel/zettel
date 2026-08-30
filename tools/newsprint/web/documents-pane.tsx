@@ -22,7 +22,7 @@
 // standing on is a reload dressed as navigation.
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { matchingDocuments, type ShelfDocument } from "./documents.ts";
+import { byActivity, matchingDocuments, shelfAge, type ShelfDocument } from "./documents.ts";
 
 export interface DocumentsPaneState {
   /** `location.search` -- carried onto every row so the reader's seat survives the hop. */
@@ -36,6 +36,8 @@ export interface DocumentsPaneState {
   readonly loading: boolean;
   /** Return to the current document's outline without closing the whole reading context. */
   readonly onBack?: () => void;
+  /** Injected so a test can assert a rendered age without racing the clock. */
+  readonly now?: number;
 }
 
 /**
@@ -57,8 +59,10 @@ export const hrefFor = (name: string, search: string): string => {
   return `${path}${search}`;
 };
 
-const Row = ({ doc, current, search, id, active, filtered, onPoint }: {
+const Row = ({ doc, current, search, id, active, filtered, age, onPoint }: {
   readonly doc: ShelfDocument;
+  /** Already formatted by the caller, which is where `now` lives. "" when the server said nothing. */
+  readonly age: string;
   readonly current: boolean;
   readonly id: string;
   readonly active: boolean;
@@ -89,6 +93,9 @@ const Row = ({ doc, current, search, id, active, filtered, onPoint }: {
         data-document-name={doc.name}
       >
         <span className="documents-row-name">{doc.name}</span>
+        {/* The row you are standing on says so, in the column where every other row says how
+            long ago it moved. "reading" is not a duration and does not pretend to be one. */}
+        <span className="documents-row-age" data-reading="true">reading</span>
         {filtered && <span className="documents-row-root">{doc.root || "Root metadata unavailable"}</span>}
       </span>
     );
@@ -105,6 +112,7 @@ const Row = ({ doc, current, search, id, active, filtered, onPoint }: {
       onMouseEnter={onPoint}
     >
       <span className="documents-row-name">{doc.name}</span>
+      {age !== "" && <span className="documents-row-age">{age}</span>}
       {filtered && <span className="documents-row-root">{doc.root || "Root metadata unavailable"}</span>}
     </a>
   );
@@ -131,6 +139,12 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   const root = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [pointedName, setPointedName] = useState<string | null>(null);
+  // BY ACTIVITY IS THE DEFAULT, and folders are the alternative rather than the other way round.
+  // A shelf grouped by configured root answers "where does this live", which a reader already
+  // knows; ordered by activity it answers "what has moved", which is the question that brought
+  // them to the list. The folder view is not deleted -- provenance matters when two records share
+  // a short name -- it is one click away.
+  const [byFolder, setByFolder] = useState(false);
   const matches = matchingDocuments(state.docs, query);
   const navigable = matches.filter((doc) => doc.name !== state.current);
   const activeName = navigable.some((doc) => doc.name === pointedName)
@@ -155,6 +169,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       id={`documents-option-${index}`}
       active={doc.name === activeName}
       filtered={filtered}
+      age={shelfAge(doc.active, state.now)}
       onPoint={() => setPointedName(doc.name)}
     />;
   };
@@ -237,18 +252,43 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
         {!state.loading && state.error === undefined && state.docs.length > 0 && matches.length === 0 && (
           <p className="documents-no-matches">No documents match “{query.trim()}”.</p>
         )}
+        {/* NOT SHOWN WHILE FILTERING. A query is its own ordering -- best match first -- and a
+            heading claiming "by activity" over a ranked result set would be false. */}
+        {!filtered && matches.length > 0 && (
+          <div className="documents-band">
+            <span className="documents-band-label">{byFolder ? "By folder" : "By activity"}</span>
+            <button
+              type="button"
+              className="documents-band-toggle"
+              aria-pressed={byFolder}
+              onClick={() => setByFolder(!byFolder)}
+            >{byFolder ? "order by activity" : "group by folder"}</button>
+          </div>
+        )}
         <div id="documents-results" role="listbox" aria-label="matching documents">
           {filtered
             ? matches.map(rowFor)
-            : groupsFor(matches).map((group) => (
-              <section className="documents-group" role="group" key={group.root || "other"}>
-                <h3 className="documents-root" title={group.root || "Root metadata unavailable"}>
-                  {group.root || "Other documents"}
-                </h3>
-                {group.docs.map(rowFor)}
-              </section>
-            ))}
+            : byFolder
+              ? groupsFor(matches).map((group) => (
+                <section className="documents-group" role="group" key={group.root || "other"}>
+                  <h3 className="documents-root" title={group.root || "Root metadata unavailable"}>
+                    {group.root || "Other documents"}
+                  </h3>
+                  {group.docs.map(rowFor)}
+                </section>
+              ))
+              : byActivity(matches).map(rowFor)}
         </div>
+        {/* The scale of the shelf, at its foot. Counted off the WHOLE list rather than the
+            matches, because it is answering "how much is here", not "how much did you find". */}
+        {state.docs.length > 0 && (
+          <p className="documents-footnote">
+            {state.docs.length} {state.docs.length === 1 ? "document" : "documents"} on this server,
+            {" in "}
+            {new Set(state.docs.map((doc) => doc.root)).size}
+            {new Set(state.docs.map((doc) => doc.root)).size === 1 ? " folder" : " folders"}
+          </p>
+        )}
       </nav>
     </div>
   );
