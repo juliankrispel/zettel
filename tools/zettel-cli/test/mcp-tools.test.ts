@@ -9,7 +9,7 @@ import {
   Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
 } from "@zettel/collaboration";
 import { readThreads } from "@zettel/marginalia";
-import { applyOp, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
+import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
 import {
@@ -17,7 +17,7 @@ import {
 } from "../src/mcp-tools.ts";
 import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
-import { bodyReadings } from "../src/reading.ts";
+import { blockReading, bodyReadings } from "../src/reading.ts";
 import { keyFor } from "../src/keystore.ts";
 import { relayHandlers } from "../src/relay-handlers.ts";
 import { relayClient } from "../src/relay-client.ts";
@@ -1990,3 +1990,70 @@ test(
     }
   },
 );
+
+test("zettel_ask mints a tickable question card that zettel_rule accepts, decides, and routes to the asker", async () => {
+  const held = tmp("tools-ask-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook",
+    seat: "cc/asker",
+    question: "Ship it now, or wait?",
+    options: ["Ship now", "Wait a week"],
+    recommended: 1,
+  }, ctx)) as { asked: string; options: string[]; recommended?: string };
+  assert.ok(asked.asked, "the receipt names the question block");
+  assert.equal(asked.options.length, 2, "the receipt names every option block");
+  assert.equal(asked.recommended, asked.options[1], "the receipt names the recommended option");
+
+  // The marks landed where the card contract reads them: kind=question on the question's
+  // marker, recommended on the chosen option's marker (attributesAt is the reader the rule
+  // door and the browser card both resolve through).
+  const dir = join(held, "notebook.zettel");
+  const { baseJson, txns } = readDir(dir);
+  const doc = loadDoc(baseJson, txns);
+  const qReading = blockReading(doc, asked.asked);
+  assert.ok(qReading, "question block reads back");
+  assert.equal(attributesAt(doc, qReading.markerOffset)["kind"], "question");
+  assert.equal(qReading.text, "Ship it now, or wait?");
+  const recReading = blockReading(doc, asked.options[1]!);
+  assert.ok(recReading, "recommended option reads back");
+  assert.ok(attributesAt(doc, recReading.markerOffset)["recommended"], "recommended mark is live");
+  const plainReading = blockReading(doc, asked.options[0]!);
+  assert.ok(plainReading, "first option reads back");
+  assert.equal(attributesAt(doc, plainReading.markerOffset)["recommended"], undefined, "only the named option is recommended");
+
+  // The strongest half of the gate: the minted structure satisfies zettel_rule's own two-hop
+  // validation (nested list -> question with a LIVE kind=question mark), the ruling decides
+  // the question, and the decision routes to the asker's seat — ticking summons the asker.
+  const ruled = JSON.parse(await toolNamed(tools, "zettel_rule").call({
+    record: "notebook", seat: "julian", handle: asked.options[0]!,
+  }, ctx)) as { ruled: string; question: string; decidedFor: string };
+  assert.equal(ruled.question, asked.asked);
+  assert.equal(ruled.decidedFor, "cc/asker");
+});
+
+test("zettel_ask refuses a slate it could not render as a card", async () => {
+  const held = tmp("tools-ask-refuse-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const ask = toolNamed(tools, "zettel_ask");
+
+  await assert.rejects(
+    () => ask.call({ record: "notebook", seat: "cc/asker", question: "One-horse race?", options: ["Only choice"] }, ctx),
+    /at least two options/,
+    "a single option is not a question",
+  );
+  await assert.rejects(
+    () => ask.call({ record: "notebook", seat: "cc/asker", question: "Which?", options: ["a", "b"], recommended: 2 }, ctx),
+    /recommended/,
+    "a recommendation must name one of the options",
+  );
+  const { txns } = readDir(join(held, "notebook.zettel"));
+  assert.equal(txns.length, 1, "refusals mint nothing: only the birth transaction exists");
+});
