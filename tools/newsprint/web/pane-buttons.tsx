@@ -58,15 +58,6 @@ const Buttons = ({ state, handlers }: {
   readonly handlers: PaneButtonsHandlers;
 }) => (
   <div className="pane-buttons" role="group" aria-label="Panes">
-    {/* THE ARRIVAL LINE. Said in words, in the masthead, because the thing a long-lived record
-        has to answer in the first five seconds is "what do I owe this?" -- and a dot on a button
-        cannot say a number, nor say what the number is about. Absent at zero: a permanent
-        "0 waiting on you" is furniture that trains you to stop reading it. */}
-    {state.waitingOnYou > 0 && <button
-      type="button"
-      className="pane-arrival"
-      onClick={() => handlers.onOpenRoot("comments")}
-    >{state.waitingOnYou} waiting on you</button>}
     <Button
       className="pane-button"
       data-pane-button="changes"
@@ -119,4 +110,34 @@ export const renderPaneButtons = (
   handlers: PaneButtonsHandlers,
 ): void => {
   render(<Buttons state={state} handlers={handlers} />, host);
+};
+
+/**
+ * THE ARRIVAL LINE, and it does not live with the buttons.
+ *
+ * Said in words, in the masthead, because the thing a long-lived record has to answer in the
+ * first five seconds is "what do I owe this?" -- and a dot on a button cannot say a number, nor
+ * say what the number is about. Absent at zero: a permanent "0 waiting on you" is furniture that
+ * trains you to stop reading it.
+ *
+ * WHY IT MOVED. It was rendered inside the button row, which put a sentence about the RECORD at
+ * the far right of the bar among controls about the PANE -- so the masthead read as four
+ * controls and a caption rather than as an identity and its state. It belongs beside the record's
+ * name, which is what it is a fact about.
+ *
+ * It keeps its handler: the words are the door to the threads that are waiting.
+ */
+export const renderArrival = (
+  host: HTMLElement,
+  waitingOnYou: number,
+  onOpen: () => void,
+): void => {
+  render(
+    waitingOnYou > 0
+      ? <button type="button" className="pane-arrival" onClick={onOpen}>
+          {waitingOnYou} waiting on you
+        </button>
+      : null,
+    host,
+  );
 };

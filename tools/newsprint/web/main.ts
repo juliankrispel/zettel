@@ -65,7 +65,7 @@ import {
   type CommentsTab,
 } from "./comments-root.tsx";
 import { renderPaneChrome, type PaneRootState } from "./pane-chrome.tsx";
-import { renderPaneButtons } from "./pane-buttons.tsx";
+import { renderPaneButtons, renderArrival } from "./pane-buttons.tsx";
 import {
   CLOSED,
   close as closeStack,
@@ -1007,6 +1007,17 @@ const paintPaneButtons = (): void => {
   }, {
     onOpenRoot: (root: PaneRoot) => setPaneStack(openRoot(paneStack, root)),
   });
+  // The same number, painted in the masthead's LEFT cluster beside the record's name -- it is a
+  // fact about the record, not about the button row. Computed once, above, so the two can never
+  // disagree.
+  const status = document.getElementById("record-status");
+  if (status !== null) {
+    renderArrival(
+      status,
+      doc === null ? 0 : [...anchorSummaries(doc, AGENT).values()].filter((s) => s.yourTurn).length,
+      () => setPaneStack(openRoot(paneStack, "comments")),
+    );
+  }
 };
 
 /**
