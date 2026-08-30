@@ -129,6 +129,17 @@ html {
 }
 
 body {
+  /* SERIF IS THE DOCUMENT, SANS IS THE TALK.
+     One column can carry both a record and the conversation about it only if a reader can tell
+     them apart without being told, and the cheapest way to say "this is talk about the page"
+     rather than "this is the page" is a different voice. The pane inherited the document's serif,
+     so a turn and a paragraph were set identically -- the distinction existed in the layout and
+     nowhere in the type.
+     Not a bundled webfont: nothing here is loaded over the network, so this is a stack that
+     prefers Inter where a reader has it and falls back to whatever their system calls its
+     interface face. The RULE is the serif/sans split; the particular sans is a preference. */
+  --font-document: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+  --font-talk: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --pane-width: 24rem;
   --pane-effective-width: clamp(20rem, var(--pane-width), 50vw);
   --rail-width: 14rem;
@@ -145,7 +156,7 @@ body {
   padding-top: var(--masthead-height, 3.25rem);
   background: var(--paper);
   color: var(--ink);
-  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+  font-family: var(--font-document);
   line-height: 1.72;
   font-variant-numeric: oldstyle-nums;
   font-feature-settings: "onum" 1;
@@ -2698,6 +2709,18 @@ body.is-resizing-pane {
   margin-inline: auto;
 }
 .pane-replies { display: flex; flex-direction: column; gap: 1.15rem; }
+/* THE TALK, IN THE TALK'S VOICE. Everything a person or an agent SAYS about the document, plus
+   the chrome around it. Quoted document text is deliberately not in this list -- see
+   `.comments-row-anchor` below, which stays in the document's own face because that is what it is
+   showing you. */
+.turn-bodies, .turn-body, .turn-byline, #pane-composer, .pane-where, .comments-row-head,
+.turns-earlier, .pane-note {
+  font-family: var(--font-talk);
+}
+/* A thread row's leading line is the ANCHORED PROSE, quoted. It is the document speaking, so it
+   keeps the document's face -- the same reason the pane head does not repeat it at all. */
+.comments-row-anchor { font-family: var(--font-document); }
+
 .turn { min-width: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.18); padding-top: 0.72rem; }
 .turn.is-arriving { animation: turn-arrival 160ms ease-out; }
 @keyframes turn-arrival { from { opacity: 0; } to { opacity: 1; } }
