@@ -30,6 +30,51 @@ registerCommentIsland();
 const PROSE = "Zettel is a rich text editing framework that is different.";
 const paneEl = (): HTMLElement => { const el = document.createElement("div"); document.body.append(el); return el; };
 
+// ---- the passage, at the head of the thread ---------------------------------------------------
+//
+// THE OLDEST COMPLAINT AGAINST A MARGIN, in the owner's own words: "there is a bit of mental work
+// to do in order to associate the highlighted passage with the talk." The underline in the prose
+// and the thread in the dock are two columns apart, and once the reader has scrolled they are two
+// columns apart with nothing in common. Naming the section was the first attempt and does not do
+// it -- "§02 Approach" is true of every thread in that section.
+test("an opened thread leads with the passage it is about", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "Is this the strongest form?", "test", 1_785_000_000_001);
+  const el = paneEl();
+  const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
+  renderPane({ view, paneEl: el, agent: "julian", onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  const quote = el.querySelector<HTMLElement>(".pane-quote");
+  expect(quote, "an anchored thread shows its anchor").not.toBeNull();
+  expect(quote!.textContent).toContain(view.thread.anchorText);
+  // julian opened it AND spoke last, so nothing here waits on him. Keyed on the opener these two
+  // states would be indistinguishable, which is the whole reason `summariseThread` exists.
+  expect(quote!.dataset["threadTurn"]).toBe("theirs");
+});
+
+test("a thread with no passage to show shows no empty quotation marks", () => {
+  // Measured on a real record (thread 379.anVsaWFu, {from:1125,to:1125}): an anchor's text can be
+  // empty. A pair of quote marks around nothing is worse than saying nothing.
+  //
+  // The empty anchor is IMPOSED rather than provoked, because `comment(1, 1, …)` -- the shape that
+  // produced it on the record -- does not survive `classify` here at all. What is under test is
+  // the view's response to an empty `anchorText`, and this states that condition directly instead
+  // of hoping a fixture reproduces it.
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  c.replyMarkdown(handle, "About the whole thing.", "test", 1_785_000_000_001);
+  const el = paneEl();
+  const found = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
+  const view = { ...found, thread: { ...found.thread, anchorText: "" } };
+  renderPane({ view, paneEl: el, agent: "julian", onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  expect(el.querySelector(".pane-quote")).toBeNull();
+  expect(el.textContent).toContain("About the whole thing.");
+});
+
 test("a thread's replies are readable in the pane, in order, with their authors", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);

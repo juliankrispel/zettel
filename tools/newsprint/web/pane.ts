@@ -106,6 +106,7 @@ export const renderPane = (opts: RenderPaneOpts): void => {
     view: opts.view,
     section: opts.section ?? null,
     turns: opts.view.thread.replies.filter((reply) => !reply.deleted).length,
+    viewer: opts.agent,
   }), context);
   render(h(PaneRepliesView, {
     thread: opts.view.thread,
