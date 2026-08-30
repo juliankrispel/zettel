@@ -62,6 +62,16 @@
           <path d="M4 18h16" />
         </svg>
       </button>
+      <details id="new-document">
+        <summary>New document</summary>
+        <form id="new-document-form">
+          <input id="new-document-title" name="title" type="text" placeholder="Type a headline"
+            aria-label="Document title" autocomplete="off" required />
+          <button type="submit">Create</button>
+          <button id="new-document-cancel" type="button" aria-label="Cancel new document">×</button>
+          <span id="new-document-status" role="status" aria-live="polite"></span>
+        </form>
+      </details>
       <!-- F6's home. The keyboard-help popover retired, and the rule that replaced it is that
            every shortcut is named by the control that performs its action -- which left F6, the
            region cycle, with nowhere to be named: regions are landmarks, not controls. Cutting
@@ -89,14 +99,20 @@
              `.masthead-inner`. -->
         <div id="pane-buttons"></div>
       </div>
-      <!-- Reader-local controls stay OUTSIDE `.masthead-inner`: that grid is fixed at three tracks
-           for its three registered tools. Theme is a browser preference and does not belong to
+      <!-- Reader-local controls stay OUTSIDE `.masthead-inner`: that grid has its own registered
+           tools. Theme is a browser preference and does not belong to
            the record toolbar. The Changes glyph used to sit here too; it is a pane button now,
            beside the other two, because which pane is showing is one question with one answer. -->
       <div class="masthead-local-controls">
         <span id="theme-control-host"></span>
       </div>
     </header>
+    <!-- The exact signed-birth receipt, carried from the lifecycle route by the browser that
+         invoked it. It is chrome, not document content: dismissing it writes no transaction. -->
+    <div id="birth-receipt" role="status" aria-label="New document key notice" hidden>
+      <span id="birth-receipt-text"></span>
+      <button id="birth-receipt-dismiss" type="button">Dismiss</button>
+    </div>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
          server cannot be reached; see main.ts's `setFailing`. It sits ABOVE the editor, in the
          reading measure, because a failure notice the writer has to scroll to is a log line

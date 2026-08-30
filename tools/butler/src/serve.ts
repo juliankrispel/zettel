@@ -59,14 +59,15 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
   readonly staticDir?: string;
   /**
    * Which seat to offer for a document, given its directory -- read by both the front door's
-   * fallback list (front-door.ts) and the raw JSON at `GET /`.
+   * fallback list (front-door.ts) and the raw JSON at `GET /`. A null directory asks for the
+   * host's existing default seat, for an empty front door that has no document to resolve from.
    *
    * A FUNCTION rather than a map, and injected rather than read here, because where a person's
    * seats are written down is the CLI's business: this server relays records and would other-
    * wise have to grow an opinion about a config file it has no other reason to know exists.
    * Absent, links carry no seat -- which is what every test that predates the door wants.
    */
-  readonly seatFor?: (docPath: string) => string | null;
+  readonly seatFor?: (docPath: string | null) => string | null;
   /**
    * "I was asked to stop" — told to whoever OWNS this server, because stopping is more than
    * closing a socket.
@@ -1005,7 +1006,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
           active: newestActivity(doc.path),
         }));
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        return void res.end(frontDoorPage(entries));
+        return void res.end(frontDoorPage(entries, seatFor === undefined ? null : seatFor(null)));
       }
       return sendJson(res, 200, shelfJson());
     }

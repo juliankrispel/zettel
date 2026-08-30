@@ -49,6 +49,11 @@ export interface FrontDoorEntry {
   readonly active: string | null;
 }
 
+// Must equal the editor bundle's BIRTH_RECEIPT_PREFIX (main.ts). Butler cannot import the browser
+// package at runtime; the front-door gate pins the two strings together, like LAST_RECORD_KEY.
+export const BIRTH_RECEIPT_PREFIX = "newsprint:birth-receipt:";
+const RECORDS_ROUTE = "/.well-known/zettel/records";
+
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -118,6 +123,22 @@ const STYLE = `
     font-size: 0.92rem;
     margin: 0;
   }
+  .new-document-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+  .new-document-form label { width: 100%; color: rgb(var(--ink-rgb)); font-size: 1rem; }
+  .new-document-form input {
+    flex: 1 1 14rem; min-width: 0; padding: 0.45rem 0.55rem;
+    border: 1px solid rgb(var(--accent-rgb) / 0.35); border-radius: 2px;
+    background: rgb(var(--paper-rgb)); color: rgb(var(--ink-rgb)); font: inherit;
+  }
+  .new-document-form button {
+    padding: 0.45rem 0.7rem; border: 1px solid rgb(var(--accent-rgb) / 0.45); border-radius: 2px;
+    background: none; color: rgb(var(--accent-strong-rgb)); font: inherit; cursor: pointer;
+  }
+  .new-document-form button:disabled { cursor: default; opacity: 0.5; }
+  .new-document-form input:focus-visible,
+  .new-document-form button:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 2px; }
+  .new-document-status { width: 100%; min-height: 1.5em; margin: 0; color: rgb(var(--ink-soft-rgb)); }
+  .empty-terminal { margin: 0.8rem 0 0; }
   ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.14); }
   li { border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14); }
   a.record {
@@ -166,20 +187,66 @@ const PREFLIGHT = `
  * did not know which record you wanted, and the record you actually want is almost always the one
  * that changed most recently.
  */
-export const frontDoorPage = (entries: readonly FrontDoorEntry[]): string => {
+export const frontDoorPage = (entries: readonly FrontDoorEntry[], birthSeat: string | null = null): string => {
   const sorted = [...entries].sort((a, b) =>
     String(b.active ?? "").localeCompare(String(a.active ?? "")) || a.name.localeCompare(b.name));
 
   const body = sorted.length === 0
-    ? '    <p class="empty">nothing here yet — <code>zettel init &lt;dir&gt;</code> births a record.</p>'
+    ? `    <section class="empty">
+      <form id="new-document-form" class="new-document-form">
+        <label for="new-document-title">New document</label>
+        <input id="new-document-title" name="title" type="text" placeholder="Type a headline" autocomplete="off" required>
+        <button type="submit">Create</button>
+        <p id="new-document-status" class="new-document-status" role="status" aria-live="polite"></p>
+      </form>
+      <p class="empty-terminal"><code>zettel init &lt;dir&gt;</code> still births a record from the terminal.</p>
+    </section>`
     : "    <ul>\n" + sorted.map((e) =>
         `      <li><a class="record" href="${recordHref(e.name, e.seat)}">${escapeHtml(e.name)}</a></li>`,
       ).join("\n") + "\n    </ul>";
 
-  // The script fetches `/` as JSON rather than reading the embedded list above — spec § 3's shape:
-  // the page never depends on the script having run, and the script reads the server's current
-  // answer, not the page's snapshot. Only worth emitting when there is something to redirect to.
-  const script = entries.length === 0 ? "" : `<script>
+  // The populated-door script fetches `/` as JSON rather than reading the embedded list above —
+  // spec § 3's shape: the page never depends on the script having run, and the script reads the
+  // server's current answer, not the page's snapshot.
+  const script = entries.length === 0 ? `<script>
+(() => {
+  const seat = ${JSON.stringify(birthSeat).replace(/</g, "\\u003c")};
+  const form = document.getElementById("new-document-form");
+  const title = document.getElementById("new-document-title");
+  const status = document.getElementById("new-document-status");
+  const submit = form.querySelector("button[type=submit]");
+  if (seat === null) {
+    submit.disabled = true;
+    status.textContent = "choose a seat first — run: zettel seat --global <name>, then reload";
+    return;
+  }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = title.value.trim();
+    if (name === "") return;
+    submit.disabled = true;
+    status.textContent = "birthing " + name + "…";
+    try {
+      const res = await fetch(${JSON.stringify(RECORDS_ROUTE)}, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, seat }),
+      });
+      const receipt = await res.json();
+      if (!res.ok) throw new Error(typeof receipt.error === "string" ? receipt.error : "birth refused (HTTP " + res.status + ")");
+      if (typeof receipt.name !== "string" || receipt.name === "") throw new Error("birth returned no record name");
+      if (typeof receipt.keyNote === "string" && receipt.keyNote !== "") {
+        try { localStorage.setItem(${JSON.stringify(BIRTH_RECEIPT_PREFIX)} + receipt.name, receipt.keyNote); } catch {}
+      }
+      location.assign("/" + receipt.name.split("/").map(encodeURIComponent).join("/")
+        + "/?as=" + encodeURIComponent(seat));
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : String(error);
+      submit.disabled = false;
+    }
+  });
+})();
+</script>` : `<script>
 (async () => {
   let last = null;
   try { last = localStorage.getItem(${JSON.stringify(LAST_RECORD_KEY)}); } catch {}

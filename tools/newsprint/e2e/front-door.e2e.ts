@@ -1,7 +1,41 @@
-import { utimesSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, renameSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
-import { startSession, txnNames, waitUntilReady, zettel } from "./harness.ts";
+import { classifyRecord } from "@zettel/collaboration";
+import { startSession, txnNames, typeInto, waitUntilReady, zettel } from "./harness.ts";
+
+const RECORDS_ROUTE = "/.well-known/zettel/records";
+
+const heldRecord = (home: string, name: string): string =>
+  join(home, "data", "zettel", "held", `${name}.zettel`);
+
+const txnsIn = (dir: string) => txnNames(dir).map((name) => ({
+  name,
+  json: readFileSync(join(dir, "txns", name), "utf8"),
+}));
+
+/** The real identity fold verifies the founding signature and self-grant; no receipt claim counts. */
+const expectSignedBirth = (dir: string, seat: string): void => {
+  const classified = classifyRecord(txnsIn(dir));
+  expect(classified.kind).toBe("signed");
+  if (classified.kind !== "signed") return;
+  expect(classified.founder).toBe(seat);
+  expect(classified.quarantined).toHaveLength(0);
+  expect(classified.valid.size).toBeGreaterThanOrEqual(1);
+  expect(classified.authorized.get(seat)).toHaveLength(1);
+};
+
+/** `pgrep` exits 1 for an empty answer. Any other failure is a broken gate, not zero children. */
+const childPids = (pid: number): string[] => {
+  try {
+    const out = execFileSync("pgrep", ["-P", String(pid)], { encoding: "utf8" }).trim();
+    return out === "" ? [] : out.split(/\s+/);
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return [];
+    throw error;
+  }
+};
 
 /**
  * Birth a second record on the SAME server, strictly newer than "r".
@@ -71,5 +105,90 @@ test("a cold launch at / lands on the most recently active record", async ({ pag
 
     await page.goto(`${s.origin}/`);  // no last-record in this fresh context
     await page.waitForURL(`${s.origin}/second/?as=${encodeURIComponent(s.seat)}`);
+  } finally { await s.stop(); }
+});
+
+test("the masthead births through lifecycle custody and lands ready to type", async ({ page }) => {
+  const s = await startSession({ seat: "agent" });
+  const title = "Masthead birth";
+  const dir = heldRecord(s.home, title);
+  const birthPaths: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.postData()?.includes(`\"name\":\"${title}\"`)) {
+      birthPaths.push(new URL(request.url()).pathname);
+    }
+  });
+  await page.route("**/backlinks", (route) => route.abort());
+  try {
+    await page.goto(s.url);
+    await waitUntilReady(page);
+
+    await page.locator("#new-document summary").click();
+    await page.locator("#new-document-title").fill(title);
+    await page.locator("#new-document-form button[type=submit]").click();
+    await page.waitForURL(`${s.origin}/Masthead%20birth/?as=${encodeURIComponent(s.seat)}`);
+    await waitUntilReady(page);
+
+    expect(birthPaths).toEqual([RECORDS_ROUTE]);
+    const beforeTyping = new Set(txnNames(dir));
+    await typeInto(page, "m");
+    await expect.poll(() => txnNames(dir).length).toBeGreaterThan(1);
+    expectSignedBirth(dir, s.seat);
+    expect(txnsIn(dir).filter(({ name }) => !beforeTyping.has(name))
+      .map(({ json }) => (JSON.parse(json) as { agent?: string }).agent)).toContain(s.seat);
+  } finally { await s.stop(); }
+});
+
+test("an empty front door keeps init, births signed with no child, and dismisses the key notice", async ({ page }) => {
+  const s = await startSession({ seat: "agent" });
+  const title = "Front door birth";
+  const dir = heldRecord(s.home, title);
+  const birthPaths: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.postData()?.includes(`\"name\":\"${title}\"`)) {
+      birthPaths.push(new URL(request.url()).pathname);
+    }
+  });
+  await page.route("**/backlinks", (route) => route.abort());
+  try {
+    const global = zettel(["seat", "--global", s.seat], s.home);
+    expect(global.status, global.stderr || global.stdout).toBe(0);
+    // Preserve the seed record but move it under the shelf's dot-pruned namespace: zero visible
+    // records, without deleting an append-only fixture while the server is live.
+    renameSync(s.rec, join(s.home, ".seed-record"));
+    const childrenBeforeBirth = childPids(s.server.pid!);
+
+    await page.goto(`${s.origin}/`);
+    await expect(page.locator("#new-document-form")).toBeVisible();
+    await expect(page.locator(".empty-terminal")).toContainText("zettel init <dir>");
+    await page.locator("#new-document-title").fill(title);
+    await page.locator("#new-document-form button[type=submit]").click();
+    await page.waitForURL(`${s.origin}/Front%20door%20birth/?as=${encodeURIComponent(s.seat)}`);
+    await waitUntilReady(page);
+
+    expect(birthPaths).toEqual([RECORDS_ROUTE]);
+    expect(childPids(s.server.pid!)).toEqual(childrenBeforeBirth);
+    const notice = page.locator("#birth-receipt");
+    await expect(notice).toBeVisible();
+    await expect(page.locator("#birth-receipt-text")).toHaveText(
+      /^your key lives at .+; if you lose it and you're the only member, this record becomes read-only\.$/,
+    );
+
+    await page.locator("#birth-receipt-dismiss").click();
+    await expect(notice).toBeHidden();
+    await page.reload();
+    await waitUntilReady(page);
+    await expect(notice).toBeHidden();
+
+    const beforeTyping = new Set(txnNames(dir));
+    await typeInto(page, "f");
+    await expect.poll(() => txnNames(dir).length).toBeGreaterThan(1);
+    expect(txnsIn(dir).filter(({ name }) => !beforeTyping.has(name))
+      .map(({ json }) => (JSON.parse(json) as { agent?: string }).agent)).toContain(s.seat);
+    expectSignedBirth(dir, s.seat);
+    const lifecycle = await (await page.request.get(`${s.origin}${RECORDS_ROUTE}`)).json() as readonly Record<string, unknown>[];
+    const born = lifecycle.find((record) => record["name"] === title);
+    expect(born).toMatchObject({ name: title, custody: "held", signed: true });
+    expect(born).not.toHaveProperty("dir");
   } finally { await s.stop(); }
 });

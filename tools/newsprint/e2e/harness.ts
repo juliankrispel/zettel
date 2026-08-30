@@ -96,7 +96,7 @@ export const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {})
     cwd, encoding: "utf8",
     env: {
       ...process.env, ZETTEL_AGENT: "",
-      XDG_CONFIG_HOME: configHomeOf(cwd), XDG_STATE_HOME: stateHomeOf(cwd),
+      XDG_CONFIG_HOME: configHomeOf(cwd), XDG_STATE_HOME: stateHomeOf(cwd), XDG_DATA_HOME: dataHomeOf(cwd),
       // Belt and braces with the `serve` spawn's own copy below: any verb reached through this
       // helper is automation, and no automation may open the developer's browser.
       ZETTEL_NO_BROWSER: "1",
@@ -109,6 +109,7 @@ export const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {})
 // the server writes.
 const configHomeOf = (home: string): string => join(home, "xdg");
 const stateHomeOf = (home: string): string => join(home, "state");
+const dataHomeOf = (home: string): string => join(home, "data");
 /** Where `zettel serve` writes down the address it landed on. See zettel-cli/src/discovery.ts. */
 const discoveryNoteOf = (home: string): string => join(stateHomeOf(home), "zettel", "server.json");
 
@@ -190,7 +191,7 @@ const initByPrompt = (home: string, rec: string): string => {
     cwd: home, encoding: "utf8",
     env: {
       ...process.env, ZETTEL_AGENT: "",
-      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home),
+      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home), XDG_DATA_HOME: dataHomeOf(home),
     },
   });
   const both = `${r.stdout ?? ""}${r.stderr ?? ""}`;
@@ -334,7 +335,7 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env, ZETTEL_AGENT: "",
-      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home),
+      XDG_CONFIG_HOME: configHomeOf(home), XDG_STATE_HOME: stateHomeOf(home), XDG_DATA_HOME: dataHomeOf(home),
       // AND A REAL TAB IN THE DEVELOPER'S BROWSER, WITHOUT THIS. `serve`'s human-friendly startup
       // (0.22.0) opens the shelf in the machine's browser unless suppressed, and this harness
       // starts one server PER TEST -- so a full run of this directory opened a tab per session on
@@ -395,7 +396,10 @@ export const typeInto = async (page: Page, text: string, delayMs = 30): Promise<
 };
 
 export const waitUntilReady = async (page: Page): Promise<void> => {
-  await expect(page.locator("#booting")).toBeHidden();
+  await expect(page.locator("#booting")).toBeHidden().catch(async (error: unknown) => {
+    const alarm = await page.locator("#alarm").textContent();
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\nalarm: ${alarm}`);
+  });
   await expect
     .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
     .toBe(true);

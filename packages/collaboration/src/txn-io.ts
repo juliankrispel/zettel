@@ -128,7 +128,7 @@ export const envelopeOf = (
 });
 
 // The Transaction the model's apply/rebase consume.
-export const txnOf = (env: TxnEnvelope): Transaction => ({ ops: env.ops, meta: env.meta });
+export const txnOf = (env: Pick<TxnEnvelope, "ops" | "meta">): Transaction => ({ ops: env.ops, meta: env.meta });
 
 // Format a counter range token (matches the butler filename's <counter-range>).
 export const rangeToken = (from: number, to: number): string => (from === to ? `${from}` : `${from}-${to}`);

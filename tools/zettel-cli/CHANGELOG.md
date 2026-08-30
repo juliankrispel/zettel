@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.51.0 — New Document in Colophon
+
+- Newsprint's masthead and the empty Colophon front door can now birth a signed, app-held record
+  through the existing lifecycle route. The inline headline becomes its name; no filesystem path
+  is chosen, and the browser lands in the new record ready to write.
+- A signed birth's key-loss receipt appears once below the new record's masthead and can be
+  dismissed. The empty door still names `zettel init` as the terminal creation path.
+
 ## 0.50.0 — Colophon: the front door
 
 - Newsprint is installable as **Colophon**: `GET /.app/manifest.webmanifest` and icons under

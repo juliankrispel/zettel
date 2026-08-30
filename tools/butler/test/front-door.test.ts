@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { serveRoots } from "../src/serve.ts";
-import { frontDoorPage, prefersHtml } from "../src/front-door.ts";
+import { BIRTH_RECEIPT_PREFIX, frontDoorPage, prefersHtml } from "../src/front-door.ts";
 
 const bootRoot = (...names: readonly string[]): string => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "door-")));
@@ -34,7 +34,7 @@ test("shelf JSON carries seat and active, and active orders by newest txn write"
   writeFileSync(join(root, "newer.zettel", "txns", "julian.0.json"), "{}");
   const past = new Date("2020-01-01T00:00:00Z");
   utimesSync(join(root, "older.zettel", "base.json"), past, past);
-  const { base, stop } = await serving([root], { seatFor: (docPath) => docPath.includes("newer") ? "julian" : null });
+  const { base, stop } = await serving([root], { seatFor: (docPath) => docPath?.includes("newer") ? "julian" : null });
   try {
     const entries = (await (await fetch(base)).json()) as
       { name: string; seat: string | null; active: string | null }[];
@@ -129,6 +129,29 @@ test("an empty shelf refuses into a named remedy: zettel init, on the door itsel
     const html = await (await fetch(base, { headers: { accept: BROWSER } })).text();
     assert.ok(html.includes("zettel init"), `an empty door names the verb that changes it, got:\n${html}`);
   } finally { await stop(); }
+});
+
+test("an empty shelf offers signed app birth beside, not instead of, zettel init", async () => {
+  const { base, stop } = await serving([bootRoot()], {
+    staticDir: bootStatic(), seatFor: () => "julian",
+  });
+  try {
+    const html = await (await fetch(base, { headers: { accept: BROWSER } })).text();
+    assert.match(html, /<form id="new-document-form"/);
+    assert.match(html, /placeholder="Type a headline"/);
+    assert.match(html, /zettel init &lt;dir&gt;/);
+    assert.match(html, /fetch\("\/\.well-known\/zettel\/records"/,
+      "the existing lifecycle route is the only birth door the page invokes");
+    assert.match(html, /const seat = "julian"/,
+      "the empty page uses the host-resolved seat rather than inventing one in the browser");
+  } finally { await stop(); }
+});
+
+test("the front door and editor agree on the signed-birth receipt key", () => {
+  const editor = readFileSync(
+    join(import.meta.dirname, "..", "..", "newsprint", "web", "main.ts"), "utf8",
+  );
+  assert.equal(editor.match(/BIRTH_RECEIPT_PREFIX = "([^"]+)"/)?.[1], BIRTH_RECEIPT_PREFIX);
 });
 
 test("prefersHtml answers on an explicit text/html and on nothing else", () => {

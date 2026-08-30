@@ -758,7 +758,9 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // silently borrowing a human's name when nobody is at the terminal; this is a link rendered
     // for a person who is about to click it in their own browser, on their own machine, which is
     // the interactive case the gate exists to protect rather than an end-run around it.
-    seatFor: (docPath: string) => readStoredSeat(docPath)?.seat ?? readGlobalSeat()?.seat ?? null,
+    seatFor: (docPath: string | null) => docPath === null
+      ? readGlobalSeat()?.seat ?? null
+      : readStoredSeat(docPath)?.seat ?? readGlobalSeat()?.seat ?? null,
     // STOPPING IS MORE THAN CLOSING A SOCKET, so the server hands it back here: only this process
     // knows a discovery note exists, and only `releaseServer` may remove it (pid AND epoch). The
     // route has already answered by the time this runs -- see butler's serve.ts.

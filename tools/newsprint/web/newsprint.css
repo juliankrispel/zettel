@@ -208,8 +208,8 @@ header#masthead {
   backdrop-filter: blur(8px);
   font-size: 0.72rem;
   color: var(--ink-muted);
-  /* `header#masthead` has FOUR children: the #shelf-link back out, F6's #region-skip (clipped
-     until focused), `.masthead-inner`'s grid, and the reader-local controls beside it. Flex, not
+  /* `header#masthead` has five children: the documents and new-document doors, F6's #region-skip
+     (clipped until focused), `.masthead-inner`'s grid, and the reader-local controls. Flex, not
      absolute positioning, so they claim real space from the header's own box instead of floating
      over whatever `.masthead-inner`'s own right-aligned children happen to be occupying at that
      same offset. Flex needs no track count -- only `.masthead-inner` does, and GATE 9 counts it. */
@@ -292,6 +292,74 @@ header#masthead {
   background: rgb(var(--accent-rgb) / 0.14);
 }
 #shelf-link:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 1px; }
+
+#new-document { flex: 0 0 auto; }
+#new-document summary {
+  list-style: none;
+  border: 1px solid rgb(var(--accent-rgb) / 0.25);
+  border-radius: 2px;
+  padding: 0.28rem 0.5rem;
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+#new-document summary::-webkit-details-marker { display: none; }
+#new-document[open] summary { display: none; }
+#new-document form { display: flex; align-items: center; gap: 0.35rem; }
+#new-document input {
+  width: min(15rem, 34vw);
+  border: 0;
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.45);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.76rem;
+  padding: 0.3rem 0.2rem;
+}
+#new-document button {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  padding: 0.3rem 0.2rem;
+}
+#new-document button:disabled { cursor: default; opacity: 0.5; }
+#new-document summary:hover,
+#new-document button:hover { background: rgb(var(--accent-rgb) / 0.06); }
+#new-document summary:focus-visible,
+#new-document input:focus-visible,
+#new-document button:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 2px; }
+#new-document-status { max-width: 15rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+
+#birth-receipt[hidden] { display: none; }
+#birth-receipt {
+  position: fixed;
+  top: var(--masthead-height, 3.25rem);
+  left: 0;
+  right: 0;
+  z-index: 12;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: baseline;
+  padding: 0.7rem 7vw;
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.35);
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+#birth-receipt button {
+  flex: none;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.4);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+#birth-receipt button:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 2px; }
 
 .masthead-inner {
   display: grid;

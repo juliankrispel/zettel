@@ -490,9 +490,11 @@ export const VERBS: Record<string, VerbHelp> = {
       "Each document is at /<name>/ — the same names 'zettel roots' explains.\n" +
       "Opened in a browser, / is the front door: it reopens whichever record\n" +
       "you last read (seated, remembered per browser), falling back to the\n" +
-      "most recently active record when nothing is remembered, and naming\n" +
-      "'zettel init' or 'zettel seat' when there is nothing to open yet or no\n" +
-      "seat is chosen. Installable as Colophon (Add to Dock / Install app) via\n" +
+      "most recently active record when nothing is remembered. Its empty state\n" +
+      "offers New document: type a headline to birth a signed, app-held record\n" +
+      "and land in it ready to write; 'zettel init' remains the terminal door,\n" +
+      "and a missing seat names 'zettel seat'. The same New document gesture is\n" +
+      "in every record's masthead. Installable as Colophon (Add to Dock / Install app) via\n" +
       "the manifest under /.app/, so the front door can sit in your dock like\n" +
       "any other app. Asked for by anything else, / stays the JSON list it has\n" +
       "always been, with seat and active added per entry (additive).\n" +
