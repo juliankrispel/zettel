@@ -55,6 +55,13 @@ export const renderReplyBlocks = (blocks: readonly ReplyBlock[]): string => {
       case "task-list-item": lines.push(`- [${block.checked === true ? "x" : " "}] ${body}`); break;
       case "blockquote": lines.push(`> ${body}`); break;
       case "code": lines.push(`\`\`\`${block.lang ?? ""}`, body, "```"); break;
+      // margin-questions Task 1: plain-text placeholder degradation (spec §2, §7.5 — "readable
+      // everywhere, tickable where the pane is new enough"). `question`/`ruling` read as an
+      // ordinary paragraph; `option` reads as a list line, since it IS one choice among several.
+      // Real card presentation (recommended label, decided state) is Task 7/8's, not this one's.
+      case "question": lines.push(body); break;
+      case "option": lines.push(`- ${body}${block.recommended === true ? " (recommended)" : ""}`); break;
+      case "ruling": lines.push(body); break;
       default: { const unhandled: never = block.kind; throw new Error(`render reply: unhandled block kind ${String(unhandled)}`); }
     }
   });
