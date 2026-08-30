@@ -3393,11 +3393,15 @@ body.is-left-open #left-pane {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.6rem;
+  /* Two words and three words, in a 250px pane: unchecked, "BY ACTIVITY" and "group by folder"
+     each broke over two lines and the band was taller than the rows it heads. Tracking is what
+     makes them wide, so the tracking is what gives way first. */
+  white-space: nowrap;
   margin: 0 0 0.45rem;
   padding: 0 0.4rem;
   font-family: var(--font-address);
   font-size: 0.58rem;
-  letter-spacing: 0.13em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-muted);
 }
@@ -3459,6 +3463,12 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 /* A record NAME is an address -- it is what you type after the origin -- and this shelf's design
    sets addresses in mono everywhere else it shows one. */
 .documents-row-name { font-family: var(--font-address); font-size: 0.72rem; }
+/* `flex: 1 1 0`, and the zero is the whole point. At `auto` the name's basis is its own text, so
+   in a wrapping row a long name pushed the age onto a second line -- `shared-records-chrome` and
+   its `11h` two rows apart, which is exactly the alignment an activity column exists to give.
+   From a zero basis the name grows into what is left and ellipsises when there is not enough,
+   which is what the truncation rules below were always for. */
+.documents-row-name { flex: 1 1 0; }
 /* The provenance line is a second row, not a second column, so it breaks the flex line. */
 .documents-row { flex-wrap: wrap; }
 .documents-row-root { flex: 1 0 100%; }
