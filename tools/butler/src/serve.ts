@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -298,7 +298,33 @@ const relayEventFrame = (name: string): string => `event: txn\ndata: ${JSON.stri
 const RELAY_SSE_HEARTBEAT_MS = 15_000;
 
 /** Everything the shelf knows about one document, for `GET /`. */
-interface ShelfEntry { readonly name: string; readonly path: string; readonly root: string }
+interface ShelfEntry {
+  readonly name: string; readonly path: string; readonly root: string;
+  readonly seat: string | null; readonly active: string | null;
+}
+
+/**
+ * When this record last changed: the newest txn-file mtime, or base.json's for a record that has
+ * never been written to. Claimed by the filesystem, not by txn `meta` — meta timestamps are
+ * unverified by covenant, and mtime is what "recently active" means to the person who was here.
+ */
+const newestActivity = (docPath: string): string | null => {
+  let newest = 0;
+  const consider = (file: string): void => {
+    try { const t = statSync(file).mtimeMs; if (t > newest) newest = t; } catch {}
+  };
+  const walk = (dir: string): void => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p); else consider(p);
+    }
+  };
+  walk(join(docPath, "txns"));
+  if (newest === 0) consider(join(docPath, "base.json"));
+  return newest === 0 ? null : new Date(newest).toISOString();
+};
 
 /** The one error `readBody` rejects with on a limit breach -- distinguished from a stream
  * `error` event so the router can respond BEFORE tearing the connection down (see below). */
@@ -509,6 +535,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       name: doc.name,
       path: doc.path,
       root: rootFor(doc.path),
+      seat: seatFor === undefined ? null : seatFor(doc.path),
+      active: newestActivity(doc.path),
     }));
     return JSON.stringify(entries);
   };
