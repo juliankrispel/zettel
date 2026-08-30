@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.55.1
+
+- Opening or switching records no longer re-walks every configured root before serving the
+  record, stylesheet, bundle, and boot shelf. Known document routes reuse the server's shelf;
+  genuinely unknown documents and explicit document-list reads still refresh from disk.
+
 ## 0.55.0 — Colophon: the surface looks like its drawings
 
 - **The three typefaces ship with the tool.** The stylesheet has been naming faces it did not

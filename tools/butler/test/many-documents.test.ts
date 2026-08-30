@@ -164,6 +164,21 @@ test("a document created after the server started appears without a restart", as
   } finally { await stop(); }
 });
 
+test("known document routes and cached shelf reads do not re-walk the roots", async () => {
+  const root = bootRoot("margin");
+  const { base, stop } = await serving(root);
+  try {
+    mkdirSync(join(root, "latecomer.zettel", "txns"), { recursive: true });
+    writeFileSync(join(root, "latecomer.zettel", "base.json"), JSON.stringify({ blocks: [] }));
+
+    assert.equal((await fetch(`${base}/margin/doc`)).status, 200);
+    const cached = (await (await fetch(`${base}/?cached=1`)).json()) as { name: string }[];
+    assert.deepEqual(cached.map((d) => d.name), ["margin"]);
+
+    assert.equal((await fetch(`${base}/latecomer/doc`)).status, 200, "an unknown document still refreshes the shelf");
+  } finally { await stop(); }
+});
+
 // --------------------------------------------------------------------------- isolation
 
 test("a seat held in one document does not block the same seat in another", async () => {

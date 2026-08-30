@@ -203,7 +203,9 @@ if (ATTENTION_RECORD === null) throw new Error("newsprint: document name is miss
 // (record-links.ts's own doc comment). Neither ever falls back to a guess.
 const fetchShelfEntries = async (): Promise<readonly { name: string; path: string }[] | null> => {
   try {
-    const res = await fetch(new URL("/", location.origin));
+    // This page was just resolved from the server's shelf, so boot can reuse it. The Documents
+    // pane's ordinary GET / remains the explicit fresh filesystem read.
+    const res = await fetch(new URL("/?cached=1", location.origin));
     if (!res.ok) return null;
     return (await res.json()) as readonly { name: string; path: string }[];
   } catch {

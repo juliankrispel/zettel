@@ -494,24 +494,37 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return built.shelf;
   };
 
-  /**
-   * Split `/a/b/c` into the LONGEST leading run that names a document, and the rest.
-   *
-   * Longest-first, because a name grows a segment when two documents collide (`docs/margin`), and
-   * a shortest-first scan would match a hypothetical `docs` and hand `margin/doc` to it as a route.
-   * The remainder always starts with "/", the shape every `createRecord` route handler expects.
-   */
-  const split = (pathname: string): { found: Routed; rest: string } | null => {
+  /** Split against one shelf. The caller decides when a disk refresh is actually warranted. */
+  const splitOn = (shelf: Shelf, pathname: string): { found: Routed; rest: string } | null => {
     const segments = pathname.split("/").filter((s) => s !== "");
     for (let take = segments.length; take > 0; take--) {
       const name = segments.slice(0, take).join("/");
-      const found = lookUp(name);
+      const found = resolveName(shelf, name);
       if (found.kind === "one" || found.kind === "ambiguous") {
         const rest = segments.slice(take).join("/");
         return { found, rest: rest === "" ? "/" : `/${rest}` };
       }
     }
     return null;
+  };
+
+  /**
+   * Split `/a/b/c` into the LONGEST leading run that names a document, and the rest.
+   *
+   * Longest-first, because a name grows a segment when two documents collide (`docs/margin`), and
+   * a shortest-first scan would match a hypothetical `docs` and hand `margin/doc` to it as a route.
+   * The remainder always starts with "/", the shape every `createRecord` route handler expects.
+   *
+   * One request consults one cached shelf. Calling `lookUp` for every possible prefix used to turn
+   * `/margin/doc` into a full roots walk for the unknown candidate `margin/doc`; bundle paths paid
+   * that cost more than once. A known document is the hit. Only a path with no known document
+   * prefix can be a newly-created record, so only that miss refreshes the shelf, once.
+   */
+  const split = (pathname: string): { found: Routed; rest: string } | null => {
+    const first = splitOn(currentShelf(), pathname);
+    if (first !== null) return first;
+    built = build(cachedRoots);
+    return splitOn(built.shelf, pathname);
   };
 
   // KEYED BY PATH, NOT NAME. A name is a lookup key -- the shelf can hand out a different name
@@ -529,11 +542,10 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return made;
   };
 
-  const shelfJson = (): string => {
-    const shelf = refreshed();
+  const shelfJson = (shelf: Shelf): string => {
     // Longest first makes nested configured roots honest: a document beneath `/notes/work` is
     // grouped there, not under an earlier `/notes` prefix. `cachedRoots` and this shelf come from
-    // the same refresh immediately above.
+    // the same shelf consultation at the call site.
     const roots = [...cachedRoots].sort((a, b) => b.length - a.length);
     const rootFor = (path: string): string => roots.find((root) =>
       path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)) ?? "";
@@ -1008,7 +1020,11 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         return void res.end(frontDoorPage(entries, seatFor === undefined ? null : seatFor(null)));
       }
-      return sendJson(res, 200, shelfJson());
+      // Page boot already followed a URL resolved from this shelf. Re-walking every configured
+      // root again on that same boot only delays `/doc`; the Documents pane and ordinary API
+      // callers omit this flag and still receive a fresh disk listing.
+      const shelf = url.searchParams.get("cached") === "1" ? currentShelf() : refreshed();
+      return sendJson(res, 200, shelfJson(shelf));
     }
 
     const hit = split(pathname);
