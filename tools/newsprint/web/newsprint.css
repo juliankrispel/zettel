@@ -522,6 +522,12 @@ body.is-left-collapsed #contents { display: none; }
 /* THE OUTLINE SAYS WHERE THE WORK IS, not only where the sections are.
    Three lanes -- numeral, title, activity -- each a fixed width whether or not it is filled, so
    the titles stay in line down a list where only some rows carry a number or a count. */
+/* Hidden by default because the DEFAULT is the collapsed rail, where a link is a 0.62rem tick and
+   any text inside it is a leak rather than a label. The expanded form below turns them back on. */
+.contents-link-ordinal, .contents-link-activity { display: none; }
+body:not(.is-left-collapsed) .contents-link-ordinal { display: block; }
+body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
+
 .contents-link-ordinal {
   flex: 0 0 1.9rem;
   color: var(--ink-muted);
@@ -660,6 +666,12 @@ body.is-left-collapsed #contents { display: none; }
     border-left: 1px solid transparent;
     padding: 0.28rem 0.4rem;
     text-align: left;
+    /* THE LANES BELONG TO THE EXPANDED FORM ONLY. The base `.contents-link` is a 0.62rem tick
+       mark, and `flex-basis` on a child of a block box does nothing -- which is exactly what
+       shipped: `§01What's next?` with the numeral welded to the title. */
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
   }
   body:not(.is-left-collapsed) .contents-link::before { display: none; }
   body:not(.is-left-collapsed) .contents-link-label {
