@@ -2566,7 +2566,9 @@ body.is-resizing-pane {
   border: 1px solid transparent;
   border-radius: 3px;
   background: none;
-  color: var(--accent);
+  /* Chrome, not an action to be drawn toward. Three accent-coloured glyphs sat brighter than the
+     heading they flank and brighter than every seat name below them. */
+  color: var(--ink-muted);
   cursor: pointer;
   padding: 0;
 }
@@ -3232,12 +3234,15 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   flex: 1;
   min-width: 0;
   margin: 0;
-  font: inherit;
-  font-size: 0.72rem;
+  /* `font: inherit` took the DOCUMENT's serif, so the dock's heading was set in the same voice as
+     the prose it is a conversation about -- the one distinction this pane exists to make. The
+     talk face was applied to the turns and the composer and never to the thing above them. */
+  font-family: var(--font-talk);
+  font-size: 0.7rem;
   font-weight: 600;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--ink-soft);
+  color: var(--ink-subtle);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3818,24 +3823,27 @@ body.is-resizing-composer {
 /* The ACTIVE editor stays unboxed, but its resting state must read as a door rather than loose
    placeholder copy. The full-width field supplies a click target, a vertical centre, and a
    visible hover response; focus removes this resting furniture as the composer expands. */
-/* A DOOR, DRAWN RATHER THAN FILLED. The resting field's job -- a click target, a vertical centre,
-   a hover response -- is kept; what goes is the grey wash, which against the raised dock read as a
-   slab bolted inside a panel rather than as a place to write. An outline says the same three
-   things and adds no third surface to a pane whose whole point is that it has one. */
+/* NO BOX. Twice now this has been a fill and then an outline, on the reasoning that the resting
+   state "must read as a door rather than loose placeholder copy" -- and both times it read as a
+   container bolted inside a pane that is meant to be one surface.
+   The affordance survives without the walls: `min-height` keeps the full-width target, the
+   overlaid label keeps the vertical centre, and the hover answers on the LABEL, which is the thing
+   a reader is actually looking at. What is gone is the third surface. */
 #pane-composer:not(.is-editing) .composer-input {
   min-height: 2.55rem;
-  border: 1px solid rgb(var(--ink-rgb) / 0.14);
-  border-radius: 3px;
+  border: none;
+  border-radius: 0;
   background: transparent;
-  padding: 0.5rem 0.72rem;
+  padding: 0.5rem 0;
   box-shadow: none;
   transition:
     color 140ms ease,
     background-color 140ms ease;
 }
-#pane-composer:not(.is-editing) .composer-input:hover {
-  border-color: rgb(var(--ink-rgb) / 0.3);
-  background: rgb(var(--accent-rgb) / 0.04);
+/* The hover response moved to the label. A field with no walls cannot answer by changing its
+   fill, and the label is what the pointer is over and what the reader is reading. */
+#pane-composer:not(.is-editing) .composer-input:hover::before {
+  color: var(--ink-soft);
 }
 /* The generated label belongs to the HOST and is absolutely overlaid: putting ::before on the
    editable paragraph makes it part of the caret's inline flow and displaces the first insert. */
@@ -3845,10 +3853,9 @@ body.is-resizing-composer {
   content: attr(data-placeholder);
   position: absolute;
   top: 50%;
-  /* Where the first typed character will land, which is inside the resting field's own padding.
-     I moved this to 0 believing the field had no box; the box is deliberate (see the door rule
-     above), so flush with the field's edge is flush with nothing the reader will ever type at. */
-  left: 0.72rem;
+  /* Where the first typed character will land. With the box gone the field has no horizontal
+     padding, so that is the pane's own left edge -- the same lane the turns above it sit in. */
+  left: 0;
   /* A HINT, NOT A HEADING. At `--ink-soft` and weight 500 this was darker and heavier than the
      turn above it -- the loudest thing in an empty pane was the label for the empty field. */
   color: var(--ink-muted);

@@ -400,13 +400,15 @@ describe("the pane's surfaces are told apart by tone", () => {
 // outline says the same three things and adds no third surface to a pane whose point is having
 // one. This pins the affordance and the absence of the wash together, because deleting the box to
 // chase the design would have been the easy wrong fix.
-test("the resting reply field keeps its target and loses its fill", () => {
+test("the resting reply field keeps its target and has no walls at all", () => {
   const rule = /^#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
   expect(rule, "the resting field needs its own rule").not.toBe("");
 
-  expect(rule, "the door still has a border to be seen by").toMatch(/border:\s*1px/);
-  expect(rule, "and still a target to be clicked").toMatch(/min-height:/);
-  expect(rule, "but no surface of its own").toMatch(/background:\s*transparent/);
+  // The target is the requirement; the walls never were. Both a fill and an outline put a third
+  // surface inside a pane that is meant to be one.
+  expect(rule, "still a target to be clicked").toMatch(/min-height:/);
+  expect(rule, "no surface of its own").toMatch(/background:\s*transparent/);
+  expect(rule, "and no walls either").toMatch(/border:\s*none/);
 });
 
 test("an empty thread's selected anchor takes no side's colour", () => {
