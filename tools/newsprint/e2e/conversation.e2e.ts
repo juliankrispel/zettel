@@ -356,6 +356,50 @@ test("mentions UX: a never-written agent stays mentionable while working after i
   }
 });
 
+// The ruling on testing-colophon's Finding 3 (2026-08-30): a seat that has WRITTEN in the record
+// is mentionable with autocomplete even when it holds no live connection and no working claim.
+// Before this, the menu offered roster ∪ working only — an MCP-side collaborator who authored
+// most of a record was mentionable at send time (typed in full) but undiscoverable by `@`, and a
+// human typing `@` into a record whose other members were all MCP-side saw an empty menu.
+test("mentions UX: a record author with no live seat is offered by the menu, marked absent", async ({ page }) => {
+  const s = await startSession();
+  const authorSeat = "cc/menu-author";
+  try {
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    await typeInto(page, "a paragraph an absent author annotated");
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+
+    const handle = blockHandleFor(s.rec, s.home, "an absent author");
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
+    const thread = /thread (\S+)/.exec(commented.stdout)?.[1];
+    expect(thread, `no thread handle in: ${commented.stdout}`).toBeTruthy();
+
+    // The absent author: writes once through the CLI, then is gone — no connection, no claim.
+    const replied = zettel(["--agent", authorSeat, "reply", s.rec, thread!, "I wrote here once"], s.home);
+    expect(replied.status, replied.stderr || replied.stdout).toBe(0);
+    // Not vacuous: prove the seat is genuinely absent from the live roster before asserting the
+    // menu offers it anyway — otherwise this gate would pass on presence alone.
+    const roster = (await (await fetch(`${s.butlerUrl}/roster`)).json()) as { agent: string }[];
+    expect(roster.map((x) => x.agent)).not.toContain(authorSeat);
+
+    await openThreadFromComments(page, thread!);
+    const input = page.locator(".composer-input");
+    await input.click();
+    await page.keyboard.type("@cc/menu", { delay: 10 });
+    const menuRow = page.locator(".mention-menu button", { hasText: authorSeat });
+    await expect(menuRow).toBeVisible({ timeout: 10_000 });
+    await expect(menuRow).not.toHaveClass(/present/);
+
+    await menuRow.click();
+    await expect(input).toHaveText(`@${authorSeat}`);
+    await expect(page.locator(".composer-mention.minted")).toHaveText(`@${authorSeat}`);
+  } finally {
+    await s.stop();
+  }
+});
+
 // ---- G7: SELECTION -> COMMENT, READ BACK BY A DIFFERENT READER -------------
 //
 // Selects with the MOUSE (a real drag: mousedown at the start of "quick", mouseup at the end of
