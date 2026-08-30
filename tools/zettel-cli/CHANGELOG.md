@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.53.1
+
+- Loading a long-lived record no longer rebuilds the whole SumTree, or scans untouched
+  tombstone-separated leaves, for ordinary revisions whose insertion anchor is distant in full
+  history. The roadmap fixture now materializes in roughly 0.31s instead of 1.05s on the same
+  machine.
+
 ## 0.53.0 — New Document in Colophon
 
 - Newsprint's masthead and the empty Colophon front door can now birth a signed, app-held record

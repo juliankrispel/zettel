@@ -27,7 +27,9 @@
 // ordinary typing burst; a range-delete-with-insert at a chunk seam) are closed below by name.
 import { expect, test } from "vitest";
 import {
-  arrayStore, debugSetFallbackSinkForTest, fallbackCollector, marker, pid, sumTree, text,
+  arrayStore, debugBuildTreeCount, debugLivenessKeyCount, debugResetBuildTreeCount,
+  debugResetLivenessKeyCount, debugSetFallbackSinkForTest,
+  fallbackCollector, marker, pid, sumTree, text,
   type Doc, type Fallback, type PositionId, type Run, type RunStore,
 } from "@zettel/model";
 import { buildAgedRecord } from "./aged-record.js";
@@ -314,19 +316,33 @@ test("a scattered (non-contiguous) revive reports multi-leaf-span+scattered-revi
   expect(reasonsOf(reported)).toEqual(["multi-leaf-span+scattered-revive"]);
 });
 
-// `after-unattributable` (sumtree.ts:875) — found by the read-only scout, named by neither the audit's row 11 nor its notes. A
-// single op whose delete range and insertion point are far apart: `after` resolves to a leaf that
-// is neither the range nor either of its immediate neighbours.
-test("a delete whose insert lands in a distant leaf reports multi-leaf-span+after-unattributable", () => {
-  const store = seamStore();
+// A real `revise` can replace live-contiguous text whose insertion anchor and deleted ids are
+// separated by tombstone-bearing leaves in full space. That is ordinary record history, not an
+// exotic disconnected edit, so it belongs on the bounded path just like the adjacent seam case.
+test("a distant replacement anchor stays on the bounded multi-leaf path and matches arrayStore", () => {
+  const runs: Run[] = [];
+  for (let i = 0; i < 40; i++) {
+    runs.push(marker(pid("b", i * 65), "paragraph"), text(pid("b", i * 65 + 1), "x".repeat(64)));
+  }
+  const store = sumTree(runs);
+  const oracle = arrayStore([...store.runs()]);
+  const del = [pid("b", 10 * 65), pid("b", 30 * 65)];
+  const content = [text(pid("ins", 0), "zz")];
+  let out!: RunStore;
+  debugResetBuildTreeCount();
+  debugResetLivenessKeyCount();
   const reported = collectFallbacks(() => {
-    store.applySplice([pid("b", 67), pid("b", 68)], [], pid("l", 6), pid("b", 0), [text(pid("ins", 0), "zz")]);
+    out = store.applySplice(del, [], pid("l", 6), pid("b", 0), content);
   });
-  expect(reasonsOf(reported)).toEqual(["multi-leaf-span+after-unattributable"]);
+  expect(reasonsOf(reported)).toEqual([]);
+  expect(debugBuildTreeCount(), "the distant edit must path-copy, not rebuild the record").toBe(0);
+  expect(debugLivenessKeyCount(), "untouched tombstone-separated leaves must not be scanned").toBeLessThan(200);
+  const expected = oracle.applySplice(del, [], pid("l", 6), pid("b", 0), content);
+  const explicitLiveness = (runs: readonly Run[]) => runs.map((r) => ({ ...r, deleted: r.deleted ?? false }));
+  expect(explicitLiveness([...out.runs()])).toEqual(explicitLiveness([...expected.runs()]));
 });
 
-// `doc-start-outside-range` (sumtree.ts:866) — an EIGHTH cause, named by neither the audit nor the scout's survey; found while tagging
-// the branches. Same disconnected shape as the one above, expressed with `after = "doc-start"`.
+// `doc-start-outside-range` — a remaining disconnected shape, expressed with `after = "doc-start"`.
 test("an insert at doc-start with a delete range elsewhere reports multi-leaf-span+doc-start-outside-range", () => {
   const store = seamStore();
   const reported = collectFallbacks(() => {
@@ -368,12 +384,11 @@ test("a splice with no ids and no content reports empty-edit+no-liveness-range, 
   expect(reported).toEqual([{ layer: "sumtree", reason: "empty-edit+no-liveness-range" }]);
 });
 
-// NO CONTROL, DECLARED: `degenerate-range-leaf` (sumtree.ts:853) and `degenerate-neighbour-leaf`
-// (:858). Both require a zero-run leaf that either owns a position id or has neighbours, and by
-// the `chunkRuns` argument above a zero-run leaf only ever exists ALONE in an empty document,
-// owning no ids. They are defensive guards inside a fast path, not fallbacks, so ADR 022's
-// dead-code corollary does not reach them — it retires a fallback no input can reach, and this
-// layer's fallback has the eight clients controlled above. Recorded here so a future reader meets
+// NO CONTROL, DECLARED: `degenerate-range-leaf`. It requires a zero-run leaf that owns a position
+// id, and by the `chunkRuns` argument above a zero-run leaf only ever exists ALONE in an empty
+// document, owning no ids. It is a defensive guard inside a fast path, not a fallback, so ADR 022's
+// dead-code corollary does not reach it — it retires a fallback no input can reach, and this
+// layer's fallback has the seven clients controlled above. Recorded here so a future reader meets
 // the reachability argument instead of re-deriving it, or "cleaning up" a guard on the model's
 // correctness path.
 //

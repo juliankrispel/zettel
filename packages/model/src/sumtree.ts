@@ -556,17 +556,16 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
 // | `unresolvable-after+unresolvable-after`    | the same, carrying a liveness range as well (delete-and-insert in one op). Half-applies: the delete lands, the insert is dropped |
 // | `unknown-id+unknown-id`                    | a delete/revive naming a position this store has never seen — corrupted or cross-document input |
 // | `multi-leaf-span+scattered-revive`         | a revive whose ids resolve to a NON-CONTIGUOUS leaf set. Undo of a contiguous delete does NOT reach here (that is the bounded window `tryFastRangeDelete` fast-paths); a selective/partial undo, or a revive assembled from several old deletes, does |
-// | `multi-leaf-span+after-unattributable`     | a delete in one leaf with the insert landing after an id in a leaf that is neither the range nor its immediate neighbours — a single op whose delete and insert are far apart |
 // | `multi-leaf-span+doc-start-outside-range`  | the same shape with `after = "doc-start"`: an insert at absolute position 0 combined with a delete range that does not start in leaf 0 |
 // | `degenerate-empty-leaf+no-liveness-range`  | the FIRST insert into an EMPTY document. `chunkRuns` emits one zero-run leaf for an empty run list (:138), and that is the only way a zero-run leaf can exist — `spliceRuns` tombstones in place and never removes an atom, so no edit can empty a populated leaf. Cheap here by construction (the "whole record" being rebuilt is nothing), but real: a brand-new record's first keystroke takes it |
 // | `empty-edit+no-liveness-range`             | a splice with no ids and no content — a genuine no-op, which currently pays a full rebuild to produce an identical tree. No op generator in this repo emits one (`spliceAt` always carries ids or content); recorded because it is reachable through the public `RunStore.applySplice`, not because anything calls it |
 //
-// TWO tags below have NO client and are kept as defensive guards, declared rather than assumed
-// away: `degenerate-range-leaf` (:853) and `degenerate-neighbour-leaf` (:858). Both require a
-// zero-run leaf that has NEIGHBOURS or that OWNS a position id, and by the `chunkRuns` argument
-// above a zero-run leaf only ever exists alone, in an empty document, holding no ids. ADR 022's
-// dead-code corollary does not reach them: it retires a FALLBACK no input can reach, and this
-// layer's fallback is reached by eight distinct shapes above. These are branches INSIDE a fast
+// One tag below has NO client and is kept as a defensive guard, declared rather than assumed
+// away: `degenerate-range-leaf`. It requires a zero-run leaf that OWNS a position id, and
+// by the `chunkRuns` argument above a zero-run leaf only ever exists alone, in an empty document,
+// holding no ids. ADR 022's dead-code corollary does not reach it: it retires a FALLBACK no input
+// can reach, and this layer's fallback is reached by seven distinct shapes above. These are
+// branches INSIDE a fast
 // path whose job is to hand a shape it cannot attribute to a slower path that can — the safety
 // margin, not the fallback.
 //
@@ -625,10 +624,10 @@ const resolveTargetLeaf = (
 
 // Rebuild only the nodes on the path(s) to the leaves in `replacements` (keyed by
 // ChunkId → the ONE OR MORE leaves that replace it — more than one exactly when that
-// leaf split), sharing every other subtree BY REFERENCE. `loOffset`/`hiOffset` (FULL,
-// pre-edit offsets) bound the contiguous run of affected leaves so descent can prune
-// non-overlapping children in O(FANOUT) per level without visiting their subtrees —
-// real O(log n) path-copy, not an O(leaves) walk.
+// leaf split), sharing every other subtree BY REFERENCE. `bounds` are FULL pre-edit
+// offset ranges; descent prunes children outside every range without visiting their
+// subtrees. More than one range keeps distant replacement and liveness leaves local
+// instead of turning the untouched space between them into work.
 //
 // Returns an ARRAY of replacement nodes for `node` (normally length 1) so a leaf
 // split can propagate: an internal node whose children grew past FANOUT (from
@@ -648,18 +647,17 @@ const resolveTargetLeaf = (
 const rebuildAndSplit = (
   node: Node,
   nodeStart: number,
-  loOffset: number,
-  hiOffset: number,
+  bounds: readonly (readonly [number, number])[],
   replacements: ReadonlyMap<ChunkId, readonly Leaf[]>,
 ): readonly Node[] => {
   const nodeEnd = nodeStart + node.summary.fullLen;
-  if (nodeEnd <= loOffset || nodeStart >= hiOffset) return [node]; // no overlap — share
+  if (!bounds.some(([lo, hi]) => nodeEnd > lo && nodeStart < hi)) return [node]; // no overlap — share
   if (node.kind === "leaf") return replacements.get(node.id) ?? [node];
   let acc = nodeStart;
   let changed = false;
   const newChildren: Node[] = [];
   for (const c of node.children) {
-    const nc = rebuildAndSplit(c, acc, loOffset, hiOffset, replacements);
+    const nc = rebuildAndSplit(c, acc, bounds, replacements);
     acc += c.summary.fullLen;
     if (nc.length !== 1 || nc[0] !== c) changed = true;
     newChildren.push(...nc);
@@ -763,7 +761,7 @@ const tryFastSplice = (
   const loOffset = leafFullStart[leafIndex.get((prevLeaf ?? target).id)!]!;
   const hiLeaf = nextLeaf ?? target;
   const hiOffset = leafFullStart[leafIndex.get(hiLeaf.id)!]! + hiLeaf.summary.fullLen;
-  const newRootNodes = rebuildAndSplit(root, 0, loOffset, hiOffset, replacements);
+  const newRootNodes = rebuildAndSplit(root, 0, [[loOffset, hiOffset]], replacements);
   const newRoot: Node = newRootNodes.length === 1
     ? newRootNodes[0]!
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
@@ -787,7 +785,7 @@ const tryFastSplice = (
 // delete or undo-shaped revive spanning multiple leaves needs NO merge, NO
 // rebalance, and NO split on the liveness side: each affected leaf is independently
 // path-copied in place (same id, version+1), and every leaf outside the bounded
-// window is shared by reference, untouched. The one exception is the SINGLE leaf
+// affected regions is shared by reference, untouched. The one exception is the SINGLE leaf
 // that also receives inserted content (`insert.after`'s own leaf, if any) — if the
 // insert pushes IT past LEAF_TARGET, that one leaf still splits, reusing
 // `splitBalanced`/`buildLeafReplacement` exactly like the single-leaf path
@@ -806,7 +804,7 @@ const tryFastSplice = (
 // that shape (content-leaf != delete-leaf reads as a multi-leaf span there),
 // and it's a common, everyday edit — any edit landing on a chunk boundary — so
 // this function does not special-case N>1; N=1 with content elsewhere falls out
-// of the same prev/range/next logic below for free. When N=1 and content (if
+// of the same range/content-leaf logic below for free. When N=1 and content (if
 // any) lands in that SAME one leaf, `tryFastSplice` already succeeded and this
 // function is never reached (see the `??` dispatch in `applySplice`).
 //
@@ -824,14 +822,13 @@ const tryFastSplice = (
 // Declines (→ rebuild-first), with a TAG naming which of these it was, when: any id is unknown, reviveIds resolve to a
 // scattered non-contiguous leaf set (real undo revives produced from a contiguous
 // delete resolve to a bounded leaf window), a leaf in the span is degenerate
-// (empty), or `insert.after` lands in a leaf this function can't attribute to
-// prev/range/next (an exotic, disconnected after/delete/revive combination).
+// (empty), or `insert.after` cannot be resolved.
 
 // Build the replacement leaf(ves) for a leaf whose runs became `newRuns`: a
 // single leaf (same id, version+1) if it still fits LEAF_TARGET, or a BALANCED
 // split (left keeps id, rest fresh — same policy as the single-leaf path's
 // overflow handling) if inserted content pushed it over. Shared by every
-// content-receiving leaf below (prev / a range leaf / next).
+// content-receiving leaf below (inside or outside the liveness range).
 const buildLeafReplacement = (
   originalId: ChunkId,
   originalVersion: number,
@@ -879,8 +876,8 @@ const tryFastRangeDelete = (
   // id right before it lands in the PREVIOUS leaf — is a real, common shape
   // (any edit landing on a chunk boundary) that `tryFastSplice`'s single-leaf
   // `resolveTargetLeaf` correctly declines (content-leaf != delete-leaf reads as
-  // a "multi-leaf span" there). This function already generalizes to N range
-  // leaves plus an optional prev/next content leaf, so N=1 (a single delete-leaf
+  // a "multi-leaf span" there). This function already generalizes to N liveness
+  // leaves plus an optional separate content leaf, so N=1 (a single delete-leaf
   // with content elsewhere) falls out of the SAME logic below for free — no
   // separate case needed. When N=1 AND content (if any) lands in that same one
   // leaf, `tryFastSplice` already succeeded and this function is never reached
@@ -891,39 +888,27 @@ const tryFastRangeDelete = (
   }
   const loIdx = Math.min(...indices);
   const hiIdx = Math.max(...indices);
-  // Every leaf spanned, even one with no deleteIds of its own (an already-fully-
-  // tombstoned gap leaf) — its own splice below is then a genuine no-op, detected
-  // via runsEqual and left shared, at no extra cost beyond the harmless call.
-  const rangeLeaves = leaves.slice(loIdx, hiIdx + 1);
+  // Only leaves that own an explicit liveness id need splicing. Live-contiguous
+  // text can be far apart in full space because old tombstones sit between it;
+  // walking that untouched gap made an ordinary revise scale with record history.
+  const livenessLeaves = indices.map((i) => leaves[i]!);
   // No known client: a zero-run leaf only ever exists ALONE, in an empty document (`chunkRuns`, :138),
   // and then it owns no position id for `deleteIds`/`reviveIds` to resolve to. Kept as a defensive
   // guard and declared as one -- see the reason table above on why ADR 022's dead-code corollary
   // does not reach a decline branch inside a fast path.
-  if (rangeLeaves.some((l) => l.runs.length === 0)) return decline("degenerate-range-leaf");
-
-  const prevLeaf = loIdx > 0 ? leaves[loIdx - 1] : undefined;
-  const nextLeaf = hiIdx < leaves.length - 1 ? leaves[hiIdx + 1] : undefined;
-  // Same argument, same standing: a zero-run leaf alone in an empty document has no neighbours.
-  if ((prevLeaf && prevLeaf.runs.length === 0) || (nextLeaf && nextLeaf.runs.length === 0)) return decline("degenerate-neighbour-leaf");
+  if (livenessLeaves.some((l) => l.runs.length === 0)) return decline("degenerate-range-leaf");
 
   // Which ONE leaf (if any) receives the inserted content: `after`'s OWN leaf
   // (via the id index) decides it — never assumed from position, so whichever
   // leaf genuinely owns the id is found regardless of where within it it lives.
-  let contentTarget: { kind: "prev" | "next" } | { kind: "range"; index: number } | undefined;
+  let contentLeaf: Leaf | undefined;
   if (hasContent) {
     if (after === "doc-start") {
       if (loIdx !== 0) return decline("doc-start-outside-range"); // doc-start means absolute position 0 — inconsistent with a range that doesn't start there
-      contentTarget = { kind: "range", index: 0 };
+      contentLeaf = livenessLeaves[0];
     } else {
-      const afterLeaf = idIndex.get(idKey(after));
-      if (!afterLeaf) return decline("unresolvable-after");
-      if (afterLeaf === prevLeaf) contentTarget = { kind: "prev" };
-      else if (afterLeaf === nextLeaf) contentTarget = { kind: "next" };
-      else {
-        const idx = rangeLeaves.indexOf(afterLeaf);
-        if (idx === -1) return decline("after-unattributable"); // `after` lives somewhere this function can't attribute — narrow fallback
-        contentTarget = { kind: "range", index: idx };
-      }
+      contentLeaf = idIndex.get(idKey(after));
+      if (!contentLeaf) return decline("unresolvable-after");
     }
   }
 
@@ -935,46 +920,38 @@ const tryFastRangeDelete = (
 
   let counter = nextCounter;
   const replacements = new Map<ChunkId, readonly Leaf[]>();
-  let loOffset = Infinity;
-  let hiOffset = -Infinity;
-  const noteBounds = (leaf: Leaf): void => {
-    const start = leafFullStart[leafIndex.get(leaf.id)!]!;
-    loOffset = Math.min(loOffset, start);
-    hiOffset = Math.max(hiOffset, start + leaf.summary.fullLen);
-  };
 
-  rangeLeaves.forEach((leaf, i) => {
-    const isContentLeaf = contentTarget?.kind === "range" && contentTarget.index === i;
+  livenessLeaves.forEach((leaf) => {
+    const isContentLeaf = contentLeaf === leaf;
     const newRuns = spliceRunsWith(leaf.runs, keys, livenessId, isContentLeaf ? after : "doc-start", isContentLeaf ? content : []);
     if (runsEqual(newRuns, leaf.runs)) return; // genuinely untouched (e.g. an already-tombstoned gap leaf) — share
     const replaced = buildLeafReplacement(leaf.id, leaf.version, newRuns, counter);
     counter = replaced.counter;
     replacements.set(leaf.id, replaced.leaves);
-    noteBounds(leaf);
   });
 
-  if (contentTarget?.kind === "prev" && prevLeaf) {
-    const newRuns = spliceRunsWith(prevLeaf.runs, keys, livenessId, after, content); // no deleteIds of its own — prevLeaf ∉ touchedLeaves by construction
-    if (!runsEqual(newRuns, prevLeaf.runs)) {
-      const replaced = buildLeafReplacement(prevLeaf.id, prevLeaf.version, newRuns, counter);
+  if (contentLeaf && !touchedLeaves.has(contentLeaf)) {
+    const newRuns = spliceRunsWith(contentLeaf.runs, keys, livenessId, after, content);
+    if (!runsEqual(newRuns, contentLeaf.runs)) {
+      const replaced = buildLeafReplacement(contentLeaf.id, contentLeaf.version, newRuns, counter);
       counter = replaced.counter;
-      replacements.set(prevLeaf.id, replaced.leaves);
-      noteBounds(prevLeaf);
-    }
-  }
-  if (contentTarget?.kind === "next" && nextLeaf) {
-    const newRuns = spliceRunsWith(nextLeaf.runs, keys, livenessId, after, content);
-    if (!runsEqual(newRuns, nextLeaf.runs)) {
-      const replaced = buildLeafReplacement(nextLeaf.id, nextLeaf.version, newRuns, counter);
-      counter = replaced.counter;
-      replacements.set(nextLeaf.id, replaced.leaves);
-      noteBounds(nextLeaf);
+      replacements.set(contentLeaf.id, replaced.leaves);
     }
   }
 
   if (replacements.size === 0) return { built, changed: [] }; // genuine no-op (e.g. re-deleting an already-fully-tombstoned range) — share everything, nothing changed
 
-  const newRootNodes = rebuildAndSplit(root, 0, loOffset, hiOffset, replacements);
+  const changedIndices = [...replacements.keys()].map((id) => leafIndex.get(id)!).sort((a, b) => a - b);
+  const bounds: Array<readonly [number, number]> = [];
+  let groupStart = changedIndices[0]!, groupEnd = groupStart;
+  for (const index of changedIndices.slice(1)) {
+    if (index === groupEnd + 1) { groupEnd = index; continue; }
+    bounds.push([leafFullStart[groupStart]!, leafFullStart[groupEnd]! + leaves[groupEnd]!.summary.fullLen]);
+    groupStart = groupEnd = index;
+  }
+  bounds.push([leafFullStart[groupStart]!, leafFullStart[groupEnd]! + leaves[groupEnd]!.summary.fullLen]);
+
+  const newRootNodes = rebuildAndSplit(root, 0, bounds, replacements);
   const newRoot: Node = newRootNodes.length === 1
     ? newRootNodes[0]!
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
@@ -1032,7 +1009,7 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: B
 
   const loOffset = leafFullStart[leafIndex.get(leaf.id)!]!;
   const hiOffset = loOffset + leaf.summary.fullLen; // newRun occupies the same 1 full position — leaf width is unchanged
-  const newRootNodes = rebuildAndSplit(root, 0, loOffset, hiOffset, replacements);
+  const newRootNodes = rebuildAndSplit(root, 0, [[loOffset, hiOffset]], replacements);
   const newRoot: Node = newRootNodes.length === 1
     ? newRootNodes[0]!
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // never actually splits (no atom-count change), but stay consistent with the other path-copy call sites
