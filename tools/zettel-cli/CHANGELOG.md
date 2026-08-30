@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.50.1
+
+- The editor opens signed records. A record born through the custody door (the MCP's
+  `zettel_create_record`, `POST /.well-known/zettel/records`) holds tv:1 envelopes, and the
+  page parsed every served transaction with the tv:0-only parser — so opening any such record
+  raised the NOT CONNECTED banner (`txn-io: unsupported txn format tv 1`) and locked the page
+  read-only. The page's read paths (load, live arrivals, attribution, the Changes ledger) now
+  speak both dialects, as the Client underneath them already did; verification still lives at
+  the host's door, never in the browser.
+
 ## 0.50.0 — Colophon: the front door
 
 - Newsprint is installable as **Colophon**: `GET /.app/manifest.webmanifest` and icons under
