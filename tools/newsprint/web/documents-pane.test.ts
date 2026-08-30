@@ -253,6 +253,23 @@ describe("Quick Find", () => {
     return input;
   };
 
+  // A SEARCH ROW, NOT A LABELLED FIELD. "QUICK FIND" above a bordered box was two pieces of chrome
+  // saying between them what a magnifier and a placeholder say on their own -- and the box drew a
+  // second surface inside a pane that has one. What must survive the deletion is the ACCESSIBLE
+  // NAME the visible label used to supply, which is the half a redesign drops without noticing.
+  test("the search row is a glyph, a field and its chord, with no box and no lost name", () => {
+    const { host } = paint();
+    const input = host.querySelector<HTMLInputElement>(".documents-query")!;
+
+    expect(host.querySelector(".documents-query-label"), "the visible label is gone").toBeNull();
+    expect(input.getAttribute("aria-label"), "and its name is not").toBe("Quick find a document");
+    expect(host.querySelector(".documents-query-glyph"), "the glyph carries the meaning").not.toBeNull();
+    expect(host.querySelector(".documents-query-chord")?.textContent).toContain("P");
+    // The chord is drawn, not announced: the button that opens this pane already carries
+    // `aria-keyshortcuts`, and saying it twice is how a screen reader reads out a keyboard map.
+    expect(host.querySelector(".documents-query-chord")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
   test("the document browser is a labelled combobox and an empty query keeps the whole shelf", () => {
     const { host } = paint();
     const input = host.querySelector<HTMLInputElement>(".documents-query");

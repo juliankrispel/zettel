@@ -3473,35 +3473,57 @@ body.is-left-open #left-pane {
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
+/* ONE ROW: glyph, field, chord. The rule under it is the only edge; the field itself has none. */
 .documents-query-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   padding: 0.72rem 0.9rem 0.65rem;
   border-bottom: 1px solid rgb(var(--accent-rgb) / 0.1);
 }
-.documents-query-label {
-  display: block;
-  margin: 0 0 0.28rem 0.12rem;
-  color: var(--ink-muted);
+.documents-query-glyph {
+  flex: none;
+  width: 0.82rem;
+  height: 0.82rem;
+  fill: none;
+  stroke: var(--ink-muted);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.documents-query-chord {
+  flex: none;
+  border: 1px solid rgb(var(--ink-soft-rgb) / 0.2);
+  border-radius: 3px;
+  padding: 0.1rem 0.3rem;
+  color: var(--ink-caption);
   font-family: var(--font-address);
   font-size: 0.54rem;
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  line-height: 1.4;
 }
+/* `.documents-query-label` stood here. It said "QUICK FIND" above a bordered box -- two pieces of
+   chrome saying between them what a magnifier and a placeholder say on their own. The accessible
+   name it supplied lives on the input's `aria-label`, so the only thing deleted is the drawing. */
+/* NO BOX, for the reason the reply field has none: a bordered, filled input inside a pane is a
+   second surface in a surface. The row's own rule says where the search ends. */
 .documents-query {
   box-sizing: border-box;
-  width: 100%;
-  min-height: 2rem;
-  padding: 0.38rem 0.5rem;
-  border: 1px solid rgb(var(--accent-rgb) / 0.2);
-  border-radius: 3px;
-  background: rgb(var(--paper-rgb) / 0.62);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 1.5rem;
+  padding: 0.1rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: 0.78rem;
   line-height: 1.35;
   outline: none;
 }
+.documents-query::placeholder { color: var(--ink-caption); }
+/* The focus ring goes on the ROW, because the field has no edge of its own to put one on -- and a
+   field you cannot see the focus of is worse than a field with a border. */
+.documents-query-wrap:focus-within { border-bottom-color: rgb(var(--accent-rgb) / 0.5); }
 .documents-query::placeholder { color: var(--ink-muted); }
 .documents-query:focus {
   border-color: rgb(var(--accent-rgb) / 0.48);
