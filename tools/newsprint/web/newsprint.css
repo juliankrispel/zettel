@@ -3166,7 +3166,10 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
      strip is part of the frame rather than a control floating inside it. */
   margin-inline: -2rem;
   padding: 0.7rem 2rem 0;
-  background: var(--paper-soft);
+  /* THE HEADER IS THE DOCK'S OWN, so it takes the dock's surface. It was a tone darker, which made
+     the pane read as two stacked panels rather than one surface with a heading on it. The bottom
+     rule below already says where the heading ends; a tone as well says it twice. */
+  background: var(--paper-raised);
 }
 /* ONE BOTTOM EDGE, drawn by whatever is last inside the header -- the bar when there are no tabs,
    the tab strip when there are. It used to be the header's own `border-bottom`, which sat below
@@ -3582,13 +3585,15 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
   top: auto;
   bottom: calc(100% + 0.35rem);
 }
+/* SENTENCE CASE. "REPLY" under every turn was set like a section heading and sat louder than the
+   seat name above it -- an action offered more emphatically than the thing it acts on. */
 .turn-control {
   border: none;
   background: none;
-  font-family: inherit;
-  font-size: 0.7rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-family: var(--font-talk);
+  font-size: 0.72rem;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--ink-muted);
   padding: 0;
   cursor: pointer;
@@ -3675,10 +3680,14 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
   height: var(--composer-collapsed-height);
   margin-top: 1.2rem;
   padding: 0.72rem 0 max(0.8rem, env(safe-area-inset-bottom));
-  /* One step BACK from the pane, not two forward: the composer was `--paper-soft` when the pane
-     was too, which made it invisible. It keeps that value and the pane moved, so the band now
-     falls out of the same two tokens rather than needing a third. */
-  background: var(--paper-soft);
+  /* FLAT ON THE DOCK, WITH A RULE. I gave this `--paper-soft` when the pane moved to raised, on
+     the reasoning that the composer should "sit back" -- and against the raised dock it reads as a
+     grey slab bolted to the bottom of the pane, which is not sitting back, it is a second panel.
+     The composer is where the pane's own paper continues; the rule is what says the replies have
+     ended and the writing starts. `.composer-input` says the same thing three rules down and has
+     said it longer than I have. */
+  background: var(--paper-raised);
+  border-top: 1px solid rgb(var(--accent-rgb) / 0.14);
   transition:
     height 180ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 140ms ease,
@@ -3823,9 +3832,13 @@ body.is-resizing-composer {
   content: attr(data-placeholder);
   position: absolute;
   top: 50%;
-  left: 0.72rem;
-  color: var(--ink-soft);
-  font-weight: 500;
+  /* Flush with the writing it stands in for. The 0.72rem inset dated from the composer having a
+     box of its own; with no box it left the hint hanging off the text it is meant to occupy. */
+  left: 0;
+  /* A HINT, NOT A HEADING. At `--ink-soft` and weight 500 this was darker and heavier than the
+     turn above it -- the loudest thing in an empty pane was the label for the empty field. */
+  color: var(--ink-muted);
+  font-weight: 400;
   pointer-events: none;
   transform: translateY(-50%);
 }
@@ -4005,17 +4018,20 @@ body.is-resizing-composer {
 .mention-menu button.present .status {
   color: var(--success);
 }
+/* The one filled black control on the surface, for an act that is not irreversible and not rare.
+   Bordered and in the pane's own ink instead: still the only button in the composer, still the
+   obvious thing to press, no longer the loudest thing in the pane. */
 .composer-send {
   align-self: flex-end;
   display: none;
-  border: 1px solid var(--ink);
-  border-radius: 2px;
-  background: var(--ink);
-  font-family: inherit;
-  font-size: 0.72rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--paper-raised);
+  border: 1px solid rgb(var(--ink-rgb) / 0.28);
+  border-radius: 3px;
+  background: transparent;
+  font-family: var(--font-talk);
+  font-size: 0.74rem;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
   cursor: pointer;
   opacity: 0;
   padding: 0.28rem 0.58rem;
@@ -4031,7 +4047,8 @@ body.is-resizing-composer {
 }
 .composer-send:hover,
 .composer-send:focus-visible {
-  background: var(--ink-soft);
+  background: rgb(var(--accent-rgb) / 0.08);
+  border-color: rgb(var(--ink-rgb) / 0.45);
 }
 .composer-send:focus-visible {
   outline: 2px solid rgb(var(--accent-rgb) / 0.42);
