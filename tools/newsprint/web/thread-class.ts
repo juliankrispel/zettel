@@ -71,3 +71,36 @@ export const decorateActiveAnchor = (
     element.classList.add(THREAD_ACTIVE_CLASS);
   }
 };
+
+/**
+ * Write each open thread's depth and turn onto its own anchor, and clear every stale one.
+ *
+ * WHY DATA ATTRIBUTES AND NOT MORE CLASS TOKENS. A `Decoration` is `{from, to, className}` --
+ * the constraint this module opens with -- so a decoration cannot carry a count. The class-token
+ * trick that solves identity does not solve a NUMBER: it would need one token per possible depth
+ * (`zthread-n1` … `zthread-n99`) and a matching CSS rule for each. So the count arrives the same
+ * way `THREAD_ACTIVE_CLASS` does: written onto the already-decorated element after the fact, from
+ * state the decoration could not carry. CSS then reads it with `content: attr(...)`, which is the
+ * one place CSS can render dynamic text.
+ *
+ * CLEAR-THEN-MARK, over the whole host, exactly as `decorateActiveAnchor` does above and for the
+ * same reason: an update that only WROTE would leave a resolved thread's chip showing a depth
+ * nothing has any more.
+ */
+export const decorateAnchorChips = (
+  editorEl: HTMLElement,
+  summaries: ReadonlyMap<string, { readonly count: number; readonly yourTurn: boolean; readonly agentShaped: boolean }>,
+): void => {
+  for (const element of editorEl.querySelectorAll<HTMLElement>("[data-thread-count]")) {
+    delete element.dataset["threadCount"];
+    delete element.dataset["threadTurn"];
+    delete element.dataset["threadKind"];
+  }
+  for (const [handle, summary] of summaries) {
+    for (const element of editorEl.querySelectorAll<HTMLElement>(selectorFor(handle))) {
+      element.dataset["threadCount"] = String(summary.count);
+      element.dataset["threadTurn"] = summary.yourTurn ? "yours" : "theirs";
+      element.dataset["threadKind"] = summary.agentShaped ? "agent" : "person";
+    }
+  }
+};

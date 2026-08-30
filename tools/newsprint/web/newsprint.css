@@ -2025,6 +2025,44 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   box-shadow: 0 0 0 0.08em rgb(var(--accent-strong-rgb) / 0.08);
 }
 
+/* ---- the anchor's chip ----------------------------------------------------
+   WHAT THE PROSE IS ALLOWED TO SAY WITHOUT THE PANE. A commented span used to carry one accent
+   underline for everyone, so the document could not tell you whose conversation it was or how
+   deep it ran. The chip says both, in two channels that fail independently:
+
+     COLOUR -> whose turn. `yours` is the accent; `theirs` is the working green.
+     SHAPE  -> person or agent. A round chip is a person, a square-ish one is an agent.
+
+   The second channel is not decoration. Simulated with Vienot, the accent and the working green
+   land at a contrast ratio of 1.00 under protanopia and 1.37 under deuteranopia -- indistinguishable.
+   Shape is what carries the distinction for those readers, and colour is the redundant channel.
+
+   IT IS A PSEUDO-ELEMENT ON PURPOSE. `::after` content is not in the DOM's text, cannot be
+   selected, and cannot be typed over, so a chip can never enter the record or shift an offset --
+   which a real inline element inside a contenteditable eventually would. `attr()` is also the one
+   place CSS can render a number the decoration pipeline could not carry (thread-class.ts says why). */
+.zthread[data-thread-count]::after {
+  content: attr(data-thread-count);
+  display: inline-block;
+  min-width: 1.05em;
+  margin-inline-start: 0.34em;
+  padding: 0.06em 0.3em;
+  border-radius: 999px;
+  background: var(--working);
+  color: rgb(var(--paper-raised-rgb));
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.62em;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: center;
+  text-decoration: none;
+  vertical-align: 0.18em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.zthread[data-thread-turn="yours"]::after { background: var(--accent); }
+.zthread[data-thread-kind="agent"]::after { border-radius: 0.22em; }
+
 /* ---- record links: [[name]] -----------------------------------------------
    Three outcomes, one syntax (record-links.ts's CLASS_FOR). The distinction cannot rest on
    colour alone -- a reader who cannot separate the accent hue from body ink still has to tell
