@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.56.0 — watch --session: a seat registers its own address
+
+- **`zettel watch` gains `--session <url>`.** A session that claims a seat and knows its own
+  address now registers it, machine-locally, on every successful claim — the first connect and
+  every reconnect/re-arm alike — using the registry Task 2 shipped
+  (`sessions-state.ts`'s `registerSession`). It must be an http(s) URL; anything else refuses
+  before connecting, naming the value. Without the flag, behaviour is unchanged: nothing is
+  registered. This is the write side of renudge's "open the session" affordance
+  (`docs/superpowers/specs/2026-08-30-renudge-design.md` §2).
+
 ## 0.55.0 — Colophon: the surface looks like its drawings
 
 - **The three typefaces ship with the tool.** The stylesheet has been naming faces it did not

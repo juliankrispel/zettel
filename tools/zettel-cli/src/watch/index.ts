@@ -98,6 +98,16 @@ export interface WatchOpts {
   /** Called with this stream's resume token each time it advances, so a caller — the CLI printing
    *  a wake, or a test — can read the client's own word without reaching into the connection. */
   readonly onAnchor?: (token: string | null) => void;
+  /**
+   * Fires on EVERY successful seat claim: the first connect, and every reconnect/re-arm after it
+   * — one call per hello frame this stream receives, unguarded. Deliberately distinct from
+   * `onReady`, which fires only ONCE per process (the "first confirmed live connection" a host
+   * reconciles backlog against) — a caller that needs to know about every claim, not just the
+   * first, cannot use it. `zettel watch --session <url>` is the one caller today: it re-registers
+   * the seat's address (sessions-state.ts's `registerSession`) here, which is also this
+   * registry's only heartbeat (see that module's header on the accepted concurrent-writer race).
+   */
+  readonly onClaim?: () => void;
   /** Injected so no test ever needs a butler. */
   readonly rosterOf?: (butler: string | null) => Promise<RosterRead>;
   /** Injected so tests can assert presence without opening a real SSE stream. */
@@ -271,6 +281,7 @@ const connectButlerEvents = (
   onAnchor: (token: string | null) => void,
   onReady: () => void,
   onTerminal: (error: Error) => void,
+  onClaim: () => void,
 ): Watcher => {
   const ac = new AbortController();
   let cursor = 0;
@@ -356,6 +367,10 @@ const connectButlerEvents = (
               }
               onAnchor(resumeTokenOf({ cursor, epoch }));
               onReady();
+              // A HELLO IS A CLAIM. Unlike `onReady` (wrapped upstream in `runWatch` to fire only
+              // once), this call is unguarded here — every hello this connection ever receives,
+              // first connect or reconnect, is a fresh successful claim of the seat.
+              onClaim();
               continue;
             }
             if (event.event === "lease-expired") {
@@ -530,6 +545,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
     opts?.onReady?.();
   };
   const onTerminal = opts?.onTerminal ?? (() => {});
+  const onClaim = opts?.onClaim ?? (() => {});
   let stopped = false;
   let leaving: Promise<void> | null = null;
   let presence: Watcher = { stop: () => {} };
@@ -627,7 +643,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
         ? connectPresence(butler, self, log)
         : connectButlerEvents(
             butler, docDir, self, wakeOnAgents, seen, routeEvent, log,
-            graceMs, leaseMs, resume, onAnchor, onReady, onTerminal,
+            graceMs, leaseMs, resume, onAnchor, onReady, onTerminal, onClaim,
           );
 
   feed =

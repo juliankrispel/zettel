@@ -222,7 +222,7 @@ export const CLI_OPTIONS: OptionSpec = {
   value: [
     "agent", "server", "port", "butler-port", "block", "thread", "context", "since",
     "message", "before", "after", "reading", "old", "new", "at", "expect", "set", "unset", "resume",
-    "blocks", "batch", "codex-thread", "max-turns", "state-dir", "config-dir",
+    "blocks", "batch", "codex-thread", "max-turns", "state-dir", "config-dir", "session",
   ],
   boolean: [
     "help", "authors", "handles", "comments", "unanswered", "show-deleted", "markdown", "marks", "off", "no-browser",
