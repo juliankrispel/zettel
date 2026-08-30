@@ -648,6 +648,19 @@ export const VERBS: Record<string, VerbHelp> = {
       "instead of starting a fresh one. It must be an http(s) URL and refuses before\n" +
       "connecting otherwise; without it nothing is registered.",
   },
+  sessions: {
+    usage: "zettel sessions",
+    example: "zettel sessions",
+    prose:
+      "Prints this machine's session registry -- one line per seat, sorted by seat:\n" +
+      "'<seat>  <url>  (registered <iso-time>)'. A row is written by 'watch --session\n" +
+      "<url>' at claim time and on every reconnect/re-arm; this verb only reads it, and\n" +
+      "writes nothing itself. An empty registry prints 'no sessions registered.' A row\n" +
+      "this machine cannot parse is skipped with a warning on stderr, and every other\n" +
+      "row still prints -- one bad row must not blank the whole registry, same posture\n" +
+      "as 'runner's exec-template quarantine. A registry nobody can inspect is a\n" +
+      "registry nobody trusts.",
+  },
   stat: {
     usage: "zettel stat <dir>",
     example: "zettel stat thesis.zettel",

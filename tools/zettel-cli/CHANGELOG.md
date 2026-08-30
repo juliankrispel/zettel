@@ -19,6 +19,11 @@ now does what its help already said — visible bug fixes included. When in doub
   before connecting, naming the value. Without the flag, behaviour is unchanged: nothing is
   registered. This is the write side of renudge's "open the session" affordance
   (`docs/superpowers/specs/2026-08-30-renudge-design.md` §2).
+- **`zettel sessions` reads that registry.** One line per seat, sorted by seat —
+  `<seat>  <url>  (registered <iso-time>)` — with `no sessions registered.` for an empty one. A
+  row this machine cannot parse is skipped with a warning on stderr; every other row still
+  prints. The trivial reader half of the pair above: a registry nobody can inspect is a
+  registry nobody trusts.
 
 ## 0.55.0 — Colophon: the surface looks like its drawings
 
