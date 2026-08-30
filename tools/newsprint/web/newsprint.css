@@ -519,6 +519,12 @@ header#masthead {
   display: flex;
   align-items: center;
   gap: 0.35rem;
+  /* SET APART FROM THE RECORD'S OWN CONTROLS. The pane buttons end where this begins, and at the
+     header's shared 0.6rem gap the two clusters read as one undifferentiated row of chrome --
+     which is wrong, because they answer different questions: those are about THIS document, and
+     these are about the browser and the server. A wider gutter is the whole distinction, and it
+     costs nothing at any width because this cluster is `flex: none` beside a `flex: 1`. */
+  margin-left: 0.75rem;
 }
 /* The theme toggle: the masthead's one remaining reader-local glyph.
 
