@@ -82,13 +82,29 @@ without dereferencing, same instinct as `zettel_rule`'s `optionText` today).
 Consequences:
 
 - **Decided is a fold, not a mutation.** The card is decided iff a ruling
-  turn targets it; the earliest such turn wins the paint (later ones render as
-  ordinary branch replies — dissent stays visible, the card does not flicker).
-  Nothing edits the question turn, so there is no LWW mark to fight over.
+  turn targets it; the **earliest ruling in the thread body's slot order over
+  the converged set** wins the paint — deterministic on every synced replica,
+  never arrival order, never claimed time (`meta.time` is testimony, not a
+  decider; this clause exists so no implementer reaches for it). Later rulings
+  render as ordinary branch replies — dissent stays visible, the card does not
+  flicker. Nothing edits the question turn, so there is no LWW mark to fight
+  over.
 - **A ruled question freezes.** The turn editor refuses to edit a question
   turn that a ruling targets, and `zettel_edit_reply` refuses the same — an
   edited slate under a recorded ordinal is the positional-drift corruption
   this design must never mint. (Un-ruled question turns edit freely.)
+- **The quote outranks the ordinal — this is law, not convenience.** The
+  freeze is a door rule, and doors cannot stop cross-host concurrency: one
+  seat edits a still-un-ruled question turn on its host while another rules
+  ordinal 1 on a second host; both writes are legal at their own doors, and
+  set union lands both. The record now holds an ordinal aimed at a slate that
+  changed, with no door misbehaving. So the decided paint renders from **the
+  ruling's own quoted text**, always; when that quote no longer matches the
+  slate at the recorded ordinal, the card says so honestly — *"ruled:
+  '⟨quoted text⟩' — the options have since changed"* — testimony, never a
+  silent re-resolution against the current slate. The door refusal is the
+  receipt; the fold is the decider; the record must read honestly even when
+  every door was obeyed.
 - **The summon is the branch.** The ruling turn mentions the asker (the
   question turn's minting seat), so the existing wake path — watcher, hub
   webhook — fires with no new machinery; `decidedFor` in the receipt matches
@@ -99,8 +115,11 @@ Consequences:
 - The pane's turn renderer (its own preact path — the body's view-dom card
   machinery does not serve it and is not imported for this) grows a card
   presentation for question turns: option rows, **Choose** taps, the
-  *Recommended* label, and the decided state per § 4. Same visual grammar as
-  the body card, sibling implementation.
+  *Recommended* label, and the decided state per § 4. The visual grammar is
+  **shared with the body card by convention; the machinery is deliberately
+  separate** — do not "helpfully" unify the two across the view-dom/preact
+  boundary. A future session finding two card renderers is looking at a
+  decision, not a duplication.
 - The canonical reply builder enforces § 2's shape at mint time: an `option`
   with no preceding `question`, a second `question` in one turn, zero options,
   or two `recommended`s refuse whole-write with a sentence naming this spec's
@@ -134,3 +153,9 @@ Consequences:
 5. Degradation: a question turn read by `read --comments` renders as plain
    list lines (no crash, no hidden text) — pinned so the "readable everywhere"
    claim in § 2 is a gate, not prose.
+6. The crossed-writes fixture (§ 4's law): two seats, two hosts — one edits
+   the still-un-ruled question turn while the other rules an ordinal; merge
+   the sets in BOTH arrival orders. The reading shows the ruling's quote with
+   the changed-slate notice, byte-identical across orders — never a silent
+   re-resolution against the edited slate, and never a paint that depends on
+   which write arrived first.
