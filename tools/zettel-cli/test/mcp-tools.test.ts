@@ -2317,3 +2317,46 @@ test("zettel_rule reply form: an already-decided question refuses naming the ear
   );
   assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing beyond the ask and the first ruling");
 });
+
+// ── Task 6 (margin-questions spec §4, "a ruled question freezes"): the freeze lives in
+// `buildEditReply` (packages/marginalia/src/comments.ts), so every door built on it inherits the
+// refusal for free — `zettel_edit_reply` calls `Client.editReplyMarkdown` (client-core.ts) which
+// converges on `editReplyBlocks` -> `buildEditReply`, exactly like the pane's turn editor
+// (tools/newsprint/web/main.ts:1535's `writer.editReplyBlocks` call, wired from turn-editor.ts's
+// `onSave`; see writes.ts:278). This test proves the MCP door surfaces the SAME sentence the
+// builder throws — one decider, every door.
+test("zettel_edit_reply on a RULED question turn refuses with the freeze sentence — same door as the pane's turn editor", async () => {
+  const held = tmp("tools-edit-reply-frozen-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { threadHandle } = await threadFixture(tools, ctx, dir);
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "cc/asker", thread: threadHandle,
+    question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"],
+  }, ctx)) as { asked: string };
+
+  await toolNamed(tools, "zettel_rule").call({
+    record: "notebook", seat: "julian", handle: asked.asked, option: 1,
+  }, ctx);
+
+  const doc = loadDoc(readDir(dir).baseJson, readDir(dir).txns);
+  const thread = readThreads(doc).find((t) => t.handle === threadHandle)!;
+  const turn = thread.replies.find((r) => r.handle === asked.asked)!;
+  const rulingHandle = questionCardOf(thread, turn)!.decided!.rulingHandle;
+  const txnCountBefore = readDir(dir).txns.length;
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_edit_reply").call({
+      record: "notebook", seat: "cc/asker", thread: threadHandle, reply: asked.asked,
+      markdown: "Ship it right now, or wait?",
+    }, ctx),
+    new RegExp(
+      `edit-reply: this question was ruled \\(${rulingHandle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\); ` +
+      "a ruled slate is frozen — reply with dissent instead\\. Nothing was written\\.",
+    ),
+  );
+  assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing");
+});

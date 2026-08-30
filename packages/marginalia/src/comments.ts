@@ -10,6 +10,14 @@ import { commentThreadIsland, setResolved, react, summarizeReactions, COMMENT_MA
 import { MENTION_OBJECT } from "./mentions.js";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
+// margin-questions Task 6 (spec §4, "a ruled question freezes"): the ONE ruling-detection
+// predicate, shared by the fold (question-card.ts's `questionCardOf`) and this file's own
+// `buildEditReply` refusal below — "ONE decider, two doors" (this slice's own plan). This is a
+// same-package import, not a foreign dependency: question-card.ts's own import of `Reply`/`Thread`
+// from THIS file is `import type` only (verbatimModuleSyntax is on in this repo, so it is fully
+// erased at compile time) — there is no runtime cycle for a bundler or Node's ESM loader to trip
+// on, only a type-level one that TypeScript itself resolves lazily.
+import { rulingsTargeting } from "./question-card.js";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -799,6 +807,36 @@ export const buildEditReply = (
   const threadId = parsePositionId(thread);
   const body = bodyDocOf(doc, threadId);
   const firstMarkerId = parsePositionId(replyHandle);
+
+  // THE FREEZE (margin-questions spec §4, Task 6): a ruled question turn refuses every edit,
+  // whole-write, before the range lookup or a single op is minted. Read against `doc` (the doc
+  // this call was handed, at call time) rather than `body`/a slot derivative — a ruling is a
+  // SIBLING reply in this same thread, not part of the target reply's own [start, len) range, so
+  // only a thread-level reading (`readThreads`) can see it. `readThreads` is this file's own
+  // reader (defined further down, in this same module) — reusing it here is not a new
+  // `store.runs()` call site for the whole-record fence to count, and it is what keeps this
+  // refusal and the fold's `decided` state (question-card.ts's `questionCardOf`) sharing exactly
+  // one predicate (`rulingsTargeting`) rather than growing a second, driftable one.
+  //
+  // A NON-question turn, or a still-un-ruled question turn, is untouched: `targetTurn` either
+  // is not `kind: "question"` or `rulingsTargeting` comes back empty, and this falls straight
+  // through to the ordinary edit path below. Concurrency across hosts is legal by design (spec
+  // §4's crossed-writes law, pinned in
+  // packages/collaboration/src/margin-question-crossed-writes.test.ts): this door only ever
+  // consults the CALLER's own `doc`, so an edit that races a ruling on a different replica is not
+  // something this refusal can or should catch.
+  const threadRow = readThreads(doc).find((t) => t.handle === thread);
+  const targetTurn = threadRow?.replies.find((r) => r.handle === replyHandle);
+  if (threadRow !== undefined && targetTurn !== undefined && targetTurn.blocks[0]?.kind === "question") {
+    const ruling = rulingsTargeting(threadRow, targetTurn)[0];
+    if (ruling !== undefined) {
+      throw new Error(
+        `edit-reply: this question was ruled (${ruling.handle}); a ruled slate is frozen — ` +
+        "reply with dissent instead. Nothing was written.",
+      );
+    }
+  }
+
   const { start, len } = replyBlockRange(body, firstMarkerId); // fresh, every time
   const path = [{ islandId: threadId, slotId: "body" }];
   const source = valid.length > 0 ? valid : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];

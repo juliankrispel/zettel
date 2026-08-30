@@ -1,5 +1,5 @@
 import { apply, arrayStore, createAllocator, marker, text, type Doc } from "@zettel/model";
-import { buildComment, buildReplyRich, readThreads, type ReplyInputBlock } from "./comments.js";
+import { buildComment, buildEditReply, buildReplyRich, readThreads, type ReplyInputBlock } from "./comments.js";
 import { describe, expect, test } from "vitest";
 
 // Task 1 (margin-questions): three new reply-block kinds — question, option, ruling — plus
@@ -63,6 +63,82 @@ test("a ruling block round-trips its ordinal and quote", () => {
   expect(turn.blocks[0]!.kind).toBe("ruling");
   expect(turn.blocks[0]!.ordinal).toBe(1);
   expect(turn.blocks[0]!.text).toBe("Wait");
+});
+
+const rulingBlock = (rulingText: string, ordinal: number): ReplyInputBlock =>
+  ({ kind: "ruling", text: rulingText, spans: [], ordinal });
+const para = (paraText: string): ReplyInputBlock => ({ text: paraText, spans: [] });
+
+// Task 6 (spec §4, "a ruled question freezes"): buildEditReply refuses to edit a question turn
+// once a live ruling targets it, at the builder, so every door — editReplyMarkdown/editReplyBlocks
+// (packages/collaboration/src/client-core.ts), `zettel_edit_reply` (tools/zettel-cli/src/
+// mcp-tools.ts, which calls `Client.editReplyMarkdown` -> `editReplyBlocks` -> this builder), and
+// the pane's turn editor (tools/newsprint/web/main.ts:1535's `writer.editReplyBlocks` call, wired
+// from turn-editor.ts's `onSave` — see writes.ts:278's `editReplyBlocks` -> `client.editReplyBlocks`
+// -> `buildEditReply`) — inherit the refusal for free, by construction, rather than each needing
+// its own check.
+describe("the freeze: a ruled question turn refuses edits", () => {
+  test("(a) an UN-ruled question turn still edits freely", () => {
+    const seeded = seedThread();
+    const alloc = createAllocator("writer");
+    const askTxn = buildReplyRich(seeded.doc, "writer", alloc, seeded.handle, [q, opt("Ship now"), opt("Wait", true)]);
+    const afterAsk = apply(seeded.doc, askTxn);
+    const turn = readThreads(afterAsk).find((t) => t.handle === seeded.handle)!.replies[0]!;
+
+    const editTxn = buildEditReply(afterAsk, "writer", alloc, seeded.handle, turn.handle, [q, opt("Ship today"), opt("Wait", true)]);
+    const afterEdit = apply(afterAsk, editTxn);
+
+    const edited = readThreads(afterEdit).find((t) => t.handle === seeded.handle)!.replies[0]!;
+    expect(edited.blocks[1]!.text).toBe("Ship today");
+  });
+
+  test("(b) a ruled question turn refuses, naming the ruling's handle — exact sentence", () => {
+    const seeded = seedThread();
+    const alloc = createAllocator("writer");
+    const askTxn = buildReplyRich(seeded.doc, "writer", alloc, seeded.handle, [q, opt("Ship now"), opt("Wait", true)]);
+    const afterAsk = apply(seeded.doc, askTxn);
+    const turn = readThreads(afterAsk).find((t) => t.handle === seeded.handle)!.replies[0]!;
+
+    const rulerAlloc = createAllocator("ruler");
+    const ruleTxn = buildReplyRich(afterAsk, "ruler", rulerAlloc, seeded.handle, [rulingBlock("Wait", 1)], turn.handle);
+    const afterRule = apply(afterAsk, ruleTxn);
+    const ruling = readThreads(afterRule).find((t) => t.handle === seeded.handle)!.replies[1]!;
+    expect(ruling.blocks[0]!.kind).toBe("ruling");
+
+    expect(() => buildEditReply(afterRule, "writer", alloc, seeded.handle, turn.handle, [q, opt("Ship today"), opt("Wait", true)]))
+      .toThrow(
+        `edit-reply: this question was ruled (${ruling.handle}); a ruled slate is frozen — ` +
+        "reply with dissent instead. Nothing was written.",
+      );
+    // Whole-write refusal: nothing minted, the doc is untouched by the throwing call.
+    expect(readThreads(afterRule).find((t) => t.handle === seeded.handle)!.replies).toHaveLength(2);
+  });
+
+  test("(c) a NON-question turn in the same thread still edits freely, even once the question is ruled", () => {
+    const seeded = seedThread();
+    const alloc = createAllocator("writer");
+    const askTxn = buildReplyRich(seeded.doc, "writer", alloc, seeded.handle, [q, opt("Ship now"), opt("Wait", true)]);
+    const afterAsk = apply(seeded.doc, askTxn);
+    const askedThread = readThreads(afterAsk).find((t) => t.handle === seeded.handle)!;
+    const turn = askedThread.replies[0]!;
+
+    const chatAlloc = createAllocator("chatter");
+    const chatTxn = buildReplyRich(afterAsk, "chatter", chatAlloc, seeded.handle, [para("just chatting")]);
+    const afterChat = apply(afterAsk, chatTxn);
+    const chatTurn = readThreads(afterChat).find((t) => t.handle === seeded.handle)!.replies[1]!;
+    expect(chatTurn.blocks[0]!.kind).toBe("paragraph");
+
+    const rulerAlloc = createAllocator("ruler");
+    const ruleTxn = buildReplyRich(afterChat, "ruler", rulerAlloc, seeded.handle, [rulingBlock("Wait", 1)], turn.handle);
+    const afterRule = apply(afterChat, ruleTxn);
+
+    const editTxn = buildEditReply(afterRule, "chatter", chatAlloc, seeded.handle, chatTurn.handle, [para("edited chat")]);
+    const afterEdit = apply(afterRule, editTxn);
+
+    const edited = readThreads(afterEdit).find((t) => t.handle === seeded.handle)!.replies
+      .find((r) => r.handle === chatTurn.handle)!;
+    expect(edited.blocks[0]!.text).toBe("edited chat");
+  });
 });
 
 describe("shape refusals mint nothing", () => {
