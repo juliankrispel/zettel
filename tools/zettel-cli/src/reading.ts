@@ -6,6 +6,7 @@ import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 import {
   isBodyBlock,
   foldBranches,
+  questionCardOf,
   type Reply,
   type Thread,
 } from "@zettel/marginalia";
@@ -350,14 +351,31 @@ const threadDeletionTag = (thread: Thread): string =>
     ? `[removed with surrounding text by ${thread.deletedBy ?? "?"}] `
     : deletionTag(true, thread.deletedBy);
 
+// margin-questions Task 7 (spec §4's testimony law, carried into the CLI reader): a ruling
+// turn's honesty suffix. This needs the enclosing Thread (to find the question turn the ruling
+// targets and re-derive its card), which `renderReplyBlocks` never sees — that function reads
+// one reply's blocks in isolation, by design (reply-blocks.ts). Only the turn `questionCardOf`
+// actually recorded as THE decider gets checked: a later, dissenting ruling is not "the decided
+// paint" spec §4 is talking about, and printing testimony about a ruling that never decided
+// anything would be inventing a claim the fold itself does not make.
+const rulingSuffix = (thread: Thread, reply: Reply): string => {
+  if (reply.blocks[0]?.kind !== "ruling") return "";
+  if (reply.inReplyTo === undefined || reply.inReplyTo.state !== "resolved") return "";
+  const target = thread.replies.find((r) => r.handle === reply.inReplyTo!.value);
+  if (target === undefined) return "";
+  const decided = questionCardOf(thread, target)?.decided;
+  if (decided === null || decided === undefined || decided.rulingHandle !== reply.handle) return "";
+  return decided.quoteMatchesSlate ? "" : " — the options have since changed";
+};
+
 // ONE reply renderer (Task 7, reply-branches slice): a top-level reply and a branch turn both
 // render through this. They differ only by extra indent and an optional pointer/unresolved
 // suffix appended at the CALL SITE below — never a second, branch-flavoured copy of this lambda.
-const renderReply = (reply: Reply): string => {
+const renderReply = (thread: Thread, reply: Reply): string => {
   // The reply's block kinds, not its flattened whole-reply string — otherwise a list reply
   // prints as bare lines with no bullets. Continuation lines get the reply's own indent, or
   // the second line of a list would not line up under the first.
-  const body = renderReplyBlocks(reply.blocks)
+  const body = (renderReplyBlocks(reply.blocks) + rulingSuffix(thread, reply))
     .split("\n")
     .map((line, i) => (i === 0 ? line : `    ${line}`))
     .join("\n");
@@ -396,16 +414,16 @@ export const renderThread = (thread: Thread): string => {
     ? foldBranches(thread)
         .map((branch) => {
           const rootLine = branch.root !== null
-            ? renderReply(branch.root) + unresolvedSuffix(branch.root)
+            ? renderReply(thread, branch.root) + unresolvedSuffix(branch.root)
             : `    [retracted by ${branch.rootRetractedBy ?? "?"}]  reply=${branch.rootHandle}`;
           const turnLines = branch.turns.map((turn) => {
             const pointer = turn.pointsAt !== null ? ` ↳ reply=${turn.pointsAt}` : "";
-            return indentTurn(renderReply(turn.reply) + pointer);
+            return indentTurn(renderReply(thread, turn.reply) + pointer);
           });
           return [rootLine, ...turnLines].join("\n");
         })
         .join("\n")
-    : thread.replies.map(renderReply).join("\n");
+    : thread.replies.map((reply) => renderReply(thread, reply)).join("\n");
 
   return body ? `${head}\n${body}` : head;
 };
