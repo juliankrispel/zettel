@@ -167,12 +167,12 @@ export const PaneContextView = ({ view, section, turns }: {
         <span className="pane-where-ordinal">§{String(section.ordinal).padStart(2, "0")}</span>}
       <span className="pane-where-section">{section.title}</span>
     </>}
-    {/* "no turns yet" rather than nothing, and rather than "0 turns" -- the same sentence the
-        thread's row in the list uses, because they are describing the same thread and a reader
-        moving between them should not have to translate. */}
-    {turns !== undefined && <span className="pane-where-turns">
-      {turns === 0 ? "no turns yet" : `${turns} ${turns === 1 ? "turn" : "turns"}`}
-    </span>}
+    {/* A COUNT, NOT A STATE. The list row says "no turns yet" because a row has no body to say it
+        in; this pane does, two lines below, and saying it twice on one screen is how a reader
+        learns to stop reading either. So the head carries the number when there is one and says
+        nothing when there is not. */}
+    {turns !== undefined && turns > 0 &&
+      <span className="pane-where-turns">{turns} {turns === 1 ? "turn" : "turns"}</span>}
   </p>}
   {view.orphaned && <p className="pane-note">{ORPHAN_SENTENCE}</p>}
 </>;
