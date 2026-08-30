@@ -5,6 +5,115 @@
    newsprint IS, not what the homepage was.
    The copied design language now lives here. */
 
+/* ---- THE THREE VOICES, VENDORED --------------------------------------------------------------
+
+   These were a WISH before this block existed. `--font-talk` named Inter and got it on the two
+   machines in the world with Inter installed; everywhere else the page fell through to
+   system-ui, which on a Mac is San Francisco -- a fine face, and not the one anything was drawn
+   in. The document's serif never resolved to the design's Literata at all: it asked for Iowan
+   Old Style, which no design ever named. So the surface has been rendering an approximation of
+   itself, and saying so nowhere.
+
+   Vendored, not linked: the files sit in this repository and are served from the same localhost
+   that serves the record. A local-first editor that needs a third party's CDN to look like
+   itself is not local-first, and a private record should not announce each of its readings to
+   Google.
+
+   LATIN AND LATIN-EXT ONLY. Anything outside those ranges falls through to the system stacks
+   named on the custom properties below, which is exactly what happened before any of this was
+   vendored -- so a Cyrillic or Greek passage is no worse off than it was, and the common case
+   stops guessing. Regenerate with `node tools/newsprint/web/app/fetch-fonts.mjs`. */
+
+@font-face {
+  font-family: "Literata";
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-italic-400-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-italic-400-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-normal-400-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Literata";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/literata-normal-400-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/inter-normal-400-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/.app/fonts/inter-normal-400-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-400-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-400-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-600-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/.app/fonts/plex-mono-normal-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 @property --passage-highlight-alpha {
   syntax: "<number>";
   inherits: true;
@@ -135,11 +244,14 @@ body {
      rather than "this is the page" is a different voice. The pane inherited the document's serif,
      so a turn and a paragraph were set identically -- the distinction existed in the layout and
      nowhere in the type.
-     Not a bundled webfont: nothing here is loaded over the network, so this is a stack that
-     prefers Inter where a reader has it and falls back to whatever their system calls its
-     interface face. The RULE is the serif/sans split; the particular sans is a preference. */
-  --font-document: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+     Each stack still ends in a system fallback, and that is not vestigial: the vendored faces
+     cover latin and latin-ext, so a reader writing outside those ranges lands here. The RULE is
+     the serif/sans/mono split; the fallbacks keep it true when the vendored face cannot draw the
+     character. --font-address is the third voice, for seats and handles -- the things that are
+     addresses rather than sentences. */
+  --font-document: Literata, "Iowan Old Style", Charter, Georgia, serif;
   --font-talk: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-address: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
   --pane-width: 24rem;
   --pane-effective-width: clamp(20rem, var(--pane-width), 50vw);
   --rail-width: 14rem;
@@ -451,7 +563,6 @@ header#masthead {
    list into readable titles below -- no second widget, count, or heading. An explicit reader
    collapse is different from that responsive compact form: collapse removes the outline. */
 #contents[hidden] { display: none; }
-body.is-left-collapsed #contents { display: none; }
 #contents {
   position: sticky;
   /* Sticky WITHIN the document's own scroller now: `body` reserves the masthead's height, so this
@@ -477,7 +588,7 @@ body.is-left-collapsed #contents { display: none; }
 .contents-list {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 0.34rem;
   width: 100%;
   overflow: visible;
@@ -491,6 +602,7 @@ body.is-left-collapsed #contents { display: none; }
   width: 100%;
   margin: 0;
 }
+body.is-left-collapsed .contents-item { padding-right: 1rem; }
 .contents-link {
   position: relative;
   display: block;
@@ -506,11 +618,16 @@ body.is-left-collapsed #contents { display: none; }
   font-family: inherit;
   text-decoration: none;
 }
+/* THE TICKS HANG FROM ONE EDGE, and depth shortens them.
+   They used to be right-aligned, so a level-3 heading's tick started further right and ended in
+   the same place -- indentation read as the line moving rather than as the line getting shorter,
+   and with the left ends ragged there was no column for the eye to run down. Left-aligned, a
+   deeper heading is visibly a smaller mark on the same shelf. */
 .contents-link::before {
   content: "";
   position: absolute;
   top: 50%;
-  right: 0;
+  left: 0;
   width: 100%;
   height: 2px;
   background: rgb(var(--ink-soft-rgb) / 0.38);
@@ -531,7 +648,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 .contents-link-ordinal {
   flex: 0 0 1.9rem;
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
 }
 .contents-link-activity {
@@ -555,7 +672,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 .contents-link-turn[data-thread-turn="yours"] { background: var(--accent); }
 .contents-link-count {
   color: var(--ink-caption);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.6rem;
   font-variant-numeric: tabular-nums;
 }
@@ -732,7 +849,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.7rem;
   letter-spacing: 0;
   text-transform: none;
@@ -759,7 +876,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   border: 1px solid currentColor;
   border-radius: 999px;
   background: rgb(var(--paper-raised-rgb) / 0.46);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.52rem;
   line-height: 1;
   letter-spacing: 0;
@@ -877,7 +994,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   background: rgb(var(--paper-raised-rgb) / 0.97);
   color: var(--ink-soft);
   box-shadow: 0 0.3rem 0.9rem rgb(var(--shadow-rgb) / 0.1);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.58rem;
   line-height: 1.35;
   letter-spacing: 0;
@@ -1119,7 +1236,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   border-radius: 5px;
   background: var(--paper);
   color: var(--ink);
-  font: 0.72rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.72rem/1.2 var(--font-address);
   outline: none;
 }
 .block-menu-search:focus {
@@ -1143,7 +1260,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   background: transparent;
   color: var(--ink-soft);
   cursor: pointer;
-  font: 0.76rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.76rem/1.2 var(--font-address);
   text-align: left;
 }
 .block-menu-item:hover,
@@ -1156,7 +1273,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 .block-menu-empty {
   padding: 0.75rem;
   color: var(--ink-muted);
-  font: 0.7rem/1.3 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.7rem/1.3 var(--font-address);
   text-align: center;
 }
 .table-tools-inner {
@@ -1205,7 +1322,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   min-width: 2.8rem;
   padding-inline: 0.35rem;
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
   text-align: center;
   white-space: nowrap;
@@ -1354,7 +1471,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   overflow: hidden;
   padding: 0 0.45rem;
   color: var(--ink-soft);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
   line-height: 28px;
   text-overflow: ellipsis;
@@ -1380,7 +1497,7 @@ a.floating-link-target:focus-visible {
   border-radius: 4px;
   background: rgb(var(--paper-raised-rgb) / 0.62);
   color: var(--ink);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
   letter-spacing: 0;
   padding: 0 0.45rem;
@@ -1484,7 +1601,7 @@ a.floating-link-target:focus-visible {
 #editor li.z-question-card > [data-z-question-ruled] {
   display: block;
   color: var(--ink-muted);
-  font: 0.66rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.66rem/1.25 var(--font-address);
   letter-spacing: 0.025em;
 }
 #editor li.z-question-card > [data-z-question-ruled] { color: var(--success); }
@@ -1528,7 +1645,7 @@ a.floating-link-target:focus-visible {
   border-radius: 999px;
   background: rgb(var(--accent-rgb) / 0.1);
   color: var(--accent);
-  font: 600 0.58rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 600 0.58rem/1.25 var(--font-address);
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }
@@ -1540,7 +1657,7 @@ a.floating-link-target:focus-visible {
   background: rgb(var(--paper-raised-rgb) / 0.9);
   color: var(--accent);
   cursor: pointer;
-  font: 0.64rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.64rem/1.2 var(--font-address);
 }
 #editor .z-option-tap {
   margin-left: auto;
@@ -1568,7 +1685,7 @@ a.floating-link-target:focus-visible {
   border-radius: 4px;
   background: var(--paper);
   color: var(--ink);
-  font: 0.74rem/1.25 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.74rem/1.25 var(--font-address);
   outline: none;
 }
 #editor .question-other-form input:focus {
@@ -1583,7 +1700,7 @@ a.floating-link-target:focus-visible {
   background: var(--paper-raised);
   color: var(--ink-soft);
   cursor: pointer;
-  font: 0.64rem/1.2 "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font: 0.64rem/1.2 var(--font-address);
 }
 #editor .question-other-form button[type="submit"] { color: var(--accent); }
 #editor .question-other-form button:disabled { opacity: 0.35; cursor: default; }
@@ -1626,7 +1743,7 @@ a.floating-link-target:focus-visible {
   padding: 0.75rem 1rem;
   background: rgb(var(--ink-rgb) / 0.045);
   border-left: 1px solid rgb(var(--ink-rgb) / 0.18);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.86rem;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -1652,7 +1769,7 @@ a.floating-link-target:focus-visible {
 .composer-input blockquote { max-width: none; margin: 0.5rem 0; }
 .composer-input pre { margin: 0.5rem 0; padding: 0.5rem 0.7rem; font-size: 0.8rem; }
 #editor code {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.88em;   /* em, not rem: a code span inside a heading scales with it */
   font-variant-numeric: lining-nums;
   font-feature-settings: "onum" 0;
@@ -1877,7 +1994,7 @@ a.floating-link-target:focus-visible {
   margin-top: 0.35rem;
   color: var(--ink-caption);
   cursor: text;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.72rem;
   line-height: 1.45;
 }
@@ -1908,7 +2025,7 @@ a.floating-link-target:focus-visible {
   padding: 0.18rem 0.38rem;
   pointer-events: none;
   cursor: pointer;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.54rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -2009,7 +2126,7 @@ body.is-image-zoom-open { overflow: hidden; }
 }
 .image-zoom-control:disabled { opacity: 0.32; cursor: default; }
 .image-zoom-reset {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
   letter-spacing: 0.02em;
 }
@@ -2048,7 +2165,7 @@ body.is-image-zoom-open { overflow: hidden; }
   margin: 0 auto;
   padding: 0.65rem 1rem 0.8rem;
   color: var(--ink-caption);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.66rem;
   line-height: 1.45;
   text-align: center;
@@ -2103,7 +2220,7 @@ body.is-image-zoom-open { overflow: hidden; }
   padding: 0.2rem 0.4rem;
   background: rgb(var(--paper-raised-rgb) / 0.86);
   color: var(--ink-caption);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62rem;
 }
 .image-upload-placeholder figcaption strong { font-weight: 600; }
@@ -2135,8 +2252,15 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 .zthread {
   text-decoration: underline;
   text-decoration-color: rgb(var(--accent-rgb) / 0.4);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.16em;
+  /* A MARK, NOT A HAIRLINE. At 1px and 0.16em this was indistinguishable from the underline any
+     link on the page draws, and it sat close enough to the baseline to collide with descenders --
+     a `g` or a `p` cut the line it was supposed to be under. Two pixels reads as somebody's pen
+     rather than a hyperlink, and 0.3em clears the descenders so the line stays continuous under
+     the words it is about. Set in `em` so it tracks the fluid type scale rather than drifting
+     away from the prose as the window widens. */
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.3em;
+  text-decoration-skip-ink: none;
 }
 
 /* D1 (spec §5): the OPEN thread's own anchor, distinguished from an ordinary anchored span --
@@ -2145,7 +2269,8 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
    painted through the decorations pipeline -- see that module's own doc comment for why. */
 .zthread.zthread-active {
   text-decoration-color: rgb(var(--accent-rgb) / 0.92);
-  text-decoration-thickness: 2px;
+  /* Still a step above the resting mark, which is now itself 2px. */
+  text-decoration-thickness: 3px;
   background: rgb(var(--accent-strong-rgb) / 0.14);
   border-radius: 0.12em;
   box-shadow: 0 0 0 0.08em rgb(var(--accent-strong-rgb) / 0.08);
@@ -2237,7 +2362,7 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   border-radius: 999px;
   background: var(--working);
   color: rgb(var(--paper-raised-rgb));
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.62em;
   font-weight: 500;
   line-height: 1.5;
@@ -2348,7 +2473,7 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   border-color: rgb(var(--accent-rgb) / 0.8);
 }
 .record-link-offer-command code {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.8rem;
   background: rgb(var(--ink-rgb) / 0.07);
   padding: 0.12rem 0.4rem;
@@ -2492,6 +2617,9 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
    See the step-not-taper note on `--right-reserve` below for why this is not a `min()`. */
 body {
   --contents-compact-width: 1.5rem;
+  /* The reader's fold, which is a different thing from the viewport's -- see the note on
+     `body.is-left-collapsed`. Wide enough for a tick and the activity dot beside it. */
+  --contents-collapsed-width: 4.5rem;
   /* Responsively compact by default; the reader's own width once there is a lane for it and they
      have not removed it (the `@media (min-width: 72rem)` block). */
   --left-outline-width: var(--contents-compact-width);
@@ -2505,10 +2633,49 @@ body {
   padding-left: var(--left-reserve);
   transition: padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-/* COLLAPSED MEANS ABSENT. The responsive miniature above is useful when the viewport decides
-   there is no title lane; it is not what the reader asked for when they explicitly folded the
-   pane. Zero the geometry as well as the paint so the document gets every pixel back. */
-body.is-left-collapsed { --left-outline-width: 0px; }
+/* COLLAPSED MEANS SMALL, NOT ABSENT -- and it used to mean absent, which cost the reader the one
+   thing the outline is for.
+   Folding was `--left-outline-width: 0px` plus `display: none`, so the whole rail went and the
+   only thing left on that edge was the chevron that would bring it back. A reader who folds the
+   outline has not stopped wanting to know that section four is waiting on them; they have stopped
+   wanting to read seven titles while they write. So the fold keeps the MINIATURE -- one tick per
+   heading, the activity dot beside it -- and drops only the words.
+   Its own width, deliberately not `--contents-compact-width`: the responsive miniature is a
+   verdict the viewport reaches at a width where every pixel of the lane is contested, and this is
+   a choice a reader makes at a width where it is not. 4.5rem buys ticks you can tell apart and a
+   lane for the dot; the compact form's 1.5rem buys neither, and cannot afford them. */
+body.is-left-collapsed {
+  --left-outline-width: var(--contents-collapsed-width);
+}
+/* The tick lane's own edge. Only drawn where there IS a rail -- `#contents-resize` covers the
+   expanded case and draws nothing until hovered, which left the folded rail floating against the
+   page with no edge at all. */
+body.is-left-collapsed #contents::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--masthead-height, 3.25rem) * -1);
+  bottom: 0;
+  right: calc(var(--zattrib-gap) * -1 - 1.4rem + var(--contents-collapsed-width) - 0.35rem);
+  width: 1px;
+  height: 100dvh;
+  background: rgb(var(--ink-soft-rgb) / 0.16);
+}
+/* The chevron belongs at the head of the ticks it folds, not floating past their right edge.
+   The general rule parks it just inside the outline's right edge, which is correct while the
+   outline is wide and wrong once it is a 4.5rem strip. */
+body.is-left-collapsed #contents-toggle { left: 0.85rem; }
+/* Dots in the folded rail, and only there: the responsive miniature has no lane to put one in.
+   The COUNT stays hidden -- two digits do not fit beside a tick, and the dot already says the
+   thing a folded reader needs, which is that there is something here. */
+body.is-left-collapsed .contents-link-activity {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 0.34rem);
+  display: flex;
+  flex: none;
+  transform: translateY(-50%);
+}
+body.is-left-collapsed .contents-link-count { display: none; }
 /* A STEP, NOT A TAPER, and the difference is a defect I shipped for one run.
    Written as `min(paneWidth, spaceLeft)` the reservation SHRANK as the window narrowed while the
    pane kept its own width -- so at 760px the page reserved 344px for a 352px pane and the prose
@@ -2634,7 +2801,9 @@ body.is-resizing-pane {
   border: 1px solid transparent;
   border-radius: 3px;
   background: none;
-  color: var(--accent);
+  /* Chrome, not an action to be drawn toward. Three accent-coloured glyphs sat brighter than the
+     heading they flank and brighter than every seat name below them. */
+  color: var(--ink-muted);
   cursor: pointer;
   padding: 0;
 }
@@ -2678,7 +2847,7 @@ body.is-resizing-pane {
   background: rgb(var(--paper-raised-rgb) / 0.98);
   color: var(--ink-soft);
   box-shadow: 0 0.3rem 0.9rem rgb(var(--shadow-rgb) / 0.1);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.58rem;
   font-weight: 400;
   line-height: 1.35;
@@ -2731,7 +2900,7 @@ body.is-resizing-pane {
   font-size: 0.66rem;
 }
 .pane-where-ordinal {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   color: var(--ink-muted);
 }
 .pane-where-section { color: var(--ink-soft); }
@@ -2796,7 +2965,7 @@ body.is-resizing-pane {
      addresses in mono: the record name in the masthead, block handles, `§01`. Uppercasing one
      destroys the slash-and-lowercase shape that makes it recognisable as an address at all, and
      it shouted over the turn it was labelling. */
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.68rem;
   font-weight: 500;
   letter-spacing: 0;
@@ -2893,13 +3062,19 @@ body.is-resizing-pane {
   width: 0.7rem;
   cursor: col-resize;
 }
+/* THE EDGE IS DRAWN, NOT DISCOVERED. This was `transparent` until hovered, on the theory that a
+   resize handle should announce itself only when reached for. But the line is doing two jobs and
+   only one of them is the handle: it is also the boundary between the navigation strip and the
+   document, and a boundary that appears when you touch it is not a boundary -- the outline read
+   as prose that had drifted left. Quiet at rest, accent under the pointer, so the affordance
+   still has somewhere to go. */
 #contents-resize::after {
   content: "";
   position: absolute;
   inset-block: 0;
   left: 50%;
   width: 1px;
-  background: transparent;
+  background: rgb(var(--ink-soft-rgb) / 0.16);
   transform: translateX(-50%);
   transition: background-color 120ms ease;
 }
@@ -3110,7 +3285,7 @@ body.is-left-open #left-pane {
   min-width: 0;
   margin: 0;
   color: var(--ink-soft);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.72rem;
   font-weight: 600;
   line-height: 1.3;
@@ -3125,7 +3300,7 @@ body.is-left-open #left-pane {
   display: block;
   margin: 0 0 0.28rem 0.12rem;
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.54rem;
   font-weight: 600;
   line-height: 1.35;
@@ -3159,7 +3334,7 @@ body.is-left-open #left-pane {
   padding: 0 0.4rem 0.3rem;
   border-bottom: 1px solid rgb(var(--accent-rgb) / 0.12);
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.56rem;
   font-weight: 500;
   line-height: 1.4;
@@ -3192,7 +3367,7 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 .documents-row-root {
   margin-top: 0.1rem;
   color: var(--ink-muted);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.56rem;
   font-weight: 400;
   line-height: 1.35;
@@ -3274,7 +3449,7 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   background: color-mix(in srgb, var(--agent-color) 16%, rgb(var(--paper-raised-rgb) / 0.8));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--worker-state-color) 13%, transparent);
   color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.58rem;
   font-weight: 600;
   line-height: 1;
@@ -3300,12 +3475,15 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   flex: 1;
   min-width: 0;
   margin: 0;
-  font: inherit;
-  font-size: 0.72rem;
+  /* `font: inherit` took the DOCUMENT's serif, so the dock's heading was set in the same voice as
+     the prose it is a conversation about -- the one distinction this pane exists to make. The
+     talk face was applied to the turns and the composer and never to the thing above them. */
+  font-family: var(--font-talk);
+  font-size: 0.7rem;
   font-weight: 600;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--ink-soft);
+  color: var(--ink-subtle);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3886,24 +4064,27 @@ body.is-resizing-composer {
 /* The ACTIVE editor stays unboxed, but its resting state must read as a door rather than loose
    placeholder copy. The full-width field supplies a click target, a vertical centre, and a
    visible hover response; focus removes this resting furniture as the composer expands. */
-/* A DOOR, DRAWN RATHER THAN FILLED. The resting field's job -- a click target, a vertical centre,
-   a hover response -- is kept; what goes is the grey wash, which against the raised dock read as a
-   slab bolted inside a panel rather than as a place to write. An outline says the same three
-   things and adds no third surface to a pane whose whole point is that it has one. */
+/* NO BOX. Twice now this has been a fill and then an outline, on the reasoning that the resting
+   state "must read as a door rather than loose placeholder copy" -- and both times it read as a
+   container bolted inside a pane that is meant to be one surface.
+   The affordance survives without the walls: `min-height` keeps the full-width target, the
+   overlaid label keeps the vertical centre, and the hover answers on the LABEL, which is the thing
+   a reader is actually looking at. What is gone is the third surface. */
 #pane-composer:not(.is-editing) .composer-input {
   min-height: 2.55rem;
-  border: 1px solid rgb(var(--ink-rgb) / 0.14);
-  border-radius: 3px;
+  border: none;
+  border-radius: 0;
   background: transparent;
-  padding: 0.5rem 0.72rem;
+  padding: 0.5rem 0;
   box-shadow: none;
   transition:
     color 140ms ease,
     background-color 140ms ease;
 }
-#pane-composer:not(.is-editing) .composer-input:hover {
-  border-color: rgb(var(--ink-rgb) / 0.3);
-  background: rgb(var(--accent-rgb) / 0.04);
+/* The hover response moved to the label. A field with no walls cannot answer by changing its
+   fill, and the label is what the pointer is over and what the reader is reading. */
+#pane-composer:not(.is-editing) .composer-input:hover::before {
+  color: var(--ink-soft);
 }
 /* The generated label belongs to the HOST and is absolutely overlaid: putting ::before on the
    editable paragraph makes it part of the caret's inline flow and displaces the first insert. */
@@ -3913,10 +4094,9 @@ body.is-resizing-composer {
   content: attr(data-placeholder);
   position: absolute;
   top: 50%;
-  /* Where the first typed character will land, which is inside the resting field's own padding.
-     I moved this to 0 believing the field had no box; the box is deliberate (see the door rule
-     above), so flush with the field's edge is flush with nothing the reader will ever type at. */
-  left: 0.72rem;
+  /* Where the first typed character will land. With the box gone the field has no horizontal
+     padding, so that is the pane's own left edge -- the same lane the turns above it sit in. */
+  left: 0;
   /* A HINT, NOT A HEADING. At `--ink-soft` and weight 500 this was darker and heavier than the
      turn above it -- the loudest thing in an empty pane was the label for the empty field. */
   color: var(--ink-muted);
@@ -4154,7 +4334,7 @@ body.is-resizing-composer {
 
 .attention-heading {
   margin: 0.5rem 0 0.3rem;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.54rem;
   font-weight: 400;
   letter-spacing: 0.1em;
@@ -4191,7 +4371,7 @@ body.is-resizing-composer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.6rem;
   letter-spacing: 0;
   color: var(--ink-soft);
@@ -4222,7 +4402,7 @@ body.is-resizing-composer {
   border-radius: 2px;
   background: rgb(var(--success-rgb) / 0.1);
   color: var(--success);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.48rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -4249,7 +4429,7 @@ body.is-resizing-composer {
 .attention-entry-body { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.3rem; min-width: 0; }
 .attention-entry-summary { font-size: 0.76rem; color: var(--ink); }
 .attention-entry-claimed {
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.54rem;
   letter-spacing: 0;
   color: rgb(var(--ink-muted-rgb) / 0.95);
@@ -4260,7 +4440,7 @@ body.is-resizing-composer {
   border-radius: 2px;
   background: var(--danger);
   color: var(--paper-raised);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-address);
   font-size: 0.48rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;

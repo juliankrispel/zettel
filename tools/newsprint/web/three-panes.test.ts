@@ -305,12 +305,35 @@ describe("the menu and the left pane", () => {
 // WHAT THIS CANNOT SAY: it reads the sheet as text. It proves the two faces are declared once each
 // and applied to the right selectors, not that a browser resolved either.
 describe("the type says which voice is speaking", () => {
-  test("the two faces are declared as variables, so neither is a literal in two places", () => {
-    expect(rules).toMatch(/--font-document:\s*"Iowan Old Style"/);
+  test("the three faces are declared as variables, so none is a literal in two places", () => {
+    expect(rules).toMatch(/--font-document:\s*Literata/);
     expect(rules).toMatch(/--font-talk:\s*Inter/);
+    expect(rules).toMatch(/--font-address:\s*"IBM Plex Mono"/);
     // The body reads the variable rather than repeating the stack, which is how the two would
     // drift apart.
     expect(/body\s*\{[^}]*?font-family:\s*var\(--font-document\)/.test(rules)).toBe(true);
+    // The address face is the one that had drifted: thirty-eight rules each spelled out their
+    // own mono stack, which is thirty-eight places to change and thirty-eight chances to miss
+    // one. Nothing may name a mono family outside the token's own declaration.
+    const literals = rules.replace(/--font-address:[^;]*;/g, "").match(/"SF Mono"|Menlo|Consolas/g);
+    expect(literals, "mono stacks belong to --font-address alone").toBeNull();
+  });
+
+  // NAMING A FACE IS NOT HAVING IT. `--font-talk` asked for Inter for months and got it on the
+  // machines that happened to have Inter installed; everywhere else the page fell through to
+  // system-ui and rendered in San Francisco, silently, while the stylesheet said Inter. The
+  // document's serif never resolved to the design's face at all. A stack is a PREFERENCE; only
+  // an @font-face makes it a fact, which is why this gate reads for the rule and not the name.
+  test("each face is vendored, not merely wished for", () => {
+    for (const family of ["Literata", "Inter", "IBM Plex Mono"]) {
+      const face = new RegExp(`@font-face\\s*\\{[^}]*font-family:\\s*"${family}"[^}]*\\}`, "s");
+      expect(rules, `${family} is named but never loaded`).toMatch(face);
+    }
+    // Served from this repository's own static namespace. A CDN href would leave the page
+    // looking different offline -- which is when a local-first editor is most likely open --
+    // and would tell a third party about every reading of a private record.
+    expect(rules).toMatch(/src:\s*url\("\/\.app\/fonts\/[^"]+\.woff2"\)/);
+    expect(rules, "no face may be fetched from anywhere but here").not.toMatch(/@font-face[^}]*url\("https?:/s);
   });
 
   test("turns and the composer speak in the talk face", () => {
@@ -387,26 +410,52 @@ describe("the pane's surfaces are told apart by tone", () => {
     // name, block handles, section numbers. Uppercasing one destroys the slash-and-lowercase shape
     // that makes it recognisable as an address at all.
     const byline = /\.turn-byline\s*\{[^}]*\}/u.exec(rules)?.[0] ?? "";
-    expect(byline).toMatch(/font-family:[^;]*Mono/);
+    expect(byline).toMatch(/font-family:\s*var\(--font-address\)/);
     expect(byline).toMatch(/text-transform:\s*none/);
   });
 });
 
 // ---- the resting composer is drawn, not filled -------------------------------------------------
 //
-// The field's resting box is deliberate: it "must read as a door rather than loose placeholder
-// copy", supplying a click target, a vertical centre and a hover response. What was wrong was the
-// FILL -- a grey wash that, against a raised dock, read as a slab bolted inside a panel. An
-// outline says the same three things and adds no third surface to a pane whose point is having
-// one. This pins the affordance and the absence of the wash together, because deleting the box to
-// chase the design would have been the easy wrong fix.
-test("the resting reply field keeps its target and loses its fill", () => {
+// The field's resting state must read as a DOOR rather than loose placeholder copy: a click
+// target, a vertical centre, a hover response. That requirement never changed. The walls did,
+// twice -- a fill first, then an outline -- and both were wrong for the same reason, which is
+// that they put a third surface inside a pane whose whole argument is having one. This pins the
+// affordance and the absence of the walls together, because deleting the box AND its affordance
+// is one keystroke away from deleting only the box.
+test("the resting reply field keeps its target and has no walls at all", () => {
   const rule = /^#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
   expect(rule, "the resting field needs its own rule").not.toBe("");
 
-  expect(rule, "the door still has a border to be seen by").toMatch(/border:\s*1px/);
-  expect(rule, "and still a target to be clicked").toMatch(/min-height:/);
-  expect(rule, "but no surface of its own").toMatch(/background:\s*transparent/);
+  // The target is the requirement; the walls never were. Both a fill and an outline put a third
+  // surface inside a pane that is meant to be one.
+  expect(rule, "still a target to be clicked").toMatch(/min-height:/);
+  expect(rule, "no surface of its own").toMatch(/background:\s*transparent/);
+  expect(rule, "and no walls either").toMatch(/border:\s*none/);
+});
+
+// ---- the mark under the words ----------------------------------------------------------------
+//
+// An anchored passage was underlined at 1px, 0.16em below the baseline -- which is to say, exactly
+// like a hyperlink, and close enough that descenders cut through it. Two different things were
+// drawn identically, and the more important of the two was the one that lost.
+test("an anchored passage is marked by a pen, not by a link's hairline", () => {
+  const rule = /^\.zthread\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(rule, "the anchor's own rule").not.toBe("");
+
+  // Stated as numbers because the complaint was about magnitude, not about the mechanism: the
+  // mechanism was already an underline and already the right one.
+  expect(rule).toMatch(/text-decoration-thickness:\s*2px/);
+  expect(rule).toMatch(/text-underline-offset:\s*0\.3em/);
+  // Continuous under the words it is about. `skip-ink` is on by default, and a line that breaks
+  // around every descender is a dotted line pretending to be solid.
+  expect(rule).toMatch(/text-decoration-skip-ink:\s*none/);
+
+  // The active anchor has to stay a step above a resting one, and "2px" was that step until the
+  // resting mark became 2px itself. A gate that only pinned the resting value would have let the
+  // two silently converge.
+  const active = /^\.zthread\.zthread-active\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(active).toMatch(/text-decoration-thickness:\s*3px/);
 });
 
 test("an empty thread's selected anchor takes no side's colour", () => {

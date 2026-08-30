@@ -421,20 +421,22 @@ test("an empty resting composer is a vertically centred interactive door", () =>
   expect(input.dataset["placeholder"]).toBe("Write a reply…");
   expect(input.getAttribute("aria-placeholder")).toBe("Write a reply…");
   expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*min-height:\s*2\.55rem/s);
-  // DRAWN, NOT FILLED -- and this pair of lines used to say the opposite.
+  // NO BOX -- and these lines have now said fill, then outline, then neither.
   //
-  // The door is the requirement, and it is unchanged: a full-width target, a vertical centre, and
-  // a response to the pointer. What those lines ALSO pinned was one implementation of it, a fill
-  // at `--ink-muted / 0.1` with no border. Once the dock became a single raised surface that fill
-  // read as a grey slab bolted inside a panel -- a third surface in a pane whose whole point is
-  // that it has one. An outline supplies the same three things and adds no surface.
+  // THE REQUIREMENT IS THE DOOR, and it is what is still asserted: a full-width target
+  // (`min-height`), a vertical centre (the overlaid label, below), and a response to the pointer.
+  // What kept changing was the WALLS, and the walls were never the requirement. A fill read as a
+  // grey slab inside the pane; an outline read as a container inside it; both put a third surface
+  // in a pane whose whole point is that it has one.
   //
-  // The border is what must not be zero now, and the background is what must not be a wash. The
-  // hover still has to answer, in whichever channel the resting state uses.
-  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*border:\s*1px/s);
+  // The affordance survives without them, and the hover moved to the LABEL -- which is the thing
+  // the pointer is over and the thing a reader is actually looking at. Asserted together with the
+  // absence of the walls, because dropping the box and dropping the affordance are one keystroke
+  // apart and only one of them is right.
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*border:\s*none/s);
   expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*background:\s*transparent/s);
   expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*box-shadow:\s*none/s);
-  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input:hover\s*\{[^}]*border-color:/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input:hover::before\s*\{[^}]*color:/s);
   expect(css).toMatch(/\.composer-input:has\(> p:only-child[^}]+::before/s);
   expect(css).toMatch(/\.composer-input[^}]*::before\s*\{[^}]*top:\s*50%[^}]*transform:\s*translateY\(-50%\)/s);
   expect(css).toMatch(/#pane-composer\.is-editing \.composer-input[^}]*::before\s*\{[^}]*content:\s*none/s);
