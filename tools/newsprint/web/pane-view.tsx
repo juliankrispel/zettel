@@ -161,14 +161,18 @@ export const PaneContextView = ({ view, section, turns }: {
   readonly section?: { readonly ordinal?: number; readonly title: string } | null;
   readonly turns?: number;
 }) => <>
-  {(section != null || (turns !== undefined && turns > 0)) && <p className="pane-where">
+  {(section != null || turns !== undefined) && <p className="pane-where">
     {section != null && <>
       {section.ordinal !== undefined &&
         <span className="pane-where-ordinal">§{String(section.ordinal).padStart(2, "0")}</span>}
       <span className="pane-where-section">{section.title}</span>
     </>}
-    {turns !== undefined && turns > 0 &&
-      <span className="pane-where-turns">{turns} {turns === 1 ? "turn" : "turns"}</span>}
+    {/* "no turns yet" rather than nothing, and rather than "0 turns" -- the same sentence the
+        thread's row in the list uses, because they are describing the same thread and a reader
+        moving between them should not have to translate. */}
+    {turns !== undefined && <span className="pane-where-turns">
+      {turns === 0 ? "no turns yet" : `${turns} ${turns === 1 ? "turn" : "turns"}`}
+    </span>}
   </p>}
   {view.orphaned && <p className="pane-note">{ORPHAN_SENTENCE}</p>}
 </>;
@@ -377,6 +381,12 @@ export const PaneRepliesView = ({
     const folded = expandedFor !== thread.handle && live.length > TURNS_CEILING;
     const shown = folded ? live.slice(-TURNS_TAIL) : live;
     const hidden = live.length - shown.length;
+    // A THREAD WITH NO TURNS IS NOT AN EMPTY PANE. It is a conversation somebody opened and has
+    // not written in yet -- which is where every comment begins -- so the pane says that, and says
+    // whose move it is. A void says only that something is broken.
+    if (live.length === 0) {
+      return <p className="pane-empty">No turns yet. Write the first below.</p>;
+    }
     return <>
       {folded && <button
         type="button"
