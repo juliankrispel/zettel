@@ -336,6 +336,16 @@ describe("the type says which voice is speaking", () => {
     expect(rules, "no face may be fetched from anywhere but here").not.toMatch(/@font-face[^}]*url\("https?:/s);
   });
 
+  // The nothing-new sentence is IN the pane, so it is in the pane's voice. It lost its own rule
+  // when the band replaced the summary it used to style, and fell back to the document serif at
+  // body size -- a headline announcing that nothing had happened.
+  test("the pane's own notes speak in the talk face, not the document's", () => {
+    const rule = /^\.changes-since\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+    expect(rule, "the nothing-new sentence needs its own rule").not.toBe("");
+    expect(rule).toMatch(/font-family:\s*var\(--font-talk\)/);
+    expect(rule).toMatch(/font-size:/);
+  });
+
   test("turns and the composer speak in the talk face", () => {
     const rule = /\.turn-bodies[^{]*\{[^}]*\}/.exec(rules)?.[0] ?? "";
     expect(rule).not.toBe("");
