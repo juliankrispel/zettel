@@ -276,9 +276,6 @@ body {
 
 /* the reading measure — half of what makes it newsprint */
 .measure {
-  --measure-xpad: 7vw;
-  --zattrib-gap: 1.1rem;
-  --zattrib-lane: clamp(9.5rem, 14vw, 12rem);
   max-width: 62rem;
   margin: 0 auto;
   /* THE DOCUMENT'S OWN SCROLLBAR. The top padding was `masthead + 0.5rem` because the fixed
@@ -299,13 +296,7 @@ body {
    something -- the measure moves over as the outline grows, instead of the outline growing into
    the page's margin. */
 @media (min-width: 760px) {
-  .measure {
-    padding-left: max(
-      var(--measure-xpad),
-      calc(var(--zattrib-lane) + var(--zattrib-gap) + 1rem),
-      calc(var(--left-outline-width) + var(--zattrib-gap) + 1.4rem)
-    );
-  }
+  .measure { padding-left: var(--measure-pad-left); }
 }
 
 /* On a desk wide enough for the full thread index, the index owns a real right-hand column.
@@ -602,7 +593,7 @@ header#masthead {
   width: 100%;
   margin: 0;
 }
-body.is-left-collapsed .contents-item { padding-right: 1rem; }
+body.is-left-collapsed .contents-item { padding-right: 0.8rem; }
 .contents-link {
   position: relative;
   display: block;
@@ -2528,10 +2519,10 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
      rail's touch-sized thread markers -- a column of 2.75rem pills in the right margin of a
      phone. The rail is gone and the Comments root is a pane, so the prose gets that margin back:
      on the narrowest screen, where it was most expensive, the document is wider than it was. */
-  .measure {
-    --measure-xpad: 1rem;
-    padding-left: 3.25rem;
-  }
+  /* On `body`, not `.measure`, so it reaches `--measure-pad-left` -- which is declared where the
+     rest of the gutter's arithmetic is. Everything that reads `--measure-xpad` still inherits it. */
+  body { --measure-xpad: 1rem; }
+  .measure { padding-left: 3.25rem; }
   body.is-left-collapsed .measure { padding-left: var(--measure-xpad); }
   #contents {
     transform: translateX(calc(-100% - 0.55rem));
@@ -2618,8 +2609,31 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 body {
   --contents-compact-width: 1.5rem;
   /* The reader's fold, which is a different thing from the viewport's -- see the note on
-     `body.is-left-collapsed`. Wide enough for a tick and the activity dot beside it. */
-  --contents-collapsed-width: 4.5rem;
+     `body.is-left-collapsed`. Wide enough for a tick and the activity dot beside it.
+     REMEMBER THAT `rem` IS BIG HERE: `html` sets a fluid root that reaches 25px on a wide desk,
+     so this is nearer 73px than the 48 the number suggests. */
+  --contents-collapsed-width: 3rem;
+
+  /* THE GUTTER'S ARITHMETIC, IN ONE PLACE. These three lived on `.measure`, where only `.measure`
+     could read them -- so the outline's own left edge was a number three rules each worked out
+     for themselves and one of them (the fold's chevron) simply guessed. Declared here they still
+     inherit into `.measure` and `#editor` exactly as before, and the two derived edges below can
+     be stated once instead of re-derived. */
+  --measure-xpad: 7vw;
+  --zattrib-gap: 1.1rem;
+  --zattrib-lane: clamp(9.5rem, 14vw, 12rem);
+  /* What `.measure` reserves on its left: whichever of the three occupants is widest. */
+  --measure-pad-left: max(
+    var(--measure-xpad),
+    calc(var(--zattrib-lane) + var(--zattrib-gap) + 1rem),
+    calc(var(--left-outline-width) + var(--zattrib-gap) + 1.4rem)
+  );
+  /* Where the outline actually lands. `#contents` is a static block at the measure's content
+     edge, translated left by its own width plus the gap -- so this is that same subtraction,
+     available to anything OUTSIDE `.measure` that has to line up with it. */
+  --outline-left: calc(
+    var(--measure-pad-left) - var(--zattrib-gap) - 1.4rem - var(--left-outline-width)
+  );
   /* Responsively compact by default; the reader's own width once there is a lane for it and they
      have not removed it (the `@media (min-width: 72rem)` block). */
   --left-outline-width: var(--contents-compact-width);
@@ -2655,7 +2669,7 @@ body.is-left-collapsed #contents::after {
   position: absolute;
   top: calc(var(--masthead-height, 3.25rem) * -1);
   bottom: 0;
-  right: calc(var(--zattrib-gap) * -1 - 1.4rem + var(--contents-collapsed-width) - 0.35rem);
+  right: calc((var(--zattrib-gap) + 1.4rem) * -1);
   width: 1px;
   height: 100dvh;
   background: rgb(var(--ink-soft-rgb) / 0.16);
@@ -2663,7 +2677,7 @@ body.is-left-collapsed #contents::after {
 /* The chevron belongs at the head of the ticks it folds, not floating past their right edge.
    The general rule parks it just inside the outline's right edge, which is correct while the
    outline is wide and wrong once it is a 4.5rem strip. */
-body.is-left-collapsed #contents-toggle { left: 0.85rem; }
+body.is-left-collapsed #contents-toggle { left: var(--outline-left); }
 /* Dots in the folded rail, and only there: the responsive miniature has no lane to put one in.
    The COUNT stays hidden -- two digits do not fit beside a tick, and the dot already says the
    thing a folded reader needs, which is that there is something here. */
