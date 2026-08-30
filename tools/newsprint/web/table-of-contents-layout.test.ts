@@ -106,6 +106,18 @@ test("the same resize edge serves the contents and document-navigation occupants
 // until hovered, because it was thought of purely as a resize handle. It is also the line between
 // the navigation strip and the document, and without it the outline read as prose that had
 // drifted left.
+// THE GUTTER'S ARITHMETIC HAS ONE WRITER. `--zattrib-gap` and friends lived on `.measure`, where
+// only `.measure` could read them -- so the outline's own left edge was a number three rules each
+// worked out separately, and the folded chevron simply guessed at it and landed 100px off.
+test("everything that lines up with the outline reads the same left edge", () => {
+  expect(css).toMatch(/--measure-pad-left:\s*max\(/);
+  expect(css).toMatch(/--outline-left:\s*calc\(/);
+  // The measure no longer recomputes the max() it used to spell out inline.
+  expect(css).toMatch(/@media \(min-width: 760px\) \{\s*\.measure \{ padding-left: var\(--measure-pad-left\); \}/);
+  // The chevron is the rule that was guessing. It must derive, not assume.
+  expect(css).toMatch(/body\.is-left-collapsed #contents-toggle \{ left: var\(--outline-left\); \}/);
+});
+
 test("the shared edge is drawn at rest and answers the pointer", () => {
   const rest = /^#contents-resize::after\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
   expect(rest, "the edge needs its own rule").not.toBe("");
@@ -125,7 +137,10 @@ test("collapsing contents keeps the ticks and drops only the words", () => {
   // A width of its own, and not the responsive miniature's: that one is a verdict reached where
   // the lane is contested, this is a choice made where it is not.
   expect(collapsed).toMatch(/--left-outline-width:\s*var\(--contents-collapsed-width\);/);
-  expect(css).toMatch(/--contents-collapsed-width:\s*4\.5rem;/);
+  // `rem` is the fluid document scale here (`html` reaches 25px on a wide desk), so this strip
+  // is nearer 73px than the 48 the number reads as. 4.5rem was the first attempt and drew a
+  // 109px column, which is a pane rather than a rail.
+  expect(css).toMatch(/--contents-collapsed-width:\s*3rem;/);
 
   // Nothing may hide the outline on the fold. Stated as an absence because that is the shape the
   // defect had -- one `display: none` under this selector, and every rule below it was moot.
