@@ -122,6 +122,28 @@ test("everything that lines up with the outline reads the same left edge", () =>
   expect(css).toMatch(/body\.is-left-collapsed #contents-toggle \{ left: var\(--outline-left\); \}/);
 });
 
+// A LIST YOU CAN SCAN, which is the only thing an outline is for. Measured on a real record:
+// "Branches - threads within threads, and the address they create" ran to FIVE lines, and rows
+// that are paragraphs are rows you read instead of scan. The drawings show one line because their
+// headings are short; two is the honest generalisation.
+test("an outline row is capped at two lines", () => {
+  const rule = /body:not\(\.is-left-collapsed\) \.contents-link-label\s*\{[^}]*\}/su.exec(css)?.[0] ?? "";
+  expect(rule, "the expanded label needs its own rule").not.toBe("");
+  expect(rule).toMatch(/-webkit-line-clamp:\s*2;/);
+  // The clamp only takes effect with all three of these; two of them alone silently do nothing,
+  // which is the shape a decorative rule takes.
+  expect(rule).toMatch(/display:\s*-webkit-box;/);
+  expect(rule).toMatch(/-webkit-box-orient:\s*vertical;/);
+  expect(rule).toMatch(/overflow:\s*hidden;/);
+});
+
+test("the outline's own label and its key belong to the unfolded form", () => {
+  // Both are WORDS, and the folded rail's whole argument is that it has none.
+  expect(css).toMatch(/^\.contents-band, \.contents-key \{ display: none; \}/mu);
+  expect(css).toMatch(/body:not\(\.is-left-collapsed\) \.contents-band\s*\{[^}]*display:\s*block;/su);
+  expect(css).toMatch(/body:not\(\.is-left-collapsed\) \.contents-key\s*\{[^}]*display:\s*flex;/su);
+});
+
 test("the shared edge is drawn at rest and answers the pointer", () => {
   const rest = /^#contents-resize::after\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
   expect(rest, "the edge needs its own rule").not.toBe("");
