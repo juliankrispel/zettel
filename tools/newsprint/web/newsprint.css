@@ -2625,6 +2625,16 @@ body.is-resizing-pane {
 /* Where a thread is, and how big it is -- the head of an open thread. Deliberately NOT the quoted
    band that used to sit here: with the document beside the pane that repeated words already on
    screen. This says what the prose cannot. */
+/* A thread nobody has written in yet. Quiet, and a sentence rather than a shrug -- it names the
+   state and points at the one thing to do about it. */
+.pane-empty {
+  margin: 0.4rem 0 0;
+  color: var(--ink-caption);
+  font-family: var(--font-talk);
+  font-size: 0.82rem;
+  font-style: italic;
+}
+
 .pane-where {
   display: flex;
   align-items: baseline;
