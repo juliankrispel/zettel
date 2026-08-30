@@ -54,6 +54,33 @@ test("a ruling shows the drift notice exactly when the bag says rulingQuoteMisma
   );
 });
 
+// Task 9 (margin-questions spec §4): the ruling mint (`zettel_rule`'s reply-grain arm, and the
+// pane's own tap writer) carries an inline mention OBJECT purely to summon the asker -- it is
+// not part of the testimony, and `questionCardOf`'s own `quote` (question-card.ts) never
+// includes it either (it reads `block.text`, characters only). The two tests above never
+// exercised this because their `ruling()` fixture carries no `objects` at all -- this is the
+// FAST unit pin the slow browser gate (margin-question.e2e.ts) was standing in for alone.
+test("a ruling's own mention object (the asker summon) never renders inline in the quote -- it is not part of the testimony", () => {
+  const rulingWithMention: ReplyBlock =
+    ({ text: "Wait a week", marks: [], kind: "ruling", ordinal: 1, objects: [{ offset: 0, seat: "cc/asker" }] } as never);
+  const html = blocksToHtml([rulingWithMention]);
+  expect(html).toBe(`<div class="margin-ruling">ruled: "Wait a week"</div>`);
+  expect(html).not.toContain("mention");
+  expect(html).not.toContain("cc/asker");
+});
+
+// SCOPE CHECK: the strip above must apply to `ruling` blocks only. An `option` block carrying
+// the IDENTICAL objects shape (a real mention, not the asker-summon convention) must still
+// render it -- otherwise the fix would silently swallow every genuine @mention in reply text.
+test("the objects-strip is scoped to ruling blocks only -- an option carrying the same mention shape still renders it", () => {
+  const optionWithMention: ReplyBlock =
+    ({ text: "Ship now", marks: [], kind: "option", objects: [{ offset: 0, seat: "cc/asker" }] } as never);
+  const html = blocksToHtml([optionWithMention]);
+  expect(html).toContain(`<span class="mention"`);
+  expect(html).toContain(`data-seat="cc/asker"`);
+  expect(html).toContain("@cc/asker");
+});
+
 // SECURITY: this HTML is assigned straight to innerHTML by every pane call site (pane-view.tsx).
 // A hostile peer's question/option/ruling text must render as inert text, never markup.
 test("hostile question/option/ruling text is HTML-escaped throughout -- this is innerHTML", () => {
