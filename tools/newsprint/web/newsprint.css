@@ -3368,6 +3368,9 @@ body.is-left-open #left-pane {
   border-color: rgb(var(--accent-rgb) / 0.48);
   box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.1);
 }
+/* The shelf is chrome too, for the same reason and by the same oversight -- "Find a document…"
+   was set in the document's serif, in a pane that contains no document. */
+.documents-pane { font-family: var(--font-talk); }
 .documents-list { display: flex; flex-direction: column; padding: 0.55rem 0.9rem 1.2rem; }
 #documents-results { display: flex; flex-direction: column; }
 .documents-group + .documents-group { margin-top: 0.85rem; }
@@ -3837,6 +3840,22 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 .changes-band-count { flex: none; letter-spacing: 0.06em; color: var(--ink-caption); }
 .changes-band[data-band="since"] { color: var(--accent); }
 .changes-band[data-band="since"]::after { background: rgb(var(--accent-rgb) / 0.3); }
+/* THE WHOLE LEDGER IS CHROME, and it was set in the document's serif -- "1 revision", "show the
+   ink", every band and every count, in the face reserved for the record itself. The rule has been
+   in this file since the pane existed ("serif is the document, sans is the talk"); the Changes
+   root simply was never told, and inherited from `body` like anything else nobody named.
+   `.changes-since` was the first symptom fixed, one element at a time, which is the wrong grain:
+   the pane is the talk, so the PANE is what says so. */
+.changes { font-family: var(--font-talk); }
+/* Except where it is quoting the document. The ink is the record's own characters before and
+   after; a section name and a block's own words are the document's too. Those keep the serif for
+   the same reason `.comments-row-anchor` and `.pane-quote` do -- they are the page speaking, and
+   the ledger is only reporting it. */
+.changes-ink,
+.changes-act-section,
+.changes-where-section,
+.changes-where-block { font-family: var(--font-document); }
+
 /* The empty case keeps its sentence, so it has to keep its rule too. Deleting the old
    `.changes-since` block along with the summary it styled left this inheriting the DOCUMENT serif
    at body size: a headline announcing that nothing had happened. It is the pane, so it is the

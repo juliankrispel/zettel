@@ -346,6 +346,24 @@ describe("the type says which voice is speaking", () => {
     expect(rule).toMatch(/font-size:/);
   });
 
+  // ONE ROOT, NOT ONE ELEMENT AT A TIME. `.changes-since` was fixed first, on its own, which is
+  // the wrong grain: the whole ledger is chrome and the whole ledger was in the document's serif.
+  // The pane is the talk, so the pane is what says so -- and what it quotes from the document
+  // keeps the document's face, which is the same rule the thread's own quote follows.
+  test("the changes ledger speaks the talk, and its quotations speak the document", () => {
+    expect(rules).toMatch(/^\.changes \{ font-family: var\(--font-talk\); \}/mu);
+    const quoted = /^\.changes-ink,[^{]*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+    expect(quoted, "the quoted-from-the-document rule").not.toBe("");
+    expect(quoted).toMatch(/var\(--font-document\)/);
+    for (const selector of [".changes-act-section", ".changes-where-block"]) {
+      expect(quoted, `${selector} is the document speaking`).toContain(selector);
+    }
+  });
+
+  test("the shelf speaks the talk too, being a pane with no document in it", () => {
+    expect(rules).toMatch(/^\.documents-pane \{ font-family: var\(--font-talk\); \}/mu);
+  });
+
   test("turns and the composer speak in the talk face", () => {
     const rule = /\.turn-bodies[^{]*\{[^}]*\}/.exec(rules)?.[0] ?? "";
     expect(rule).not.toBe("");
