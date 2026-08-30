@@ -4,12 +4,12 @@ import {
   Client, classifyRecord, foundingTxnFile, loadDoc, parseAnyTxn, recordIdOf, txnFromJson,
   type InputBlockSpec, type TxnFile,
 } from "@zettel/collaboration";
-import { readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
+import { questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
 import { readDir, writeTxn, withTxnMessage } from "./doc-io.ts";
 import { blockReading, bodyReadings, renderBody, renderThreads, type BlockReading } from "./reading.ts";
 import { findReadings, renderFindText } from "./find.ts";
-import { requireHandle } from "./handles.ts";
+import { requireHandle, resolveHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
 import { grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { keyFor } from "./keystore.ts";
@@ -616,12 +616,18 @@ export const zettelTools = (
   },
   {
     name: "zettel_rule",
-    description: "Rule on a question card: choose one option (by its block handle), deciding the question and summoning its asker.",
+    description:
+      "Rule on a question card. Body form: choose one option by its block handle, deciding the " +
+      "question and summoning its asker. Margin form (margin-questions spec §3/§4): pass a " +
+      "reply= handle naming a question turn plus `option` (the chosen option's 0-based ordinal " +
+      "over that turn's option blocks) — mints a branched ruling turn in the same thread, " +
+      "which is what the tap in the pane also mints. Either form summons the asker.",
     inputSchema: {
       type: "object",
       properties: {
         record: { type: "string" },
-        handle: { type: "string", description: "the chosen option's block handle" },
+        handle: { type: "string", description: "the chosen option's block handle, OR (with `option`) a question turn's reply= handle" },
+        option: { type: "number", description: "margin form only: the chosen option's 0-based ordinal over the question turn's option blocks" },
         note: { type: "string", description: "optional txn message" },
         seat: { type: "string" },
       },
@@ -632,8 +638,54 @@ export const zettelTools = (
       const handle = asString(args, "handle");
       const note = args["note"];
       const seat = asString(args, "seat");
+      const optionArg = args["option"];
       return withLock(dir, () => {
         const { client: c, txns, unverified } = clientFor(dir, seat);
+
+        // MARGIN FORM (spec §3/§4): the address is a question turn's reply= handle plus the
+        // option's 0-based ordinal — checked BEFORE the body path below so a reply handle never
+        // falls through to requireBlock's block-only refusal. `resolveHandle` only PEEKS at the
+        // grain (no throw), so an ordinary block handle still falls straight through to the
+        // unchanged body path beneath.
+        const peek = resolveHandle(c.doc, handle);
+        if (peek !== null && peek.kind === "reply") {
+          if (typeof optionArg !== "number") {
+            throw new Error('rule: a margin option is named by ordinal: {"option": <n>}');
+          }
+          const target = requireHandle(c.doc, dir, handle, { accept: ["reply"], door: "rule", surface: "mcp" });
+          if (target.kind !== "reply") throw new Error("rule: unreachable");
+          const turn = target.thread.replies.find((r) => r.handle === target.handle);
+          if (turn === undefined) throw new Error("rule: unreachable");
+          if (turn.blocks[0]?.kind !== "question") {
+            throw new Error(`rule: ${target.handle} is not a question turn`);
+          }
+          const slate = turn.blocks.filter((b) => b.kind === "option");
+          if (!Number.isInteger(optionArg) || optionArg < 0 || optionArg >= slate.length) {
+            throw new Error(
+              `rule: option ${JSON.stringify(optionArg)} is out of range — this question has ` +
+              `${slate.length} option(s), named by ordinal 0..${slate.length - 1}`,
+            );
+          }
+          const card = questionCardOf(target.thread, turn);
+          if (card?.decided) {
+            throw new Error(
+              `rule: this question was decided by ${card.decided.rulingHandle}; later turns are dissent — reply instead`,
+            );
+          }
+          const asker = turn.author; // the question turn's own minting seat (spec §4: "the summon is the branch")
+          const optionText = slate[optionArg]!.text;
+          const blocks: ReplyInputBlock[] = [
+            { kind: "ruling", ordinal: optionArg, text: optionText, spans: [], objects: [{ offset: 0, seat: asker }] },
+          ];
+          const file = c.replyBlocks(target.thread.handle, blocks, "rule/mcp", Date.now(), target.handle);
+          writeAtDoor(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, txns, identity, sync);
+          return receipt(
+            { ruled: optionArg, question: target.handle, thread: target.thread.handle, decidedFor: asker },
+            unverified,
+          );
+        }
+
+        // BODY FORM (unchanged).
         const option = requireBlock(c.doc, dir, handle, "rule");
         const question = requireQuestionParent(c.doc, option);
         const asker = question.markerId.agent; // askerSeatOf (index.ts ~150): the question marker's minting agent

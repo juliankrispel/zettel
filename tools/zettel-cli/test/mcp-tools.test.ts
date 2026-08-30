@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import {
   Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
 } from "@zettel/collaboration";
-import { questionCardOf, readThreads } from "@zettel/marginalia";
+import { mentionedSeats, questionCardOf, readThreads } from "@zettel/marginalia";
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
@@ -2165,4 +2165,155 @@ test("zettel_ask {thread}: a handle that is not a thread refuses via requireHand
   );
   const { txns } = readDir(dir);
   assert.equal(txns.length, 2, "the refusal mints nothing: birth + the fixture's own append, no ask txn");
+});
+
+// ── Task 5 (margin-questions spec §3/§4): zettel_rule's reply-grain arm — a tick by turn
+// handle + ordinal, minting a branched ruling turn that summons the asker. `threadFixture`
+// (above) mints the thread; `zettel_ask {thread}` mints the question turn to rule on.
+
+// Walks every txn file under `<dir>/txns/**` and folds `mentionedSeats` over each — the same
+// structural read `zettel watch`'s doorbell and the e2e suite use (reply-mentions.test.ts's own
+// `seatsSummoned`), never the console.
+const seatsMentionedIn = (dir: string): string[] => {
+  const out = new Set<string>();
+  const root = join(dir, "txns");
+  const walk = (d: string): void => {
+    for (const entry of readdirSync(d)) {
+      const p = join(d, entry);
+      if (statSync(p).isDirectory()) { walk(p); continue; }
+      if (!entry.endsWith(".json")) continue;
+      for (const s of mentionedSeats(JSON.parse(readFileSync(p, "utf8")))) out.add(s);
+    }
+  };
+  walk(root);
+  return [...out].sort();
+};
+
+test("zettel_rule {handle: reply=, option: n}: mints a branched ruling turn that decides the card and summons the asker", async () => {
+  const held = tmp("tools-rule-reply-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { threadHandle } = await threadFixture(tools, ctx, dir);
+
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "cc/asker", thread: threadHandle,
+    question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"],
+  }, ctx)) as { asked: string; thread: string; options: number };
+
+  const ruled = JSON.parse(await toolNamed(tools, "zettel_rule").call({
+    record: "notebook", seat: "julian", handle: asked.asked, option: 1,
+  }, ctx)) as { ruled: number; question: string; thread: string; decidedFor: string };
+
+  assert.equal(ruled.ruled, 1, "the receipt names the ORDINAL, not an option handle (margin form)");
+  assert.equal(ruled.question, asked.asked);
+  assert.equal(ruled.thread, threadHandle);
+  assert.equal(ruled.decidedFor, "cc/asker", "the asker is the question turn's own author");
+
+  const doc = loadDoc(readDir(dir).baseJson, readDir(dir).txns);
+  const thread = readThreads(doc).find((t) => t.handle === threadHandle)!;
+  const turn = thread.replies.find((r) => r.handle === asked.asked)!;
+  const card = questionCardOf(thread, turn)!;
+  assert.ok(card.decided, "the fold shows the card decided");
+  assert.equal(card.decided!.ordinal, 1);
+  assert.equal(card.decided!.quote, "Wait a week");
+  assert.equal(card.decided!.quoteMatchesSlate, true, "the ruling's quote still matches the slate at its ordinal");
+  assert.equal(card.decided!.by, "julian", "by names the ruler's seat");
+
+  // THE SUMMON: the mention lands structurally in the written txn file, readable the same way
+  // the doorbell reads it — not merely asserted off the in-memory receipt.
+  assert.ok(seatsMentionedIn(dir).includes("cc/asker"), "the ruling turn's mention summons the asker");
+});
+
+test("zettel_rule reply form: a reply handle without `option` refuses by name", async () => {
+  const held = tmp("tools-rule-reply-noopt-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { threadHandle } = await threadFixture(tools, ctx, dir);
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "cc/asker", thread: threadHandle,
+    question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"],
+  }, ctx)) as { asked: string };
+
+  const txnCountBefore = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_rule").call({ record: "notebook", seat: "julian", handle: asked.asked }, ctx),
+    /rule: a margin option is named by ordinal: \{"option": <n>\}/,
+  );
+  assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing");
+});
+
+test("zettel_rule reply form: a turn that is not a question refuses by name", async () => {
+  const held = tmp("tools-rule-reply-notquestion-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { threadHandle, openingReply } = await threadFixture(tools, ctx, dir);
+
+  const txnCountBefore = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_rule").call({ record: "notebook", seat: "julian", handle: openingReply, option: 0 }, ctx),
+    new RegExp(`rule: ${openingReply.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is not a question turn`),
+  );
+  assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing");
+});
+
+test("zettel_rule reply form: an ordinal past the slate refuses naming the slate size", async () => {
+  const held = tmp("tools-rule-reply-oor-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { threadHandle } = await threadFixture(tools, ctx, dir);
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "cc/asker", thread: threadHandle,
+    question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"],
+  }, ctx)) as { asked: string };
+
+  const txnCountBefore = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_rule").call({ record: "notebook", seat: "julian", handle: asked.asked, option: 5 }, ctx),
+    /rule: .*\b2\b.*option/i,
+    "the refusal names the slate size (2 options)",
+  );
+  assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing");
+});
+
+test("zettel_rule reply form: an already-decided question refuses naming the earlier ruling", async () => {
+  const held = tmp("tools-rule-reply-decided-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "notebook", seat: "cc/asker" }, ctx);
+  const dir = join(held, "notebook.zettel");
+  const { threadHandle } = await threadFixture(tools, ctx, dir);
+  const asked = JSON.parse(await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "cc/asker", thread: threadHandle,
+    question: "Ship it now, or wait?", options: ["Ship now", "Wait a week"],
+  }, ctx)) as { asked: string };
+
+  const firstRuling = JSON.parse(await toolNamed(tools, "zettel_rule").call({
+    record: "notebook", seat: "julian", handle: asked.asked, option: 0,
+  }, ctx)) as { ruled: number };
+  assert.equal(firstRuling.ruled, 0);
+
+  const doc = loadDoc(readDir(dir).baseJson, readDir(dir).txns);
+  const thread = readThreads(doc).find((t) => t.handle === threadHandle)!;
+  const turn = thread.replies.find((r) => r.handle === asked.asked)!;
+  const rulingHandle = questionCardOf(thread, turn)!.decided!.rulingHandle;
+  const txnCountBefore = readDir(dir).txns.length;
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_rule").call({ record: "notebook", seat: "cc/dissenter", handle: asked.asked, option: 1 }, ctx),
+    new RegExp(`rule: this question was decided by ${rulingHandle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}; later turns are dissent — reply instead`),
+  );
+  assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing beyond the ask and the first ruling");
 });
