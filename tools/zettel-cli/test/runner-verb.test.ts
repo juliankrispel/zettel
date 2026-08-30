@@ -99,8 +99,10 @@ test("cmdRunner: same (recordId,seat,file) twice → one spawn (idempotent)", as
   const sp = recordingSpawn();
   const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
   await post(h.origin, good);
-  sp.fireExits();                      // first child finishes
-  await post(h.origin, good);          // identical wake — already acted
+  // Second post arrives WHILE the first spawn is still live — its dedupe key was absorbed by
+  // that live spawn, so this is the in-flight no-op case (not "acted forever": a re-send after
+  // the spawn exits spawns again — see the two tests below).
+  await post(h.origin, good);          // identical wake, in flight — no-op
   assert.equal(sp.calls.length, 1);
   await h.stop();
 });
@@ -161,6 +163,31 @@ test("cmdRunner: 'acted' is bounded (FIFO) — an old dedupe key is eventually f
   // bound actually holds, since `acted` itself is private.
   await post(h.origin, { ...good, file: "cc/foo.0-0.json" });
   assert.equal(sp.calls.length, CAP + 2, "the oldest dedupe key should have been evicted, not remembered forever");
+  await h.stop();
+});
+
+test("cmdRunner: a re-sent wake after its spawn exited without answering spawns AGAIN", async () => {
+  const sp = recordingSpawn();
+  const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
+  await post(h.origin, good);   // spawns, stays in flight
+  sp.fireExits();               // the spawn died without ever answering the mention
+  await post(h.origin, good);   // byte-identical wake, re-sent (e.g. via a nudge)
+  assert.equal(sp.calls.length, 2, "a dead spawn's absorbed dedupe key must clear, not suppress forever");
+  await h.stop();
+});
+
+test("cmdRunner: an identical wake DURING a live spawn still no-ops, and a different-file wake still coalesces; after exit both spawn fresh", async () => {
+  const sp = recordingSpawn();
+  const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
+  await post(h.origin, good);                                     // spawns, stays in flight
+  await post(h.origin, good);                                     // identical wake, still in flight — no-op
+  assert.equal(sp.calls.length, 1, "identical wake during a live spawn must not spawn again");
+  const w2 = { ...good, file: "cc/foo.9-9.json" };
+  await post(h.origin, w2);                                       // same seat, different file — coalesces
+  assert.equal(sp.calls.length, 1, "a different-file wake for the same seat while in flight still coalesces");
+  sp.fireExits();                                                 // the spawn exits, unanswered
+  await post(h.origin, w2);                                       // w2's k3 was only ever absorbed by the dead spawn
+  assert.equal(sp.calls.length, 2, "w2's dedupe key must clear with the spawn that absorbed it");
   await h.stop();
 });
 

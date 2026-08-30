@@ -24,7 +24,7 @@ export type SpawnFn = (
   on(ev: "exit", cb: () => void): void;
   // Real `child_process.spawn` fires "error" (never "exit") when the binary itself cannot be
   // launched — ENOENT for a typo'd runner.json exec, EACCES, and the like. A spawner that only
-  // listens for "exit" wedges `inFlight` forever for that seat on exactly the failure a
+  // listens for "exit" wedges `absorbed`'s entry forever for that seat on exactly the failure a
   // hand-edited exec template is most likely to produce.
   on(ev: "error", cb: (err: Error) => void): void;
 };
@@ -37,10 +37,15 @@ export interface RunnerHandle { origin: string; port: number; stop: () => Promis
 
 const DEFAULT_EXEC = ["claude", "-p"];
 
-// Bounded per the design doc (§5): `acted` is a dedupe cache, not a ledger — the record itself is
-// the backstop (a replayed wake that was wrongly forgotten just re-triggers work an idempotent
-// agent turn tolerates), and coalesce covers the concurrent case regardless of dedupe depth. FIFO
-// eviction of the oldest entry keeps memory flat under an unbounded run.
+// Per the design doc (§3, corrected): the dedupe map is an in-flight guard, not a ledger of the
+// past. An (recordId,seat,file) entry is tied to the spawn that absorbed it and lives only while
+// that spawn is alive — the in-flight guard makes re-sending safe DURING a spawn, and clearing
+// the whole entry in `release()` makes it EFFECTIVE after one. A k3 with no live spawn behind it
+// must never suppress: the record is the backstop (a wake that spawns again just re-triggers work
+// an idempotent agent turn tolerates), so under-suppression is free and over-suppression silently
+// loses a nudge. `ACTED_CAP` remains a belt bound on however many absorbed sets stay resident
+// (one per in-flight seat, each capped by the wakes it happens to have coalesced) — FIFO eviction
+// of the oldest still-live entry keeps memory flat under an unbounded run.
 const ACTED_CAP = 1024;
 
 const readExec = (configDir: string): readonly string[] => {
@@ -97,35 +102,61 @@ export const cmdRunner = async (opts: RunnerOpts = {}): Promise<RunnerHandle> =>
   const configDir = opts.configDir ?? defaultConfigDir(env);
   const exec = readExec(configDir);
 
-  const acted = new Set<string>();      // (recordId,seat,file) — dedupe, bounded FIFO
-  const inFlight = new Set<string>();   // (recordId,seat) — coalesce
+  // (recordId,seat) → the (recordId,seat,file) wakes its live spawn has absorbed. The presence of
+  // a k2 entry IS the in-flight signal; there is no separate `inFlight` set to keep in sync with
+  // it. `release()` (below) deletes the whole k2 entry, in one step, on the same spawn's "exit" or
+  // "error" — that is what keeps a dead spawn's absorbed wakes from suppressing a re-send.
+  const absorbed = new Map<string, Set<string>>();
+  // Global FIFO order of every currently-resident (k2,k3) pair, oldest first — the ACTED_CAP belt
+  // bound below. Under normal operation `release()` empties a k2's whole set as soon as its spawn
+  // exits, so this rarely has anything to evict; it exists for the pathological case of many
+  // seats' spawns staying in flight at once.
+  const order: { k2: string; k3: string }[] = [];
+  let resident = 0;
 
-  const rememberActed = (key: string): void => {
-    acted.add(key);
-    if (acted.size > ACTED_CAP) {
-      // Set iteration order is insertion order, so the first key out is the oldest — plain FIFO.
-      const oldest = acted.values().next().value;
-      if (oldest !== undefined) acted.delete(oldest);
+  const evictOverCap = (): void => {
+    while (resident > ACTED_CAP && order.length > 0) {
+      const oldest = order.shift()!;
+      const set = absorbed.get(oldest.k2);
+      if (set !== undefined && set.delete(oldest.k3)) {
+        resident--;
+        if (set.size === 0) absorbed.delete(oldest.k2);
+      }
     }
   };
 
   const handle = (w: ValidWake): void => {
     const k3 = K3(w);
-    if (acted.has(k3)) return;                    // already acted on this exact wake
-    rememberActed(k3);
     const k2 = K2(w);
-    if (inFlight.has(k2)) return;                 // seat already being handled — coalesce
-    inFlight.add(k2);
+    const live = absorbed.get(k2);
+    if (live !== undefined) {
+      if (live.has(k3)) return;               // identical wake, already absorbed by the live spawn — no-op
+      live.add(k3);                            // different file, same seat, spawn in flight — coalesce
+      order.push({ k2, k3 });
+      resident++;
+      evictOverCap();
+      return;
+    }
+    // No live spawn holds this seat: either genuinely fresh, or a re-send of a wake whose earlier
+    // spawn already exited (unanswered or not) — either way it spawns.
+    absorbed.set(k2, new Set([k3]));
+    order.push({ k2, k3 });
+    resident++;
+    evictOverCap();
     const argv = subst(exec, w);
     // `argv` is never empty: DEFAULT_EXEC has two elements, and readExec only ever returns a
     // configured exec when its length is > 0 — `subst` preserves length one-for-one.
     const child = spawnFn(argv[0]!, argv.slice(1), { env: wakeEnv(env, w) });
-    const release = (): void => { inFlight.delete(k2); };
+    const release = (): void => {
+      const set = absorbed.get(k2);
+      if (set !== undefined) resident -= set.size;
+      absorbed.delete(k2);
+    };
     child.on("exit", release);
     // Without this, a typo'd runner.json (ENOENT) or a permission error never fires "exit" —
-    // spawn's own contract is "error" instead — and the seat wedges: every future wake for it
-    // dedupes into `acted` (if it lands as a fresh (recordId,seat,file)) or is silently absorbed
-    // by `inFlight` forever, and nothing ever spawns for that seat again.
+    // spawn's own contract is "error" instead — and the seat wedges: `absorbed` never clears for
+    // it, so every future wake for that seat is silently coalesced forever and nothing ever spawns
+    // for it again.
     child.on("error", (err) => {
       release();
       log(`runner: spawn failed for seat ${w.seat} (${argv[0]}): ${err.message}`);
