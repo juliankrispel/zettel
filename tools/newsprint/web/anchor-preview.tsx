@@ -26,6 +26,7 @@
 // popover appears at all. A hover affordance replayed on touch either never fires or fires as a
 // tap-to-reveal, which is a preview that costs the same gesture as the destination.
 import { render } from "preact";
+import type { JSX } from "preact";
 import { formatClaimedTime } from "./attribution.ts";
 import { handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
 import { ORPHAN_SENTENCE } from "./threads.ts";
@@ -92,7 +93,16 @@ const Preview = ({ state, at, now, onOpen }: {
       // what takes the box out of flow -- the property the "does not reflow the prose" gate reads
       // -- and the coordinates come from a measured rect, so they cannot live in a stylesheet. The
       // sheet owns everything else through the classes above.
-      style={{ position: "fixed", left: `${at.left}px`, top: `${at.top}px` }}
+      // `--anchor-preview-gap` is the SAME number that opened the gap (GAP_PX, below), handed to
+      // the sheet so the hover bridge cannot drift from the distance it has to span. A literal in
+      // the stylesheet would be a second writer of one measurement, and the failure it produces is
+      // silent: the popover simply stops being reachable again.
+      style={{
+        position: "fixed",
+        left: `${at.left}px`,
+        top: `${at.top}px`,
+        "--anchor-preview-gap": `${GAP_PX}px`,
+      } as JSX.CSSProperties}
       // THE CARET RULE, and it is one line because the browser makes it one line. Cancelling
       // mousedown suppresses the focus-and-caret-move default while leaving activation intact, so
       // the button below still fires its click and the reader's place in the prose survives

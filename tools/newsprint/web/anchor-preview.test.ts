@@ -354,3 +354,30 @@ describe("the seams the wiring depends on", () => {
     live = null;
   });
 });
+
+// THE HOVER BRIDGE, and why it is a gate rather than a stylesheet detail.
+//
+// The hide rule reads `relatedTarget` so that moving the pointer ONTO the popover keeps it. That
+// exception was written for a transition that could not happen: the card is placed GAP_PX below
+// the anchor, so a pointer travelling down from the anchor crosses bare prose, `relatedTarget` is
+// a paragraph, and the card is torn away before the reader reaches its one button. Reported from a
+// real record -- "the popover disappears as soon as I reach for it with my mouse cursor".
+//
+// The fix spans that distance with a transparent strip belonging to the card (`.anchor-preview::before`
+// in the sheet). jsdom applies no stylesheet, so the geometry itself is not assertable here -- what
+// IS assertable, and what actually rots, is the number: the sheet sizes the bridge from
+// `--anchor-preview-gap`, and this pins that the popover still hands that measurement over. Delete
+// the custom property and the bridge silently falls back to a literal that no longer matches.
+test("the popover publishes the gap it opened, so the bridge cannot drift from it", () => {
+  const m = mount();
+  hover(m.editor.querySelector<HTMLElement>(`[data-fixture-anchor="${LIVE}"]`)!);
+
+  const gap = popover().style.getPropertyValue("--anchor-preview-gap");
+  expect(gap).not.toBe("");
+  expect(Number.parseFloat(gap)).toBeGreaterThan(0);
+
+  // NOT ASSERTED HERE: that the card sits exactly `gap` below the anchor. jsdom gives every
+  // element a zero rect, so `top` is `0 + GAP_PX` and an equality against the gap would pass for
+  // reasons that have nothing to do with the popover being placed correctly. The geometry belongs
+  // to a browser gate; what this file can honestly hold is that the measurement is published.
+});

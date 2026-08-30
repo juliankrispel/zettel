@@ -2025,6 +2025,25 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   box-shadow: 0 0 0 0.08em rgb(var(--accent-strong-rgb) / 0.08);
 }
 
+/* ---- one span, one colour -------------------------------------------------
+   The underline follows the SAME question the chip answers -- whose turn -- because a copper
+   underline under a green chip is two colours making two different claims about three words.
+   `--accent` used to mean "a thread lives here", which is the meaning the chip replaced.
+
+   A thread with no live replies keeps the accent above: it has no last speaker, so there is no
+   turn to report, and inventing one would be worse than the ambiguity.
+
+   OPEN STOPS BEING A HUE. `.zthread-active` used to say "this thread is in the pane" by switching
+   to the accent -- which now collides with "waiting on you". So active keeps the thickness, the
+   wash and the halo, in whatever colour the thread already is: emphasis, not a different word. */
+.zthread[data-thread-turn="theirs"] { text-decoration-color: rgb(var(--working-rgb) / 0.5); }
+.zthread[data-thread-turn="yours"] { text-decoration-color: rgb(var(--accent-rgb) / 0.55); }
+.zthread.zthread-active[data-thread-turn="theirs"] {
+  text-decoration-color: rgb(var(--working-rgb) / 0.92);
+  background: rgb(var(--working-rgb) / 0.13);
+  box-shadow: 0 0 0 0.08em rgb(var(--working-rgb) / 0.08);
+}
+
 /* ---- the anchor's chip ----------------------------------------------------
    WHAT THE PROSE IS ALLOWED TO SAY WITHOUT THE PANE. A commented span used to carry one accent
    underline for everyone, so the document could not tell you whose conversation it was or how
@@ -2676,6 +2695,25 @@ body.is-resizing-left-pane #contents-toggle { transition: none; }
      * it must NOT set `pointer-events: none` on the shell. The popover carries one control, and
        the pointer has to cross the shell to reach it. The hide rule reads `relatedTarget` instead,
        so moving onto the popover keeps it. */
+/* THE HOVER BRIDGE. The hide rule reads `relatedTarget` so that moving the pointer ONTO the
+   popover keeps it -- but the popover is placed GAP_PX below the anchor, so a pointer travelling
+   down from the anchor crosses bare prose on the way, `relatedTarget` is a paragraph, and the card
+   is torn away before it can be reached. The exception was written for a transition that could
+   never happen.
+
+   This spans the gap with a transparent, hit-testable strip belonging to the card, so anchor ->
+   bridge -> card is one continuous surface and every `relatedTarget` on the journey is inside
+   `hostEl`. It is a pseudo-element rather than a real node so it adds nothing for the DOM gates to
+   count, and its height comes from the popover's own `--anchor-preview-gap` -- the same GAP_PX
+   that opened the distance it closes. */
+.anchor-preview::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(-1 * var(--anchor-preview-gap, 6px));
+  height: var(--anchor-preview-gap, 6px);
+}
 .anchor-preview {
   z-index: 60;
   box-sizing: border-box;
