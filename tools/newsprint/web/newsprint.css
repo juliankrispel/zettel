@@ -637,13 +637,15 @@ body:not(.is-left-collapsed) .contents-link-ordinal { display: block; }
 body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
 
 .contents-link-ordinal {
-  flex: 0 0 1.9rem;
+  /* 1.9rem held "§01" at 0.62rem with 19px to spare, and it spent that out of the TITLE's lane --
+     which is the one that then had to break words in half. */
+  flex: 0 0 1.5rem;
   color: var(--ink-muted);
   font-family: var(--font-address);
   font-size: 0.62rem;
 }
 .contents-link-activity {
-  flex: 0 0 1.9rem;
+  flex: 0 0 1.6rem;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -784,6 +786,11 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   body:not(.is-left-collapsed) .contents-link::before { display: none; }
   body:not(.is-left-collapsed) .contents-link-label {
     position: static;
+    /* The title takes what the two fixed lanes leave, and `min-width: 0` is what lets it take
+       LESS than its own longest word when there is not enough -- without it a flex item refuses
+       to shrink past its content and pushes the count off the row. */
+    flex: 1 1 auto;
+    min-width: 0;
     width: auto;
     max-width: none;
     overflow: visible;
@@ -796,7 +803,10 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
     padding: 0;
     font-size: 0.72rem;
     line-height: 1.3;
-    overflow-wrap: anywhere;
+    /* `anywhere` broke titles MID-WORD -- measured: "A · Conversatio / n" in a 250px pane. It was
+       there to stop one unbreakable token overflowing the lane, and `break-word` does that job
+       without volunteering to hyphenate every heading that happens to be a little long. */
+    overflow-wrap: break-word;
     text-overflow: clip;
     white-space: normal;
     transform: none;
@@ -2661,19 +2671,15 @@ body {
 body.is-left-collapsed {
   --left-outline-width: var(--contents-collapsed-width);
 }
-/* The tick lane's own edge. Only drawn where there IS a rail -- `#contents-resize` covers the
-   expanded case and draws nothing until hovered, which left the folded rail floating against the
-   page with no edge at all. */
-body.is-left-collapsed #contents::after {
-  content: "";
-  position: absolute;
-  top: calc(var(--masthead-height, 3.25rem) * -1);
-  bottom: 0;
-  right: calc((var(--zattrib-gap) + 1.4rem) * -1);
-  width: 1px;
-  height: 100dvh;
-  background: rgb(var(--ink-soft-rgb) / 0.28);
-}
+/* THE FOLDED RAIL'S EDGE IS THE SHARED EDGE, not a second line of its own -- see `#contents-resize`
+   below, which now stays on screen while the rail is folded instead of vanishing with the drag it
+   can no longer perform.
+   What stood here was `#contents::after`, and it was wrong twice over. `#contents` carries a
+   `translateX`, which makes it a containing block, so the line could never be `position: fixed`
+   and reach the viewport -- it started wherever the outline happened to land in flow, measured at
+   y=115 on a real record, a rule beginning halfway down the page. And its `right` offset put it at
+   x=357, which is not the rail's edge: it is the first character of the prose. A boundary drawn on
+   top of the text it is meant to be beside. */
 /* The chevron belongs at the head of the ticks it folds, not floating past their right edge.
    The general rule parks it just inside the outline's right edge, which is correct while the
    outline is wide and lands 100px clear of the ticks once it is a 3rem strip. */
@@ -3097,7 +3103,12 @@ body.is-resizing-pane {
   position: fixed;
   top: var(--masthead-height, 3.25rem);
   bottom: 0;
-  left: calc(var(--left-visible-width, 0px) - 0.35rem);
+  /* JUST RIGHT OF THE OUTLINE, in the gutter between it and the prose. This read
+     `--left-visible-width - 0.35rem`, which measures from the VIEWPORT's left edge -- and the
+     outline does not start there: it is a block at the measure's content edge, translated left by
+     its own width. The two coordinate systems agreed only by accident, and stopped agreeing the
+     moment the fold had a width of its own. `--outline-left` is where the outline actually is. */
+  left: calc(var(--outline-left) + var(--left-outline-width) + 0.2rem);
   /* Above the document occupant (22), below the masthead (30): the shared edge must remain
      grabbable when the drawer, rather than the outline, fills the pane. */
   z-index: 23;
@@ -3130,7 +3141,12 @@ body.is-resizing-left-pane #contents-resize::after { background: rgb(var(--accen
   body:not(.is-left-open) #contents-resize,
   #contents-toggle { display: none; }
 }
-body.is-left-collapsed:not(.is-left-open) #contents-resize { display: none; }
+/* FOLDED, IT IS A LINE AND NOT A HANDLE. It used to leave with the drag it can no longer perform
+   -- a fixed 3rem strip is not resizable -- which left the folded rail floating against the page
+   with no boundary at all. It stays, drawn, and stops claiming to be grabbable: no pointer
+   events, so it cannot show a `col-resize` cursor over something that will not move. */
+body.is-left-collapsed:not(.is-left-open) #contents-resize { pointer-events: none; }
+body.is-left-open #contents-resize { pointer-events: auto; }
 
 #contents-toggle {
   position: fixed;

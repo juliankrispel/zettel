@@ -86,7 +86,11 @@ test("the same resize edge serves the contents and document-navigation occupants
   const resize = /#contents-resize\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
   const documentsOpen = /body\.is-left-open\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
   const documentMeasure = /body\.is-left-open \.measure\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
-  expect(resize).toMatch(/left:\s*calc\(var\(--left-visible-width/);
+  // Positioned off `--outline-left`, not off `--left-visible-width`: the latter measures from the
+  // viewport's left edge, and the outline does not start there -- it is a block at the measure's
+  // content edge, translated left by its own width. The two agreed by accident until the fold got
+  // a width of its own, and then the edge landed on the prose's first character.
+  expect(resize).toMatch(/left:\s*calc\(var\(--outline-left\) \+ var\(--left-outline-width\)/);
   expect(resize).toMatch(/z-index:\s*23;/);
   expect(documentsOpen).toMatch(/--left-outline-width:\s*0px;/);
   expect(documentsOpen).toMatch(/--left-visible-width:\s*min\(var\(--left-pane-width/);
@@ -153,10 +157,18 @@ test("collapsing contents keeps the ticks and drops only the words", () => {
   expect(css).toMatch(/body\.is-left-collapsed \.contents-link-activity\s*\{[^}]*display:\s*flex;/s);
   expect(css).toMatch(/body\.is-left-collapsed \.contents-link-count \{ display: none; \}/);
 
-  // A fixed strip is not draggable, so the shared edge stays away -- which is why the folded rail
-  // draws an edge of its own instead of floating against the page.
-  expect(resize).toMatch(/display:\s*none;/);
-  expect(css).toMatch(/body\.is-left-collapsed #contents::after\s*\{[^}]*background:\s*rgb\(var\(--ink-soft-rgb\)/s);
+  // A fixed strip is not draggable, but it still has an edge. The shared edge used to LEAVE with
+  // the drag it could no longer perform, so the folded rail floated against the page with no
+  // boundary; it stays now and stops claiming to be grabbable.
+  expect(resize).toMatch(/pointer-events:\s*none;/);
+  expect(resize, "the edge is drawn while folded").not.toMatch(/display:\s*none/);
+  // And it is the ONLY edge. `#contents::after` was a second one, and it could never be right:
+  // `#contents` carries a transform, so a fixed line inside it is not viewport-relative -- it
+  // began wherever the outline landed in flow, halfway down the page, at the prose's own left
+  // edge rather than the rail's.
+  // Anchored to the start of a line, because the selector's NAME survives in the comment that
+  // explains why it is gone -- an unanchored search finds the tombstone and calls it the body.
+  expect(css, "one edge, not two").not.toMatch(/^[^\n]*#contents::after\s*\{/mu);
 
   expect(css).toMatch(
     /@media \(max-width: 759px\)[\s\S]*body\.is-left-collapsed \.measure\s*\{[^}]*padding-left:\s*var\(--measure-xpad\);/,
