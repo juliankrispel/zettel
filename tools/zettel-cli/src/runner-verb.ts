@@ -43,10 +43,11 @@ const DEFAULT_EXEC = ["claude", "-p"];
 // the whole entry in `release()` makes it EFFECTIVE after one. A k3 with no live spawn behind it
 // must never suppress: the record is the backstop (a wake that spawns again just re-triggers work
 // an idempotent agent turn tolerates), so under-suppression is free and over-suppression silently
-// loses a nudge. `ACTED_CAP` remains a belt bound on however many absorbed sets stay resident
-// (one per in-flight seat, each capped by the wakes it happens to have coalesced) — FIFO eviction
-// of the oldest still-live entry keeps memory flat under an unbounded run.
-const ACTED_CAP = 1024;
+// loses a nudge. No size cap: `absorbed` is self-bounding in normal operation — every entry is
+// removed by `release()` as soon as its spawn exits or errors, so steady-state memory tracks
+// concurrently in-flight seats, not wakes ever seen. A prior version added a separate FIFO/cap
+// on top of this and never pruned it in `release()`, which made THAT bookkeeping the leak this
+// map itself does not have — removed rather than fixed, since nothing here needs it.
 
 const readExec = (configDir: string): readonly string[] => {
   try {
@@ -107,23 +108,6 @@ export const cmdRunner = async (opts: RunnerOpts = {}): Promise<RunnerHandle> =>
   // it. `release()` (below) deletes the whole k2 entry, in one step, on the same spawn's "exit" or
   // "error" — that is what keeps a dead spawn's absorbed wakes from suppressing a re-send.
   const absorbed = new Map<string, Set<string>>();
-  // Global FIFO order of every currently-resident (k2,k3) pair, oldest first — the ACTED_CAP belt
-  // bound below. Under normal operation `release()` empties a k2's whole set as soon as its spawn
-  // exits, so this rarely has anything to evict; it exists for the pathological case of many
-  // seats' spawns staying in flight at once.
-  const order: { k2: string; k3: string }[] = [];
-  let resident = 0;
-
-  const evictOverCap = (): void => {
-    while (resident > ACTED_CAP && order.length > 0) {
-      const oldest = order.shift()!;
-      const set = absorbed.get(oldest.k2);
-      if (set !== undefined && set.delete(oldest.k3)) {
-        resident--;
-        if (set.size === 0) absorbed.delete(oldest.k2);
-      }
-    }
-  };
 
   const handle = (w: ValidWake): void => {
     const k3 = K3(w);
@@ -132,26 +116,20 @@ export const cmdRunner = async (opts: RunnerOpts = {}): Promise<RunnerHandle> =>
     if (live !== undefined) {
       if (live.has(k3)) return;               // identical wake, already absorbed by the live spawn — no-op
       live.add(k3);                            // different file, same seat, spawn in flight — coalesce
-      order.push({ k2, k3 });
-      resident++;
-      evictOverCap();
       return;
     }
     // No live spawn holds this seat: either genuinely fresh, or a re-send of a wake whose earlier
     // spawn already exited (unanswered or not) — either way it spawns.
     absorbed.set(k2, new Set([k3]));
-    order.push({ k2, k3 });
-    resident++;
-    evictOverCap();
     const argv = subst(exec, w);
     // `argv` is never empty: DEFAULT_EXEC has two elements, and readExec only ever returns a
     // configured exec when its length is > 0 — `subst` preserves length one-for-one.
     const child = spawnFn(argv[0]!, argv.slice(1), { env: wakeEnv(env, w) });
-    const release = (): void => {
-      const set = absorbed.get(k2);
-      if (set !== undefined) resident -= set.size;
-      absorbed.delete(k2);
-    };
+    const release = (): void => { absorbed.delete(k2); };
+    // A real child can fire BOTH "exit" and "error" for the same process (e.g. an error after
+    // partial startup) — `release` is idempotent (a second `Map.delete` on an absent key is a
+    // no-op), so a double-fire only risks a spurious extra spawn for a wake that lands between
+    // the two events, never a stuck/suppressed seat. Over-spawning is the safe direction (§3).
     child.on("exit", release);
     // Without this, a typo'd runner.json (ENOENT) or a permission error never fires "exit" —
     // spawn's own contract is "error" instead — and the seat wedges: `absorbed` never clears for

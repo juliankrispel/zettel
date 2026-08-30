@@ -147,22 +147,23 @@ test("cmdRunner: a spawn 'error' (not 'exit') clears in-flight — the seat is n
   await h.stop();
 });
 
-test("cmdRunner: 'acted' is bounded (FIFO) — an old dedupe key is eventually forgotten", async () => {
+test("cmdRunner: many concurrent seats' absorbed state returns to zero after they all exit", async () => {
   const sp = recordingSpawn();
   const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
-  const CAP = 1024;
-  // One more than the cap, each a distinct (recordId,seat,file) so every post is a fresh dedupe
-  // key; fire exit after each so the seat is never coalesced-blocked.
-  for (let i = 0; i < CAP + 1; i++) {
-    await post(h.origin, { ...good, file: `cc/foo.${i}-${i}.json` });
-    sp.fireExits();
-  }
-  assert.equal(sp.calls.length, CAP + 1);
-  // The very first wake's key was evicted (FIFO, cap 1024) to make room for the (CAP+1)th, so
-  // replaying it must spawn AGAIN rather than dedupe silently — that is the observable proof the
-  // bound actually holds, since `acted` itself is private.
-  await post(h.origin, { ...good, file: "cc/foo.0-0.json" });
-  assert.equal(sp.calls.length, CAP + 2, "the oldest dedupe key should have been evicted, not remembered forever");
+  const N = 500;
+  // N distinct (recordId,seat) pairs, none exited yet — every one spawns and stays resident in
+  // `absorbed` at once. This is the pattern the old FIFO-cap test never drove: that test reused a
+  // single k2 and fired exit after every post, so `release()` cleared before any bound logic could
+  // matter. Here nothing releases until all N are in flight.
+  const wakes = Array.from({ length: N }, (_, i) => ({ ...good, recordId: null, record: `seat-${i}`, seat: `cc/foo-${i}` }));
+  for (const w of wakes) await post(h.origin, w);
+  assert.equal(sp.calls.length, N, "every distinct seat spawns once, all concurrently in flight");
+  sp.fireExits();                            // release every one of the N spawns at once
+  // If any seat's absorbed entry failed to clear, its re-sent (byte-identical) wake would silently
+  // no-op here instead of spawning — this is the behavioral proof that resident state returns to
+  // zero, since `absorbed` itself is private and there is no other seam to inspect it from.
+  for (const w of wakes) await post(h.origin, w);
+  assert.equal(sp.calls.length, 2 * N, "every seat's absorbed entry must have cleared — none stay wedged");
   await h.stop();
 });
 
