@@ -11,7 +11,7 @@ import {
 import type { RootsRead } from "../../zettel-cli/src/roots.ts";
 import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
-import { prefersHtml, shelfPage } from "./shelf-page.ts";
+import { prefersHtml, frontDoorPage } from "./front-door.ts";
 import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
 import type { McpCtx, McpReply } from "../../zettel-cli/src/mcp.ts";
 
@@ -994,16 +994,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // the page a person is handed. `prefersHtml` requires an EXPLICIT `text/html`, so a bare
       // wildcard -- every fetch() and curl, the editor page here included -- still gets JSON.
       if (prefersHtml(req.headers.accept)) {
-        const docs = refreshed().docs.map((doc) => ({
+        // The same trio the JSON answers below (name/seat/active) — computed once, so the page and
+        // the list it fetches for its redirect can never disagree about what is on this server.
+        const entries = refreshed().docs.map((doc) => ({
           name: doc.name,
-          path: doc.path,
           seat: seatFor === undefined ? null : seatFor(doc.path),
+          active: newestActivity(doc.path),
         }));
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        return void res.end(shelfPage(docs, cachedRoots, {
-          unreachable: built.unreachable,
-          rootsProblem,
-        }));
+        return void res.end(frontDoorPage(entries));
       }
       return sendJson(res, 200, shelfJson());
     }

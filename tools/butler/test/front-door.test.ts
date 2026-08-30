@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { serveRoots } from "../src/serve.ts";
+import { prefersHtml } from "../src/front-door.ts";
 
 const bootRoot = (...names: readonly string[]): string => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "door-")));
@@ -80,4 +81,57 @@ test("/.app/ answers before any document could — and a missing file is a 404 s
     const missing = await fetch(`${base}/.app/no-such-file.png`);
     assert.equal(missing.status, 404);
   } finally { await stop(); }
+});
+
+const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
+test("a browser at / gets the front door: manifest linked, records as anchors, active-descending", async () => {
+  const root = bootRoot("quiet", "busy");
+  writeFileSync(join(root, "busy.zettel", "txns", "julian.0.json"), "{}");
+  const past = new Date("2020-01-01T00:00:00Z");
+  utimesSync(join(root, "quiet.zettel", "base.json"), past, past);
+  const { base, stop } = await serving([root], {
+    staticDir: bootStatic(), seatFor: () => "julian",
+  });
+  try {
+    const res = await fetch(base, { headers: { accept: BROWSER } });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+    const html = await res.text();
+    assert.ok(html.includes("<title>Colophon</title>"), "the page is Colophon");
+    assert.ok(html.includes('rel="manifest"') && html.includes("/.app/manifest.webmanifest"), "manifest linked");
+    assert.ok(html.includes('rel="apple-touch-icon"'), "apple-touch-icon linked");
+    assert.ok(html.includes('href="/busy/?as=julian"') && html.includes('href="/quiet/?as=julian"'),
+      `both records as seated anchors, got:\n${html}`);
+    assert.ok(html.indexOf("/busy/") < html.indexOf("/quiet/"),
+      "the fallback list is ordered by active descending — the pile is not alphabetical");
+  } finally { await stop(); }
+});
+
+test("the machine branch of / is untouched: no accept header still gets JSON", async () => {
+  const { base, stop } = await serving([bootRoot("margin")], { staticDir: bootStatic() });
+  try {
+    const res = await fetch(base);
+    assert.match(res.headers.get("content-type") ?? "", /application\/json/);
+    assert.ok(Array.isArray(await res.json()));
+  } finally { await stop(); }
+});
+
+test("an empty shelf refuses into a named remedy: zettel init, on the door itself", async () => {
+  const { base, stop } = await serving([bootRoot()], { staticDir: bootStatic() });
+  try {
+    const html = await (await fetch(base, { headers: { accept: BROWSER } })).text();
+    assert.ok(html.includes("zettel init"), `an empty door names the verb that changes it, got:\n${html}`);
+  } finally { await stop(); }
+});
+
+test("prefersHtml answers on an explicit text/html and on nothing else", () => {
+  assert.equal(prefersHtml(BROWSER), true, "a browser address bar");
+  assert.equal(prefersHtml("text/html"), true);
+  assert.equal(prefersHtml("*/*"), false, "a wildcard means anything, and anything is not a request for html");
+  assert.equal(prefersHtml("application/json"), false);
+  assert.equal(prefersHtml(undefined), false);
+  // The one thing a caller can say that explicitly REFUSES html. Getting html anyway would be
+  // worse than never negotiating at all.
+  assert.equal(prefersHtml("text/html;q=0,application/json"), false, "q=0 is a refusal, not a preference");
 });
