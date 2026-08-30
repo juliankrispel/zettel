@@ -2495,9 +2495,18 @@ body.is-left-collapsed { --left-outline-width: 0px; }
    and hugely negative when it does not, so `clamp` collapses to one end or the other with no
    in-between. */
 body.is-dock-open {
+  /* THE OUTLINE IS ON THE LEFT TOO, and this arithmetic used to forget it.
+     `--left-reserve` covers the documents pane; the CONTENTS outline is spent separately, as
+     `--left-outline-width` inside `.measure`'s own padding. Omitting it made this test believe in
+     slack that the outline had already taken: measured live at 1200px with a 300px outline and a
+     600px pane, the sum said +184px of room while the truth was -116px, so it reserved the pane's
+     full width and left 166px of prose -- about two words a line.
+     It never showed while the pane was capped at 28rem, because the sum stayed positive by
+     accident. Widening the pane to half the window is what made an omission into a defect. */
   --right-reserve: clamp(
     0px,
-    calc((100vw - var(--measure-floor) - var(--left-reserve) - var(--pane-effective-width)) * 1000),
+    calc((100vw - var(--measure-floor) - var(--left-reserve) - var(--left-outline-width, 0px)
+          - var(--pane-effective-width)) * 1000),
     var(--pane-effective-width)
   );
 }
