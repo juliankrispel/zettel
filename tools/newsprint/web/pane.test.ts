@@ -9,6 +9,7 @@ import { Client } from "@zettel/collaboration";
 import { classify, ORPHAN_SENTENCE } from "./threads.ts";
 import { renderPane } from "./pane.ts";
 import { h, render } from "preact";
+import { act } from "preact/test-utils";
 import { PaneThreadActions, type ThreadActionOpts } from "./pane-view.tsx";
 import type { ThreadView } from "./threads.ts";
 
@@ -744,4 +745,59 @@ test("a turn whose reactions changed is repainted", () => {
   renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
 
   expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
+});
+
+
+// ---- the ceiling on a long thread -------------------------------------------------------------
+//
+// A thread you come back to after a week opens on its BEGINNING, and the turn actually waiting on
+// you is the one furthest from where the pane starts. Fourteen turns is a wall with the answer at
+// the bottom of it. Past a ceiling the older turns fold; the fold says how many it holds and opens
+// them. Nothing is destroyed: the record is untouched and every turn is one click away.
+const threadOf = (turns: number) => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, "test", 1_785_000_000_000);
+  for (let i = 0; i < turns; i += 1) {
+    c.replyMarkdown(handle, `turn number ${i}`, "test", 1_785_000_000_001 + i);
+  }
+  return classify(c.doc).open.find((v) => v.thread.handle === handle)!;
+};
+
+test("a long thread folds its older turns and says how many it is holding", () => {
+  const el = paneEl();
+  renderPane({ view: threadOf(10), paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  const turns = el.querySelectorAll(".turn[data-reply]");
+  expect(turns.length).toBeLessThan(10);
+
+  const fold = el.querySelector<HTMLElement>(".turns-earlier");
+  expect(fold, "a folded thread needs a control that opens it").not.toBeNull();
+  expect(fold!.textContent).toBe(`${10 - turns.length} earlier turns`);
+
+  // The turns kept are the RECENT ones. Keeping the first three is the same arithmetic and
+  // exactly the wrong end of the conversation.
+  expect(el.textContent).toContain("turn number 9");
+  expect(el.textContent).not.toContain("turn number 0");
+});
+
+test("a short thread is not folded, and shows no control saying it was", () => {
+  const el = paneEl();
+  renderPane({ view: threadOf(4), paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  expect(el.querySelectorAll(".turn[data-reply]")).toHaveLength(4);
+  expect(el.querySelector(".turns-earlier")).toBeNull();
+});
+
+test("opening the fold shows every turn, and the control goes with it", () => {
+  const el = paneEl();
+  renderPane({ view: threadOf(10), paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  // `act` rather than a timer: Preact flushes state changes on a microtask, and a test that
+  // waited a few milliseconds instead would pass for a reason unrelated to the render.
+  act(() => { el.querySelector<HTMLElement>(".turns-earlier")!.click(); });
+
+  expect(el.querySelectorAll(".turn[data-reply]")).toHaveLength(10);
+  expect(el.querySelector(".turns-earlier")).toBeNull();
+  expect(el.textContent).toContain("turn number 0");
 });
