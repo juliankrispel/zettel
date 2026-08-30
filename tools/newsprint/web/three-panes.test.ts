@@ -511,6 +511,26 @@ test("nothing in the pane rests on a fill of its own", () => {
   expect(rules).toMatch(/\.turns-earlier:hover \{[^}]*color:/);
 });
 
+// ---- the masthead's subject is the record ----------------------------------------------------
+//
+// "New document" was drawn bordered and in the accent, which made an ACTION the loudest thing in
+// a bar whose job is to say which document you are in -- out-shouting the record's own name two
+// inches to its right. The accent means "owed" everywhere else on this page.
+test("the masthead's verbs are quiet, so its subject is the record", () => {
+  const rule = /^#new-document summary\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(rule, "the create control needs its own rule").not.toBe("");
+  expect(rule, "no border competing with the record's name").toMatch(/border:\s*0/);
+  expect(rule, "and not the colour of an obligation").not.toMatch(/var\(--accent\)/);
+  // The affordance survives the demotion -- it still answers the pointer.
+  expect(rules).toMatch(/#new-document summary:hover,[\s\S]*?text-decoration:\s*underline/);
+});
+
+test("the record's state stands beside its name, divided from it", () => {
+  // The arrival line moved out of the button row; the divider is what stops it reading as a
+  // continuation of the name rather than a second statement about it.
+  expect(rules).toMatch(/^#record-status:not\(:empty\)::before\s*\{[^}]*width:\s*1px/mu);
+});
+
 test("an empty thread's selected anchor takes no side's colour", () => {
   // Its underline already takes neither. The ACTIVE wash was still the accent, so selecting it
   // said "waiting on you" about a conversation with no turn to be waiting on anybody.

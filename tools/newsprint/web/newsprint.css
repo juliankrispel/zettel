@@ -408,15 +408,24 @@ header#masthead {
 #shelf-link:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 1px; }
 
 #new-document { flex: 0 0 auto; }
+/* QUIET, BECAUSE THE NAME IS THE HEADER'S SUBJECT. Bordered and in the accent, this was the
+   loudest thing in the bar -- an ACTION out-shouting the record's own identity two inches to its
+   right, and the first thing the eye landed on every time the page loaded. It is a verb in a row
+   whose job is to say which document you are in. A word, underlined on approach; the border and
+   the copper go to things that are owed. */
 #new-document summary {
   list-style: none;
-  border: 1px solid rgb(var(--accent-rgb) / 0.25);
-  border-radius: 2px;
-  padding: 0.28rem 0.5rem;
-  color: var(--accent);
+  border: 0;
+  border-radius: 0;
+  padding: 0.28rem 0;
+  color: var(--ink-muted);
+  font-size: 0.72rem;
   cursor: pointer;
   white-space: nowrap;
+  transition: color 120ms ease;
 }
+#new-document summary:hover,
+#new-document summary:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
 #new-document summary::-webkit-details-marker { display: none; }
 #new-document[open] summary { display: none; }
 #new-document form { display: flex; align-items: center; gap: 0.35rem; }
@@ -3747,6 +3756,17 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 /* ---- the pane buttons --------------------------------------------------------------- */
 /* The arrival line: what you owe this record, said in words next to the pane buttons. Quiet, but
    ink rather than caption grey -- it is the one thing on the masthead that is about YOU. */
+/* THE RECORD'S STATE, in the masthead's left cluster beside its name -- see `#record-status` in
+   index.html and `renderArrival`. A divider before it, because it is a second statement about the
+   same subject rather than a continuation of the name. */
+#record-status { display: flex; align-items: center; }
+#record-status:not(:empty)::before {
+  content: "";
+  align-self: stretch;
+  width: 1px;
+  margin: 0.35rem 0.7rem 0.35rem 0.2rem;
+  background: rgb(var(--ink-soft-rgb) / 0.28);
+}
 .pane-arrival {
   border: 0;
   border-radius: 3px;

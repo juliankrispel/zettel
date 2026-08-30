@@ -8,7 +8,7 @@
 // that teaches people it does nothing -- and once someone has learned that about one button they
 // stop trusting the row.
 import { afterEach, describe, expect, test } from "vitest";
-import { renderPaneButtons, type PaneButtonsState } from "./pane-buttons.tsx";
+import { renderPaneButtons, type PaneButtonsState, renderArrival } from "./pane-buttons.tsx";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -113,21 +113,37 @@ describe("two badges, two meanings", () => {
 //
 // What a long-lived record has to answer in the first five seconds is "what do I owe this?". A dot
 // on a button cannot say a number, nor say what the number is about, so this says it in words.
+//
+// IT NO LONGER LIVES IN THE BUTTON ROW, which is why it has a host of its own here. Rendered
+// among the pane buttons it put a sentence about the RECORD at the far right of the bar among
+// controls about the PANE, and the masthead read as four controls and a caption. It belongs
+// beside the record's name -- the thing it is a fact about.
+const arrival = (waitingOnYou: number, onOpen: () => void = () => {}): HTMLElement => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  renderArrival(host, waitingOnYou, onOpen);
+  return host;
+};
+
 test("the masthead says what you owe the record, in words and as a number", () => {
-  const host = paint({ waitingOnYou: 3 });
-  const line = host.querySelector<HTMLElement>(".pane-arrival");
+  const line = arrival(3).querySelector<HTMLElement>(".pane-arrival");
   expect(line, "an owed turn must be said, not implied by a dot").not.toBeNull();
   expect(line!.textContent).toBe("3 waiting on you");
 });
 
 test("nothing owed says nothing at all, rather than zero", () => {
   // A permanent "0 waiting on you" is furniture, and furniture is what people stop reading.
-  expect(paint({ waitingOnYou: 0 }).querySelector(".pane-arrival")).toBeNull();
+  expect(arrival(0).querySelector(".pane-arrival")).toBeNull();
 });
 
 test("the arrival line opens the threads, so the count is a way in and not a notice", () => {
-  const opened: string[] = [];
-  const host = paint({ waitingOnYou: 2 }, (root) => { opened.push(root); });
-  host.querySelector<HTMLElement>(".pane-arrival")!.click();
-  expect(opened).toEqual(["comments"]);
+  let opened = 0;
+  arrival(2, () => { opened += 1; }).querySelector<HTMLElement>(".pane-arrival")!.click();
+  expect(opened).toBe(1);
+});
+
+test("the button row carries no sentence, only controls", () => {
+  // Stated as an absence, because the defect was a presence: the words were rendered INSIDE the
+  // row, and nothing but looking at the page would have said so.
+  expect(paint({ waitingOnYou: 3 }).querySelector(".pane-arrival")).toBeNull();
 });
