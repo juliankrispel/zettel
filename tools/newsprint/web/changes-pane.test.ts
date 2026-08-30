@@ -365,22 +365,25 @@ describe("unread is file identity, never a sequence", () => {
     expect(rows(host)[0]?.className).toContain("is-unread");
   });
 
-  // "Where you were last" is a BOUNDARY between unread and read acts, not a timestamp.
+  // "Where you were last" is a BOUNDARY between unread and read acts, not a timestamp. It used to
+  // be a bare copper hairline; it is the "Earlier" band heading now, which is the same boundary
+  // with a name on it. THE INVARIANT IS UNCHANGED and is the reason this block exists: no unread
+  // row may sit below it, whatever it is drawn as.
   // Distinct seats keep these three acts three ROWS -- grouping is what the previous block gates.
-  test("a rule marks the boundary between unread and read acts, exactly once", () => {
+  test("a band marks the boundary between unread and read acts, exactly once", () => {
     const host = paint({
       acts: [act({ file: "c.json", seat: "x" }), act({ file: "b.json", seat: "y" }), act({ file: "a.json", seat: "z" })],
       readFiles: new Set(["a.json", "b.json"]),
     });
 
-    const marks = [...host.querySelectorAll(".changes-last-read")];
+    const marks = [...host.querySelectorAll('.changes-band[data-band="earlier"]')];
     expect(marks).toHaveLength(1);
     expect(marks[0]?.previousElementSibling?.getAttribute("data-file")).toBe("c.json");
   });
 
-  test("with nothing read there is no boundary rule, because the reader was never anywhere", () => {
+  test("with nothing read there is no boundary band, because the reader was never anywhere", () => {
     const host = paint({ acts: [act({ file: "b.json", seat: "x" }), act({ file: "a.json", seat: "y" })] });
-    expect(host.querySelectorAll(".changes-last-read")).toHaveLength(0);
+    expect(host.querySelectorAll('.changes-band[data-band="earlier"]')).toHaveLength(0);
   });
 
   test("with everything read there is no boundary rule either", () => {
@@ -388,7 +391,7 @@ describe("unread is file identity, never a sequence", () => {
       acts: [act({ file: "b.json", seat: "x" }), act({ file: "a.json", seat: "y" })],
       readFiles: new Set(["a.json", "b.json"]),
     });
-    expect(host.querySelectorAll(".changes-last-read")).toHaveLength(0);
+    expect(host.querySelectorAll('.changes-band[data-band="earlier"]')).toHaveLength(0);
   });
 
   // Fix round 1, Important finding: `markOwnArrivalRead` (GATE 2) puts YOUR OWN act into
@@ -405,7 +408,7 @@ describe("unread is file identity, never a sequence", () => {
     });
 
     // The oldest act is itself unread, so there is no read act below any unread one -- no line.
-    expect(host.querySelectorAll(".changes-last-read")).toHaveLength(0);
+    expect(host.querySelectorAll('.changes-band[data-band="earlier"]')).toHaveLength(0);
     const painted = rows(host);
     expect(painted[1]?.className).toContain("is-unread");
     expect(painted[2]?.className).toContain("is-unread");
@@ -419,7 +422,7 @@ describe("unread is file identity, never a sequence", () => {
       readFiles: new Set(["mine.json", "older2.json"]),
     });
 
-    const marks = [...host.querySelectorAll(".changes-last-read")];
+    const marks = [...host.querySelectorAll('.changes-band[data-band="earlier"]')];
     expect(marks).toHaveLength(1);
     expect(marks[0]?.previousElementSibling?.getAttribute("data-file")).toBe("older1.json");
   });
@@ -429,29 +432,51 @@ describe("unread is file identity, never a sequence", () => {
 // FINDING 6: the pane says what it is showing, and since when.
 // -------------------------------------------------------------------------------------------
 describe("the pane says what it is showing", () => {
-  test("the summary names how much arrived since the reader was last here, and how many hands", () => {
+  // THE NEWS AND THE PLACE IT STOPS, IN ONE GLANCE. This was a sentence at the top of the pane
+  // and a bare copper hairline three hundred pixels below it: the sentence said how much was new,
+  // the rule said where it stopped, and a reader had to hold one while finding the other. The
+  // band is a heading, so it says both where the rows change meaning.
+  test("the band names how much arrived since the reader was last here, and how many hands", () => {
     const host = paint({ acts: [act({ file: "a.json" })], since: { acts: 3, hands: 2 } });
-    const summary = host.querySelector(".changes-since")?.textContent ?? "";
+    const band = host.querySelector('.changes-band[data-band="since"]')?.textContent ?? "";
 
-    expect(summary.toLowerCase()).toContain("since you were last here");
-    expect(summary).toContain("3 acts");
-    expect(summary).toContain("2 hands");
+    expect(band.toLowerCase()).toContain("since you were last here");
+    expect(band).toContain("3 acts");
+    expect(band).toContain("2 hands");
   });
 
-  test("nothing new says so, rather than showing a zero", () => {
+  // A DIFFERENT SHAPE FOR A DIFFERENT SITUATION, not an oversight. A band is a heading over a
+  // group; with nothing new there is no group, and a band reading "Nothing new" would sit above
+  // every row in the record and claim them all as news.
+  test("nothing new says so as a sentence, and mints no empty band", () => {
     const host = paint({ acts: [act({ file: "a.json" })], since: { acts: 0, hands: 0 } });
     const summary = host.querySelector(".changes-since")?.textContent ?? "";
 
     expect(summary).toContain("Nothing new");
     expect(summary).not.toContain("0 acts,");
+    expect(host.querySelector('.changes-band[data-band="since"]'), "no heading for an empty group")
+      .toBeNull();
   });
 
   test("one act and one hand are said in the singular", () => {
     const host = paint({ acts: [act({ file: "a.json" })], since: { acts: 1, hands: 1 } });
-    const summary = host.querySelector(".changes-since")?.textContent ?? "";
+    const band = host.querySelector('.changes-band[data-band="since"]')?.textContent ?? "";
 
-    expect(summary).toContain("1 act,");
-    expect(summary).toContain("1 hand.");
+    expect(band).toContain("1 act,");
+    expect(band).toContain("1 hand");
+  });
+
+  // The scale of the whole record is CONTEXT, not news, so it sits at the foot rather than
+  // competing with the band for the top of the pane.
+  test("the foot says how big the record is, in acts and in seats", () => {
+    const host = paint({
+      acts: [act({ file: "a.json", seat: "x" }), act({ file: "b.json", seat: "y" })],
+      since: { acts: 2, hands: 2 },
+    });
+    const foot = host.querySelector(".changes-footnote")?.textContent ?? "";
+    expect(foot).toContain("2 acts in this record");
+    expect(foot).toContain("2 seats");
+    expect(foot).toContain("the writer's own claim");
   });
 });
 
@@ -735,14 +760,14 @@ describe("the header and the cards", () => {
       .toContain(`${perCard.reduce((a, b) => a + b, 0)} acts in all`);
   });
 
-  test("the unread summary counts acts too, not rows", () => {
+  test("the unread band counts acts too, not rows", () => {
     const host = paint({
       acts: [act({ file: "a.1.json" }), act({ file: "a.0.json" })],
       since: { acts: 2, hands: 1 },
     });
-    // Two acts in ONE row. A summary saying "1 act" above a card saying "2 revisions" is the
-    // contradiction this gate exists for.
-    expect(host.querySelector(".changes-since")?.textContent).toContain("2 acts");
+    // Two acts in ONE row. A band saying "1 act" above a card saying "2 revisions" is the
+    // contradiction this gate exists for. The band replaced the sentence; the unit did not move.
+    expect(host.querySelector('.changes-band[data-band="since"]')?.textContent).toContain("2 acts");
   });
 });
 

@@ -23,6 +23,15 @@ now does what its help already said — visible bug fixes included. When in doub
 - An anchored passage is marked at 2px, clear of its descenders, so it stops looking like a
   hyperlink. The reply field loses its box and keeps its target. The left navigation strip has
   a visible edge at rest.
+- **An opened thread leads with the passage it is about**, quoted in the document's own face.
+  Naming the section was the old answer and "§02 Approach" is true of every thread in it.
+- **Changes says where the news stops**: two band headings, "Since you were last here" (with the
+  count) and "Earlier", replacing a sentence at the top of the pane and a bare rule three hundred
+  pixels below it. The record's own scale moved to the foot.
+- **The shelf is ordered by activity**, newest first, with each record's age in a right-hand
+  column; grouping by folder is one click away. Records the server reports no activity for sink
+  rather than float. Not yet: the per-record state line ("1 thread waiting on you"), which needs
+  the server to report thread state for records nobody has opened.
 
 ## 0.54.1
 

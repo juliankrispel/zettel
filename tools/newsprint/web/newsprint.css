@@ -3385,16 +3385,65 @@ body.is-left-open #left-pane {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* THE BAND. Which reading of the shelf you are looking at, and the way to the other one. Same
+   grammar as the Changes pane's bands, because they are the same idea: a heading that names the
+   group it stands over. */
+.documents-band {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin: 0 0 0.45rem;
+  padding: 0 0.4rem;
+  font-family: var(--font-address);
+  font-size: 0.58rem;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.documents-band-toggle {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ink-caption);
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.documents-band-toggle:hover { color: var(--accent); }
+
+/* A ROW IS A NAME AND AN AGE, so the age is a column rather than something wedged after the
+   name: the whole point of an activity-ordered shelf is scanning the right-hand edge. `min-width:
+   0` on the name is what lets it ellipsise instead of shoving the age off the row -- a flex item
+   will not shrink below its content without it. */
 .documents-row {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
   border-radius: 2px;
   padding: 0.34rem 0.4rem;
   color: var(--ink-soft);
   font-size: 0.78rem;
   text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.documents-row-age {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-caption);
+  font-family: var(--font-address);
+  font-size: 0.58rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.documents-row-age[data-reading] { color: var(--accent); }
+.documents-footnote {
+  margin: 0.9rem 0 0;
+  padding: 0 0.4rem;
+  color: var(--ink-caption);
+  font-size: 0.62rem;
 }
 a.documents-row:hover,
 a.documents-row.is-active { background: rgb(var(--accent-rgb) / 0.08); color: var(--ink); }
@@ -3402,10 +3451,17 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 .documents-row-name,
 .documents-row-root {
   display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A record NAME is an address -- it is what you type after the origin -- and this shelf's design
+   sets addresses in mono everywhere else it shows one. */
+.documents-row-name { font-family: var(--font-address); font-size: 0.72rem; }
+/* The provenance line is a second row, not a second column, so it breaks the flex line. */
+.documents-row { flex-wrap: wrap; }
+.documents-row-root { flex: 1 0 100%; }
 .documents-row-root {
   margin-top: 0.1rem;
   color: var(--ink-muted);
@@ -3420,6 +3476,7 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   color: var(--ink);
   font-weight: 600;
   background: rgb(var(--paper-passage-rgb) / 0.4);
+  box-shadow: inset 2px 0 0 var(--accent);
   cursor: default;
 }
 .documents-error,
@@ -3732,8 +3789,44 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 
 /* What arrived since the reader was last here. The pane's own answer to "how much, and when
    from" -- the anchor is the read ledger, never a clock and never a sequence. */
-.changes-since { margin: 0 0 0.7rem; font-size: 0.72rem; color: var(--ink-soft); }
-.changes-since strong { font-weight: 600; color: var(--ink); }
+/* THE BOUNDARY, SAID. A band heading with a rule running out to the pane's edge and the count
+   parked at the far end -- the news and the place it stops, in one glance. What this replaced was
+   a sentence at the top of the pane and a bare copper hairline three hundred pixels below it. */
+.changes-band {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin: 1.2rem 0 0.2rem;
+  list-style: none;
+  font-family: var(--font-address);
+  font-size: 0.6rem;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.changes-band:first-child { margin-top: 0; }
+/* The rule is the band's, drawn between the label and the count, so it can never disagree with
+   where the rows actually change. */
+.changes-band-label { flex: none; }
+.changes-band-label::after {
+  content: "";
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  margin-left: 0.6rem;
+  vertical-align: middle;
+}
+.changes-band { position: relative; }
+.changes-band::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: rgb(var(--ink-soft-rgb) / 0.22);
+  transform: translateY(-0.25em);
+}
+.changes-band-count { flex: none; letter-spacing: 0.06em; color: var(--ink-caption); }
+.changes-band[data-band="since"] { color: var(--accent); }
+.changes-band[data-band="since"]::after { background: rgb(var(--accent-rgb) / 0.3); }
 
 .changes-scope { margin: 0 0 0.6rem; padding: 0.35rem 0.5rem; border-left: 2px solid rgb(var(--accent-rgb) / 0.4);
   background: rgb(var(--paper-passage-rgb) / 0.5); font-size: 0.72rem; color: var(--ink-soft); }
@@ -3750,8 +3843,8 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
    be invalid here. `color-mix` is this stylesheet's idiom for it -- see `.attention-seat`. */
 .changes-seat-chip { display: inline-grid; place-items: center; flex: none; width: 1.15rem; height: 1.15rem;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-color) 18%, transparent);
-  color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
+  background: var(--agent-color);
+  color: var(--paper-raised);
   font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; }
 
 .changes-act { border-top: 1px solid rgb(var(--accent-rgb) / 0.14); padding-bottom: 0.2rem; }
@@ -3828,12 +3921,11 @@ em.changes-seat { font-style: italic; font-variant-caps: normal; }
 .changes-revert[disabled] { cursor: not-allowed; opacity: 0.55; }
 
 /* Where you were last: a rule across the list, not a timestamp. */
-.changes-last-read { height: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.55); margin: 0.5rem 0; list-style: none; }
 .changes-act.is-unread .changes-act-verb { font-weight: 700; }
 .changes-act.is-unread { border-left: 2px solid rgb(var(--accent-rgb) / 0.5); padding-left: 0.3rem; }
 .changes-act.is-selected { background: rgb(var(--paper-passage-rgb) / 0.35); }
 .changes-empty, .changes-footnote { font-size: 0.7rem; color: var(--ink-caption); }
-.changes-footnote { margin: 1rem 0; }
+.changes-footnote { margin: 1.4rem 0 1rem; line-height: 1.5; }
 
 /* ---- reactions and turn controls --------------------------------------------------------
    A reaction chip states a fact ("two people, including me"), so `mine` is carried by weight

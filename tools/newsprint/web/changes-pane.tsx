@@ -360,25 +360,47 @@ const isUnread = (group: ActGroup, readFiles: ReadonlySet<string>): boolean =>
   group.acts.some((act) => !readFiles.has(act.file));
 
 /**
- * What arrived since the reader was last here, said on the pane's face.
+ * The boundary, SAID rather than drawn.
  *
- * The pane opened saying only "Changes", which named the surface and answered neither of the two
- * questions a reader brings to it: how much, and since when. "Since you were last here" is the
- * honest anchor because it is the one the ledger actually keeps -- a set of transaction files
- * this reader has seen, not a clock reading and not a sequence number.
+ * "Since you were last here" is the honest anchor because it is the one the ledger actually keeps
+ * -- a set of transaction files this reader has seen, not a clock reading and not a sequence
+ * number. It used to be a sentence at the top of the pane and a bare copper hairline three
+ * hundred pixels down it, and the two were never in the same glance: the sentence said HOW MUCH
+ * was new, the rule said WHERE it stopped, and the reader had to hold one while finding the
+ * other. A heading does both, and does it where the rows change meaning.
+ *
+ * The second heading is not decoration either. Without it the rows below the rule belong to no
+ * stated group, so the rule reads as a divider whose bottom half is unnamed.
  */
-const Summary = ({ since, total }: {
+const Boundary = ({ since }: {
   readonly since: { readonly acts: number; readonly hands: number };
-  readonly total: number;
 }) => (
+  <li className="changes-band" data-band="since">
+    <span className="changes-band-label">Since you were last here</span>
+    <span className="changes-band-count">
+      {since.acts} {since.acts === 1 ? "act" : "acts"}
+      {", "}
+      {since.hands} {since.hands === 1 ? "hand" : "hands"}
+    </span>
+  </li>
+);
+
+const Earlier = () => (
+  <li className="changes-band" data-band="earlier">
+    <span className="changes-band-label">Earlier</span>
+  </li>
+);
+
+/**
+ * NOTHING NEW IS STILL AN ANSWER, and it needs a different shape from the bands.
+ *
+ * A band is a heading over a group of rows. With nothing new there is no group to head, and a
+ * band reading "Nothing new since you were last here" would sit above every row in the record,
+ * claiming them all as news. So the empty case stays a sentence -- which is what it is.
+ */
+const NothingNew = ({ total }: { readonly total: number }) => (
   <p className="changes-since">
-    {since.acts === 0
-      ? <>Nothing new since you were last here — {total} {total === 1 ? "act" : "acts"} in all.</>
-      : <>
-          Since you were last here — <strong>{since.acts} {since.acts === 1 ? "act" : "acts"}</strong>
-          {", "}
-          {since.hands} {since.hands === 1 ? "hand" : "hands"}.
-        </>}
+    Nothing new since you were last here — {total} {total === 1 ? "act" : "acts"} in all.
   </p>
 );
 
@@ -394,12 +416,6 @@ export const ChangesPane = ({ state, handlers }: {
           `[back] Title [close]` once for every root and every depth. A root that draws its own is
           the per-root header logic the three-pane design exists to delete, and
           `pane-stack.test.ts` reddens when the three roots stop producing an identical shape. */}
-      {/* ACTS, not rows. The cards below count acts ("4 revisions"); a header counting groups
-          above them made two true numbers read as a contradiction -- see `ChangesView.since`. */}
-      <Summary
-        since={state.since}
-        total={state.groups.reduce((sum, group) => sum + group.acts.length, 0)}
-      />
       {state.scope !== null && (
         <p className="changes-scope" data-handle={state.scope}>
           Showing {state.scopeLabel ?? "one block"} — {state.groups.length} {state.groups.length === 1 ? "act" : "acts"}
@@ -407,10 +423,16 @@ export const ChangesPane = ({ state, handlers }: {
           <button type="button" className="changes-scope-clear" onClick={handlers.onClearScope}>show all</button>
         </p>
       )}
+      {state.since.acts === 0 && state.groups.length > 0 && <NothingNew
+        total={state.groups.reduce((sum, group) => sum + group.acts.length, 0)}
+      />}
       {state.groups.length === 0
         ? <p className="changes-empty">nothing has happened here yet</p>
         : (
           <ol className="changes-list">
+            {/* Only when there IS something new. A band saying "0 acts, 0 hands" is a heading for
+                an empty group, which is worse than the sentence it replaced. */}
+            {state.since.acts > 0 && <Boundary since={state.since} />}
             {/* The key belongs on the MAPPED element -- the Fragment -- not on a child inside
                 it. A keyless fragment in a `.map` reconciles by position, which is exactly wrong
                 for a list whose head grows as new acts arrive. */}
@@ -440,13 +462,24 @@ export const ChangesPane = ({ state, handlers }: {
                     onSelect={handlers.onSelect}
                     onToggleExpand={handlers.onToggleExpand}
                   />
-                  {boundary === index && <li className="changes-last-read" aria-label="where you were last" />}
+                  {boundary === index && <Earlier />}
                 </Fragment>
               );
             })}
           </ol>
         )}
-      <p className="changes-footnote">Ordered by arrival. Times are the writer's own claim.</p>
+      {/* ACTS, not rows. The cards count acts ("4 revisions"); a header counting GROUPS made two
+          true numbers read as a contradiction -- see `ChangesView.since`. It sits at the foot
+          because it is the scale of the whole record, which is context rather than news. */}
+      <p className="changes-footnote">
+        {(() => {
+          const acts = state.groups.reduce((sum, group) => sum + group.acts.length, 0);
+          const seats = new Set(state.groups.map((group) => group.seat)).size;
+          return `${acts} ${acts === 1 ? "act" : "acts"} in this record, by ${seats} ${seats === 1 ? "seat" : "seats"}.`;
+        })()}
+        <br />
+        Ordered by arrival. Times are the writer's own claim.
+      </p>
     </div>
   );
 };

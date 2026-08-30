@@ -24,6 +24,16 @@ export interface ShelfDocument {
   readonly path: string;
   /** The configured root that owns this document. Empty only when talking to an older server. */
   readonly root: string;
+  /**
+   * When this record last changed, as the server saw it. ISO-8601, or absent.
+   *
+   * NOT A CLAIM, and that is the difference from every other time this app shows. A transaction's
+   * `meta` time is whatever clock the writer felt like carrying and nothing verifies it, which is
+   * why `formatClaimedTime` says "time unclaimed" rather than filling the gap. This one is the
+   * server's own observation of its own filesystem, so it can be ordered on and stated plainly.
+   * Absent when talking to a server older than the field.
+   */
+  readonly active?: string;
 }
 
 export interface DocumentsAnswer {
@@ -119,6 +129,7 @@ interface WireShelfDocument {
   readonly path: string;
   /** Optional for a live server from before grouped navigation shipped. */
   readonly root?: string;
+  readonly active?: string;
 }
 
 const isDocument = (value: unknown): value is WireShelfDocument =>
@@ -126,7 +137,9 @@ const isDocument = (value: unknown): value is WireShelfDocument =>
   && typeof (value as { name?: unknown }).name === "string"
   && typeof (value as { path?: unknown }).path === "string"
   && ((value as { root?: unknown }).root === undefined
-    || typeof (value as { root?: unknown }).root === "string");
+    || typeof (value as { root?: unknown }).root === "string")
+  && ((value as { active?: unknown }).active === undefined
+    || typeof (value as { active?: unknown }).active === "string");
 
 const messageOf = (thrown: unknown): string =>
   thrown instanceof Error ? thrown.message : String(thrown);
@@ -220,6 +233,7 @@ export const fetchDocuments = async (
       name: doc.name,
       path: doc.path,
       root: doc.root ?? rootFor(doc.path, roots),
+      ...(doc.active === undefined ? {} : { active: doc.active }),
     })),
   };
 };
@@ -244,4 +258,44 @@ export const currentDocumentName = (pathname: string): string | null => {
   } catch {
     return null;
   }
+};
+
+/**
+ * How long ago a record last changed, as a COLUMN rather than a sentence.
+ *
+ * "2h", "4d", "18d" -- no "ago", because every row says it and a word repeated down a column is
+ * a word nobody reads twice. Past a year it names the year, which is the point at which the
+ * count stops meaning anything.
+ *
+ * An absent or unreadable stamp returns the empty string, not a dash and not "unknown": the
+ * column simply has nothing in it for that row, which is the truth and takes no space saying so.
+ */
+export const shelfAge = (active: string | undefined, now: number = Date.now()): string => {
+  if (active === undefined) return "";
+  const at = Date.parse(active);
+  if (Number.isNaN(at)) return "";
+  const delta = Math.max(0, now - at);
+  const minute = 60_000, hour = 60 * minute, day = 24 * hour;
+  if (delta < minute) return "now";
+  if (delta < hour) return `${Math.floor(delta / minute)}m`;
+  if (delta < day) return `${Math.floor(delta / hour)}h`;
+  if (delta < 365 * day) return `${Math.floor(delta / day)}d`;
+  return String(new Date(at).getUTCFullYear());
+};
+
+/**
+ * The shelf in the order a reader actually wants it: whatever moved most recently, first.
+ *
+ * ORDER IS NOT GROUPING. This sorts; it does not fold rows into roots. A record with no stamp
+ * sorts to the bottom rather than to the top -- an unknown time is not "just now", and treating
+ * it as one would put the least-known rows where the most-recent ones belong. Ties fall back to
+ * name so the order is total and a repaint cannot reshuffle equal rows.
+ */
+export const byActivity = (docs: readonly ShelfDocument[]): readonly ShelfDocument[] => {
+  const at = (doc: ShelfDocument): number => {
+    if (doc.active === undefined) return -Infinity;
+    const parsed = Date.parse(doc.active);
+    return Number.isNaN(parsed) ? -Infinity : parsed;
+  };
+  return [...docs].sort((a, b) => at(b) - at(a) || a.name.localeCompare(b.name));
 };

@@ -15,6 +15,7 @@
 // pane that LOOKS right to `querySelector` and is wrong to a reader; every gate that could pass
 // on a doubled tree counts instead of asking.
 import { describe, expect, test } from "vitest";
+import { act } from "preact/test-utils";
 import type { ShelfDocument } from "./documents.ts";
 import {
   clearDocumentsPane,
@@ -38,6 +39,7 @@ const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => 
   ...(over.search === undefined ? {} : { search: over.search }),
   ...(over.onBack === undefined ? {} : { onBack: over.onBack }),
   ...(over.error === undefined ? {} : { error: over.error }),
+  ...(over.now === undefined ? {} : { now: over.now }),
 });
 
 /** A left pane with something already in it, because that is what the real one has. */
@@ -89,8 +91,20 @@ describe("the host", () => {
 });
 
 describe("the rows", () => {
-  test("documents are grouped under the configured roots that own them", () => {
+  // BY ACTIVITY IS THE DEFAULT NOW, and folders are the alternative rather than the other way
+  // round: a shelf grouped by configured root answers "where does this live", which a reader
+  // already knows, while the order they came for is "what has moved". The folder view is one
+  // click away and is not deleted -- provenance is what tells two records with a short name
+  // apart -- so this gate still owns it, and reaches it the way a reader does.
+  const groupByFolder = (host: HTMLElement): void => {
+    act(() => { host.querySelector<HTMLButtonElement>(".documents-band-toggle")!.click(); });
+  };
+
+  test("documents can be grouped under the configured roots that own them", () => {
     const { host } = paint();
+    expect(host.querySelectorAll(".documents-group"), "activity order is flat").toHaveLength(0);
+
+    groupByFolder(host);
     const groups = [...host.querySelectorAll<HTMLElement>(".documents-group")];
     expect(groups).toHaveLength(2);
     expect(groups.map((group) => group.querySelector(".documents-root")?.textContent)).toEqual([
@@ -99,6 +113,55 @@ describe("the rows", () => {
     ]);
     expect(groups.map((group) => [...group.querySelectorAll(".documents-row")].map((row) => row.textContent)))
       .toEqual([["margin", "notes/margin"], ["roadmap"]]);
+  });
+
+  // ---- what has moved, and how long ago ------------------------------------------------------
+  //
+  // The shelf listed names in the order the server happened to return them. A reader opening it
+  // is asking "what has moved", and a name alone cannot answer -- so the list was a directory
+  // when it wanted to be a feed.
+  test("the shelf leads with whatever moved most recently", () => {
+    const { host } = paint({ docs: [
+      { name: "old", path: "/tmp/old.zettel", root: "/tmp", active: "2026-08-02T09:00:00.000Z" },
+      { name: "fresh", path: "/tmp/fresh.zettel", root: "/tmp", active: "2026-08-30T09:00:00.000Z" },
+      { name: "middling", path: "/tmp/mid.zettel", root: "/tmp", active: "2026-08-28T09:00:00.000Z" },
+    ] });
+    expect(rows(host).map((row) => row.querySelector(".documents-row-name")?.textContent))
+      .toEqual(["fresh", "middling", "old"]);
+  });
+
+  test("a record the server said nothing about sinks, rather than floating to the top", () => {
+    // An unknown time is not "just now". Sorting an absent stamp as the present would put the
+    // least-known rows exactly where the most-recent ones belong.
+    const { host } = paint({ docs: [
+      { name: "unstamped", path: "/tmp/u.zettel", root: "/tmp" },
+      { name: "stamped", path: "/tmp/s.zettel", root: "/tmp", active: "2026-08-02T09:00:00.000Z" },
+    ] });
+    expect(rows(host).map((row) => row.querySelector(".documents-row-name")?.textContent))
+      .toEqual(["stamped", "unstamped"]);
+    expect(rows(host)[1]!.querySelector(".documents-row-age"), "and says nothing rather than a dash")
+      .toBeNull();
+  });
+
+  test("the age is a column, not a sentence", () => {
+    const now = Date.parse("2026-08-30T12:00:00.000Z");
+    const { host } = paint({
+      now,
+      docs: [
+        { name: "hours", path: "/tmp/h.zettel", root: "/tmp", active: "2026-08-30T10:00:00.000Z" },
+        { name: "days", path: "/tmp/d.zettel", root: "/tmp", active: "2026-08-26T12:00:00.000Z" },
+      ],
+    });
+    // No "ago": every row would say it, and a word repeated down a column is one nobody reads.
+    expect(rows(host).map((row) => row.querySelector(".documents-row-age")?.textContent))
+      .toEqual(["2h", "4d"]);
+  });
+
+  test("the foot says how big the shelf is, counted off the whole list", () => {
+    const { host } = paint();
+    const foot = host.querySelector(".documents-footnote")?.textContent?.replace(/\s+/g, " ") ?? "";
+    expect(foot).toContain("3 documents on this server");
+    expect(foot).toContain("2 folders");
   });
 
   test("the drawer uses the same back-title header grammar as the rest of Newsprint", () => {
@@ -128,10 +191,12 @@ describe("the rows", () => {
         { name: "/Users/j/deep/margin", path: "/Users/j/deep/margin.zettel", root: "/Users/j" },
       ],
     });
+    // Ordered by activity, and neither of these carries a stamp -- so they fall to the name
+    // tiebreak, which is what keeps the order total and a repaint from reshuffling them.
     const links = [...host.querySelectorAll<HTMLAnchorElement>("a.documents-row")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
-      "/my%20notes/",
       "/Users/j/deep/margin/",
+      "/my%20notes/",
     ]);
     for (const link of links) {
       expect(link.getAttribute("href")!.startsWith("//"), "no protocol-relative row").toBe(false);
@@ -144,7 +209,10 @@ describe("the rows", () => {
 
     const current = [...host.querySelectorAll<HTMLElement>(".documents-row.is-current")];
     expect(current, "exactly one row is current").toHaveLength(1);
-    expect(current[0]!.textContent).toBe("roadmap");
+    expect(current[0]!.querySelector(".documents-row-name")?.textContent).toBe("roadmap");
+    // "reading" occupies the column where every other row says how long ago it moved. It is not
+    // a duration and must not be formatted as one.
+    expect(current[0]!.querySelector(".documents-row-age")?.textContent).toBe("reading");
     expect(current[0]!.getAttribute("aria-current")).toBe("page");
     // A link to the page you are on is a reload dressed as navigation. The tag is the assertion:
     // `pointer-events: none` in a stylesheet would still leave a followable anchor for the
@@ -185,15 +253,16 @@ describe("Quick Find", () => {
     return input;
   };
 
-  test("the document browser is a labelled combobox and an empty query keeps the grouped shelf", () => {
+  test("the document browser is a labelled combobox and an empty query keeps the whole shelf", () => {
     const { host } = paint();
     const input = host.querySelector<HTMLInputElement>(".documents-query");
     expect(input).not.toBeNull();
     expect(input!.getAttribute("role")).toBe("combobox");
     expect(input!.getAttribute("aria-label")).toBe("Quick find a document");
     expect(input!.getAttribute("aria-controls")).toBe("documents-results");
-    expect(host.querySelectorAll(".documents-group")).toHaveLength(2);
-    expect(rows(host).map((row) => row.textContent?.trim())).toEqual(["margin", "notes/margin", "roadmap"]);
+    expect(host.querySelectorAll(".documents-group"), "the resting shelf is flat").toHaveLength(0);
+    expect(rows(host).map((row) => row.querySelector(".documents-row-name")?.textContent))
+      .toEqual(["margin", "notes/margin", "roadmap"]);
   });
 
   test("typing filters into one ranked result list without replacing anchors with buttons", async () => {
@@ -344,8 +413,11 @@ test("every row carries the query this page was opened with", () => {
     search: "?as=julian",
   });
 
+  // Ordered by activity; neither fixture carries a stamp, so the name tiebreak decides and
+  // `notes/margin` leads. The property under test is the QUERY on each href, which order does
+  // not touch.
   expect([...host.querySelectorAll<HTMLAnchorElement>("a.documents-row")].map((a) => a.getAttribute("href")))
-    .toEqual(["/other/?as=julian", "/notes/margin/?as=julian"]);
+    .toEqual(["/notes/margin/?as=julian", "/other/?as=julian"]);
 });
 
 test("with no query there is nothing to carry, and no stray question mark", () => {
