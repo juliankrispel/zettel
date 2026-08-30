@@ -417,12 +417,12 @@ describe("the pane's surfaces are told apart by tone", () => {
 
 // ---- the resting composer is drawn, not filled -------------------------------------------------
 //
-// The field's resting box is deliberate: it "must read as a door rather than loose placeholder
-// copy", supplying a click target, a vertical centre and a hover response. What was wrong was the
-// FILL -- a grey wash that, against a raised dock, read as a slab bolted inside a panel. An
-// outline says the same three things and adds no third surface to a pane whose point is having
-// one. This pins the affordance and the absence of the wash together, because deleting the box to
-// chase the design would have been the easy wrong fix.
+// The field's resting state must read as a DOOR rather than loose placeholder copy: a click
+// target, a vertical centre, a hover response. That requirement never changed. The walls did,
+// twice -- a fill first, then an outline -- and both were wrong for the same reason, which is
+// that they put a third surface inside a pane whose whole argument is having one. This pins the
+// affordance and the absence of the walls together, because deleting the box AND its affordance
+// is one keystroke away from deleting only the box.
 test("the resting reply field keeps its target and has no walls at all", () => {
   const rule = /^#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
   expect(rule, "the resting field needs its own rule").not.toBe("");
@@ -432,6 +432,30 @@ test("the resting reply field keeps its target and has no walls at all", () => {
   expect(rule, "still a target to be clicked").toMatch(/min-height:/);
   expect(rule, "no surface of its own").toMatch(/background:\s*transparent/);
   expect(rule, "and no walls either").toMatch(/border:\s*none/);
+});
+
+// ---- the mark under the words ----------------------------------------------------------------
+//
+// An anchored passage was underlined at 1px, 0.16em below the baseline -- which is to say, exactly
+// like a hyperlink, and close enough that descenders cut through it. Two different things were
+// drawn identically, and the more important of the two was the one that lost.
+test("an anchored passage is marked by a pen, not by a link's hairline", () => {
+  const rule = /^\.zthread\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(rule, "the anchor's own rule").not.toBe("");
+
+  // Stated as numbers because the complaint was about magnitude, not about the mechanism: the
+  // mechanism was already an underline and already the right one.
+  expect(rule).toMatch(/text-decoration-thickness:\s*2px/);
+  expect(rule).toMatch(/text-underline-offset:\s*0\.3em/);
+  // Continuous under the words it is about. `skip-ink` is on by default, and a line that breaks
+  // around every descender is a dotted line pretending to be solid.
+  expect(rule).toMatch(/text-decoration-skip-ink:\s*none/);
+
+  // The active anchor has to stay a step above a resting one, and "2px" was that step until the
+  // resting mark became 2px itself. A gate that only pinned the resting value would have let the
+  // two silently converge.
+  const active = /^\.zthread\.zthread-active\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(active).toMatch(/text-decoration-thickness:\s*3px/);
 });
 
 test("an empty thread's selected anchor takes no side's colour", () => {

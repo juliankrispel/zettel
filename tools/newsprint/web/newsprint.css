@@ -495,7 +495,6 @@ header#masthead {
    list into readable titles below -- no second widget, count, or heading. An explicit reader
    collapse is different from that responsive compact form: collapse removes the outline. */
 #contents[hidden] { display: none; }
-body.is-left-collapsed #contents { display: none; }
 #contents {
   position: sticky;
   /* Sticky WITHIN the document's own scroller now: `body` reserves the masthead's height, so this
@@ -521,7 +520,7 @@ body.is-left-collapsed #contents { display: none; }
 .contents-list {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 0.34rem;
   width: 100%;
   overflow: visible;
@@ -535,6 +534,7 @@ body.is-left-collapsed #contents { display: none; }
   width: 100%;
   margin: 0;
 }
+body.is-left-collapsed .contents-item { padding-right: 1rem; }
 .contents-link {
   position: relative;
   display: block;
@@ -550,11 +550,16 @@ body.is-left-collapsed #contents { display: none; }
   font-family: inherit;
   text-decoration: none;
 }
+/* THE TICKS HANG FROM ONE EDGE, and depth shortens them.
+   They used to be right-aligned, so a level-3 heading's tick started further right and ended in
+   the same place -- indentation read as the line moving rather than as the line getting shorter,
+   and with the left ends ragged there was no column for the eye to run down. Left-aligned, a
+   deeper heading is visibly a smaller mark on the same shelf. */
 .contents-link::before {
   content: "";
   position: absolute;
   top: 50%;
-  right: 0;
+  left: 0;
   width: 100%;
   height: 2px;
   background: rgb(var(--ink-soft-rgb) / 0.38);
@@ -2179,8 +2184,15 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 .zthread {
   text-decoration: underline;
   text-decoration-color: rgb(var(--accent-rgb) / 0.4);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.16em;
+  /* A MARK, NOT A HAIRLINE. At 1px and 0.16em this was indistinguishable from the underline any
+     link on the page draws, and it sat close enough to the baseline to collide with descenders --
+     a `g` or a `p` cut the line it was supposed to be under. Two pixels reads as somebody's pen
+     rather than a hyperlink, and 0.3em clears the descenders so the line stays continuous under
+     the words it is about. Set in `em` so it tracks the fluid type scale rather than drifting
+     away from the prose as the window widens. */
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.3em;
+  text-decoration-skip-ink: none;
 }
 
 /* D1 (spec §5): the OPEN thread's own anchor, distinguished from an ordinary anchored span --
@@ -2189,7 +2201,8 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
    painted through the decorations pipeline -- see that module's own doc comment for why. */
 .zthread.zthread-active {
   text-decoration-color: rgb(var(--accent-rgb) / 0.92);
-  text-decoration-thickness: 2px;
+  /* Still a step above the resting mark, which is now itself 2px. */
+  text-decoration-thickness: 3px;
   background: rgb(var(--accent-strong-rgb) / 0.14);
   border-radius: 0.12em;
   box-shadow: 0 0 0 0.08em rgb(var(--accent-strong-rgb) / 0.08);
@@ -2536,6 +2549,9 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
    See the step-not-taper note on `--right-reserve` below for why this is not a `min()`. */
 body {
   --contents-compact-width: 1.5rem;
+  /* The reader's fold, which is a different thing from the viewport's -- see the note on
+     `body.is-left-collapsed`. Wide enough for a tick and the activity dot beside it. */
+  --contents-collapsed-width: 4.5rem;
   /* Responsively compact by default; the reader's own width once there is a lane for it and they
      have not removed it (the `@media (min-width: 72rem)` block). */
   --left-outline-width: var(--contents-compact-width);
@@ -2549,10 +2565,49 @@ body {
   padding-left: var(--left-reserve);
   transition: padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-/* COLLAPSED MEANS ABSENT. The responsive miniature above is useful when the viewport decides
-   there is no title lane; it is not what the reader asked for when they explicitly folded the
-   pane. Zero the geometry as well as the paint so the document gets every pixel back. */
-body.is-left-collapsed { --left-outline-width: 0px; }
+/* COLLAPSED MEANS SMALL, NOT ABSENT -- and it used to mean absent, which cost the reader the one
+   thing the outline is for.
+   Folding was `--left-outline-width: 0px` plus `display: none`, so the whole rail went and the
+   only thing left on that edge was the chevron that would bring it back. A reader who folds the
+   outline has not stopped wanting to know that section four is waiting on them; they have stopped
+   wanting to read seven titles while they write. So the fold keeps the MINIATURE -- one tick per
+   heading, the activity dot beside it -- and drops only the words.
+   Its own width, deliberately not `--contents-compact-width`: the responsive miniature is a
+   verdict the viewport reaches at a width where every pixel of the lane is contested, and this is
+   a choice a reader makes at a width where it is not. 4.5rem buys ticks you can tell apart and a
+   lane for the dot; the compact form's 1.5rem buys neither, and cannot afford them. */
+body.is-left-collapsed {
+  --left-outline-width: var(--contents-collapsed-width);
+}
+/* The tick lane's own edge. Only drawn where there IS a rail -- `#contents-resize` covers the
+   expanded case and draws nothing until hovered, which left the folded rail floating against the
+   page with no edge at all. */
+body.is-left-collapsed #contents::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--masthead-height, 3.25rem) * -1);
+  bottom: 0;
+  right: calc(var(--zattrib-gap) * -1 - 1.4rem + var(--contents-collapsed-width) - 0.35rem);
+  width: 1px;
+  height: 100dvh;
+  background: rgb(var(--ink-soft-rgb) / 0.16);
+}
+/* The chevron belongs at the head of the ticks it folds, not floating past their right edge.
+   The general rule parks it just inside the outline's right edge, which is correct while the
+   outline is wide and wrong once it is a 4.5rem strip. */
+body.is-left-collapsed #contents-toggle { left: 0.85rem; }
+/* Dots in the folded rail, and only there: the responsive miniature has no lane to put one in.
+   The COUNT stays hidden -- two digits do not fit beside a tick, and the dot already says the
+   thing a folded reader needs, which is that there is something here. */
+body.is-left-collapsed .contents-link-activity {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 0.34rem);
+  display: flex;
+  flex: none;
+  transform: translateY(-50%);
+}
+body.is-left-collapsed .contents-link-count { display: none; }
 /* A STEP, NOT A TAPER, and the difference is a defect I shipped for one run.
    Written as `min(paneWidth, spaceLeft)` the reservation SHRANK as the window narrowed while the
    pane kept its own width -- so at 760px the page reserved 344px for a 352px pane and the prose
