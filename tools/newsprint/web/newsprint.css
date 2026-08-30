@@ -4314,3 +4314,63 @@ body.is-resizing-composer {
 /* No narrow-viewport rule for the Notifications root: `#pane` already becomes a full-width
    overlay below 759px, and the root is inside it. That is one of the quieter wins of folding a
    popover into the pane -- a floating layer needs its own answer at every width. */
+
+/* THE MARGIN QUESTION CARD (margin-questions spec §5; CLI 0.54.0). The renderer shipped the DOM
+   contract -- .margin-option rows with a Choose tap each, a Recommended label, the ruling line
+   and its honesty drift -- and the structural gates all passed while the classes had no rules at
+   all: options rendered as bare prose with browser-default buttons jammed against the text.
+   These rules are the card's whole visual existence; the tap/ruling MACHINERY lives in
+   reply-render.ts + writes.ts and none of it changes here. Same register as the composer: the
+   talk face, hairline rgb(var(--ink-rgb)) borders, 3px radii. */
+.margin-option {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  margin: 0.4rem 0;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid rgb(var(--ink-rgb) / 0.16);
+  border-radius: 3px;
+  font-family: var(--font-talk);
+}
+/* The option's text arrives as blockToHtml's own paragraph INSIDE the row; it is the flexing
+   column, and its outer margins would fight the row's padding. */
+.margin-option > p { margin: 0; flex: 1 1 auto; }
+.margin-option-recommended {
+  font-size: 0.62rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgb(var(--ink-rgb) / 0.62);
+  white-space: nowrap;
+  align-self: center;
+}
+.margin-option-tap {
+  border: 1px solid rgb(var(--ink-rgb) / 0.28);
+  border-radius: 3px;
+  background: transparent;
+  font-family: var(--font-talk);
+  font-size: 0.74rem;
+  color: var(--ink);
+  cursor: pointer;
+  padding: 0.22rem 0.55rem;
+  white-space: nowrap;
+  align-self: center;
+  transition: background-color 120ms ease;
+}
+.margin-option-tap:hover { background: rgb(var(--ink-rgb) / 0.06); }
+.margin-option-tap:focus-visible { outline: none; border-color: rgb(var(--accent-rgb) / 0.45); }
+/* A decided card's rows keep the frame but lost their taps -- the quieter border says settled. */
+.margin-ruling {
+  margin: 0.4rem 0 0.1rem;
+  font-family: var(--font-talk);
+  font-style: italic;
+}
+/* The honesty notice (spec §4's testimony): quiet, never alarming -- the record is being
+   truthful, not failing. */
+.margin-ruling-drift {
+  display: block;
+  font-family: var(--font-talk);
+  font-size: 0.74rem;
+  font-style: italic;
+  color: rgb(var(--ink-rgb) / 0.6);
+  margin-top: 0.1rem;
+}
