@@ -12,10 +12,16 @@ import { defaultStateDir } from "./discovery.ts";
 // `at` is a caller-supplied argument here, never `Date.now()` read inside this module: a workflow
 // that replays registrations must be able to pass the ORIGINAL timestamp, not the replay's.
 //
-// `zettel watch --session <url>` is the only writer (claim time, and every re-arm -- the natural
-// heartbeat, without building one). This module is pure state-file plumbing underneath that verb;
-// it does not itself validate a URL's shape -- that refusal belongs to the caller, before this
-// module is ever reached (§5's "refuse before connecting").
+// THIS STORE CURRENTLY HAS NO WRITER, DELIBERATELY. `zettel watch --session <url>` was the first
+// one and was CUT (see the revert): a flag can only serve sessions that run a CLI, which is the
+// population the harness already addresses by name -- while the sessions this registry exists for
+// (ChatGPT, Claude cowork, anything reaching a hosted MCP) run no CLI and could never write here.
+// Registration belongs to the MCP door, which is the one place that learns a seat's client
+// identity as a side effect of that seat actually writing. Until that lands, `zettel sessions`
+// reads an empty registry and says so.
+//
+// This module is pure state-file plumbing: it does not validate a URL's shape, because that
+// refusal belongs to whichever door eventually writes here, before this module is reached.
 
 const SESSIONS_FILE = "sessions.json";
 
@@ -105,14 +111,13 @@ const serialize = (rows: readonly SessionRow[]): string => `${JSON.stringify(row
  * (replace-the-whole-file, nothing to merge), this file holds one row per seat, so there is a
  * merge step for two writers to race over.
  *
- * The design accepts this rather than adding locking, because the loss self-heals: the renudge
- * spec's re-arm heartbeat re-registers a seat's session on every re-claim (§2, "and re-registers
- * on every re-arm -- the natural heartbeat, without building one"), so a row a race dropped is
- * written again at the seat's next re-arm rather than staying lost. And the direction of the
- * failure is the safe one -- a lost update means a seat's session link is briefly stale or
- * missing, which is the same "over-ring is cheap, under-ring loses work silently" asymmetry §3
- * argues for the nudge path: a missed registration costs nothing but a slightly late link, never
- * a silently dropped mention.
+ * The design accepts this rather than adding locking, because the loss self-heals by the shape of
+ * the writer that will land here: the MCP door re-registers a seat on EVERY write that seat makes,
+ * so a row a race dropped is rewritten the next time that session does anything at all. (The
+ * original justification named `watch --session`'s re-arm heartbeat; that writer was cut, and the
+ * door's per-write registration replaces it with a strictly more frequent one.) The direction of
+ * the failure is the safe one either way -- a lost update means a seat's session link is briefly
+ * stale or missing, never a silently dropped mention.
  */
 export const registerSession = (
   seat: string,

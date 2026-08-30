@@ -1,191 +1,143 @@
-# Renudge — the doorbell rings again, and the seat has an address
+# Renudge — you cannot wake a sleeping session, so tell it when it wakes
 
-*Design doc, 2026-08-30. Ruled into existence by the first margin-question card
-ever ticked: the question "Which shape should renudge take?" was posed by
-`zettel_ask {thread}` into the `testing-colophon` record's main thread, and
-Julian's tap (ruling turn `reply=579.anVsaWFu`) chose **"Both, layered: link
-when a session is registered, summon when none is."** That ruling is this
-spec's founding input. Builds on the agent hub
-(`docs/superpowers/specs/2026-08-29-kasten-agent-hub-design.md` — the wake,
-`runners.json`, `decideDispatch`/`postWake`, and the law that the record is
-the queue and the wake only a doorbell), the seat-watch presence machinery
-(`docs/superpowers/specs/2026-07-26-zettel-watch-design.md`), and the margin
-questions slice (CLI 0.54.x) whose card carried the ruling.*
+*Design doc, 2026-08-30, **rewritten** the same evening after research killed its
+first premise. Founded on the first margin-question card ever ticked
+(`testing-colophon`, ruling turn `reply=579.anVsaWFu`): "Both, layered: link when
+a session is registered, summon when none is." Then corrected twice by the
+operator — first that the target is **chat sessions** (ChatGPT, Claude cowork)
+reached through a **hosted MCP**, which have no watch mechanism at all; then by
+a research spike (`research-chatgpt-push.md`, `research-claude-push.md`) that
+settled whether such a session can be pushed to. It cannot. This document is
+what survives that finding.*
 
 ## 0. The spine, in one sentence
 
-Every seat carries an address or a bell: a session that holds (or last held)
-the seat **registers a session URL** host-side, and the seat's chip offers
-*open the session*; a seat with no registration but a matching runner offers
-*nudge*, which **re-sends the existing wake** for that seat's newest
-unanswered mention — transport only, nothing written to the record, resting
-entirely on the hub's own law that re-sent identical wakes dedupe at the
-runner.
+**No server can make a chat session speak** — so renudge is three honest things
+instead of one dishonest one: the **door** tells a session what is owed to it the
+moment it next acts, a **link** takes the human to a session that has to be
+spoken to, and the **hub** spawns a fresh agent when the work must happen with
+nobody present.
 
-## 1. The scene to make boring
+## 1. The finding that shaped this (evidence, not assumption)
 
-A mention for `cc/some-agent` has sat unanswered for twenty minutes — its
-watcher died with a laptop lid, or its wake was dropped, which the hub spec
-says is safe precisely because something like this exists. Julian opens the
-thread. The seat's chip knows one of two things:
+Both surfaces were researched against primary sources on 2026-08-30:
 
-- **The seat has an address.** A session registered
-  `https://claude.ai/code/session_…` when it claimed the seat. The chip
-  offers *Open session*; Julian lands in that session and says "the thread is
-  waiting." Renudge by reopening — the human half of the layered ruling.
-- **The seat has no address, but a runner answers for its prefix.** The chip
-  offers *Nudge*. One click re-POSTs the wake for the seat's newest
-  unanswered mention to the runner `runners.json` names — the same envelope
-  the original landing dispatched, byte-identical, which the runner's own
-  dedup contract makes safe to send twice and its in-flight guard makes safe
-  to send while a spawn is already running. The record gains nothing;
-  the doorbell just rings again.
+- **The MCP spec (revision 2026-07-28) deprecated `sampling`** — the one genuine
+  server→model channel — and permits push only while a client holds an open
+  stream. No revision has ever had a mechanism to wake a disconnected client.
+- **ChatGPT** tears its MCP session down per tool call (~1s lifetime), holds no
+  connection between turns, declares neither sampling nor elicitation, and its
+  one working async path (event-triggered Tasks) is hard-scoped to OpenAI's own
+  connectors. There is no socket to push down when nobody is typing.
+- **Claude.ai and Claude Desktop** declare neither sampling nor elicitation.
+  Claude Code adds elicitation but mid-call only — which presupposes a human
+  already started something.
+- **The decisive detail**: Claude Code's client *receives* server notifications
+  while idle and **never injects them into the model's context**. The bytes
+  arrive; nobody reads them. Delivery is not attention — the same law this
+  project met in a held seat that never polled, and in a runner that remembered
+  *acted* instead of *answered*.
+- **Both vendors' async paths spawn a NEW session** (OpenAI Tasks, Claude Code
+  Routines). Neither wakes an existing one. The industry converged from both
+  directions on the same answer: **you can spawn, you cannot wake.**
 
-Neither affordance can lose anything: the record was always the queue, and
-both arms only change *who walks over to read it*.
+Design consequences, binding on everything below: no push arm, no delivery
+tiers, no sampling, and **no affordance may imply that a session has been made
+to answer**.
 
-## 2. The registry — a seat's last known session
+## 2. The door carries the work — the only channel that exists
 
-- **Where:** `sessions.json` in the zettel STATE directory (beside
-  `server.json`, the discovery note — precedent: runtime facts live in state,
-  operator configuration in config). Machine-local, never inside any record —
-  a session URL is transport, and transport never enters a Doc.
-- **Shape:** `[ { "seat": "cc/foo", "url": "https://…", "at": <ms> } ]` —
-  one row per seat, last writer wins, **never auto-expired**: the ruling says
-  "holds or last held," and a dead-but-resumable session is exactly what the
-  link is for. `at` is testimony for the UI ("registered 2h ago"), never a
-  decider.
-- **Who writes:** `zettel watch` grows `--session <url>`: a session that
-  claims a seat AND knows its own address registers it at claim time (and
-  re-registers on every re-arm — the natural heartbeat, without building
-  one). Writing is a whole-file read-modify-write under the same
-  single-writer discipline the discovery note uses. No other verb writes it.
-- **Who reads:** the host, live per request (the `runnersNow()` pattern — an
-  edited file takes effect on the next read, no restart), served to the page
-  as part of the roster surface (§4). The CLI can print it
-  (`zettel sessions`, a trivial reader — included because a registry nobody
-  can inspect is a registry nobody trusts).
+When a seat acts through the MCP door — any tool, read or write — and that seat
+has unanswered mentions in that record, the tool's response carries a notice:
 
-## 3. The nudge — transport, not content
+```
+⚠ 2 unanswered in testing-colophon — newest: julian, "can you look at §3?" (reply=…)
+```
 
-`POST /<record>/nudge` with `{ "seat": "cc/foo" }` on the record's butler
-routes:
+- **Derived, never stored.** The notice is computed from the record with the
+  same machinery `read --unanswered` already trusts. No new state, no flags to
+  clear, no queue to drift from the truth. The record remains the queue.
+- **Only when something is owed.** A response with nothing pending says nothing.
+  Silence carrying no information is the correct default, and a connector that
+  natters gets muted — which would cost the mechanism its only channel.
+- **It informs; it does not command.** The notice states what is owed and where.
+  Whether the session acts is the session's business, and a briefed agent acts.
+- **This needs no hosted MCP and no vendor cooperation.** It works today over
+  loopback for Claude Code, and it is *already waiting* the day a ChatGPT
+  connector first reaches a hosted zettel — which is the whole reason it is the
+  first thing built rather than the last.
 
-1. Derive the seat's **newest unanswered mention** in this record using the
-   same record-derived machinery `read --unanswered` already trusts — the
-   nudge never invents its own definition of "owed."
-2. Re-run `decideDispatch` for that mention's txn file, exactly as
-   `dispatchLanded` did when it first landed, and `postWake` the result —
-   fire-and-forget, bounded timeout, never awaited into the response beyond
-   "the POST was handed off."
-3. Write **nothing**. No txn, no mark, no claimed time. A nudge that worked
-   leaves no trace in the record, deliberately: the record is the queue and
-   the wake is only a doorbell (hub law, quoted, not re-derived).
+This does not wake a sleeping session. Nothing can. It makes the next thing the
+session does — however trivial, whatever its human typed — the moment it
+discovers the work itself, instead of the moment its human remembers to explain.
 
-**The dedupe correction (operator pin, load-bearing).** The hub runner as
-shipped remembers a wake it *acted on* in a map bounded by size, not
-lifetime — so a byte-identical nudge after a spawn that died unanswered is a
-**no-op**: nothing spawns, nothing answers, and the chip implied a ring that
-did nothing. That is suppression-by-memory one layer down: the map remembers
-*acted*, but **acted isn't answered**, and the truth of answered lives in the
-record, not in a runner's cache. This slice therefore corrects the runner's
-scope — no new machinery, record-is-truth licensing it:
+## 3. The registry — where a session lives, written by the door
 
-- **The dedupe map is an in-flight guard, not a ledger of the past.** An
-  entry exists only while its spawn is alive; it clears when the spawn
-  exits. A nudge during a live spawn correctly folds into it (unchanged); a
-  nudge after a dead one finds no entry and spawns fresh.
-- The costs are one-sided by design: **over-ringing** a seat whose mention
-  was already answered costs one cheap session that reads the record, finds
-  nothing unanswered, and exits — the record is the decider, so a spare ring
-  is pennies. **Under-ringing loses work silently**, the expensive class this
-  project has paid for four times.
-- So the safety sentence reads, corrected: the in-flight guard makes
-  re-sending safe *during* a spawn, and the map's exit-clearing makes it
-  *effective* after one.
+- **Where:** `sessions.json` in the state directory beside `server.json`.
+  Machine-local; transport never enters a Doc. Shipped (`sessions-state.ts`),
+  readable (`zettel sessions`).
+- **The writer is the MCP door, and only the door.** A seat that writes through
+  MCP reveals its client identity as a side effect; that is the one moment the
+  host can learn where a session lives. `zettel watch --session` was the first
+  attempt and was **cut**: a flag can only serve sessions that run a CLI — the
+  population the harness already addresses by name — while the sessions this
+  registry exists for run no CLI and could never have used it. Two writers to
+  one registry with different provenance was the second reason.
+- **The row grows with its writer, not before it.** Today `{seat, url, at}`;
+  what the door will actually know (client kind, MCP session identity) lands in
+  the same commit as the door that writes it. A shape designed ahead of its
+  writer is speculation.
 
-Refusals, whole-request, by name:
+## 4. The link, and the hub
 
-- No runner prefix matches the seat →
-  `nudge: no runner answers for "cc/foo" — see runners.json.`
-- Nothing unanswered for that seat here →
-  `nudge: nothing is owed to "cc/foo" in this record.`
-- The seat has a registered session → the nudge still fires if asked (the
-  layering chooses which affordance *leads*, not which is *forbidden* — a
-  registered session whose human is asleep still deserves a bell), but the
-  UI leads with the link (§4).
+- **The link** takes the human to a session that must be spoken to. It is not a
+  fallback for a failed push; it is the honest primary affordance for every
+  chat client, because §1 says there is nothing better.
+- **The hub** (shipped) spawns a fresh agent for work that must proceed with
+  nobody present. That is not "nudging the session" — it is hiring a stranger
+  who reads the record — and naming it precisely is the difference between a
+  user who understands what happened and one who wonders why the answer has no
+  memory of the conversation.
+- **The runner correction** (shipped this slice): a re-sent wake after its spawn
+  exited without answering now spawns again, where the old size-bounded
+  `acted` map suppressed it forever. Acted is not answered; the record decides.
 
-## 4. The surface — the chip chooses which affordance leads
+## 5. The surface, and its vocabulary
 
-The seat chips that already exist — the pane's worker avatars and turn
-bylines, the roster — gain one small menu, populated from the roster
-surface's registry+runner facts:
+The seat chip offers what is actually available for that seat's kind — a link
+when a session is registered, a spawn when a runner answers, nothing when
+neither. **The receipt says what happened and never more**: `rang cc/foo` for a
+spawn, and for the door-carried notice, nothing at all — because nothing was
+sent anywhere. No affordance says *notified*, *reached*, or *answered*. §1 is
+why: a word that implies attention where only delivery occurred is the exact
+lie this design exists to avoid telling.
 
-- Registered session → **Open session** leads (plain link, new tab).
-- No registration, runner match → **Nudge** leads.
-- Both facts present → link leads, nudge follows (the ruling's layering).
-- Neither → the chip stays exactly as it is today; renudge adds nothing to a
-  seat nobody can reach.
-- **The chip's receipt vocabulary says *rang*, never *answered*** (operator
-  rider): "nudged cc/foo" is a delivery fact, and whether anyone comes is
-  the record's to show — the chip must not imply otherwise. Delivery is not
-  attention, down to the word choice; it is one string, and it is a gate
-  (§7.5), not a style note.
-
-**Coordination note, binding:** the pane chrome is mid-repaint by the
-design-language pass (`cc/colophon-thread-rows`, 0.55.x). The UI arm of this
-slice lands LAST, after the registry, the nudge route, and their gates are
-merged — and it adopts whatever chip idiom that pass has settled by then,
-rather than painting a competing one. The plan must order it so.
-
-## 5. Refusals and degradation
-
-- `watch --session` with a malformed URL refuses before connecting (the
-  watch verb's refuse-before-believe convention).
-- A `sessions.json` row with an unparseable shape is skipped with a warning,
-  never fatal (the `runners.json` quarantine posture).
-- A dead registered URL is not renudge's problem to detect: the link opens,
-  the platform says what it says. Liveness detection is the hub spec §8's
-  named deferral and stays deferred here.
+Appearance is a gate, not a style note: the margin card shipped styleless
+because no gate looked at it, and this slice looks.
 
 ## 6. Deferrals, named
 
-- **MCP-session auto-registration** — an MCP client has no session URL to
-  give; when the protocol grows one, `--session`'s registry is where it
-  lands. Deferred, not designed around.
-- **Heartbeat/liveness presence** — hub §8's deferral stands; `at` is
-  testimony, not liveness.
-- **Nudge cooldowns/rate limits** — the runner's in-flight dedup already
-  bounds spawn storms; a UI cooldown is polish for a problem not yet seen.
-- **Cross-machine registries** — sessions.json is one machine's knowledge;
-  syncing it is a different slice's question.
+- **Push, in every form** — deferred to the vendors, not to us. Re-open only on
+  evidence that some surface both holds a connection while idle *and* injects
+  what arrives into the model's context. The spec deprecating sampling makes
+  this a bad bet, not a near-term wait.
+- **The hosted MCP itself** — a slice of its own (exposure, auth, per-user
+  record scoping), and a precondition for ChatGPT and cowork reaching a record
+  at all. §2 is deliberately built to need nothing from it.
+- **Cross-machine registries**, **nudge cooldowns**, **liveness detection** —
+  unchanged deferrals; no evidence yet that any is needed.
 
 ## 7. The gates, red first
 
-1. Registry round-trip: `watch --session <url>` claims the seat AND lands the
-   row; re-arm re-registers; last-writer-per-seat; malformed URL refuses
-   before connecting.
-2. The reader: `zettel sessions` prints the rows; unparseable rows skip with
-   a warning and the valid ones still print.
-3. The nudge route: against a record with a genuinely unanswered mention and
-   a stub runner, `POST /nudge` re-delivers a wake **byte-identical** to the
-   one the original landing dispatched (assert equality against the stub's
-   first capture — the in-flight guard only coalesces identical bytes); the
-   two refusals fire by name; a nudge writes zero txns (assert the count).
-   **And the behavioral arm, red-first against today's runner:** a nudge
-   after a spawn that exited without answering must spawn AGAIN — this gate
-   is red against the shipped size-bounded acted-on map and goes green only
-   when the map clears on spawn exit (§3's correction). The stub-capture arm
-   and this real-runner arm stand side by side; neither substitutes for the
-   other.
-4. The layering: the roster surface reports link-vs-nudge per the §4 table,
-   unit-tested at the facts level (registry row present/absent × runner
-   match), independent of chip markup.
-5. Browser gate (last, per §4's coordination note): a chip on a seat with a
-   stub runner and no registration shows Nudge; a real click reaches the stub
-   runner; a registered seat's chip leads with the link; and the
-   post-click receipt says **rang, never answered** — assert the string
-   (§4's rider is a gate, not a style note). And the appearance is a gate
-   this time: the chip's menu carries the pane's own register — the margin
-   card shipped styleless because no gate looked, and this slice does not
-   repeat that.
+1. The door notice fires exactly when something is owed to the acting seat, and
+   is silent otherwise — proven both ways, with the owed case asserting the
+   record-derived count and the newest mention's author.
+2. The notice never mutates the record: a tool call that carries one writes the
+   same txns as the same call without one (assert byte-identical txn sets).
+3. Answering the mention makes the notice stop, with no state cleared anywhere —
+   proving it is derived rather than a queue that can drift.
+4. The registry's window: `zettel sessions` prints rows, warns on bad ones, and
+   says `no sessions registered.` when empty (**shipped**).
+5. The runner's post-death respawn (**shipped**, gate green).
+6. Chip vocabulary: the literal receipt strings are asserted; `notified`,
+   `reached`, and `answered` appear nowhere in the surface.
