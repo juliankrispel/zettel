@@ -2,6 +2,7 @@ import { isLiveClaim, pidEquals, resolveAnchor, retiredSet, type Doc, type Fallb
 import type { Decoration } from "@zettel/projection";
 import { COMMENT_MARK, readThreads, type Thread } from "@zettel/marginalia";
 import { classFor } from "./thread-class.ts";
+import { agentShaped } from "./attribution.ts";
 
 // THE THREE STATES, one predicate each, all from `readThreads`.
 //
@@ -441,3 +442,47 @@ export const decorationsFor = (d: Doc): Decoration[] =>
     // block. Keep the established absolute form until that representation exists.
     return [{ from: anchor.from, to: anchor.to, className: classFor(v.thread.handle) }];
   });
+
+// ---- the anchor's own summary (Colophon stage 1) -----------------------------------------
+//
+// WHAT AN ANCHOR IS ALLOWED TO SAY ON ITS OWN. Until now a commented span carried one accent
+// underline and nothing else, so the prose could not tell you whose conversation it was or how
+// deep it ran -- you learned both only by opening the pane. Two facts, two channels:
+//
+//   * COLOUR answers "is this mine?" -- `yourTurn` is true when the last live reply is NOT the
+//     reader's, which is the only sense of "mine" that is actionable. Authorship is the wrong
+//     question: a thread you opened is usually waiting on somebody else.
+//   * SHAPE answers "person or agent?" -- `agentShaped` on that same last speaker, reusing
+//     attribution.ts's predicate rather than growing a second one. Shape carries it because
+//     copper and verdigris simulate to a contrast ratio of 1.00 under protanopia: colour alone
+//     is not a channel for ~1 in 12 male readers.
+//
+// Both facts describe the LAST LIVE REPLY, deliberately: that is the turn you would be
+// answering, so it is the one a reader is deciding about.
+export interface AnchorSummary {
+  readonly count: number;        // live replies, the thread's depth
+  readonly yourTurn: boolean;    // the last live reply is somebody else's
+  readonly agentShaped: boolean; // ...and that somebody is an agent-shaped seat
+}
+
+// Keyed by thread handle, for the OPEN threads only -- the same set `decorationsFor` paints, so
+// a chip can never appear on a span that has no decoration under it. A thread whose replies have
+// all been retracted yields no entry: the underline stays, the chip does not appear, and nothing
+// claims a depth of zero.
+export const anchorSummaries = (
+  d: Doc,
+  viewer: string,
+): ReadonlyMap<string, AnchorSummary> => {
+  const out = new Map<string, AnchorSummary>();
+  for (const v of classify(d).open) {
+    const live = v.thread.replies.filter((r) => !r.deleted);
+    const last = live.at(-1);
+    if (last === undefined) continue;
+    out.set(v.thread.handle, {
+      count: live.length,
+      yourTurn: last.author !== viewer,
+      agentShaped: agentShaped(last.author),
+    });
+  }
+  return out;
+};

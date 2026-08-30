@@ -35,8 +35,8 @@ import type { QuestionTarget } from "@zettel/view-dom";
 import { isBodyBlock } from "@zettel/marginalia";
 import type { Allocator, Doc, PositionId, Skip, SkipCode, SkipSink } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
-import { decorationsFor } from "./threads.ts";
-import { decorateActiveAnchor, handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
+import { anchorSummaries, decorationsFor } from "./threads.ts";
+import { decorateActiveAnchor, decorateAnchorChips, handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
 import { tokenizeCode } from "./code-highlighting.ts";
 import { recordLinkDecorations } from "./record-links.ts";
 import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
@@ -205,6 +205,11 @@ export const mountConversation = (opts: {
   // it needs no geometry, so nothing here is measured any more.
   const paint = (): void => {
     decorateActiveAnchor(opts.editorHost, activeHandle);
+    // The anchor's own summary (depth, whose turn, person-or-agent). Read off `editor.doc`
+    // rather than a doc closed over from before mount, and rather than piggy-backing on the
+    // `decorations` callback's argument -- that would make the chip depend on render ORDER,
+    // and this is the seam that already means "the doc changed, redraw".
+    decorateAnchorChips(opts.editorHost, anchorSummaries(editor.doc, opts.agent));
     opts.onRepaint?.();
   };
   const onAnchorClick = (event: MouseEvent): void => {
