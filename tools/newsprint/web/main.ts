@@ -2787,12 +2787,21 @@ void load().then(connect).catch((err: unknown) => {
  * transition between them. The first frame commits the restored geometry with transitions still
  * off; the second turns them back on.
  *
- * Idempotent, because both the success and the failure path call it.
+ * AND A TIMER BESIDE THEM, because the frames are not guaranteed. A hidden tab does not run
+ * `requestAnimationFrame` at all -- measured on this page: `visibilityState: "hidden"`,
+ * `rafFired: false` after 1.5s -- so a record opened in a background tab would keep
+ * `data-booting` forever and have every transition on the page dead for the life of that page.
+ * Which is exactly the failure this whole change exists to fix: a thing that waits for a frame
+ * that never comes. A fix for that must not itself wait for a frame.
+ *
+ * Whichever arrives first wins; `delete` on an absent key is a no-op, so both running is fine.
+ * The timer is deliberately not 0 -- it must lose to the frames when frames exist, so the
+ * visible case still gets the precise two-frame handoff rather than a race.
  */
 const settled = (): void => {
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    delete document.documentElement.dataset["booting"];
-  }));
+  const clear = (): void => { delete document.documentElement.dataset["booting"]; };
+  requestAnimationFrame(() => requestAnimationFrame(clear));
+  setTimeout(clear, 250);
 };
 
 const flushForPageExit = (): void => {
