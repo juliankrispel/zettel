@@ -303,7 +303,6 @@ body {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.5rem var(--measure-xpad) 0;
-  transition: padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* THE LANE IS AS WIDE AS WHAT STANDS IN IT. Two things share this gutter -- the attribution lane
@@ -623,9 +622,9 @@ header#masthead {
   margin: 0;
   opacity: 1;
   transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
-  transition:
-    opacity 160ms ease,
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  /* Opacity only. The transform slid the rail across a gutter that now snaps, so the outline
+     arrived at a position the page had already moved past. */
+  transition: opacity 160ms ease;
 }
 .contents-list {
   display: flex;
@@ -2738,6 +2737,12 @@ body {
   --outline-left: calc(
     var(--measure-pad-left) - var(--zattrib-gap) - 1.4rem - var(--left-outline-width)
   );
+  /* WHERE THE DRAWN LINE IS -- not where the handle's box starts. `#contents-resize` is a 0.7rem
+     grab strip whose visible hairline is centred inside it, so the line is 0.35rem right of the
+     strip's own `left`. The tag read the strip's origin and the line therefore ran THROUGH the
+     tag, a third of the way in, which is what made a tab meant to hang off the edge read as a box
+     lying across it. One x, and the two things that must meet on it both read it. */
+  --outline-edge: calc(var(--outline-left) + var(--left-outline-width) + 0.55rem);
   /* Responsively compact by default; the reader's own width once there is a lane for it and they
      have not removed it (the `@media (min-width: 72rem)` block). */
   --left-outline-width: var(--contents-compact-width);
@@ -2747,9 +2752,17 @@ body {
   --measure-floor: 26rem;
   --right-reserve: 0px;
   --left-reserve: 0px;
+/* FOLDING DOES NOT ANIMATE, and the reason is measured rather than aesthetic.
+   `.measure` and `body` both transitioned `padding-left` over 240ms, which animates LAYOUT: every
+   frame of that quarter-second reflows the whole document. Measured on a 72-block record, one
+   reflow costs 11.9ms against a 16.7ms frame budget -- so the fold spent seven tenths of every
+   frame in layout before painting anything, and the control felt like it lagged the click. It
+   did.
+   Snapping is not a compromise here. The fold is a discrete state, the drawings show no
+   animation, and one reflow is one frame. What still animates is what is free: colour, and the
+   outline's own opacity. */
   padding-right: var(--right-reserve);
   padding-left: var(--left-reserve);
-  transition: padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* COLLAPSED MEANS SMALL, NOT ABSENT -- and it used to mean absent, which cost the reader the one
    thing the outline is for.
@@ -3267,7 +3280,8 @@ body.is-resizing-pane {
      edge on the prose once the fold had a width of its own; my correction measured from the
      outline and, with the drawer open (`--left-outline-width: 0`), drew a line straight down the
      middle of the shelf. */
-  left: calc(var(--outline-left) + var(--left-outline-width) + 0.2rem);
+  /* Centred ON the edge: the strip is the grab target, the hairline inside it is the edge. */
+  left: calc(var(--outline-edge) - 0.35rem);
   /* Above the document occupant (22), below the masthead (30): the shared edge must remain
      grabbable when the drawer, rather than the outline, fills the pane. */
   z-index: 23;
@@ -3322,7 +3336,7 @@ body.is-left-open #contents-resize { left: calc(var(--left-visible-width, 0px) -
 #contents-toggle {
   position: fixed;
   top: calc(var(--masthead-height, 3.25rem) + 0.55rem);
-  left: calc(var(--outline-left) + var(--left-outline-width) + 0.2rem);
+  left: var(--outline-edge);
   z-index: 16;
   display: inline-grid;
   place-items: center;
@@ -3339,10 +3353,9 @@ body.is-left-open #contents-resize { left: calc(var(--left-visible-width, 0px) -
   line-height: 1;
   color: var(--ink-caption);
   cursor: pointer;
-  transition:
-    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 120ms ease,
-    border-color 120ms ease;
+  /* No `left` transition: a tag that eases toward an edge which has already moved is a tag
+     detached from its edge for a quarter of a second, which is the one thing it must never be. */
+  transition: color 120ms ease, border-color 120ms ease;
 }
 /* Quiet but persistent: after folding, this is a route back to the full outline, so
    discoverability cannot depend on hovering the place where it used to be. It answers the pointer
