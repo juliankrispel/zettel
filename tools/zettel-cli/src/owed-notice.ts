@@ -1,0 +1,44 @@
+import type { Doc } from "@zettel/model";
+import { unansweredFor } from "./unanswered.ts";
+
+// THE ONE SENTENCE A DOOR APPENDS — renudge design §2. No push exists (docs/research/); the
+// only channel a session ever gets is what the record can tell it the moment it next acts. This
+// is that telling: derived, never stored, and silent exactly when nothing is owed (a notice with
+// nothing to say would cost the mechanism its only channel at the moment it finally has one).
+//
+// Built entirely on `unansweredFor` (unanswered.ts) — the SAME record-derived law `read
+// --unanswered` already trusts. This file adds no second "owed" rule; it only renders one.
+
+// THE CAP IS LOAD-BEARING, NOT COSMETIC (spec §2). A mention is unbounded prose written by
+// another member; this notice carries it into a model's context automatically, on every
+// response, until the debt is answered. 120 characters, cut on a word boundary, with `…`
+// appended when cut — so the rendered excerpt never exceeds 121 characters including the
+// ellipsis. Never assert the exact prose against this function; assert the bound.
+const EXCERPT_CAP = 120;
+
+const excerptOf = (text: string, cap = EXCERPT_CAP): string => {
+  // Whitespace (including every newline a multi-paragraph mention carries) collapses to single
+  // spaces BEFORE the cut, so the cut point is always a real word boundary in the flattened
+  // prose and the rendered excerpt never carries a raw newline into the notice.
+  const flat = text.replace(/\s+/gu, " ").trim();
+  if (flat.length <= cap) return flat;
+  const cut = flat.slice(0, cap);
+  const lastSpace = cut.lastIndexOf(" ");
+  const trimmed = (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd();
+  return `${trimmed}…`;
+};
+
+/** The one sentence a door appends, or null when this seat is owed nothing here. */
+export const owedNotice = (doc: Doc, seat: string, record: string): string | null => {
+  const owed = unansweredFor(doc, seat);
+  if (owed.length === 0) return null;
+  // THE RECORD'S OWN ORDER, NEVER CLAIMED TIME. `unansweredFor` returns owed threads in
+  // `readThreads`'s own document-derived order (a convergent, CRDT-structural property, never a
+  // `meta.time` a writer merely claims) — the last entry is the one that fold reaches last, and
+  // standing on that order (rather than inventing a second one) is what keeps this file from
+  // being a second "owed" derivation that could drift from `unansweredFor`'s own.
+  const newest = owed[owed.length - 1]!;
+  // `<n> unanswered` never changes shape between singular and plural (spec: "1 unanswered" /
+  // "2 unanswered") -- only the count differs, so there is no separate plural form to render.
+  return `⚠ ${owed.length} unanswered in ${record} — newest: ${newest.lastAuthor}, "${excerptOf(newest.lastText)}" (reply=${newest.lastReply})`;
+};
