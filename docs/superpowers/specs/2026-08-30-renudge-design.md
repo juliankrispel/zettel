@@ -52,7 +52,7 @@ When a seat acts through the MCP door — any tool, read or write — and that s
 has unanswered mentions in that record, the tool's response carries a notice:
 
 ```
-⚠ 2 unanswered in testing-colophon — newest: julian, "can you look at §3?" (reply=…)
+⚠ 2 unanswered in testing-colophon — julian, "can you look at §3?" (reply=…)
 ```
 
 - **Derived, never stored.** The notice is computed from the record with the
@@ -79,6 +79,15 @@ has unanswered mentions in that record, the tool's response carries a notice:
   top of a queue that was always readable, never a substitute for it.
 - **It informs; it does not command.** The notice states what is owed and where.
   Whether the session acts is the session's business, and a briefed agent acts.
+- **It names one, and claims nothing about which.** An early draft said
+  *newest*, which the mechanism cannot support: selection is by the record's own
+  order (never claimed time), and anchor order is not recency — a thread
+  anchored low in a document can be older than one anchored high. No
+  cross-thread causal signal survives into the materialized Doc, and inventing
+  one for a courtesy notice would put a second definition of "owed" beside
+  `read --unanswered`, which is the precise reader and the completeness law. So
+  the count says how many, one is quoted as an example, the pick is
+  **deterministic** for a given doc and seat, and no ranking is asserted.
 - **Bounded, and shaped as quoted speech.** The notice carries record content —
   prose written by another member — into a model's context automatically,
   through a channel that reads as ambient system information rather than as
@@ -87,8 +96,8 @@ has unanswered mentions in that record, the tool's response carries a notice:
   it is bounded two ways. **The snippet caps at 120 characters, ellipsized**: a
   mention is unbounded prose, and nine paragraphs must not ride every response
   until somebody answers. And **the attribution shape is deliberate, not
-  decoration** — `newest: julian, "…"` presents the text as *quoted speech from
-  a named member*, which is data-shaped rather than instruction-shaped. Nobody
+  decoration** — `julian, "…"` presents the text as *quoted speech from a named
+  member*, which is data-shaped rather than instruction-shaped. Nobody
   may later "simplify" the notice into unattributed text: the attribution is
   what keeps a member's words legible as a member's words.
 - **This needs no hosted MCP and no vendor cooperation.** It works today over
@@ -160,7 +169,8 @@ because no gate looked at it, and this slice looks.
 
 1. The door notice fires exactly when something is owed to the acting seat, and
    is silent otherwise — proven both ways, with the owed case asserting the
-   record-derived count and the newest mention's author.
+   record-derived count and the named turn's author, without asserting which
+   owed turn is named (no ranking is claimed — see §2).
 2. The notice never mutates the record: a tool call that carries one writes the
    same txns as the same call without one (assert byte-identical txn sets).
 3. Answering the mention makes the notice stop, with no state cleared anywhere —
