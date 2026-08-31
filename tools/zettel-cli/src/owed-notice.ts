@@ -32,13 +32,18 @@ const excerptOf = (text: string, cap = EXCERPT_CAP): string => {
 export const owedNotice = (doc: Doc, seat: string, record: string): string | null => {
   const owed = unansweredFor(doc, seat);
   if (owed.length === 0) return null;
-  // THE RECORD'S OWN ORDER, NEVER CLAIMED TIME. `unansweredFor` returns owed threads in
-  // `readThreads`'s own document-derived order (a convergent, CRDT-structural property, never a
-  // `meta.time` a writer merely claims) — the last entry is the one that fold reaches last, and
-  // standing on that order (rather than inventing a second one) is what keeps this file from
-  // being a second "owed" derivation that could drift from `unansweredFor`'s own.
-  const newest = owed[owed.length - 1]!;
+  // THE PICK IS RECORD ORDER, DETERMINISTIC, AND CLAIMS NO RECENCY (spec §2, amended). This
+  // used to be labelled "newest:", but "record's own order" and "newest" contradict each other:
+  // an anchor low in the document can hold a reply that happened AFTER one anchored higher, so
+  // document order cannot honestly claim to be recency. Rather than build a clock (a second
+  // "owed" derivation this file is explicitly not allowed to become — no cross-thread causal
+  // signal survives into the materialized Doc; `read --unanswered` remains the precise reader
+  // for anyone who needs the full picture), the notice drops the claim: it names ONE owed turn
+  // as an example, not THE newest. `unansweredFor`'s return order is itself deterministic
+  // (readThreads's convergent, CRDT-structural document order), so the same doc and seat always
+  // pick the same entry — the last one — across repeated calls.
+  const shown = owed[owed.length - 1]!;
   // `<n> unanswered` never changes shape between singular and plural (spec: "1 unanswered" /
   // "2 unanswered") -- only the count differs, so there is no separate plural form to render.
-  return `⚠ ${owed.length} unanswered in ${record} — newest: ${newest.lastAuthor}, "${excerptOf(newest.lastText)}" (reply=${newest.lastReply})`;
+  return `⚠ ${owed.length} unanswered in ${record} — ${shown.lastAuthor}, "${excerptOf(shown.lastText)}" (reply=${shown.lastReply})`;
 };

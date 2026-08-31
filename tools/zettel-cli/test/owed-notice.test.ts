@@ -79,13 +79,13 @@ test("owedNotice: one owed thread renders the exact singular sentence", async ()
   assert.equal(owed.length, 1, "fixture sanity: exactly one owed thread");
   const replyHandle = readThreads(doc).find((t) => t.handle === owed[0]!.thread)!.replies[0]!.handle;
 
-  const expected = `⚠ 1 unanswered in one-owed — newest: julian, "please check this @${MYSEAT}" (reply=${replyHandle})`;
+  const expected = `⚠ 1 unanswered in one-owed — julian, "please check this @${MYSEAT}" (reply=${replyHandle})`;
   assert.equal(owedNotice(doc, MYSEAT, "one-owed"), expected);
 });
 
-// ── (c) three owed → plural count and the NEWEST named ───────────────────────────────────────
+// ── (c) three owed → plural count, and the notice names ONE example turn, deterministically ──
 
-test("owedNotice: three owed threads count as 3 and name the newest turn", async () => {
+test("owedNotice: three owed threads count as 3 and the notice names one example turn", async () => {
   const held = tmp("owed-three-");
   const { tools, ctx, dir } = await freshRecord(held, "three-owed");
 
@@ -99,14 +99,15 @@ test("owedNotice: three owed threads count as 3 and name the newest turn", async
   const doc = docOf(dir);
   const owed = unansweredFor(doc, MYSEAT);
   assert.equal(owed.length, 3, "fixture sanity: exactly three owed threads");
-  const newest = owed[owed.length - 1]!;
-  const replyHandle = readThreads(doc).find((t) => t.handle === newest.thread)!.replies[0]!.handle;
+  const shown = owed[owed.length - 1]!;
+  const replyHandle = readThreads(doc).find((t) => t.handle === shown.thread)!.replies[0]!.handle;
 
   const notice = owedNotice(doc, MYSEAT, "three-owed");
-  assert.match(notice!, /^⚠ 3 unanswered in three-owed — newest: /);
+  assert.match(notice!, /^⚠ 3 unanswered in three-owed — /);
+  assert.doesNotMatch(notice!, /newest/, "the notice no longer claims to name THE newest turn");
   assert.equal(
     notice,
-    `⚠ 3 unanswered in three-owed — newest: julian, "comment three @${MYSEAT}" (reply=${replyHandle})`,
+    `⚠ 3 unanswered in three-owed — julian, "comment three @${MYSEAT}" (reply=${replyHandle})`,
   );
 });
 
@@ -137,7 +138,7 @@ test("owedNotice: the excerpt cap holds against a nine-paragraph mention, cut on
 
   const notice = owedNotice(doc, MYSEAT, "big-mention");
   assert.ok(notice !== null);
-  const excerptMatch = /newest: julian, "(.*)" \(reply=/su.exec(notice!);
+  const excerptMatch = /julian, "(.*)" \(reply=/su.exec(notice!);
   assert.ok(excerptMatch, `no excerpt found in: ${notice}`);
   const excerpt = excerptMatch![1]!;
 
@@ -191,8 +192,13 @@ test("owedNotice: answering the owed turn makes it null again -- derived, nothin
 });
 
 // ── (g) the attribution shape survives: every non-null notice matches the quoted-speech frame ─
+// (amended: the `newest:` qualifier is dropped -- spec §2's "newest" and "record's own order
+// (never claimed time)" clauses contradicted each other, since document/anchor order cannot
+// honestly claim recency across threads. The count still says how many; the named turn is an
+// example, not a claim about which is newest. The `<author>, "<excerpt>"` quoted-speech framing
+// is unchanged and remains load-bearing.)
 
-test("owedNotice: the newest: <author>, \"...\" attribution shape is pinned", async () => {
+test("owedNotice: the <author>, \"...\" attribution shape is pinned, with no `newest` recency claim", async () => {
   const held = tmp("owed-shape-");
   const { tools, ctx, dir } = await freshRecord(held, "shape-check");
   const appended = JSON.parse(await toolNamed(tools, "zettel_append").call(
@@ -202,5 +208,33 @@ test("owedNotice: the newest: <author>, \"...\" attribution shape is pinned", as
 
   const notice = owedNotice(docOf(dir), MYSEAT, "shape-check");
   assert.ok(notice !== null);
-  assert.match(notice!, /newest: julian, "/, "the quoted-speech attribution shape (spec §2) must survive verbatim");
+  assert.match(notice!, /— julian, "/, "the quoted-speech attribution shape (spec §2) must survive verbatim");
+  assert.doesNotMatch(notice!, /newest/, "the notice must never claim to name THE newest turn");
+});
+
+// ── (new) the pick is deterministic: the same doc and seat produce the same notice every time ─
+
+test("owedNotice: the pick is deterministic -- repeated calls over the same doc and seat agree", async () => {
+  const held = tmp("owed-determinism-");
+  const { tools, ctx, dir } = await freshRecord(held, "determinism-check");
+
+  for (const label of ["alpha", "beta", "gamma"]) {
+    const appended = JSON.parse(await toolNamed(tools, "zettel_append").call(
+      { record: "determinism-check", markdown: `block ${label}`, seat: "julian" }, ctx)) as { appended: string[] };
+    await toolNamed(tools, "zettel_comment").call(
+      { record: "determinism-check", handle: appended.appended[0]!, text: `${label} needs @${MYSEAT}`, seat: "julian" }, ctx);
+  }
+
+  const doc = docOf(dir);
+  const first = owedNotice(doc, MYSEAT, "determinism-check");
+  const second = owedNotice(doc, MYSEAT, "determinism-check");
+  const third = owedNotice(doc, MYSEAT, "determinism-check");
+  assert.ok(first !== null);
+  assert.equal(second, first, "a repeated call over the identical doc/seat must not flicker");
+  assert.equal(third, first, "three calls, three identical results");
+
+  // Same guarantee across a FRESH Doc built from the same on-disk record (not just the same
+  // in-memory object) -- the pick is a property of the record, not of one materialized instance.
+  const reloaded = docOf(dir);
+  assert.equal(owedNotice(reloaded, MYSEAT, "determinism-check"), first, "a freshly reloaded Doc agrees too");
 });
