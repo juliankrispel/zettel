@@ -95,7 +95,10 @@ has unanswered mentions in that record, the tool's response carries a notice:
   so this is an amplification to bound rather than a vulnerability to close, and
   it is bounded two ways. **The snippet caps at 120 characters, ellipsized**: a
   mention is unbounded prose, and nine paragraphs must not ride every response
-  until somebody answers. And **the attribution shape is deliberate, not
+  until somebody answers. The cut is on a **code-point boundary** and the
+  excerpt carries **no newline** — a cap that splits a character produces a lone
+  surrogate that serializes as malformed JSON, and a notice riding every
+  response is the last place to emit one. And **the attribution shape is deliberate, not
   decoration** — `julian, "…"` presents the text as *quoted speech from a named
   member*, which is data-shaped rather than instruction-shaped. Nobody
   may later "simplify" the notice into unattributed text: the attribution is
