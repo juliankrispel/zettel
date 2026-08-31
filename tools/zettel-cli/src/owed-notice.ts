@@ -16,14 +16,27 @@ import { unansweredFor } from "./unanswered.ts";
 // ellipsis. Never assert the exact prose against this function; assert the bound.
 const EXCERPT_CAP = 120;
 
+const isHighSurrogate = (ch: string): boolean => ch >= "\uD800" && ch <= "\uDBFF";
+const isLowSurrogate = (ch: string): boolean => ch >= "\uDC00" && ch <= "\uDFFF";
+
 const excerptOf = (text: string, cap = EXCERPT_CAP): string => {
   // Whitespace (including every newline a multi-paragraph mention carries) collapses to single
   // spaces BEFORE the cut, so the cut point is always a real word boundary in the flattened
   // prose and the rendered excerpt never carries a raw newline into the notice.
   const flat = text.replace(/\s+/gu, " ").trim();
   if (flat.length <= cap) return flat;
-  const cut = flat.slice(0, cap);
+  // `cap` counts UTF-16 CODE UNITS, and a supplementary-plane character (any emoji) is two of
+  // them. Slicing at `cap` blind can land between a high and low surrogate, which leaves a lone,
+  // unpaired surrogate in the excerpt -- not well-formed UTF-16, and it serializes as a mangled
+  // byte sequence into JSON. Back the cut off by one unit when that would happen, so the slice
+  // below always lands on a real code-point boundary.
+  const cutAt = isHighSurrogate(flat[cap - 1] ?? "") && isLowSurrogate(flat[cap] ?? "") ? cap - 1 : cap;
+  const cut = flat.slice(0, cutAt);
   const lastSpace = cut.lastIndexOf(" ");
+  // "Cut on a word boundary" describes the normal case; when the window contains no space at
+  // all (a single run of 120+ characters with nothing to back up to -- pathological prose, not
+  // the common case), this deliberately falls back to the raw code-point-safe cut above rather
+  // than refusing or growing the excerpt further.
   const trimmed = (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd();
   return `${trimmed}…`;
 };

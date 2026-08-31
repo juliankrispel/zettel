@@ -238,3 +238,46 @@ test("owedNotice: the pick is deterministic -- repeated calls over the same doc 
   const reloaded = docOf(dir);
   assert.equal(owedNotice(reloaded, MYSEAT, "determinism-check"), first, "a freshly reloaded Doc agrees too");
 });
+
+// ── (review fix) the cut is a CODE POINT boundary, never a raw UTF-16 code-unit slice ────────
+//
+// `cap` (120) counts UTF-16 code units. A supplementary-plane character -- any emoji -- is two
+// of them, so a blind `slice(0, cap)` can land between a high and low surrogate, leaving a lone,
+// unpaired surrogate in the excerpt: not well-formed UTF-16, and it serializes as a mangled byte
+// sequence into JSON. Reviewer's repro: a 119-character no-space run, then an emoji landing
+// exactly on the cap boundary, then more no-space prose -- flat.slice(0, 120) used to cut clean
+// through the emoji's surrogate pair.
+
+test("owedNotice: a surrogate pair sitting on the cap boundary is never split -- the excerpt stays well-formed UTF-16", async () => {
+  const held = tmp("owed-surrogate-");
+  const { tools, ctx, dir } = await freshRecord(held, "surrogate-check");
+  const appended = JSON.parse(await toolNamed(tools, "zettel_append").call(
+    { record: "surrogate-check", markdown: "a block for the surrogate-pair test", seat: "julian" }, ctx)) as { appended: string[] };
+
+  // 119 no-space characters, then an emoji (U+1F600, a real supplementary-plane surrogate pair)
+  // landing exactly where the 120-char cap falls, then more no-space prose. The mention is
+  // appended well after this run so it never shifts where the emoji falls in the flattened text.
+  const longText = `${"y".repeat(119)}😀${"z".repeat(50)} plain trailing prose mentions @${MYSEAT} here`;
+  await toolNamed(tools, "zettel_comment").call(
+    { record: "surrogate-check", handle: appended.appended[0]!, text: longText, seat: "julian" }, ctx);
+
+  const doc = docOf(dir);
+  const owed = unansweredFor(doc, MYSEAT);
+  assert.equal(owed.length, 1, "fixture sanity: exactly one owed thread");
+
+  const notice = owedNotice(doc, MYSEAT, "surrogate-check");
+  assert.ok(notice !== null);
+  const excerptMatch = /— julian, "(.*)" \(reply=/su.exec(notice!);
+  assert.ok(excerptMatch, `no excerpt found in: ${notice}`);
+  const excerpt = excerptMatch![1]!;
+
+  assert.ok(excerpt.length <= 121, `excerpt is ${excerpt.length} chars, expected <= 121: ${JSON.stringify(excerpt)}`);
+  // Well-formedness: no lone (unpaired) surrogate anywhere in the excerpt, and the excerpt
+  // survives a UTF-8 round trip -- either check alone catches exactly the reviewer's repro.
+  const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+  assert.doesNotMatch(excerpt, LONE_SURROGATE, `excerpt must never carry an unpaired surrogate: ${JSON.stringify(excerpt)}`);
+  assert.equal(
+    Buffer.from(excerpt, "utf8").toString("utf8"), excerpt,
+    "the excerpt must survive a UTF-8 round trip -- a lone surrogate would not",
+  );
+});
