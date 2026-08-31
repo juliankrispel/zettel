@@ -6,8 +6,9 @@ first premise. Founded on the first margin-question card ever ticked
 a session is registered, summon when none is." Then corrected twice by the
 operator — first that the target is **chat sessions** (ChatGPT, Claude cowork)
 reached through a **hosted MCP**, which have no watch mechanism at all; then by
-a research spike (`research-chatgpt-push.md`, `research-claude-push.md`) that
-settled whether such a session can be pushed to. It cannot. This document is
+a research spike ([ChatGPT](../../research/2026-08-30-mcp-push-chatgpt.md),
+[Claude](../../research/2026-08-30-mcp-push-claude.md)) that settled whether such
+a session can be pushed to. It cannot. This document is
 what survives that finding.*
 
 ## 0. The spine, in one sentence
@@ -59,7 +60,23 @@ has unanswered mentions in that record, the tool's response carries a notice:
   clear, no queue to drift from the truth. The record remains the queue.
 - **Only when something is owed.** A response with nothing pending says nothing.
   Silence carrying no information is the correct default, and a connector that
-  natters gets muted — which would cost the mechanism its only channel.
+  natters gets muted — which would cost the mechanism its only channel at
+  exactly the moment something finally *is* owed.
+
+  **This is not the silence ADR 021 forbids, and the two must not be confused.**
+  [ADR 021, "silence at a boundary"](../../decisions/021-silence-at-a-boundary.md)
+  governs silence *about acts*: something happened — a write, a skip, a
+  failure — and a boundary that says nothing about it hides a fact its caller
+  needed. A receipt is owed there because an act occurred. The notice channel is
+  the opposite case: **nothing happened, and nothing is owed.** A notification
+  in the absence of a debt is not a receipt; it is noise wearing a mechanism's
+  clothes. The two rules point the same way — say exactly what is true, no more
+  — and only look opposed because one governs events and the other governs their
+  absence.
+
+  The pull side keeps completeness underneath: `read --unanswered` remains the
+  law that nothing can be lost to the quiet. The door's notice is a courtesy on
+  top of a queue that was always readable, never a substitute for it.
 - **It informs; it does not command.** The notice states what is owed and where.
   Whether the session acts is the session's business, and a briefed agent acts.
 - **This needs no hosted MCP and no vendor cooperation.** It works today over
