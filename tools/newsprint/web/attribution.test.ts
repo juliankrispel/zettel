@@ -366,18 +366,26 @@ describe("the lane mark", () => {
   // the RENDERED RESULT -- what is in the editor -- rather than the lit set it was handed. A
   // version of gate 1 that counted `lit` instead would stay green while the page was covered in
   // marks, because the lit set is the input, not the outcome.
+  // THREE BLOCKS, NOT TWO, and the third one is load-bearing. `applyBlockCaptions` now refuses to
+  // light anything when EVERY attributed block is lit -- a mark that marks everything marks
+  // nothing -- so a two-block fixture cannot light two without tripping that rule and testing the
+  // suppressor instead of the thing each gate below is about. The spare block keeps every "lit"
+  // case a genuine subset.
   const litFixture = () => {
     const editorEl = document.createElement("div");
     const p = document.createElement("p");
     p.dataset["z"] = "seed:0";
     const quote = document.createElement("blockquote");
     quote.dataset["z"] = "seed:10";
-    editorEl.append(p, quote);
-    return { editorEl, p, quote };
+    const spare = document.createElement("p");
+    spare.dataset["z"] = "seed:20";
+    editorEl.append(p, quote, spare);
+    return { editorEl, p, quote, spare };
   };
   const captions = [
     { blockId: "seed:0", seat: "julian", others: 0 },
     { blockId: "seed:10", seat: "cc/review", others: 1 },
+    { blockId: "seed:20", seat: "julian", others: 0 },
   ];
   const marks = (editorEl: HTMLElement): readonly HTMLElement[] =>
     [...editorEl.querySelectorAll<HTMLElement>("[data-lane-mark]")];
@@ -409,6 +417,83 @@ describe("the lane mark", () => {
     applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:0", "seed:10"]));
     expect(marks(editorEl)).toHaveLength(2);
     expect(marks(editorEl)).toEqual([p, quote]);
+  });
+
+  // A MARK THAT MARKS EVERYTHING MARKS NOTHING.
+  //
+  // The lane's whole job is contrast: THESE blocks changed since you were last here, those did
+  // not. When the lit set covers every attributed block there is no "those", and a rule beside
+  // every paragraph carries exactly as much information as no rule at all -- while costing a
+  // copper stripe down the length of a document somebody is trying to read. Reported from a real
+  // record: 64 blocks, 64 rules, on a record whose every transaction the reader had written.
+  //
+  // NO THRESHOLD, deliberately. "More than 80% is noise" is a number nobody can defend and
+  // everybody re-tunes. "All of them" is the exact condition under which the mark stops
+  // distinguishing anything, and it needs no constant.
+  /** A document of `n` attributed blocks, every one of them lit. */
+  const allLit = (n: number) => {
+    const editorEl = document.createElement("div");
+    const ids: string[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const el = document.createElement("p");
+      el.dataset["z"] = `wall:${i}`;
+      editorEl.append(el);
+      ids.push(`wall:${i}`);
+    }
+    applyBlockCaptions(
+      editorEl,
+      ids.map((blockId) => ({ blockId, seat: "julian", others: 0 })),
+      undefined,
+      new Set(ids),
+    );
+    return marks(editorEl).length;
+  };
+
+  // A MARK THAT MARKS EVERYTHING MARKS NOTHING -- once "everything" is enough to be a wall.
+  //
+  // The lane is a pointer: these blocks changed, those did not. All-lit removes the "those", and
+  // a rule beside every paragraph then carries as much information as no rule at all, while
+  // costing a copper stripe down the whole length of a document. Reported from a real record: 64
+  // blocks, 64 rules, on a record whose every transaction the reader had written themselves.
+  //
+  // BOTH SIDES OF THE BOUNDARY, because the first cut of this suppressed on the ratio alone and a
+  // one-block document lost its only mark -- uninformative and unbearable are different
+  // properties, and it is the second one that hurts.
+  test("a wall of marks is suppressed; a handful is not", () => {
+    expect(allLit(1), "one block that changed still points at something").toBe(1);
+    expect(allLit(4), "four is still a handful").toBe(4);
+    expect(allLit(5), "five all-lit is a wall").toBe(0);
+    expect(allLit(64), "and the record that reported this had 64").toBe(0);
+  });
+
+  test("all-but-one is a contrast at any size, and still marks", () => {
+    const editorEl = document.createElement("div");
+    const ids: string[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      const el = document.createElement("p");
+      el.dataset["z"] = `many:${i}`;
+      editorEl.append(el);
+      ids.push(`many:${i}`);
+    }
+    applyBlockCaptions(
+      editorEl,
+      ids.map((blockId) => ({ blockId, seat: "julian", others: 0 })),
+      undefined,
+      new Set(ids.slice(0, 19)),
+    );
+    // 19 of 20 is still telling you something true about the 19. Only ALL of them is not.
+    expect(marks(editorEl)).toHaveLength(19);
+  });
+
+  test("a document with nothing attributed does not count as everything-lit", () => {
+    // With no captions there are no blocks to compare, and a vacuous "all of them" must not
+    // become a rule that suppresses the next real paint.
+    const { editorEl } = litFixture();
+    applyBlockCaptions(editorEl, [], undefined, new Set(["seed:0"]));
+    expect(marks(editorEl)).toHaveLength(0);
+
+    applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
+    expect(marks(editorEl), "the next paint with real captions still marks").toHaveLength(1);
   });
 
   // The mark and the paint condition are set TOGETHER or not at all. A block carrying one without

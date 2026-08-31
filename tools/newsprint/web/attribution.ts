@@ -255,6 +255,14 @@ export const renderMastheadAttribution = (host: HTMLElement, masthead: MastheadA
  * it is told, and clears every mark it is not told about, so a stale lit block cannot survive
  * a repaint. That seam is unchanged by the amendment; only what an unlit block gets is.
  */
+/**
+ * Above this many attributed blocks, an all-lit lane is a wall rather than a pointer.
+ *
+ * A judgement, not a derivation -- see the note inside `applyBlockCaptions`. Named so it is one
+ * number in one place rather than a literal somebody re-tunes in a hurry.
+ */
+const LANE_WALL_BLOCKS = 4;
+
 export const applyBlockCaptions = (
   editorEl: HTMLElement,
   captions: readonly BlockCaption[],
@@ -273,10 +281,31 @@ export const applyBlockCaptions = (
     el.classList.remove("zattrib-hover");
     el.classList.remove("zattrib-caret");
   }
+  // A MARK THAT MARKS EVERYTHING MARKS NOTHING -- once "everything" is enough to be a wall.
+  //
+  // The lane is a POINTER: these blocks changed since you were last here, those did not. When the
+  // lit set covers every attributed block there is no "those", and a rule beside every paragraph
+  // carries as much information as no rule at all -- while costing a copper stripe down the whole
+  // length of a document somebody is trying to read. Reported from a real record: 64 blocks, 64
+  // rules.
+  //
+  // THE SIZE TEST IS A JUDGEMENT AND IS WRITTEN AS ONE. My first cut suppressed on the ratio
+  // alone -- all-lit means no contrast at any size -- and a test caught it doing the wrong thing
+  // to a ONE-block document, where the mark still points at something a reader can hold and the
+  // stripe costs nothing. Uninformative and unbearable are different properties, and it is the
+  // second one that hurts. Four is where a column of them stops reading as a few marks; it is not
+  // derived from anything and should be moved if a real record argues for it.
+  const attributed: { readonly el: HTMLElement; readonly key: string; readonly caption: BlockCaption }[] = [];
   for (const el of editorEl.querySelectorAll<HTMLElement>("[data-z]")) {
     const key = el.dataset["z"];
     const caption = key === undefined ? undefined : byBlock.get(key);
     if (caption === undefined || key === undefined) continue;
+    attributed.push({ el, key, caption });
+  }
+  const litHere = attributed.filter(({ key }) => lit.has(key)).length;
+  const everythingIsNew = attributed.length > LANE_WALL_BLOCKS && litHere === attributed.length;
+
+  for (const { el, key, caption } of attributed) {
     const time = formatClaimedTime(caption.time, now);
     el.setAttribute("data-attribution-caption", captionText(caption, now));
     el.setAttribute("data-attribution-time", time.text);
@@ -287,7 +316,7 @@ export const applyBlockCaptions = (
     // selector everything downstream keys on -- the sheet's rule, the hover resolver below, and
     // main.ts's click-to-scope -- so an unchanged block is untouchable and unhoverable by
     // construction rather than by a second condition each of those three has to remember.
-    if (!lit.has(key)) continue;
+    if (!lit.has(key) || everythingIsNew) continue;
     // Set TOGETHER, always. `data-lane-mark` carries the pill's text and is what the hit tests
     // find; `data-lane-lit` is what the sheet paints under. Two attributes for one state is
     // deliberate belt-and-braces after the amendment: a future edit that reinstates a resting
