@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { expect, test } from "vitest";
 
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
+const html = readFileSync(resolve(process.cwd(), "tools/newsprint/web/index.html"), "utf8");
 
 test("contents always occupies the sticky left gutter", () => {
   expect(css).toMatch(/#contents\s*\{[^}]*position: sticky;[^}]*height: 0;[^}]*transform: translateX\(calc\(-100%/s);
@@ -123,6 +124,30 @@ test("the fold control is a tag on the shared edge, in both directions", () => {
   const edge = /^#contents-resize::after\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
   expect(edge, "and the line's own ink is the value the tab must match")
     .toMatch(/rgb\(var\(--ink-soft-rgb\) \/ 0\.28\)/);
+
+  // ONE OUTLINE, and this is the number that decides it. Under the edge's own stacking (23) the
+  // hairline painted straight across the tab's open left side, so the contour read as two things
+  // overlapping. Over it, the tab's ground masks the line across its height and the path is
+  // continuous: down the edge, out around the tab, back to the edge.
+  const strip = /^#contents-resize\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
+  const zOf = (rule: string): number =>
+    Number.parseInt(/z-index:\s*(\d+)/.exec(rule)?.[1] ?? "0", 10);
+  expect(zOf(toggle), "the tab must mask the line, not be masked by it")
+    .toBeGreaterThan(zOf(strip));
+});
+
+// AN ICON, NOT A CHARACTER. `‹` is a typographic glyph: it inherits the page's font -- a serif
+// here -- sits on a text baseline, and is drawn at whatever weight that face gives it. A path is
+// the same mark in every face and can be centred on the tab rather than on a baseline.
+test("the fold's mark is drawn, not typed", () => {
+  expect(html, "no glyph left in the markup").not.toMatch(/<span[^>]*>\s*[‹›]\s*<\/span>/);
+  expect(html).toMatch(/<svg class="contents-toggle-icon"/);
+  expect(css).toMatch(/\.contents-toggle-icon\s*\{[^}]*stroke:\s*currentColor/s);
+  // It turns with the state, and the rule must name the icon -- the old one targeted `span`,
+  // which the icon is not, so the chevron would point the wrong way in one of the two states.
+  expect(css).toMatch(
+    /#contents-toggle\[aria-expanded="false"\] \.contents-toggle-icon \{[^}]*rotate\(180deg\)/,
+  );
 
   // Quiet at rest and answering the pointer by DARKENING, not by appearing -- after folding this
   // is a route back, and a route back that must be hovered to be found is not one.

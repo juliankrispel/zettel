@@ -3342,7 +3342,12 @@ body.is-left-open #contents-resize { left: calc(var(--left-visible-width, 0px) -
      is the gap that made this read as a separate control. Overlapping it, the line IS the tab's
      left side. */
   transform: translateX(-1px);
-  z-index: 16;
+  /* ABOVE THE EDGE IT HANGS FROM (`#contents-resize` is 23), and that one number is the whole
+     difference between one outline and a box with a line through it. Under the edge, the hairline
+     painted straight across the tab's open left side, so the contour read as two things that
+     happened to overlap. Over it, the tab's own ground masks the line across its height and the
+     path becomes continuous: down the edge, out around the tab, back to the edge. */
+  z-index: 24;
   display: inline-grid;
   place-items: center;
   box-sizing: border-box;
@@ -3376,7 +3381,16 @@ body.is-left-open #contents-resize { left: calc(var(--left-visible-width, 0px) -
   border-color: rgb(var(--accent-rgb) / 0.45);
 }
 #contents-toggle:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 1px; }
-#contents-toggle[aria-expanded="false"] span { display: inline-block; transform: rotate(180deg); }
+.contents-toggle-icon {
+  width: 0.42rem;
+  height: 0.62rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#contents-toggle[aria-expanded="false"] .contents-toggle-icon { transform: rotate(180deg); }
 body.is-left-open #contents-toggle { opacity: 0; pointer-events: none; }
 
 /* DRAGGING IS DIRECT MANIPULATION. The open/close and fold transitions are useful between

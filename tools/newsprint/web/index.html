@@ -163,7 +163,15 @@
     <div id="contents-resize" aria-controls="contents left-pane"></div>
     <button id="contents-toggle" type="button" aria-controls="contents" aria-expanded="true"
       aria-label="Collapse contents" title="Collapse contents">
-      <span aria-hidden="true">‹</span>
+      <!-- AN ICON, NOT A CHARACTER. `‹` is a typographic glyph: it inherits the page's font, sits
+           on a text baseline, and is drawn at whatever weight and shape the chosen face happens
+           to give it -- which on this page is a serif, so the control wore a serif comma. A path
+           is the same mark at every size and in every face, and it can be centred on the tab
+           rather than on a baseline. `aria-hidden` because the button already carries an
+           `aria-label` that changes with the state; the drawing is decoration for the eye. -->
+      <svg class="contents-toggle-icon" viewBox="0 0 8 12" aria-hidden="true" focusable="false">
+        <path d="M5.5 1.5 L1.5 6 L5.5 10.5" />
+      </svg>
     </button>
     <div class="measure">
       <div id="masthead-attribution"></div>
