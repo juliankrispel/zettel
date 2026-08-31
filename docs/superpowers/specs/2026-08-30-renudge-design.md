@@ -79,6 +79,18 @@ has unanswered mentions in that record, the tool's response carries a notice:
   top of a queue that was always readable, never a substitute for it.
 - **It informs; it does not command.** The notice states what is owed and where.
   Whether the session acts is the session's business, and a briefed agent acts.
+- **Bounded, and shaped as quoted speech.** The notice carries record content —
+  prose written by another member — into a model's context automatically,
+  through a channel that reads as ambient system information rather than as
+  document text the agent chose to open. Members are inside the trust boundary,
+  so this is an amplification to bound rather than a vulnerability to close, and
+  it is bounded two ways. **The snippet caps at 120 characters, ellipsized**: a
+  mention is unbounded prose, and nine paragraphs must not ride every response
+  until somebody answers. And **the attribution shape is deliberate, not
+  decoration** — `newest: julian, "…"` presents the text as *quoted speech from
+  a named member*, which is data-shaped rather than instruction-shaped. Nobody
+  may later "simplify" the notice into unattributed text: the attribution is
+  what keeps a member's words legible as a member's words.
 - **This needs no hosted MCP and no vendor cooperation.** It works today over
   loopback for Claude Code, and it is *already waiting* the day a ChatGPT
   connector first reaches a hosted zettel — which is the whole reason it is the
