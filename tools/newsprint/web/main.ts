@@ -2686,6 +2686,7 @@ const load = async (): Promise<void> => {
   // deliver a keystroke into the gap. "Editable" and "wired to the record" are therefore one
   // event-loop turn, not two, which is the property that makes the attribute an honest promise.
   $("booting").hidden = true;
+  settled();
 
   // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2, and the
   // M2.5 vocabulary gestures: "- "/"* "/"+ ", "1. ", "> ", a ``` fence on Enter, and
@@ -2772,7 +2773,27 @@ void load().then(connect).catch((err: unknown) => {
   // point rather than an accident. The boot notice stays on screen, correcting itself, because
   // "loading the editor…" forever is its own quiet lie.
   renderStatusText($("booting"), "the editor did not start.");
+  // A FAILED BOOT STILL SETTLES. Left set, `data-booting` would suppress every transition on the
+  // page for as long as it stayed open -- turning one failure into a second, quieter one.
+  settled();
 });
+
+/**
+ * The surface is up: restored state has painted, and transitions may begin.
+ *
+ * TWO FRAMES, NOT ONE. `data-booting` is what stops a restored fold from ANIMATING into place,
+ * and clearing it in the same frame that painted that state is the same bug with an extra step --
+ * the browser would see the suppressed value and the live value in one style resolution and
+ * transition between them. The first frame commits the restored geometry with transitions still
+ * off; the second turns them back on.
+ *
+ * Idempotent, because both the success and the failure path call it.
+ */
+const settled = (): void => {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    delete document.documentElement.dataset["booting"];
+  }));
+};
 
 const flushForPageExit = (): void => {
   passageMarker?.clear();
