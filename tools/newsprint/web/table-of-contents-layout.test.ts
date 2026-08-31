@@ -60,12 +60,37 @@ test("expanded contents uses the same compact inset rhythm as the other navigati
   expect(wideRules).toMatch(/\.contents-link\s*\{[^}]*padding:\s*0\.28rem 0\.4rem;/s);
 });
 
-test("contents, the document measure, and the documents drawer animate as one left-side change", () => {
-  expect(css).toMatch(/#contents\s*\{[^}]*transition:[^}]*opacity[^}]*transform/s);
+// FOLDING DOES NOT ANIMATE LAYOUT, and this gate used to require that it did.
+//
+// `.measure` and `body` both transitioned `padding-left` over 240ms, which animates LAYOUT: every
+// frame of that quarter-second reflows the whole document. Measured in the browser on a 72-block
+// record, one reflow costs 11.9ms against a 16.7ms frame budget -- seven tenths of every frame
+// spent in layout before anything is painted. The owner reported it as "a delay", and it was one.
+//
+// The DRAWER keeps its animation and should: it is a `translate3d`, which the compositor moves
+// without touching layout at all. That is the distinction this gate now draws, and it is the one
+// that matters -- not "does the left side animate" but "does it animate something free".
+test("the left side animates only what costs nothing to animate", () => {
+  // Composited: the drawer slides.
   expect(css).toMatch(/#left-pane\s*\{[^}]*transform:\s*translate3d\(-100%,\s*0,\s*0\)[^}]*transition:[^}]*transform/s);
   expect(css).toMatch(/body\.is-left-open #left-pane\s*\{[^}]*transform:\s*translate3d\(0,\s*0,\s*0\)/s);
   expect(css).toMatch(/body\.is-left-open #contents\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
-  expect(css).toMatch(/\.measure\s*\{[^}]*transition:[^}]*padding-left/s);
+
+  // Layout: nothing. Neither of the two rules that reflow the document may transition.
+  const measure = /^\.measure\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
+  expect(measure, "the measure needs its own rule").not.toBe("");
+  expect(measure, "animating the measure's padding animates a reflow")
+    .not.toMatch(/transition:[^;]*padding/);
+
+  const bodyRule = /^body\s*\{[^}]*padding-left:\s*var\(--left-reserve\);[^}]*\}/mu.exec(css)?.[0] ?? "";
+  expect(bodyRule, "the body's reserve rule").not.toBe("");
+  expect(bodyRule).not.toMatch(/transition:[^;]*padding/);
+
+  // The outline fades rather than sliding: its transform moved it across a gutter that now snaps,
+  // so it arrived where the page had already been.
+  const contents = /^#contents\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
+  expect(contents).toMatch(/transition:\s*opacity/);
+  expect(contents, "no transform transition racing a snapped gutter").not.toMatch(/transition:[^;]*transform/);
 });
 
 test("the fold control is a tag on the shared edge, in both directions", () => {
@@ -77,7 +102,14 @@ test("the fold control is a tag on the shared edge, in both directions", () => {
   // screen -- which put a bordered box inside the tick lane, where it landed ON a tick. Reading
   // the same edge `#contents-resize` reads is what makes a collision unconstructible rather than
   // merely unlikely.
-  expect(toggle).toMatch(/left:\s*calc\(var\(--outline-left\) \+ var\(--left-outline-width\)/);
+  // `--outline-edge`, which is where the LINE is -- not where the grab strip's box starts. The
+  // strip is 0.7rem wide with its hairline centred, so reading the strip's own origin put the
+  // line a third of the way THROUGH the tag: a tab meant to hang off the edge, lying across it.
+  expect(toggle).toMatch(/left:\s*var\(--outline-edge\)/);
+  expect(css).toMatch(/--outline-edge:\s*calc\(var\(--outline-left\) \+ var\(--left-outline-width\)/);
+  // And the tag must not ease toward an edge that has already moved.
+  expect(toggle, "a tag detached from its edge for 240ms is the one thing it must not be")
+    .not.toMatch(/transition:[^;]*left/);
   expect(css, "and no folded-state override reintroducing a second coordinate")
     .not.toMatch(/^body\.is-left-collapsed #contents-toggle\s*\{/mu);
 
@@ -105,7 +137,7 @@ test("the same resize edge serves the contents and document-navigation occupants
   // viewport's left edge, and the outline does not start there -- it is a block at the measure's
   // content edge, translated left by its own width. The two agreed by accident until the fold got
   // a width of its own, and then the edge landed on the prose's first character.
-  expect(resize).toMatch(/left:\s*calc\(var\(--outline-left\) \+ var\(--left-outline-width\)/);
+  expect(resize).toMatch(/left:\s*calc\(var\(--outline-edge\) - 0\.35rem\)/);
   expect(resize).toMatch(/z-index:\s*23;/);
   expect(documentsOpen).toMatch(/--left-outline-width:\s*0px;/);
   expect(documentsOpen).toMatch(/--left-visible-width:\s*min\(var\(--left-pane-width/);
@@ -136,7 +168,7 @@ test("everything that lines up with the outline reads the same left edge", () =>
   // The chevron is the rule that was guessing. It must derive, not assume -- and it now derives
   // the SAME edge the resize handle does, in both states, rather than a folded-state coordinate
   // of its own. See "the fold control is a tag on the shared edge".
-  expect(css).toMatch(/#contents-toggle\s*\{[^}]*left:\s*calc\(var\(--outline-left\)/s);
+  expect(css).toMatch(/#contents-toggle\s*\{[^}]*left:\s*var\(--outline-edge\)/s);
 });
 
 // A LIST YOU CAN SCAN, which is the only thing an outline is for. Measured on a real record:
