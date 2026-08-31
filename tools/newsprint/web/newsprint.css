@@ -335,7 +335,17 @@ header#masthead {
   z-index: 30;
   box-sizing: border-box;
   padding: 0.65rem 0;
-  background: rgb(var(--paper-chrome-rgb) / 0.97);
+  /* ONE GROUND, WITH A HAIRLINE ACROSS IT. The bar took `--paper-chrome`, a tone of its own,
+     against a page of `--paper` -- so the masthead read as a separate panel bolted above the
+     document rather than as the top of the same sheet. In the drawings the masthead row carries
+     NO fill at all: it sits on the artboard's own ground and the rule below it is the entire
+     separation. Verified against the design file rather than eyeballed -- the row's only styles
+     there are `display: flex; align-items: center; gap: 16px`.
+     Still 0.97 and still blurred: the bar is fixed, so prose scrolls under it and needs a scrim.
+     What changed is the colour of the scrim, not the fact of it. `--paper-chrome` stays for the
+     three small surfaces that legitimately want a chrome tone -- a badge, the image-zoom header
+     and a button -- none of which is the page's own top edge. */
+  background: rgb(var(--paper-rgb) / 0.97);
   /* A HAIRLINE, NOT A BAND. The inset shadow drew a 0.3rem shelf under the whole masthead --
      five pixels of grey the eye reads as a second, thicker border, so the bar looked bolted on
      rather than resting on the page. The 1px rule is the whole statement. */

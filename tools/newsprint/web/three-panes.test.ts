@@ -571,6 +571,19 @@ test("no transition survives boot, whatever property it is on", () => {
   expect(rule, "and so do keyframe animations").toMatch(/animation:\s*none\s*!important/);
 });
 
+// ONE GROUND. The masthead took `--paper-chrome`, a tone of its own, against a page of `--paper`,
+// so it read as a panel bolted above the document rather than the top of the same sheet. The
+// drawings give that row no fill at all -- it sits on the artboard's ground and the rule beneath
+// it is the whole separation.
+test("the masthead stands on the page's own ground, not a tone of its own", () => {
+  const rule = /^header#masthead\s*\{[^}]*\}/mu.exec(rules)?.[0] ?? "";
+  expect(rule, "the masthead needs its own rule").not.toBe("");
+  expect(rule).toMatch(/background:\s*rgb\(var\(--paper-rgb\)/);
+  expect(rule, "and not a chrome tone").not.toMatch(/--paper-chrome/);
+  // The scrim survives the recolour: the bar is fixed, so prose scrolls beneath it.
+  expect(rule).toMatch(/backdrop-filter:\s*blur/);
+});
+
 test("an empty thread's selected anchor takes no side's colour", () => {
   // Its underline already takes neither. The ACTIVE wash was still the accent, so selecting it
   // said "waiting on you" about a conversation with no turn to be waiting on anybody.
