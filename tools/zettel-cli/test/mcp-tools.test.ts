@@ -2413,3 +2413,135 @@ test("zettel_edit_reply on a RULED question turn refuses with the freeze sentenc
   );
   assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing");
 });
+
+// ── renudge Task 2: the door appends the owed notice ──────────────────────────────────────────
+// Spec: docs/superpowers/specs/2026-08-30-renudge-design.md §2. Built entirely on Task 1's pure
+// `owedNotice` (owed-notice.ts) -- these tests prove it actually rides the wire, at the single
+// seam every tool's result passes through (mcp-tools.ts's own wrapper, before mcp.ts's handleMcp
+// ever sees the string), for BOTH response shapes -- JSON write receipts and plain read-shaped
+// text -- without touching any of the ~20 individual `call` bodies above.
+
+/** Fixture: julian appends a fresh block, then comments on it @-mentioning `seat` -- the
+ *  standard way every test below puts `seat` in debt on one open thread. Returns that thread's
+ *  handle, entirely through the MCP doors (never the raw kernel Client). */
+const mentionSeat = async (
+  tools: readonly McpTool[], ctx: McpCtx, record: string, seat: string, label: string,
+): Promise<{ readonly thread: string }> => {
+  const appended = JSON.parse(await toolNamed(tools, "zettel_append").call(
+    { record, markdown: `block for ${label}`, seat: "julian" }, ctx)) as { appended: string[] };
+  const commented = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record, handle: appended.appended[0]!, text: `please look @${seat}`, seat: "julian" }, ctx)) as { thread: string };
+  return { thread: commented.thread };
+};
+
+test("renudge (a): a seat-bearing write tool's response carries the owed notice, and the receipt's own JSON is byte-identical to the no-debt case", async () => {
+  const held = tmp("renudge-a-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-a", seat: "cc/founder" }, ctx);
+  const MYSEAT = "cc/renudge-a";
+
+  // The no-debt baseline, captured BEFORE MYSEAT is owed anything at all: a fully predictable
+  // receipt, with no notice possible (nothing anywhere names MYSEAT yet).
+  const controlThread = (await mentionSeat(tools, ctx, "door-a", "cc/bystander", "control")).thread;
+  const noDebt = await toolNamed(tools, "zettel_resolve").call({ record: "door-a", handle: controlThread, seat: MYSEAT }, ctx);
+  assert.equal(noDebt, JSON.stringify({ resolved: controlThread }), "no-debt baseline: pure receipt, nothing appended");
+
+  const owedThread = (await mentionSeat(tools, ctx, "door-a", MYSEAT, "owed")).thread;
+  // Cleared immediately (not asserted) so the debt below is armed by exactly ONE open thread.
+  await toolNamed(tools, "zettel_resolve").call({ record: "door-a", handle: owedThread, seat: MYSEAT }, ctx);
+
+  // Re-arm the debt, then have MYSEAT act on a THIRD thread -- proving the notice fires from ANY
+  // write tool, not just one that happens to touch the owed thread itself.
+  const reArmed = (await mentionSeat(tools, ctx, "door-a", MYSEAT, "re-armed")).thread;
+  const another = (await mentionSeat(tools, ctx, "door-a", "cc/bystander", "another")).thread;
+  const owedResponse = await toolNamed(tools, "zettel_resolve").call({ record: "door-a", handle: another, seat: MYSEAT }, ctx);
+
+  const lines = owedResponse.split("\n");
+  assert.equal(lines.length, 2, `expected exactly one trailing notice line, got: ${JSON.stringify(owedResponse)}`);
+  assert.equal(lines[0], JSON.stringify({ resolved: another }), "the receipt's own JSON is byte-identical to the no-debt case");
+  assert.match(lines[1]!, new RegExp(`^⚠ 1 unanswered in door-a — julian, "please look @${MYSEAT.replace("/", "\\/")}" \\(reply=`));
+  void owedThread; // exercised above only to prove resolving it clears its own debt; unused past that
+  void reArmed; // exercised above only to arm the SECOND debt; unused past that
+});
+
+test("renudge (b): nothing owed -> the response is byte-identical, single line, no residue", async () => {
+  const held = tmp("renudge-b-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-b", seat: "cc/founder" }, ctx);
+  const MYSEAT = "cc/renudge-b";
+
+  const text = await toolNamed(tools, "zettel_append").call({ record: "door-b", markdown: "nothing owed here", seat: MYSEAT }, ctx);
+  assert.doesNotMatch(text, /\n/, "a nothing-owed response carries no trailing notice line");
+  assert.equal(text, JSON.stringify(JSON.parse(text)), "the response is exactly its own JSON, nothing appended");
+  assert.doesNotMatch(text, /⚠/);
+});
+
+test("renudge (c): the notice never mutates -- identical txn-file delta whether or not it fires", async () => {
+  const heldOwed = tmp("renudge-c-owed-");
+  const toolsOwed = zettelTools(custodyHandlers(heldOwed));
+  const ctxOwed = ctxOver(heldOwed);
+  await toolNamed(toolsOwed, "zettel_create_record").call({ name: "door-c", seat: "cc/founder" }, ctxOwed);
+  const MYSEAT = "cc/renudge-c";
+  await mentionSeat(toolsOwed, ctxOwed, "door-c", MYSEAT, "owed");
+  const dirOwed = join(heldOwed, "door-c.zettel");
+
+  // `readDir` (not a raw top-level `readdirSync`): a seat with a slash (every `cc/...` seat in
+  // this suite) writes into a nested `txns/cc/` subdirectory, so a flat top-level listing can
+  // show an unchanged entry count across a write that landed one level down. `readDir` already
+  // walks recursively (doc-io.ts) into the SAME flat `TxnFile[]` every other test in this file
+  // counts by.
+  const beforeOwed = readDir(dirOwed).txns.length;
+  const responseOwed = await toolNamed(toolsOwed, "zettel_append").call(
+    { record: "door-c", markdown: "an append while owed", seat: MYSEAT }, ctxOwed);
+  assert.match(responseOwed, /⚠/, "fixture sanity: this call really does carry a notice");
+  const afterOwed = readDir(dirOwed).txns.length;
+
+  const heldClean = tmp("renudge-c-clean-");
+  const toolsClean = zettelTools(custodyHandlers(heldClean));
+  const ctxClean = ctxOver(heldClean);
+  await toolNamed(toolsClean, "zettel_create_record").call({ name: "door-c", seat: "cc/founder" }, ctxClean);
+  const dirClean = join(heldClean, "door-c.zettel");
+
+  const beforeClean = readDir(dirClean).txns.length;
+  const responseClean = await toolNamed(toolsClean, "zettel_append").call(
+    { record: "door-c", markdown: "an append while owed", seat: MYSEAT }, ctxClean);
+  assert.doesNotMatch(responseClean, /⚠/, "fixture sanity: this call carries no notice");
+  const afterClean = readDir(dirClean).txns.length;
+
+  assert.equal(afterOwed - beforeOwed, afterClean - beforeClean, "the notice computation writes zero extra txn files");
+  assert.equal(afterOwed - beforeOwed, 1, "sanity: a single-paragraph append mints exactly one txn file either way");
+});
+
+test("renudge (d): a seatless read tool carries no notice, even with a stray 'seat' key an owed seat would match", async () => {
+  const held = tmp("renudge-d-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-d", seat: "cc/founder" }, ctx);
+  const MYSEAT = "cc/renudge-d";
+  await mentionSeat(tools, ctx, "door-d", MYSEAT, "owed");
+
+  // zettel_read's own schema declares no `seat` -- it cannot name whom to check. Passing one
+  // through the raw arguments object anyway (a caller could always do this; MCP arguments are
+  // not schema-enforced at the JS-object boundary this wrapper sees) must not make the door guess.
+  const text = await toolNamed(tools, "zettel_read").call({ record: "door-d", seat: MYSEAT }, ctx);
+  assert.doesNotMatch(text, /⚠/, "a read tool that names no acting seat must never carry a notice");
+});
+
+test("renudge (e): answering the mention makes the very next call clean again -- derived, nothing cleared", async () => {
+  const held = tmp("renudge-e-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-e", seat: "cc/founder" }, ctx);
+  const MYSEAT = "cc/renudge-e";
+  const { thread } = await mentionSeat(tools, ctx, "door-e", MYSEAT, "owed");
+
+  const before = await toolNamed(tools, "zettel_append").call({ record: "door-e", markdown: "before answering", seat: MYSEAT }, ctx);
+  assert.match(before, /⚠ 1 unanswered/, "fixture sanity: MYSEAT really is owed before answering");
+
+  await toolNamed(tools, "zettel_reply").call({ record: "door-e", handle: thread, markdown: "answering now", seat: MYSEAT }, ctx);
+
+  const after = await toolNamed(tools, "zettel_append").call({ record: "door-e", markdown: "after answering", seat: MYSEAT }, ctx);
+  assert.doesNotMatch(after, /⚠/, "the very next call is clean -- derived from the record, nothing to clear");
+});
