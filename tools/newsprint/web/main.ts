@@ -596,8 +596,19 @@ const rememberWorkMandates = (files: readonly { readonly name: string; readonly 
  * visits any file absent from that durable read set remains unread, including late offline work.
  */
 const seedAttentionFromRecord = (files: readonly { readonly name: string; readonly json: string }[]): void => {
+  // YOUR OWN WORK IS NEVER NEWS TO YOU, and until now that was only true of work that arrived
+  // while this tab was open. `markOwnArrivalRead` marks a file read the moment the butler echoes
+  // it back to its author -- but it runs on ARRIVAL, and nothing did the same job on LOAD. So
+  // everything you wrote while the tab was closed came back unread, and the attribution lane
+  // striped a document you had written yourself. Measured on a real record: 302 transactions, one
+  // author, every block marked.
+  //
+  // The rule is `markOwnArrivalRead`'s own -- minting seat equals reader -- applied to the loaded
+  // history instead of only to the live stream.
+  const own: string[] = [];
   for (const f of [...files].sort(compareOrder)) {
     const env = parseAnyTxn(f.json);
+    if (env.agent === AGENT) own.push(f.name);
     const activity = classifyTxnActivity(env.ops);
     const mentionsReader = mentionedSeats(env).includes(AGENT);
     arrivals.offer({
@@ -612,6 +623,9 @@ const seedAttentionFromRecord = (files: readonly { readonly name: string; readon
       ...(activity.anchor === undefined ? {} : { anchor: activity.anchor }),
     });
   }
+  // AFTER the arrivals are offered, not before: an arrival still belongs in the feed and in the
+  // history -- it is only the UNREAD claim that is wrong about your own hand.
+  if (own.length > 0) attentionReadLedger?.markRead(own);
 };
 
 const goToThread = (handle: string, scrollAnchor = true): void => {
