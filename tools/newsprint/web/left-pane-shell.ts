@@ -50,6 +50,14 @@ const safeStorage = (): PaneStorage | null => {
 const rootFontSize = (doc: Document): number =>
   Number.parseFloat(getComputedStyle(doc.documentElement).fontSize) || 16;
 
+/** A `<number>rem` token as pixels. Returns null for anything else, including an absent token. */
+const remToPx = (token: string, rem: number): number | null => {
+  const match = /^\s*(-?[\d.]+)rem\s*$/.exec(token);
+  if (match === null) return null;
+  const value = Number.parseFloat(match[1]!);
+  return Number.isFinite(value) ? value * rem : null;
+};
+
 export const createLeftPaneShell = (opts: {
   readonly paneEl: HTMLElement;
   readonly handleEl: HTMLElement;
@@ -109,6 +117,33 @@ export const createLeftPaneShell = (opts: {
     publish();
   };
 
+  /**
+   * WHERE A DRAG STOPS MEANING "RESIZE" AND STARTS MEANING "PUT IT BACK".
+   *
+   * Derived from the two widths it sits between, not chosen: halfway from the folded rail to the
+   * narrowest legal expanded pane. That matters because both ends move -- the band is in `rem`, so
+   * a reader who has scaled their type gets a proportionally scaled turn, and a hardcoded pixel
+   * threshold would drift away from the pane it is deciding about.
+   *
+   * Below it, letting go puts the rail back and RESTORES THE REMEMBERED WIDTH. The alternative --
+   * keeping whatever the pointer last reached -- means a reader who flicks the edge and changes
+   * their mind has silently thrown away the width they had chosen, and finds a useless 12rem pane
+   * the next time they open it.
+   *
+   * The fallback is the band's own minimum rather than a number: if the CSS token ever stops being
+   * a plain `rem` value, a turn at the minimum still behaves (fold below the narrowest pane that
+   * can legally exist), where a guessed constant would put the turn somewhere arbitrary.
+   */
+  const turnPx = (): number => {
+    const rem = rootFontSize(doc);
+    const folded = remToPx(
+      getComputedStyle(doc.body).getPropertyValue("--contents-collapsed-width"),
+      rem,
+    );
+    const { min } = bounds();
+    return folded === null ? min : (folded + min) / 2;
+  };
+
   const setWidth = (width: number): void => {
     // WIDENING UNFOLDS. Dragging a collapsed pane wider is a request to see it, and leaving it
     // folded while its stored width grew would be a drag with no visible effect -- the reader
@@ -118,12 +153,25 @@ export const createLeftPaneShell = (opts: {
 
   opts.handleEl.addEventListener("mousedown", (down) => {
     down.preventDefault();
+    // The width to put back if this drag turns out to be a fold. Captured BEFORE `setWidth`
+    // overwrites it on the first move.
+    const widthBefore = metrics.leftWidth;
+    let moved = false;
     doc.body.classList.add("is-resizing-left-pane");
-    const move = (event: MouseEvent): void => setWidth(event.clientX);
-    const up = (): void => {
+    const move = (event: MouseEvent): void => {
+      moved = true;
+      setWidth(event.clientX);
+    };
+    const up = (event: MouseEvent): void => {
       doc.body.classList.remove("is-resizing-left-pane");
       doc.removeEventListener("mousemove", move);
       doc.removeEventListener("mouseup", up);
+      // A PRESS IS NOT A DRAG. Without this, pressing the edge and letting go without moving
+      // would fold the rail -- the pointer is already left of the turn, because that is where the
+      // edge is when the rail is folded. The tag is the control that toggles; the edge sizes.
+      if (!moved) return;
+      if (event.clientX >= turnPx()) return;
+      commit({ ...metrics, leftWidth: widthBefore, leftCollapsed: true });
     };
     doc.addEventListener("mousemove", move);
     doc.addEventListener("mouseup", up);

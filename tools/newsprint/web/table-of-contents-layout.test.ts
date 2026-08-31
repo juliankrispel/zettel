@@ -68,11 +68,26 @@ test("contents, the document measure, and the documents drawer animate as one le
   expect(css).toMatch(/\.measure\s*\{[^}]*transition:[^}]*padding-left/s);
 });
 
-test("the fold control stays visible and reachable in both directions", () => {
-  const toggle = /\n#contents-toggle\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
-  expect(toggle).toMatch(/left:\s*max\(/s);
-  expect(toggle).toMatch(/opacity:\s*0\.72/);
-  expect(css).not.toMatch(/\.measure:hover ~ #contents-toggle/);
+test("the fold control is a tag on the shared edge, in both directions", () => {
+  const toggle = /^#contents-toggle\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
+  expect(toggle, "the fold control needs its own rule").not.toBe("");
+
+  // FASTENED TO THE BOUNDARY, not floated in the column. It used to sit at
+  // `max(0.4rem, outlineWidth - 1.6rem)` -- a coordinate with no relationship to anything on
+  // screen -- which put a bordered box inside the tick lane, where it landed ON a tick. Reading
+  // the same edge `#contents-resize` reads is what makes a collision unconstructible rather than
+  // merely unlikely.
+  expect(toggle).toMatch(/left:\s*calc\(var\(--outline-left\) \+ var\(--left-outline-width\)/);
+  expect(css, "and no folded-state override reintroducing a second coordinate")
+    .not.toMatch(/^body\.is-left-collapsed #contents-toggle\s*\{/mu);
+
+  // Half-in, half-out: a tab attached to the rail rather than a chip floating beside it.
+  expect(toggle).toMatch(/border-left:\s*none/);
+  expect(toggle).toMatch(/border-radius:\s*0 4px 4px 0/);
+
+  // Quiet at rest and answering the pointer by DARKENING, not by appearing -- after folding this
+  // is a route back, and a route back that must be hovered to be found is not one.
+  expect(css).toMatch(/#contents-toggle:hover,[\s\S]*?color:\s*var\(--ink\)/);
 });
 
 test("pointer resizing is direct rather than easing the outline toward the cursor", () => {
@@ -118,8 +133,10 @@ test("everything that lines up with the outline reads the same left edge", () =>
   expect(css).toMatch(/--outline-left:\s*calc\(/);
   // The measure no longer recomputes the max() it used to spell out inline.
   expect(css).toMatch(/@media \(min-width: 760px\) \{\s*\.measure \{ padding-left: var\(--measure-pad-left\); \}/);
-  // The chevron is the rule that was guessing. It must derive, not assume.
-  expect(css).toMatch(/body\.is-left-collapsed #contents-toggle \{ left: var\(--outline-left\); \}/);
+  // The chevron is the rule that was guessing. It must derive, not assume -- and it now derives
+  // the SAME edge the resize handle does, in both states, rather than a folded-state coordinate
+  // of its own. See "the fold control is a tag on the shared edge".
+  expect(css).toMatch(/#contents-toggle\s*\{[^}]*left:\s*calc\(var\(--outline-left\)/s);
 });
 
 // A LIST YOU CAN SCAN, which is the only thing an outline is for. Measured on a real record:
@@ -194,11 +211,13 @@ test("collapsing contents keeps the ticks and drops only the words", () => {
   expect(css).toMatch(/body\.is-left-collapsed \.contents-link-activity\s*\{[^}]*display:\s*flex;/s);
   expect(css).toMatch(/body\.is-left-collapsed \.contents-link-count \{ display: none; \}/);
 
-  // A fixed strip is not draggable, but it still has an edge. The shared edge used to LEAVE with
-  // the drag it could no longer perform, so the folded rail floated against the page with no
-  // boundary; it stays now and stops claiming to be grabbable.
-  expect(resize).toMatch(/pointer-events:\s*none;/);
+  // THE FOLDED EDGE IS A HANDLE AGAIN, and the note that said otherwise was superseded by its own
+  // premise: "a fixed 3rem strip is not resizable" was true only while folding could be left
+  // through the toggle alone. Dragging the edge unfolds now, so the strip is not fixed and the
+  // edge has work to do in both states.
   expect(resize, "the edge is drawn while folded").not.toMatch(/display:\s*none/);
+  expect(css, "and it is grabbable, or the fold cannot be dragged open")
+    .not.toMatch(/body\.is-left-collapsed[^{]*#contents-resize\s*\{[^}]*pointer-events:\s*none/s);
   // And it is the ONLY edge. `#contents::after` was a second one, and it could never be right:
   // `#contents` carries a transform, so a fixed line inside it is not viewport-relative -- it
   // began wherever the outline landed in flow, halfway down the page, at the prose's own left
