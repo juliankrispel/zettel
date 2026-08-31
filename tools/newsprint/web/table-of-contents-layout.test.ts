@@ -113,9 +113,16 @@ test("the fold control is a tag on the shared edge, in both directions", () => {
   expect(css, "and no folded-state override reintroducing a second coordinate")
     .not.toMatch(/^body\.is-left-collapsed #contents-toggle\s*\{/mu);
 
-  // Half-in, half-out: a tab attached to the rail rather than a chip floating beside it.
+  // ONE CONTOUR, NOT TWO OBJECTS. Three things make the tab read as the edge bulging rather than
+  // as a chip stuck to it, and each was wrong once: no left border, the SAME ink and weight as
+  // the hairline (it was a lighter grey, which the eye reads as a second object), and a 1px pull
+  // so the tab's left boundary covers the line's own pixel instead of running parallel to it.
   expect(toggle).toMatch(/border-left:\s*none/);
-  expect(toggle).toMatch(/border-radius:\s*0 4px 4px 0/);
+  expect(toggle).toMatch(/border:\s*1px solid rgb\(var\(--ink-soft-rgb\) \/ 0\.28\)/);
+  expect(toggle).toMatch(/transform:\s*translateX\(-1px\)/);
+  const edge = /^#contents-resize::after\s*\{[^}]*\}/mu.exec(css)?.[0] ?? "";
+  expect(edge, "and the line's own ink is the value the tab must match")
+    .toMatch(/rgb\(var\(--ink-soft-rgb\) \/ 0\.28\)/);
 
   // Quiet at rest and answering the pointer by DARKENING, not by appearing -- after folding this
   // is a route back, and a route back that must be hovered to be found is not one.
