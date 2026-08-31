@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
@@ -16,7 +16,7 @@ import {
   zettelTools, survivorReceipt, unsignedShareRefusal, alreadySharedElsewhereRefusal,
   SEAT_BEARING_TOOLS, EXCLUDED_SEAT_TOOLS,
 } from "../src/mcp-tools.ts";
-import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
+import { handleMcp, type McpCtx, type McpRecordEntry, type McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { blockReading, bodyReadings } from "../src/reading.ts";
 import { keyFor } from "../src/keystore.ts";
@@ -2419,8 +2419,10 @@ test("zettel_edit_reply on a RULED question turn refuses with the freeze sentenc
 // Spec: docs/superpowers/specs/2026-08-30-renudge-design.md §2. Built entirely on Task 1's pure
 // `owedNotice` (owed-notice.ts) -- these tests prove it actually rides the wire, at the single
 // seam every tool's result passes through (mcp-tools.ts's own wrapper, before mcp.ts's handleMcp
-// ever sees the string), for BOTH response shapes -- JSON write receipts and plain read-shaped
-// text -- without touching any of the ~20 individual `call` bodies above.
+// ever sees the string) -- without touching any of the ~20 individual `call` bodies above. The
+// seam is generic over whatever shape `text` is; every tool it is actually wired to today
+// (SEAT_BEARING_TOOLS) returns a JSON write receipt, so that is the only shape these tests cover
+// -- no read tool names an acting seat yet, so no prose-shaped response carries a notice today.
 
 /** Fixture: julian appends a fresh block, then comments on it @-mentioning `seat` -- the
  *  standard way every test below puts `seat` in debt on one open thread. Returns that thread's
@@ -2544,6 +2546,63 @@ test("renudge (e): answering the mention makes the very next call clean again --
 
   const after = await toolNamed(tools, "zettel_append").call({ record: "door-e", markdown: "after answering", seat: MYSEAT }, ctx);
   assert.doesNotMatch(after, /⚠/, "the very next call is clean -- derived from the record, nothing to clear");
+});
+
+test("renudge (f): a failed notice computation never fails a landed write -- the receipt survives, and the door says the check failed", async () => {
+  const held = tmp("renudge-f-");
+  const tools = zettelTools(custodyHandlers(held));
+  const baseCtx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-f", seat: "cc/founder" }, baseCtx);
+  const dir = join(held, "door-f.zettel");
+  const MYSEAT = "cc/renudge-f";
+  const txnCountBefore = readDir(dir).txns.length;
+
+  // A ctx whose `resolveDir` mutates the filesystem out from under the SECOND caller only. The
+  // FIRST call is the tool's own `found()`, at the very top of its `call` -- BEFORE it reads or
+  // writes anything. The SECOND is `withOwedNotice`'s own lookup, which runs strictly AFTER
+  // `tool.call` has already returned (so the write, if any, has already landed). Renaming
+  // `base.json` away right there reproduces exactly the narrow window Finding 1 names -- a record
+  // made unreadable between a landed write and the notice's later, separate read -- deterministically,
+  // with no race and no timing dependency.
+  let resolveDirCalls = 0;
+  const basePath = join(dir, "base.json");
+  const movedPath = join(dir, "base.json.moved");
+  const ctx: McpCtx = {
+    list: baseCtx.list,
+    resolveDir: (name) => {
+      resolveDirCalls += 1;
+      const entry = baseCtx.resolveDir(name);
+      if (resolveDirCalls === 2 && entry !== null) renameSync(basePath, movedPath);
+      return entry;
+    },
+  };
+
+  const body = JSON.stringify({
+    jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: "zettel_append", arguments: { record: "door-f", markdown: "lands anyway", seat: MYSEAT } },
+  });
+  const reply = await handleMcp(tools, body, ctx);
+  assert.equal(reply.status, 200);
+  const parsed = JSON.parse(reply.body!) as { result: { content: { text: string }[]; isError: boolean } };
+
+  // (a) the response is NOT an error -- a failed notice must never turn a landed write into a
+  // reported failure.
+  assert.equal(parsed.result.isError, false, `expected success, got: ${parsed.result.content[0]!.text}`);
+
+  const responseText = parsed.result.content[0]!.text;
+  const lines = responseText.split("\n");
+  // (b) the tool's own receipt is intact and parseable.
+  const receipt = JSON.parse(lines[0]!) as { appended: string[] };
+  assert.ok(Array.isArray(receipt.appended) && receipt.appended.length > 0, "receipt parses and names the appended block");
+  // (c) the response carries the fixed "notice unavailable" line, not a swallowed silence and not
+  // a raw exception message.
+  assert.equal(lines.length, 2, `expected exactly one trailing line, got: ${JSON.stringify(responseText)}`);
+  assert.equal(lines[1], "⚠ owed-work notice unavailable");
+
+  // restore base.json before reading the directory back for assertion (d).
+  renameSync(movedPath, basePath);
+  // (d) the tool's txn is still on disk -- the write truly landed, independent of the notice.
+  assert.equal(readDir(dir).txns.length, txnCountBefore + 1, "the write landed despite the notice computation failing");
 });
 
 test("renudge: SEAT_BEARING_TOOLS is exhaustive -- every real tool declaring a 'seat' schema property is classified", async () => {

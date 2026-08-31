@@ -1887,7 +1887,7 @@ const main = async (): Promise<void> => {
   // the registry is one machine-local file, not a per-record thing. Sits before the `!dir`
   // catch-all below (line ~1953) for exactly the reason `runner`/`relay`/`roots`/`serve` do: that
   // gate assumes every remaining verb needs a <dir>, and this one does not. A trivial reader over
-  // sessions-state.ts's `readSessions` (renudge design §2) -- "a registry nobody can inspect is a
+  // sessions-state.ts's `readSessions` (renudge design §3) -- "a registry nobody can inspect is a
   // registry nobody trusts". Warnings for unparseable rows go to stderr via readSessions' own
   // warn callback; every parseable row still prints on stdout.
   else if (verb === "sessions") {

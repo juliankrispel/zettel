@@ -48,8 +48,12 @@ to answer**.
 
 ## 2. The door carries the work — the only channel that exists
 
-When a seat acts through the MCP door — any tool, read or write — and that seat
-has unanswered mentions in that record, the tool's response carries a notice:
+When a seat acts through the MCP door — any tool that names its acting seat —
+and that seat has unanswered mentions in that record, the tool's response
+carries a notice. Today's read tools (`zettel_read`, `zettel_find`,
+`zettel_list_records`, `zettel_export_record`) take no acting-seat argument, so
+none of them can carry a notice yet — the door is ready for a read tool that
+names one, but no such tool exists today:
 
 ```
 ⚠ 2 unanswered in testing-colophon — julian, "can you look at §3?" (reply=…)

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerSession, sessionsPath } from "../src/sessions-state.ts";
 
-// `zettel sessions` (renudge design, docs/superpowers/specs/2026-08-30-renudge-design.md §2) is
+// `zettel sessions` (renudge design, docs/superpowers/specs/2026-08-30-renudge-design.md §3) is
 // the trivial reader over sessions-state.ts's registry -- "a registry nobody can inspect is a
 // registry nobody trusts". This is a CLI-level test, not a sessions-state.ts test (that file's
 // own round-trip is covered by test/sessions-state.test.ts): what is under test here is the VERB

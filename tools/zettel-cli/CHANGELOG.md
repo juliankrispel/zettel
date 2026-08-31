@@ -39,6 +39,12 @@ now does what its help already said — visible bug fixes included. When in doub
   at the one moment it matters.
 - **It never writes.** The notice is a pure read layered on top of a tool's own result; a call
   that carries a notice mints the identical txns the same call would have minted without one.
+- **A failed notice check never fails a landed write.** The notice is computed from a second,
+  later read of the record, strictly after the tool's own write has already landed — if that read
+  cannot happen (the record deleted, or made unreadable, in the narrow window between the write
+  landing and this read), the tool's own receipt still comes back untouched, with one fixed
+  trailing line — `⚠ owed-work notice unavailable` — rather than turning a successful write into
+  a reported error.
 - **The excerpt is bounded and shaped as a quotation, not raw document text.** A mention is
   unbounded prose written by someone else, riding into a model's context automatically on every
   call until it's answered — so it's capped at 120 characters, cut on a code-point boundary
@@ -55,8 +61,9 @@ now does what its help already said — visible bug fixes included. When in doub
   spawn exits or errors: a repeat of an identical wake still no-ops while that spawn is live, a
   different wake for the same seat still coalesces onto it, and only a wake arriving *after* the
   spawn is gone spawns fresh. Every runner built on this dedupe inherits the corrected behaviour
-  — a hub that used to require a manual re-nudge to recover from a dead spawn now recovers on
-  the next mention.
+  — the old hub already recovered on a genuinely new mention; what it ignored forever was a
+  re-sent identical wake, and that now spawns again once the earlier spawn it landed on has
+  exited.
 - **A machine-local session registry**, `sessions.json` in state: one row per seat — url, and
   the time it was registered — last writer wins, and a row is never expired on its own, because
   "holds or last held a seat" is exactly the question this registry answers. **Nothing on this

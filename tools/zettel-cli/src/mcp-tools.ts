@@ -235,9 +235,12 @@ const syncBlockFor = (
 // THE DOOR SAYS WHAT IS OWED (renudge design §2, Task 2). `handleMcp` (mcp.ts) is the transport
 // seam, but it only ever sees the STRING each tool's own `call` already returned -- it has no
 // `seat`/`record` vocabulary of its own to key a per-seat notice off. This wrapper is the one
-// place upstream of that where every tool's raw text becomes the text the door hands back, for
-// BOTH response shapes a tool can return (a write tool's JSON receipt, a read tool's rendered
-// prose) -- so it rides both without touching any of the ~20 `call` bodies above.
+// place upstream of that where every tool's raw text becomes the text the door hands back --
+// generic over whatever shape `text` is (a write tool's JSON receipt today; nothing stops a
+// future prose-rendering tool from riding the same seam), without touching any of the ~20 `call`
+// bodies above. Every allowlisted tool today (SEAT_BEARING_TOOLS, below) returns a JSON receipt;
+// no prose-shaped response carries a notice yet, because no read tool names an acting seat (see
+// the allowlist comment below, and spec §2).
 //
 // ONLY THESE TOOLS: an explicit allowlist of names, not a sniff over `args.seat`. A tool whose
 // `call` never names an ACTING seat cannot be owed anything, and guessing one would be worse than
@@ -292,9 +295,32 @@ const withOwedNotice = (tool: McpTool): McpTool => {
       if (typeof seat !== "string" || seat === "" || typeof record !== "string" || record === "") return text;
       const entry = ctx.resolveDir(record);
       if (entry === null) return text;
-      const { baseJson, txns } = readDir(entry.dir);
-      const notice = owedNotice(loadDoc(baseJson, txns), seat, record);
-      return notice === null ? text : `${text}\n${notice}`;
+      // THE RECEIPT ALWAYS SURVIVES (final review Finding 1; controller ruling on the ADR-021
+      // posture, recorded here). By this point `tool.call` above has already returned -- if it
+      // minted a txn, that txn is already on disk. Everything from here down is a SECOND, later,
+      // unrelated read, and `readDir`/`loadDoc` can throw on it (a missing `base.json`, a
+      // mid-walk read failure -- the record deleted or made unreadable in the narrow window
+      // between the write landing and this read). Left uncaught, that throw would propagate out
+      // through `handleMcp` (mcp.ts) as `isError: true` carrying only the exception's message --
+      // discarding the landed receipt entirely and inviting a retry that mints a duplicate txn.
+      // That inversion -- a SUCCESSFUL write reported as a failure -- is worse than any notice
+      // this wrapper could ever add, so only this computation is guarded; the receipt itself
+      // (`text`) is never at risk from this try.
+      //
+      // Three honest outputs, not two. Silence when nothing is owed is correct: it carries no
+      // information, because there is genuinely nothing to say. But silence when the check
+      // FAILED TO LOOK is a different thing -- to the reader it is indistinguishable from
+      // "nothing is owed", which makes it a lie by omission about the mechanism's own state.
+      // Failing to look is itself an act, and ADR 021 ("loud, never silent") governs acts -- so a
+      // failed check says so, in one fixed line, rather than passing `text` through as though the
+      // check had cleanly found nothing owed.
+      try {
+        const { baseJson, txns } = readDir(entry.dir);
+        const notice = owedNotice(loadDoc(baseJson, txns), seat, record);
+        return notice === null ? text : `${text}\n${notice}`;
+      } catch {
+        return `${text}\n⚠ owed-work notice unavailable`;
+      }
     },
   };
 };

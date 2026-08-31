@@ -4,7 +4,7 @@ import { defaultStateDir } from "./discovery.ts";
 
 // WHO ANSWERS FOR A SEAT -- a seat's last known session, sitting beside server.json in state
 // (never config, never a record: a session URL is transport, and transport never enters a Doc --
-// see the renudge design, docs/superpowers/specs/2026-08-30-renudge-design.md §2).
+// see the renudge design, docs/superpowers/specs/2026-08-30-renudge-design.md §3).
 //
 // One row per seat, last writer wins, NEVER auto-expired: the ruling that founded this slice
 // reads "holds or last held a seat", and a dead-but-resumable session is exactly what the link is

@@ -37,7 +37,7 @@ export interface RunnerHandle { origin: string; port: number; stop: () => Promis
 
 const DEFAULT_EXEC = ["claude", "-p"];
 
-// Per the design doc (§3, corrected): the dedupe map is an in-flight guard, not a ledger of the
+// Per the design doc (§4, corrected): the dedupe map is an in-flight guard, not a ledger of the
 // past. An (recordId,seat,file) entry is tied to the spawn that absorbed it and lives only while
 // that spawn is alive — the in-flight guard makes re-sending safe DURING a spawn, and clearing
 // the whole entry in `release()` makes it EFFECTIVE after one. A k3 with no live spawn behind it
@@ -129,7 +129,7 @@ export const cmdRunner = async (opts: RunnerOpts = {}): Promise<RunnerHandle> =>
     // A real child can fire BOTH "exit" and "error" for the same process (e.g. an error after
     // partial startup) — `release` is idempotent (a second `Map.delete` on an absent key is a
     // no-op), so a double-fire only risks a spurious extra spawn for a wake that lands between
-    // the two events, never a stuck/suppressed seat. Over-spawning is the safe direction (§3).
+    // the two events, never a stuck/suppressed seat. Over-spawning is the safe direction (§4).
     child.on("exit", release);
     // Without this, a typo'd runner.json (ENOENT) or a permission error never fires "exit" —
     // spawn's own contract is "error" instead — and the seat wedges: `absorbed` never clears for
