@@ -243,18 +243,32 @@ const syncBlockFor = (
 // `call` never names an ACTING seat cannot be owed anything, and guessing one would be worse than
 // silence (spec §2's own words) -- so every read-shaped tool (zettel_read, zettel_find,
 // zettel_list_records, zettel_export_record) is deliberately absent, and so is every tool with no
-// acting-seat argument at all (zettel_share, zettel_join). The one case that could not be caught
-// by a bare `typeof args["seat"] === "string"` check: `zettel_invite`'s own `seat` argument names
-// the SEAT BEING INVITED, not the caller -- sniffing it as "the acting seat" would compute and
-// leak a STRANGER's owed mentions into the inviter's response. `zettel_create_record`'s `seat`
-// genuinely is the acting seat, but that tool takes `name`, never `record`, so it can never
-// resolve a directory to read below regardless; it is omitted here for the same reason it can
-// never fire.
-const SEAT_BEARING_TOOLS = new Set([
+// acting-seat argument at all (zettel_share, zettel_join).
+//
+// EXPORTED FOR TESTING: `mcp-tools.test.ts` walks the real `zettelTools(...)` array and asserts
+// every tool whose `inputSchema.properties` carries a `seat` key is a member of EITHER this set
+// OR `EXCLUDED_SEAT_TOOLS` below -- so a future `zettel_whatever` with a real acting-caller `seat`
+// that nobody classifies fails a test BY NAME, rather than silently missing the notice forever
+// (review finding: "nothing forces a future seat-bearing tool to be classified" -- vigilance is
+// not a gate). `EXCLUDED_SEAT_TOOLS` maps to a REASON STRING, not a bare set: requiring a reason
+// makes exclusion a documented decision, not a silent one -- see it for the two live exclusions
+// (`zettel_invite`'s `seat` names the invitee, not the caller; `zettel_create_record`'s `seat` is
+// real but the tool takes `name`, never `record`, so the notice can never resolve a record either
+// way).
+export const SEAT_BEARING_TOOLS = new Set([
   "zettel_comment", "zettel_reply", "zettel_append", "zettel_revise", "zettel_remove",
   "zettel_resolve", "zettel_reopen", "zettel_react", "zettel_retract", "zettel_rule",
   "zettel_ask", "zettel_edit_reply", "zettel_grant", "zettel_revoke",
 ]);
+
+export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
+  zettel_invite:
+    "seat names the invitee, not the acting caller -- a notice here would leak the invitee's " +
+    "owed work to the inviter",
+  zettel_create_record:
+    "seat is a real acting seat, but this tool takes name, not record -- the notice can never " +
+    "resolve a record to read regardless",
+};
 
 // Only when the tool is allowlisted AND actually names a resolvable `record` + non-empty `seat`
 // does this even attempt a read -- and it IS only a read (readDir + loadDoc, the SAME machinery
