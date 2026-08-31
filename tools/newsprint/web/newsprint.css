@@ -3337,19 +3337,28 @@ body.is-left-open #contents-resize { left: calc(var(--left-visible-width, 0px) -
   position: fixed;
   top: calc(var(--masthead-height, 3.25rem) + 0.55rem);
   left: var(--outline-edge);
+  /* Pulled back over the hairline's own pixel. Positioned flush, the tab's left boundary sits
+     immediately RIGHT of the line and the two draw as two parallel edges a pixel apart -- which
+     is the gap that made this read as a separate control. Overlapping it, the line IS the tab's
+     left side. */
+  transform: translateX(-1px);
   z-index: 16;
   display: inline-grid;
   place-items: center;
   box-sizing: border-box;
-  width: 0.62rem;
-  height: 1.5rem;
+  width: 0.95rem;
+  height: 2rem;
   padding: 0;
-  border: 1px solid rgb(var(--ink-soft-rgb) / 0.22);
+  /* THE SAME INK AS THE LINE IT HANGS FROM, at the same weight. At 0.22 against the edge's
+     0.28 the tab was drawn in a slightly different grey, which is enough for the eye to read two
+     objects instead of one contour -- a chip stuck on a rule rather than the rule bulging around
+     a tab. */
+  border: 1px solid rgb(var(--ink-soft-rgb) / 0.28);
   border-left: none;
-  border-radius: 0 4px 4px 0;
+  border-radius: 0 5px 5px 0;
   background: var(--paper);
   font: inherit;
-  font-size: 0.5rem;
+  font-size: 0.56rem;
   line-height: 1;
   color: var(--ink-caption);
   cursor: pointer;

@@ -125,10 +125,9 @@ export const createLeftPaneShell = (opts: {
    * a reader who has scaled their type gets a proportionally scaled turn, and a hardcoded pixel
    * threshold would drift away from the pane it is deciding about.
    *
-   * Below it, letting go puts the rail back and RESTORES THE REMEMBERED WIDTH. The alternative --
-   * keeping whatever the pointer last reached -- means a reader who flicks the edge and changes
-   * their mind has silently thrown away the width they had chosen, and finds a useless 12rem pane
-   * the next time they open it.
+   * Crossing it folds the rail WITHOUT touching the remembered width: `setWidth` is the only
+   * thing that writes a width, and it is never reached below the turn. So a reader who drags the
+   * edge shut still finds their chosen width waiting when they open it again.
    *
    * The fallback is the band's own minimum rather than a number: if the CSS token ever stops being
    * a plain `rem` value, a turn at the minimum still behaves (fold below the narrowest pane that
@@ -153,25 +152,41 @@ export const createLeftPaneShell = (opts: {
 
   opts.handleEl.addEventListener("mousedown", (down) => {
     down.preventDefault();
-    // The width to put back if this drag turns out to be a fold. Captured BEFORE `setWidth`
-    // overwrites it on the first move.
-    const widthBefore = metrics.leftWidth;
-    let moved = false;
     doc.body.classList.add("is-resizing-left-pane");
+    /**
+     * THE STATE CHANGES UNDER YOUR HAND, not when you let go.
+     *
+     * Deciding on release made both directions feel wrong, in opposite ways. Contracting had to
+     * be finished blind -- you dragged left, the pane stuck at its minimum because that is as
+     * narrow as a pane can be, and nothing else happened until you released and found out. And
+     * opening had no resistance at all: the first pixel of movement threw a folded rail open to
+     * its full minimum, so a nudge was indistinguishable from an intention.
+     *
+     * TWO THRESHOLDS, NOT ONE, which is what makes those two complaints one fix.
+     *
+     *   opening  -- resist until the pointer reaches a width the pane could ACTUALLY have (the
+     *               band's minimum). Nothing jumps: the rail opens at the width you are already
+     *               holding, so the drag is continuous through the moment it opens.
+     *   closing  -- fold the instant the pointer drops past the turn, halfway back to the folded
+     *               rail. No release, no guessing.
+     *
+     * A single threshold cannot do both: the point that makes opening deliberate is too far right
+     * to make closing feel free. That gap between them IS the hysteresis, and it is why the
+     * control does not flutter when your hand sits near the boundary.
+     */
     const move = (event: MouseEvent): void => {
-      moved = true;
-      setWidth(event.clientX);
+      const x = event.clientX;
+      if (metrics.leftCollapsed) {
+        if (x >= bounds().min) setWidth(x);
+        return;
+      }
+      if (x < turnPx()) commit({ ...metrics, leftCollapsed: true });
+      else setWidth(x);
     };
-    const up = (event: MouseEvent): void => {
+    const up = (): void => {
       doc.body.classList.remove("is-resizing-left-pane");
       doc.removeEventListener("mousemove", move);
       doc.removeEventListener("mouseup", up);
-      // A PRESS IS NOT A DRAG. Without this, pressing the edge and letting go without moving
-      // would fold the rail -- the pointer is already left of the turn, because that is where the
-      // edge is when the rail is folded. The tag is the control that toggles; the edge sizes.
-      if (!moved) return;
-      if (event.clientX >= turnPx()) return;
-      commit({ ...metrics, leftWidth: widthBefore, leftCollapsed: true });
     };
     doc.addEventListener("mousemove", move);
     doc.addEventListener("mouseup", up);
