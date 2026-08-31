@@ -177,6 +177,11 @@ test("collapsing contents keeps the ticks and drops only the words", () => {
     .toMatch(/--measure-pad-left:\s*max\(/s);
   expect(collapsed, "and must not keep reserving the lane it is not using")
     .not.toMatch(/--zattrib-lane/);
+  // AND IT LEAVES AN INSET. Without the trailing term this arm resolves to exactly the rail's
+  // width, `--outline-left` computes to 0, and the ticks and the chevron sit flush against the
+  // window with their left edges clipped -- which is what shipped for one build.
+  expect(collapsed, "the folded rail is inset from the page edge")
+    .toMatch(/\+ 1\.4rem \+ 0\.9rem/);
 
   // Nothing may hide the outline on the fold. Stated as an absence because that is the shape the
   // defect had -- one `display: none` under this selector, and every rule below it was moot.

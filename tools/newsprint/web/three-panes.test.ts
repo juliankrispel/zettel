@@ -550,6 +550,27 @@ test("the record's state stands beside its name, divided from it", () => {
   expect(rules).toMatch(/^#record-status:not\(:empty\)::before\s*\{[^}]*width:\s*1px/mu);
 });
 
+// NOTHING ANIMATES INTO ITS RESTORED STATE.
+//
+// The fold, the dock's width and the outline's are all restored from storage by the bundle after
+// the first style resolution, so each mints a transition from the default to the stored value --
+// an animation of a fact rather than an act. One of them was worse than merely wrong:
+// `.measure`'s `padding-left` transition was caught alive at `currentTime: 0`, `playState:
+// "running"`, wedged there for the life of the page, painting the pre-fold 401px gutter over a
+// correctly computed 126px. The editor mounts in one long synchronous block, so the frame that
+// would have advanced it never came, and a transition that never gets a frame never ends.
+//
+// The rule is universal and `!important` deliberately: the defect belongs to boot, not to the
+// one property that exposed it, and a list of today's four transitions is a list somebody adds a
+// fifth to.
+test("no transition survives boot, whatever property it is on", () => {
+  const rule = /^html\[data-booting\] \*,[\s\S]*?\}/mu.exec(rules)?.[0] ?? "";
+  expect(rule, "boot needs a transition suppressor").not.toBe("");
+  expect(rule).toMatch(/transition:\s*none\s*!important/);
+  expect(rule, "pseudo-elements transition too").toContain("*::before");
+  expect(rule, "and so do keyframe animations").toMatch(/animation:\s*none\s*!important/);
+});
+
 test("an empty thread's selected anchor takes no side's colour", () => {
   // Its underline already takes neither. The ACTIVE wash was still the accent, so selecting it
   // said "waiting on you" about a conversation with no turn to be waiting on anybody.

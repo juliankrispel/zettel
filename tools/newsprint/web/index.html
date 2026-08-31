@@ -23,6 +23,17 @@
           || (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.dataset.theme = preference;
         document.documentElement.dataset.colorScheme = dark ? "dark" : "light";
+        // NOTHING ANIMATES INTO ITS RESTORED STATE. The fold, the pane and the outline are all
+        // restored from storage during boot, and a transition on a state the reader never
+        // changed is wrong twice over: it animates a fact rather than an act, and -- measured on
+        // this page -- it can wedge. `.measure`'s `padding-left` transition was found alive with
+        // `playState: "running"` and `currentTime: 0`, stuck there indefinitely, painting the
+        // PRE-fold gutter (401px) while the folded value (126px) was correctly computed and
+        // waiting behind it. The editor's mount is one long synchronous block, so the frame that
+        // would have advanced that transition never came, and a transition that never gets a
+        // frame never finishes. Set here rather than in the bundle because it has to be true
+        // before the stylesheet paints; cleared by main.ts once the surface has settled.
+        document.documentElement.dataset.booting = "";
       })();
     </script>
     <link rel="stylesheet" href="./newsprint.css" />
