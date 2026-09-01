@@ -602,10 +602,29 @@ export const fetchArrangement = async (
   return { groups: envelope.groups, unreadable: envelope.unreadable };
 };
 
-const isGroup = (value: unknown): value is ArrangedGroup =>
-  typeof value === "object" && value !== null
-  && typeof (value as { title?: unknown }).title === "string"
-  && Array.isArray((value as { members?: unknown }).members);
+// A GUARD VALIDATES EVERY FIELD IT PROMISES. An `is X` return type silences the compiler that
+// would otherwise catch the missing field, so a guard that checks two of five is worse than no
+// guard at all: it vouches for content it never looked at, and the renderer downstream trusts it.
+const isMember = (value: unknown): value is ArrangedMember => {
+  if (typeof value !== "object" || value === null) return false;
+  const m = value as { name?: unknown; outcome?: unknown; record?: unknown; candidates?: unknown };
+  if (typeof m.name !== "string") return false;
+  if (m.outcome !== "resolved" && m.outcome !== "ambiguous" && m.outcome !== "dangling") return false;
+  if (m.record !== undefined && typeof m.record !== "string") return false;
+  if (m.candidates !== undefined
+    && (!Array.isArray(m.candidates) || !m.candidates.every((c) => typeof c === "string"))) return false;
+  return true;
+};
+
+const isGroup = (value: unknown): value is ArrangedGroup => {
+  if (typeof value !== "object" || value === null) return false;
+  const g = value as { title?: unknown; level?: unknown; note?: unknown; root?: unknown; members?: unknown };
+  return typeof g.title === "string"
+    && (g.level === 1 || g.level === 2 || g.level === 3)
+    && typeof g.note === "string"
+    && typeof g.root === "string"
+    && Array.isArray(g.members) && g.members.every(isMember);
+};
 
 const isUnreadable = (value: unknown): value is UnreadableShelf =>
   typeof value === "object" && value !== null
