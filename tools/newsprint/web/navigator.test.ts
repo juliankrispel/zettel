@@ -211,3 +211,44 @@ test("a pop onto an entry that names no record restores nothing", () => {
   expect(h.restored, "an entry this cannot attribute is no ground for a restore").toEqual([]);
   h.nav.destroy();
 });
+
+test("a navigation swaps the record and never asks the browser to leave", async () => {
+  const left: string[] = [];
+  const fakeBrowser = {
+    location: {
+      href: "http://x/meki/?as=julian",
+      get hash() { return ""; },
+      assign: (url: string) => { left.push(url); },
+    },
+    history: {
+      state: null,
+      pushState: () => {},
+      replaceState: () => {},
+      back: () => {},
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  } as unknown as Window;
+
+  const built: object[] = [];
+  let mounted = "meki";
+  let recordSession = {};
+  const nav = createRecordNavigator({
+    browser: fakeBrowser,
+    mounted: () => mounted,
+    go: async (name) => { mounted = name; recordSession = {}; built.push(recordSession); },
+    restorePassage: () => {},
+    suppressNextHashChange: () => {},
+  });
+  nav.start();
+  const sessionBefore = recordSession;
+
+  nav.clicked(new MouseEvent("click", { button: 0, cancelable: true }), "margin");
+  await Promise.resolve();
+
+  expect(mounted, "the record swapped").toBe("margin");
+  expect(recordSession, "and its session was rebuilt").not.toBe(sessionBefore);
+  expect(built.length, "exactly one new session, not one per listener").toBe(1);
+  expect(left, "a reload was never requested -- this is the whole claim of the slice").toEqual([]);
+  nav.destroy();
+});
