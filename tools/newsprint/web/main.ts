@@ -32,7 +32,14 @@ import { createRecordLinkOfferPresenter } from "./record-links-offer.tsx";
 import { type BacklinkRow } from "./backlinks-view.tsx";
 import { createBacklinksFootPresenter } from "./backlinks-foot.ts";
 import { createLeftPaneShell } from "./left-pane-shell.ts";
-import { currentDocumentName, fetchDocuments, type ShelfDocument } from "./documents.ts";
+import {
+  currentDocumentName,
+  fetchArrangement,
+  fetchDocuments,
+  type ArrangedGroup,
+  type ShelfDocument,
+  type UnreadableShelf,
+} from "./documents.ts";
 import { renderPane } from "./pane.ts";
 import { PaneThreadActions } from "./pane-view.tsx";
 import { createComposer } from "./composer.ts";
@@ -333,6 +340,14 @@ let documentsOpen = false;
 let shelfDocs: readonly ShelfDocument[] = [];
 let shelfError: string | undefined;
 let shelfLoading = false;
+// PHASE TWO. The shelf list above answers `GET /`; these three answer `GET /.shelf/arrangement`,
+// a separate, slower fetch that must never hold the list itself back. Default empty, which
+// `documents-pane.tsx` reads as "nobody has arranged anything" until this resolves -- and
+// `shelfArrangementError` is what keeps that reading honest, because empty lists mean exactly
+// that ONLY when the fetch had no complaint to make.
+let shelfGroups: readonly ArrangedGroup[] = [];
+let shelfUnreadable: readonly UnreadableShelf[] = [];
+let shelfArrangementError: string | undefined;
 let documentsReturnFocus: HTMLElement | null = null;
 let documentsRead = 0;
 
@@ -354,6 +369,9 @@ const paintDocuments = (): void => {
     ...(shelfError === undefined ? {} : { error: shelfError }),
     loading: shelfLoading,
     onBack: closeDocuments,
+    groups: shelfGroups,
+    unreadable: shelfUnreadable,
+    ...(shelfArrangementError === undefined ? {} : { arrangementError: shelfArrangementError }),
   });
 };
 
@@ -378,6 +396,16 @@ const openDocuments = (): void => {
   documentsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   documentsOpen = true;
   shelfError = undefined;
+  // EVERY ARRANGEMENT SLOT RESETS, not just the sentence. These are module-level and outlive the
+  // pane, so a second open whose arrangement fetch fails would otherwise draw the PREVIOUS open's
+  // groups -- an arrangement of a shelf nobody just read, beside a sentence saying the
+  // arrangement could not be read, with nothing marking which of the two the screen is showing.
+  // `shelfDocs` deliberately survives instead of clearing: it has `shelfLoading` to say it is
+  // being re-read, and is replaced wholesale when the list settles. The arrangement has no such
+  // flag, so emptying it is the only thing that keeps its three states apart across an open.
+  shelfArrangementError = undefined;
+  shelfGroups = [];
+  shelfUnreadable = [];
   shelfLoading = true;
   paintDocuments();
   const leftEl = document.getElementById("left-pane");
@@ -388,6 +416,24 @@ const openDocuments = (): void => {
     shelfDocs = answer.docs;
     shelfError = answer.error;
     shelfLoading = false;
+    paintDocuments();
+  });
+  // PHASE TWO, AND NEITHER FETCH WAITS FOR THE OTHER. Both start in this same tick and either can
+  // settle first -- nothing here sequences them, and the pane is built to be painted in whichever
+  // order they land. What this fetch must never do is hold the list back, or put a spinner where
+  // a list should be.
+  //
+  // ITS REFUSAL IS THE READER'S BUSINESS, NOT THE CONSOLE'S. `fetchArrangement` returns empty
+  // lists AND a reason precisely so the two can be told apart; dropping the reason into
+  // `console.warn` hands the pane empty lists it can only read as "nobody has arranged anything",
+  // which is the one state the whole envelope exists to keep separate. A butler started without
+  // the `arrangement` hook -- `relay-verb`, and the e2e `revive-roots.ts` helper -- answers 503
+  // to every one of these, so this is the ordinary path, not the exotic one.
+  void fetchArrangement(location.origin).then((answer) => {
+    if (read !== documentsRead) return;
+    shelfArrangementError = answer.error;
+    shelfGroups = answer.groups;
+    shelfUnreadable = answer.unreadable;
     paintDocuments();
   });
 };

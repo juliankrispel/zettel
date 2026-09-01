@@ -14,9 +14,11 @@
 // The second property is cardinality. Preact reconciles in place, so a doubled render leaves a
 // pane that LOOKS right to `querySelector` and is wrong to a reader; every gate that could pass
 // on a doubled tree counts instead of asking.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { act } from "preact/test-utils";
-import type { ShelfDocument } from "./documents.ts";
+import type { ArrangedGroup, ShelfDocument } from "./documents.ts";
 import {
   clearDocumentsPane,
   DOCUMENTS_HOST_ID,
@@ -32,13 +34,83 @@ const shelf: readonly ShelfDocument[] = [
   { name: "notes/margin", path: "/Users/j/notes/archive/margin.zettel", root: "/Users/j/notes" },
 ];
 
+const ARRANGED: ArrangedGroup[] = [{
+  title: "Margins", level: 1, note: "Why these belong together.", root: "/Users/j/notes",
+  members: [
+    { name: "margin", outcome: "resolved", record: "margin" },
+    { name: "twin", outcome: "ambiguous", candidates: ["a/twin", "b/twin"] },
+    { name: "nowhere", outcome: "dangling" },
+  ],
+}];
+
+// THE ORDERING FIXTURE. Link order and activity order DISAGREE here, deliberately and at every
+// depth: `alpha-one` is the oldest record and is linked first, `beta-one` is the newest and is
+// linked last, under a level-2 group. Activity would render exactly the reverse, and would pull
+// the level-2 group's member to the top of the whole arrangement. Any fixture where the two
+// orders happen to agree cannot fail, whatever it asserts.
+const ORDER_SHELF: readonly ShelfDocument[] = [
+  { name: "alpha-one", path: "/Users/j/notes/a1.zettel", root: "/Users/j/notes", active: "2026-08-01T09:00:00.000Z" },
+  { name: "alpha-two", path: "/Users/j/notes/a2.zettel", root: "/Users/j/notes", active: "2026-08-20T09:00:00.000Z" },
+  { name: "beta-one", path: "/Users/j/notes/b1.zettel", root: "/Users/j/notes", active: "2026-08-30T09:00:00.000Z" },
+];
+
+const ORDERED: ArrangedGroup[] = [
+  {
+    title: "Alpha", level: 1, note: "", root: "/Users/j/notes",
+    members: [
+      { name: "alpha-one", outcome: "resolved", record: "alpha-one" },
+      { name: "alpha-two", outcome: "resolved", record: "alpha-two" },
+    ],
+  },
+  {
+    title: "Beta", level: 2, note: "", root: "/Users/j/notes",
+    members: [{ name: "beta-one", outcome: "resolved", record: "beta-one" }],
+  },
+];
+
+// ONE RECORD, TWO GROUPS -- the property that decides this whole design. `margin` is linked from
+// both, so it draws twice; `roadmap` from one; `notes/margin` from neither, so it is unfiled.
+const TWICE: ArrangedGroup[] = [
+  {
+    title: "Reading", level: 1, note: "", root: "/Users/j/notes",
+    members: [{ name: "margin", outcome: "resolved", record: "margin" }],
+  },
+  {
+    title: "Writing", level: 1, note: "", root: "/Users/j/notes",
+    members: [
+      { name: "margin", outcome: "resolved", record: "margin" },
+      { name: "roadmap", outcome: "resolved", record: "roadmap" },
+    ],
+  },
+];
+
+// A level-1 group with a level-2 child, the shape ruling R9 exists for: the document is already a
+// tree, and the pane must announce the child as CONTAINED, not merely draw it further right.
+const NESTED: ArrangedGroup[] = [
+  {
+    title: "Panel work", level: 1, note: "", root: "/Users/j/notes",
+    members: [{ name: "margin", outcome: "resolved", record: "margin" }],
+  },
+  {
+    title: "Threads", level: 2, note: "", root: "/Users/j/notes",
+    members: [{ name: "roadmap", outcome: "resolved", record: "roadmap" }],
+  },
+];
+
+/** The option whose `aria-checked` says it is the one showing. */
+const checkedView = (host: HTMLElement): string | undefined =>
+  host.querySelector<HTMLElement>('.documents-view-option[aria-checked="true"]')?.dataset["view"];
+
 const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => ({
   docs: over.docs ?? shelf,
   current: over.current ?? null,
   loading: over.loading ?? false,
+  groups: over.groups ?? [],
+  unreadable: over.unreadable ?? [],
   ...(over.search === undefined ? {} : { search: over.search }),
   ...(over.onBack === undefined ? {} : { onBack: over.onBack }),
   ...(over.error === undefined ? {} : { error: over.error }),
+  ...(over.arrangementError === undefined ? {} : { arrangementError: over.arrangementError }),
   ...(over.now === undefined ? {} : { now: over.now }),
 });
 
@@ -97,7 +169,7 @@ describe("the rows", () => {
   // click away and is not deleted -- provenance is what tells two records with a short name
   // apart -- so this gate still owns it, and reaches it the way a reader does.
   const groupByFolder = (host: HTMLElement): void => {
-    act(() => { host.querySelector<HTMLButtonElement>(".documents-band-toggle")!.click(); });
+    act(() => { host.querySelector<HTMLButtonElement>('[data-view="folder"]')!.click(); });
   };
 
   test("documents can be grouped under the configured roots that own them", () => {
@@ -241,6 +313,399 @@ describe("the rows", () => {
     expect(rows(host)).toHaveLength(3);
     expect(host.querySelectorAll(".documents-pane")).toHaveLength(1);
     expect(host.querySelectorAll(".documents-row.is-current")).toHaveLength(1);
+  });
+});
+
+test("the shelf offers three views, and the switcher is a group of choices rather than a toggle", () => {
+  const { host } = paint();
+  const options = [...host.querySelectorAll<HTMLElement>(".documents-view-option")];
+  expect(options.map((o) => o.dataset["view"])).toEqual(["arrangement", "activity", "folder"]);
+
+  // A three-way choice is a radiogroup, not a pressed button. `aria-pressed` on one of three
+  // says "this one is on" and nothing about the other two.
+  expect(host.querySelector(".documents-views")?.getAttribute("role")).toBe("radiogroup");
+  expect(options.filter((o) => o.getAttribute("aria-checked") === "true")).toHaveLength(1);
+  expect(options.every((o) => !o.hasAttribute("aria-pressed"))).toBe(true);
+});
+
+// A RADIOGROUP IS ONE TAB STOP AND THREE ARROW STOPS. Half the pattern -- the roles and
+// `aria-checked` without the keyboard -- announces a control that behaves nothing like the one it
+// announced: a reader who hears "radio, 1 of 3" presses an arrow and nothing happens, and Tab
+// walks all three on the way to the list.
+test("the switcher is one tab stop, and the arrows walk it", () => {
+  const { host } = paint();
+  const options = [...host.querySelectorAll<HTMLButtonElement>(".documents-view-option")];
+  const tabbable = () => options.filter((o) => o.tabIndex === 0).map((o) => o.dataset["view"]);
+  const checked = () => checkedView(host);
+
+  expect(checked(), "nothing arranged, so the default is Activity").toBe("activity");
+  expect(tabbable(), "exactly one stop, and it is the option showing").toEqual(["activity"]);
+
+  const arrow = (from: string, key: string) => act(() => {
+    host.querySelector<HTMLButtonElement>(`[data-view="${from}"]`)!
+      .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+
+  arrow("activity", "ArrowRight");
+  expect(checked(), "right moves to the next option").toBe("folder");
+  expect(tabbable(), "and the tab stop moves with the choice").toEqual(["folder"]);
+  expect(host.ownerDocument.activeElement, "as does the focus, or the caret is left behind")
+    .toBe(host.querySelector('[data-view="folder"]'));
+
+  arrow("folder", "ArrowRight");
+  expect(checked(), "and wraps at the end").toBe("arrangement");
+  arrow("arrangement", "ArrowLeft");
+  expect(checked(), "left wraps the other way").toBe("folder");
+  arrow("folder", "ArrowUp");
+  expect(checked(), "a horizontal group still answers the vertical arrows").toBe("activity");
+  arrow("activity", "ArrowDown");
+  expect(checked()).toBe("folder");
+
+  // A key the group does not own is left for the pane and the browser.
+  const other = new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true });
+  act(() => { host.querySelector<HTMLButtonElement>('[data-view="folder"]')!.dispatchEvent(other); });
+  expect(other.defaultPrevented, "an unclaimed key is not swallowed").toBe(false);
+  expect(checked()).toBe("folder");
+});
+
+test("an arrow is a choice, and outranks the derived default just as a click does", () => {
+  // The mirror of "a view the reader chose is not overruled": arriving at Activity by pressing
+  // an arrow must be as durable as arriving there by clicking, or the keyboard's reader is the
+  // one whose choice gets overwritten when the arrangement lands.
+  const host = document.createElement("div");
+  document.body.append(host);
+  renderDocumentsPane(host, stateOf({ groups: [], unreadable: [] }));
+  act(() => {
+    host.querySelector<HTMLButtonElement>('[data-view="activity"]')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  });
+  expect(checkedView(host)).toBe("folder");
+
+  renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+  expect(checkedView(host), "the arrangement arrived, and does not overrule a chosen view")
+    .toBe("folder");
+  host.remove();
+});
+
+test("choosing folder groups by root; choosing activity flattens again", () => {
+  const { host } = paint();
+  const choose = (view: string) =>
+    act(() => { host.querySelector<HTMLElement>(`[data-view="${view}"]`)!.click(); });
+
+  choose("folder");
+  expect(host.querySelectorAll(".documents-group")).toHaveLength(2);
+  choose("activity");
+  expect(host.querySelectorAll(".documents-group")).toHaveLength(0);
+});
+
+describe("the arrangement", () => {
+  test("the arrangement renders its groups, in the record's order and not activity's", () => {
+    const { host } = paint({ groups: ARRANGED });
+    expect(host.querySelector(".documents-arranged-title")?.textContent).toBe("Margins");
+    expect(host.querySelector(".documents-arranged-note")?.textContent)
+      .toBe("Why these belong together.");
+  });
+
+  // EVERY MEMBER IS RENDERED. A member may change appearance; it may never vanish.
+  test("an unresolved member is shown as unresolved, never dropped", () => {
+    const { host } = paint({ groups: ARRANGED });
+    const members = [...host.querySelectorAll<HTMLElement>(".documents-member")];
+    expect(members).toHaveLength(3);
+    expect(members.map((m) => m.dataset["outcome"]))
+      .toEqual(["resolved", "ambiguous", "dangling"]);
+    expect(members[1]!.textContent, "an ambiguous member names its candidates")
+      .toContain("a/twin");
+  });
+
+  // THE VIEW MUST NOT CONTRADICT THE SERVER. `resolved` means the server found the record; a
+  // missing row means this pane has no list to draw it from, which is a different fact entirely
+  // and a REACHABLE one -- both fetches start in the same tick, so on a first open the
+  // arrangement can settle while `docs` is still empty. A two-way fork on "ambiguous or not"
+  // sends every one of those members through the dangling arm and prints "no such record" about
+  // records that exist.
+  test("a resolved member with no row yet is named plainly, never called nonexistent", () => {
+    // The shape of a real first open: the arrangement has landed, the shelf list has not.
+    const { host } = paint({ docs: [], loading: true, groups: ARRANGED });
+    const members = [...host.querySelectorAll<HTMLElement>(".documents-member")];
+    expect(members, "every member is still rendered").toHaveLength(3);
+
+    const resolved = members[0]!;
+    expect(resolved.dataset["outcome"]).toBe("resolved");
+    expect(resolved.textContent, "it says the record's name").toBe("margin");
+    expect(resolved.textContent, "and says nothing else about it").not.toContain("no such record");
+    expect(resolved.querySelector(".documents-member-unresolved"), "it is not dressed as a problem")
+      .toBeNull();
+    expect(resolved.querySelector(".documents-member-plain")).not.toBeNull();
+
+    // The other two are unchanged: a name that resolves to nothing really is nothing.
+    expect(members[2]!.textContent).toContain("no such record");
+    expect(members[1]!.textContent).toContain("a/twin");
+  });
+
+  // THE FIFTH LAYER. `fetchArrangement` refuses rather than substituting, and the shape guards
+  // refuse the WHOLE envelope on one bad group -- all of which buys nothing if the refusal stops
+  // at the pane's door. A 503 (a butler started without the `arrangement` hook), an unreachable
+  // server and a malformed body must not paint the screen that says nobody arranged anything.
+  test("an arrangement that could not be read says so, rather than reading as unarranged", () => {
+    const { host } = paint({
+      groups: [],
+      unreadable: [],
+      arrangementError: "http://x/.shelf/arrangement answered 503 for the arrangement. "
+        + "The arrangement is unknown, not empty.",
+    });
+    const said = host.querySelector(".documents-arrangement-error")?.textContent ?? "";
+    expect(said, "the reason reaches the reader").toContain("answered 503");
+    expect(said, "including the clause that keeps unknown apart from empty")
+      .toContain("unknown, not empty");
+    // SAME TREATMENT AS THE LIST'S OWN REFUSAL. `.documents-error` is the class that is coloured
+    // as a refusal and read as one; a second private treatment would be a second law.
+    expect(host.querySelector(".documents-arrangement-error")?.classList.contains("documents-error"))
+      .toBe(true);
+  });
+
+  test("the two refusals are independent sentences, because they are independent failures", () => {
+    // The list can arrive while the arrangement 503s, and the reverse, and they send a reader to
+    // different places -- so neither may stand in for the other.
+    const { host } = paint({ error: "the list broke", arrangementError: "the arrangement broke" });
+    const said = [...host.querySelectorAll(".documents-error")].map((p) => p.textContent);
+    expect(said).toEqual(["the list broke", "the arrangement broke"]);
+  });
+
+  // UNFILED IS THE COMPLEMENT, NOT HALF OF A PARTITION -- and the difference is the property this
+  // whole design turns on. A record may be linked from two groups, so `arranged` is a MULTISET:
+  // asserting `[...arranged, ...unfiled]` equals the shelf, or that their combined `Set` has one
+  // entry per record, forbids exactly what the spec requires. What is actually true, and what no
+  // duplicate can break: a record is unfiled IFF no group names it, and nothing falls out of both.
+  test("a record is unfiled exactly when no group names it, and nothing falls out of both", () => {
+    const { host } = paint({ groups: ARRANGED });
+    const arranged = [...host.querySelectorAll<HTMLElement>(".documents-member[data-outcome='resolved']")]
+      .map((m) => m.dataset["record"]);
+    const unfiled = [...host.querySelectorAll<HTMLElement>(".documents-unfiled .documents-row")]
+      .map((r) => r.dataset["documentName"]);
+    const named = new Set(ARRANGED.flatMap((g) =>
+      g.members.flatMap((m) => (m.record === undefined ? [] : [m.record]))));
+    const shelfNames = shelf.map((d) => d.name);
+
+    expect(new Set(unfiled), "unfiled is every shelf record no group names")
+      .toEqual(new Set(shelfNames.filter((name) => !named.has(name))));
+    expect(new Set(arranged), "and every named shelf record has a row in a group")
+      .toEqual(new Set(shelfNames.filter((name) => named.has(name))));
+    // NOTHING FALLS OUT OF BOTH, which is the half the old assertion did carry.
+    expect([...shelfNames].filter((name) => !arranged.includes(name) && !unfiled.includes(name)))
+      .toEqual([]);
+  });
+
+  // THE PROPERTY THAT DECIDES THE DESIGN, gated rather than described: one row per appearance,
+  // no deduplication. A record in two groups is not a mistake to be tidied -- it is the reason
+  // the arrangement is a document of links and not a `group` field on a record.
+  test("a record linked under two groups appears under both, one row per appearance", () => {
+    const { host } = paint({ groups: TWICE });
+    const sections = [...host.querySelectorAll<HTMLElement>(".documents-arranged")];
+    expect(sections.map((s) => s.querySelector(".documents-arranged-title")?.textContent))
+      .toEqual(["Reading", "Writing"]);
+    expect(sections.map((s) => [...s.querySelectorAll<HTMLElement>(".documents-member")]
+      .map((m) => m.dataset["record"])))
+      .toEqual([["margin"], ["margin", "roadmap"]]);
+
+    // TWO ROWS, not one row drawn twice by a reconcile accident and not one row deduplicated.
+    const marginRows = [...host.querySelectorAll<HTMLElement>(".documents-member[data-record='margin'] .documents-row")];
+    expect(marginRows, "one row per appearance").toHaveLength(2);
+    expect(marginRows.map((r) => r.getAttribute("href")), "and both are real links to the record")
+      .toEqual(["/margin/", "/margin/"]);
+
+    // A record that appears twice is still filed, and appears in Unfiled zero times.
+    const unfiled = [...host.querySelectorAll<HTMLElement>(".documents-unfiled .documents-row")]
+      .map((r) => r.dataset["documentName"]);
+    expect(unfiled).toEqual(["notes/margin"]);
+    expect(host.querySelector(".documents-unfiled-count")?.textContent).toBe("1");
+  });
+
+  // RULING R11. Duplicate ROWS are the point; duplicate DOM IDS are a bug, and the fix for finding
+  // 5 is what made this reachable -- a record drawn twice used to be an accident, and is now a
+  // proven property. Two elements sharing one id is invalid HTML with no defined resolution in
+  // assistive tech, and `aria-activedescendant` is exactly the attribute that names one.
+  //
+  // THE PART THAT MATTERS IS "NO QUERY TYPED", because that is where the first reading of this
+  // went wrong. `aria-activedescendant` is not a Quick Find affair: `matchingDocuments(docs, "")`
+  // returns the whole shelf unchanged, so `activeName` is populated at rest, and
+  // `onPaneKeyDown`'s arrow branch is gated only on the query input having focus -- not on
+  // `filtered`, not on `view`. Open the pane, stay in Arrangement, press ArrowDown: ordinary
+  // keyboard use, walking a list that contains a twice-linked record.
+  test("no id is drawn twice, and the active descendant resolves to exactly one row", () => {
+    const { host } = paint({ groups: TWICE });
+    expect(checkedView(host), "TWICE arranges something, so Arrangement is the default")
+      .toBe("arrangement");
+
+    const idsInDocumentOrder = [...host.querySelectorAll<HTMLElement>("[id]")].map((el) => el.id);
+    const seen = new Set(idsInDocumentOrder);
+    expect(idsInDocumentOrder.length, `no id twice, got ${idsInDocumentOrder.join(", ")}`)
+      .toBe(seen.size);
+
+    // WALK THE WHOLE LIST WITH NO QUERY. One press is not enough: the active row starts on
+    // `margin` and the first ArrowDown moves OFF the duplicated record, so a single press would
+    // sail past the one case this test exists for.
+    const input = host.querySelector<HTMLInputElement>(".documents-query")!;
+    const arrowDown = () => act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    const activeRowNames: (string | undefined)[] = [];
+    for (let press = 0; press <= shelf.length; press += 1) {
+      const activeId = input.getAttribute("aria-activedescendant");
+      expect(activeId, "a row is always active with no query typed").not.toBeNull();
+      const named = host.querySelectorAll(`#${activeId}`);
+      expect(named.length, `aria-activedescendant="${activeId}" must name exactly one element`)
+        .toBe(1);
+      activeRowNames.push(named[0]!.querySelector(".documents-row-name")?.textContent ?? undefined);
+      arrowDown();
+    }
+    // It really did walk the shelf, and really did stand on the twice-linked record -- otherwise
+    // the assertion above is three restatements of a case that never came up.
+    expect(activeRowNames).toEqual(["margin", "roadmap", "notes/margin", "margin"]);
+
+    // AND THE ROWS THE ID WAS WITHHELD FROM LOST NOTHING THEY USE. Both appearances are still
+    // anchors, still linked to the same record, still carrying the name a click resolves by.
+    const marginRows = [...host.querySelectorAll<HTMLAnchorElement>(
+      ".documents-member[data-record='margin'] .documents-row")];
+    expect(marginRows).toHaveLength(2);
+    expect(marginRows.every((r) => r.tagName === "A")).toBe(true);
+    expect(marginRows.map((r) => r.getAttribute("href"))).toEqual(["/margin/", "/margin/"]);
+    expect(marginRows.map((r) => r.dataset["documentName"])).toEqual(["margin", "margin"]);
+    expect(marginRows.filter((r) => r.id !== "").length, "exactly one of them carries the id")
+      .toBe(1);
+  });
+
+  // THE ORDERING GUARANTEE, which the spec names and which was previously described rather than
+  // gated: the rendered order is the LINK order, at every depth. The fixture's activity order is
+  // the exact reverse, and it crosses a `data-level` boundary -- groups arrive as a flat array
+  // with a `level` field, so "at every depth" can only be asserted against rendered DOM order.
+  test("the rendered order is the link order at every depth, not activity's", () => {
+    const { host } = paint({ docs: ORDER_SHELF, groups: ORDERED });
+
+    // The groups themselves, in the record's order. Activity would put Beta first: its one member
+    // is the most recently active record on this shelf.
+    const sections = [...host.querySelectorAll<HTMLElement>(".documents-arranged")];
+    expect(sections.map((s) => s.querySelector(".documents-arranged-title")?.textContent))
+      .toEqual(["Alpha", "Beta"]);
+    expect(sections.map((s) => s.dataset["level"])).toEqual(["1", "2"]);
+
+    // Every arranged row, in document order, across the level boundary. Activity order is
+    // ["beta-one", "alpha-two", "alpha-one"] -- the exact reverse.
+    const arrangedRows = [...host.querySelectorAll<HTMLElement>(".documents-arranged .documents-row-name")]
+      .map((n) => n.textContent);
+    expect(arrangedRows).toEqual(["alpha-one", "alpha-two", "beta-one"]);
+
+    // And within one group, so a sort that only reached inside a group cannot hide behind the
+    // group order being right.
+    expect([...sections[0]!.querySelectorAll(".documents-row-name")].map((n) => n.textContent))
+      .toEqual(["alpha-one", "alpha-two"]);
+
+    // THE CONTRAST, in the same fixture: Unfiled has nothing left, and the Activity view -- the
+    // one place a second ordering IS wanted -- really does reverse this list. Without this, a
+    // build where `byActivity` had quietly stopped sorting would pass the assertions above.
+    expect(host.querySelector(".documents-unfiled-count")?.textContent).toBe("0");
+    act(() => { host.querySelector<HTMLElement>('[data-view="activity"]')!.click(); });
+    expect(rows(host).map((r) => r.querySelector(".documents-row-name")?.textContent))
+      .toEqual(["beta-one", "alpha-two", "alpha-one"]);
+  });
+
+  test("a shelf with no arrangement opens on Activity and says nothing about groups", () => {
+    const { host } = paint({ groups: [] });
+    expect(host.querySelector("[data-view='activity']")?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector(".documents-unfiled")).toBeNull();
+  });
+
+  // THE THIRD STATE. Without this row a root whose arrangement is broken is indistinguishable from
+  // a root nobody has arranged -- the same collapse Task 2's ruling R5 removed from the server, put
+  // back one layer up. Assert the ROOT and the REASON both reach the reader.
+  test("a root whose arrangement would not load says so, rather than reading as unarranged", () => {
+    const { host } = paint({
+      groups: [],
+      unreadable: [{ root: "/Users/j/notes", detail: "Unexpected end of JSON input" }],
+    });
+    const said = host.querySelector<HTMLElement>(".documents-unreadable-row")?.textContent ?? "";
+    expect(said).toContain("/Users/j/notes");
+    expect(said).toContain("Unexpected end of JSON input");
+  });
+
+  // THE DEFAULT MUST SURVIVE THE SECOND PHASE (ruling R7). `useState`'s initializer runs once, at
+  // mount, and this pane is never unmounted -- so a view computed there freezes against a `groups`
+  // list that is empty at first paint and arrives, resolved, only after a second fetch.
+  test("an arrangement arriving after the first paint still becomes the default view", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    // FIRST PAINT WITH NOTHING ARRANGED -- the shape of a real boot, where the shelf list answers
+    // immediately and the arrangement is a second fetch.
+    renderDocumentsPane(host, stateOf({ groups: [], unreadable: [] }));
+    expect(checkedView(host)).toBe("activity");
+
+    renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+    expect(checkedView(host), "the arrangement arrived late and must still win the default")
+      .toBe("arrangement");
+    host.remove();
+  });
+
+  test("a view the reader chose is not overruled when the arrangement arrives", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+    act(() => {
+      host.querySelector<HTMLElement>('.documents-view-option[data-view="folder"]')!.click();
+    });
+    expect(checkedView(host)).toBe("folder");
+
+    renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+    expect(checkedView(host), "a deliberate choice outranks the default").toBe("folder");
+    host.remove();
+  });
+
+  // THE MIRROR OF THE TEST ABOVE. `groups` had a dedicated late-arrival test; `unreadable` was
+  // covered only by inference from sharing the same `||` expression in the default -- the exact
+  // shape of reasoning that let ruling R7's defect through the first time. A root whose
+  // arrangement is broken must become the default view just as reliably as a root that resolved.
+  test("news that an arrangement is broken, arriving after the first paint, still becomes the default view", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderDocumentsPane(host, stateOf({ groups: [], unreadable: [] }));
+    expect(checkedView(host)).toBe("activity");
+
+    renderDocumentsPane(host, stateOf({
+      groups: [],
+      unreadable: [{ root: "/Users/j/notes", detail: "Unexpected end of JSON input" }],
+    }));
+    expect(checkedView(host), "unreadable news arrived late and must still win the default")
+      .toBe("arrangement");
+    expect(host.querySelector(".documents-unreadable-row")?.textContent).toContain("/Users/j/notes");
+    host.remove();
+  });
+
+  // RULING R9. Every group renders as a sibling `<section>` regardless of level; without a
+  // programmatic signal, a level-1 group and its level-2 child are three "heading level 3"
+  // announcements in a row, and containment is legible only to someone who can see the indent.
+  test("a group's level sets its heading tag, and its section is labelled by its own heading", () => {
+    const { host } = paint({ groups: NESTED });
+    const sections = [...host.querySelectorAll<HTMLElement>(".documents-arranged")];
+    expect(sections).toHaveLength(2);
+
+    const [parent, child] = sections as [HTMLElement, HTMLElement];
+    const parentHeading = parent.querySelector(".documents-arranged-title")!;
+    const childHeading = child.querySelector(".documents-arranged-title")!;
+
+    expect(parentHeading.tagName, "level 1 is the pane's existing heading depth").toBe("H3");
+    expect(childHeading.tagName, "level 2 nests one deeper, distinct from its parent").toBe("H4");
+
+    expect(parent.getAttribute("role")).toBe("group");
+    expect(child.getAttribute("role")).toBe("group");
+
+    // Each section's `aria-labelledby` must resolve to ITS OWN heading, not the other one, and
+    // the two headings must not share an id -- two groups with the same title in different roots
+    // (untested here, but the same code path) cannot collide either.
+    const parentLabelId = parent.getAttribute("aria-labelledby");
+    const childLabelId = child.getAttribute("aria-labelledby");
+    expect(parentLabelId, "the parent section is labelled by its own heading").not.toBeNull();
+    expect(childLabelId, "the child section is labelled by its own heading").not.toBeNull();
+    expect(parentLabelId).not.toBe(childLabelId);
+    expect(host.querySelector(`#${parentLabelId}`)).toBe(parentHeading);
+    expect(host.querySelector(`#${childLabelId}`)).toBe(childHeading);
   });
 });
 
@@ -428,6 +893,8 @@ test("every row carries the query this page was opened with", () => {
     current: null,
     loading: false,
     search: "?as=julian",
+    groups: [],
+    unreadable: [],
   });
 
   // Ordered by activity; neither fixture carries a stamp, so the name tiebreak decides and
@@ -444,6 +911,41 @@ test("with no query there is nothing to carry, and no stray question mark", () =
     docs: [{ name: "other", path: "/tmp/other.zettel", root: "/tmp" }],
     current: null,
     loading: false,
+    groups: [],
+    unreadable: [],
   });
   expect(host.querySelector("a.documents-row")?.getAttribute("href")).toBe("/other/");
+});
+
+// THE WIRING, WHERE THE PANE'S STATE IS ACTUALLY FILLED IN. Everything above proves the pane
+// draws the third state when it is handed it; these two prove `main.ts` hands it over. The
+// precedent for reading `main.ts` as source is `changes-wiring.test.ts`, and the reason is the
+// same: that module is a page entry with top-level side effects, so its wiring has no seam a
+// unit test can hold, and the alternative to a source gate is no gate.
+describe("main.ts's arrangement wiring", () => {
+  const main = readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8");
+
+  test("the arrangement's refusal is carried into the pane, not into the console", () => {
+    const settle = /void fetchArrangement\([\s\S]*?\n {2}\}\);/.exec(main)?.[0] ?? "";
+    expect(settle, "the fetchArrangement continuation must be findable in main.ts").not.toBe("");
+
+    // The defect, exactly as it read: the reason warned and dropped, leaving the pane empty
+    // lists it can only read as "nobody has arranged anything".
+    expect(settle, "a refusal the reader cannot see is a refusal that did not happen")
+      .not.toMatch(/console\.warn/);
+    expect(settle).toMatch(/shelfArrangementError = answer\.error/);
+    // And it must actually reach the pane's props.
+    expect(main).toMatch(/arrangementError: shelfArrangementError/);
+  });
+
+  test("opening the pane resets every arrangement slot, not just the sentence", () => {
+    const open = /const openDocuments = \(\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+    expect(open, "openDocuments must be findable in main.ts").not.toBe("");
+
+    // A second open whose fetch fails would otherwise draw the PREVIOUS open's arrangement, with
+    // nothing on screen saying it is a stale one.
+    expect(open).toMatch(/shelfArrangementError = undefined;/);
+    expect(open).toMatch(/shelfGroups = \[\];/);
+    expect(open).toMatch(/shelfUnreadable = \[\];/);
+  });
 });

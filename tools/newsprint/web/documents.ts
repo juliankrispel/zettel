@@ -299,3 +299,100 @@ export const byActivity = (docs: readonly ShelfDocument[]): readonly ShelfDocume
   };
   return [...docs].sort((a, b) => at(b) - at(a) || a.name.localeCompare(b.name));
 };
+
+/** One member of a group, with what its name turned out to mean on this shelf. */
+export interface ArrangedMember {
+  readonly name: string;
+  readonly outcome: "resolved" | "ambiguous" | "dangling";
+  readonly record?: string;
+  readonly candidates?: readonly string[];
+}
+
+/** One heading in a shelf record, with its members already resolved by the server. */
+export interface ArrangedGroup {
+  readonly title: string;
+  readonly level: 1 | 2 | 3;
+  readonly note: string;
+  readonly root: string;
+  readonly members: readonly ArrangedMember[];
+}
+
+/** A root whose `shelf.zettel` exists and would not load. Its groups are absent and this says why. */
+export interface UnreadableShelf {
+  readonly root: string;
+  readonly detail: string;
+}
+
+/**
+ * The arrangement, or the reason there is none.
+ *
+ * SAME LAW AS `fetchDocuments`, and for the same reason: "nobody has arranged anything" and "I
+ * could not ask" are different answers, and a caller must be able to tell them apart. Every
+ * refusal below returns BOTH empty lists and a sentence.
+ *
+ * THREE STATES, NOT TWO, all the way to the reader. `groups` is what is arranged; `unreadable`
+ * is what somebody arranged and the server could not read; a root in neither is a root nobody
+ * has arranged. Folding the middle one into either of the others is the failure this whole
+ * envelope exists to prevent -- it would tell a reader "nothing arranged here" about a root
+ * whose arrangement is sitting on disk, broken, with nothing on screen to say so.
+ */
+export const fetchArrangement = async (
+  origin: string,
+  doFetch: typeof fetch = fetch,
+): Promise<{ groups: readonly ArrangedGroup[]; unreadable: readonly UnreadableShelf[]; error?: string }> => {
+  const UNKNOWN = "The arrangement is unknown, not empty.";
+  const refuse = (error: string) => ({ groups: [], unreadable: [], error: `${error} ${UNKNOWN}` });
+  let url: string;
+  try {
+    url = new URL("/.shelf/arrangement", origin).toString();
+  } catch {
+    return refuse(`Cannot work out an arrangement URL from ${JSON.stringify(origin)}.`);
+  }
+  let response: Response;
+  try {
+    response = await doFetch(url);
+  } catch (thrown) {
+    const detail = thrown instanceof Error ? thrown.message : String(thrown);
+    return refuse(`Could not reach ${url} for the arrangement (${detail}).`);
+  }
+  if (!response.ok) return refuse(`${url} answered ${response.status} for the arrangement.`);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (thrown) {
+    const detail = thrown instanceof Error ? thrown.message : String(thrown);
+    return refuse(`The arrangement from ${url} was not readable JSON (${detail}).`);
+  }
+  // THE SHAPE IS CHECKED, NOT ASSERTED -- `body as …` compiles for a string and iterates to zero
+  // groups, which is how a server's complaint becomes "nothing is arranged".
+  const envelope = body as { groups?: unknown; unreadable?: unknown };
+  if (typeof body !== "object" || body === null
+    || !Array.isArray(envelope.groups) || !envelope.groups.every(isGroup)
+    || !Array.isArray(envelope.unreadable) || !envelope.unreadable.every(isUnreadable)) {
+    return refuse(`The arrangement from ${url} was not an arrangement.`);
+  }
+  return { groups: envelope.groups, unreadable: envelope.unreadable };
+};
+
+const isMember = (value: unknown): value is ArrangedMember =>
+  typeof value === "object" && value !== null
+  && typeof (value as { name?: unknown }).name === "string"
+  && ["resolved", "ambiguous", "dangling"].includes((value as { outcome?: unknown }).outcome as string)
+  && ((value as { record?: unknown }).record === undefined || typeof (value as { record?: unknown }).record === "string")
+  && ((value as { candidates?: unknown }).candidates === undefined
+    || (Array.isArray((value as { candidates?: unknown }).candidates)
+      && (value as { candidates?: unknown[] }).candidates!.every((c) => typeof c === "string")));
+
+const isGroup = (value: unknown): value is ArrangedGroup =>
+  typeof value === "object" && value !== null
+  && typeof (value as { title?: unknown }).title === "string"
+  && typeof (value as { note?: unknown }).note === "string"
+  && typeof (value as { root?: unknown }).root === "string"
+  && [1, 2, 3].includes((value as { level?: unknown }).level as number)
+  && Array.isArray((value as { members?: unknown[] }).members)
+  && (value as { members?: unknown[] }).members!.every(isMember);
+
+const isUnreadable = (value: unknown): value is UnreadableShelf =>
+  typeof value === "object" && value !== null
+  && typeof (value as { root?: unknown }).root === "string"
+  && typeof (value as { detail?: unknown }).detail === "string";

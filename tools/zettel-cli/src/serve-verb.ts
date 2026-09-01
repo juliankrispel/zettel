@@ -11,6 +11,7 @@ import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
 import { checkGrantRules, grantAtDoor, type OnLanded } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
+import { arrangementOf } from "./arrangement-io.ts";
 import { classifyRecord, recordIdOf } from "@zettel/collaboration";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
@@ -748,6 +749,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         pending: pendingSeatsFor(txns, binding.pendingInvites), collisions: binding.collisions.map((c) => c.name),
       };
     },
+    // THE ARRANGEMENT (shelf-as-a-record spec): the real implementation behind
+    // `ServeOptions.arrangement`'s type-only injection — the same `arrangementOf` a future CLI
+    // verb would call, so the HTTP surface and any offline reader agree on one computation.
+    arrangement: arrangementOf,
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one
     // click after the shelf did its job. The per-document seat first, since that is the one this

@@ -21,8 +21,17 @@
 // The one exception is the row you are already on, which is a `<span>`: a link to the page you are
 // standing on is a reload dressed as navigation.
 import { render } from "preact";
+import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { byActivity, matchingDocuments, shelfAge, type ShelfDocument } from "./documents.ts";
+import {
+  byActivity,
+  matchingDocuments,
+  shelfAge,
+  type ArrangedGroup,
+  type ArrangedMember,
+  type ShelfDocument,
+  type UnreadableShelf,
+} from "./documents.ts";
 
 export interface DocumentsPaneState {
   /** `location.search` -- carried onto every row so the reader's seat survives the hop. */
@@ -38,7 +47,42 @@ export interface DocumentsPaneState {
   readonly onBack?: () => void;
   /** Injected so a test can assert a rendered age without racing the clock. */
   readonly now?: number;
+  /**
+   * The arrangement, already resolved by the server. Empty means nobody has arranged anything.
+   * Drawn by `ArrangedView`, and also what decides this pane's default `view`.
+   */
+  readonly groups: readonly ArrangedGroup[];
+  /** Roots whose `shelf.zettel` exists and would not load. Drawn by `ArrangedView`. */
+  readonly unreadable: readonly UnreadableShelf[];
+  /**
+   * A sentence from `fetchArrangement`. Present means the arrangement could not be READ.
+   *
+   * THE SAME LAW AS `error`, ONE FETCH ALONG. `fetchArrangement` refuses rather than substituting
+   * -- it returns empty lists AND a reason -- and that whole discipline is wasted if the reason
+   * stops here: empty `groups` with an unreported refusal is the pane saying "nobody has arranged
+   * anything" about a butler it could not ask. A 503 from a server started without the
+   * `arrangement` hook is the ordinary way to reach this, not an exotic one.
+   */
+  readonly arrangementError?: string;
 }
+
+/** Which reading of the shelf is showing. A view owns its ordering, at every depth. */
+export type ShelfView = "arrangement" | "activity" | "folder";
+
+const VIEW_LABELS: Readonly<Record<ShelfView, string>> = {
+  arrangement: "Arrangement",
+  activity: "Activity",
+  folder: "Folder",
+};
+
+/** The switcher's options, in the order they are drawn -- and so also the order the arrows walk. */
+const VIEW_OPTIONS = ["arrangement", "activity", "folder"] as const;
+
+/** Both axes move, because a radiogroup's orientation is a drawing decision and a reader pressing
+ *  Down on a horizontal group means the same thing they meant by Right. */
+const VIEW_ARROWS: Readonly<Record<string, number>> = {
+  ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1,
+};
 
 /**
  * A document's URL on this server.
@@ -64,7 +108,16 @@ const Row = ({ doc, current, search, id, active, filtered, age, onPoint }: {
   /** Already formatted by the caller, which is where `now` lives. "" when the server said nothing. */
   readonly age: string;
   readonly current: boolean;
-  readonly id: string;
+  /**
+   * The row's DOM id, and the only thing `aria-activedescendant` can point at.
+   *
+   * ABSENT ON A REPEAT APPEARANCE. A record linked from two groups draws two rows -- that is the
+   * property this whole feature turns on -- and two elements carrying one id is invalid HTML with
+   * no defined resolution in assistive tech. `ArrangedView` gives the id to the FIRST appearance
+   * and withholds it from the rest, which costs a later row nothing it uses: it is still an
+   * anchor, still carries `data-document-name`, and is still followed by click and by Enter.
+   */
+  readonly id?: string;
   readonly active: boolean;
   readonly filtered: boolean;
   readonly onPoint: () => void;
@@ -135,16 +188,169 @@ const groupsFor = (docs: readonly ShelfDocument[]): readonly DocumentGroup[] => 
   return [...grouped].map(([root, inRoot]) => ({ root, docs: inRoot }));
 };
 
+/** `ArrangedGroup.level` 1/2/3 -> the heading that announces it. `h3` is the top level because a
+ *  group heading belongs one level under the pane's own title, which is the `h2`
+ *  (`.documents-title`) -- and `h3` is exactly where this pane already sets its section headings:
+ *  Folder's per-root headings (`.documents-root`) and Unfiled's are both `h3`. A group is a
+ *  section of the pane, so it is announced at a section's depth, not deeper. */
+const ARRANGED_HEADING_TAGS: Readonly<Record<1 | 2 | 3, "h3" | "h4" | "h5">> = { 1: "h3", 2: "h4", 3: "h5" };
+
+const idSafe = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/**
+ * A group heading's id, unique across the whole arrangement.
+ *
+ * Root and title make it findable in a debugger; `index` is what actually GUARANTEES uniqueness
+ * -- two groups can legitimately share a title under the same root (a document can repeat a
+ * heading), and only the index is certain never to collide.
+ */
+const arrangedHeadingId = (group: ArrangedGroup, index: number): string =>
+  `documents-arranged-heading-${idSafe(group.root)}-${idSafe(group.title)}-${index}`;
+
+/**
+ * A member the current `docs` list has no row for. THREE OUTCOMES, THREE SENTENCES.
+ *
+ * The `resolved` arm is the one that matters, and it is why this is not a two-way fork. The
+ * server has already said this name IS a record on this shelf; the only thing missing is a
+ * `ShelfDocument` to draw, and that goes missing for reasons that say nothing about the record.
+ * Both fetches start in the same tick, so on a first open the arrangement can settle while `docs`
+ * is still `[]` -- and if `GET /` failed outright, `docs` stays `[]` for that whole open. Printing
+ * "no such record" in either case contradicts the server about a record it just resolved, under
+ * an error sentence that has already told the reader the list is the thing that is missing.
+ *
+ * So this arm says the record's name and stops. Say nothing rather than something false.
+ */
+const UnrowedMember = ({ member }: { readonly member: ArrangedMember }) => {
+  if (member.outcome === "resolved") {
+    return <span className="documents-member-plain">{member.record ?? member.name}</span>;
+  }
+  return (
+    <span className="documents-member-unresolved">
+      {member.name}
+      {member.outcome === "ambiguous"
+        ? ` — two records answer to this: ${(member.candidates ?? []).join(", ")}`
+        : " — no such record"}
+    </span>
+  );
+};
+
+/**
+ * The arrangement: groups in the record's order, members in the order they are linked.
+ *
+ * NO SECOND ORDERING INSIDE THE ARRANGEMENT, at any depth. A reader must be able to tell that an
+ * arranged row is where it is because somebody put it there -- which stops being true the moment
+ * the groups, or the members within one, sort. Both are therefore rendered in the order they
+ * arrived, and nothing between here and the DOM re-orders either.
+ *
+ * UNFILED IS NOT PART OF THE ARRANGEMENT, and so it is the one list here that DOES sort:
+ * `byActivity`, the same ordering the Activity view uses. Nobody put those rows anywhere, so
+ * there is no placement for a sort to contradict -- and the only useful question left about a
+ * record nobody filed is what has moved.
+ */
+const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
+  readonly groups: readonly ArrangedGroup[];
+  readonly unreadable: readonly UnreadableShelf[];
+  readonly docs: readonly ShelfDocument[];
+  readonly rowFor: (doc: ShelfDocument, identified?: boolean) => JSX.Element;
+}) => {
+  const named = new Set(
+    groups.flatMap((g) => g.members.flatMap((m) => (m.record === undefined ? [] : [m.record]))),
+  );
+  const unfiled = docs.filter((doc) => !named.has(doc.name));
+  // ONE ID PER RECORD, AND IT BELONGS TO THE FIRST APPEARANCE (ruling R11). Duplicate rendering is
+  // deliberate and gated; duplicate DOM ids are neither. `aria-activedescendant` names an id, and
+  // it is populated with NO QUERY TYPED -- `matchingDocuments(docs, "")` returns the whole shelf
+  // and `onPaneKeyDown`'s arrow branch is gated on the query input having focus, not on filtering
+  // and not on the view -- so in Arrangement, ArrowDown over a twice-linked record would otherwise
+  // point one attribute at two elements. Derived here rather than counted during render: a set
+  // mutated inside a `.map` callback depends on child render order, which is Preact's business
+  // and not something a component should be right about.
+  const firstSeen = new Set<string>();
+  const isFirstAppearance = groups.map((group) => group.members.map((member) => {
+    if (member.record === undefined || firstSeen.has(member.record)) return false;
+    firstSeen.add(member.record);
+    return true;
+  }));
+  return <>
+    {groups.map((group, index) => {
+      // THE NESTING IS ANNOUNCED, NOT JUST INDENTED. A document is already a tree -- that is the
+      // whole argument for this feature over a flat `group` attribute -- so a level-2 group has
+      // to reach a reader who cannot see the padding as something under its level-1 parent.
+      // Three separate mechanisms, doing three different jobs; they are not interchangeable:
+      //   * `data-level` drives the CSS indent, and nothing else.
+      //   * the `h3`/`h4`/`h5` progression is what conveys CONTAINMENT. These sections are DOM
+      //     SIBLINGS -- the groups arrive as a flat array with a `level` field -- so heading
+      //     depth is the only structural signal here, and it is a real one: a screen reader's
+      //     document outline nests by heading level.
+      //   * `role="group"` with `aria-labelledby` NAMES each section; it does not nest it. The
+      //     role still earns its place: on a `<section>` it replaces the implicit `region` role,
+      //     which would otherwise make every group in the arrangement a page landmark.
+      const Heading = ARRANGED_HEADING_TAGS[group.level];
+      const headingId = arrangedHeadingId(group, index);
+      return (
+        <section
+          className="documents-arranged"
+          data-level={group.level}
+          role="group"
+          aria-labelledby={headingId}
+          key={`${group.root}:${group.title}:${index}`}
+        >
+          <Heading id={headingId} className="documents-arranged-title">{group.title}</Heading>
+          {group.note !== "" && <p className="documents-arranged-note">{group.note}</p>}
+          {group.members.map((member, memberIndex) => {
+            const doc = member.record === undefined
+              ? undefined
+              : docs.find((d) => d.name === member.record);
+            return (
+              <div className="documents-member" data-outcome={member.outcome} data-record={member.record} key={member.name}>
+                {doc !== undefined
+                  ? rowFor(doc, isFirstAppearance[index]![memberIndex]!)
+                  : <UnrowedMember member={member} />}
+              </div>
+            );
+          })}
+        </section>
+      );
+    })}
+    {/* THE COUNT IS THE POINT. It is the honest measure of what filing costs, and a shelf that
+        hid it would make every later judgement about this feature dishonest. */}
+    <section className="documents-unfiled">
+      <h3 className="documents-arranged-title">
+        Unfiled <span className="documents-unfiled-count">{unfiled.length}</span>
+      </h3>
+      {byActivity(unfiled).map((doc) => rowFor(doc))}
+    </section>
+    {/* AN ARRANGEMENT THAT WILL NOT LOAD IS NOT AN ABSENT ONE. Drawn only when non-empty, and
+        never as a group -- there is nothing to show, only a root and the reason. */}
+    {unreadable.length > 0 && <section className="documents-unreadable">
+      {unreadable.map((entry) => (
+        <div className="documents-unreadable-row" key={entry.root}>
+          The arrangement in {entry.root} would not load — {entry.detail}
+        </div>
+      ))}
+    </section>}
+  </>;
+};
+
 const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   const root = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [pointedName, setPointedName] = useState<string | null>(null);
-  // BY ACTIVITY IS THE DEFAULT, and folders are the alternative rather than the other way round.
-  // A shelf grouped by configured root answers "where does this live", which a reader already
-  // knows; ordered by activity it answers "what has moved", which is the question that brought
-  // them to the list. The folder view is not deleted -- provenance matters when two records share
-  // a short name -- it is one click away.
-  const [byFolder, setByFolder] = useState(false);
+  // THE DEFAULT IS DERIVED, THE CHOICE IS HELD. `useState`'s initializer runs once, at mount, and
+  // this pane is never unmounted -- so a view computed there would freeze against a `groups` (and
+  // `unreadable`) list that is empty at first paint and arrives, resolved, only from a second
+  // fetch. Deriving it means the arrangement (or news that it is broken) can turn up late and
+  // still be the default, while a reader who has actually picked a view keeps it. An effect that
+  // flipped `view` when the arrangement arrived would do the opposite: it would overrule someone
+  // who chose Activity on purpose.
+  //
+  // `unreadable.length > 0` belongs in the same test as `groups.length > 0`: a root whose
+  // `shelf.zettel` exists and would not load is the state that must reach the reader WITHOUT a
+  // click, same as an actual arrangement -- a reader stuck on Activity by default would never see
+  // the row that says their arrangement is broken.
+  const [chosen, setChosen] = useState<ShelfView | null>(null);
+  const view: ShelfView = chosen
+    ?? (state.groups.length > 0 || state.unreadable.length > 0 ? "arrangement" : "activity");
   const matches = matchingDocuments(state.docs, query);
   const navigable = matches.filter((doc) => doc.name !== state.current);
   const activeName = navigable.some((doc) => doc.name === pointedName)
@@ -159,14 +365,23 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
     active?.scrollIntoView?.({ block: "nearest" });
   }, [activeName]);
 
-  const rowFor = (doc: ShelfDocument) => {
+  // `identified` defaults to TRUE because every ordering except the arrangement draws a record
+  // at most once; only a repeat appearance inside a group asks for it to be false. The id is
+  // still derived from the record's position in `state.docs`, which is what keeps it the same
+  // string `aria-activedescendant` builds from that same list.
+  //
+  // NEVER PASS THIS STRAIGHT TO `.map`. `map` calls its callback with (element, INDEX, array),
+  // so `list.map(rowFor)` reads the array index as `identified` -- which silently strips the
+  // id from element 0 of every list in every view, id 0 being the only falsy index. Every call
+  // site below wraps it in an arrow for that reason. Found by the R11 gate, not by review.
+  const rowFor = (doc: ShelfDocument, identified = true) => {
     const index = state.docs.indexOf(doc);
     return <Row
       key={doc.name}
       doc={doc}
       current={doc.name === state.current}
       search={state.search ?? ""}
-      id={`documents-option-${index}`}
+      {...(identified ? { id: `documents-option-${index}` } : {})}
       active={doc.name === activeName}
       filtered={filtered}
       age={shelfAge(doc.active, state.now)}
@@ -181,6 +396,33 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       ? (delta < 0 ? navigable.length - 1 : 0)
       : (current + delta + navigable.length) % navigable.length;
     setPointedName(navigable[next]!.name);
+  };
+
+  /**
+   * The arrows walk the switcher, and the focus walks with them.
+   *
+   * SELECTION FOLLOWS FOCUS, which is the radiogroup pattern rather than a choice made here: an
+   * arrow that checked the next option while leaving the keyboard on the previous one would put
+   * `tabIndex=0` and the caret in two different places. `setChosen` is what the click does too,
+   * so an arrow is a choice in exactly the sense a click is -- it outranks the derived default.
+   *
+   * NO CONFLICT WITH `onPaneKeyDown`. That handler's own arrow branch returns early unless the
+   * event's target is the `.documents-query` input, and this fires on a button.
+   */
+  const onViewKeyDown = (event: JSX.TargetedKeyboardEvent<HTMLButtonElement>): void => {
+    const delta = VIEW_ARROWS[event.key];
+    if (delta === undefined) return;
+    const from = VIEW_OPTIONS.indexOf(event.currentTarget.dataset["view"] as ShelfView);
+    if (from < 0) return;
+    event.preventDefault();
+    const next = VIEW_OPTIONS[(from + delta + VIEW_OPTIONS.length) % VIEW_OPTIONS.length]!;
+    setChosen(next);
+    // Straight off the DOM rather than through a re-render: the buttons are keyed by option and
+    // never unmount, so the one to focus is already standing there. Waiting for the repaint would
+    // move focus a frame after the choice, which is a frame with focus on the wrong control.
+    event.currentTarget.parentElement
+      ?.querySelector<HTMLElement>(`.documents-view-option[data-view="${next}"]`)
+      ?.focus();
   };
 
   const onPaneKeyDown = (event: KeyboardEvent): void => {
@@ -261,36 +503,56 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       <nav className="documents-list" aria-label="documents on this server">
         {state.loading && <p className="documents-loading">reading the document list…</p>}
         {state.error !== undefined && <p className="documents-error">{state.error}</p>}
+        {/* THE ARRANGEMENT'S OWN REFUSAL, said in the same register as the list's and never
+            folded into it: the two failures are independent (the list can arrive while the
+            arrangement 503s) and they send a reader to different places. Printed whatever view
+            is showing, because a failed arrangement fetch leaves the default on Activity --
+            saying it only inside the Arrangement view would say it only where nobody looks. */}
+        {state.arrangementError !== undefined && (
+          <p className="documents-error documents-arrangement-error">{state.arrangementError}</p>
+        )}
         {empty && <p className="documents-empty">this server is serving no documents.</p>}
         {!state.loading && state.error === undefined && state.docs.length > 0 && matches.length === 0 && (
           <p className="documents-no-matches">No documents match “{query.trim()}”.</p>
         )}
         {/* NOT SHOWN WHILE FILTERING. A query is its own ordering -- best match first -- and a
-            heading claiming "by activity" over a ranked result set would be false. */}
+            switcher choosing among orderings a ranked result set does not use would be false. */}
         {!filtered && matches.length > 0 && (
-          <div className="documents-band">
-            <span className="documents-band-label">{byFolder ? "By folder" : "By activity"}</span>
-            <button
-              type="button"
-              className="documents-band-toggle"
-              aria-pressed={byFolder}
-              onClick={() => setByFolder(!byFolder)}
-            >{byFolder ? "order by activity" : "group by folder"}</button>
+          <div className="documents-views" role="radiogroup" aria-label="How to order the shelf">
+            {VIEW_OPTIONS.map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                className="documents-view-option"
+                data-view={option}
+                aria-checked={view === option}
+                // ROVING TABINDEX: a radiogroup is ONE tab stop. Three buttons all left at the
+                // browser default put three stops between the reader and the list they came for,
+                // and say nothing about which is chosen. Tab reaches the checked one; the arrows
+                // do the rest.
+                tabIndex={view === option ? 0 : -1}
+                onKeyDown={onViewKeyDown}
+                onClick={() => setChosen(option)}
+              >{VIEW_LABELS[option]}</button>
+            ))}
           </div>
         )}
         <div id="documents-results" role="listbox" aria-label="matching documents">
           {filtered
-            ? matches.map(rowFor)
-            : byFolder
+            ? matches.map((doc) => rowFor(doc))
+            : view === "folder"
               ? groupsFor(matches).map((group) => (
                 <section className="documents-group" role="group" key={group.root || "other"}>
                   <h3 className="documents-root" title={group.root || "Root metadata unavailable"}>
                     {group.root || "Other documents"}
                   </h3>
-                  {group.docs.map(rowFor)}
+                  {group.docs.map((doc) => rowFor(doc))}
                 </section>
               ))
-              : byActivity(matches).map(rowFor)}
+              : view === "arrangement"
+                ? <ArrangedView groups={state.groups} unreadable={state.unreadable} docs={matches} rowFor={rowFor} />
+                : byActivity(matches).map((doc) => rowFor(doc))}
         </div>
         {/* The scale of the shelf, at its foot. Counted off the WHOLE list rather than the
             matches, because it is answering "how much is here", not "how much did you find". */}
