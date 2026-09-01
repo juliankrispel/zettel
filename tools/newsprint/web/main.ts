@@ -321,6 +321,13 @@ let editor: Editor | null = null;
 // has navigated away from goes on folding that record's transactions into a `Client` that no
 // longer holds it.
 let eventSource: EventSource | null = null;
+// WHICH RECORD ASKED. Bumped by every `closeRecord`, so an asynchronous answer can tell whether
+// the question it is answering is still the one on screen. Not every acquisition can be released
+// by a handle: a `fetch` already in flight has none, and the presenter it would paint into is
+// page-lifetime, so record A's response would land under record B with nothing to have stopped
+// it. Comparing the generation captured when the request went out against this one is that
+// missing handle.
+let recordGeneration = 0;
 // The document surface's registry handle (surfaces.ts). Held because the floating toolbar's
 // shell is stamped with its id, which is what lets a chord issued while the link form has
 // focus still resolve to this surface rather than to nothing.
@@ -2270,10 +2277,15 @@ const alloc: Allocator = {
 const skips = skipCollector();
 
 // PAGE FURNITURE THE RECORD HALF READS, so it sits at module scope rather than inside `load()`.
-// All three are built once for the page: they hold no record state, and none of them touches
-// the DOM or the network until something calls them. They are here rather than in `load()`
-// because `openRecord`'s `mountEditor` reaches all three, and a local of `load()` cannot be
-// seen from there.
+// All three are built once for the page and none of them touches the DOM or the network until
+// something calls them. They are here rather than in `load()` because `openRecord`'s
+// `mountEditor` reaches all three, and a local of `load()` cannot be seen from there.
+//
+// The two presenters hold no record state. THE SCHEDULER DOES -- a pending buffer of commits and
+// a live idle timer, both belonging to whichever record filled them -- and that is precisely why
+// `closeRecord` drains it. Built once because BOTH halves need it (`mountEditor` wires
+// `onCommit`; the composition and blur listeners in `load()` drive it), not because it is
+// stateless. A scheduler rebuilt per record would drop the burst instead of sending it.
 
 // Task 10: the create-offer surface. Built once, here -- one banner, retargeted per click,
 // not one built per mount (there is only ever one mount today, but this stays correct if a
@@ -2286,8 +2298,10 @@ const backlinksFoot = createBacklinksFootPresenter($("backlinks-foot-host"), loc
 
 // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
 // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
-// comment for the full rationale/verification). `client` is captured non-null here (this
-// closure only runs after `openRecord` has assigned `client`). Hoisted ABOVE the first editor
+// comment for the full rationale/verification). `client!` is safe here because every path into
+// this closure runs while a record is open: `onCommit` fires from a live editor, the idle timer
+// is cancelled by the flush `closeRecord` performs BEFORE it nulls `client`, and that flush is
+// itself the last call. Hoisted ABOVE the first editor
 // mount (Task 9): `mountEditor` below needs `scheduler` to already exist so it can wire
 // `onCommit` on EVERY mount, not only the first.
 const scheduler = createCommitScheduler({
@@ -2303,14 +2317,52 @@ const scheduler = createCommitScheduler({
  * Everything the record on screen owns, released. Called before `openRecord` swaps to another
  * one -- the page around it (its shell, its listeners, its presenters) is deliberately untouched.
  *
- * The inverse of `openRecord`'s acquisitions, and ONLY of the ones that hold a resource or would
- * otherwise be read as the next record's: the editor's DOM and listeners, the live stream, the
- * read ledger's handle, the Store, and the two facts derived from this record's own files
- * (`seatsInRecord`, `composerDocDir`).
+ * The inverse of `openRecord`'s acquisitions: the buffered typing burst, the per-mount teardowns
+ * and the mount's own handles, the peer-render boundary, the editor, the live stream, the read
+ * ledger, the Store, the allocator, and the two facts derived from this record's own files
+ * (`seatsInRecord`, `composerDocDir`) -- then the generation, so a late answer knows.
+ *
+ * THAT LIST IS ENFORCED, NOT MERELY WRITTEN DOWN. `record-session-symmetry.test.ts` reads this
+ * file, takes every module-scope binding `openRecord` writes, and reds on any one this function
+ * never mentions -- unless it is named in that test's `UNRELEASED` map with the reason it is
+ * safe to leave. Four things (`shelf`, the outline, the figure doors, `writer`) are named there;
+ * a fifth added by a later slice reds the day it lands, not the day someone navigates twice.
  */
 const closeRecord = (): void => {
+  // THE PENDING BURST BELONGS TO THE RECORD THAT TYPED IT, and it is FLUSHED, never discarded:
+  // every op in there is text the reader actually put on screen and already carries in their undo
+  // history, so dropping it loses their work with nothing on screen to say so. Leaving it is
+  // worse still -- the scheduler's 500ms idle timer would fire after the swap and fold record A's
+  // ops into record B's Store, then POST them there.
+  //
+  // FIRST, before `client` is nulled below, because the flush lands through `client.commitLocal`.
+  //
+  // `setComposing(false)` rather than a bare `flush()`: a flush is a deliberate no-op while
+  // composing (commit-scheduler.ts's gate 4), and the editor that would have sent the
+  // compositionend to drain it is about to be destroyed, so no later call is coming. Clearing the
+  // gate flushes as its own last act. This is the ONE place outside the two compositionstart/
+  // compositionend listeners where this file asserts composition state, and it asserts it about
+  // an editor that is ceasing to exist rather than duplicating mount's authority over a live one.
+  scheduler.setComposing(false);
+  // THE PER-MOUNT TEARDOWNS, run here rather than only at the next mount. `mountEditor` calls
+  // both before it rebuilds, which is right across a REMOUNT and silently wrong across a CLOSE:
+  // between two records there is no next mount yet, so a listener on the destroyed mount's host
+  // would stay armed with nothing to answer to.
+  detachAnchorPreview?.();
+  detachAnchorPreview = null;
+  detachRecordLinks?.();
+  detachRecordLinks = null;
   editor?.destroy();
   editor = null;
+  // The mount's own thread doors. Both readers already carry an explicit "pre-mount safety"
+  // else-branch; leaving these pointing at a destroyed mount is what makes a pane gesture take
+  // the dead path INSTEAD of the fallback this code already has for exactly this window.
+  openThreadInMount = null;
+  closeThreadInMount = null;
+  // The peer-render boundary belongs to the mount it was built from (`mountEditor`'s `liveSync`).
+  // `refresh()` already guards on it, but the compositionend listener reaches it through `?.`
+  // alone -- which over a destroyed editor is a live call, not a skipped one.
+  peerBoundary = null;
   eventSource?.close();
   eventSource = null;
   attentionReadLedger = null;
@@ -2322,6 +2374,10 @@ const closeRecord = (): void => {
   recordAlloc = null;
   seatsInRecord.clear();
   composerDocDir = null;
+  // LAST, so that everything above has already been released when a late answer checks. Any
+  // asynchronous work started under the record just closed compares its captured generation
+  // against this and declines to paint.
+  recordGeneration += 1;
 };
 
 /**
@@ -2340,6 +2396,9 @@ const openRecord = async (base: string): Promise<void> => {
   if (base !== recordBase) {
     throw new Error(`newsprint: openRecord(${base}) but this page's record base is ${recordBase}`);
   }
+  // WHICH RECORD IS ASKING. Captured before the first await, and compared again by every answer
+  // that arrives late enough for the record to have changed underneath it.
+  const generation = recordGeneration;
   // THE SHELF FETCH AND THE RECORD FETCH RUN CONCURRENTLY, and BOTH are awaited before the
   // first mount (Task 8, closing Task 7's gap). `fetchShelfEntries()` is the same `GET /`
   // roster `composerDocDir` has always needed -- previously fired fire-and-forget
@@ -2590,7 +2649,16 @@ const openRecord = async (base: string): Promise<void> => {
   // being live (it reads OTHER records, never this one), so it does not block boot the way the
   // shelf/doc fetch above does. `backlinksFoot.render` (backlinks-foot.ts) is what keeps a
   // failed fetch from rendering the same empty foot a genuinely uncited record does.
-  void fetchBacklinks().then((rows) => backlinksFoot.render(rows));
+  //
+  // THE REQUEST FOLLOWS THE SWAP; THE RESPONSE HAS TO BE MADE TO. `fetchBacklinks` reads
+  // `recordBase` late, so a request issued after a navigation asks the right server -- but this
+  // one was issued BEFORE, and `backlinksFoot` is page-lifetime, so without the generation check
+  // record A's citations would paint under record B. There is no handle to release for a fetch
+  // already in flight; declining to paint is the release.
+  void fetchBacklinks().then((rows) => {
+    if (generation !== recordGeneration) return;
+    backlinksFoot.render(rows);
+  });
 
   // THE STREAM BELONGS TO THE RECORD. Subscribed here rather than by the boot chain that used to
   // run it (`load().then(connect)`), so that a record swap gets its own `EventSource`:
@@ -2874,9 +2942,9 @@ const load = async (): Promise<void> => {
   // keystroke into the gap. "Editable" and "wired to the record" are therefore one turn, not
   // two, which is the property that makes the attribute an honest promise.
   //
-  // It is one turn across the `await openRecord(...)` above, not despite it. `openRecord` does
-  // its last `await` well before it mounts, so it returns an already-settled promise: awaiting
-  // it queues this continuation as a MICROTASK, and the microtask queue drains to empty before
+  // It is one turn across the `await openRecord(...)` above, not despite it. `openRecord` settles
+  // in the same synchronous run as the mount -- its last `await` is the ledger open, well before
+  // it mounts -- so resuming here is queued as a MICROTASK, and the microtask queue drains before
   // the browser runs the next task. Input events are tasks. Nothing the reader does can land
   // between the mount and these listeners. (This used to be the stronger and simpler "no await
   // and no yield" -- one synchronous block -- which the page/record split ended.)
