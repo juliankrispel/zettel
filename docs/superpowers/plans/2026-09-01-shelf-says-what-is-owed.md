@@ -1367,7 +1367,28 @@ describe("the shelf and the page agree about whose turn it is", () => {
 });
 ```
 
-> **Implementer:** `fixtureWithAllFourShapes()` and `threadByHandle()` are yours to write at the top of this file. Do not invent a new doc builder — read `tools/newsprint/web/pane.test.ts` and reuse the one already there for minting a `Doc` with comment threads and replies. If that helper cannot express a *mention*, extend it rather than dropping shape (b): shape (b) is the clause ruling 1 turns on, and a fixture without it gates nothing.
+> **Implementer — the doc builder, verified before dispatch.** `fixtureWithAllFourShapes()` and `threadByHandle()` are yours to write at the top of this file, but **not from scratch**: the canonical way to mint a `Doc` carrying real comment threads is `packages/marginalia/src/comments.test.ts`'s `seedThread` pattern. Read it, then follow it:
+>
+> ```ts
+> import { apply, arrayStore, createAllocator, marker, text, type Doc } from "@zettel/model";
+> import { buildComment, buildReplyRich, readThreads } from "@zettel/marginalia";
+>
+> // One thread on a seeded paragraph, then one reply per turn you need.
+> const alloc = createAllocator("seed");
+> const base: Doc = {
+>   store: arrayStore([marker(alloc.alloc(1)[0]!, "paragraph"), text(alloc.alloc(4)[0]!, "body")]),
+>   markOps: [], unplaced: new Map(),
+> };
+> const opened = buildComment(base, "seed", alloc, 1, 5);   // -> { txn, handle }
+> let doc = apply(base, opened.txn);
+> // a turn by `author`, whose TEXT is where a plain-text mention lives:
+> doc = apply(doc, buildReplyRich(doc, author, createAllocator(author), opened.handle,
+>   [{ kind: "paragraph", text: "@julian what do you think", spans: [] }]));
+> ```
+>
+> **Shape (b) is the clause ruling 1 turns on, so build it properly.** `unansweredFor` counts a seat as involved when it is mentioned, and `mentionsIn` matches *either* a structured mention object *or* the plain string `@<seat>` in a reply's text (`unanswered.ts`'s `mentionedInText`). The plain-text form above is sufficient and is the easier of the two to build — use it. A fixture without shape (b) makes the subset claim vacuous.
+>
+> `threadByHandle(doc, handle)` is one line: `readThreads(doc).find((t) => t.handle === handle)!`.
 
 - [ ] **Step 2: Run it and watch it fail**
 
@@ -1380,79 +1401,81 @@ Expected: FAIL — `fixtureWithAllFourShapes is not defined`. Write the fixture,
 
 - [ ] **Step 3: Write the pane's failing tests**
 
-Append to `tools/newsprint/web/documents-pane.test.ts`:
+Append to `tools/newsprint/web/documents-pane.test.ts`. **These use the suite's own helpers, verified before dispatch:** `paint(over)` renders and returns `{ left, host }`; `stateOf(over)` builds the `DocumentsPaneState`; `rows(host)` collects `.documents-row`; `shelf` is the three-record fixture at line 31 (`margin`, `roadmap`, `notes/margin`). Add `states` and `stateError` to `stateOf`'s passthrough list — following the `arrangementError` line exactly — rather than writing a second renderer.
 
 ```ts
-// §3 -- THE BAND IS DRAWN ONLY WHEN IT IS NON-EMPTY. A permanent "0 waiting on you" is furniture,
-// and furniture is what people stop reading. Same rule the masthead's arrival line follows.
-it("the band appears when something is owed", async () => {
-  const pane = renderPaneWith({
-    docs: [doc("margin"), doc("roadmap")],
-    states: [
-      { record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
-      { record: "roadmap", waiting: false, reason: { rule: "open", count: 4 } },
-    ],
+describe("the shelf's state", () => {
+  // §3 -- THE BAND IS DRAWN ONLY WHEN IT IS NON-EMPTY. A permanent "0 waiting on you" is
+  // furniture, and furniture is what people stop reading. Same rule the arrival line follows.
+  test("the band appears when something is owed, and holds only what is owed", () => {
+    const { host } = paint({
+      states: [
+        { record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
+        { record: "roadmap", waiting: false, reason: { rule: "open", count: 4 } },
+      ],
+    });
+    const band = host.querySelector(".documents-band");
+    expect(band).not.toBeNull();
+    expect(band!.textContent).toContain("WAITING ON YOU");
+    expect(band!.querySelectorAll(".documents-row")).toHaveLength(1);
   });
-  const band = pane.querySelector(".documents-band");
-  expect(band).not.toBeNull();
-  expect(band!.textContent).toContain("WAITING ON YOU");
-  expect(band!.querySelectorAll(".documents-row")).toHaveLength(1);
-});
 
-it("the band retires the moment nothing is owed", async () => {
-  const pane = renderPaneWith({
-    docs: [doc("margin")],
-    states: [{ record: "margin", waiting: false, reason: { rule: "open", count: 4 } }],
+  test("the band retires the moment nothing is owed", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "open", count: 4 } }],
+    });
+    expect(host.querySelector(".documents-band")).toBeNull();
   });
-  expect(pane.querySelector(".documents-band")).toBeNull();
-});
 
-// §4 -- the second line, one sentence, never two.
-it("a row says why it is where it is", async () => {
-  const pane = renderPaneWith({
-    docs: [doc("margin")],
-    states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 2, counterpart: "advisor/claude", others: 1 } }],
+  // §4 -- the second line, one sentence, never two.
+  test("a row says why it is where it is", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 2, counterpart: "advisor/claude", others: 1 } }],
+    });
+    const line = host.querySelector(".documents-row-state");
+    expect(line!.textContent).toBe("2 threads waiting on you — advisor/claude +1");
   });
-  const line = pane.querySelector(".documents-row-state");
-  expect(line!.textContent).toBe("2 threads waiting on you — advisor/claude +1");
-});
 
-// Rule 6 -- silence renders NOTHING, not an empty element that still takes a line's height.
-it("a young quiet record grows no second line", async () => {
-  const pane = renderPaneWith({
-    docs: [doc("scratch")],
-    states: [{ record: "scratch", waiting: false, reason: { rule: "silent" } }],
+  // Rule 6 -- silence renders NOTHING, not an empty element that still takes a line's height.
+  test("a young quiet record grows no second line", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "silent" } }],
+    });
+    expect(host.querySelector(".documents-row-state")).toBeNull();
   });
-  expect(pane.querySelector(".documents-row-state")).toBeNull();
-});
 
-// §9 -- PHASE TWO CANNOT BREAK PHASE ONE. With the state endpoint erroring, the list still
-// renders complete and navigable. This is the failure the two-phase design exists to survive.
-it("a failed state fetch leaves a complete, navigable shelf", async () => {
-  const pane = renderPaneWith({
-    docs: [doc("margin"), doc("roadmap"), doc("scratch")],
-    stateError: "http://x answered 503 for the shelf's state. The shelf's state is unknown, not empty.",
+  // §9 -- PHASE TWO CANNOT BREAK PHASE ONE. With the state endpoint erroring, the list still
+  // renders complete and navigable. This is the failure the two-phase design exists to survive.
+  test("a failed state fetch leaves a complete, navigable shelf", () => {
+    const { host } = paint({
+      stateError: "http://x answered 503 for the shelf's state. The shelf's state is unknown, not empty.",
+    });
+    expect(rows(host)).toHaveLength(shelf.length);
+    expect(host.querySelector(".documents-band")).toBeNull();
+    expect(host.querySelectorAll(".documents-row-state")).toHaveLength(0);
+    // ...and it SAYS so, rather than looking like a shelf where nothing is owed.
+    expect(host.textContent).toContain("unknown, not empty");
   });
-  expect(pane.querySelectorAll(".documents-row")).toHaveLength(3);
-  expect(pane.querySelector(".documents-band")).toBeNull();
-  expect(pane.querySelectorAll(".documents-row-state")).toHaveLength(0);
-  // ...and it SAYS so, rather than looking like a shelf where nothing is owed.
-  expect(pane.textContent).toContain("unknown, not empty");
-});
 
-// A record the sweep could not read must not borrow rule 5's calm.
-it("an unreadable record says so on its own row", async () => {
-  const pane = renderPaneWith({
-    docs: [doc("margin")],
-    states: [{ record: "margin", waiting: false, reason: { rule: "unknown", detail: "base.json is not JSON" } }],
+  // A record the sweep could not read must not borrow rule 5's calm.
+  test("an unreadable record says so on its own row", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "unknown", detail: "base.json is not JSON" } }],
+    });
+    const line = host.querySelector(".documents-row-state");
+    expect(line!.textContent).toContain("could not be read");
+    expect(line!.textContent).not.toContain("quiet");
   });
-  const line = pane.querySelector(".documents-row-state");
-  expect(line!.textContent).toContain("could not be read");
-  expect(line!.textContent).not.toContain("quiet");
+
+  // A record with no state entry yet -- phase two still in flight -- renders as an ordinary row.
+  // This is the DEFAULT state of every row for the first moments of every page load.
+  test("a record the state has not arrived for yet renders without a second line", () => {
+    const { host } = paint({ states: [] });
+    expect(rows(host)).toHaveLength(shelf.length);
+    expect(host.querySelectorAll(".documents-row-state")).toHaveLength(0);
+  });
 });
 ```
-
-> **Implementer:** `renderPaneWith` and `doc` are this suite's existing helpers — read the top of `documents-pane.test.ts` and extend the existing options object with `states` and `stateError` rather than writing a second renderer.
 
 - [ ] **Step 4: Run them and watch them fail**
 
