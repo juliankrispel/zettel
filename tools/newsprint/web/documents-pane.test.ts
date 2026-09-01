@@ -1136,4 +1136,52 @@ describe("the shelf's state", () => {
     expect(results?.contains(current[0]!), "the current row must live inside the listbox, not the band")
       .toBe(true);
   });
+
+  // THE OTHER HALF OF F1, GATED SEPARATELY (whole-branch re-review, 2026-09-01). The render fix
+  // above -- band rows withholding `active`/`current` -- does not, on its own, prove the scroll
+  // effect's query is scoped. jsdom does not implement `scrollIntoView` at all, so nothing in this
+  // file has ever observed which element it is called on; a reviewer independently reverted ONLY
+  // the `useEffect`'s query (back to the bare `.documents-row`, leaving the render fix in place)
+  // and both tests above still passed, because neither one touches `scrollIntoView`. This test is
+  // the gate that catches exactly that regression: it stubs `Element.prototype.scrollIntoView`
+  // to record which element it was called on, and asserts that element lives inside
+  // `#documents-results` -- not merely that a call happened, and not merely that the recorded
+  // element's name is "margin", because the band's copy carries that same name and a
+  // name-only assertion would pass against the very bug this exists to catch.
+  test("the scroll target for the arrow-key-active record is the list's row, not the band's", () => {
+    const calls: HTMLElement[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: HTMLElement): void { calls.push(this); };
+    try {
+      // `margin` is `navigable[0]` at rest, so it is `activeName` with no keypress required --
+      // and it is also the sole entry in the fixture's `states`, so the band renders a second
+      // copy of it, first in DOM order (§3), which is the whole shape this bug needs. Wrapped in
+      // `act` so the mount effect (a plain `useEffect`, flushed asynchronously by default) has
+      // actually run by the time the assertions below read `calls`.
+      let host: HTMLElement | undefined;
+      act(() => {
+        host = paint({
+          states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
+        }).host;
+      });
+      expect(host!.querySelector(".documents-band .documents-row[data-document-name='margin']"))
+        .not.toBeNull();
+
+      // SCOPED TO THIS TEST'S OWN HOST, DELIBERATELY. `act` flushes preact's WHOLE pending effect
+      // queue, not just the one scheduled by the `paint` call above -- other tests in this file
+      // mount via `paint()` without an `act` wrapper of their own, so their mount effects can
+      // still be backlogged and get swept up in the same flush, calling the stub on elements that
+      // belong to earlier tests' (possibly detached) trees. `host` is a fresh element this test
+      // alone created, so no other test's effect could ever call `scrollIntoView` on something it
+      // contains -- filtering by containment isolates this test's own call regardless of that
+      // backlog, without depending on call ORDER or COUNT across the whole file.
+      const withinThisMount = calls.filter((el) => host!.contains(el));
+      expect(withinThisMount.length, "this mount's effect must call scrollIntoView exactly once").toBe(1);
+      const results = host!.querySelector("#documents-results");
+      expect(results?.contains(withinThisMount[0]!), "scrollIntoView must be called on the list's row, not the band's")
+        .toBe(true);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
 });
