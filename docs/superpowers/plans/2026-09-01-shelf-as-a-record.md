@@ -724,6 +724,17 @@ and inside `Pane`:
 const [view, setView] = useState<ShelfView>(state.groups.length > 0 ? "arrangement" : "activity");
 ```
 
+> **SUPERSEDED BY RULING R7 — Task 5 Step 3a replaces this line.** `useState`'s initializer runs
+> only on first mount, and this pane is never unmounted (`main.ts` hides it with
+> `aria-hidden`/`inert`), so the same component instance and its hooks survive every repaint. The
+> arrangement arrives in a second phase, AFTER the first paint: a default frozen at mount from an
+> empty list leaves a reader who HAS arranged records in Activity forever. It cannot manifest in
+> Task 4, whose `main.ts` passes `groups: []` unconditionally — which is exactly why it has to be
+> written down here rather than discovered later.
+
+```tsx
+```
+
 replacing the band's toggle with:
 
 ```tsx
@@ -884,6 +895,58 @@ test("a root whose arrangement would not load says so, rather than reading as un
 Run: `./node_modules/.bin/vitest run tools/newsprint/web/documents-pane.test.ts`
 Expected: FAIL — no `.documents-arranged-title` exists.
 
+- [ ] **Step 3a: Fix the default so it survives the second phase (ruling R7)**
+
+The default must mean *what you get until you choose*, not *what was true at mount*. Hold the
+reader's CHOICE, and derive the view from it:
+
+```tsx
+// THE DEFAULT IS DERIVED, THE CHOICE IS HELD. `useState`'s initializer runs once, at mount, and
+// this pane is never unmounted -- so a view computed there is frozen against a list that arrives
+// in a second phase. Deriving it means the arrangement can turn up late and still be the default,
+// while a reader who has actually picked a view keeps it. An effect that flipped the view when
+// groups arrived would do the opposite: it would overrule someone who chose Activity on purpose.
+const [chosen, setChosen] = useState<ShelfView | null>(null);
+const view: ShelfView = chosen ?? (state.groups.length > 0 ? "arrangement" : "activity");
+```
+
+and the option's handler becomes `onClick={() => setChosen(option)}`.
+
+Test it, because this is the one behaviour the specified tests would otherwise miss:
+
+```tsx
+test("an arrangement arriving after the first paint still becomes the default view", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  // FIRST PAINT WITH NOTHING ARRANGED -- the shape of a real boot, where the shelf list answers
+  // immediately and the arrangement is a second fetch.
+  renderDocumentsPane(host, stateOf({ groups: [], unreadable: [] }));
+  expect(checkedView(host)).toBe("activity");
+
+  renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+  expect(checkedView(host), "the arrangement arrived late and must still win the default")
+    .toBe("arrangement");
+  host.remove();
+});
+
+test("a view the reader chose is not overruled when the arrangement arrives", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+  host.querySelector<HTMLElement>('.documents-view-option[data-view="folder"]')!.click();
+  expect(checkedView(host)).toBe("folder");
+
+  renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+  expect(checkedView(host), "a deliberate choice outranks the default").toBe("folder");
+  host.remove();
+});
+```
+
+where `checkedView(host)` reads the `data-view` of the option whose `aria-checked` is `"true"`.
+
+Prove it red: restore the `useState<ShelfView>(...)` initializer form. Expected: the first test
+fails with `"activity"` where `"arrangement"` was wanted. Restore.
+
 - [ ] **Step 3: Render the view**
 
 ```tsx
@@ -1026,7 +1089,7 @@ Restore it.
 `tools/zettel-cli/CHANGELOG.md`, newest entry:
 
 ```markdown
-## 0.NN.0 — The shelf is a record
+## 0.57.0 — The shelf is a record
 
 - **Arrange your records by writing a record.** A `shelf.zettel` in any root groups its records:
   a heading is a group, a deeper heading a subgroup, and a `[[link]]` beneath one is a member.
