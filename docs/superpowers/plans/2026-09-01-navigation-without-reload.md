@@ -32,7 +32,7 @@ A first slice that leaks into the others loses the property that made it first: 
 - **`?as=` survives every pushed URL.** This page refuses a URL with no seat, and a navigation that dropped it would silently re-seat the reader.
 - **One owner of the history stack.** `passage-hash.ts` stops listening to `popstate`.
 - **Reading never writes.** No task here mints a transaction.
-- **Version and changelog:** the user-visible surface lands in Task 5; that commit bumps `tools/zettel-cli/package.json` and adds a `CHANGELOG.md` entry in the same commit (AGENTS.md). Current version on `main` is **0.58.0**.
+- **Version and changelog:** the user-visible surface lands in Task 5; that commit bumps `tools/zettel-cli/package.json` and adds a `CHANGELOG.md` entry in the same commit (AGENTS.md). **Version is decided at Task 5, not here.** This plan was written when `main` was at 0.58.0; it was 0.59.0 before the worktree existed and 0.61.1 by the time Task 5 was dispatched, because other sessions keep shipping. Task 5 reads `main` and takes the next minor.
 - **Worktree:** all work happens in a feature worktree, never in the primary checkout on `main`. Its `node_modules` must resolve `@zettel/*` **into the worktree** before any cross-package test result is trusted.
 
 ---
@@ -730,12 +730,12 @@ Expected: PASS apart from the pre-existing `commit-scheduler.test.ts > Gate 1`.
 
 - [ ] **Step 5: Bump the version and write the changelog entry**
 
-`tools/zettel-cli/package.json` → `"version": "0.59.0"`. A reader has something new to learn — clicking a record no longer reloads, and there is a control that was not there — so this is a minor, not a patch.
+`tools/zettel-cli/package.json` → `"version": "0.62.0"` (ruling R12: `main` reached 0.61.1 while this slice was in flight, and 0.59.0 — the number this plan originally named — has been a released version since before the worktree existed). A reader has something new to learn — clicking a record no longer reloads, and there is a control that was not there — so this is a minor, not a patch. **Check `main`'s actual version before committing rather than trusting this line; it has moved three times already.**
 
-In `tools/zettel-cli/CHANGELOG.md`, above `## 0.58.0`:
+In `tools/zettel-cli/CHANGELOG.md`, above the newest existing heading:
 
 ```markdown
-## 0.59.0
+## 0.62.0
 
 - Opening a record from the shelf, or from a `[[link]]`, no longer reloads the page. The document
   is swapped in place; the shelf, your seat and the connection stay as they were. Middle-click,
