@@ -99,7 +99,7 @@ export const parseInvite = (blob: string): InviteBlob => {
     throw new Error("invite: the blob does not decode to a JSON object");
   }
   const o = decoded as Record<string, unknown>;
-  if (o["v"] !== 1) throw new Error(`invite: unsupported blob version ${JSON.stringify(o["v"])} (this Kasten speaks v1)`);
+  if (o["v"] !== 1) throw new Error(`invite: unsupported blob version ${JSON.stringify(o["v"])} (this Colophon speaks v1)`);
   for (const field of ["relay", "recordId", "seat", "secret"] as const) {
     if (typeof o[field] !== "string" || o[field] === "") throw missingOrBadField(blob, field);
   }

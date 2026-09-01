@@ -10,6 +10,23 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.63.0 — Name the door, not the product
+
+- A signed record's write refusal now hands you somewhere to go. It used to read *"write through
+  Kasten (MCP or Newsprint)"*, naming two things that are not programs: nothing on any machine is
+  called either, and the names appear nowhere but in that sentence. It now says plainly that no
+  CLI verb can sign, and prints both doors — `zettel edit <dir>` for the browser, and a pasteable
+  `claude mcp add --transport http colophon <url>` carrying **this host's own port**, read from
+  `serve.json` rather than assumed. It also names the refusal waiting behind that door, so a seat
+  without a grant learns about `zettel_grant` once instead of twice.
+- The MCP server introduces itself as **`colophon`**, not `kasten` — this is the string
+  `claude mcp list` prints, so it is the installed artifact's name. If you added the server under
+  the old name, nothing breaks; the name you gave it locally is yours.
+- `zettel bootstrap` now teaches agents that a signed record takes no CLI writes at all — for any
+  seat, the founder included — and which two doors do work. The instructions previously described
+  a CLI-only path that cannot succeed on a signed record, and shipped that description into every
+  repository that ran `bootstrap --repo`.
+
 ## 0.61.1
 
 - Copying and pasting rich content now preserves the structure the clipboard carries instead of

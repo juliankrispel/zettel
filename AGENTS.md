@@ -9,6 +9,19 @@
 
 When asked to work on a `.zettel` document, use the `zettel` CLI as the collaboration interface.
 
+**Unless the record is signed** — then the CLI reads it but cannot write to it. A signed record's
+transactions carry `tv: 1`, and no `zettel` verb can sign, for any seat, the founder included. Every
+write refuses; the refusal names the two doors that do work, with this host's own URL:
+
+- the browser editor — `zettel edit <dir>`
+- the MCP door — `claude mcp add --transport http colophon <url>` (`zettel serve` prints the url)
+
+Through MCP the write tools are `zettel_reply`, `zettel_append`, `zettel_revise` and their
+siblings, and your seat needs a grant in that record before any of them land. If it holds none,
+that door refuses by name and points at `zettel_grant`, which a member runs for you. Do not go
+looking for a program called Colophon or Kasten: neither is a binary, and the MCP door is served
+by a `zettel serve` that is very likely already running.
+
 Default flow:
 1. Choose a seat that identifies this exact agent session, not the human collaborator and not just the agent product. Prefer an assigned session seat; otherwise mint a fresh one under the agent's namespace, such as `agent/session-7f3a`. Reuse an existing seat only when explicitly resuming that same session. Do not reuse a live seat: the butler refuses a second connection that claims the same seat.
 2. Live collaboration has one model-facing lifecycle: a host starts this session, proves it is ready, and only then holds the seat. Do not launch, restart, or monitor lifecycle processes from a document turn; those are human- and harness-facing concerns. If this turn arrived from a wake, the outer host already owns acknowledgement and live presence. Do not pass `--server` to writes from that hosted turn, and never claim to be waiting merely because an outer process exists.
@@ -24,7 +37,7 @@ Default flow:
    - Always report progress, blockers, and completion back on the same wake thread via `zettel answer` or `zettel reply` — do not only finish in chat.
    - Read `zettel --agent <seat> read <dir> --unanswered` before ending the turn. Continue while another person still has the last word in an involved thread, and report or explicitly defer assigned work on-thread.
    - The host decides from the durable record whether another turn is required. Do not return a lifecycle choice or a separate completion declaration.
-6. Keep the model-facing turn vocabulary to read, write, answer, and resolve. Read through `zettel read`; write and answer through the documented `zettel` record verbs; resolve only when the conversation actually calls for resolution. Never edit transaction JSON directly.
+6. Keep the model-facing turn vocabulary to read, write, answer, and resolve. Read through `zettel read`; write and answer through the documented record verbs — the `zettel` CLI on an unsigned record, the MCP tools on a signed one; resolve only when the conversation actually calls for resolution. Never edit transaction JSON directly.
 7. A reply is a turn, and a turn is one point. When an answer has depth, send it as several turns rather than one slab: separate the beats with a line of exactly `---` and one `reply`/`answer` invocation files one reply per beat. Each beat gets its own handle, so a human can answer the third point without addressing the other three.
 8. When you need a human decision, pose it as a question: one list-item saying the question in a single sentence, with a nested list of two to four options under it, and your recommendation marked. Do not bury a question in a paragraph. One question per list-item. The asker is the block's author — the ruling will mention you.
 9. When your turn answers a specific reply, name it: pass that reply's `reply=` handle as the target — `answer` does this for you, every beat. A turn that raises a new point stays top-level; top-level is a deliberate act, not a default you fell into.

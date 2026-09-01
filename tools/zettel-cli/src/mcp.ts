@@ -53,7 +53,11 @@ export const handleMcp = async (
     return resultOf(id, {
       protocolVersion: MCP_PROTOCOL,
       capabilities: { tools: {} },
-      serverInfo: { name: "kasten", version: PKG_VERSION },
+      // THE OUTWARD REGISTER. This string is what `claude mcp list` prints, so it is the
+      // installed artifact's name — Colophon — not the internal one. "kasten" here meant a
+      // reader who went looking for what they saw advertised found nothing under that name
+      // anywhere on their machine.
+      serverInfo: { name: "colophon", version: PKG_VERSION },
     });
   }
   if (method === "ping") return resultOf(id, {});
