@@ -490,7 +490,9 @@ git commit -m "feat(butler): serve each root's arrangement at /.shelf/arrangemen
 
 **Interfaces:**
 - Consumes: `GET /.shelf/arrangement` (Task 2); the existing `fetchDocuments(origin, doFetch)` pattern in the same file.
-- Produces: `ArrangedMember`, `ArrangedGroup`, and `fetchArrangement(origin: string, doFetch?: typeof fetch): Promise<{ groups: readonly ArrangedGroup[]; error?: string }>`. Task 5 consumes all three.
+- Produces: `ArrangedMember`, `ArrangedGroup`, `UnreadableShelf`, and `fetchArrangement(origin: string, doFetch?: typeof fetch): Promise<{ groups: readonly ArrangedGroup[]; unreadable: readonly UnreadableShelf[]; error?: string }>`. Task 5 consumes all of them.
+
+**The endpoint answers an envelope, not a bare array** (ruling R5 during Task 2): `{ groups, unreadable }`, where `unreadable` names each root whose `shelf.zettel` exists but would not load. A root that simply has no shelf record appears in neither list. Three states, kept apart all the way to the reader: *arranged*, *not arranged*, *arrangement broken*.
 
 **Follow `fetchDocuments` exactly.** That function's header states the law this one inherits: *absence refuses; it never substitutes*. A failed fetch returns an empty list **and** a sentence, never an empty list alone.
 
@@ -502,13 +504,18 @@ test("the arrangement is fetched, and a failure carries a sentence rather than a
     title: "Margins", level: 1, note: "", root: "/r",
     members: [{ name: "margin", outcome: "resolved", record: "margin" }],
   }];
+  const unreadable = [{ root: "/broken", detail: "Unexpected end of JSON input" }];
   const ok = await fetchArrangement("http://x/", async () =>
-    new Response(JSON.stringify(groups), { status: 200 }));
+    new Response(JSON.stringify({ groups, unreadable }), { status: 200 }));
   expect(ok.groups).toEqual(groups);
+  // A ROOT WHOSE ARRANGEMENT WILL NOT LOAD SURVIVES THE FETCH. Dropping it here would put the
+  // lie back one layer up: the pane would say "nothing arranged" about a root that IS arranged.
+  expect(ok.unreadable).toEqual(unreadable);
   expect(ok.error).toBeUndefined();
 
   const bad = await fetchArrangement("http://x/", async () => { throw new Error("ECONNREFUSED"); });
   expect(bad.groups).toEqual([]);
+  expect(bad.unreadable).toEqual([]);
   expect(bad.error, "an empty arrangement and a failed one are different answers")
     .toContain("ECONNREFUSED");
 });
@@ -539,50 +546,71 @@ export interface ArrangedGroup {
   readonly members: readonly ArrangedMember[];
 }
 
+/** A root whose `shelf.zettel` exists and would not load. Its groups are absent and this says why. */
+export interface UnreadableShelf {
+  readonly root: string;
+  readonly detail: string;
+}
+
 /**
  * The arrangement, or the reason there is none.
  *
  * SAME LAW AS `fetchDocuments`, and for the same reason: "nobody has arranged anything" and "I
  * could not ask" are different answers, and a caller must be able to tell them apart. Every
- * refusal below returns BOTH an empty list and a sentence.
+ * refusal below returns BOTH empty lists and a sentence.
+ *
+ * THREE STATES, NOT TWO, all the way to the reader. `groups` is what is arranged; `unreadable`
+ * is what somebody arranged and the server could not read; a root in neither is a root nobody
+ * has arranged. Folding the middle one into either of the others is the failure this whole
+ * envelope exists to prevent -- it would tell a reader "nothing arranged here" about a root
+ * whose arrangement is sitting on disk, broken, with nothing on screen to say so.
  */
 export const fetchArrangement = async (
   origin: string,
   doFetch: typeof fetch = fetch,
-): Promise<{ groups: readonly ArrangedGroup[]; error?: string }> => {
+): Promise<{ groups: readonly ArrangedGroup[]; unreadable: readonly UnreadableShelf[]; error?: string }> => {
+  const refuse = (error: string) => ({ groups: [], unreadable: [], error });
   let url: string;
   try {
     url = new URL("/.shelf/arrangement", origin).toString();
   } catch {
-    return { groups: [], error: `Cannot work out an arrangement URL from ${JSON.stringify(origin)}.` };
+    return refuse(`Cannot work out an arrangement URL from ${JSON.stringify(origin)}.`);
   }
   let response: Response;
   try {
     response = await doFetch(url);
   } catch (thrown) {
     const detail = thrown instanceof Error ? thrown.message : String(thrown);
-    return { groups: [], error: `Could not reach ${url} for the arrangement (${detail}).` };
+    return refuse(`Could not reach ${url} for the arrangement (${detail}).`);
   }
-  if (!response.ok) return { groups: [], error: `${url} answered ${response.status} for the arrangement.` };
+  if (!response.ok) return refuse(`${url} answered ${response.status} for the arrangement.`);
   let body: unknown;
   try {
     body = await response.json();
   } catch (thrown) {
     const detail = thrown instanceof Error ? thrown.message : String(thrown);
-    return { groups: [], error: `The arrangement from ${url} was not readable JSON (${detail}).` };
+    return refuse(`The arrangement from ${url} was not readable JSON (${detail}).`);
   }
-  // THE SHAPE IS CHECKED, NOT ASSERTED -- `body as ArrangedGroup[]` compiles for a string and
-  // iterates to zero groups, which is how a server's complaint becomes "nothing is arranged".
-  if (!Array.isArray(body) || !body.every(isGroup)) {
-    return { groups: [], error: `The arrangement from ${url} was not a list of groups.` };
+  // THE SHAPE IS CHECKED, NOT ASSERTED -- `body as …` compiles for a string and iterates to zero
+  // groups, which is how a server's complaint becomes "nothing is arranged".
+  const envelope = body as { groups?: unknown; unreadable?: unknown };
+  if (typeof body !== "object" || body === null
+    || !Array.isArray(envelope.groups) || !envelope.groups.every(isGroup)
+    || !Array.isArray(envelope.unreadable) || !envelope.unreadable.every(isUnreadable)) {
+    return refuse(`The arrangement from ${url} was not an arrangement.`);
   }
-  return { groups: body };
+  return { groups: envelope.groups, unreadable: envelope.unreadable };
 };
 
 const isGroup = (value: unknown): value is ArrangedGroup =>
   typeof value === "object" && value !== null
   && typeof (value as { title?: unknown }).title === "string"
   && Array.isArray((value as { members?: unknown }).members);
+
+const isUnreadable = (value: unknown): value is UnreadableShelf =>
+  typeof value === "object" && value !== null
+  && typeof (value as { root?: unknown }).root === "string"
+  && typeof (value as { detail?: unknown }).detail === "string";
 ```
 
 - [ ] **Step 4: Run the test to verify it passes**
@@ -592,9 +620,13 @@ Expected: PASS.
 
 - [ ] **Step 5: Prove the refusal gate red**
 
-Change the `catch (thrown)` arm of the fetch to `return { groups: [] }` (dropping the sentence).
+Change the `catch (thrown)` arm of the fetch to `return { groups: [], unreadable: [] }` (dropping the sentence).
 Run the test. Expected: FAIL on "an empty arrangement and a failed one are different answers".
 Restore it.
+
+Then prove the second gate: change the success return to `{ groups: envelope.groups, unreadable: [] }`.
+Run the test. Expected: FAIL on the `ok.unreadable` assertion — a broken arrangement must survive the
+fetch. Restore it.
 
 - [ ] **Step 6: Commit**
 
@@ -708,7 +740,7 @@ and the results switch:
     : byActivity(matches).map(rowFor)}
 ```
 
-Add `readonly groups: readonly ArrangedGroup[];` to `DocumentsPaneState`, defaulting to `[]` at every call site in `main.ts`. The `"arrangement"` case renders as Activity for now — Task 5 replaces it.
+Add `readonly groups: readonly ArrangedGroup[];` and `readonly unreadable: readonly UnreadableShelf[];` to `DocumentsPaneState`, both defaulting to `[]` at every call site in `main.ts`. The `"arrangement"` case renders as Activity for now — Task 5 replaces it.
 
 - [ ] **Step 4: Add the CSS for the switcher**
 
@@ -760,7 +792,9 @@ git commit -m "refactor(newsprint): the shelf's view is three-valued, not a bool
 - Test: `tools/newsprint/web/documents-pane.test.ts`
 
 **Interfaces:**
-- Consumes: `ArrangedGroup`, `ArrangedMember`, `fetchArrangement` (Task 3); `ShelfView` (Task 4).
+- Consumes: `ArrangedGroup`, `ArrangedMember`, `UnreadableShelf`, `fetchArrangement` (Task 3); `ShelfView` (Task 4).
+
+**The Arrangement view has three states to draw, not two** (ruling R5 during Task 2): a root's groups, the Unfiled remainder, and any root whose `shelf.zettel` exists and would not load. The third is the one that vanishes if nobody draws it, and a reader who cannot see it is told "nothing arranged here" about a root they have arranged.
 - Produces: the finished surface. Nothing later depends on it.
 
 - [ ] **Step 1: Write the failing tests**
@@ -810,6 +844,19 @@ test("a shelf with no arrangement opens on Activity and says nothing about group
   const { host } = paint({ groups: [] });
   expect(host.querySelector("[data-view='activity']")?.getAttribute("aria-checked")).toBe("true");
   expect(host.querySelector(".documents-unfiled")).toBeNull();
+});
+
+// THE THIRD STATE. Without this row a root whose arrangement is broken is indistinguishable from
+// a root nobody has arranged -- the same collapse Task 2's ruling R5 removed from the server, put
+// back one layer up. Assert the ROOT and the REASON both reach the reader.
+test("a root whose arrangement would not load says so, rather than reading as unarranged", () => {
+  const { host } = paint({
+    groups: [],
+    unreadable: [{ root: "/Users/j/notes", detail: "Unexpected end of JSON input" }],
+  });
+  const said = host.querySelector<HTMLElement>(".documents-unreadable-row")?.textContent ?? "";
+  expect(said).toContain("/Users/j/notes");
+  expect(said).toContain("Unexpected end of JSON input");
 });
 ```
 
@@ -868,6 +915,15 @@ const ArrangedView = ({ groups, docs, rowFor }: {
       </h3>
       {byActivity(unfiled).map(rowFor)}
     </section>
+    {/* AN ARRANGEMENT THAT WILL NOT LOAD IS NOT AN ABSENT ONE. Drawn only when non-empty, and
+        never as a group -- there is nothing to show, only a root and the reason. */}
+    {unreadable.length > 0 && <section className="documents-unreadable">
+      {unreadable.map((shelf) => (
+        <div className="documents-unreadable-row" key={shelf.root}>
+          The arrangement in {shelf.root} would not load — {shelf.detail}
+        </div>
+      ))}
+    </section>}
   </>;
 };
 ```
@@ -883,7 +939,9 @@ Beside the existing `fetchDocuments` call, add a second phase that never blocks 
 // arrangement leaves a working shelf with no groups -- never a spinner where a list should be.
 void fetchArrangement(BUTLER).then((answer) => {
   if (answer.error !== undefined) console.warn("newsprint:", answer.error);
-  renderDocumentsPane(documentsPaneHost($("left-pane")), { ...documentsState(), groups: answer.groups });
+  renderDocumentsPane(documentsPaneHost($("left-pane")), {
+    ...documentsState(), groups: answer.groups, unreadable: answer.unreadable,
+  });
 });
 ```
 
@@ -919,6 +977,14 @@ void fetchArrangement(BUTLER).then((answer) => {
   font-size: 0.66rem;
 }
 .documents-unfiled-count { font-variant-numeric: tabular-nums; color: var(--ink-caption); }
+.documents-unreadable { margin-top: 0.9rem; }
+.documents-unreadable-row {
+  font-size: 0.62rem;
+  line-height: 1.5;
+  color: var(--ink-caption);
+  border-left: 2px solid rgb(var(--ink-soft-rgb) / 0.3);
+  padding-left: 0.5rem;
+}
 ```
 
 If `--attention` does not exist in the palette, add it beside the other role tokens in both the light and dark blocks — `theme-css.test.ts` fails on a raw hex anywhere in the sheet, comments included.
