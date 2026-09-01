@@ -1094,4 +1094,46 @@ describe("the shelf's state", () => {
     expect(rows(host)).toHaveLength(shelf.length);
     expect(host.querySelectorAll(".documents-row-state")).toHaveLength(0);
   });
+
+  // FIX ROUND 2, FINDING F1. The band is a SIBLING of `#documents-results[role="listbox"]`, drawn
+  // BEFORE it in document order (§3) -- so a record that is both banded and the arrow-key-active
+  // one used to draw TWO `.documents-row.is-active` elements for one caret position, and
+  // `scrollIntoView` (keyed only on `.documents-row`) found the band's copy first and scrolled
+  // there instead of following the caret. Every OTHER arrow-key test in this file runs with
+  // `states` unset, which is exactly why this stayed invisible until a shelf carried both at once.
+  test("a banded record that is also the arrow-key-active one draws exactly one active row, inside the list", () => {
+    // `margin` is `navigable[0]` at rest (no query typed, no `current`), so it is `activeName`
+    // with no keypress required -- and it is also the sole entry in the fixture's `states`.
+    const { host } = paint({
+      states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
+    });
+    expect(host.querySelector(".documents-band .documents-row[data-document-name='margin']"))
+      .not.toBeNull();
+
+    const active = [...host.querySelectorAll(".documents-row.is-active")];
+    expect(active.map((el) => (el as HTMLElement).dataset["documentName"])).toEqual(["margin"]);
+
+    const results = host.querySelector("#documents-results");
+    expect(results?.contains(active[0]!), "the active row must live inside the listbox, not the band")
+      .toBe(true);
+  });
+
+  // Same root cause, the OTHER attribute it corrupted: the currently-open record, when also
+  // owed, used to hand two elements `aria-current="page"` -- one in the band (no role there to
+  // begin with, but the attribute doesn't care about role) and one in the list.
+  test("a banded record that is also the open one draws exactly one aria-current=\"page\", inside the list", () => {
+    const { host } = paint({
+      current: "margin",
+      states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
+    });
+    expect(host.querySelector(".documents-band .documents-row[data-document-name='margin']"))
+      .not.toBeNull();
+
+    const current = [...host.querySelectorAll('[aria-current="page"]')];
+    expect(current.map((el) => (el as HTMLElement).dataset["documentName"])).toEqual(["margin"]);
+
+    const results = host.querySelector("#documents-results");
+    expect(results?.contains(current[0]!), "the current row must live inside the listbox, not the band")
+      .toBe(true);
+  });
 });

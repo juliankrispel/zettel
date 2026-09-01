@@ -441,7 +441,12 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
 
   useEffect(() => {
     if (activeName === null) return;
-    const active = [...(root.current?.querySelectorAll<HTMLElement>(".documents-row") ?? [])]
+    // SCOPED TO `#documents-results`, DELIBERATELY. `.documents-row` also matches the band's
+    // rows, which sit as a SIBLING section above the listbox (§3) -- an unscoped query finds
+    // whichever copy is first in DOM order, and when the active record is also banded that is
+    // the band's copy, not the list's. `scrollIntoView` would then move the band into view and
+    // leave the actual arrow-key position off-screen. Fix round 2, finding F1.
+    const active = [...(root.current?.querySelectorAll<HTMLElement>("#documents-results .documents-row") ?? [])]
       .find((row) => row.dataset["documentName"] === activeName);
     active?.scrollIntoView?.({ block: "nearest" });
   }, [activeName]);
@@ -465,13 +470,18 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   const rowFor = (doc: ShelfDocument, identified = true, listed = true) => {
     const index = state.docs.indexOf(doc);
     const reason = reasonByRecord.get(doc.name);
+    // `active` AND `current` ARE GATED ON `listed`, same as `id` and the ARIA attributes already
+    // are (Row's own `listed ? ... : undefined` branches) -- fix round 2, finding F1. A band row
+    // is a SIBLING copy (§3's comment above), not the reader's actual position: letting it claim
+    // `is-active`/`aria-current="page"` painted two highlighted rows for one arrow-key position,
+    // and gave an owed, open record two elements answering `aria-current="page"`.
     return <Row
       key={doc.name}
       doc={doc}
-      current={doc.name === state.current}
+      current={listed && doc.name === state.current}
       search={state.search ?? ""}
       {...(identified ? { id: `documents-option-${index}` } : {})}
-      active={doc.name === activeName}
+      active={listed && doc.name === activeName}
       filtered={filtered}
       age={shelfAge(doc.active, state.now)}
       stateLine={reason === undefined ? null : stateSentence(reason, viewer)}
