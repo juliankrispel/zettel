@@ -1,7 +1,25 @@
 # The shelf says what is owed — design
 
 **Date:** 2026-08-31
-**Status:** design, approved in conversation; implementation plan not yet written
+**Status:** PARTLY SUPERSEDED by `2026-09-01-shelf-as-a-record-design.md`.
+
+> **§2's refusal of a tree was overturned, and §5 with it.** The measurement that did it: every
+> derivable grouping collapses this corpus into one heap — 30 of 41 records share a root, 25 share
+> a directory, and there is no link graph. So the structure the owner wants is not in the data,
+> which is exactly what §2 said a tree would require and then treated as a reason not to build
+> one. *"Is a tree derivable?"* and *"does the user need one?"* are different questions, and this
+> document answered the first while the second was being asked.
+>
+> §2's other blocker — "nowhere to put a parent" — was also wrong: the thing that moves under
+> `shelve()` is the NAME, and §1 of this very document says a record's identity is its PATH.
+>
+> Also corrected there: this document reports the link graph as broken. It is empty. Of five
+> distinct targets exactly one is genuinely ambiguous; the rest name records that are not on this
+> server. The resolver works.
+>
+> **§3 (the band), §4 (the state line) and §6 (the sweeper) stand unchanged** and the new design
+> depends on them. This file is kept rather than rewritten: the reasoning it records, including
+> the reasoning that turned out to be wrong, is worth keeping legible.
 **Surface:** `tools/newsprint/web/documents-pane.tsx`, `tools/newsprint/web/documents.ts`,
 `tools/butler/src/serve.ts`, one new sweeper in `tools/zettel-cli/src/`
 
