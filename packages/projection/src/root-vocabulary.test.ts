@@ -19,7 +19,7 @@ test("root's declared vocabulary is exactly this set", () => {
   // Change this list only when root genuinely gains or loses a type — and when you do,
   // check every consumer of CONTAINMENT.root, not just the one that sent you here.
   expect([...CONTAINMENT["root"]!].sort()).toEqual([
-    "blockquote", "code", "heading", "heading-2", "heading-3",
+    "blockquote", "code", "details", "heading", "heading-2", "heading-3",
     "list", "marginalia", "ordered-list", "paragraph",
   ]);
 });

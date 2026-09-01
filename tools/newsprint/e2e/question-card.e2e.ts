@@ -193,7 +193,7 @@ test("a question can be authored, configured, undone, and answered through the s
 // tap runs, so a wake line naming a file that was already present before the tap is not
 // evidence of anything the tap did. `txnNames(s.rec)`, snapshotted before the tap, is what makes
 // "already present" checkable.
-test("a tap while condensed wakes a real watch on the asker's seat", async ({ page }) => {
+test("a tap in the browser wakes a real watch on the asker's seat", async ({ page }) => {
   const s = await seedQuestionSession();
   const watcher = spawn("node", [
     "--import", TSX_LOADER, CLI_ENTRY,
@@ -203,8 +203,6 @@ test("a tap while condensed wakes a real watch on the asker's seat", async ({ pa
   try {
     await page.goto(s.url);
     await waitUntilReady(page);
-    await page.locator("#document-fold-toggle").click();
-    await expect(page.locator("#document-fold-toggle")).toHaveAttribute("aria-pressed", "true");
     // Sanity, by COUNT not mere presence: exactly one tap button per option, two options.
     await expect(page.locator("[data-z-option-tap]")).toHaveCount(2);
     // The watcher must actually be connected (claimed the seat) before the tap, or the mention

@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.60.0 — Details, chosen by the author
+
+- **Add a Details block from the editor's block menu.** Its title is a native HTML summary and
+  its child blocks are the body, so the author explicitly chooses what may be collapsed.
+- The automatic document-wide **Condense** heuristic and its **Cmd/Ctrl+Shift+F** shortcut are
+  removed. Ordinary blocks are never hidden; only the body of a closed Details block is.
+
 ## 0.59.0 — The fold
 
 - **Condense a record to its shape.** The newsprint editor keeps headings, each section's first

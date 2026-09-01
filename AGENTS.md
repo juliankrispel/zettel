@@ -27,8 +27,7 @@ Default flow:
 6. Keep the model-facing turn vocabulary to read, write, answer, and resolve. Read through `zettel read`; write and answer through the documented `zettel` record verbs; resolve only when the conversation actually calls for resolution. Never edit transaction JSON directly.
 7. A reply is a turn, and a turn is one point. When an answer has depth, send it as several turns rather than one slab: separate the beats with a line of exactly `---` and one `reply`/`answer` invocation files one reply per beat. Each beat gets its own handle, so a human can answer the third point without addressing the other three.
 8. When you need a human decision, pose it as a question: one list-item saying the question in a single sentence, with a nested list of two to four options under it, and your recommendation marked. Do not bury a question in a paragraph. One question per list-item. The asker is the block's author — the ruling will mention you.
-9. Write for a tired reader. The first block after a heading carries the section's one claim — a reader who stops there should leave with the truth, shorter. One claim per block. Plain words. If a block cannot say why it matters in its first sentence, it belongs below another block that can.
-10. When your turn answers a specific reply, name it: pass that reply's `reply=` handle as the target — `answer` does this for you, every beat. A turn that raises a new point stays top-level; top-level is a deliberate act, not a default you fell into.
+9. When your turn answers a specific reply, name it: pass that reply's `reply=` handle as the target — `answer` does this for you, every beat. A turn that raises a new point stays top-level; top-level is a deliberate act, not a default you fell into.
 
 Do not run `zettel edit`, start the browser editor, or use browser automation unless the user explicitly asks for the visual editor/browser.
 Do not manually edit transaction JSON except for low-level diagnostics.

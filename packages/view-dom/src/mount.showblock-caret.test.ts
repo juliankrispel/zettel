@@ -148,28 +148,6 @@ test("a caret that is already addressable is left exactly alone -- the clamp fir
   expect(root.textContent).toBe("helloworld");
 });
 
-test("showBlock can hide one block by marker identity and restore it without rebuilding its visible sibling", () => {
-  const two: Doc = doc(
-    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "first"),
-    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "second"),
-  );
-  const hidden = new Set(["b:0"]);
-  handle = mount(root, two, {
-    agent: "user",
-    showBlock: (_type, id) => id === undefined || !hidden.has(`${id.agent}:${id.counter}`),
-  });
-  const first = root.querySelector("p")!;
-  caretAtEndOf(first);
-  expect(root.textContent).toBe("first");
-
-  hidden.clear();
-  handle.refresh();
-
-  expect(root.textContent).toBe("firstsecond");
-  expect(root.querySelectorAll("p")[0]).toBe(first);
-  expect(root.querySelectorAll("p")[0]!.contains(window.getSelection()!.anchorNode)).toBe(true);
-});
-
 test("with no showBlock filter installed the caret still follows the model to the new doc end", () => {
   // The scope pin: the clamp is reachable ONLY through a view filter. With no filter every
   // model offset is renderable by construction, offsetToDomPoint keeps its strictness, and a

@@ -95,6 +95,34 @@ test("Question in the shared menu delegates creation after the active block", ()
   expect(document.querySelector('[aria-label="Search blocks"]')).toBeNull();
 });
 
+test("Details inserts an explicit native disclosure block", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const alloc = createAllocator("me", 20);
+  editor = createEditor({ agent: "me", alloc, doc: doc(marker(pid("base", 0), "paragraph")) }).mount(host);
+  detach = attachBlockMenu({
+    host,
+    editor: () => editor,
+    alloc,
+    commands: {
+      insertQuestion,
+      insertTable: () => ({ block: "x", island: pid("t", 9), rows: [pid("r", 9)], columns: [pid("c", 9)] }),
+    },
+    schedule: (run) => run(),
+  });
+  const paragraph = host.querySelector("p")!;
+  select(paragraph);
+  slash(paragraph);
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((item) => item.textContent === "Details")!.click();
+
+  const disclosure = host.querySelector("details")!;
+  expect(disclosure.open).toBe(false);
+  expect(disclosure.querySelector(":scope > summary")?.textContent).toBe("Details");
+  expect(disclosure.querySelector(":scope > p")?.innerHTML).toBe("<br>");
+  expect(window.getSelection()?.toString()).toBe("Details");
+});
+
 test("the plus affordance follows the collapsed typing caret, never pointer hover", () => {
   vi.useFakeTimers();
   const host = document.createElement("div");
@@ -185,7 +213,7 @@ test("inside a cell the menu offers every prose block but never a nested table",
   const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
   expect(labels).toEqual([
     "Paragraph", "Heading 1", "Heading 2", "Heading 3", "Bulleted list",
-    "Numbered list", "Todo list", "Blockquote", "Code block", "Question",
+    "Numbered list", "Todo list", "Blockquote", "Code block", "Details", "Question",
   ]);
   document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[2]!.click();
   expect(host.querySelector("td h2")?.textContent).toBe("Cell");

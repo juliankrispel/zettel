@@ -9,7 +9,6 @@ import {
   mentionedSeats,
   seatsFromEnvelopes,
   footprintOf,
-  isBodyBlock,
   RulingRefusedError,
 } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
@@ -133,7 +132,6 @@ import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
 import { actInk, createChangesLedger, createChangesView, createInkCache, type ActInk, type ChangeAct } from "./changes.ts";
 import type { ChangesPaneHandlers, ChangesPaneState } from "./changes-pane.tsx";
 import { rememberLastRecord } from "./last-record.ts";
-import { createDocumentFold, type DocumentFold } from "./document-fold.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -517,12 +515,6 @@ let passageArrival: PassageArrivalController | null = null;
 let passageHash: PassageHashCoordinator | null = null;
 let removedPassage: ReturnType<typeof createRemovedPassagePresenter> | null = null;
 let figureCaptionDoors: FigureCaptionDoors | null = null;
-let documentFold: DocumentFold | null = null;
-document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || !matchShortcut("document-fold", event) || documentFold === null) return;
-  event.preventDefault();
-  documentFold.toggle();
-});
 let requestPassageArrival = (handle: string, source: PassageArrivalSource): void => {
   passageArrival?.arrive(handle, source);
 };
@@ -682,16 +674,7 @@ const seedAttentionFromRecord = (files: readonly { readonly name: string; readon
   if (own.length > 0) attentionReadLedger?.markRead(own);
 };
 
-const revealFoldForThread = (handle: string): void => {
-  const anchorOffset = editor === null ? undefined : viewFor(editor.doc, handle)?.thread.anchor?.from;
-  if (anchorOffset !== undefined && editor !== null) {
-    const blockKey = blockKeyAt(editor.doc, anchorOffset);
-    if (blockKey !== null) documentFold?.reveal(blockKey);
-  }
-};
-
 const goToThread = (handle: string, scrollAnchor = true): void => {
-  revealFoldForThread(handle);
   const editorEl = $("editor");
   const anchorEl = editorEl.querySelector<HTMLElement>(selectorFor(handle));
   // Open the pane even when the anchor is gone: an orphaned thread is still readable, and
@@ -737,11 +720,9 @@ const resolvePassage = (handle: string): PassageResolution => {
   }
   if (resolved === null) return { kind: "unknown", handle };
   if (!resolved.exact) return { kind: "removed", handle, position: resolved.position };
-  const blockKey = blockKeyAt(editor.doc, resolved.position);
-  if (blockKey === null) return { kind: "unknown", handle };
-  documentFold?.reveal(blockKey);
   const element = document.getElementById(handle);
-  if (element === null) return { kind: "unknown", handle };
+  const blockKey = element?.dataset["z"] ?? blockKeyAt(editor.doc, resolved.position);
+  if (element === null || blockKey === null) return { kind: "unknown", handle };
   return { kind: "live", handle, blockKey, element };
 };
 
@@ -810,7 +791,6 @@ const revealThreadAnchor = (
   handle: string,
   source: PassageArrivalSource = "in-page-link",
 ): void => {
-  revealFoldForThread(handle);
   const anchors = [...$("editor").querySelectorAll<HTMLElement>(selectorFor(handle))];
   if (anchors.length === 0) {
     const view = editor === null ? null : viewFor(editor.doc, handle);
@@ -878,9 +858,7 @@ const attentionTargetElement = (entry: FeedEntry): HTMLElement | null => {
   const editorEl = $("editor");
   if (entry.anchor === undefined) return editorEl;
   const block = blockContaining(entry.anchor);
-  if (block === null) return null;
-  documentFold?.reveal(block.key);
-  return document.getElementById(block.handle);
+  return block === null ? null : document.getElementById(block.handle);
 };
 
 /**
@@ -1914,7 +1892,6 @@ const paintSurface = (): void => {
   // Derived navigation is deliberately off the synchronous editor repaint seam: refresh()
   // only queues a frame-coalesced DOM derivation, so a keypress never walks the record here.
   tableOfContents?.refresh();
-  documentFold?.refresh();
   figureCaptionDoors?.refresh();
   // Only an arriving notification can populate this set. Deferring the history scan keeps the
   // synchronous editor repaint seam constant-time while still catching a reply whose render
@@ -2399,7 +2376,6 @@ const load = async (): Promise<void> => {
       // plain and then repaints styled. `mountConversation`'s own `opts.shelf ?? null`
       // handles the `null` case as the unconstructible arm (record-links.ts), not a fallback.
       shelf,
-      showBlock: (blockType, markerId) => documentFold?.showBlock(blockType, markerId) ?? true,
       extraDecorations: (doc) => remoteSelectionDecorations(doc, remoteSelections, AGENT),
       // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
       // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
@@ -2557,16 +2533,6 @@ const load = async (): Promise<void> => {
     });
   };
   mountEditor();
-  documentFold ??= createDocumentFold({
-    editorHost: $("editor"),
-    linesHost: $("document-fold-lines"),
-    toggle: $("document-fold-toggle") as HTMLButtonElement,
-    record: ATTENTION_RECORD,
-    editor: () => editor,
-    lit: () => changesViewNow().lit,
-    include: isBodyBlock,
-  });
-  documentFold.refresh();
   const removedPassageHost = document.createElement("div");
   removedPassageHost.className = "removed-passage-arrival";
   removedPassageHost.hidden = true;

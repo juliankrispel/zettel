@@ -29,11 +29,12 @@ export interface RawBlock {
 // type is left alone rather than wrapped — but a vocabulary that is incomplete by accident
 // will be incomplete again, which is what `root-vocabulary.test.ts` now pins.
 export const CONTAINMENT: Readonly<Record<string, readonly string[]>> = {
-  root: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "marginalia"],
+  root: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "details", "marginalia"],
   list: ["list-item"],
   "ordered-list": ["list-item"],
   "list-item": ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "code"],
   blockquote: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list"],
+  details: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code"],
 };
 
 export const canContain = (parentType: string, childType: string): boolean =>

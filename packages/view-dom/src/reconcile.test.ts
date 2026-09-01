@@ -12,6 +12,31 @@ import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 
 registerBuiltinIslandsForTest();
 
+test("reconciling details preserves its native open state and disclosure DOM", () => {
+  const details = pid("a", 0), body = pid("a", 20);
+  const d1 = doc(
+    marker(details, "details"), text(pid("a", 1), "Details"),
+    marker(body, "paragraph", {}, details), text(pid("a", 21), "Body"),
+  );
+  const { root } = render(d1, project(d1));
+  const disclosure = root.querySelector("details")!;
+  const summary = disclosure.querySelector("summary")!;
+  const paragraph = disclosure.querySelector("p")!;
+  disclosure.open = true;
+
+  const d2 = doc(
+    marker(details, "details"), text(pid("a", 1), "More details"),
+    marker(body, "paragraph", {}, details), text(pid("a", 21), "Body"),
+  );
+  reconcile(root, project(d2));
+
+  expect(root.querySelector("details")).toBe(disclosure);
+  expect(disclosure.open).toBe(true);
+  expect(disclosure.querySelector("summary")).toBe(summary);
+  expect(summary.textContent).toBe("More details");
+  expect(disclosure.querySelector("p")).toBe(paragraph);
+});
+
 test("reconciling marked inline content: adding a mark to an unmarked run does not duplicate the untouched marked run (CRITICAL repro)", () => {
   // d1: "a" (unmarked) + "b" (bold) -> DOM: a<strong>b</strong>
   const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "b"));

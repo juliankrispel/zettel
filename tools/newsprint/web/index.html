@@ -115,14 +115,6 @@
            the record toolbar. The Changes glyph used to sit here too; it is a pane button now,
            beside the other two, because which pane is showing is one question with one answer. -->
       <div class="masthead-local-controls">
-        <button
-          id="document-fold-toggle"
-          type="button"
-          aria-keyshortcuts="Meta+Shift+F Control+Shift+F"
-          aria-label="Condense document"
-          aria-pressed="false"
-          title="Condense document — Cmd/Ctrl+Shift+F"
-        >Condense</button>
         <!-- NOT BEFORE THE RECORD'S NAME. This stood between the menu and the name, so the first
              thing the bar said was a verb and the second was which document you were in -- and
              the header's whole job is the second one. It is also not ABOUT this record: it makes
@@ -192,9 +184,6 @@
            that has not booted must look like one; the alternative is a surface that looks
            finished and is inert. -->
       <p id="booting">loading the editor…</p>
-      <!-- Reader-local fold rows. They are positioned against the surviving blocks but remain
-           outside the managed editor DOM, so expanding a section can never become an edit. -->
-      <div id="document-fold-lines" aria-label="Condensed sections" hidden></div>
       <!-- NOT `contenteditable` — that attribute is added by the editor's own mount(), in the
            browser, at the moment this element becomes the model's.
            `contenteditable="true"` used to be hardcoded here, and it is the worst thing this

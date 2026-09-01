@@ -1,10 +1,11 @@
 /** @jsxImportSource preact */
-import type { Editor } from "@zettel/editor";
+import { boundaryAfterBlock, type Editor } from "@zettel/editor";
 import { cellKey } from "@zettel/island-table";
-import { docAtPath, readingOf, type Allocator, type PositionId } from "@zettel/model";
+import { applyOp, docAtPath, marker, offsetOf, positionCount, readingOf, spliceAt, text, type Allocator, type PositionId } from "@zettel/model";
 import {
   CheckSquare,
   CircleHelp,
+  ListCollapse,
   Heading1,
   Heading2,
   Heading3,
@@ -195,6 +196,25 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     }, selection.from);
     if (built !== null) editor.dispatch(built.ops, { select: built.select });
   };
+  const detailsBlock = (editor: Editor): void => {
+    const selection = editor.activeSelection();
+    if (selection === null) return;
+    const activeDoc = docAtPath(editor.doc, selection.path);
+    const at = afterLeaf === null
+      ? positionCount(activeDoc)
+      : boundaryAfterBlock(activeDoc, afterLeaf) ?? positionCount(activeDoc);
+    const summary = "Details";
+    const detailsId = opts.alloc.alloc(1)[0]!;
+    const summaryId = opts.alloc.alloc(summary.length)[0]!;
+    const bodyId = opts.alloc.alloc(1)[0]!;
+    const insert = spliceAt(activeDoc, at, 0, [
+      marker(detailsId, "details"), text(summaryId, summary), marker(bodyId, "paragraph", {}, detailsId),
+    ]);
+    const inserted = applyOp(activeDoc, insert);
+    const summaryOffset = offsetOf(inserted, detailsId);
+    if (summaryOffset === null) return;
+    editor.dispatch([insert], { select: { lo: summaryOffset + 1, hi: summaryOffset + 1 + summary.length } });
+  };
   const items = (): readonly MenuItem[] => {
     const editor = opts.editor();
     const base: MenuItem[] = [
@@ -207,6 +227,7 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
       { id: "todo-list", label: "Todo list", keywords: "task checkbox", icon: <CheckSquare {...iconProps} />, run: () => run((e) => e.todoList()) },
       { id: "blockquote", label: "Blockquote", keywords: "quote", icon: <Quote {...iconProps} />, run: () => run((e) => e.setBlockType("blockquote")) },
       { id: "code", label: "Code block", keywords: "fence pre", icon: <SquareCode {...iconProps} />, run: () => run((e) => e.setBlockType("code")) },
+      { id: "details", label: "Details", keywords: "collapse disclosure summary", icon: <ListCollapse {...iconProps} />, run: () => run(detailsBlock) },
       {
         id: "question",
         label: "Question",

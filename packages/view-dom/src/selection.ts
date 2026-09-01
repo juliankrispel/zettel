@@ -179,6 +179,9 @@ export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { no
     //
     // An own filler is already a real caret line, even when child blocks follow it.
     if (el.firstElementChild?.tagName === "BR") return { node: el, offset: 0 };
+    if (el.tagName === "DETAILS" && el.firstElementChild?.tagName === "SUMMARY") {
+      return { node: el.firstElementChild, offset: 0 };
+    }
     // Container boundary: descend to the deepest first-descendant leaf and land
     // on its text node (a bare container element is a poor endpoint).
     let cur: HTMLElement = el;

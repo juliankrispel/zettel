@@ -33,7 +33,7 @@ registerFigureIsland();
 import { createEditor, type Editor } from "@zettel/editor";
 import type { QuestionTarget } from "@zettel/view-dom";
 import { isBodyBlock } from "@zettel/marginalia";
-import type { Allocator, Doc, PositionId, Skip, SkipCode, SkipSink } from "@zettel/model";
+import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { anchorSummaries, decorationsFor } from "./threads.ts";
 import { decorateActiveAnchor, decorateAnchorChips, handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
@@ -123,8 +123,6 @@ export const mountConversation = (opts: {
   // UNCONSTRUCTIBLE rather than "no links": see that module's doc comment. Never guessed here.
   readonly shelf?: Shelf | null;
   readonly extraDecorations?: (doc: Doc) => readonly Decoration[];
-  /** Reader-local body filter composed after the permanent marginalia filter. */
-  readonly showBlock?: (blockType: string, markerId?: PositionId) => boolean;
   readonly onOpen?: (handle: string) => void;
   // Hands the caller the SAME `openThread` a Comments row uses, so a surface outside this mount
   // (the attention panel) opens a thread by the one path instead of growing a second one.
@@ -171,8 +169,7 @@ export const mountConversation = (opts: {
     ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
     ...(opts.onOptionTap !== undefined ? { onOptionTap: opts.onOptionTap } : {}),
     ...(opts.onQuestionOther !== undefined ? { onQuestionOther: opts.onQuestionOther } : {}),
-    showBlock: (blockType, markerId) => isBodyBlock(blockType)
-      && (opts.showBlock?.(blockType, markerId) ?? true),
+    showBlock: isBodyBlock,
     decorations: (doc) => [
       ...decorationsFor(doc),
       ...recordLinkDecorations(doc, opts.shelf ?? null),

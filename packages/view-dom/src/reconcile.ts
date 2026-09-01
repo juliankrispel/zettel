@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
-import { blockTag, captureInline, CARD_PART_ATTR, decorateQuestion, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { blockTag, captureInline, CARD_PART_ATTR, decorateQuestion, inlineHostForBlock, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -27,13 +27,16 @@ const collectInlineTextNodes = (node: Node, out: Text[]): void => {
   else for (const child of Array.from(node.childNodes)) collectInlineTextNodes(child, out);
 };
 
-const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLElement>; textNodes: Text[]; br: HTMLBRElement | undefined; staleInlineNodes: ChildNode[]; islands: Map<string, HTMLElement> } => {
+const partitionChildren = (el: HTMLElement, inlineHost: HTMLElement = el): { blockChildren: Map<string, HTMLElement>; textNodes: Text[]; br: HTMLBRElement | undefined; staleInlineNodes: ChildNode[]; islands: Map<string, HTMLElement> } => {
   const blockChildren = new Map<string, HTMLElement>();
   const textNodes: Text[] = [];
   const staleInlineNodes: ChildNode[] = [];
   const islands = new Map<string, HTMLElement>();
   let br: HTMLBRElement | undefined;
-  for (const node of Array.from(el.childNodes)) {
+  const nodes = inlineHost === el
+    ? Array.from(el.childNodes)
+    : [...Array.from(el.childNodes).filter((node) => node !== inlineHost), ...Array.from(inlineHost.childNodes)];
+  for (const node of nodes) {
     if (node.nodeType === Node.ELEMENT_NODE) {
       const key = (node as Element).getAttribute("data-z");
       if (key !== null) {
@@ -141,7 +144,8 @@ const reconcileBlockInto = (
   doc?: Doc,
 ): void => {
   syncOrderedListStart(el, b, doc);
-  const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes, islands } = partitionChildren(el);
+  const inlineHost = inlineHostForBlock(el, b);
+  const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes, islands } = partitionChildren(el, inlineHost);
   const blockChildren = existingBlockChildren ?? ownBlockChildren;
 
   // Remove the block's OLD inline nodes (bare text, mark wrappers, and the <br> filler) —
@@ -168,8 +172,8 @@ const reconcileBlockInto = (
   // blocks — see renderBlock and the cursor comment in reconcileChildren below).
   // `firstBlockChildEl`, captured before the call, is where they actually belong.
   const firstBlockChildEl = Array.from(ownBlockChildren.values())[0];
-  const inlines = captureInline(el, b, doc, { texts: textNodes, br, islands });
-  if (firstBlockChildEl) {
+  const inlines = captureInline(inlineHost, b, doc, { texts: textNodes, br, islands });
+  if (firstBlockChildEl && inlineHost === el) {
     // Move every non-block-child node captureInline just appended back in front of the block
     // children, preserving their relative order — `insertBefore(node, firstBlockChildEl)` for
     // each one in document order lands them contiguously right before it. This only ever

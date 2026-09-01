@@ -334,7 +334,7 @@ export const createEditor = (opts?: {
   // A VIEW filter over top-level blockTypes: a rejected block is not rendered, has no DOM and
   // no caret, and its model offsets are untouched (block offsets come from each block's own
   // marker id, never from tree order). Omitted -> every block renders, unchanged.
-  showBlock?: (blockType: string, markerId?: PositionId) => boolean;
+  showBlock?: (blockType: string) => boolean;
   // Pass-through to core view-dom `mount`'s own `capabilities` option (see MountCapabilities in
   // mount.ts) -- NOT a new view-dom surface, just re-exposing the existing one at this layer.
   // Plain booleans naming what this surface may BUILD; every field defaults to today's behaviour,
@@ -432,7 +432,7 @@ export const createEditor = (opts?: {
         agent: string;
         decorations: (doc: Doc) => readonly Decoration[];
         alloc?: Allocator;
-        showBlock?: (blockType: string, markerId?: PositionId) => boolean;
+        showBlock?: (blockType: string) => boolean;
         onSkip?: SkipSink;
         promptFor?: (current: string | undefined) => string | null;
         capabilities?: MountCapabilities;

@@ -27,6 +27,22 @@ test("renders a heading marker as h1", () => {
   expect(h.textContent).toBe("Title");
 });
 
+test("renders a details block as native disclosure with its own text in summary", () => {
+  const details = pid("base", 0);
+  const d = doc(
+    marker(details, "details"), text(pid("base", 1), "Why it matters"),
+    marker(pid("base", 20), "paragraph", {}, details), text(pid("base", 21), "Hidden body"),
+  );
+  const { root, map } = render(d, project(d));
+  const disclosure = root.querySelector("details")!;
+  const summary = disclosure.querySelector(":scope > summary")!;
+
+  expect(disclosure.open).toBe(false);
+  expect(summary.textContent).toBe("Why it matters");
+  expect(disclosure.querySelector(":scope > p")?.textContent).toBe("Hidden body");
+  expect(map.blocks.get(disclosure)!.inlines[0]!.node).toBe(summary.firstChild);
+});
+
 test("renders an empty block with a <br> filler", () => {
   const d = doc(marker(pid("base", 0), "paragraph"));
   const { root } = render(d, project(d));

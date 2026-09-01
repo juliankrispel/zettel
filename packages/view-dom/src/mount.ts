@@ -465,8 +465,7 @@ export const mount = (
     // `apply()` call, a peer transaction's model-level skips (unregistered-island-type/
     // island-absent/unaddressable-offset) -- one sink for everything this surface could not do.
     onSkip?: SkipSink;
-    // Which TOP-LEVEL blocks this host renders, by effective blockType and stable marker id.
-    // Omitted (the default)
+    // Which TOP-LEVEL blocks this host renders, by effective blockType. Omitted (the default)
     // -> every block, byte-identical to prior behavior. Supplied -> a block the predicate
     // rejects is dropped from the projected tree before reconcile, so it has no DOM, no
     // OffsetMap entry, and no caret.
@@ -481,7 +480,7 @@ export const mount = (
     // The consumer supplies the rule (the newsprint surface passes `@zettel/marginalia`'s
     // `isBodyBlock`, the one definition of "what counts as body text" that `zettel read`
     // also reads by).
-    showBlock?: (blockType: string, markerId?: PositionId) => boolean;
+    showBlock?: (blockType: string) => boolean;
     // What this surface may BUILD -- see MountCapabilities above. Omitted (or any field
     // omitted) -> today's behaviour, exactly. The document surface passes nothing and is
     // therefore untouched by this option's existence.
@@ -554,11 +553,7 @@ export const mount = (
   const visibleTree = (t: ProjTree, d: Doc): ProjTree => {
     const show = opts?.showBlock;
     if (show === undefined) return t;
-    // Evaluate once per child. A reader-local filter may close over presentation state; calling
-    // it again while deriving holes could otherwise let the rendered tree and its delete guard
-    // disagree within one projection.
-    const shown = t.children.map((b) => show(b.blockType, b.kind === "block" ? b.id : undefined));
-    const kept = t.children.filter((_b, i) => shown[i]);
+    const kept = t.children.filter((b) => show(b.blockType));
     if (kept.length === t.children.length) {
       hiddenSpans = [];
       topLevelStarts = new Set();
@@ -569,7 +564,7 @@ export const mount = (
     for (const off of offsets) if (off !== null) starts.add(off);
     const holes: Span[] = [];
     for (const [i, c] of t.children.entries()) {
-      if (shown[i]) continue;
+      if (show(c.blockType)) continue;
       // `undefined` alongside `null` is `noUncheckedIndexedAccess`, not a second meaning: `offsets`
       // is `t.children.map(...)` so index `i` is always in range. Both are spelled out because a
       // `!== null` alone does not narrow the index type, and this loop shipped in 0.23.0 with

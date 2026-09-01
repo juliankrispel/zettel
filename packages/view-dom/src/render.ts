@@ -8,8 +8,17 @@ import type { IslandRenderCtx } from "./islands/island-registry.js";
 export interface OffsetMapEntry { markerId: PositionId; inlines: { node: Node; len: number }[] }
 export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
 
-const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "heading-3": "h3", "list-item": "li", blockquote: "blockquote", list: "ul", "ordered-list": "ol", code: "pre" };
+const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "heading-3": "h3", "list-item": "li", blockquote: "blockquote", list: "ul", "ordered-list": "ol", code: "pre", details: "details" };
 export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
+
+export const inlineHostForBlock = (el: HTMLElement, b: BlockNode): HTMLElement => {
+  if (b.blockType !== "details") return el;
+  const existing = Array.from(el.children).find((child) => child.tagName === "SUMMARY") as HTMLElement | undefined;
+  if (existing !== undefined) return existing;
+  const summary = document.createElement("summary");
+  el.prepend(summary);
+  return summary;
+};
 
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes
 // it) and reconcile.ts (which both writes and reads it to match blocks across reconciles).
@@ -611,7 +620,7 @@ export const captureInline = (
   // text and a sub-list; without a line of its own, a caret at its content start falls into
   // the first child item and typing edits that child instead.
   const endsWithNewline = lastText.endsWith("\n");
-  const needsBr = (!anyText || endsWithNewline) && (b.children.length === 0 || b.blockType === "list-item");
+  const needsBr = (!anyText || endsWithNewline) && (b.children.length === 0 || b.blockType === "list-item" || b.blockType === "details");
   if (needsBr) el.appendChild(existing?.br ?? document.createElement("br"));
   else if (existing?.br) existing.br.remove();
 
@@ -625,7 +634,7 @@ export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElemen
   const el = document.createElement(blockTag(b.blockType));
   setBlockIdentity(el, b.id);
   syncOrderedListStart(el, b, doc);
-  const inlines = captureInline(el, b, doc);
+  const inlines = captureInline(inlineHostForBlock(el, b), b, doc);
   for (const child of b.children) el.appendChild(renderBlock(child, map, doc));
   if (doc !== undefined) decorateQuestion(el, b, doc);
   map.blocks.set(el, { markerId: b.id, inlines });
