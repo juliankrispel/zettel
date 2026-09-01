@@ -15,7 +15,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 
-const main = readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8");
+// Comments stripped, same helper (and same reason) as `changes-wiring.test.ts`'s `codeOf`: a
+// gate built from raw source cannot tell a live call from a commented-out one, and a mutation
+// that disables the wiring by commenting the line out is exactly the shape a careless "quick
+// revert" takes. Matching raw source would also red on a comment that merely explains the rule
+// in prose -- stripping comments first rules out both failure directions at once.
+const codeOf = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+const main = codeOf(readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8"));
 
 describe("main.ts's shelf-state wiring", () => {
   test("opening the shelf fetches its state", () => {
@@ -30,6 +38,14 @@ describe("main.ts's shelf-state wiring", () => {
     const call = /fetchShelfState\(([^)]*)\)/.exec(open)?.[1] ?? "";
     expect(call, "the fetch must be handed this page's own validated seat").toMatch(/\bAGENT\b/);
     expect(call, "no query string may be re-parsed for the seat").not.toMatch(/params\.get\(/);
+
+    // POSITION, NOT JUST PRESENCE. `fetchShelfState(origin, viewer)` -- both parameters are
+    // typed `string`, so `tsc` cannot catch a swap, and a regex that only checks `AGENT` appears
+    // somewhere in the call passes just as well on `fetchShelfState(AGENT, location.origin)`,
+    // which mints a URL out of the seat and hands the server a viewer named after this origin.
+    // This assertion is the only thing in the toolchain that can catch that swap.
+    expect(call, "location.origin must be the first argument, AGENT the second")
+      .toMatch(/^location\.origin\s*,\s*AGENT\s*$/);
 
     // A SECOND OPEN RESETS THE SLOT, same law as `shelfArrangementError`/`shelfGroups`: a stale
     // answer from a previous open must not go on being shown as this open's truth.
@@ -63,6 +79,15 @@ describe("main.ts's shelf-state wiring", () => {
     // And it must actually reach the pane's props, both of them.
     expect(main).toMatch(/states: shelfStates/);
     expect(main).toMatch(/stateError: shelfStateError/);
+
+    // WIRED BUT INERT is exactly the failure this task exists to close: the state variables can
+    // update in memory while the screen never repaints them, and nothing above this line would
+    // notice -- `shelfStateError`/`shelfStates` getting set is not the same claim as the reader
+    // SEEING it. The band and lines would then only ever appear because some unrelated event
+    // happened to call `paintDocuments()` later (the arrangement fetch settling, or a close and
+    // reopen), which is not wiring, it is luck.
+    expect(settle, "the settle body must repaint, or the answer never reaches the screen")
+      .toMatch(/paintDocuments\(\);/);
   });
 
   test("the state fetch is independent of the arrangement fetch, not chained after it", () => {
