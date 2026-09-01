@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.57.0
+
+- Pasting supported Markdown into an editor now converts headings, lists, quotes, fenced code,
+  links, and inline formatting into rich document content instead of inserting the Markdown
+  delimiters. Ordinary plain-text paste keeps its existing behavior.
+
 ## 0.56.1
 
 - Pressing Enter at the end of a list item before its nested sub-list now inserts the new item

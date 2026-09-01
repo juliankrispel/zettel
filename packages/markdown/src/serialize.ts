@@ -1,6 +1,6 @@
-import type { Block, Inline, ListItem, Span } from "./blocks.ts";
-import { parseInline, BLOCK_START_CONSTRUCTS, TASK_ITEM_RE } from "./parse.ts";
-import { canonicalizeSpans, compareSpans } from "./span-order.ts";
+import type { Block, Inline, ListItem, Span } from "./blocks.js";
+import { parseInline, BLOCK_START_CONSTRUCTS, TASK_ITEM_RE } from "./parse.js";
+import { canonicalizeSpans, compareSpans } from "./span-order.js";
 
 // The canonical spellings this project's export path commits to (spec § 6). Chosen once, here,
 // so a re-parse of our own output is the identity — the round-trip property in

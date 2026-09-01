@@ -50,7 +50,7 @@ export interface SurfaceFeatures {
  * feature table and hands `mount` plain booleans. `packages/view-dom` predates `SurfaceFeatures`
  * and must never learn its name -- so the question stays here and only the answer travels down.
  *
- * ALL THREE capabilities come from `indent`, and that is the point rather than a shortcut. They
+ * The three structural capabilities come from `indent`, and that is the point rather than a shortcut. They
  * are three DOORS onto one property ("may this surface hold a parent?"): Tab builds a parent by
  * gesture, paste's block-context fold inherits one from wherever the caret happens to be standing,
  * and Enter's split fold turns a leaf blockquote into a container of paragraphs. A surface that
@@ -64,6 +64,8 @@ export const capabilitiesFor = (features: SurfaceFeatures): MountCapabilities =>
   indent: features.indent,
   inheritBlockContextOnPaste: features.indent,
   inheritQuoteContextOnSplit: features.indent,
+  markdownHeadings: features.blocks.has("heading"),
+  nestedMarkdown: features.indent,
 });
 
 // `paragraph` is deliberately NOT a BlockFeature. Every surface has paragraphs; it is the

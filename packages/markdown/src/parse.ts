@@ -4,8 +4,8 @@
 // fenced code, and inline bold / italic / underline / strikethrough / links / inline-code. Its
 // output feeds import.ts, which lays it out as an ADR-015 document.
 
-import type { Span, Inline, Block, ListItem } from "./blocks.ts";
-import { canonicalizeSpans } from "./span-order.ts";
+import type { Span, Inline, Block, ListItem } from "./blocks.js";
+import { canonicalizeSpans } from "./span-order.js";
 
 // ---- inline ---------------------------------------------------------------
 

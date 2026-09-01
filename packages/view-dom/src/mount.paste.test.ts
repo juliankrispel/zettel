@@ -21,6 +21,8 @@ import { mount, type MountHandle } from "./mount.js";
 const paraDoc = () =>
   doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
 
+const emptyParaDoc = () => doc(marker(pid("a", 0), "paragraph"));
+
 const listDoc = () =>
   doc(
     marker(pid("a", 0), "list"),
@@ -80,6 +82,15 @@ const selectIn = (selector: string, index: number, from: number, to: number): vo
   sel.addRange(range);
 };
 
+const caretInEmpty = (selector: string): void => {
+  const range = document.createRange();
+  range.setStart(root.querySelector(selector)!, 0);
+  range.collapse(true);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+
 test("single-line paste at a caret lands in the model and the DOM, and is not an escape", () => {
   handle = mount(root, paraDoc());
   caretIn("p", 0, 5);
@@ -99,6 +110,45 @@ test("paste over a selection replaces it", () => {
 
   expect(materialize(handle.getDoc())).toBe(" yo");
   expect(handle.escapes()).toBe(0);
+});
+
+test("inline Markdown paste keeps the current block and applies its marks", () => {
+  handle = mount(root, paraDoc());
+  caretIn("p", 0, 5);
+  firePaste(" **bold** and *italic*");
+
+  expect(root.querySelector("p")!.textContent).toBe("hello bold and italic");
+  expect(root.querySelector("strong")!.textContent).toBe("bold");
+  expect(root.querySelector("em")!.textContent).toBe("italic");
+  expect(root.querySelectorAll("p")).toHaveLength(1);
+});
+
+test("Markdown paste converts syntax into rich blocks instead of inserting delimiters", () => {
+  handle = mount(root, emptyParaDoc());
+  caretInEmpty("p");
+  firePaste("# Title\n\nA **bold** [link](https://example.com).\n\n- [ ] one\n- [x] two");
+
+  expect([...root.children].map((el) => el.tagName)).toEqual(["H1", "P", "UL"]);
+  expect(root.querySelector("h1")!.textContent).toBe("Title");
+  expect(root.querySelector("strong")!.textContent).toBe("bold");
+  expect(root.querySelector("a")!.getAttribute("href")).toBe("https://example.com");
+  expect([...root.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["one", "two"]);
+  expect([...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((box) => box.checked)).toEqual([false, true]);
+  expect(root.textContent).not.toContain("**");
+
+  handle.undo();
+  expect([...root.children].map((el) => el.tagName)).toEqual(["P"]);
+  expect(root.querySelector("p")!.innerHTML).toBe("<br>");
+});
+
+test("unsupported Markdown tables stay literal instead of being flattened", () => {
+  handle = mount(root, emptyParaDoc());
+  caretInEmpty("p");
+  firePaste("| **heading** | other |\n| --- | --- |\n| value | value |");
+
+  expect(root.querySelector("strong")).toBeNull();
+  expect(root.textContent).toContain("**heading**");
+  expect(root.textContent).toContain("| --- | --- |");
 });
 
 test("multi-line paste in a paragraph makes one paragraph per line", () => {

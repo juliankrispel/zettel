@@ -198,6 +198,9 @@ importers:
       '@zettel/editor-core':
         specifier: workspace:*
         version: link:../editor-core
+      '@zettel/markdown':
+        specifier: workspace:*
+        version: link:../markdown
       '@zettel/model':
         specifier: workspace:*
         version: link:../model

@@ -406,6 +406,11 @@ export interface MountCapabilities {
   // Tab at all, because a caret inside a blockquote (or a nested list item) is enough for the
   // inherited parent to arrive with the paste.
   readonly inheritBlockContextOnPaste?: boolean;
+  // Whether block Markdown may include headings, and whether it may carry explicit nested
+  // lists. These are separate from the plain-paste context fold above: Markdown can spell both
+  // shapes directly without inheriting anything from the caret.
+  readonly markdownHeadings?: boolean;
+  readonly nestedMarkdown?: boolean;
   // Whether Enter's split may inherit a BLOCKQUOTE context. `false` -> a split inside a quote
   // mints a flat root `paragraph` instead of a quoted sibling, and a LEAF quote is no longer
   // normalized into `blockquote > paragraph, paragraph` (the shape a flat block sequence cannot
@@ -3322,6 +3327,12 @@ export const mount = (
         return;
       }
 
+      if (intent.kind === "paste" && intent.markdown &&
+        ((intent.markdown.headings && opts?.capabilities?.markdownHeadings === false) ||
+          (intent.markdown.nested && opts?.capabilities?.nestedMarkdown === false))) {
+        intent = { kind: "paste", lo, hi, text: intent.text };
+      }
+
       // Context-aware split (Task 2 of the m3.1c-list-input slice): intentOf
       // (above) has no `doc` to consult, so it always hands back the bare
       // `{kind:"split", lo, hi}` shape -- here, where `blockInfo`/`doc` already
@@ -3413,6 +3424,13 @@ export const mount = (
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         } else if (bi && bi.type === "blockquote") {
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.markerId } };
+        }
+      }
+
+      if (intent.kind === "paste" && intent.markdown?.block && lo === hi) {
+        const bi = blockInfo(lo);
+        if (bi && bi.parent === "root" && isBlockEmpty(bi) && childBlocksOf(bi.markerId).length === 0) {
+          intent = { ...intent, markdown: { ...intent.markdown, replaceEmptyAt: bi.off } };
         }
       }
 

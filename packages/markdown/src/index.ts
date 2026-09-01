@@ -1,5 +1,5 @@
-export type { Span, Inline, Block, ListItem } from "./blocks.ts";
-export { parseMarkdown as parse, parseInline, BLOCK_START_CONSTRUCTS } from "./parse.ts";
-export type { BlockStartConstruct } from "./parse.ts";
-export { serialize } from "./serialize.ts";
-export { fromDoc } from "./from-doc.ts";
+export type { Span, Inline, Block, ListItem } from "./blocks.js";
+export { parseMarkdown as parse, parseInline, BLOCK_START_CONSTRUCTS } from "./parse.js";
+export type { BlockStartConstruct } from "./parse.js";
+export { serialize } from "./serialize.js";
+export { fromDoc } from "./from-doc.js";

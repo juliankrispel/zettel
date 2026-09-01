@@ -1,4 +1,5 @@
-import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op } from "@zettel/model";
+import { apply, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op } from "@zettel/model";
+import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
 
 // Range-based intent: every intent now carries the model-offset span
@@ -28,11 +29,12 @@ import type { Span } from "./hidden-span.js";
 //    `marker(newId, "paragraph")` split (paragraph, heading, or any other
 //    non-list block; also intentOf's own bare-split output before mount.ts
 //    ever inspects it, and every pre-existing input.test.ts split fixture).
-// The `paste` intent is `replace` plus block structure: its text may contain
-// newlines, and a newline in pasted text means what pressing Enter there means --
-// a new BLOCK, never a literal "\n" inside a text run (the model has no such
-// character; a text run is intra-block by construction). It therefore carries the
-// same `sibling` context `split` does, folded in by the same call site (mount.ts's
+// The `paste` intent is `replace` plus block structure. Recognized Markdown carries
+// parsed blocks and marks; ordinary text keeps the existing rule where a newline
+// means what pressing Enter there means -- a new BLOCK, never a literal "\n"
+// inside a text run (the model has no such character; a text run is intra-block by
+// construction). Plain paste therefore carries the same `sibling` context
+// `split` does, folded in by the same call site (mount.ts's
 // onInput) for the same reason: intentOf has no `doc` to read the current block
 // from. Set -> each new block is a same-type sibling (pasting two lines into a
 // list item yields two list items); unset -> plain paragraphs.
@@ -43,15 +45,112 @@ export interface SplitContainer {
   readonly childType: string;
 }
 
+interface MarkdownPaste {
+  readonly block: boolean;
+  readonly headings: boolean;
+  readonly nested: boolean;
+  readonly replaceEmptyAt?: number;
+}
+
+const TABLE_DELIMITER = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|\s*$/;
+
 export const TOGGLE_MARKS = ["bold", "italic", "underline", "strikethrough", "code"] as const;
 export type ToggleMark = (typeof TOGGLE_MARKS)[number];
 
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
-  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling }
+  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; markdown?: MarkdownPaste }
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; adopt?: readonly PositionId[]; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
   | { kind: "mark"; markType: ToggleMark | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
+
+const markdownPaste = (source: string): MarkdownPaste | undefined => {
+  // Unsupported constructs stay on the old literal path; partial conversion would lose data.
+  if (source.split("\n").some((line) => TABLE_DELIMITER.test(line))) return undefined;
+  const blocks = parseMarkdown(source);
+  if (blocks.some((b) => b.kind === "heading" && b.level > 3) || blocks.some((b) => b.kind === "image")) return undefined;
+  if (!source.includes("\n") && blocks.length === 1 && blocks[0]?.kind === "paragraph") {
+    const inline = parseInline(source);
+    return inline.spans.length > 0
+      ? { block: false, headings: false, nested: false }
+      : undefined;
+  }
+  const rich = blocks.some((b) => b.kind !== "paragraph" || b.inline.spans.length > 0);
+  if (!rich) return undefined;
+  return {
+    block: blocks.length !== 1 || blocks[0]?.kind !== "paragraph",
+    headings: blocks.some((b) => b.kind === "heading"),
+    nested: blocks.some((b) => b.kind === "list" && b.items.some((item) => item.children.length > 0)),
+  };
+};
+
+interface PasteMark {
+  readonly from: number;
+  readonly to: number;
+  readonly type: string;
+  readonly value?: unknown;
+}
+
+const markdownContent = (
+  paste: MarkdownPaste,
+  source: string,
+  alloc: Allocator,
+  at: number,
+): { content: Run[]; marks: PasteMark[]; inserted: number } => {
+  const content: Run[] = [];
+  const marks: PasteMark[] = [];
+  let inserted = 0;
+  const blocks = paste.block
+    ? parseMarkdown(source)
+    : [{ kind: "paragraph" as const, inline: parseInline(source) }];
+
+  const emitInline = (inline: MarkdownInline): void => {
+    for (const span of inline.spans) {
+      marks.push({ from: at + inserted + span.from, to: at + inserted + span.to, type: span.type, value: span.value });
+    }
+    if (inline.text.length > 0) {
+      content.push(text(alloc.alloc(inline.text.length)[0]!, inline.text));
+      inserted += inline.text.length;
+    }
+  };
+
+  const emit = (type: string, inline: MarkdownInline, parent?: PositionId, attrs: { checked?: boolean; lang?: string } = {}): PositionId => {
+    const id = alloc.alloc(1)[0]!;
+    content.push(marker(id, type, {}, parent));
+    const markerOffset = at + inserted;
+    inserted += 1;
+    if (attrs.checked !== undefined) marks.push({ from: markerOffset, to: markerOffset + 1, type: "checked", value: attrs.checked });
+    if (attrs.lang !== undefined) marks.push({ from: markerOffset, to: markerOffset + 1, type: "lang", value: attrs.lang });
+    emitInline(inline);
+    return id;
+  };
+
+  const emitListItem = (item: MarkdownListItem, parent: PositionId): void => {
+    const id = emit("list-item", item.inline, parent, item.checked === undefined ? {} : { checked: item.checked });
+    for (const child of item.children) emitBlock(child, id);
+  };
+
+  const emitBlock = (block: MarkdownBlock, parent?: PositionId): void => {
+    switch (block.kind) {
+      case "heading":
+        emit(block.level === 1 ? "heading" : block.level === 2 ? "heading-2" : "heading-3", block.inline, parent);
+        return;
+      case "paragraph": emit("paragraph", block.inline, parent); return;
+      case "blockquote": emit("blockquote", block.inline, parent); return;
+      case "code": emit("code", { text: block.text, spans: [] }, parent, block.lang === undefined ? {} : { lang: block.lang }); return;
+      case "list": {
+        const id = emit(block.ordered ? "ordered-list" : "list", { text: "", spans: [] }, parent);
+        for (const item of block.items) emitListItem(item, id);
+        return;
+      }
+      case "image": emit("paragraph", { text: `![${block.alt}](${block.src})`, spans: [] }, parent); return;
+    }
+  };
+
+  if (!paste.block) emitInline((blocks[0] as Extract<MarkdownBlock, { kind: "paragraph" }>).inline);
+  else for (const block of blocks) emitBlock(block);
+  return { content, marks, inserted };
+};
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every
 // insert mints fresh PositionIds from `alloc`, and every delete mints a fresh
@@ -120,6 +219,20 @@ export const planEdit = (
       return { txn: tx(meta, spliceAt(doc, lo, del, content, undefined, undefined, lid)), caretAfter: lo + intent.text.length };
     }
     case "paste": {
+      if (intent.markdown) {
+        const at = intent.markdown.replaceEmptyAt ?? lo;
+        const replacement = intent.markdown.replaceEmptyAt !== undefined;
+        const replacementLid = replacement ? alloc.alloc(1)[0]! : lid;
+        const built = markdownContent(intent.markdown, intent.text, alloc, at);
+        const ops = replacement
+          ? [spliceAt(doc, at, 1, built.content, undefined, undefined, replacementLid)]
+          : carved
+            ? carvedOps(built.content)
+            : [spliceAt(doc, lo, del, built.content, undefined, undefined, lid)];
+        const postPaste = apply(doc, tx(meta, ...ops));
+        const markOps = built.marks.map((mark) => addMark(postPaste, mark.from, mark.to, mark.type, alloc.alloc(1)[0]!, mark.value));
+        return { txn: tx(meta, ...ops, ...markOps), caretAfter: at + built.inserted };
+      }
       // ONE splice for the whole paste, however many blocks it spans: the content
       // array is just the run sequence those blocks ARE (text, marker, text, ...),
       // so the entire paste is a single op, a single transaction, and therefore a
@@ -265,7 +378,9 @@ export const intentOf = (inputType: string, data: string | null, lo: number, hi:
     // An empty clipboard yields null (a genuine no-op, not an empty transaction).
     case "insertFromPaste":
     case "insertFromPasteAsQuotation":
-      return data ? { kind: "paste", lo, hi, text: data } : null;
+      if (!data) return null;
+      const markdown = markdownPaste(data);
+      return { kind: "paste", lo, hi, text: data, ...(markdown ? { markdown } : {}) };
     // Cut is a delete as far as the model is concerned -- the clipboard write is
     // the `cut` event's own default action, which completes before this
     // beforeinput is dispatched, so preventDefault()ing HERE suppresses only the

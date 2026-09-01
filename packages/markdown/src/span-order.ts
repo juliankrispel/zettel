@@ -1,4 +1,4 @@
-import type { Span } from "./blocks.ts";
+import type { Span } from "./blocks.js";
 
 // The canonical order for a block's `spans` array — defined ONCE, here, so `parse`, `serialize`,
 // and any other producer of `Span[]` (Task 4's `fromDoc` included) agree on a single spelling

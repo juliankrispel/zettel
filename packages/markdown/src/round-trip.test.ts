@@ -346,7 +346,7 @@ test("G-4: a zero-width code span does not hang serialize — bounded by a real 
   const fixture = new URL("./zero-width-code-span.fixture.ts", import.meta.url).pathname;
   let killed = false;
   try {
-    execFileSync("node", ["--experimental-strip-types", fixture], { timeout: 3000 });
+    execFileSync("node", ["--import", "tsx", fixture], { timeout: 3000 });
   } catch (e) {
     const err = e as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
     killed = err.killed === true || err.signal != null;

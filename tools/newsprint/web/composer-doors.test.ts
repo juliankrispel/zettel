@@ -3,7 +3,7 @@
 //
 // THE COMPOSER END of "every door into the surface is bounded by the surface's vocabulary".
 //
-// packages/view-dom/src/mount.capabilities.test.ts proves the three doors CAN be shut. This file
+// packages/view-dom/src/mount.capabilities.test.ts proves the structural doors CAN be shut. This file
 // proves THIS surface shuts them -- that a composer editor really is born through
 // `createReplyEditor`, which derives the capabilities from `REPLY_FEATURES`. Deleting the single
 // `capabilities:` line from `reply-editor.ts` (the composer has none of its own -- that is the
@@ -175,6 +175,36 @@ test("pasting two lines inside a blockquote does not parent them to it", () => {
   expect(input.querySelectorAll("blockquote > p")).toHaveLength(0);
 });
 
+test("pasting a flat Markdown list converts inside the composer", () => {
+  const { input, editor } = mounted();
+  caretAtEndOf(input.querySelector("p")!);
+
+  firePaste(input, "- one\n- two");
+
+  expect(forestShape(editor.doc)).toBe('root\n  list\n    list-item "one"\n    list-item "two"');
+  expect(nestingDepthOf(editor.doc)).toBe(1);
+});
+
+test("pasted heading Markdown cannot bypass the composer's flat reply vocabulary", () => {
+  const { input, editor } = mounted();
+  caretAtEndOf(input.querySelector("p")!);
+
+  firePaste(input, "# Title");
+
+  expect(forestShape(editor.doc)).toBe('root\n  paragraph "# Title"');
+  expect(input.querySelector("h1")).toBeNull();
+});
+
+test("pasted nested Markdown cannot bypass the composer's flat reply vocabulary", () => {
+  const { input, editor } = mounted();
+  caretAtEndOf(input.querySelector("p")!);
+
+  firePaste(input, "- parent\n  - child");
+
+  expect(input.querySelector("ul")).toBeNull();
+  expect(nestingDepthOf(editor.doc)).toBe(0);
+});
+
 test("Enter in a composer blockquote does not normalize it into a container of paragraphs", () => {
   // DOOR 3. Ungated, this Enter produces `blockquote > paragraph "quoted", paragraph "more"` --
   // out of the flat reply vocabulary, and `fromDoc` then serializes that shape destructively
@@ -233,7 +263,7 @@ test("an abandoned empty quote leaves no stray '> ' in the markdown -- the exit 
   expect(forestShape(editor.doc)).toBe('root\n  paragraph "plain text"');
 });
 
-test("the derivation is real: REPLY_FEATURES shuts all three doors, DOCUMENT_FEATURES shuts none", () => {
+test("the derivation is real: reply capabilities shut unsupported structure, document capabilities shut none", () => {
   // The ruling's shape, asserted where it lives. If `capabilitiesFor` ever stopped deriving and
   // started returning literals, the document surface would be the one that broke -- and it does
   // not mount with capabilities at all, so nothing else in this repo would notice.
@@ -241,11 +271,15 @@ test("the derivation is real: REPLY_FEATURES shuts all three doors, DOCUMENT_FEA
     indent: false,
     inheritBlockContextOnPaste: false,
     inheritQuoteContextOnSplit: false,
+    markdownHeadings: false,
+    nestedMarkdown: false,
   });
   expect(capabilitiesFor(DOCUMENT_FEATURES)).toEqual({
     indent: true,
     inheritBlockContextOnPaste: true,
     inheritQuoteContextOnSplit: true,
+    markdownHeadings: true,
+    nestedMarkdown: true,
   });
 });
 
