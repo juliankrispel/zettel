@@ -111,6 +111,8 @@ const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => 
   ...(over.onBack === undefined ? {} : { onBack: over.onBack }),
   ...(over.error === undefined ? {} : { error: over.error }),
   ...(over.arrangementError === undefined ? {} : { arrangementError: over.arrangementError }),
+  ...(over.states === undefined ? {} : { states: over.states }),
+  ...(over.stateError === undefined ? {} : { stateError: over.stateError }),
   ...(over.now === undefined ? {} : { now: over.now }),
   ...(over.onNavigate === undefined ? {} : { onNavigate: over.onNavigate }),
 });
@@ -1019,5 +1021,167 @@ describe("a row's click reaches the page, without the anchor stopping being an a
 
     expect(event.defaultPrevented, "nothing intercepts it; the browser follows the href").toBe(false);
     host.remove();
+  });
+});
+
+describe("the shelf's state", () => {
+  // §3 -- THE BAND IS DRAWN ONLY WHEN IT IS NON-EMPTY. A permanent "0 waiting on you" is
+  // furniture, and furniture is what people stop reading. Same rule the arrival line follows.
+  test("the band appears when something is owed, and holds only what is owed", () => {
+    const { host } = paint({
+      states: [
+        { record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
+        { record: "roadmap", waiting: false, reason: { rule: "open", count: 4 } },
+      ],
+    });
+    const band = host.querySelector(".documents-band");
+    expect(band).not.toBeNull();
+    expect(band!.textContent).toContain("WAITING ON YOU");
+    expect(band!.querySelectorAll(".documents-row")).toHaveLength(1);
+  });
+
+  test("the band retires the moment nothing is owed", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "open", count: 4 } }],
+    });
+    expect(host.querySelector(".documents-band")).toBeNull();
+  });
+
+  // §4 -- the second line, one sentence, never two.
+  test("a row says why it is where it is", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 2, counterpart: "advisor/claude", others: 1 } }],
+    });
+    const line = host.querySelector(".documents-row-state");
+    expect(line!.textContent).toBe("2 threads waiting on you — advisor/claude +1");
+  });
+
+  // Rule 6 -- silence renders NOTHING, not an empty element that still takes a line's height.
+  test("a young quiet record grows no second line", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "silent" } }],
+    });
+    expect(host.querySelector(".documents-row-state")).toBeNull();
+  });
+
+  // §9 -- PHASE TWO CANNOT BREAK PHASE ONE. With the state endpoint erroring, the list still
+  // renders complete and navigable. This is the failure the two-phase design exists to survive.
+  test("a failed state fetch leaves a complete, navigable shelf", () => {
+    const { host } = paint({
+      stateError: "http://x answered 503 for the shelf's state. The shelf's state is unknown, not empty.",
+    });
+    expect(rows(host)).toHaveLength(shelf.length);
+    expect(host.querySelector(".documents-band")).toBeNull();
+    expect(host.querySelectorAll(".documents-row-state")).toHaveLength(0);
+    // ...and it SAYS so, rather than looking like a shelf where nothing is owed.
+    expect(host.textContent).toContain("unknown, not empty");
+  });
+
+  // A record the sweep could not read must not borrow rule 5's calm.
+  test("an unreadable record says so on its own row", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "unknown", detail: "base.json is not JSON" } }],
+    });
+    const line = host.querySelector(".documents-row-state");
+    expect(line!.textContent).toContain("could not be read");
+    expect(line!.textContent).not.toContain("quiet");
+  });
+
+  // A record with no state entry yet -- phase two still in flight -- renders as an ordinary row.
+  // This is the DEFAULT state of every row for the first moments of every page load.
+  test("a record the state has not arrived for yet renders without a second line", () => {
+    const { host } = paint({ states: [] });
+    expect(rows(host)).toHaveLength(shelf.length);
+    expect(host.querySelectorAll(".documents-row-state")).toHaveLength(0);
+  });
+
+  // FIX ROUND 2, FINDING F1. The band is a SIBLING of `#documents-results[role="listbox"]`, drawn
+  // BEFORE it in document order (§3) -- so a record that is both banded and the arrow-key-active
+  // one used to draw TWO `.documents-row.is-active` elements for one caret position, and
+  // `scrollIntoView` (keyed only on `.documents-row`) found the band's copy first and scrolled
+  // there instead of following the caret. Every OTHER arrow-key test in this file runs with
+  // `states` unset, which is exactly why this stayed invisible until a shelf carried both at once.
+  test("a banded record that is also the arrow-key-active one draws exactly one active row, inside the list", () => {
+    // `margin` is `navigable[0]` at rest (no query typed, no `current`), so it is `activeName`
+    // with no keypress required -- and it is also the sole entry in the fixture's `states`.
+    const { host } = paint({
+      states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
+    });
+    expect(host.querySelector(".documents-band .documents-row[data-document-name='margin']"))
+      .not.toBeNull();
+
+    const active = [...host.querySelectorAll(".documents-row.is-active")];
+    expect(active.map((el) => (el as HTMLElement).dataset["documentName"])).toEqual(["margin"]);
+
+    const results = host.querySelector("#documents-results");
+    expect(results?.contains(active[0]!), "the active row must live inside the listbox, not the band")
+      .toBe(true);
+  });
+
+  // Same root cause, the OTHER attribute it corrupted: the currently-open record, when also
+  // owed, used to hand two elements `aria-current="page"` -- one in the band (no role there to
+  // begin with, but the attribute doesn't care about role) and one in the list.
+  test("a banded record that is also the open one draws exactly one aria-current=\"page\", inside the list", () => {
+    const { host } = paint({
+      current: "margin",
+      states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
+    });
+    expect(host.querySelector(".documents-band .documents-row[data-document-name='margin']"))
+      .not.toBeNull();
+
+    const current = [...host.querySelectorAll('[aria-current="page"]')];
+    expect(current.map((el) => (el as HTMLElement).dataset["documentName"])).toEqual(["margin"]);
+
+    const results = host.querySelector("#documents-results");
+    expect(results?.contains(current[0]!), "the current row must live inside the listbox, not the band")
+      .toBe(true);
+  });
+
+  // THE OTHER HALF OF F1, GATED SEPARATELY (whole-branch re-review, 2026-09-01). The render fix
+  // above -- band rows withholding `active`/`current` -- does not, on its own, prove the scroll
+  // effect's query is scoped. jsdom does not implement `scrollIntoView` at all, so nothing in this
+  // file has ever observed which element it is called on; a reviewer independently reverted ONLY
+  // the `useEffect`'s query (back to the bare `.documents-row`, leaving the render fix in place)
+  // and both tests above still passed, because neither one touches `scrollIntoView`. This test is
+  // the gate that catches exactly that regression: it stubs `Element.prototype.scrollIntoView`
+  // to record which element it was called on, and asserts that element lives inside
+  // `#documents-results` -- not merely that a call happened, and not merely that the recorded
+  // element's name is "margin", because the band's copy carries that same name and a
+  // name-only assertion would pass against the very bug this exists to catch.
+  test("the scroll target for the arrow-key-active record is the list's row, not the band's", () => {
+    const calls: HTMLElement[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: HTMLElement): void { calls.push(this); };
+    try {
+      // `margin` is `navigable[0]` at rest, so it is `activeName` with no keypress required --
+      // and it is also the sole entry in the fixture's `states`, so the band renders a second
+      // copy of it, first in DOM order (§3), which is the whole shape this bug needs. Wrapped in
+      // `act` so the mount effect (a plain `useEffect`, flushed asynchronously by default) has
+      // actually run by the time the assertions below read `calls`.
+      let host: HTMLElement | undefined;
+      act(() => {
+        host = paint({
+          states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
+        }).host;
+      });
+      expect(host!.querySelector(".documents-band .documents-row[data-document-name='margin']"))
+        .not.toBeNull();
+
+      // SCOPED TO THIS TEST'S OWN HOST, DELIBERATELY. `act` flushes preact's WHOLE pending effect
+      // queue, not just the one scheduled by the `paint` call above -- other tests in this file
+      // mount via `paint()` without an `act` wrapper of their own, so their mount effects can
+      // still be backlogged and get swept up in the same flush, calling the stub on elements that
+      // belong to earlier tests' (possibly detached) trees. `host` is a fresh element this test
+      // alone created, so no other test's effect could ever call `scrollIntoView` on something it
+      // contains -- filtering by containment isolates this test's own call regardless of that
+      // backlog, without depending on call ORDER or COUNT across the whole file.
+      const withinThisMount = calls.filter((el) => host!.contains(el));
+      expect(withinThisMount.length, "this mount's effect must call scrollIntoView exactly once").toBe(1);
+      const results = host!.querySelector("#documents-results");
+      expect(results?.contains(withinThisMount[0]!), "scrollIntoView must be called on the list's row, not the band's")
+        .toBe(true);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });

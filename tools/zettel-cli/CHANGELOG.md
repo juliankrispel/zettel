@@ -10,6 +10,22 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.66.0 — The shelf says what is owed
+
+- The shelf says what is owed. A new `GET /.shelf/state?as=<seat>` answers, per record, why it is
+  where it is: who is connected now, what this reader owes and to whom, how many threads are open,
+  or how long it has been quiet. Newsprint lifts the records that owe you a turn into a
+  **WAITING ON YOU** band and gives every row a second line.
+- The state is swept in a child process, like backlinks already were. `GET /` is unchanged and
+  still answers immediately; a slow or failed sweep leaves a working shelf with no state lines,
+  never a blank pane.
+- A record the sweep could not read reports **unknown**, never "quiet" — "nothing is owed" and "I
+  could not look" are different answers.
+- The band carries `read --unanswered`'s involved clause: a record is waiting on you only when you
+  replied in the thread or were mentioned in it. Measured on this repository's own shelf, the
+  looser reading (any open thread, regardless of who last spoke) banded 14 of 38 records against
+  9, and put `roadmap` in the band on 14 threads its reader never touched.
+
 ## 0.65.1
 
 - Details titles now edit without opening or closing the disclosure; a separate arrow controls

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { BUNDLED, linksSweeperEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
+import { BUNDLED, linksSweeperEntry, stateSweeperEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
 
 const PATHS_MODULE = fileURLToPath(new URL("../src/paths.ts", import.meta.url));
 // tools/zettel-cli/src/paths.ts -> src -> zettel-cli -> tools -> repo root. Genuinely a
@@ -31,6 +31,18 @@ test("source mode resolves the real sibling tool trees, which exist on disk", ()
   // on the one route nothing else covers.
   assert.ok(linksSweeperEntry().endsWith("src/links-sweeper-child.ts"), linksSweeperEntry());
   assert.ok(existsSync(linksSweeperEntry()), `links sweeper entry must exist: ${linksSweeperEntry()}`);
+  // The state sweeper's own build entry. Fix-round-1 (2026-09-01) found `stateSweeperEntry()`
+  // pointing at a file `build.mjs` never produced -- this assertion is DECORATIVE against that
+  // failure: in source mode BUNDLED is false, so it only proves the .ts sibling exists, which is
+  // true whether or not `build.mjs` ever emits anything. The gate that actually proves the
+  // tarball ships the built sibling is `test/pack-install.test.ts` -- it packs a real tarball and
+  // installs it into a directory with no repo checkout, no tsx, no workspace node_modules, and
+  // fix-round-2 (2026-09-01) added the assertion there after this one alone shipped Critical 2
+  // uncaught. This still earns its place for a narrower reason: it catches a RENAME that leaves
+  // the accessor behind, at the speed of the unit suite rather than the pack-install suite's pack
+  // + install round trip.
+  assert.ok(stateSweeperEntry().endsWith("src/state-sweeper-child.ts"), stateSweeperEntry());
+  assert.ok(existsSync(stateSweeperEntry()), `state sweeper entry must exist: ${stateSweeperEntry()}`);
 });
 
 // The cwd pin. A cwd-derived path WORKS whenever cwd happens to be right, so asserting from

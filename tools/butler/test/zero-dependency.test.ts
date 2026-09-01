@@ -69,6 +69,28 @@ interface ImportEdge {
 }
 
 /**
+ * Strips `//` line comments and `/* *\/` block comments before the specifier scan ever runs.
+ *
+ * FOUND LIVE, FIX ROUND 1 (2026-09-01): the specifier regex's `[^;]*?` crosses newlines and
+ * comment prose freely, so a match can begin at the word `import` INSIDE A COMMENT and swallow
+ * the real declaration below it -- inheriting whatever `type`-ness the comment's wording implies.
+ * Proven both directions: on `shelf-state.ts`, a comment ending in `...(2026-09-01, Task 4 ...)`
+ * text was swallowing forward into the real `import type { Doc }` below it (harmless here, since
+ * both ends were already non-value); on synthetic input, a comment containing the bare words
+ * "import type" immediately above a genuine VALUE import made the gate classify that import as
+ * type-only and never walk it -- silently blind on exactly the edge this gate exists to catch.
+ * `serve.ts` itself carries a near-miss at the state-sweeper-kernel import, saved only by
+ * backticks around the word `type` breaking the pattern by accident, not by design.
+ *
+ * Naive but sufficient: the only thing this codebase's `import`/`export ... from "...";` shape
+ * can be corrupted by is comment prose ahead of it, and nothing here needs to survive a `//`
+ * inside a string literal (import specifiers in this repo are always relative paths or
+ * `@zettel/*` bare specifiers -- never a URL).
+ */
+const stripComments = (src: string): string =>
+  src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+
+/**
  * Every `import`/`export ... from "..."` edge in one file's source, split into VALUE vs TYPE.
  *
  * Handles the three shapes this codebase actually writes: `import type { A } from "x"`, mixed
@@ -79,9 +101,10 @@ interface ImportEdge {
  */
 const importEdges = (src: string): readonly ImportEdge[] => {
   const out: ImportEdge[] = [];
+  const stripped = stripComments(src);
   const re = /\b(?:import|export)\s+(type\s+)?([^;]*?)\s*from\s*["']([^"']+)["'];/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(src)) !== null) {
+  while ((m = re.exec(stripped)) !== null) {
     const wholeTypeOnly = m[1] !== undefined;
     const specifier = m[3]!;
     if (wholeTypeOnly) { out.push({ specifier, isValue: false }); continue; }
@@ -118,6 +141,29 @@ test("SANITY: importEdges reads value vs type-only correctly, on fixed input", (
   assert.equal(edges.get("./namespace.ts"), true);
   assert.equal(edges.get("./reexport.ts"), true, "a re-export runs the module exactly as an import does");
   assert.equal(edges.get("./reexport-type.ts"), false);
+});
+
+// GATE: A COMMENT CANNOT SWALLOW THE DECLARATION BELOW IT. Fix round 1, 2026-09-01 -- see
+// `stripComments`'s own header for the two directions this was proven wrong in before the fix.
+// Both cases here are synthetic reproductions of the dangerous direction: a comment containing
+// the bare words "import type", with no `;` between it and a real VALUE import, used to make the
+// regex's `[^;]*?` start matching inside the comment and inherit its type-only-ness.
+test("GATE: a comment reading 'import type' does not launder a real value import as type-only", () => {
+  const src = [
+    `// this file only needs a type, not the value -- import type { Unused } from elsewhere`,
+    `import { RealValue } from "./danger.ts";`,
+  ].join("\n");
+  const edges = new Map(importEdges(src).map((e) => [e.specifier, e.isValue]));
+  assert.equal(edges.get("./danger.ts"), true, "the real import must still be seen as a VALUE edge");
+});
+
+test("GATE: a block comment mentioning 'import type' does not launder a real value import either", () => {
+  const src = [
+    `/* note: elsewhere we do import type { Unused } from "nowhere" for docs */`,
+    `import { RealValue } from "./danger2.ts";`,
+  ].join("\n");
+  const edges = new Map(importEdges(src).map((e) => [e.specifier, e.isValue]));
+  assert.equal(edges.get("./danger2.ts"), true, "the real import must still be seen as a VALUE edge");
 });
 
 /**
