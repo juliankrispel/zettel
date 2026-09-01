@@ -86,6 +86,13 @@ export const cliEntry = (): string =>
 export const linksSweeperEntry = (): string =>
   BUNDLED ? join(HERE, "links-sweeper-child.js") : join(HERE, "links-sweeper-child.ts");
 
+// The STATE SWEEPER, the second thing a server starts that is not a server. Same reason as the
+// link sweeper above and the same story about how this package starts a copy of itself: reading
+// every record's threads is 3.31s of CRDT replay across this repository's own shelf (measured
+// 2026-09-01, 38 records), and node is single-threaded.
+export const stateSweeperEntry = (): string =>
+  BUNDLED ? join(HERE, "state-sweeper-child.js") : join(HERE, "state-sweeper-child.ts");
+
 // THERE IS NO `newsprintServerEntry`, AND THAT IS THE POINT. A second process used to serve the
 // page — `web/serve.mjs` from source, `newsprint-server.js` from a tarball — and `zettel edit`
 // spawned it per document. It held no connection, so it could never tell that nobody was there:

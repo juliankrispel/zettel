@@ -1,0 +1,138 @@
+// tools/zettel-cli/src/state-sweeper.ts
+//
+// The near end of the state-sweeper channel: what a server holds so that "what does this shelf
+// owe me" never runs on the thread that holds the seats. See state-sweeper-child.ts for why this
+// is a process. Modelled on links-sweeper.ts deliberately, including its refusal discipline --
+// "nothing is owed" and "I could not look" are different answers.
+import { spawn, type ChildProcess } from "node:child_process";
+import { stateSweeperEntry, spawnArgsFor } from "./paths.ts";
+import type { StateReply, StateRequest } from "./state-sweeper-child.ts";
+import type { RecordConversation, UnreadableRecord } from "./shelf-state.ts";
+
+export type RecordState = RecordConversation | UnreadableRecord;
+
+export interface StateSweeper {
+  /**
+   * Every named record's conversation, for this viewer, swept elsewhere.
+   *
+   * REJECTS rather than resolving empty when the sweep could not be RUN at all -- a dead child, a
+   * channel that will not carry. A single record that will not LOAD is a different thing and comes
+   * back as its own `unknown` entry: the shelf can still render every other row.
+   */
+  conversationsFor(paths: readonly string[], viewer: string): Promise<ReadonlyMap<string, RecordState>>;
+  /**
+   * The pid currently sweeping, or null if nothing has been asked yet.
+   *
+   * INSTRUMENTATION WITH A JOB: a test that only asserted the ANSWER would pass just as well if
+   * this ran in the caller's own loop, which is the entire defect.
+   */
+  pid(): number | null;
+  /** How many records have actually been replayed, cumulative. The cache gate reads this. */
+  replays(): number;
+  /** Stop sweeping and let the process go. Idempotent; a later question refuses rather than respawns. */
+  close(): void;
+}
+
+export type SpawnSweeper = () => ChildProcess;
+
+const spawnSweeper: SpawnSweeper = () =>
+  spawn(process.execPath, spawnArgsFor(stateSweeperEntry()), {
+    // stderr inherited: a sweeper that cannot start should say so where the operator is already
+    // looking, rather than into a pipe nobody drains.
+    stdio: ["ignore", "ignore", "inherit", "ipc"],
+  });
+
+export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSweeper => {
+  let child: ChildProcess | null = null;
+  let closed = false;
+  let nextId = 0;
+  let replayed = 0;
+  const pending = new Map<number, {
+    paths: readonly string[];
+    resolve: (states: ReadonlyMap<string, RecordState>) => void;
+    reject: (err: Error) => void;
+  }>();
+
+  /**
+   * AN OUTSTANDING QUESTION IS A REASON TO STAY ALIVE; AN IDLE SWEEPER IS NOT. The IPC channel is
+   * a libuv handle, so a referenced one keeps its owner's loop running: left referenced, a butler
+   * that had answered one shelf-state request would never exit again. Unreferenced
+   * unconditionally, the opposite failure -- a caller with no other handle empties its loop while
+   * the sweep is still running and exits with the promise unsettled.
+   */
+  const tune = (): void => {
+    if (pending.size > 0) child?.channel?.ref();
+    else child?.channel?.unref();
+  };
+
+  const forget = (id: number): void => {
+    pending.delete(id);
+    tune();
+  };
+
+  const drop = (why: string, dead: ChildProcess): void => {
+    if (child === dead) child = null;
+    const waiting = [...pending.values()];
+    pending.clear();
+    for (const one of waiting) one.reject(new Error(why));
+  };
+
+  const living = (): ChildProcess => {
+    if (child !== null) return child;
+    const started = start();
+    started.on("message", (raw: unknown) => {
+      const reply = raw as StateReply;
+      const waiting = pending.get(reply.id);
+      if (waiting === undefined) return; // an answer to a question already abandoned
+      forget(reply.id);
+      replayed += reply.replays;
+      // THE CHILD ANSWERS IN THE ORDER IT WAS ASKED, so the map is built here rather than crossing
+      // the channel: a Map does not survive JSON, and rebuilding it from the caller's own path
+      // list is what keeps "every path asked about comes back" checkable.
+      const out = new Map<string, RecordState>();
+      waiting.paths.forEach((path, at) => {
+        const state = reply.states[at];
+        if (state !== undefined) out.set(path, state);
+      });
+      waiting.resolve(out);
+    });
+    started.on("error", (err: Error) => drop(`the state sweeper could not be started: ${err.message}`, started));
+    started.on("exit", (code, signal) => drop(`the state sweeper stopped (code ${code}, signal ${signal})`, started));
+    // The PROCESS handle is unreferenced for good: a live sweeper waiting for its next question is
+    // not a reason for anybody's loop to keep turning. Its CHANNEL is referenced only while a
+    // question is outstanding -- see `tune`.
+    started.unref();
+    child = started;
+    tune();
+    return started;
+  };
+
+  return {
+    conversationsFor: (paths, viewer) =>
+      new Promise((resolve, reject) => {
+        if (closed) return void reject(new Error("this state sweeper is closed"));
+        const id = nextId++;
+        const request: StateRequest = { id, paths, viewer };
+        pending.set(id, { paths, resolve, reject });
+        const sweeper = living();
+        tune();
+        // `send` is asynchronous and its callback is the only place a write failure surfaces --
+        // an unchecked send on a broken channel loses the question in silence.
+        sweeper.send(request, (err) => {
+          if (err === null || !pending.has(id)) return;
+          forget(id);
+          reject(new Error(`the state sweeper could not be reached: ${err.message}`));
+        });
+      }),
+    pid: () => child?.pid ?? null,
+    replays: () => replayed,
+    close: () => {
+      closed = true;
+      const dead = child;
+      child = null;
+      if (dead === null) return;
+      drop("the state sweeper was closed while this question was outstanding", dead);
+      dead.kill();
+    },
+  };
+};
