@@ -58,10 +58,35 @@ requires the server to serve it, which requires it to sit somewhere the scan rea
 already scanned and already host-local. A sibling directory would need a bespoke route to reach a
 record — machinery bought for nothing.
 
-**What this costs, stated plainly.** A global shelf is machine-local: it does not travel with a
-clone, is not committed beside the records it organises, and does not reach a collaborator. The
-previous design chose per-root precisely to avoid that, and choosing "a record" over "a
-`groups.json`" rested partly on it.
+**What this costs, stated plainly — and the cost is backup, not clone-travel.** A global shelf is
+machine-local. The first draft of this section framed that as losing the clone, which undersells
+it: records live in git, and `<held>/` is precisely the directory nothing backs up. §3's own
+re-earned justification sharpens the knife — *the only thing stored is the part you authored*,
+which is to say the only part that cannot be recomputed. Everything derived returns by itself;
+the prose does not.
+
+**The escape hatch exists and is not built here.** The shelf is an ordinary record at a fixed
+known path, so carrying it between machines is `cp -r` and backing it up is whatever backs up a
+directory. Syncing it properly is deferred (§9) rather than refused, and it is a cheap deferral
+for the same reason the record won on: a record is exactly the thing that gains sync for nothing
+once the hosted relay carries it.
+
+### One shelf is one blast radius
+
+`Arrangement` today carries `unreadable` **keyed by root**: a malformed shelf in one repository
+leaves the other three arranged. A single global shelf collapses that — one unloadable
+`base.json` and the whole navigation is gone. Three consequences, all cheap now and expensive to
+retrofit:
+
+- **Unfiled derives independently of the shelf's readability.** Unfiled is *every record no group
+  names*; when there are no readable groups it must subtract **nothing** rather than render
+  nothing. A broken shelf leaves you looking at a complete flat list of every record you have —
+  never an empty pane.
+- **"The arrangement could not be read" is a first-class rendered state**, carrying `detail`
+  verbatim. Same loud-never-silent rule §6 applies to unresolved members.
+- **`ArrangedGroup.root` and `UnreadableShelf.root` retire with the plural.** They exist only
+  because there were many shelves. A vestigial `root` on every group is how a future session
+  concludes there are still several.
 
 **Why the trade is right anyway.** Two reasons, and the second is the real one:
 
@@ -80,9 +105,25 @@ matters, because on 2026-09-01 a defect was fixed in which reading cost scaled w
 transaction history. An index that rewrote itself on every file change would have walked straight
 back into it.
 
-**Born automatically.** The server creates `<held>/shelf.zettel` when it first needs to answer for
-an arrangement and finds none. No `zettel init`, no button, no root to choose. It is host storage,
-so creating it is not an imposition on anyone's repository.
+**Born automatically — on the first WRITE, never on a read.** The earlier draft of this section
+had the server birth the shelf when a `GET /.shelf/arrangement` found none, and §8 carved an
+exception into *reading never writes* to allow it. The exception is unnecessary, and a law with
+one exception is not a law.
+
+**An absent shelf and an empty shelf produce the same answer**: no groups, everything Unfiled. So
+the read answers honestly from nothing, and birth moves to the first act that is already a write —
+§7's door. Someone opens the arrangement to edit it; that is an act; the record is born under it.
+A fresh machine looks identical either way, `reading never writes` stays absolute, and §8's test
+gets stronger rather than weaker: **two arrangement reads against a host with no shelf create no
+record at all.**
+
+This couples §3 to §7: the door *is* the birth, and they ship together. Birth-on-read would
+otherwise arrive by default because the door was scheduled in some later plan.
+
+**Which seat.** The record is born under the **host** seat, the same one custody births held
+records under — nobody authored an empty shelf. Groups written afterwards are the reader's, under
+their `?as=` seat. Two seats in one record is ordinary here; leaving it unstated is how it becomes
+a bug report.
 
 **Birth goes through custody, not through the router.** `tools/butler` is a zero-dependency relay
 and birthing a record needs `@zettel/model` and the `Client` — the exact wall the 0.58.0 slice hit
@@ -141,12 +182,47 @@ that record is called **now**.
 - **A genuine move still dangles.** Someone `mv`s a record and the path is wrong. That is a real
   move, it should say so, and §6 renders it.
 
+### Where the resolution lives — one resolver, still
+
+§4 said "the renderer resolves the path", and taken literally that grows a second resolver.
+`links.ts` exists to make that impossible: `outcomeFor` is a pure re-shaping of `resolve()`, and
+its own comment says *if you find yourself adding a condition here that inspects a name, stop.*
+
+So: **path resolution goes into `resolve()`**, `outcomeFor` gains the fourth arm, and every
+consumer above it — the decoration provider, `arrangementOf`, the pane — keeps reading one answer.
+Three consequences the plan carries rather than discovers:
+
+- **`linksInBlock` must see marks.** It takes a `BlockReading` today and cannot read them, but it
+  needs the mark's value at the occurrence's range. That is a signature change to *the* scanner,
+  shared by the CLI's link sweep and by the per-keystroke decoration provider. `record-links.ts`'s
+  own header documents time being hunted out of exactly this path on 2026-09-01, and this slice
+  puts work back into it. **The plan states the new per-keystroke cost and where it was measured**,
+  or the next person re-runs that hunt from scratch.
+- **`groupsIn` dedupes by name within a group** (`arrangement.ts:50`, `members.includes(name)`).
+  Path-keyed, two `[[margin]]` links pointing at different records are two members, not one. The
+  plan names the new dedupe key.
+- **`hrefFor` stays name-keyed.** A path-resolved member's URL comes from the resolved record's
+  *current* name. That is correct and it is worth writing down, because "membership is path-keyed"
+  sitting beside "URLs are name-keyed" invites a later session to unify them.
+
 ### Autocomplete
 
 Typing `[[` offers the records the server already lists, ranked the way Quick Find ranks them —
 the same `matchingDocuments` the shelf's own search uses, so a picked row and a typed row cannot
 drift. Accepting inserts the name **and** the mark. Declining leaves you with plain text, which
 still works.
+
+### The asymmetry, stated rather than implied
+
+§4 says the mark degrades, and that is true in the direction it means: strip the mark and a
+by-name link still works. It hides the other direction. **The mark is only ever inserted by
+autocomplete**, so a link typed by hand — in the very editor this design chose the mark to
+protect, or through `zettel read`, or with `sed` — carries no path and is exactly as fragile as
+today's.
+
+That is acceptable for this slice and it must not be read as "the two forms are equivalent". The
+repair is a deferral, not a denial: a gesture that pins an already-name-resolved link to its
+record's path, so a hand-written document can be upgraded in place. §9.
 
 ## 5. Navigation stops reloading the page
 
@@ -179,9 +255,41 @@ offers no way to press it. The masthead gains one, shown when there is history t
 too — a navigation that dropped it would silently re-seat the reader, which is worse than a
 reload.
 
-**This section is separable.** §5 shares no mechanism with §3, §4 or §7: it touches navigation and
-nothing touches it back. If the plan wants a first slice that is shippable on its own, this is it,
-and it is the one the owner felt most (*"it should be extremely fast"*).
+### There is already an owner of the history stack
+
+**`passage-hash.ts` owns `popstate`** — page-level, registered once at boot (`passage-hash.ts:50`,
+started from `main.ts`), never torn down per mount. §5 adds a second owner of one stack, and the
+failure is concrete rather than theoretical:
+
+`onPopState` reads `location.hash` and restores that passage. Passage handles are
+`offset.agent-b64`, and **the same handle string can be live in two different records.** So going
+Back out of a record you reached from a passage link can scroll the newly-mounted record to a
+block that resolves perfectly and is the wrong paragraph. Silent, plausible, and exactly the class
+of defect that survives a demo.
+
+**One history owner, or an explicit protocol between two.** Either the navigation coordinator owns
+`popstate` and hands passages to `passage-hash`, or a pushed navigation state names the record it
+belongs to and the passage coordinator restores only when the popped state names the record
+currently mounted. The plan picks one; what it may not do is add a listener and leave the two to
+find out about each other at runtime.
+
+### Two smaller seams in the same neighbourhood
+
+- **`main.ts:2483` carries a comment that §5 makes false**: *"A full navigation, not a client-side
+  route change — this page has none, and `/<name>/` is a real page load."* That is load-bearing
+  documentation of a deliberate choice. The slice that falsifies it rewrites it; a confident lie
+  beside new code is worse than no comment.
+- **The shelf list goes stale across a navigation.** `installRecordLinks` reads `shelf: () =>
+  shelf` from module scope, resolved once before the first mount. A navigation that deliberately
+  leaves the shelf fetch alone — which is the point — means link decorations, and later §4's
+  autocomplete, rank against a list captured at boot. That is acceptable and it is a **choice**:
+  the plan states when the list does refresh (a new record arriving over the stream is the
+  obvious moment) rather than letting staleness be an accident.
+
+**This section is separable.** §5 shares no mechanism with §3, §4 or §7 — the `popstate` seam
+above is internal to it. It ships first: it is what the owner felt most (*"it should be extremely
+fast"*), it is independently testable, and it proves the boot/mount split holds before anything
+else leans on it.
 
 ## 6. What a broken member looks like
 
@@ -192,11 +300,27 @@ The three outcomes stay rendered rather than swallowed, and gain a fourth:
 | resolved | the record's row, named as it is called now |
 | ambiguous | the name, marked, naming both candidates |
 | dangling | the name, marked, offering to create it |
-| **moved** | the name, marked, saying the path no longer holds a record |
+| **`unresolved-path`** | the name, marked, saying the path holds no record — and the copy names the likely cause when it can |
 
-**Moved is new** and is the honest consequence of §4: a path-keyed member whose path is empty is a
-different fact from a name that never resolved, and a reader must be able to tell which repair is
-needed.
+**The fourth outcome is new** and is the honest consequence of §4: a path-keyed member whose path
+is empty is a different fact from a name that never resolved, and the two want different repairs.
+
+**It is named for what was observed, not for a cause.** An earlier draft called it `moved`, which
+asserts something the system never saw. What was actually observed is that the path holds no
+record; the causes are a genuine `mv`, a deletion, a root that is not currently scanned, or an
+unmounted disk. Under §3 that third case stops being exotic — a global shelf spans four roots by
+design, so **a group crossing repositories shows every member of a closed root as unresolved.** A
+whole group going red under a word meaning "someone moved these" is a false alarm the design walks
+into deliberately.
+
+**The copy earns its keep by splitting the useful case:**
+
+- path empty, **and the name resolves elsewhere** → very likely a genuine move. Show the
+  candidate and offer it as a one-click repair.
+- path empty, name resolves nowhere → gone. Say so.
+
+**With one hard rule: no silent fallback to name resolution.** Auto-following the name would
+resurrect exactly the collision bug §4 exists to kill. Offer the repair; never take it.
 
 ## 7. The surface
 
@@ -219,15 +343,31 @@ slice ships; direct manipulation is a later design that this one does not forecl
 
 ## 8. Testing
 
-- **The shelf is born once.** Two arrangement requests against a host with no shelf record create
-  one record, not two, and the second answers from it.
+- **Reading creates nothing.** Two arrangement reads against a host with no shelf record create
+  **no record at all**, and both answer "no groups, everything Unfiled". This replaces the
+  earlier draft's carve-out; there is no exception to gate around any more.
+- **The door births it, once.** Opening the arrangement twice creates one record, not two, and
+  the second opens the first.
 - **A born shelf is a well-formed record** — it loads, it is editable, and it carries a birth
-  transaction under a host seat.
+  transaction under the **host** seat, with a reader's later groups under the reader's own.
+- **A broken shelf still shows every record.** With the shelf's `base.json` unloadable, the pane
+  renders a complete flat list plus the could-not-be-read sentence carrying `detail` — never an
+  empty pane. This is the single-blast-radius guard and it is the one worth proving red.
+- **No `root` survives on a group.** Asserted on the served shape, because a vestigial field is
+  how a later session concludes there are several shelves.
 - **The shelf does not list itself**, and is still reachable through §7's door.
 - **A collision does not break a member.** Two records collide, `shelve()` lengthens both names,
   and a path-marked member still resolves to its own record — the case that is broken today.
-- **A moved member reads as moved**, not as dangling: one case per row of §6's table, including
-  the new one.
+- **A path that holds nothing reads as `unresolved-path`**, not as dangling: one case per row of
+  §6's table, including the new one — and separately, that a member whose root is merely **not
+  currently scanned** takes that same arm rather than being reported as gone.
+- **The name is never silently followed.** A member whose path is empty and whose name resolves
+  elsewhere offers the candidate and does **not** navigate to it. Proven by driving the repair
+  and asserting it took an act.
+- **One `popstate` owner.** Arriving at a record through a passage link, navigating away, and
+  going Back does not scroll the newly-mounted record to a same-handle block of its own. This is
+  §5's silent-wrong-paragraph case and it needs a fixture where the handle genuinely collides
+  across two records.
 - **The mark degrades.** Text with no `record` mark resolves by name exactly as today, so an
   older shelf record keeps working.
 - **Autocomplete inserts both** the name and the mark, and ranks by the same `matchingDocuments`
@@ -236,15 +376,38 @@ slice ships; direct manipulation is a later design that this one does not forecl
   fetch survive a navigation. A cmd/middle/modified click is **not** intercepted — asserted
   separately, because that is the half a naive interception silently breaks.
 - **Back returns to the previous record**, and the control is absent when there is nowhere to go.
-- **Reading never writes**, still: the whole cycle leaves every `txns/` byte-identical apart from
-  the shelf's own birth.
+- **Reading never writes**, with no exception left to phrase: a full open/expand/navigate cycle
+  leaves every `txns/` byte-identical, the shelf's included. Birth is a write, reached only
+  through §7's door.
 
 ## 9. Out of scope
 
 - **Dragging records between groups**, and any direct manipulation of the arrangement in the pane.
+- **Syncing the shelf between machines.** A named deferral, not a refusal: the shelf is an
+  ordinary record at a fixed path, so `cp -r` carries it today and the hosted relay makes it
+  nearly free later — a record is precisely the thing that gains sync for nothing. §3.
+- **Pinning a hand-written link to a path.** The mark is only ever inserted by autocomplete (§4),
+  so a link typed by hand stays name-fragile. The repair is a gesture that upgrades an existing
+  name-resolved link in place, and it is owed.
 - **Making a link survive a genuine `mv`.** Path-keyed membership fixes collisions, which is the
   rot that exists. Surviving a real move needs record identity for unsigned records — 27 of 30
-  here — and that is its own question.
+  here. **This now has two customers, this slice and the identity work, so it belongs on the
+  board rather than only in an out-of-scope list.** Boarded, never absorbed.
 - **Signing records** to obtain `recordIdOf` as a key.
 - **Migrating per-root shelf records.** None exist; §3 retires the path rather than converting it.
 - **A per-reply timestamp in the margin**, still owed from two specs ago.
+
+## 10. How this slices
+
+Three slices, in this order, each pausing for the owner's word before it merges — asked explicitly
+even when the answer looks obvious.
+
+1. **§5 navigation, alone**, including the `popstate` reconciliation. Felt hardest, independently
+   testable, and it proves the boot/mount split holds before anything else leans on it.
+2. **§3's store move together with §7's door**, with birth-on-write. They are one act: the door is
+   the birth, and separating them is how birth-on-read arrives by default.
+3. **§4's links with §6's outcomes.** §6's fourth state has no meaning until membership is
+   path-keyed.
+
+§7's other three faults — prose weight, tree grammar, group ends — are markup and CSS depending on
+none of it. Ride them wherever there is room, or trail them; they gate nothing.
