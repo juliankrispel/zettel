@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.59.0 — The fold
+
+- **Condense a record to its shape.** The newsprint editor keeps headings, each section's first
+  block, question and ruling cards, and blocks changed since the reader was last there; a document
+  without headings keeps its first block and the same important landmarks.
+- Each condensed section gets its own expansion line, while the toolbar control or
+  **Cmd/Ctrl+Shift+F** restores or refolds the whole record. The choice is reader-local, remembered
+  per record, and never writes a transaction.
+- Hidden blocks remain exact model content rather than placeholder text. Editing a surviving block
+  cannot delete across the gap, and navigation expands a hidden target before arriving there.
+  While condensed, the control warns that browser find searches only visible blocks.
+- `zettel bootstrap` now teaches the matching writing contract: put a section's claim in its first
+  block, keep one claim per block, and lead with why it matters.
+
 ## 0.58.0 — The shelf is a record
 
 - **Arrange your records by writing a record.** A `shelf.zettel` in any root groups its records:

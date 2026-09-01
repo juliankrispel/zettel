@@ -123,6 +123,8 @@ export const mountConversation = (opts: {
   // UNCONSTRUCTIBLE rather than "no links": see that module's doc comment. Never guessed here.
   readonly shelf?: Shelf | null;
   readonly extraDecorations?: (doc: Doc) => readonly Decoration[];
+  /** Reader-local body filter composed after the permanent marginalia filter. */
+  readonly showBlock?: (blockType: string, markerId?: PositionId) => boolean;
   readonly onOpen?: (handle: string) => void;
   // Hands the caller the SAME `openThread` a Comments row uses, so a surface outside this mount
   // (the attention panel) opens a thread by the one path instead of growing a second one.
@@ -169,7 +171,8 @@ export const mountConversation = (opts: {
     ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
     ...(opts.onOptionTap !== undefined ? { onOptionTap: opts.onOptionTap } : {}),
     ...(opts.onQuestionOther !== undefined ? { onQuestionOther: opts.onQuestionOther } : {}),
-    showBlock: isBodyBlock,
+    showBlock: (blockType, markerId) => isBodyBlock(blockType)
+      && (opts.showBlock?.(blockType, markerId) ?? true),
     decorations: (doc) => [
       ...decorationsFor(doc),
       ...recordLinkDecorations(doc, opts.shelf ?? null),

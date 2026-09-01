@@ -32,6 +32,7 @@
 export type ShortcutId =
   | "region-next"
   | "quick-find"
+  | "document-fold"
   | "selection-tools"
   | "comment"
   | "send"
@@ -101,6 +102,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     // the shortcut stays discoverable even before the bundle has drawn the query field.
     home: "#shelf-link",
     combo: { key: "p", mod: true },
+  },
+  {
+    id: "document-fold",
+    keys: "Cmd/Ctrl+Shift+F",
+    ariaKeyShortcuts: "Meta+Shift+F Control+Shift+F",
+    action: "condense or expand the document",
+    home: "#document-fold-toggle",
+    combo: { key: "f", mod: true, shift: true },
   },
   {
     id: "region-next",

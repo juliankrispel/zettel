@@ -298,6 +298,7 @@ body {
 
 /* the reading measure — half of what makes it newsprint */
 .measure {
+  position: relative;
   max-width: 62rem;
   margin: 0 auto;
   /* THE DOCUMENT'S OWN SCROLLBAR. The top padding was `masthead + 0.5rem` because the fixed
@@ -307,6 +308,57 @@ body {
   overscroll-behavior: contain;
   padding: 0.5rem var(--measure-xpad) 0;
 }
+
+#document-fold-toggle {
+  min-height: 1.75rem;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.3);
+  background: transparent;
+  color: var(--ink-soft);
+  font: 0.64rem/1 var(--font-address);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#document-fold-toggle[aria-pressed="true"] { color: var(--accent); }
+#document-fold-toggle:hover,
+#document-fold-toggle:focus-visible { color: var(--ink); outline: none; border-bottom-color: var(--accent); }
+
+#document-fold-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.document-fold-line {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  height: 1.6rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: 0.62rem/1 var(--font-address);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.document-fold-line::before,
+.document-fold-line::after {
+  content: "";
+  height: 1px;
+  background: rgb(var(--accent-rgb) / 0.24);
+  flex: 1;
+}
+.document-fold-line:hover,
+.document-fold-line:focus-visible { color: var(--accent); outline: none; }
+.document-fold-line:hover::before,
+.document-fold-line:hover::after,
+.document-fold-line:focus-visible::before,
+.document-fold-line:focus-visible::after { background: rgb(var(--accent-rgb) / 0.58); }
 
 /* THE LANE IS AS WIDE AS WHAT STANDS IN IT. Two things share this gutter -- the attribution lane
    and the contents outline -- and the padding has to clear whichever is wider.
