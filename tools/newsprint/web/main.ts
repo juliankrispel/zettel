@@ -125,10 +125,11 @@ import {
   type PassageHashCoordinator,
 } from "./passage-hash.ts";
 import { scrollPassageIntoView } from "./passage-scroll.ts";
+import { createRecordNavigator, type RecordNavigator } from "./navigator.ts";
 import { createRemovedPassagePresenter } from "./removed-passage.ts";
 import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 import { installThemeControl } from "./theme.ts";
-import { renderStatusNotice, renderStatusText } from "./status-notice.tsx";
+import { renderStatusNotice, renderStatusText, type StatusNotice } from "./status-notice.tsx";
 import { actInk, createChangesLedger, createChangesView, createInkCache, type ActInk, type ChangeAct } from "./changes.ts";
 import type { ChangesPaneHandlers, ChangesPaneState } from "./changes-pane.tsx";
 import { rememberLastRecord } from "./last-record.ts";
@@ -160,7 +161,31 @@ const selfBase = (): string => {
   const path = location.pathname.replace(/\/+$/, "");
   return `${location.origin}${path}`;
 };
-const BUTLER = selfBase();
+// THE RECORD ON SCREEN, not a constant. `selfBase()` reads it from the URL for the first record;
+// a navigation reassigns it before `openRecord` runs, so every fetch, the stream, and the doc
+// route all follow. It is a `let` because the page now outlives the record it is showing.
+let recordBase = selfBase();
+
+/**
+ * A record's own address on this server, built from the SAME path-builder the shelf rows and the
+ * record links use -- so the URL a click pushes and the base the page then talks to cannot
+ * disagree about what a name means.
+ */
+const baseForRecord = (name: string): string =>
+  `${location.origin}${hrefFor(name, "").replace(/\/+$/, "")}`;
+
+/**
+ * The record a URL names, or a refusal.
+ *
+ * A path this cannot read is not a record with an odd name -- it is a page that does not know
+ * which document it is showing, and every fetch, ledger key and stream it went on to open would
+ * be addressed to a guess. Absence refuses; it never substitutes.
+ */
+const requireDocumentName = (pathname: string): string => {
+  const name = currentDocumentName(pathname);
+  if (name === null) throw new Error("newsprint: document name is missing from the URL");
+  return name;
+};
 
 const AGENT = nonBlank(params.get("as"));
 if (AGENT === null) {
@@ -186,8 +211,13 @@ const RECORDS_ROUTE = "/.well-known/zettel/records";
 // its localStorage across every restart -- a separate consequence of the same port ruling, noted
 // where someone would find it. That cost is gone now the origin is stable; keying on the name is
 // still right, because "unique per document" was always the reason, not "survives a restart".)
-const ATTENTION_RECORD = currentDocumentName(location.pathname);
-if (ATTENTION_RECORD === null) throw new Error("newsprint: document name is missing from the URL");
+//
+// AND IT FOLLOWS THE RECORD, for the same reason `recordBase` does. This was a `const` derived
+// from the boot URL, which was true for exactly as long as a record swap meant a page load: the
+// read ledger `openRecord` opens is keyed on it, so frozen at boot it would file record B's read
+// marks under record A's name -- silently, and permanently. Assigned in one place only, beside
+// the base and out of the same string, so the two can never name different records.
+let attentionRecord = requireDocumentName(location.pathname);
 
 // WHERE THIS RECORD LIVES ON DISK -- ASKED, NOT PASSED -- AND THE SAME ANSWER BUILDS THE SHELF.
 //
@@ -231,7 +261,7 @@ const fetchShelfEntries = async (): Promise<readonly { name: string; path: strin
  */
 const fetchBacklinks = async (): Promise<readonly BacklinkRow[] | null> => {
   try {
-    const res = await fetch(`${BUTLER}/backlinks`);
+    const res = await fetch(`${recordBase}/backlinks`);
     if (!res.ok) return null;
     const body = (await res.json()) as { backlinks: readonly BacklinkRow[] };
     return body.backlinks;
@@ -243,7 +273,12 @@ const fetchBacklinks = async (): Promise<readonly BacklinkRow[] | null> => {
 const $ = (id: string) => document.getElementById(id)!;
 
 const birthReceiptKey = (name: string): string => BIRTH_RECEIPT_PREFIX + name;
-const receiptKey = birthReceiptKey(ATTENTION_RECORD);
+// THE BOOT RECORD'S RECEIPT, deliberately frozen while `attentionRecord` is not. This banner is
+// painted once, here, for the record `zettel init` just redirected into -- so the note the
+// dismiss button clears has to be that same record's, whatever the reader navigates to next. It
+// reads `attentionRecord` before any navigation can have moved it, which is what makes this the
+// boot record rather than a stale one.
+const receiptKey = birthReceiptKey(attentionRecord);
 try {
   const note = localStorage.getItem(receiptKey);
   if (note !== null) {
@@ -311,6 +346,18 @@ const compareOrder = (a: { json: string }, b: { json: string }): number => {
 
 let client: Client | null = null;
 let editor: Editor | null = null;
+// THIS RECORD'S LIVE STREAM. Held here rather than as a local of `connect()` because
+// `closeRecord` has to be able to hang it up: an `EventSource` left open on a record the reader
+// has navigated away from goes on folding that record's transactions into a `Client` that no
+// longer holds it.
+let eventSource: EventSource | null = null;
+// WHICH RECORD ASKED. Bumped by every `closeRecord`, so an asynchronous answer can tell whether
+// the question it is answering is still the one on screen. Not every acquisition can be released
+// by a handle: a `fetch` already in flight has none, and the presenter it would paint into is
+// page-lifetime, so record A's response would land under record B with nothing to have stopped
+// it. Comparing the generation captured when the request went out against this one is that
+// missing handle.
+let recordGeneration = 0;
 // The document surface's registry handle (surfaces.ts). Held because the floating toolbar's
 // shell is stamped with its id, which is what lets a chord issued while the link form has
 // focus still resolve to this surface rather than to nothing.
@@ -368,6 +415,10 @@ const paintDocuments = (): void => {
     search: location.search,
     ...(shelfError === undefined ? {} : { error: shelfError }),
     loading: shelfLoading,
+    // A ROW IS STILL AN ANCHOR; this only takes the click it is entitled to. `false` -- here
+    // because no navigator exists yet, inside because the click carried a modifier -- means the
+    // browser follows the `href`, which is what a cmd/middle/shift click must get.
+    onNavigate: (event, name) => recordNavigator?.clicked(event, name) ?? false,
     onBack: closeDocuments,
     groups: shelfGroups,
     unreadable: shelfUnreadable,
@@ -513,6 +564,18 @@ let tableOfContents: TableOfContents | null = null;
 let passageMarker: PassageMarker | null = null;
 let passageArrival: PassageArrivalController | null = null;
 let passageHash: PassageHashCoordinator | null = null;
+/**
+ * The one owner of the history stack, built by `load()`'s page half.
+ *
+ * `null` only before that half has run -- which no click can reach, since `load()` is synchronous
+ * up to its first `await` and this is assigned before it. Falling through to the browser there
+ * would still be the right answer rather than a substitution: a page that cannot yet swap a
+ * record has no business swallowing a click on a real `<a href>`.
+ *
+ * NAMED `recordNavigator`, NOT `navigator`. `window.navigator` is a global, and shadowing it in a
+ * file this size is a trap for the next reader rather than a saved word.
+ */
+let recordNavigator: RecordNavigator | null = null;
 let removedPassage: ReturnType<typeof createRemovedPassagePresenter> | null = null;
 let figureCaptionDoors: FigureCaptionDoors | null = null;
 let requestPassageArrival = (handle: string, source: PassageArrivalSource): void => {
@@ -750,7 +813,10 @@ const navigateToPassage = (
   if (cause === "notification") {
     const url = new URL(location.href);
     url.hash = target.handle;
-    history.pushState(null, "", url);
+    // The state rides along, never `null` -- see `passage-hash.ts`'s `followLink` for the whole
+    // argument (ruling R10). This entry is the same record at a different passage, so the record
+    // on the state it inherits is still the right one.
+    history.pushState(history.state, "", url);
   }
   if (target.kind === "removed") {
     removedPassage?.show(target.position);
@@ -823,9 +889,36 @@ const revealThreadAnchor = (
 // THE ONE PLACE AN ARRIVAL IS ACKNOWLEDGED. Not a render, not an open, not a scroll past: the
 // real block stayed readable in the viewport for the dwell. Everything else in this surface
 // only ever READS the ledger.
+/**
+ * WHICH RECORD ARMED A DWELL, so the acknowledgement it produces ~900ms later can be refused if
+ * that record has since left the screen.
+ *
+ * `visibleReadTracker` is page-lifetime and `closeRecord` has no handle to stop it with, so a
+ * dwell armed under record A can complete after `openRecord(B)` has published B's ledger -- and
+ * `markAttentionRead` would then write A's FILE NAMES into B's durable per-record ledger.
+ * File names collide across records by design (`julian.1.json` is in nearly all of them), so
+ * that permanently marks changes read in B that the reader never saw, with no way back. Most
+ * editor-hosted targets are saved by `IntersectionObserver` firing `false` on detach; the
+ * pane-hosted ones `attentionTargetElement` returns are not, and neither is the non-observer
+ * fallback in attention-read.ts.
+ *
+ * Keyed the way the tracker keys its own registrations -- the sorted, de-duplicated file list --
+ * because that is the only identity `onRead` is handed. `closeRecord` empties the map, so a dwell
+ * armed under a record that has closed finds nothing and is declined; an entry that fires is
+ * removed as it is read, so the map cannot outgrow the dwells in flight.
+ */
+const dwellGenerations = new Map<string, number>();
+const dwellKey = (files: readonly string[]): string => [...new Set(files)].sort().join("\0");
+
 const visibleReadTracker = createVisibleReadTracker({
   observe: observeReadableVisibility,
   onRead: (files) => {
+    const key = dwellKey(files);
+    const armed = dwellGenerations.get(key);
+    dwellGenerations.delete(key);
+    // `undefined` is a dwell whose record has already been closed (the map was emptied under it),
+    // which is exactly the case this refuses.
+    if (armed !== recordGeneration) return;
     if (!markAttentionRead(files)) return;
     // ONE LEDGER, so one acknowledgement moves BOTH consumers of it: the pane's unread rows and
     // the lane's amber. This used to be two repaints -- `paintAttention()` for the bell and
@@ -883,7 +976,13 @@ const watchAttentionItem = (item: AttentionItem, scrollToFirst: boolean): boolea
     filesByElement.set(element, files);
   }
 
-  for (const [element, files] of filesByElement) visibleReadTracker.watch(element, files);
+  for (const [element, files] of filesByElement) {
+    // STAMPED BEFORE THE ARM, and beside it, so the two cannot drift: this is the only place a
+    // dwell is ever armed, and `onRead` refuses any answer whose stamp is not the record on
+    // screen. See `dwellGenerations` above.
+    dwellGenerations.set(dwellKey(files), recordGeneration);
+    visibleReadTracker.watch(element, files);
+  }
   if (scrollToFirst && first !== null) {
     const block = first.closest<HTMLElement>("[data-z][id]");
     if (block !== null) requestPassageArrival(block.id, "notification");
@@ -1315,7 +1414,7 @@ const syncMastheadHeight = (): void => {
 // Ephemeral presence is advisory: a failed cursor frame must not raise the write alarm. It must
 // still be SAYABLE, though -- see ephemeral-post.ts for why a refusal gets a console.warn while a
 // transport blip stays quiet, and for the wire-skew case that made the difference matter.
-const postEphemeral = createEphemeralPost({ butler: BUTLER });
+const postEphemeral = createEphemeralPost({ butler: () => recordBase });
 
 // This seat's caret, published to peers as NAMES rather than offsets (see selection-presence.ts's
 // header for why: an offset is a claim about a document version, and the receiver has a different
@@ -1393,7 +1492,7 @@ const composer = createComposer({
   // WHERE AN UNHELD MENTION GETS ITS BRIEF. Read at paint time, not captured: `docDir` arrives
   // with `load()` and this composer is built at module scope, so a captured value would be the
   // `null` that means "no record path" forever -- which the refusal renders as offering nothing.
-  brief: () => ({ docDir: composerDocDir, butler: BUTLER }),
+  brief: () => ({ docDir: composerDocDir, butler: recordBase }),
   // The write door is not open until `load()` finishes. Before this, `onSend` returned false
   // and the composer returned from `doSend` having told nobody -- a dead button. NOT a fix for
   // any reported bug; a silent path that was wrong either way.
@@ -1922,6 +2021,36 @@ const paintSurface = (): void => {
 // already there" means the bytes arrived. Treating it as a failure would strand a retry loop
 // on the one response that proves it succeeded.
 
+// WHICH FAILURES ARE CURRENTLY LIVE. Two different things raise `#alarm` and set
+// `data-writes="failing"` -- edits the butler has not accepted, and a record that would not load
+// -- and they recover on completely unrelated events: the first on the poster's next successful
+// drain, the second on the next swap that lands. Either can therefore recover while the other is
+// still true, so neither recovery may take the banner down on its own authority.
+//
+// THE RULE IS SYMMETRIC, AND BOTH HALVES ARE LOAD-BEARING. Each recovery lowers its OWN flag
+// unconditionally and then refuses to touch the banner while the other flag is still up, so the
+// second one to arrive is what clears the page and neither can strand it. Reading the element to
+// decide would not work: both write the same notice and the same dataset flag, so what is on
+// screen cannot say whose it is.
+let writesFailing = false;
+let recordLoadFailed = false;
+/**
+ * The words the LIVE record-load failure put on `#alarm`, kept so they can be put back.
+ *
+ * `#alarm` holds one notice and two failures can be true at once. `reportRecordLoadFailure` writes
+ * its words, the poster's `setFailing` then overwrites them with "N edits are not in the record",
+ * and when the poster's drain finally succeeds `setHealthy` lowers its own flag and returns
+ * without touching the element -- correctly, because the record-load failure is still true, but
+ * leaving the SURVIVING failure described in the OTHER one's words. Nothing repaints it: the
+ * poster only repaints while it is still failing. So the notice is remembered at the point it is
+ * raised and repainted at the point the failure covering it goes away.
+ *
+ * The mirror direction needs no memory: `clearRecordLoadFailure` returning early leaves the
+ * poster's own words up, and the poster calls `onFailing` on every retry (`reliable-post.ts`),
+ * so its text repaints itself within two seconds.
+ */
+let recordLoadNotice: StatusNotice | null = null;
+
 const setFailing = (reason: string, pendingCount: number): void => {
   const el = $("alarm");
   renderStatusNotice(el, {
@@ -1930,10 +2059,29 @@ const setFailing = (reason: string, pendingCount: number): void => {
     "Keep this tab open: delivery is retried every few seconds, and everything you typed is " +
     "still here.",
   });
+  writesFailing = true;
   document.body.dataset["writes"] = "failing";
 };
 
 const setHealthy = (): void => {
+  writesFailing = false;
+  // AND IT DEFERS TO THE OTHER FAILURE, exactly as `clearRecordLoadFailure` defers to this one.
+  // `onHealthy` fires after ANY successful drain, not only after a recovery, and there is a
+  // reachable path where the drain that succeeds belongs to a record that is already gone:
+  // `closeRecord` flushes the pending typing burst to the OLD record's base, `openRecord` then
+  // throws for a shelf row whose record was deleted elsewhere, and the flush POST lands anyway
+  // because the server itself is up. Clearing here would wipe the "not connected" banner and
+  // un-dim the editor over a page with no editor, no client and no stream -- leaving the reader
+  // with the furniture of a gone record and nothing on screen saying why, which is the one
+  // conclusion `reportRecordLoadFailure`'s docstring says must never be reachable.
+  if (recordLoadFailed) {
+    // AND THE SURVIVING FAILURE GETS ITS OWN WORDS BACK. This element was last written by
+    // `setFailing`, so without this line the drain that just succeeded leaves "N edits are not in
+    // the record" on screen describing a failure that is over, while the failure that is NOT over
+    // goes unsaid. See `recordLoadNotice`.
+    renderStatusNotice($("alarm"), recordLoadNotice);
+    return;
+  }
   renderStatusNotice($("alarm"), null);
   delete document.body.dataset["writes"];
 };
@@ -1949,8 +2097,25 @@ const setHealthy = (): void => {
 // set `document.body.dataset["writes"] = "failing"` (that dims the editor -- wrong register for
 // "try again in a second", right register for "the record cannot be reached at all"), and it
 // needs no explicit un-set of its own: the next successful write of ANY kind already flows
-// through `post` -> `drain` -> `setHealthy()` below, which unconditionally hides `#alarm` --
-// exactly the retry a reader takes once their composition ends.
+// through `post` -> `drain` -> `setHealthy()` below, which hides `#alarm` -- exactly the retry a
+// reader takes once their composition ends.
+//
+// "UNCONDITIONALLY" IS WHAT THIS USED TO SAY, and it stopped being true when a record swap became
+// possible: `setHealthy` now returns early while `recordLoadFailed` is up, repainting that
+// failure's own words instead of clearing. So a refusal raised here can be STRANDED -- the reader
+// finishes their composition, writes successfully, and the "not sent" line stays on screen under
+// a record that would not load. That is the un-set this notice is claiming it does not need, and
+// the claim is now conditional rather than free.
+//
+// THE SHAPE BEHIND IT, recorded here because it is bigger than this notice. `#alarm` has FOUR
+// writers -- `setFailing`, `reportRecordLoadFailure`, `reportRefusal` and `reportLostDeletes`
+// (plus `reportImageFailure` and `reportTableFailure`, which are the same class) -- and only the
+// first two raise a flag saying their failure is live. The two clearers can therefore only reason
+// about those two: `clearRecordLoadFailure` will take down a lost-deletes notice it knows nothing
+// about, and `setHealthy`'s early return will strand a refusal. Fixing that properly means the
+// element gaining an OWNER per notice rather than a pair of booleans -- a register, not a comment
+// -- and it is deliberately not done in this wave. What is done is that the comments no longer
+// claim the clearing is unconditional.
 const reportRefusal = (why?: string): void => {
   const el = $("alarm");
   renderStatusNotice(el, {
@@ -1992,8 +2157,12 @@ const reportTableFailure = (error: unknown): void => {
 //
 // Deliberately does NOT set `data-writes="failing"`: that dims the editor, which is the register
 // for "the record cannot be reached at all". Everything here DID reach the record. Like
-// `reportRefusal`, it needs no explicit un-set -- the next successful write drains through
-// `setHealthy`, which clears `#alarm`.
+// `reportRefusal`, it carries no explicit un-set of its own -- the next successful write drains
+// through `setHealthy`, which clears `#alarm` UNLESS a record-load failure is still up, in which
+// case it repaints that failure's words over this one. And in the other direction this notice can
+// be taken down by `clearRecordLoadFailure` -- a swap landing -- which knows nothing about lost
+// deletes and clears the element anyway. Both are the four-writers-two-flags shape written up in
+// full over `reportRefusal` above.
 const reportLostDeletes = (lost: readonly BlockedDelete[]): void => {
   renderStatusNotice($("alarm"), lostDeleteNotice(lost));
 };
@@ -2005,16 +2174,32 @@ const post = (file: WireFile): void => {
 
 const refresh = async (): Promise<void> => {
   if (!client || !editor || !peerBoundary) return;
+  // WHICH RECORD IS ASKING, captured before the suspension below -- the same handle-less release
+  // `openRecord`'s backlinks fetch uses, for the same reason. The trigger is ordinary: a peer
+  // writes to the record you are in, the stream's `txn` frame calls this, and you click a shelf
+  // row before `/txns` answers. `closeRecord` runs synchronously inside that click and nulls all
+  // three bindings above, so without this the resolved fetch either throws a TypeError inside a
+  // `void refresh().then(...)` nobody catches, or -- worse, if `openRecord(B)` has already
+  // finished -- folds record A's transactions into B's Store, advancing B's allocator with A's
+  // ids and adding A's seats to B's roster.
+  const generation = recordGeneration;
   // A read failure is NOT an alarm on its own -- the writer's own words are safe, and the
   // banner must mean exactly one thing ("the record does not have what you typed") or it will
   // be learned as background noise. It must still not become an unhandled rejection, so the
   // fetch is guarded here; if the butler really is down, the next commit raises the banner.
   let body: { txns: { name: string; content: unknown }[] };
   try {
-    body = (await (await fetch(`${BUTLER}/txns`)).json()) as { txns: { name: string; content: unknown }[] };
+    body = (await (await fetch(`${recordBase}/txns`)).json()) as { txns: { name: string; content: unknown }[] };
   } catch {
     return;
   }
+  if (generation !== recordGeneration) return;
+  // AND THE BINDINGS AGAIN, because the narrowing above is a LIE ACROSS THE AWAIT: TypeScript
+  // carries the guard on line one over the suspension, so `client.files()` below type-checks
+  // clean against a `client` that `closeRecord` may have nulled while the fetch was in flight.
+  // The generation check on the line above is the one that catches the swap; this catches any
+  // future release path that does not go through `closeRecord`, and costs three reads.
+  if (!client || !editor || !peerBoundary) return;
   const known = new Set(client.files().map((f) => f.name));
   const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));
   if (fresh.length === 0) return;
@@ -2049,10 +2234,16 @@ const refresh = async (): Promise<void> => {
 
 // `?as=` is how this tab appears in the butler's presence roster.
 const connect = (): void => {
+  // THE RECORD THIS STREAM IS FOR. Captured here rather than read late, so every asynchronous
+  // answer this function's listeners produce can tell whether the record that asked is still the
+  // record on screen. `connect()` is called from `openRecord`'s last line, so this is that
+  // record's generation.
+  const generation = recordGeneration;
   const params = new URLSearchParams({ as: AGENT });
   // `doc=` is not sent, and no longer exists: the base already carries `/<name>`, so the record
   // is chosen by the path before the seat claim is read. `?as=` is the only parameter left.
-  const es = new EventSource(`${BUTLER}/events?${params}`);
+  const es = new EventSource(`${recordBase}/events?${params}`);
+  eventSource = es;
 
   // The claimed time and the activity kind are read back off the integrated file rather than
   // taken from the frame: the butler's txn frame carries only `file` and `mintingSeat`, while
@@ -2068,6 +2259,14 @@ const connect = (): void => {
   };
 
   const noteArrival = (raw: string, kind: "txn" | "mention"): void => {
+    // WHICH RECORD THIS FRAME BELONGS TO. Both callers below reach this through
+    // `void refresh().then(...)`, so the frame's own record can have left the screen between the
+    // stream delivering it and this running -- `closeRecord` closes the `EventSource`, which
+    // stops the NEXT frame and does nothing about a promise already in flight. Unguarded, record
+    // A's file lands in `arrivals` (deduped by FILE NAME, which collides across records) and in
+    // B's durable read ledger via `markOwnArrivalRead`. `refresh()` declines on the same
+    // comparison; this is the half that runs after it.
+    if (generation !== recordGeneration) return;
     try {
       const frame = JSON.parse(raw) as { file?: unknown; mintingSeat?: unknown; to?: unknown };
       if (typeof frame.file !== "string" || typeof frame.mintingSeat !== "string") return;
@@ -2199,6 +2398,33 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
   };
 };
 
+// THE ALLOCATOR IS PER-RECORD; ITS CONSUMERS ARE PER-PAGE, and this is the seam between them.
+//
+// `seatAllocator` above is seeded from ONE record's own filenames, so a second record needs a
+// second one or its first mint collides with ids that record already carries. But the block menu,
+// the question tools, the table tools and the keydown vocabulary are installed once, on `#editor`
+// and on `document`, and keep whatever object they were handed -- so handing them a record's
+// allocator directly would pin the page to the first record's counter space forever.
+//
+// They are handed this facade instead: one stable `Allocator` for the life of the page that
+// forwards to whichever record's allocator is current. It is the same "read it live, never
+// capture it" discipline as `editor: () => editor` everywhere else in this file, written as an
+// object because `Allocator` is the shape those installers take.
+let recordAlloc: Allocator | null = null;
+const alloc: Allocator = {
+  agent: AGENT,
+  // Absence refuses: with no record open there is no counter space to allocate out of, and a
+  // fresh counter of this facade's own is exactly the collision `seatAllocator` exists to
+  // prevent. Unreachable while a record is mounted -- every caller is an editor gesture.
+  alloc: (n) => {
+    if (recordAlloc === null) throw new Error("newsprint: no record is open");
+    return recordAlloc.alloc(n);
+  },
+  // An id observed with no record open belongs to no counter space, so there is nothing to
+  // advance. Unlike `alloc` this is a notification, not a request: it owes no answer.
+  observe: (id) => { recordAlloc?.observe(id); },
+};
+
 // ADR 021 Task 6: one collector for the page's lifetime. Since ADR 023 this surface has ONE
 // integration path -- `Client`/`Store`'s replay (`client = new Client(..., skips.sink)`, below)
 // -- and that is where every peer op-skip is reported from; the editor no longer folds peer
@@ -2210,13 +2436,227 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
 // "what could I not do?".
 const skips = skipCollector();
 
-const load = async (): Promise<void> => {
-  // Rendered twice on purpose: once immediately so the chrome is on screen while the record
-  // loads, and again once the roster below resolves. The second render is what enables the
-  // copy-paste commands; before it they are visibly disabled rather than wrong.
-  renderRecordTools($("record-tools"), { docDir: null, butler: BUTLER });
-  paintAttention();
-  installMastheadMeasure();
+// PAGE FURNITURE THE RECORD HALF READS, so it sits at module scope rather than inside `load()`.
+// All three are built once for the page and none of them touches the DOM or the network until
+// something calls them. They are here rather than in `load()` because `openRecord`'s
+// `mountEditor` reaches all three, and a local of `load()` cannot be seen from there.
+//
+// The two presenters hold no record state. THE SCHEDULER DOES -- a pending buffer of commits and
+// a live idle timer, both belonging to whichever record filled them -- and that is precisely why
+// `closeRecord` drains it. Built once because BOTH halves need it (`mountEditor` wires
+// `onCommit`; the composition and blur listeners in `load()` drive it), not because it is
+// stateless. A scheduler rebuilt per record would drop the burst instead of sending it.
+
+// Task 10: the create-offer surface. Built once, here -- one banner, retargeted per click,
+// not one built per mount (there is only ever one mount today, but this stays correct if a
+// future remount ever exists, the same discipline `paneShell` already follows).
+const recordLinkOffer = createRecordLinkOfferPresenter($("record-link-offer"));
+// `location.search` rides onto every row, exactly as it does for the Documents pane and for
+// record-link navigation below: this page refuses a URL with no `?as=`, so a backlink that
+// dropped it would be a link to a refusal.
+const backlinksFoot = createBacklinksFootPresenter($("backlinks-foot-host"), location.search);
+
+// Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
+// the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
+// comment for the full rationale/verification). `client!` is safe here because every path into
+// this closure runs while a record is open: `onCommit` fires from a live editor, the idle timer
+// is cancelled by the flush `closeRecord` performs BEFORE it nulls `client`, and that flush is
+// itself the last call. Hoisted ABOVE the first editor
+// mount (Task 9): `mountEditor` below needs `scheduler` to already exist so it can wire
+// `onCommit` on EVERY mount, not only the first.
+const scheduler = createCommitScheduler({
+  commitLocal: timestampedCommitLocal((txn, door, time) => {
+    const file = client!.commitLocal(txn, door, time);
+    scheduleAttribution();
+    return file;
+  }),
+  post,
+});
+
+/**
+ * Everything the record on screen owns, released. Called before `openRecord` swaps to another
+ * one -- the page around it (its shell, its listeners, its presenters) is deliberately untouched.
+ *
+ * The inverse of `openRecord`'s acquisitions: the buffered typing burst, the per-mount teardowns
+ * and the mount's own handles, the peer-render boundary, the editor, the live stream and the four
+ * lists its frames filled, the read ledger, the Store, the allocator, and the two facts derived
+ * from this record's own files (`seatsInRecord`, `composerDocDir`) -- then the generation, so a
+ * late answer knows.
+ *
+ * THAT LIST IS ENFORCED, NOT MERELY WRITTEN DOWN -- FOR TWO FUNCTIONS, AND THE BOUNDARY IS THE
+ * POINT. `record-session-symmetry.test.ts` reads this file and takes every module-scope binding
+ * written by `openRecord` (its whole range, `mountEditor` included) and by `connect()`, then reds
+ * on any one this function never mentions -- unless it is named in that test's `UNRELEASED` map
+ * with the reason it is safe to leave. `connect()` is scanned because the stream is where four of
+ * this record's most visible facts come from and it is a sibling function, not a nested one; that
+ * was a real hole until this slice, and this comment claimed otherwise before anyone had checked.
+ *
+ * WHAT IS RELEASED HERE BUT NOT SCANNED, said plainly rather than implied -- because a reader who
+ * trusts the gate needs to know where it stops. Two classes fall outside it:
+ *
+ *   * Anything written by a function those two merely CALL. `recomputeMentionSeats` writes
+ *     `cachedMentionable` and `cachedMenuSeats`; this function releases them by calling it.
+ *   * Anything declared `const`, which the gate's `let` sweep cannot see by construction:
+ *     `arrivals` and `pendingAttentionThreads`, both per-record and both keyed on FILE NAMES,
+ *     which collide across records, and `dwellGenerations`, which stamps each armed dwell with
+ *     the record that armed it. All three are cleared above, by hand.
+ *
+ * AND ONE THAT IS DELIBERATELY NOT CLEARED: `preLedgerReadFiles`, the set `attentionReadFiles` is
+ * pointed back at above. It is keyed on file names too, so in principle it collides the same way
+ * -- but `markAttentionRead` is its ONLY writer and only while no ledger exists, and
+ * `changes-wiring.test.ts` pins that confinement by counting every mention of the set in this
+ * file and allowing `closeRecord` exactly one: the hand-back. Clearing it here would be a second
+ * hand on a set whose whole design is that it has one, and would red a gate whose own comment
+ * warns against raising its number to make it green.
+ *
+ * WHAT MAKES THAT SAFE IS A GUARD, NOT AN ORDERING ARGUMENT -- and the earlier version of this
+ * paragraph got that wrong in a way worth recording. It argued the exposure was nil because
+ * `openRecord` points `attentionReadFiles` at the next record's ledger before seeding anything
+ * from that record's files, so nothing painted for the next record is ever read out of
+ * `preLedgerReadFiles`. That covers the SECOND branch of `markAttentionRead` and never analysed
+ * the first: once B's ledger is published, a late dwell armed under A takes the `attentionReadLedger
+ * !== null` arm and writes A's file names into B's DURABLE per-record ledger, which is not a
+ * between-records window at all and does not wash out on the next paint. So the tracker carries
+ * a generation of its own now (`dwellGenerations`, above `visibleReadTracker`): a dwell whose
+ * stamp is not the record on screen is refused before `markAttentionRead` is reached, which
+ * closes both branches at once and leaves this set genuinely unreachable rather than
+ * unobservable.
+ *
+ * A later slice that adds to either class will not be caught here. That is the gate's edge, and
+ * it is written down rather than left to be discovered from the screen.
+ */
+const closeRecord = (): void => {
+  // THE PENDING BURST BELONGS TO THE RECORD THAT TYPED IT, and it is FLUSHED, never discarded:
+  // every op in there is text the reader actually put on screen and already carries in their undo
+  // history, so dropping it loses their work with nothing on screen to say so. Leaving it is
+  // worse still -- the scheduler's 500ms idle timer would fire after the swap and fold record A's
+  // ops into record B's Store, then POST them there.
+  //
+  // FIRST, before `client` is nulled below, because the flush lands through `client.commitLocal`.
+  //
+  // `setComposing(false)` rather than a bare `flush()`: a flush is a deliberate no-op while
+  // composing (commit-scheduler.ts's gate 4), and the editor that would have sent the
+  // compositionend to drain it is about to be destroyed, so no later call is coming. Clearing the
+  // gate flushes as its own last act. This is the ONE place outside the two compositionstart/
+  // compositionend listeners where this file asserts composition state, and it asserts it about
+  // an editor that is ceasing to exist rather than duplicating mount's authority over a live one.
+  scheduler.setComposing(false);
+  // THE PER-MOUNT TEARDOWNS, run here rather than only at the next mount. `mountEditor` calls
+  // both before it rebuilds, which is right across a REMOUNT and silently wrong across a CLOSE:
+  // between two records there is no next mount yet, so a listener on the destroyed mount's host
+  // would stay armed with nothing to answer to.
+  detachAnchorPreview?.();
+  detachAnchorPreview = null;
+  detachRecordLinks?.();
+  detachRecordLinks = null;
+  editor?.destroy();
+  editor = null;
+  // The mount's own thread doors. Both readers already carry an explicit "pre-mount safety"
+  // else-branch; leaving these pointing at a destroyed mount is what makes a pane gesture take
+  // the dead path INSTEAD of the fallback this code already has for exactly this window.
+  openThreadInMount = null;
+  closeThreadInMount = null;
+  // WHAT THE PANE IS SHOWING BELONGS TO THE RECORD THAT WAS SHOWING IT. `paneStack` can hold a
+  // `{ kind: "thread" | "block", handle }` frame, and a handle is `offset.agent-b64` -- the same
+  // string can be live in two records and will resolve against either. Carried over, the dock
+  // stays open on a frame the next record does not have, or (worse) on one it has as a DIFFERENT
+  // thread; `activeHandle` is the same fact one layer down, and `composer.setThread` would offer
+  // to reply into it.
+  //
+  // THE ROOT SURVIVES, THE FRAMES DO NOT. `showRoot` at the root already showing drops everything
+  // above it, so a reader who navigates with Threads or Changes open keeps the pane they chose
+  // and loses only the per-record frames stacked on it -- each root rebuilds its own contents
+  // from the record now mounted. `rootOf` is null exactly when the stack is already closed.
+  //
+  // INVISIBLE TO THE SYMMETRY GATE, and to the blind class its own comment names: `paneStack` and
+  // `activeHandle` are written by CALLEES (`setPaneStack`, `showThread`), never by `openRecord`
+  // itself, so no `let` sweep over that function's body can see either being acquired.
+  //
+  // Through the one door rather than by assignment, so the shell's occupant and the chrome move
+  // with the state. Safe at this point: `editor` is null two lines above, so `threadActions`
+  // takes its null arm, `paintPane` returns early, and the attribution paint `setPaneStack`
+  // schedules finds `doc()` null and declines.
+  activeHandle = null;
+  editingHandle = null;
+  replyTarget = null;
+  const showingRoot = rootOf(paneStack);
+  setPaneStack(showingRoot === null ? closeStack() : showRoot(paneStack, showingRoot));
+  // The peer-render boundary belongs to the mount it was built from (`mountEditor`'s `liveSync`).
+  // `refresh()` already guards on it, but the compositionend listener reaches it through `?.`
+  // alone -- which over a destroyed editor is a live call, not a skipped one.
+  peerBoundary = null;
+  eventSource?.close();
+  eventSource = null;
+  // AND WHAT THAT STREAM PUT ON THE PAGE. Closing the `EventSource` stops the next frame; it does
+  // nothing about the frames already folded into these four, and every one of them is about the
+  // record just closed. `remoteSelections` is the sharp one: `mountEditor`'s `extraDecorations`
+  // draws it over whatever document is mounted, so record A's peer carets would be painted at
+  // A's offsets into B's prose -- a caret with a name on it, in the wrong text. The roster and
+  // the working claims are the masthead's and the mention menu's, and they would each be a list
+  // of who is in a record the reader has left. B's own stream refills all four within a frame or
+  // two of connecting, which is exactly the window this closes.
+  rosterPresence = [];
+  rosterSeats = [];
+  workingClaims = [];
+  remoteSelections = [];
+  attentionReadLedger = null;
+  attentionReadFiles = preLedgerReadFiles;
+  client = null;
+  // The `alloc` facade refuses while this is null, which is the honest answer in the window
+  // between two records: there is no counter space to mint out of, and the closed record's is
+  // the one answer that must not be given.
+  recordAlloc = null;
+  seatsInRecord.clear();
+  composerDocDir = null;
+  // THE ARRIVAL FEED, WHICH IS THIS TAB'S READING OF ONE RECORD. It dedupes by FILE NAME and file
+  // names collide across records -- `julian.1.json` is in nearly all of them -- so carrying it
+  // over corrupts the next record's Changes surface in both directions: `seedAttentionFromRecord`
+  // offers B's files and every name A already held is refused, dropping B's own arrivals; the
+  // survivors are then joined to B's files by name (`changesLedger`), painting A's seat, claimed
+  // time, activity and thread over B's content, and lighting A's acts in the attribution lane.
+  // Exactly the class `remoteSelections` above is cleared for, on the surface it shows up on
+  // most.
+  arrivals.clear();
+  pendingAttentionThreads.clear();
+  // AND THE STAMPS ON EVERY DWELL THIS RECORD ARMED. `visibleReadTracker` cannot be stopped from
+  // here -- it is page-lifetime and holds no handle this function can reach -- so emptying the
+  // stamps is how a dwell that completes after the swap is refused: `onRead` finds no generation
+  // for its key and declines rather than acknowledging A's files against B's ledger.
+  dwellGenerations.clear();
+  // The two caches derived from the four lists cleared above plus `seatsInRecord`. Recomputed
+  // rather than assigned here, so there is one definition of what a mentionable seat is; with
+  // every input now empty it yields empty, and the masthead is repainted to match. Both calls are
+  // safe with no record open -- neither touches `client` or `editor`.
+  recomputeMentionSeats();
+  paintMastheadPresence();
+  // LAST, so that everything above has already been released when a late answer checks. Any
+  // asynchronous work started under the record just closed compares its captured generation
+  // against this and declines to paint.
+  recordGeneration += 1;
+};
+
+/**
+ * Open one record onto the page's furniture: fetch it, build the Store over it, mount the editor,
+ * and subscribe to its stream.
+ *
+ * Everything in here belongs to ONE record and is built again for the next one. Everything in
+ * `load()` around the call belongs to the PAGE and is built once, whatever record is showing.
+ */
+const openRecord = async (base: string): Promise<void> => {
+  // ONE RECORD, ONE ADDRESS -- AND THIS FUNCTION IS WHERE IT IS WRITTEN DOWN. `connect()` at the
+  // end of this function, `refresh()`, the composer's brief and the record panel all read the
+  // module-scope `recordBase` rather than this argument, and the read ledger is keyed on
+  // `attentionRecord`; all three have to name the same record. This used to REFUSE a `base` that
+  // disagreed with `recordBase`, which made the disagreement loud but left the caller holding the
+  // job of mirroring the value first -- a step every future caller has to remember, and the one
+  // this file could just do. Both are derived here from the single argument instead, so a caller
+  // has nothing left to keep in step and the mismatch is unconstructible rather than merely
+  // reported.
+  recordBase = base;
+  attentionRecord = requireDocumentName(new URL(base).pathname);
+  // WHICH RECORD IS ASKING. Captured before the first await, and compared again by every answer
+  // that arrives late enough for the record to have changed underneath it.
+  const generation = recordGeneration;
   // THE SHELF FETCH AND THE RECORD FETCH RUN CONCURRENTLY, and BOTH are awaited before the
   // first mount (Task 8, closing Task 7's gap). `fetchShelfEntries()` is the same `GET /`
   // roster `composerDocDir` has always needed -- previously fired fire-and-forget
@@ -2231,19 +2671,31 @@ const load = async (): Promise<void> => {
   // this surface already had before this task existed.
   const [shelfEntries, body] = await Promise.all([
     fetchShelfEntries(),
-    fetch(`${BUTLER}/doc`).then((res) => res.json()) as Promise<{ base: unknown; txns: { name: string; content: unknown }[] }>,
+    fetch(`${base}/doc`).then((res) => res.json()) as Promise<{ base: unknown; txns: { name: string; content: unknown }[] }>,
   ]);
-  composerDocDir = shelfEntries?.find((d) => d.name === ATTENTION_RECORD)?.path ?? null;
+  // THE RECORD MAY HAVE LEFT WHILE THIS WAS IN FLIGHT, and from here on every line acquires
+  // something. `closeRecord` bumps the generation as its last act, so a swap during either of
+  // this function's two suspensions lands here -- and without this check the stale call goes on
+  // to assign `client`, mount an editor and open a stream for a record that is no longer on
+  // screen, silently replacing the mount that IS. Nothing has been acquired yet at this point,
+  // so returning releases everything there is to release.
+  if (generation !== recordGeneration) return;
+  composerDocDir = shelfEntries?.find((d) => d.name === attentionRecord)?.path ?? null;
   shelf = shelfEntries === null ? null : shelfFromEntries(shelfEntries);
-  renderRecordTools($("record-tools"), { docDir: composerDocDir, butler: BUTLER });
+  renderRecordTools($("record-tools"), { docDir: composerDocDir, butler: base });
   const files = asFiles(body.txns);
-  attentionReadLedger = await openAttentionReadLedger({
-    record: ATTENTION_RECORD,
+  // THE SECOND SUSPENSION. Opened into a local and only then published, so a swap during the
+  // ledger open leaves nothing of this record's behind to null: `closeRecord` has already run,
+  // and an assignment after it would be an acquisition with no matching release.
+  const ledger = await openAttentionReadLedger({
+    record: attentionRecord,
     reader: AGENT,
     initialFiles: files.map((file) => file.name),
     onError: (error) => console.warn("newsprint: attention read state is tab-local", error),
   });
-  attentionReadFiles = attentionReadLedger.readFiles;
+  if (generation !== recordGeneration) return;
+  attentionReadLedger = ledger;
+  attentionReadFiles = ledger.readFiles;
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
   client.onLostDeletes(reportLostDeletes);
   rememberWorkMandates(files);
@@ -2260,89 +2712,16 @@ const load = async (): Promise<void> => {
   // closed, so this only paints the button.
   paintChanges();
 
-  // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
-  // BEFORE `mountConversation` below ever runs its first `paint()` -- that first `paint()` is
-  // synchronous, inside the `mountConversation` call itself, and reaches `paintPane` (via
-  // `onRepaint`), which calls `renderPane`. `renderPane` (pane.ts) creates its own `#pane-body`
-  // child with `prepend`, precisely so that a composer already mounted here lands AFTER the
-  // body rather than being fought over by two callers appending to the same parent -- see
-  // pane.ts's own `bodyHost` doc comment. Appended once, here, for the whole life of the page;
-  // nothing after this line ever re-appends or replaces it.
-  paneShell = createPaneShell({
-    paneEl: $("pane"),
-    // ESCAPE CLOSES THE PANE, whatever is in it and however deep. The shell used to have to ask
-    // WHO was sitting in the dock and route to that surface's own closer, because each surface
-    // owned its own openness -- and routing wrongly left one of them believing it was still up
-    // while the dock was shut. There is one thing to close now.
-    onClose: () => setPaneStack(closeStack()),
-    onLayoutChange: scheduleConversationLayoutRefresh,
-    restoreFocus: () => {
-      // WHERE THE CARET GOES WHEN THE PANE SHUTS. This used to hunt the rail for the card the
-      // reader opened, so focus landed back on the index entry. The rail is gone and the Comments
-      // list is INSIDE the pane being closed, so there is nothing there to return to -- the
-      // document is where the reader was, and it is where they go back to.
-      return $("editor");
-    },
-  });
-  // FINDING L2 (carried, and deliberately not reasoned away). The old Changes glyph was rendered
-  // and armed at module scope, before `load()` awaited `/doc`, so a click in that window flipped
-  // the flag and painted the ledger while `paneShell` did not yet exist -- `setOccupant` silently
-  // no-opped and the glyph read pressed over a closed dock until a second click.
-  //
-  // The pane buttons are painted by `paintPaneButtons`, which nothing calls before `load()`, so
-  // that window looks closed by construction. THAT IS AN ARGUMENT, NOT A GUARANTEE: it depends on
-  // no future caller painting the buttons earlier, which is exactly the kind of thing a later
-  // slice changes without noticing. So the seat is still claimed the moment the shell comes into
-  // being. `setPaneStack` is idempotent -- re-applying the current stack repaints the header,
-  // the root and the buttons and re-asserts occupancy -- so this costs one transition and cannot
-  // diverge, whether or not the window it guards still exists.
-  setPaneStack(paneStack);
-  $("pane").append(composer.el);
+  // The per-record half of the module-scope `alloc` facade: a fresh counter space, seeded
+  // from THIS record's own filenames.
+  recordAlloc = seatAllocator(AGENT, client.files().map((f) => f.name));
 
-  const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
-  // Task 10: the create-offer surface. Built once, here -- one banner, retargeted per click,
-  // not one built per mount (there is only ever one mount today, but this stays correct if a
-  // future remount ever exists, the same discipline `paneShell` above already follows).
-  const recordLinkOffer = createRecordLinkOfferPresenter($("record-link-offer"));
-  // `location.search` rides onto every row, exactly as it does for the Documents pane and for
-  // record-link navigation below: this page refuses a URL with no `?as=`, so a backlink that
-  // dropped it would be a link to a refusal.
-  const backlinksFoot = createBacklinksFootPresenter($("backlinks-foot-host"), location.search);
   tableOfContents = createTableOfContents({
     editorHost: $("editor"),
     host: $("contents"),
     onNavigate: (heading) => passageHash?.followLink(heading.id),
   });
   figureCaptionDoors = createFigureCaptionDoors({ host: $("editor") });
-  // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
-  // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
-  // the writer's prose -- this surface carries no marginalia organs of its own), while
-  // `decorations: decorationsFor` (Task 3) paints the conversation anchored INSIDE the body,
-  // and the rail paints on mount and repaints on every subsequent doc change. `isBodyBlock`'s
-  // rule is IMPORTED there, not restated: `@zettel/marginalia`'s predicate is the same one
-  // `zettel read` skips the region by, so the two readers of one record cannot drift about
-  // what the document says. The region's own block stays reachable only through
-  // `zettel read --comments`; this hides the block, not the thread anchored inside the body.
-  // Extracted to boot.ts (not inlined here) so a test can call the exact same assembly this
-  // page mounts with -- main.ts itself cannot be imported by a test (fetch/EventSource/
-  // location.search all run at its module top level).
-  // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
-  // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
-  // comment for the full rationale/verification). `client` is captured non-null here (this
-  // closure only runs after `client = new Client(...)` above). Hoisted ABOVE the first editor
-  // mount (Task 9): `mountEditor` below needs `scheduler` to already exist so it can wire
-  // `onCommit` on EVERY mount, not only the first.
-  const scheduler = createCommitScheduler({
-    commitLocal: timestampedCommitLocal((txn, door, time) => {
-      const file = client!.commitLocal(txn, door, time);
-      scheduleAttribution();
-      return file;
-    }),
-    post,
-  });
-  poster = createReliablePoster({ butler: BUTLER, onFailing: setFailing, onHealthy: setHealthy });
-  flushLocalEdits = () => scheduler.flush();
-
   // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
   // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
   // the writer's prose -- this surface carries no marginalia organs of its own), while
@@ -2475,12 +2854,17 @@ const load = async (): Promise<void> => {
       // costs nothing and matches every other accessor this mount closure hands downstream
       // (`editor: () => editor`, `doc: () => editor?.doc ?? null`, etc.).
       shelf: () => shelf,
-      // THE ROUTE THE BUTLER ALREADY SERVES. A full navigation, not a client-side route change --
-      // this page has none, and `/<name>/` is a real page load. `hrefFor` is the SAME path-
-      // builder the Documents pane's own rows use (documents-pane.tsx), so a record-link and a
-      // shelf row agree on what a name's URL is; carrying `location.search` is what keeps `?as=`
-      // (this reader's seat) on the page the click lands on.
-      navigate: (name) => { location.href = hrefFor(name, location.search); },
+      // THE ROUTE THE BUTLER ALREADY SERVES. `baseForRecord` is built from `hrefFor`, the SAME
+      // path-builder the Documents pane's rows use (documents-pane.tsx), so a record-link and a
+      // shelf row agree on what a name's URL is -- and the navigator carries `?as=` (this
+      // reader's seat) onto every URL it pushes, so the page the click lands on is still seated.
+      //
+      // This used to read "A full navigation, not a client-side route change -- this page has
+      // none", and that was true until the navigator existed. `follow` rather than `clicked`
+      // because this caller is a SPAN's handler: the adapter above has already caught the event,
+      // decided the name resolves, and called preventDefault -- there is no event here to weigh,
+      // and no browser default left to fall back to.
+      navigate: (name) => { recordNavigator?.follow(name); },
       offerCreate: (offer) => recordLinkOffer.show(offer),
     });
     editor.onCommit((txn, meta) => {
@@ -2533,6 +2917,266 @@ const load = async (): Promise<void> => {
     });
   };
   mountEditor();
+
+  // Task 10: "Referenced by" -- the corpus's own citations to this record (Task 6's route).
+  // Fired here, after each record's first mount; nothing about the foot depends on the editor
+  // being live (it reads OTHER records, never this one), so it does not block boot the way the
+  // shelf/doc fetch above does. `backlinksFoot.render` (backlinks-foot.ts) is what keeps a
+  // failed fetch from rendering the same empty foot a genuinely uncited record does.
+  //
+  // THE REQUEST FOLLOWS THE SWAP; THE RESPONSE HAS TO BE MADE TO. `fetchBacklinks` reads
+  // `recordBase` late, so a request issued after a navigation asks the right server -- but this
+  // one was issued BEFORE, and `backlinksFoot` is page-lifetime, so without the generation check
+  // record A's citations would paint under record B. There is no handle to release for a fetch
+  // already in flight; declining to paint is the release.
+  void fetchBacklinks().then((rows) => {
+    if (generation !== recordGeneration) return;
+    backlinksFoot.render(rows);
+  });
+
+  // THE STREAM BELONGS TO THE RECORD. Subscribed here rather than by the boot chain that used to
+  // run it (`load().then(connect)`), so that a record swap gets its own `EventSource`:
+  // `closeRecord` hangs the old one up and this opens the next.
+  connect();
+};
+
+/**
+ * The record could not be loaded, said on screen rather than to the console.
+ *
+ * ONE SURFACE FOR BOTH ROUTES. The boot path has rendered this since before the page could
+ * navigate, on the argument that "the one thing the human must not conclude is that the page is
+ * merely slow". A failed SWAP leaves the reader strictly worse off than a failed boot: the editor
+ * has already been destroyed, the stream hung up and `client` nulled by `closeRecord`, so the
+ * page is showing the furniture of a record that is gone. It gets the same notice.
+ */
+const reportRecordLoadFailure = (base: string, err: unknown): void => {
+  // REMEMBERED, NOT ONLY RENDERED. `setFailing` can overwrite this element while the failure is
+  // still true; `setHealthy` puts these words back when the failure that overwrote them ends.
+  recordLoadNotice = {
+    label: "not connected",
+    detail: `could not load the record from ${base} (${err instanceof Error ? err.message : String(err)}). ` +
+    "This page is not editable: nothing typed here could be saved.",
+  };
+  renderStatusNotice($("alarm"), recordLoadNotice);
+  recordLoadFailed = true;
+  document.body.dataset["writes"] = "failing";
+};
+
+/**
+ * A record is on screen again, so the notice from the one that would not load comes down.
+ *
+ * THE HALF THAT WAS MISSING, AND IT IS THE HALF THAT MATTERS. The notice above says "nothing
+ * typed here could be saved" and dims the editor with it -- correct while it is true, and the one
+ * thing this surface must never get wrong once it is not. Before this, only `setHealthy` cleared
+ * either, and `setHealthy` fires on a successful POST drain; so the natural next act after a
+ * failed swap -- clicking another, VALID, shelf row -- mounted a working record under a
+ * not-connected banner and left it there until the reader's first successful write. Right as boot
+ * semantics, where nothing can recover without a reload. Wrong the moment the failure is
+ * recoverable, which is what this slice made it.
+ *
+ * IT WILL NOT TAKE DOWN A BANNER IT DOES NOT OWN, and `setHealthy` observes the mirror of this
+ * rule for the same reason. `setFailing` writes the same element and the same dataset flag for
+ * undelivered writes, which a record loading successfully says nothing about; that one comes down
+ * on the poster's own drain. In the window where both were true the words on screen may be this
+ * failure's while the live one is the poster's -- both mean "your writing is not safe", and the
+ * poster repaints its own text on its next retry two seconds later (`reliable-post.ts` calls
+ * `onFailing` on every attempt, not once per transition).
+ *
+ * NEITHER SIDE CAN STRAND THE PAGE. This lowers `recordLoadFailed` before it consults
+ * `writesFailing`, and `setHealthy` lowers `writesFailing` before it consults `recordLoadFailed`,
+ * so whichever recovery arrives second finds the other flag already down and clears the banner.
+ */
+const clearRecordLoadFailure = (): void => {
+  if (!recordLoadFailed) return;
+  recordLoadFailed = false;
+  recordLoadNotice = null;
+  if (writesFailing) return;
+  renderStatusNotice($("alarm"), null);
+  delete document.body.dataset["writes"];
+};
+
+/**
+ * Take the page from the record it is showing to `name`, without reloading it.
+ *
+ * The whole swap, in the order the two lifetimes demand: close, then open. `closeRecord` flushes
+ * the typing burst that belongs to the record being left BEFORE anything of the next one exists,
+ * which is why this cannot be `openRecord` alone.
+ *
+ * THE SHELF SURVIVES A NAVIGATION, DELIBERATELY. `openRecord` refetches `GET /` today because it
+ * was carved out of `load()` whole; the list it produces is the same list for every record on
+ * this host, so a navigation gets a fresh one for free. What does NOT happen is a refetch driven
+ * by anything else: no polling, no refresh on focus. A record created elsewhere appears on the
+ * next navigation or the next boot, and until then link decorations rank against the list this
+ * page last fetched. Slice 3's autocomplete inherits exactly this and should say so rather than
+ * discovering it.
+ */
+const goToRecord = async (name: string): Promise<void> => {
+  const base = baseForRecord(name);
+  closeRecord();
+  // A SWAP THAT THROWS MUST NOT BE SILENT. Both of the navigator's call paths discard this
+  // promise (`void options.go(name)`), and there is no `unhandledrejection` handler on this page,
+  // so an unguarded rejection here would leave a reader with no editor, no stream and nothing on
+  // screen to say why. A shelf row for a record deleted elsewhere reaches this on a stale list --
+  // and the shelf paragraph in this function's own doc comment is why that list is allowed to be
+  // stale: nothing refetches it between navigations.
+  try {
+    await openRecord(base);
+  } catch (err) {
+    reportRecordLoadFailure(base, err);
+    return;
+  }
+  // A SECOND CLICK MAY HAVE OVERTAKEN THIS ONE, in which case `openRecord` returned without
+  // mounting anything and the page belongs to that later record. `attentionRecord` is assigned by
+  // whichever call ran last, so comparing against it is asking "is this swap still the one on
+  // screen?" -- and the page-level facts below must only be told about the record that is.
+  if (attentionRecord !== name) return;
+  // A RECORD IS ON SCREEN, so the notice left by one that would not load is no longer true. It
+  // says "nothing typed here could be saved" and dims the editor to match, and until this line
+  // the only thing that took either down was the reader's next successful write.
+  clearRecordLoadFailure();
+  // AND THE BOOT LINE WITH IT. A boot whose record would not load leaves `#booting` reading "the
+  // editor did not start" and the rest of the page built around it (see `load()`); this swap is
+  // the editor starting, so the line and the notice come down together rather than the notice
+  // alone contradicting the words beside it. Idempotent -- `hidden` is already true on every
+  // other route here.
+  $("booting").hidden = true;
+  // The front door reopens the record you were last in. Before this slice every visit was a page
+  // load and remembered itself on the way in; a swap has to say so too, or navigating away from
+  // the boot record and closing the tab reopens the one you left.
+  rememberLastRecord(localStorage, attentionRecord);
+  // The shelf's "reading" row moved. `paintDocuments` reads the name off `location.pathname`,
+  // which the navigator has already pushed, so a repaint is the whole of it.
+  paintDocuments();
+};
+
+/**
+ * Build the page, then open the first record onto it.
+ *
+ * These two halves used to be one sequence. What stays here outlives any single record -- the
+ * masthead measure, the pane shell, the composer's element, the surfaces registry, and every
+ * listener on `#editor` and on `document` -- and is built exactly once, however many records this
+ * page goes on to show.
+ */
+const load = async (): Promise<void> => {
+  // Rendered twice on purpose: once immediately so the chrome is on screen while the record
+  // loads, and again once the roster below resolves. The second render is what enables the
+  // copy-paste commands; before it they are visibly disabled rather than wrong.
+  renderRecordTools($("record-tools"), { docDir: null, butler: recordBase });
+  paintAttention();
+  installMastheadMeasure();
+
+  // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
+  // BEFORE `mountConversation` (in `openRecord`) ever runs its first `paint()` -- that first
+  // `paint()` is synchronous, inside the `mountConversation` call itself, and reaches `paintPane` (via
+  // `onRepaint`), which calls `renderPane`. `renderPane` (pane.ts) creates its own `#pane-body`
+  // child with `prepend`, precisely so that a composer already mounted here lands AFTER the
+  // body rather than being fought over by two callers appending to the same parent -- see
+  // pane.ts's own `bodyHost` doc comment. Appended once, here, for the whole life of the page;
+  // nothing after this line ever re-appends or replaces it.
+  paneShell = createPaneShell({
+    paneEl: $("pane"),
+    // ESCAPE CLOSES THE PANE, whatever is in it and however deep. The shell used to have to ask
+    // WHO was sitting in the dock and route to that surface's own closer, because each surface
+    // owned its own openness -- and routing wrongly left one of them believing it was still up
+    // while the dock was shut. There is one thing to close now.
+    onClose: () => setPaneStack(closeStack()),
+    onLayoutChange: scheduleConversationLayoutRefresh,
+    restoreFocus: () => {
+      // WHERE THE CARET GOES WHEN THE PANE SHUTS. This used to hunt the rail for the card the
+      // reader opened, so focus landed back on the index entry. The rail is gone and the Comments
+      // list is INSIDE the pane being closed, so there is nothing there to return to -- the
+      // document is where the reader was, and it is where they go back to.
+      return $("editor");
+    },
+  });
+  // FINDING L2 (carried, and deliberately not reasoned away). The old Changes glyph was rendered
+  // and armed at module scope, before `load()` awaited `/doc`, so a click in that window flipped
+  // the flag and painted the ledger while `paneShell` did not yet exist -- `setOccupant` silently
+  // no-opped and the glyph read pressed over a closed dock until a second click.
+  //
+  // The pane buttons are painted by `paintPaneButtons`, which nothing calls before `load()`, so
+  // that window looks closed by construction. THAT IS AN ARGUMENT, NOT A GUARANTEE: it depends on
+  // no future caller painting the buttons earlier, which is exactly the kind of thing a later
+  // slice changes without noticing. So the seat is still claimed the moment the shell comes into
+  // being. `setPaneStack` is idempotent -- re-applying the current stack repaints the header,
+  // the root and the buttons and re-asserts occupancy -- so this costs one transition and cannot
+  // diverge, whether or not the window it guards still exists.
+  setPaneStack(paneStack);
+  $("pane").append(composer.el);
+
+  poster = createReliablePoster({ butler: () => recordBase, onFailing: setFailing, onHealthy: setHealthy });
+  flushLocalEdits = () => scheduler.flush();
+
+  // THE HISTORY STACK GETS ONE OWNER, and this is where it is born: page furniture, built before
+  // the first record and outliving every one of them. `passage-hash.ts` gave `popstate` up in
+  // Task 1 because it cannot tell whether a popped fragment belongs to the record on screen --
+  // handles are `offset.agent-b64` and the same string is live in two records -- and this is the
+  // half that can, because it is the half that knows what `go` just mounted.
+  //
+  // AND THE CONTROL THAT MAKES IT USABLE. This window has no browser chrome of its own -- no
+  // address bar, no Back button -- so following a record link out of a document was a one-way
+  // trip while the stack was being written perfectly. `history.back()` rather than a name this
+  // page remembers: the stack already knows where the reader came from, and a second memory of it
+  // would be a second answer to disagree with.
+  const backButton = $("go-back");
+  backButton.addEventListener("click", () => { history.back(); });
+  // BOUND TO A LOCAL, NOT TO `recordNavigator`. The module-scope binding is nullable and this
+  // callback would have to answer for a null it can never receive -- it is handed to the object
+  // being built, so it cannot run before that object exists.
+  const nav: RecordNavigator = createRecordNavigator({
+    browser: window,
+    // READ, NEVER CAPTURED: `attentionRecord` is reassigned by every `openRecord`, and a pop
+    // compares against what is mounted NOW, not what was mounted when this was built.
+    mounted: () => attentionRecord,
+    go: goToRecord,
+    // WRAPPED, NOT PASSED. `requestPassageRestore` is a `let` that `load()` reassigns further
+    // down; handing the function itself over here would pin this to the value it holds at this
+    // line, which is the pre-`passageArrival` stand-in.
+    restorePassage: (handle) => { requestPassageRestore(handle); },
+    // THE PROTOCOL BETWEEN THE TWO OWNERS. A traversal across a fragment fires `popstate` AND
+    // `hashchange`; this page hears the first here and the second in `passage-hash.ts`, and
+    // arming it is what stops one traversal being acted on twice.
+    suppressNextHashChange: (handle) => { passageHash?.suppressNextHashChange(handle); },
+    historyMoved: () => { backButton.hidden = !nav.canGoBack(); },
+  });
+  recordNavigator = nav;
+  nav.start();
+  // DEFENCE IN DEPTH, NOT A DISAGREEMENT THIS CAN RESOLVE. `start()` has just set the navigator's
+  // floor to the depth of the entry it is standing on, so `canGoBack()` is `false` here by
+  // construction and this can only ever re-assert the `hidden` index.html already ships. It stays
+  // because the two facts it reconciles -- what the markup says and what the navigator says -- are
+  // written down in different files, and a later slice that gives `start()` any other opening
+  // position should find the paint already here rather than have to notice it is missing.
+  backButton.hidden = !nav.canGoBack();
+
+  // A BOOT THAT CANNOT OPEN ITS RECORD MUST STILL FINISH BUILDING THE PAGE.
+  //
+  // Everything below this line is FURNITURE -- the fold, the passage machinery, the attribution
+  // painter, the surface registration, the image ingest, and every composition/blur/
+  // selectionchange/keydown listener on `#editor`. An unguarded throw here skipped all of it and
+  // left `load()`'s outer `.catch` to paint a notice over a half-built page. That was survivable
+  // while a record swap meant a page load, because the page had no way to reach a second record
+  // without rebuilding itself. It is not survivable now: `#shelf-link`'s listener is registered
+  // at module scope and `openDocuments` runs its own fetches, so after a failed boot a reader can
+  // open the shelf, click a row, and `goToRecord` will mount an editor onto a page that has none
+  // of the above -- an editable document with no fold, no passages, no attribution, no image
+  // ingest and no keyboard, under a `#booting` line still saying the editor did not start.
+  //
+  // So the failure is REPORTED and the build continues. `openRecord` is the one call here that
+  // acquires a record; the rest acquire nothing from it and are null-safe with none mounted (the
+  // whole page/record split rests on that), so the reader gets a working shell and a shelf they
+  // can navigate out of.
+  let recordOpened = true;
+  try {
+    await openRecord(recordBase);
+  } catch (err) {
+    recordOpened = false;
+    reportRecordLoadFailure(recordBase, err);
+    // The same correction the outer `.catch` makes, made here because that catch no longer runs
+    // for this failure: "loading the editor…" forever is its own quiet lie.
+    renderStatusText($("booting"), "the editor did not start.");
+  }
+
   const removedPassageHost = document.createElement("div");
   removedPassageHost.className = "removed-passage-arrival";
   removedPassageHost.hidden = true;
@@ -2589,7 +3233,7 @@ const load = async (): Promise<void> => {
   const imageUploads = createImageUploadPresenter($("image-uploads"));
   installImageIngest({
     host: $("editor"),
-    butler: BUTLER,
+    butler: () => recordBase,
     getInsertionAnchor: (event) => {
       const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-z]") : null;
       const targetKey = target?.dataset["z"];
@@ -2597,9 +3241,23 @@ const load = async (): Promise<void> => {
       const range = editor?.selectionOffsets() ?? null;
       return range === null || editor === null ? undefined : blockKeyAt(editor.doc, Math.max(range.from, range.to)) ?? undefined;
     },
+    // THE GESTURE BELONGS TO THE RECORD IT WAS MADE IN. Stamped when the paste or drop is
+    // accepted, checked below when the upload finally resolves.
+    gesture: () => recordGeneration,
     onPending: imageUploads.pending,
     onSettled: imageUploads.settled,
-    onInsert: (image, alt, afterBlock) => {
+    onInsert: (image, alt, afterBlock, gesture) => {
+      // A LATE UPLOAD KNOWS. `writer` is deliberately not nulled by `closeRecord` and its own
+      // `editorReady: () => editor !== null` is NOT the guard for this: after a navigation has
+      // COMPLETED that predicate is true again -- for B's editor -- so there is no refusal to
+      // fall back on, and this line would mint a transaction in record B carrying an asset
+      // uploaded into record A, `![](assets/<sha>...)` pointing at bytes B does not hold. Paste a
+      // large image and click a shelf row while it uploads. Throwing rather than returning: the
+      // ingest queue collects it and reports it through `onError` below, so a paste that did not
+      // land says so instead of vanishing.
+      if (gesture !== recordGeneration) {
+        throw new Error("the record changed while this image was uploading, so it was not added");
+      }
       const insertedBlock = writer!.image(image.path, alt, afterBlock);
       requestAnimationFrame(() => {
         $("editor").querySelector<HTMLElement>(`[data-z="${CSS.escape(insertedBlock)}"]`)
@@ -2610,13 +3268,6 @@ const load = async (): Promise<void> => {
     onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
   });
   installImageZoom($("editor"));
-
-  // Task 10: "Referenced by" -- the corpus's own citations to this record (Task 6's route).
-  // Fired once, here, after the first mount; nothing about the foot depends on the editor
-  // being live (it reads OTHER records, never this one), so it does not block boot the way the
-  // shelf/doc fetch above does. `backlinksFoot.render` (backlinks-foot.ts) is what keeps a
-  // failed fetch from rendering the same empty foot a genuinely uncited record does.
-  void fetchBacklinks().then((rows) => backlinksFoot.render(rows));
 
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open
@@ -2740,12 +3391,22 @@ const load = async (): Promise<void> => {
   // THE SURFACE IS NOW LIVE, and only now does the page stop saying it is loading.
   //
   // index.html ships NO `contenteditable` (see the comment there): the attribute is set by
-  // `mount()` above, which is the instant this element becomes the model's. Everything between
-  // that call and this line -- the scheduler, `onCommit`, the composition and blur listeners --
-  // runs in the SAME synchronous block, with no await and no yield, so the browser cannot
-  // deliver a keystroke into the gap. "Editable" and "wired to the record" are therefore one
-  // event-loop turn, not two, which is the property that makes the attribute an honest promise.
-  $("booting").hidden = true;
+  // `mount()`, inside `openRecord`'s `mountEditor`, which is the instant this element becomes
+  // the model's. Everything between that call and this line -- `onCommit`, the composition and
+  // blur listeners -- still runs in ONE event-loop turn, so the browser cannot deliver a
+  // keystroke into the gap. "Editable" and "wired to the record" are therefore one turn, not
+  // two, which is the property that makes the attribute an honest promise.
+  //
+  // It is one turn across the `await openRecord(...)` above, not despite it. `openRecord` settles
+  // in the same synchronous run as the mount -- its last `await` is the ledger open, well before
+  // it mounts -- so resuming here is queued as a MICROTASK, and the microtask queue drains before
+  // the browser runs the next task. Input events are tasks. Nothing the reader does can land
+  // between the mount and these listeners. (This used to be the stronger and simpler "no await
+  // and no yield" -- one synchronous block -- which the page/record split ended.)
+  // NOT OVER A FAILED BOOT: the line is saying "the editor did not start", which is true and is
+  // the only thing on screen that says so. It comes down when a record actually opens, which is
+  // `goToRecord`'s job.
+  if (recordOpened) $("booting").hidden = true;
   settled();
 
   // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2, and the
@@ -2812,23 +3473,18 @@ const load = async (): Promise<void> => {
   });
   passageHash.start();
 
-  // The front door's redirect reads this on the NEXT visit to `/`. Last, because every refusal
-  // above throws before reaching here -- a boot that did not finish mounting must not be
-  // remembered as the record to reopen.
-  rememberLastRecord(localStorage, ATTENTION_RECORD);
+  // The front door's redirect reads this on the NEXT visit to `/`. Last, because every OTHER
+  // refusal above throws before reaching here -- and conditional on `recordOpened`, because the
+  // one refusal that no longer throws is the one this must not remember: a record that would not
+  // load is the worst possible answer to "which record should the front door reopen?".
+  if (recordOpened) rememberLastRecord(localStorage, attentionRecord);
 };
 
 // A bootstrap failure gets the SAME visible surface rather than a blank page and a console
 // line: if the record cannot be loaded there is no editor to type into, and the one thing the
 // human must not conclude is that the page is merely slow.
-void load().then(connect).catch((err: unknown) => {
-  const el = $("alarm");
-  renderStatusNotice(el, {
-    label: "not connected",
-    detail: `could not load the record from ${BUTLER} (${err instanceof Error ? err.message : String(err)}). ` +
-    "This page is not editable: nothing typed here could be saved.",
-  });
-  document.body.dataset["writes"] = "failing";
+void load().catch((err: unknown) => {
+  reportRecordLoadFailure(recordBase, err);
   // `mount()` was never reached, so the editor is still not editable -- which is now the whole
   // point rather than an accident. The boot notice stays on screen, correcting itself, because
   // "loading the editor…" forever is its own quiet lie.

@@ -10,6 +10,31 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.65.0 — A way back
+
+- **Opening a record from the shelf or from a `[[link]]` no longer reloads the page.** Clicking a
+  shelf row, or a record link in a document, swaps the document in place: the page around it is
+  not rebuilt and your seat is unchanged, and the live connection is re-established for the new
+  record without a reload. Middle-click, cmd-click and "open in new tab" are untouched — the rows
+  were always real links and still are. A "Referenced by" citation at the foot of a document is
+  still a plain link and still loads the page afresh.
+- **A back control appears in the masthead once you have followed something.** The editor window
+  has no browser chrome of its own, so until now following a link out of a document was a one-way
+  trip. It is hidden whenever there is nowhere to go.
+- Going back across records no longer restores the previous record's passage into the new one. A
+  passage handle is not unique between records, so the old behaviour could scroll you to a
+  paragraph that resolved perfectly and was the wrong one.
+- A record that fails to load says so, and the notice now comes down when the next record opens.
+  It used to stay up — with the editor dimmed and the page claiming nothing you typed could be
+  saved — over a perfectly working record, until your first successful write.
+- A first record that will not load no longer costs you the rest of the page. The shelf, the fold,
+  the passage machinery, the image ingest and the editor's keyboard are all built anyway, so the
+  next record you click is a working one rather than a document mounted onto a half-built page.
+- Navigating away no longer carries the record you left into the one you arrive in. A thread frame
+  open in the pane, an image still uploading, a change scrolling past on its way to being marked
+  read, and a peer's transaction arriving while you click: each of these belongs to the record it
+  started in, and each is now declined rather than folded into the next one.
+
 ## 0.64.0 — The doorbell says whether you can answer
 
 - `zettel watch` now tells you when the seat it holds cannot write to the record it is watching.

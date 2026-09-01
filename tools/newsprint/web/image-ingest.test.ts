@@ -64,7 +64,7 @@ describe("browser image ingestion", () => {
     });
     installImageIngest({
       host,
-      butler: "http://butler.test",
+      butler: () => "http://butler.test",
       fetch: fetchMock,
       getInsertionAnchor: () => "original-block",
       onPending: (image) => pending.push(`${image.id}:${image.alt}`),
@@ -103,7 +103,7 @@ describe("browser image ingestion", () => {
     });
     installImageIngest({
       host,
-      butler: "http://butler.test",
+      butler: () => "http://butler.test",
       fetch: fetchMock,
       onInsert: (_image, alt) => { inserted.push(alt); finish(); },
       onError: (error) => { throw error; },

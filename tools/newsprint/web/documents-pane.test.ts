@@ -112,6 +112,7 @@ const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => 
   ...(over.error === undefined ? {} : { error: over.error }),
   ...(over.arrangementError === undefined ? {} : { arrangementError: over.arrangementError }),
   ...(over.now === undefined ? {} : { now: over.now }),
+  ...(over.onNavigate === undefined ? {} : { onNavigate: over.onNavigate }),
 });
 
 /** A left pane with something already in it, because that is what the real one has. */
@@ -947,5 +948,76 @@ describe("main.ts's arrangement wiring", () => {
     expect(open).toMatch(/shelfArrangementError = undefined;/);
     expect(open).toMatch(/shelfGroups = \[\];/);
     expect(open).toMatch(/shelfUnreadable = \[\];/);
+  });
+});
+
+// THE WIRING, TESTED WHERE IT CAN ACTUALLY BREAK.
+//
+// `navigator.test.ts` drives `clicked` with a bare `MouseEvent` it constructs itself, which
+// proves the DECISION and nothing about the DELIVERY. Between that unit and a reader's finger sit
+// a prop on `DocumentsPaneState`, a spread into `Row`, and an `onClick` on the anchor -- and a
+// dropped spread or a renamed prop would leave every existing test green while no click ever
+// reached the navigator again. These render a real anchor and click it.
+describe("a row's click reaches the page, without the anchor stopping being an anchor", () => {
+  const rowFor = (host: HTMLElement, name: string): HTMLAnchorElement =>
+    host.querySelector<HTMLAnchorElement>(`a.documents-row[data-document-name="${name}"]`)!;
+
+  test("a plain click is handed to onNavigate, with the row's name", () => {
+    const taken: { name: string; prevented: boolean }[] = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderDocumentsPane(host, stateOf({
+      search: "?as=julian",
+      onNavigate: (event, name) => {
+        event.preventDefault();
+        taken.push({ name, prevented: event.defaultPrevented });
+        return true;
+      },
+    }));
+
+    const row = rowFor(host, "roadmap");
+    // THE ELEMENT IS STILL AN ANCHOR WITH A REAL href -- asserted here rather than assumed,
+    // because "intercept the event" is only safe while that stays true.
+    expect(row.getAttribute("href")).toBe("/roadmap/?as=julian");
+    act(() => { row.dispatchEvent(new MouseEvent("click", { button: 0, bubbles: true, cancelable: true })); });
+
+    expect(taken).toEqual([{ name: "roadmap", prevented: true }]);
+    host.remove();
+  });
+
+  // THE HALF THAT BREAKS SILENTLY, at this layer too. The pane must hand the EVENT over intact --
+  // an `onClick` that dropped it, or called `preventDefault` of its own before asking, would make
+  // every modified click un-modifiable no matter how carefully `isPlainClick` weighs it.
+  test.each([
+    ["meta", { metaKey: true }],
+    ["shift", { shiftKey: true }],
+    ["middle button", { button: 1 }],
+  ])("a %s click arrives with its modifier intact and the browser keeps the navigation", (_label, over) => {
+    let seen: MouseEvent | null = null;
+    const host = document.createElement("div");
+    document.body.append(host);
+    // The real handler: `main.ts` passes the navigator's own `clicked`, which declines these.
+    renderDocumentsPane(host, stateOf({
+      onNavigate: (event) => { seen = event; return false; },
+    }));
+
+    const event = new MouseEvent("click", { button: 0, bubbles: true, cancelable: true, ...over });
+    act(() => { rowFor(host, "roadmap").dispatchEvent(event); });
+
+    expect(seen, "the pane must hand the event over, not a synthesised stand-in").toBe(event);
+    expect(event.defaultPrevented, "declined means the browser follows the href").toBe(false);
+    host.remove();
+  });
+
+  test("with no onNavigate the row behaves exactly as it did before the navigator existed", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderDocumentsPane(host, stateOf({ search: "?as=julian" }));
+
+    const event = new MouseEvent("click", { button: 0, bubbles: true, cancelable: true });
+    act(() => { rowFor(host, "roadmap").dispatchEvent(event); });
+
+    expect(event.defaultPrevented, "nothing intercepts it; the browser follows the href").toBe(false);
+    host.remove();
   });
 });

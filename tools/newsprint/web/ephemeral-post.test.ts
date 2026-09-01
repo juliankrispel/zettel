@@ -6,7 +6,7 @@ const settle = () => new Promise((r) => { setTimeout(r, 0); });
 test("a refused presence post is warned about, naming the status and the path", async () => {
   const warnings: string[] = [];
   const post = createEphemeralPost({
-    butler: "http://butler.test",
+    butler: () => "http://butler.test",
     fetch: async () => new Response("{}", { status: 400 }),
     warn: (m) => warnings.push(m),
   });
@@ -20,7 +20,7 @@ test("a refused presence post is warned about, naming the status and the path", 
 test("a successful presence post says nothing", async () => {
   const warnings: string[] = [];
   const post = createEphemeralPost({
-    butler: "http://butler.test",
+    butler: () => "http://butler.test",
     fetch: async () => new Response("{\"ok\":true}", { status: 200 }),
     warn: (m) => warnings.push(m),
   });
@@ -35,7 +35,7 @@ test("a successful presence post says nothing", async () => {
 test("a transport failure stays quiet -- it is self-correcting, unlike a refusal", async () => {
   const warnings: string[] = [];
   const post = createEphemeralPost({
-    butler: "http://butler.test",
+    butler: () => "http://butler.test",
     fetch: async () => { throw new TypeError("Failed to fetch"); },
     warn: (m) => warnings.push(m),
   });
@@ -46,7 +46,7 @@ test("a transport failure stays quiet -- it is self-correcting, unlike a refusal
 
 test("a rejected post never throws into the caller's gesture", async () => {
   const post = createEphemeralPost({
-    butler: "http://butler.test",
+    butler: () => "http://butler.test",
     fetch: async () => { throw new TypeError("Failed to fetch"); },
     warn: () => {},
   });

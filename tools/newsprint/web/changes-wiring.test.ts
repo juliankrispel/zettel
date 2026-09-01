@@ -662,7 +662,11 @@ describe("the masthead dot answers on boot, before anything arrives", () => {
   // the arrival log is seeded, not merely construct it.
   test("load() paints the changes state once the ledger has hydrated", () => {
     const main = codeOf(read("main.ts"));
-    const boot = /attentionReadFiles = attentionReadLedger\.readFiles;[\s\S]*?paneShell = createPaneShell/.exec(main)?.[0] ?? "";
+    // The anchor is the HYDRATION, not the expression that supplies it: the ledger is opened into
+    // a local now and published only after a generation check (a swap during the open must leave
+    // nothing behind), so the right-hand side is no longer `attentionReadLedger`. What this gate
+    // is about -- that the painter runs after the read set is live -- is unchanged.
+    const boot = /attentionReadFiles = \w+\.readFiles;[\s\S]*?paneShell = createPaneShell/.exec(main)?.[0] ?? "";
 
     expect(boot, "the boot sequence must be findable in main.ts").not.toBe("");
     expect(boot).toMatch(/seedAttentionFromRecord\(/);
@@ -689,13 +693,26 @@ test("the reader's read set is handed out as a ReadonlySet", () => {
   expect(main).toMatch(/let attentionReadFiles: ReadonlySet<string> = preLedgerReadFiles;/);
   expect(main, "no reader may mutate the shared set").not.toMatch(/attentionReadFiles\.(add|delete|clear)\(/);
 
-  // FOUR sanctioned mentions of the mutable handle, and THE COUNT IS THE GATE: its declaration,
-  // the hand-over that types it readonly for everyone else, and the two reads/writes inside
-  // `markAttentionRead`, which is the only writer. A fifth means someone found a second hand.
-  expect([...main.matchAll(/preLedgerReadFiles/g)].length).toBe(4);
+  // FIVE sanctioned mentions of the mutable handle, and THE COUNT IS THE GATE: its declaration,
+  // the hand-over that types it readonly for everyone else, the two reads/writes inside
+  // `markAttentionRead`, which is the only writer, and the hand-BACK in `closeRecord`. A sixth
+  // means someone found a second hand.
+  //
+  // The hand-back is the fifth as of the page/record split (2026-09-01): the page now outlives
+  // the record it is showing, so closing a record has to put `attentionReadFiles` back on the
+  // pre-ledger set it started on rather than leave it pointing at the closed record's durable
+  // one. It is the exact inverse of the hand-over, and it is confined below the same way the
+  // writer is -- which is what keeps this a count of SANCTIONED hands rather than a number that
+  // gets raised whenever it goes red.
+  expect([...main.matchAll(/preLedgerReadFiles/g)].length).toBe(5);
   const writer = /const markAttentionRead = [\s\S]*?\n};/.exec(main)?.[0] ?? "";
   expect(writer, "markAttentionRead must be findable").not.toBe("");
   expect([...writer.matchAll(/preLedgerReadFiles/g)].length).toBe(2);
+  const closer = /const closeRecord = \(\): void => \{[\s\S]*?\n};/.exec(main)?.[0] ?? "";
+  expect(closer, "closeRecord must be findable").not.toBe("");
+  expect([...closer.matchAll(/preLedgerReadFiles/g)].length, "the hand-back, and only the hand-back").toBe(1);
+  expect(closer, "the hand-back restores the readonly view; it never mutates the set")
+    .toMatch(/attentionReadFiles = preLedgerReadFiles;/);
 });
 
 // MINORS 3 + 4 (review). The lane click, which `main.ts` alone can run and no test can import.

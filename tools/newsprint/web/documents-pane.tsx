@@ -64,6 +64,22 @@ export interface DocumentsPaneState {
    * `arrangement` hook is the ordinary way to reach this, not an exotic one.
    */
   readonly arrangementError?: string;
+  /**
+   * Handed the click and the name; returns true when it took the navigation. False leaves it to
+   * the browser, which is what a cmd/middle/shift click must get.
+   *
+   * THE PANE DISCARDS THE BOOLEAN, and that is said here rather than left to be discovered.
+   * `Row`'s handler calls this for its effect only. The return is not how a taken navigation is
+   * expressed to the browser -- `preventDefault()` is, and the implementation
+   * (`navigator.ts`'s `clicked`) calls it itself before returning true. A handler that returns
+   * true without preventing the default gets BOTH a swap and a page load, and nothing here can
+   * save it; a handler that declines simply does neither and the anchor works as an anchor.
+   * The boolean is for a caller that has its own default to suppress, which this pane has not.
+   *
+   * ABSENT IS A REAL STATE, and it is the pre-navigator behaviour: the row is still an `<a href>`
+   * and the browser still follows it. Every test in this directory builds state without this.
+   */
+  readonly onNavigate?: (event: MouseEvent, name: string) => boolean;
 }
 
 /** Which reading of the shelf is showing. A view owns its ordering, at every depth. */
@@ -103,7 +119,7 @@ export const hrefFor = (name: string, search: string): string => {
   return `${path}${search}`;
 };
 
-const Row = ({ doc, current, search, id, active, filtered, age, onPoint }: {
+const Row = ({ doc, current, search, id, active, filtered, age, onPoint, onNavigate }: {
   readonly doc: ShelfDocument;
   /** Already formatted by the caller, which is where `now` lives. "" when the server said nothing. */
   readonly age: string;
@@ -131,6 +147,20 @@ const Row = ({ doc, current, search, id, active, filtered, age, onPoint }: {
    * that lists the same documents has to do the same thing.
    */
   readonly search: string;
+  /**
+   * The page's chance to swap the record in place instead of reloading. See
+   * `DocumentsPaneState.onNavigate`.
+   *
+   * THE ELEMENT IS UNTOUCHED. The rule this pane already argues -- that a `<button>` throws away
+   * middle-click, cmd-click, "open in new tab", the status-bar preview and the browser's own
+   * history -- is about which ELEMENT a row is. This is a listener on the same anchor, and it
+   * declines every click it is not entitled to (navigator.ts's `isPlainClick`).
+   *
+   * CALLED FOR ITS EFFECT; THE RETURN IS DROPPED. See `DocumentsPaneState.onNavigate` -- the
+   * handler suppresses the browser's default itself, so there is nothing left here to do with
+   * the answer.
+   */
+  readonly onNavigate?: (event: MouseEvent, name: string) => boolean;
 }) => {
   // `title` carries the provenance the name deliberately drops. A short name is short because the
   // shelf could tell the documents apart with it, which is not the same as a reader being able to.
@@ -163,6 +193,7 @@ const Row = ({ doc, current, search, id, active, filtered, age, onPoint }: {
       aria-selected={active}
       data-document-name={doc.name}
       onMouseEnter={onPoint}
+      onClick={(event: MouseEvent) => { onNavigate?.(event, doc.name); }}
     >
       <span className="documents-row-name">{doc.name}</span>
       {age !== "" && <span className="documents-row-age">{age}</span>}
@@ -386,6 +417,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       filtered={filtered}
       age={shelfAge(doc.active, state.now)}
       onPoint={() => setPointedName(doc.name)}
+      {...(state.onNavigate === undefined ? {} : { onNavigate: state.onNavigate })}
     />;
   };
 

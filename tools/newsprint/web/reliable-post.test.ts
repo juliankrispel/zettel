@@ -7,7 +7,7 @@ import { createReliablePoster } from "./reliable-post.ts";
 test("flushForUnload sends still-pending writes through sendBeacon", () => {
   const beacons: { url: string; data: BodyInit }[] = [];
   const poster = createReliablePoster({
-    butler: "http://127.0.0.1:4321",
+    butler: () => "http://127.0.0.1:4321",
     fetch: async () => new Promise<Response>(() => {}),
     sendBeacon: (url, data) => {
       beacons.push({ url, data });
@@ -34,7 +34,7 @@ test("flushForUnload stops at the first rejected beacon and keeps that write que
   // reddening this gate. The bound converts the hang into a fast, named failure.
   let rejections = 0;
   const poster = createReliablePoster({
-    butler: "http://127.0.0.1:4321",
+    butler: () => "http://127.0.0.1:4321",
     fetch: async () => new Promise<Response>(() => {}),
     sendBeacon: () => {
       if (++rejections > 10) throw new Error("flushForUnload kept beaconing past a rejection — it must stop at the first");

@@ -22,12 +22,40 @@ export interface PendingImage {
 
 export interface ImageIngestOptions {
   readonly host: HTMLElement;
-  readonly butler: string;
+  /**
+   * The record server an upload's bytes go to, ASKED PER UPLOAD and never captured.
+   *
+   * This listener is installed once, on `#editor`, for the life of the page -- the element
+   * survives a record swap and so does the listener. A base captured at install would put every
+   * later paste's asset in the record the page booted in, and then insert a `![](...)` pointing
+   * at it from a record that does not hold it.
+   *
+   * PER UPLOAD IS NOT PER GESTURE, and the difference is visible. This is read inside the loop
+   * below, after each preceding upload has already awaited, so a multi-image paste that straddles
+   * a navigation puts image 1 in the record it was pasted into and image 2 in the record the
+   * reader has moved to. Asking once per gesture would be worse -- it would upload every later
+   * image into a record the reader has left -- so the ask stays here, and what keeps the RECORD
+   * honest is `gesture` below: an insert is only minted while the record the gesture was made in
+   * is still the record on screen, whichever server the bytes went to.
+   */
+  readonly butler: () => string;
   readonly fetch?: typeof globalThis.fetch;
   getInsertionAnchor?(event: ClipboardEvent | DragEvent): string | undefined;
+  /**
+   * WHICH RECORD THIS GESTURE WAS MADE IN -- an opaque stamp, read ONCE when the drop or paste is
+   * accepted and handed back to `onInsert` for every image in that gesture.
+   *
+   * A host whose page shows one record for its whole life has nothing to stamp and omits this.
+   * A host whose page can swap records under a gesture in flight needs it: the uploads are
+   * asynchronous, the insert is not, and without a stamp `onInsert` cannot tell an image pasted
+   * into the record on screen from one pasted into the record before it. Absent, `onInsert`
+   * receives `undefined` -- which a host that supplies a stamp will not match, so forgetting to
+   * pass it refuses inserts loudly rather than accepting them silently.
+   */
+  gesture?(): number;
   onPending?(image: PendingImage): void;
   onSettled?(id: string): void;
-  onInsert(image: StoredImage, alt: string, afterBlock?: string): string | void | Promise<string | void>;
+  onInsert(image: StoredImage, alt: string, afterBlock?: string, gesture?: number): string | void | Promise<string | void>;
   onError(error: Error): void;
 }
 
@@ -107,13 +135,16 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
   const enqueueBlobs = (images: readonly { blob: Blob; alt: string }[], event: ClipboardEvent | DragEvent): void => {
     const queued = images.map((image) => pendingBlob(image.blob, image.alt));
     const initialAnchor = options.getInsertionAnchor?.(event);
+    // Read HERE, with the anchor, and for the same reason: both are facts about the moment the
+    // gesture was made, and neither survives being asked again from inside the queue.
+    const gesture = options.gesture?.();
     queue = queue.then(async () => {
       const errors: unknown[] = [];
       let insertionAnchor = initialAnchor;
       for (const image of queued) {
         try {
-          const stored = await uploadImage(options.butler, image.blob, fetchImpl);
-          const insertedBlock = await options.onInsert(stored, image.alt, insertionAnchor);
+          const stored = await uploadImage(options.butler(), image.blob, fetchImpl);
+          const insertedBlock = await options.onInsert(stored, image.alt, insertionAnchor, gesture);
           if (typeof insertedBlock === "string") insertionAnchor = insertedBlock;
         } catch (error) {
           errors.push(error);
@@ -135,6 +166,7 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
       return image;
     });
     const initialAnchor = options.getInsertionAnchor?.(event);
+    const gesture = options.gesture?.();
     queue = queue.then(async () => {
       const errors: unknown[] = [];
       let insertionAnchor = initialAnchor;
@@ -143,8 +175,8 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
           const response = await fetchImpl(source.src);
           if (!response.ok) throw new Error(`could not read pasted image (${response.status})`);
           const blob = await response.blob();
-          const stored = await uploadImage(options.butler, blob, fetchImpl);
-          const insertedBlock = await options.onInsert(stored, source.alt, insertionAnchor);
+          const stored = await uploadImage(options.butler(), blob, fetchImpl);
+          const insertedBlock = await options.onInsert(stored, source.alt, insertionAnchor, gesture);
           if (typeof insertedBlock === "string") insertionAnchor = insertedBlock;
         } catch (error) {
           errors.push(error);
