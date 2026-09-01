@@ -231,6 +231,14 @@ export interface NavigatorOptions {
   readonly go: (name: string) => Promise<void>;
   /** A fragment that belongs to the mounted record, to be restored after the swap. */
   readonly restorePassage: (handle: string) => void;
+  /**
+   * Arm the passage coordinator's hashchange guard (ruling R4, Task 1).
+   * THE OTHER HALF OF OWNING `popstate`. A traversal to a same-document entry with a different
+   * fragment fires BOTH `popstate` and `hashchange`. This navigator hears the first; the second
+   * still lands in `passage-hash.ts`, and unarmed it reads there as a fresh arrival and gets
+   * acted on twice. Wired to `PassageHashCoordinator.suppressNextHashChange`.
+   */
+  readonly suppressNextHashChange: (handle: string | null) => void;
 }
 export interface RecordNavigator {
   /** For an ANCHOR's click handler. Returns true when we took it; false leaves it to the browser. */
@@ -270,15 +278,17 @@ const clickOn = (over: Partial<MouseEvent> = {}): MouseEvent =>
 const harness = () => {
   const went: string[] = [];
   const restored: string[] = [];
+  const armed: (string | null)[] = [];
   let mounted = "meki";
   const nav = createRecordNavigator({
     browser: window,
     mounted: () => mounted,
     go: async (name) => { went.push(name); mounted = name; },
     restorePassage: (h) => { restored.push(h); },
+    suppressNextHashChange: (h) => { armed.push(h); },
   });
   nav.start();
-  return { nav, went, restored, mountedNow: () => mounted };
+  return { nav, went, restored, armed, mountedNow: () => mounted };
 };
 
 test("a plain left-click is handled here, and the page is not asked to reload", () => {
@@ -350,6 +360,18 @@ test("a popstate naming the mounted record restores in place, without swapping",
   h.nav.destroy();
 });
 
+// THE PROTOCOL BETWEEN THE TWO OWNERS (ruling R4). Task 1 took `popstate` away from
+// `passage-hash.ts` but the paired `hashchange` still lands there, and unarmed it is read as a
+// fresh arrival and acted on twice.
+test("taking a popstate arms the passage coordinator against the hashchange that follows it", () => {
+  window.history.replaceState({ record: "meki" }, "", "/meki/?as=julian#7.anVsaWFu");
+  const h = harness();
+  window.dispatchEvent(new PopStateEvent("popstate", { state: { record: "meki" } }));
+  expect(h.armed, "the guard is armed with the fragment the traversal landed on")
+    .toEqual(["7.anVsaWFu"]);
+  h.nav.destroy();
+});
+
 test("canGoBack is false at the start of a session and true after a navigation", () => {
   const h = harness();
   expect(h.nav.canGoBack()).toBe(false);
@@ -407,6 +429,9 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
   const onPopState = (event: PopStateEvent): void => {
     const state = event.state as NavState | null;
     depth = Math.max(0, depth - 1);
+    // ARM THE GUARD FIRST. The paired `hashchange` is already on its way; if it lands unarmed,
+    // `passage-hash.ts` reads it as a fresh arrival and the passage is acted on twice.
+    options.suppressNextHashChange(fragmentOf(options.browser));
     const target = state?.record ?? null;
     if (target === null || target === options.mounted()) {
       const handle = fragmentOf(options.browser);
