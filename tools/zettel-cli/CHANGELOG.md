@@ -16,10 +16,16 @@ now does what its help already said — visible bug fixes included. When in doub
   a heading is a group, a deeper heading a subgroup, and a `[[link]]` beneath one is a member.
   It is committed with the records it organises, so a clone arrives with the structure — and a
   record can sit in two groups, because it is linked from both.
-- The shelf has three views — **Arrangement**, **Activity**, **Folder** — and each owns its
-  ordering completely. Arrangement is the default where a shelf record exists; without one the
-  shelf is exactly what it was.
+- The shelf has three views — **Arrangement**, **Activity**, **Folder**. Arrangement keeps the
+  record's own order and adds none of its own: groups as the shelf record lists them, members in
+  the order they are linked, at every depth. Below them **Unfiled** is ordered by activity, like
+  the Activity view — nobody put those rows anywhere. Arrangement becomes the default as soon as
+  a shelf record yields a group, or exists and will not load; a shelf record with no headings in
+  it yet yields neither, and leaves the shelf opening on Activity as before.
 - A member that names nothing, or names two records, is **shown as such** rather than dropped.
+- An arrangement that could not be READ says so, in a sentence. An older server that has no
+  arrangement to serve, or one that cannot be reached, is a different fact from a shelf nobody
+  has arranged, and the pane no longer paints the second when it means the first.
 - **Unfiled** is drawn with its count, because that number is what filing actually costs.
 
 ## 0.56.0 — a runner that re-fires, a session registry with no writer yet, and the door that carries what is owed
