@@ -4,6 +4,7 @@ export type PassageHashCoordinator = {
   start(): void;
   followLink(handle: string): void;
   destroy(): void;
+  suppressNextHashChange(handle: string | null): void;
 };
 
 type PassageHashCoordinatorOptions = {
@@ -66,6 +67,17 @@ export const createPassageHashCoordinator = (
       options.browser.removeEventListener("hashchange", onHashChange);
       suppressedHashChange = null;
       started = false;
+    },
+    suppressNextHashChange(handle) {
+      /**
+       * ARM THE SUPPRESSION WITHOUT OWNING THE DECISION. A history traversal to a same-document entry
+       * with a different fragment fires BOTH `popstate` and `hashchange`. This file no longer hears
+       * the first -- the navigator does, because only it knows which record is mounted -- but the
+       * second still arrives here, and without this it would be read as a fresh arrival and acted on
+       * twice. The navigator calls this when it takes a popstate, which is the whole protocol between
+       * the two owners.
+       */
+      suppressedHashChange = handle;
     },
   };
 };

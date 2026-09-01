@@ -93,5 +93,31 @@ test("a popstate is not this coordinator's to answer: it cannot know which recor
   // The arbitration needs the mounted record's name, which this file has no way to learn.
   expect(restored, "popstate belongs to the navigator, which knows which record is mounted")
     .toEqual([]);
+  expect(arrived, "arrive is also silent on a bare popstate").toEqual([]);
+  coordinator.destroy();
+});
+
+test("the suppression protocol: the navigator arms it when it takes popstate, and hashchange respects it", () => {
+  const arrivals: string[] = [];
+  const coordinator = createPassageHashCoordinator({
+    browser: window,
+    arrive: (handle) => { arrivals.push(handle); },
+    restore: () => {},
+  });
+  coordinator.start();
+
+  // A history back fires popstate and then hashchange. The navigator sees popstate and armed the
+  // suppression; this hashchange should not fire an arrival.
+  history.replaceState(null, "", "/#31.aGlzdG9yeQ");
+  coordinator.suppressNextHashChange("31.aGlzdG9yeQ");
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+  expect(arrivals, "armed suppression swallows the hashchange").toEqual([]);
+
+  // A later, unarmed hashchange still arrives.
+  history.replaceState(null, "", "/#47.dmFsaWQ");
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+  expect(arrivals, "unarmed hashchange arrives").toEqual(["47.dmFsaWQ"]);
   coordinator.destroy();
 });
