@@ -330,7 +330,12 @@ const SHELF_RECORD = "shelf.zettel";
 const arrangementJson = (): string => {
   const shelf = refreshed();
   const out: unknown[] = [];
-  for (const root of cachedRoots) {
+  // THE HELD ROOT IS A ROOT HERE TOO. `cachedRoots` is the `roots.json` list alone; `scan()` a few
+  // lines up already unions it with `heldRoot` for exactly this reason, and an arrangement that
+  // iterated `cachedRoots` only would leave every held record permanently unfiled with no way to
+  // arrange it. Same union, same order.
+  const arrangeable = heldRoot === null ? cachedRoots : [...cachedRoots, heldRoot];
+  for (const root of arrangeable) {
     const dir = join(root, SHELF_RECORD);
     let groups: readonly ShelfGroup[];
     try {
@@ -405,6 +410,36 @@ test("an ambiguous member names every candidate rather than picking one", async 
   assert.equal(member.record, undefined, "an ambiguous member resolves to no single record");
 });
 
+// THE HELD ROOT IS ARRANGEABLE. Held records belong to no repository, so if the held directory
+// were left out of the loop they could never be grouped at all -- they would sit in Unfiled
+// forever with no way out, which is the opposite of what a shelf record is for.
+test("a shelf record in the held root arranges held records", async () => {
+  const held = realpathSync(mkdtempSync(join(tmpdir(), "zettel-arrangement-held-")));
+  const heldRecord = (name: string, blocks: readonly { type: string; text: string }[]): void => {
+    const dir = join(held, `${name}.zettel`);
+    mkdirSync(join(dir, "txns"), { recursive: true });
+    const nodes = blocks.flatMap((b, i) => [
+      marker(pid("julian", i * 2), b.type),
+      text(pid("julian", i * 2 + 1), b.text),
+    ]);
+    writeFileSync(join(dir, "base.json"), serialize(doc(...nodes)));
+  };
+  heldRecord("scratch", [{ type: "paragraph", text: "notes" }]);
+  heldRecord("shelf", [
+    { type: "heading", text: "Mine" },
+    { type: "paragraph", text: "[[scratch]]" },
+  ]);
+
+  const server = serveRoots({ roots: [ROOT], heldRoot: held });
+  const { port } = server.address() as AddressInfo;
+  const got = await (await fetch(`http://127.0.0.1:${port}/.shelf/arrangement`)).json();
+  server.close();
+
+  const mine = got.find((g: { title: string }) => g.title === "Mine");
+  assert.ok(mine, "the held root's own shelf record must be read");
+  assert.deepEqual(mine.members, [{ name: "scratch", outcome: "resolved", record: "scratch" }]);
+});
+
 // A MISSING SHELF RECORD IS NOT AN ERROR. It means nobody has arranged anything here.
 test("a root with no shelf record serves an empty arrangement, not a failure", async () => {
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "zettel-arrangement-bare-")));
@@ -436,7 +471,7 @@ test("serving the arrangement mints no transaction", async () => {
 Add `readdirSync` to the `node:fs` import at the top of the file.
 
 Run: `cd tools/zettel-cli && node --import tsx --test test/arrangement-served.test.ts`
-Expected: PASS, 4/4.
+Expected: PASS, 5/5.
 
 - [ ] **Step 7: Commit**
 
@@ -949,7 +984,7 @@ Check: the three views switch; Arrangement is the default; Unfiled carries a cou
 
 ## Self-Review
 
-**Spec coverage.** §2 (the decision) → Tasks 1–2. §3 (no second store, no new syntax, depth 3) → Task 1's `LEVELS` and its gates. §4 (the record, per root, held root) → Task 2 — **gap: the held root is not covered by a task.** `serveRoots` unions `roots.json` with `heldRoot`, and Task 2 iterates `cachedRoots` only; the implementer must include the held directory in that loop and add a gate for it. Noted here rather than silently. §5 (three views, orderings, Unfiled, default) → Tasks 4–5. §6 (unresolved members) → Tasks 2 and 5. §7 (bootstrap by convention) → Task 2's `SHELF_RECORD`. §9 (testing) → each task's gates.
+**Spec coverage.** §2 (the decision) → Tasks 1–2. §3 (no second store, no new syntax, depth 3) → Task 1's `LEVELS` and its gates. §4 (the record, per root, held root) → Task 2, including the held root: the loop unions `cachedRoots` with `heldRoot` exactly as `scan()` already does, and a gate covers a shelf record living in the held directory. (This was a genuine gap on the first pass — the loop read `cachedRoots` alone, which would have left every held record permanently unfiled with no way to arrange it. Fixed before dispatch rather than left for an implementer to discover.) §5 (three views, orderings, Unfiled, default) → Tasks 4–5. §6 (unresolved members) → Tasks 2 and 5. §7 (bootstrap by convention) → Task 2's `SHELF_RECORD`. §9 (testing) → each task's gates.
 
 **Placeholders.** None: every step carries the code or the command.
 
