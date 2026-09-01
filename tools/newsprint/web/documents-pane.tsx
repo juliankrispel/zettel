@@ -32,6 +32,7 @@ import {
   type ShelfDocument,
   type UnreadableShelf,
 } from "./documents.ts";
+import { stateSentence, type ShelfState } from "./shelf-state.ts";
 
 export interface DocumentsPaneState {
   /** `location.search` -- carried onto every row so the reader's seat survives the hop. */
@@ -64,6 +65,22 @@ export interface DocumentsPaneState {
    * `arrangement` hook is the ordinary way to reach this, not an exotic one.
    */
   readonly arrangementError?: string;
+  /**
+   * §4's second line, per record -- the state sweep's answer to "why is this record where it
+   * is". Absent (or empty) means phase two has not resolved yet, same reading `groups` gets
+   * before the arrangement fetch lands: THIS IS NOT "nothing is owed", it is "not asked yet" --
+   * that claim is `stateError`'s alone to make, on refusal.
+   */
+  readonly states?: readonly ShelfState[];
+  /**
+   * A sentence from `fetchShelfState`. Present means the state could not be READ.
+   *
+   * THE SAME LAW AS `arrangementError`, one fetch along -- phase two failing must never look like
+   * a shelf where nothing is owed. §9's whole point: a failed sweep leaves a complete, navigable
+   * list with no second lines and no band, and SAYS so, rather than rendering a shelf that is
+   * indistinguishable from one where every debt is paid.
+   */
+  readonly stateError?: string;
   /**
    * Handed the click and the name; returns true when it took the navigation. False leaves it to
    * the browser, which is what a cmd/middle/shift click must get.
@@ -119,11 +136,18 @@ export const hrefFor = (name: string, search: string): string => {
   return `${path}${search}`;
 };
 
-const Row = ({ doc, current, search, id, active, filtered, age, onPoint, onNavigate }: {
+const Row = ({ doc, current, search, id, active, filtered, age, stateLine, onPoint, onNavigate }: {
   readonly doc: ShelfDocument;
   /** Already formatted by the caller, which is where `now` lives. "" when the server said nothing. */
   readonly age: string;
   readonly current: boolean;
+  /**
+   * §4's sentence, already resolved by the caller (`stateSentence`) -- null when there is nothing
+   * to say, whether because phase two has not answered for this record yet or because the answer
+   * IS silence (rule 6). Either way, no element is drawn: an empty `.documents-row-state` would
+   * still take a line's height, which is the furniture rule 6 exists to forbid.
+   */
+  readonly stateLine: string | null;
   /**
    * The row's DOM id, and the only thing `aria-activedescendant` can point at.
    *
@@ -180,6 +204,7 @@ const Row = ({ doc, current, search, id, active, filtered, age, onPoint, onNavig
             long ago it moved. "reading" is not a duration and does not pretend to be one. */}
         <span className="documents-row-age" data-reading="true">reading</span>
         {filtered && <span className="documents-row-root">{doc.root || "Root metadata unavailable"}</span>}
+        {stateLine !== null && <span className="documents-row-state">{stateLine}</span>}
       </span>
     );
   }
@@ -198,6 +223,7 @@ const Row = ({ doc, current, search, id, active, filtered, age, onPoint, onNavig
       <span className="documents-row-name">{doc.name}</span>
       {age !== "" && <span className="documents-row-age">{age}</span>}
       {filtered && <span className="documents-row-root">{doc.root || "Root metadata unavailable"}</span>}
+      {stateLine !== null && <span className="documents-row-state">{stateLine}</span>}
     </a>
   );
 };
@@ -389,6 +415,18 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
     : navigable[0]?.name ?? null;
   const filtered = query.trim() !== "";
 
+  // §4's second line and §3's band, both built once per render off the same map -- one derivation,
+  // so a row's sentence and its membership in the band can never disagree about which record they
+  // are describing. `viewer` rides the same `?as=<seat>` query every row's `href` already carries;
+  // `stateSentence` only reads it for rule "here", but it takes the same seat everywhere else on
+  // this pane, not a second identity for this one purpose.
+  const viewer = new URLSearchParams(state.search ?? "").get("as") ?? "";
+  const reasonByRecord = new Map((state.states ?? []).map((entry) => [entry.record, entry.reason] as const));
+  const waitingNames = new Set((state.states ?? []).filter((entry) => entry.waiting).map((entry) => entry.record));
+  // §3 -- THE BAND IS DRAWN ONLY WHEN NON-EMPTY (checked at the call site below). Built off the
+  // whole shelf, not `matches`: what you owe does not depend on whether you happen to be filtering.
+  const waiting = state.docs.filter((doc) => waitingNames.has(doc.name));
+
   useEffect(() => {
     if (activeName === null) return;
     const active = [...(root.current?.querySelectorAll<HTMLElement>(".documents-row") ?? [])]
@@ -407,6 +445,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   // site below wraps it in an arrow for that reason. Found by the R11 gate, not by review.
   const rowFor = (doc: ShelfDocument, identified = true) => {
     const index = state.docs.indexOf(doc);
+    const reason = reasonByRecord.get(doc.name);
     return <Row
       key={doc.name}
       doc={doc}
@@ -416,6 +455,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       active={doc.name === activeName}
       filtered={filtered}
       age={shelfAge(doc.active, state.now)}
+      stateLine={reason === undefined ? null : stateSentence(reason, viewer)}
       onPoint={() => setPointedName(doc.name)}
       {...(state.onNavigate === undefined ? {} : { onNavigate: state.onNavigate })}
     />;
@@ -543,9 +583,28 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
         {state.arrangementError !== undefined && (
           <p className="documents-error documents-arrangement-error">{state.arrangementError}</p>
         )}
+        {/* §9 -- PHASE TWO CANNOT BREAK PHASE ONE, said out loud. A failed state fetch draws no
+            band and no second lines -- which on its own would be indistinguishable from a shelf
+            where nothing happens to be owed. This sentence is what keeps the two apart. */}
+        {state.stateError !== undefined && (
+          <p className="documents-error documents-state-error">{state.stateError}</p>
+        )}
         {empty && <p className="documents-empty">this server is serving no documents.</p>}
         {!state.loading && state.error === undefined && state.docs.length > 0 && matches.length === 0 && (
           <p className="documents-no-matches">No documents match “{query.trim()}”.</p>
+        )}
+        {/* §3 -- LIFTED ABOVE THE LIST, IN EVERY VIEW, because what you owe does not depend on
+            which ordering you chose. Drawn only when non-empty and retired the moment nothing is
+            owed -- a permanent "0 waiting on you" is furniture, and furniture is what people stop
+            reading. Band rows carry no `documents-option-*` id: the main list below is where a
+            record's ONE id lives (same rule `ArrangedView` already follows for a record linked
+            twice), so a record that is both owed and showing in the list below is never given two
+            elements answering to the same id. */}
+        {waiting.length > 0 && (
+          <section className="documents-band" aria-label="Waiting on you">
+            <h3 className="documents-band-heading">WAITING ON YOU</h3>
+            {waiting.map((docu) => rowFor(docu, false))}
+          </section>
         )}
         {/* NOT SHOWN WHILE FILTERING. A query is its own ordering -- best match first -- and a
             switcher choosing among orderings a ranked result set does not use would be false. */}

@@ -111,6 +111,8 @@ const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => 
   ...(over.onBack === undefined ? {} : { onBack: over.onBack }),
   ...(over.error === undefined ? {} : { error: over.error }),
   ...(over.arrangementError === undefined ? {} : { arrangementError: over.arrangementError }),
+  ...(over.states === undefined ? {} : { states: over.states }),
+  ...(over.stateError === undefined ? {} : { stateError: over.stateError }),
   ...(over.now === undefined ? {} : { now: over.now }),
   ...(over.onNavigate === undefined ? {} : { onNavigate: over.onNavigate }),
 });
@@ -1019,5 +1021,77 @@ describe("a row's click reaches the page, without the anchor stopping being an a
 
     expect(event.defaultPrevented, "nothing intercepts it; the browser follows the href").toBe(false);
     host.remove();
+  });
+});
+
+describe("the shelf's state", () => {
+  // §3 -- THE BAND IS DRAWN ONLY WHEN IT IS NON-EMPTY. A permanent "0 waiting on you" is
+  // furniture, and furniture is what people stop reading. Same rule the arrival line follows.
+  test("the band appears when something is owed, and holds only what is owed", () => {
+    const { host } = paint({
+      states: [
+        { record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
+        { record: "roadmap", waiting: false, reason: { rule: "open", count: 4 } },
+      ],
+    });
+    const band = host.querySelector(".documents-band");
+    expect(band).not.toBeNull();
+    expect(band!.textContent).toContain("WAITING ON YOU");
+    expect(band!.querySelectorAll(".documents-row")).toHaveLength(1);
+  });
+
+  test("the band retires the moment nothing is owed", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "open", count: 4 } }],
+    });
+    expect(host.querySelector(".documents-band")).toBeNull();
+  });
+
+  // §4 -- the second line, one sentence, never two.
+  test("a row says why it is where it is", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 2, counterpart: "advisor/claude", others: 1 } }],
+    });
+    const line = host.querySelector(".documents-row-state");
+    expect(line!.textContent).toBe("2 threads waiting on you — advisor/claude +1");
+  });
+
+  // Rule 6 -- silence renders NOTHING, not an empty element that still takes a line's height.
+  test("a young quiet record grows no second line", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "silent" } }],
+    });
+    expect(host.querySelector(".documents-row-state")).toBeNull();
+  });
+
+  // §9 -- PHASE TWO CANNOT BREAK PHASE ONE. With the state endpoint erroring, the list still
+  // renders complete and navigable. This is the failure the two-phase design exists to survive.
+  test("a failed state fetch leaves a complete, navigable shelf", () => {
+    const { host } = paint({
+      stateError: "http://x answered 503 for the shelf's state. The shelf's state is unknown, not empty.",
+    });
+    expect(rows(host)).toHaveLength(shelf.length);
+    expect(host.querySelector(".documents-band")).toBeNull();
+    expect(host.querySelectorAll(".documents-row-state")).toHaveLength(0);
+    // ...and it SAYS so, rather than looking like a shelf where nothing is owed.
+    expect(host.textContent).toContain("unknown, not empty");
+  });
+
+  // A record the sweep could not read must not borrow rule 5's calm.
+  test("an unreadable record says so on its own row", () => {
+    const { host } = paint({
+      states: [{ record: "margin", waiting: false, reason: { rule: "unknown", detail: "base.json is not JSON" } }],
+    });
+    const line = host.querySelector(".documents-row-state");
+    expect(line!.textContent).toContain("could not be read");
+    expect(line!.textContent).not.toContain("quiet");
+  });
+
+  // A record with no state entry yet -- phase two still in flight -- renders as an ordinary row.
+  // This is the DEFAULT state of every row for the first moments of every page load.
+  test("a record the state has not arrived for yet renders without a second line", () => {
+    const { host } = paint({ states: [] });
+    expect(rows(host)).toHaveLength(shelf.length);
+    expect(host.querySelectorAll(".documents-row-state")).toHaveLength(0);
   });
 });
