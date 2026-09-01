@@ -145,6 +145,14 @@ feed is flat and groups are not drawn at all.
 **Default:** Arrangement when the root has a shelf record, Activity when it does not. A reader who
 has arranged nothing gets the feed that shipped in 0.55.0, unchanged.
 
+> **What shipped (0.57.0) keys on the arrangement, not on the record.** The default is Arrangement
+> when there is something to show — a group, or a shelf record that would not load — and Activity
+> otherwise. A `shelf.zettel` that exists, loads, and carries no heading yet therefore opens on
+> Activity, because the `{groups, unreadable}` envelope §5 chose gives the client no way to know a
+> readable-but-empty shelf record is there. Closing that gap means adding a third fact to the wire,
+> which was judged more than the difference is worth: a shelf record with no headings in it has
+> nothing to arrange, and the feed is the honest answer until someone writes one.
+
 **The `byFolder` boolean becomes a three-valued view.** Named here because a two-state toggle
 growing a third state is where an off-by-one hides, and because `aria-pressed` on a boolean button
 is the wrong control for three choices.
