@@ -67,3 +67,49 @@ test("two docs do not share one entry", () => {
   assert.deepEqual(bodyReadings(b).map((r) => r.text), ["other"]);
   assert.deepEqual(bodyReadings(a).map((r) => r.text), ["alpha", "bravo"], "reading b must not evict or corrupt a");
 });
+
+// ── READING A DOCUMENT DOES NOT RE-SCAN IT ONCE PER BLOCK ───────────────────────────────────────
+//
+// `computeBodyReadings` asked `authorship(doc, span.from - 1, span.from)` for each block's byline
+// -- a ONE-CHARACTER question answered by a function that walks EVERY run in the document, because
+// that is what `authorship` is for (its own doc comment says "exact and O(runs)", and the
+// playground's whole-document call is the usage it was built for). One character times 157 blocks
+// times 6,017 runs came to ~945,000 run visits per keystroke on the held record `meki`, measured
+// 2026-09-01 at 28.5ms of a 43ms reading.
+//
+// The answer was already in hand. `attribution.ts` opens by saying so: "The address IS the byline:
+// a PositionId's agent is its author, a field read that cannot drift." A block's address is its
+// marker, `blockSpans` keys each span by that marker's own id, and the old line even fell back to
+// `block.id.agent` -- the same value it had just spent a document scan computing.
+//
+// THIS GATE MEASURES SCALING, NOT A CONSTANT. A budget number ("at most 3 scans") ages badly and
+// says nothing about why. Doubling the blocks while holding the runs-per-block fixed states the
+// defect itself: reading must not be O(blocks x runs).
+test("reading a document scans its runs a fixed number of times, not once per block", () => {
+  const build = (blocks: number) => {
+    const nodes = [];
+    for (let i = 0; i < blocks; i++) {
+      nodes.push(marker(pid("writer", i * 2), "paragraph"), text(pid("writer", i * 2 + 1), `block ${i}`));
+    }
+    return doc(...nodes);
+  };
+
+  const scansFor = (blocks: number): number => {
+    const d = build(blocks);
+    let scans = 0;
+    const realRuns = d.store.runs.bind(d.store);
+    // A shallow copy, not a Proxy: the store is frozen and `runs` is a read-only own property, so
+    // a proxy's `get` trap may not return anything but the real function.
+    const counting = { ...d, store: { ...d.store, runs: () => { scans += 1; return realRuns(); } } } as typeof d;
+    bodyReadings(counting);
+    return scans;
+  };
+
+  const small = scansFor(10);
+  const large = scansFor(40);
+  assert.equal(
+    small, large,
+    `reading 40 blocks scanned the run list ${large} times against ${small} for 10 blocks — `
+    + "the per-block cost is walking the whole document again",
+  );
+});

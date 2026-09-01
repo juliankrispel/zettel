@@ -19,6 +19,12 @@ now does what its help already said — visible bug fixes included. When in doub
   document state and shared. Measured on a real 5.6k-character record: a keystroke's reading fell
   from ~100ms to ~35ms, with byte-identical answers.
 
+- The same shape again, one layer up: a block's byline was read with `authorship(doc, from, to)`,
+  which walks every run in the document — asked once per block, with a one-character range. On the
+  same record that was ~945,000 run visits to answer 157 single-position questions. A block's
+  address is its marker and a position id carries its author, so the byline was already in hand.
+  Together with the mark fix, a keystroke's reading falls from ~100ms to ~5.5ms.
+
 ## 0.57.0
 
 - Pasting supported Markdown into an editor now converts headings, lists, quotes, fenced code, images,
