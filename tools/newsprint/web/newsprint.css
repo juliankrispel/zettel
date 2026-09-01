@@ -3689,6 +3689,15 @@ body.is-left-open #left-pane {
   font-family: var(--font-address);
   font-size: 0.66rem;
 }
+/* A member the server RESOLVED that this list has no row for -- the shelf list has not arrived, or
+   could not be read. Nothing is wrong with the record, so it wears the quiet register a settled
+   row wears, not the attention colour above. */
+.documents-member-plain {
+  display: block;
+  padding: 0.34rem 0.4rem;
+  color: var(--ink-caption);
+  font-size: 0.72rem;
+}
 .documents-unfiled-count { font-variant-numeric: tabular-nums; color: var(--ink-caption); }
 .documents-unreadable { margin-top: 0.9rem; }
 .documents-unreadable-row {
