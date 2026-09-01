@@ -1,5 +1,5 @@
-import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, IslandAbsentError, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
-import { adjacentCompatibleLists, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
+import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, text, turnInto, indent, spliceAt, pidEquals, docAtPath, IslandAbsentError, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
+import { adjacentCompatibleLists, canContain, mergeListIntoOps, project, projector, type Decoration, type ListFamily, type ProjTree, type ChildNode } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, TOGGLE_MARKS, type Intent, type ToggleMark } from "./input.js";
@@ -178,6 +178,8 @@ export interface MountHandle {
   link(url: string | null): void;
   toggleList(): void;
   todoList(): void;
+  /** Wrap the selected top-level blocks in one native details disclosure. */
+  details(): void;
   // Turns the block at the current caret/selection into `type` (e.g.
   // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
   // seam. Same shape as toggleList/toggleMark: one compound transaction, one
@@ -2631,6 +2633,31 @@ export const mount = (
       return items.filter((it) => !hasSelectedAncestor(it.id)).map((it) => it.id);
     };
 
+    const details = (): void => {
+      const r = resolveRange();
+      if (r === null || r.lo === r.hi) { bailed++; return; }
+      const doc = ctx.getDoc();
+      const roots: BlockInfo[] = [];
+      const seen = new Set<string>();
+      for (const selected of selectedBlocks(r.lo, r.hi)) {
+        let info = infoForMarker(selected, doc);
+        while (info !== null && info.parent !== "root") info = infoForMarker(info.parent, doc);
+        if (info === null || !canContain("details", info.type)) { bailed++; return; }
+        const key = `${info.markerId.agent}:${info.markerId.counter}`;
+        if (!seen.has(key)) { seen.add(key); roots.push(info); }
+      }
+      if (roots.length === 0) { bailed++; return; }
+      roots.sort((a, b) => a.off - b.off);
+      const summary = "Details";
+      const detailsId = alloc.alloc(1)[0]!;
+      const summaryId = alloc.alloc(summary.length)[0]!;
+      const at = roots[0]!.off;
+      dispatch([
+        spliceAt(doc, at, 0, [marker(detailsId, "details"), text(summaryId, summary)]),
+        ...roots.map((root) => indent(doc, root.markerId, detailsId, alloc.alloc(1)[0]!)),
+      ], { select: { lo: at + 1, hi: at + 1 + summary.length } });
+    };
+
     // The offset just past `markerId`'s OWN inline content (its content-end):
     // the next live marker's own offset (a block's content is exactly the run
     // of positions between its marker and the next one, whatever that next
@@ -3413,8 +3440,9 @@ export const mount = (
       // has text to place, and the item it lands in stops being empty.
       //
       // DOOR 2 of 3 (see MountCapabilities). Every branch below hands planEdit a `sibling` with
-      // a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure, and
-      // two of the three branches need only a blockquote to get there. `inheritBlockContextOnPaste:
+      // a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure.
+      // Paragraphs follow the existing containment vocabulary instead of naming each container
+      // here; lists and leaf blockquotes retain their specialised branches. `inheritBlockContextOnPaste:
       // false` skips the whole fold, leaving input.ts's own default: a flat root `paragraph`
       // marker per line. It is a SEPARATE option from `indent` because it is a separate door:
       // closing one has never closed the other.
@@ -3422,7 +3450,7 @@ export const mount = (
         const bi = blockInfo(lo);
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };
-        } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
+        } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && canContain(infoForMarker(bi.parent)?.type ?? "", "paragraph")) {
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         } else if (bi && bi.type === "blockquote") {
           intent = { ...intent, sibling: { type: "paragraph", parent: bi.markerId } };
@@ -4091,6 +4119,7 @@ export const mount = (
       link,
       toggleList,
       todoList,
+      details,
       setBlockType,
       insertText,
       dispatch,
@@ -4501,6 +4530,7 @@ export const mount = (
     link: (url) => loop.runExclusive(() => activeBinding().binding.link(url)),
     toggleList: () => loop.runExclusive(() => activeBinding().binding.toggleList()),
     todoList: () => loop.runExclusive(() => activeBinding().binding.todoList()),
+    details: () => loop.runExclusive(() => activeBinding().binding.details()),
     setBlockType: (type) => loop.runExclusive(() => activeBinding().binding.setBlockType(type)),
     insertText: (text) => loop.runExclusive(() => activeBinding().binding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => activeBinding().binding.dispatch(op, opts)),

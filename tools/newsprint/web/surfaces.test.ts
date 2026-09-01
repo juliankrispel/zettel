@@ -23,6 +23,8 @@ test("REPLY_FEATURES has no headings, no comment, no image; DOCUMENT_FEATURES ha
   expect(REPLY_FEATURES.image).toBe(false);
   expect(DOCUMENT_FEATURES.comment).toBe(true);
   expect(DOCUMENT_FEATURES.image).toBe(true);
+  expect(DOCUMENT_FEATURES.blocks.has("details")).toBe(true);
+  expect(REPLY_FEATURES.blocks.has("details"), "reply records cannot keep nested details blocks").toBe(false);
 });
 
 // OPENED 2026-08-07: the reply format (`InlinePara.kind: ReplyBlockKind`, Task 1) can now keep

@@ -19,7 +19,7 @@ import type { ReplyBlockKind } from "@zettel/marginalia";
 export type BlockFeature =
   | "heading" | "heading-2" | "heading-3"
   | "list" | "ordered-list" | "todo-list"
-  | "blockquote" | "code-block";
+  | "blockquote" | "code-block" | "details";
 
 export type MarkFeature = "bold" | "italic" | "underline" | "strikethrough" | "code" | "link";
 
@@ -75,7 +75,7 @@ export const capabilitiesFor = (features: SurfaceFeatures): MountCapabilities =>
 // feature is present rather than keyed to a feature of their own.
 const ALL_BLOCKS: readonly BlockFeature[] = [
   "heading", "heading-2", "heading-3",
-  "list", "ordered-list", "todo-list", "blockquote", "code-block",
+  "list", "ordered-list", "todo-list", "blockquote", "code-block", "details",
 ];
 const ALL_MARKS: readonly MarkFeature[] = ["bold", "italic", "underline", "strikethrough", "code", "link"];
 

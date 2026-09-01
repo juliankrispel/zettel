@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.61.0 — Collapse the selection
+
+- Selecting prose now offers **Collapse selection**, which wraps every touched block in one
+  Details block without copying or flattening its content. The default summary is selected for
+  immediate renaming, and the whole gesture is one undo step.
+- Multi-line paste in a Details body now keeps every pasted paragraph inside that disclosure.
+
 ## 0.60.0 — Details, chosen by the author
 
 - **Add a Details block from the editor's block menu.** Its title is a native HTML summary and

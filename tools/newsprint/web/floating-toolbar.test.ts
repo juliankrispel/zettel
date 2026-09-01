@@ -58,6 +58,7 @@ const setup = () => {
   const editor = {
     setBlockType: vi.fn(),
     todoList: vi.fn(),
+    details: vi.fn(),
     underline: vi.fn(),
     strikethrough: vi.fn(),
     code: vi.fn(),
@@ -173,12 +174,14 @@ test("formatting buttons run editor commands against the preserved selection", (
 
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Heading 1']")?.click();
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Todo list']")?.click();
+  toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Collapse selection']")?.click();
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Underline']")?.click();
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Strikethrough']")?.click();
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Inline code']")?.click();
 
   expect(editor.setBlockType).toHaveBeenCalledWith("heading");
   expect(editor.todoList).toHaveBeenCalledOnce();
+  expect(editor.details).toHaveBeenCalledOnce();
   expect(editor.underline).toHaveBeenCalledOnce();
   expect(editor.strikethrough).toHaveBeenCalledOnce();
   expect(editor.code).toHaveBeenCalledOnce();
@@ -254,6 +257,55 @@ test("todo button turns a multi-block selection into task list items", () => {
   const boxes = root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]');
   expect(boxes).toHaveLength(2);
   expect([...boxes].map((box) => box.checked)).toEqual([false, false]);
+
+  detach();
+  editor.destroy();
+});
+
+test("Collapse selection wraps the selected blocks in one details block", () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const list = pid("base", 10);
+  const editor = createEditor({
+    agent: "julian",
+    doc: doc(
+      marker(pid("base", 0), "paragraph"), text(pid("base", 1), "one"),
+      marker(list, "list"), marker(pid("base", 11), "list-item", {}, list), text(pid("base", 12), "two"),
+    ),
+  }).mount(root);
+
+  const first = root.querySelector("p")!.firstChild as Text;
+  const second = root.querySelector("li")!.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(first, 1);
+  range.setEnd(second, 2);
+  Object.defineProperty(range, "getBoundingClientRect", { value: () => rect(200, 100, 80, 16) });
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
+    host: root,
+    editor: () => editor,
+    getSelection: () => editor.selectionOffsets(),
+    onComment: () => {},
+  });
+
+  root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  document.querySelector<HTMLButtonElement>("[aria-label='Collapse selection']")?.click();
+
+  const disclosure = root.querySelector("details")!;
+  expect(disclosure.querySelector(":scope > summary")?.textContent).toBe("Details");
+  expect(disclosure.querySelector(":scope > p")?.textContent).toBe("one");
+  expect(disclosure.querySelector(":scope > ul > li")?.textContent).toBe("two");
+  expect(root.querySelectorAll(":scope > p")).toHaveLength(0);
+  expect(root.querySelectorAll(":scope > ul")).toHaveLength(0);
+  expect(window.getSelection()?.toString()).toBe("Details");
+
+  editor.undo();
+  expect(root.querySelector(":scope > p")?.textContent).toBe("one");
+  expect(root.querySelector(":scope > ul > li")?.textContent).toBe("two");
 
   detach();
   editor.destroy();
@@ -545,6 +597,7 @@ test("a reply toolbar offers no headings and no comment button, but the record's
   for (const gone of ["Heading 1", "Heading 2", "Heading 3"]) {
     expect(labels, `a reply must not offer ${gone}`).not.toContain(gone);
   }
+  expect(labels).not.toContain("Collapse selection");
   for (const present of ["Paragraph", "Code block", "Todo list", "Bulleted list", "Blockquote"]) {
     expect(labels, `a reply must offer ${present} now that the record can keep it`).toContain(present);
   }
@@ -567,6 +620,7 @@ test("a document toolbar keeps headings and the comment button", () => {
   expect(labels).toContain("Heading 1");
   expect(labels).toContain("Heading 2");
   expect(labels).toContain("Heading 3");
+  expect(labels).toContain("Collapse selection");
   expect(labels).toContain("Comment on selection");
   detach();
 });

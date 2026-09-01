@@ -11,6 +11,7 @@ import {
   Link,
   Link2Off,
   List,
+  ListCollapse,
   MessageSquarePlus,
   Pencil,
   Pilcrow,
@@ -173,6 +174,7 @@ interface ToolbarProps extends ToolbarState {
   onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code" | "blockquote"): void;
   onTodoList(): void;
   onList(): void;
+  onDetails(): void;
   onBold(): void;
   onItalic(): void;
   onUnderline(): void;
@@ -250,6 +252,9 @@ const FloatingToolbar = (props: ToolbarProps) => {
           ) : null}
           {props.features.blocks.has("blockquote") ? (
             <IconButton label="Blockquote" hint="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("details") ? (
+            <IconButton label="Collapse selection" onClick={props.onDetails}><ListCollapse {...iconProps} /></IconButton>
           ) : null}
           {/* BOLD AND ITALIC HAD NO CONTROL AT ALL until GATE 8 went looking for one. Cmd/Ctrl+B
               and Cmd/Ctrl+I have worked since the editor could hold a mark; this toolbar offered
@@ -398,6 +403,9 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
         }}
         onList={() => {
           runEditorCommand((editor) => editor.toggleList());
+        }}
+        onDetails={() => {
+          runEditorCommand((editor) => editor.details());
         }}
         onBold={() => {
           runEditorCommand((editor) => editor.bold());

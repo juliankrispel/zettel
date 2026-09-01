@@ -32,6 +32,14 @@ const listDoc = () =>
     text(pid("a", 2), "aaa"),
   );
 
+const detailsDoc = () =>
+  doc(
+    marker(pid("a", 0), "details"),
+    text(pid("a", 1), "Details"),
+    marker(pid("a", 20), "paragraph", {}, pid("a", 0)),
+    text(pid("a", 21), "inside"),
+  );
+
 let root: HTMLElement;
 let handle: MountHandle | undefined;
 
@@ -192,6 +200,16 @@ test("multi-line paste inside a list item makes SIBLING list items, not paragrap
   expect([...items].map((li) => li.textContent)).toEqual(["aaa", "bbb", "ccc"]);
   expect(root.querySelectorAll("p")).toHaveLength(0); // no paragraph escaped into the list
   expect(root.querySelectorAll("ul")).toHaveLength(1);
+});
+
+test("multi-line paste inside details stays inside the disclosure", () => {
+  handle = mount(root, detailsDoc());
+  caretIn("details > p", 0, "inside".length);
+  firePaste("\none\ntwo");
+
+  expect([...root.querySelectorAll("details > p")].map((p) => p.textContent)).toEqual(["inside", "one", "two"]);
+  expect(root.querySelectorAll(":scope > p")).toHaveLength(0);
+  expect(handle.escapes()).toBe(0);
 });
 
 test("paste is a single undo unit -- one undo removes the whole pasted block run", () => {
