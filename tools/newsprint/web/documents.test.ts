@@ -13,7 +13,7 @@
 // about a server it never reached. So every failure gate below asserts the error sentence as well
 // as the empty list: the list being empty is not the finding, the reason is.
 import { describe, expect, test } from "vitest";
-import { currentDocumentName, fetchDocuments, matchingDocuments } from "./documents.ts";
+import { currentDocumentName, fetchDocuments, fetchArrangement, matchingDocuments } from "./documents.ts";
 
 /**
  * A stub `fetch`, recording what it was asked for.
@@ -155,6 +155,29 @@ describe("fetchDocuments", () => {
     expect(got.docs).toHaveLength(0);
     expect(got.error).toBeDefined();
     expect(urls, "a URL that cannot be built is never requested").toHaveLength(0);
+  });
+});
+
+describe("fetchArrangement", () => {
+  test("the arrangement is fetched, and a failure carries a sentence rather than an empty list", async () => {
+    const groups = [{
+      title: "Margins", level: 1, note: "", root: "/r",
+      members: [{ name: "margin", outcome: "resolved", record: "margin" }],
+    }];
+    const unreadable = [{ root: "/broken", detail: "Unexpected end of JSON input" }];
+    const ok = await fetchArrangement("http://x/", async () =>
+      new Response(JSON.stringify({ groups, unreadable }), { status: 200 }));
+    expect(ok.groups).toEqual(groups);
+    // A ROOT WHOSE ARRANGEMENT WILL NOT LOAD SURVIVES THE FETCH. Dropping it here would put the
+    // lie back one layer up: the pane would say "nothing arranged" about a root that IS arranged.
+    expect(ok.unreadable).toEqual(unreadable);
+    expect(ok.error).toBeUndefined();
+
+    const bad = await fetchArrangement("http://x/", async () => { throw new Error("ECONNREFUSED"); });
+    expect(bad.groups).toEqual([]);
+    expect(bad.unreadable).toEqual([]);
+    expect(bad.error, "an empty arrangement and a failed one are different answers")
+      .toContain("ECONNREFUSED");
   });
 });
 
