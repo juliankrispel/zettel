@@ -78,10 +78,15 @@ const UNRELEASED: Readonly<Record<string, string>> = {
     "same: a `refresh()` closure that walks `#editor` on demand. It owns no listener of its own " +
     "on the host and no node outside the figures it decorates (figure-caption.ts).",
   writer:
-    "deliberately NOT nulled. Its own `editorReady: () => editor !== null` IS the release, and " +
-    "it is documented as such -- `installImageIngest`'s `onInsert` dereferences `writer!`, so " +
-    "nulling it would turn a clean `MintRefusedError` refusal into a TypeError on an upload that " +
-    "resolves after a navigation. `mountEditor` rebuilds it on every mount.",
+    "REPLACED by `mountEditor` on every mount, not released -- and the reason nulling it buys " +
+    "nothing is now a guard rather than an argument. The excuse here used to be `editorReady: " +
+    "() => editor !== null`, said to turn a late upload into a clean `MintRefusedError`. It does " +
+    "not: once a navigation has COMPLETED that predicate is true again for the NEXT record's " +
+    "editor, so there was no refusal at all and `installImageIngest`'s `onInsert` minted an " +
+    "image transaction in record B carrying an asset uploaded into record A. `onInsert` now " +
+    "compares the stamp its gesture was accepted under against `recordGeneration` and throws " +
+    "before it dereferences `writer!`; every other reader in this file is a synchronous gesture " +
+    "under a live mount and goes through `writer?.`.",
   lastPaneHandle:
     "write-only. Assigned in the mount's `onOpen` and read by nothing in this surface (grep the " +
     "directory: one declaration, one assignment, no reader), so a stale value is unobservable.",
@@ -284,16 +289,186 @@ test("the swap that lands takes down the failed swap's notice", () => {
   // anyway because the server is up. Without this line its `onHealthy` wipes the "not connected"
   // banner and un-dims the editor over a page with no editor, no client and no stream.
   expect(healthy, "a drain that got through says nothing about a record that would not load")
-    .toMatch(/if \(recordLoadFailed\) return;/);
+    .toMatch(/if \(recordLoadFailed\) \{/);
   expect(healthy, "and it must not lower a flag it is not the recovery for")
     .not.toMatch(/recordLoadFailed = false;/);
+
+  // AND THE SURVIVING FAILURE KEEPS ITS OWN WORDS. `#alarm` holds ONE notice and both failures
+  // write it, so when the poster's drain succeeds while the record-load failure is still true,
+  // the element is still showing "N edits are not in the record" -- the wrong failure's wording,
+  // over the right failure -- and nothing repaints it: the poster only repaints while it is
+  // still failing. The early return has to put the surviving notice back.
+  expect(healthy, "the early return must repaint the failure that is still true")
+    .toMatch(/renderStatusNotice\(\$\("alarm"\), recordLoadNotice\);/);
+  const reportedNotice = bodyOf(code, "const reportRecordLoadFailure = (base: string, err: unknown): void => {");
+  expect(reportedNotice, "the notice must be remembered where it is raised")
+    .toMatch(/recordLoadNotice = \{/);
+  expect(clearer, "and forgotten where the failure it describes is cleared")
+    .toMatch(/recordLoadNotice = null;/);
 
   // NEITHER SIDE MAY STRAND THE PAGE. Each lowers its OWN flag before consulting the other, so
   // whichever recovery arrives second finds the other flag down and clears the banner. Reverse
   // either order and two live failures recovering in the wrong sequence leave the notice up for
   // good.
   expect(healthy.search(/writesFailing = false;/), "setHealthy lowers its own flag first")
-    .toBeLessThan(healthy.search(/if \(recordLoadFailed\) return;/));
+    .toBeLessThan(healthy.search(/if \(recordLoadFailed\) \{/));
   expect(clearer.search(/recordLoadFailed = false;/), "and clearRecordLoadFailure lowers its own first")
     .toBeLessThan(clearer.search(/if \(writesFailing\) return;/));
+});
+
+// ---- the wiring `main.ts` alone can do, and no behavioural test can reach ---
+//
+// Every other `main.ts` wiring on this branch got a gate of this shape. These two did not, and
+// both are single lines whose deletion leaves the entire suite green.
+
+test("the Back control is wired to the history stack at both ends", () => {
+  const code = codeOf(read("main.ts"));
+  const load = bodyOf(code, "const load = async (): Promise<void> => {");
+  expect(load, "load must be findable in main.ts").not.toBe("");
+  expect(load.length, "load's range must be the whole function").toBeGreaterThan(3000);
+
+  // THE ONLY BACK A CHROME-LESS WINDOW HAS. `zettel edit` opens a window with no address bar and
+  // no browser Back, so this control is the whole of "return to where you came from" -- and both
+  // of its halves are one line in this file. `navigator.test.ts` proves `canGoBack` answers
+  // correctly and `three-panes.test.ts` proves `#go-back` sits in the masthead and honours
+  // `hidden`; neither can see the wire between them, because neither can import `main.ts`.
+  expect(load, "the control must be taken from the page").toMatch(/const backButton = \$\("go-back"\);/);
+  // `history.back()` rather than a name this page remembers: the stack already knows.
+  expect(load, "clicking it must move the browser's stack")
+    .toMatch(/backButton\.addEventListener\("click", \(\) => \{ history\.back\(\); \}\);/);
+  // AND THE PAINT MUST BE THE NAVIGATOR'S `historyMoved`, not a hook off the swap: the traversal
+  // that lands on the record already mounted swaps nothing and still moves the stack by one.
+  expect(load, "the navigator must be handed a historyMoved that paints the control")
+    .toMatch(/historyMoved: \(\) => \{ backButton\.hidden = !nav\.canGoBack\(\); \},/);
+});
+
+test("the navigator's hashchange guard is wired to the passage coordinator", () => {
+  const code = codeOf(read("main.ts"));
+  const load = bodyOf(code, "const load = async (): Promise<void> => {");
+  expect(load, "load must be findable in main.ts").not.toBe("");
+
+  // BOTH ENDS ARE GATED AND THE WIRE BETWEEN THEM WAS NOT. `navigator.test.ts` proves a taken
+  // popstate arms the guard; `passage-hash.test.ts` proves an armed guard swallows exactly one
+  // matching `hashchange`. Delete this one line and each of those stays green while a traversal
+  // across a fragment is acted on TWICE in the running page -- which is the failure ruling R4
+  // exists because of, so it is a seam that has already bitten once.
+  expect(load, "the navigator must arm the coordinator this page actually installed")
+    .toMatch(/suppressNextHashChange: \(handle\) => \{ passageHash\?\.suppressNextHashChange\(handle\); \},/);
+});
+
+// ---- "a late answer knows", applied to every path that outlives a record ----
+//
+// `recordGeneration` is this slice's own idea and it was applied to ONE of the paths that need
+// it. These are the rest. Each is a `void`-discarded promise or a deferred callback registered
+// under record A that can complete under record B, and each folds A's data into B's state --
+// silently, and in two of the four cases DURABLY.
+
+test("every answer that can arrive after its record has left checks the generation", () => {
+  const code = codeOf(read("main.ts"));
+
+  // A positive control on the mechanism itself before anything is asserted about its users.
+  expect(code, "the generation must be bumped somewhere").toMatch(/recordGeneration \+= 1/);
+
+  // 1. THE STREAM'S OWN REFRESH. A peer writes, the `txn` frame calls `refresh()`, the reader
+  // clicks a shelf row before `/txns` answers. TypeScript's narrowing from the guard on line one
+  // survives the await, so `client.files()` type-checks clean against a `client` that
+  // `closeRecord` has nulled -- and if the swap COMPLETED, A's transactions are integrated into
+  // B's Store, advancing B's allocator with A's ids.
+  const refresh = bodyOf(code, "const refresh = async (): Promise<void> => {");
+  expect(refresh, "refresh must be findable in main.ts").not.toBe("");
+  expect(refresh, "refresh must capture the generation it was called under")
+    .toMatch(/const generation = recordGeneration;/);
+  expect(refresh, "and decline once the answer comes back")
+    .toMatch(/if \(generation !== recordGeneration\) return;/);
+  // The check has to come BEFORE the first dereference, which is what makes it a guard rather
+  // than a decoration after the damage.
+  expect(refresh.search(/if \(generation !== recordGeneration\) return;/), "before the Store is touched")
+    .toBeLessThan(refresh.search(/client\.integrate\(/));
+  // And the narrowing is re-asserted, because it is a lie across the await.
+  const guards = [...refresh.matchAll(/if \(!client \|\| !editor \|\| !peerBoundary\) return;/g)];
+  expect(guards.length, "the three bindings must be checked again after the suspension").toBe(2);
+
+  // 2. THE ARRIVAL NOTED AFTER THAT REFRESH. Both stream listeners are
+  // `void refresh().then(() => noteArrival(...))`, so the note runs a turn later still -- and it
+  // writes `arrivals` (deduped by FILE NAME, which collides across records) and, through
+  // `markOwnArrivalRead`, the next record's DURABLE read ledger.
+  const connect = bodyOf(code, "const connect = (): void => {");
+  expect(connect, "connect must be findable in main.ts").not.toBe("");
+  expect(connect, "connect must capture the generation its stream belongs to")
+    .toMatch(/const generation = recordGeneration;/);
+  const note = connect.slice(connect.indexOf('const noteArrival = (raw: string, kind: "txn" | "mention"): void => {'));
+  expect(note, "noteArrival must be findable inside connect").not.toBe("");
+  expect(note.slice(0, 200), "and it must decline before it reads the frame")
+    .toMatch(/if \(generation !== recordGeneration\) return;/);
+
+  // 3. THE VISIBILITY DWELL. `visibleReadTracker` is page-lifetime and cannot be stopped from
+  // `closeRecord`; a dwell armed under A completes ~900ms later and calls `markAttentionRead`,
+  // which -- once B's ledger is published -- writes A's file names into B's DURABLE ledger and
+  // permanently marks changes read that the reader never saw.
+  expect(code, "each armed dwell must be stamped with the record that armed it")
+    .toMatch(/dwellGenerations\.set\(dwellKey\(files\), recordGeneration\);/);
+  expect(code, "and the acknowledgement it produces must be refused under any other record")
+    .toMatch(/if \(armed !== recordGeneration\) return;/);
+  const close = bodyOf(code, "const closeRecord = (): void => {");
+  expect(close, "closeRecord must empty the stamps it cannot stop").toMatch(/dwellGenerations\.clear\(\);/);
+
+  // 4. THE IMAGE UPLOAD. `writer` is deliberately never nulled and `editorReady: () => editor
+  // !== null` is true again once a navigation has COMPLETED -- for the NEXT record's editor --
+  // so nothing refused, and `writer!.image(...)` minted a transaction in record B carrying an
+  // asset uploaded into record A.
+  const load = bodyOf(code, "const load = async (): Promise<void> => {");
+  expect(load, "the ingest must stamp the record each gesture was made in")
+    .toMatch(/gesture: \(\) => recordGeneration,/);
+  expect(load, "and the insert must refuse a gesture whose record has left")
+    .toMatch(/if \(gesture !== recordGeneration\) \{/);
+  const insert = load.slice(load.indexOf("onInsert: (image, alt, afterBlock, gesture) => {"));
+  expect(insert, "onInsert must be findable").not.toBe("");
+  expect(insert.search(/if \(gesture !== recordGeneration\)/), "the refusal comes before the mint")
+    .toBeLessThan(insert.search(/writer!\.image\(/));
+});
+
+test("closeRecord takes the pane's per-record frames down with the record", () => {
+  const code = codeOf(read("main.ts"));
+  const close = bodyOf(code, "const closeRecord = (): void => {");
+  expect(close, "closeRecord must be findable in main.ts").not.toBe("");
+
+  // INVISIBLE TO THE SYMMETRY SWEEP, and the sweep's own comment names the class: `paneStack` and
+  // `activeHandle` are written by CALLEES (`setPaneStack`, `showThread`), never by `openRecord`
+  // itself, so no `let` sweep over that function's body can see them acquired. Left alone, the
+  // dock stays open on a `{ kind: "thread", handle }` from the record just closed -- and a handle
+  // is `offset.agent-b64`, which resolves against any record and looks right.
+  expect(close, "the stack must be moved back to its root through the one door")
+    .toMatch(/setPaneStack\(showingRoot === null \? closeStack\(\) : showRoot\(paneStack, showingRoot\)\);/);
+  expect(close, "and the thread identity one layer down goes with it")
+    .toMatch(/activeHandle = null;/);
+  expect(close, "including the reply target, which would follow the swap into the next record")
+    .toMatch(/replyTarget = null;/);
+});
+
+test("a boot whose record will not open still finishes building the page", () => {
+  const code = codeOf(read("main.ts"));
+  const load = bodyOf(code, "const load = async (): Promise<void> => {");
+  expect(load, "load must be findable in main.ts").not.toBe("");
+
+  // `#shelf-link`'s listener is registered at MODULE scope and `openDocuments` runs its own
+  // fetches, so a failed boot is not a dead page: the reader can open the shelf and click a row.
+  // Everything after this await is page furniture -- the fold, the passage machinery, the
+  // attribution painter, the surface registration, the image ingest, every listener on `#editor`
+  // -- so an unguarded throw here means that click mounts an editable document onto a page with
+  // none of it. Before this branch the click was `location.href = ...` and a reload repaired it.
+  expect(load, "the boot open must be guarded, the way goToRecord's already is")
+    .toMatch(/try \{\s*await openRecord\(recordBase\);\s*\} catch \(err\) \{/);
+  expect(load, "and the failure must be said on screen, not swallowed")
+    .toMatch(/reportRecordLoadFailure\(recordBase, err\);/);
+  // AND THE TWO THINGS THAT MUST NOT HAPPEN ANYWAY. The boot line must keep saying the editor did
+  // not start, and the front door must not be told to reopen a record that would not load.
+  expect(load, "the booting line survives a failed boot").toMatch(/if \(recordOpened\) \$\("booting"\)\.hidden = true;/);
+  expect(load, "and a record that would not load is not remembered as the one to reopen")
+    .toMatch(/if \(recordOpened\) rememberLastRecord\(localStorage, attentionRecord\);/);
+
+  // The other half: the swap that lands is what takes the boot line down.
+  const go = bodyOf(code, "const goToRecord = async (name: string): Promise<void> => {");
+  expect(go, "goToRecord must be findable in main.ts").not.toBe("");
+  expect(go, "a record on screen means the editor started after all")
+    .toMatch(/\$\("booting"\)\.hidden = true;/);
 });
