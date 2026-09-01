@@ -122,24 +122,57 @@ re-introduce the machine-local problem that ruled out option B.
 It is not special-cased anywhere else: the reader unions the shelf records it can find, exactly as
 `serveRoots` already unions `roots.json` directories with the held directory.
 
-## 5. What the pane shows
+## 5. What the pane shows: three views, one ordering each
 
-Groups in document order — the order they appear in the shelf record, which is a thing a person
-arranged. Records **within** a group in activity order, which is the ordering that shipped in
-0.55.0. The record currently open is marked, and its group is the one expanded on arrival: that is
-what answers *"where am I"* without navigation.
+**A view owns its ordering entirely.** The first draft of this section had groups in document
+order with records inside them in *activity* order — two orderings in one view, which makes
+neither trustworthy: a reader cannot tell whether a row is where it is because somebody put it
+there or because it moved this morning.
 
-Then, always, two bands the reader cannot lose:
+The shelf already has views. Today it is a boolean — activity, or grouped by folder. It becomes
+three, and the arrangement is one of them:
 
-- **Unfiled** — every record no shelf record names, with a count. On this corpus that is **23 of
-  41** on day one. The number is the honest measure of what filing costs, and hiding it would make
-  every later judgement about this feature dishonest.
-- **Waiting on you** — unchanged from the previous design, and deliberately *above* the groups: an
-  obligation is not a place, and a record you owe a turn on should not be findable only by
-  remembering which group you filed it under.
+| view | ordered by | comes from |
+|---|---|---|
+| **Arrangement** | the shelf record, top to bottom | a person arranged it |
+| **Activity** | newest first | the server's observation of the files |
+| **Folder** | configured root, then path | the filesystem |
 
-The state line (`2026-08-31-shelf-state-design.md` §4) is unchanged and appears on rows inside
-groups exactly as on rows outside them.
+Ordering is not mixed *within* a view at any depth. In Arrangement, groups appear in the order the
+record lists them and members in the order they are linked — all the way down. In Activity, the
+feed is flat and groups are not drawn at all.
+
+**Default:** Arrangement when the root has a shelf record, Activity when it does not. A reader who
+has arranged nothing gets the feed that shipped in 0.55.0, unchanged.
+
+**The `byFolder` boolean becomes a three-valued view.** Named here because a two-state toggle
+growing a third state is where an off-by-one hides, and because `aria-pressed` on a boolean button
+is the wrong control for three choices.
+
+### What belongs to which view
+
+- **Unfiled** belongs to Arrangement alone. It is the set no group names — a fact about the
+  arrangement, meaningless in a view that lists everything anyway. Drawn with its count: **23 of
+  41** on this corpus on day one. That number is the honest measure of what filing costs, and
+  hiding it would make every later judgement about this feature dishonest.
+- **The state line** (`2026-08-31-shelf-state-design.md` §4) belongs to every view. It describes a
+  record, not an ordering.
+- **Waiting on you** is the open question below.
+
+### The one that does not resolve cleanly
+
+The previous design puts owed records in a band at the top. In Activity that is natural — the view
+already reorders. In Arrangement it is a contradiction: pulling a record out of its group is
+exactly the "two orderings in one view" this section rejects.
+
+**Proposed:** in Arrangement, do not reorder. Mark the owed rows where they sit, and let the count
+live in the view switcher (*"Arrangement · 2 waiting"*), which both names the fact and offers the
+view that collects them. In Activity, the band behaves exactly as the previous design specifies.
+
+The cost is stated rather than hidden: an owed record in a collapsed group is one interaction away
+instead of zero. The alternative — an exception band that breaks the arrangement — buys that one
+interaction at the price of the ordering guarantee the whole view rests on. **This is the least
+settled decision in this document.**
 
 ## 6. When a member does not resolve
 
@@ -194,6 +227,11 @@ legible.
   Unfiled, never both and never neither. Asserted as a partition over a fixture corpus, because
   "looks right" cannot see a record that fell out of both.
 - **A record in two groups appears in both**, with one row per appearance and no deduplication.
+- **No view mixes two orderings.** For Arrangement, a fixture whose link order and activity order
+  disagree, asserting the rendered order is the link order at every depth — the defect is a nested
+  list quietly re-sorting itself.
+- **The view is three-valued, and every view renders.** One case per view, plus the default:
+  Arrangement when a shelf record exists, Activity when it does not.
 - **A missing shelf record is not an error.** A root without one renders every record unfiled and
   says so; it must not report a failure.
 - **Reading the shelf record never writes.** The GATE 6 discipline the pane shells already carry:
