@@ -79,6 +79,17 @@ every insert landed, weaving old and new text together character by character un
 said `replaced:`. If you ever see a `NOT REMOVED:` line on stderr instead, that is the second layer
 reporting a stamp that landed between your read and your write — re-read before trusting the block.
 
+**A narrowed write is not a safer write.** When a `revise` is refused, the tempting repair is to
+shrink it until only inserts remain — the refusal disappears, because inserts always land. But that
+refusal was the only thing standing between you and a misreading: an insert-only edit is applied
+**blind**, since nothing removes the text you thought was there. A wrong assumption that would have
+surfaced as a refusal becomes a visible defect instead, under a clean receipt. On 2026-09-01 an
+agent narrowed a blocked `revise` down to a one-letter insert to fix "hat" → "habt", against a block
+that already read "habt", and produced **"habtb"** in a client-facing email. Re-read the block
+before narrowing. If the text you meant to remove is still there when you are done, you have not
+made a smaller correct change — you have made a different wrong one, and only a human seat can
+remove it.
+
 **In the browser editor there is no refusal**, because a throw would abort a keypress and lose
 typing. That surface announces instead: a **"not removed"** banner meaning the record now holds both
 your text and the text you tried to remove. Reload to see what the record actually holds.

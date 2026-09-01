@@ -19,6 +19,25 @@ export const serveConfigPath = (
   env: NodeJS.ProcessEnv = process.env,
 ): string => join(opts?.configDir ?? defaultConfigDir(env), "serve.json");
 
+/**
+ * THE MCP DOOR'S URL ON THIS HOST, derived rather than hardcoded: a host carrying a `serve.json`
+ * port would otherwise be handed an address that is wrong for it.
+ *
+ * It lives here, beside the port it is built from, because TWO surfaces now print it — the
+ * signed-record write refusal (`doc-io.ts`) and `watch`'s writability notice
+ * (`watch/writability.ts`) — and an address that drifts between the two is worse than either
+ * saying nothing. Falls back to the compiled default when `serve.json` is unreadable: pointing
+ * somewhere is the whole job of a sentence like this, and a config error is not the story it is
+ * there to tell (`zettel serve` tells that one, loudly, at boot).
+ */
+export const mcpDoorUrl = (
+  opts?: { configDir?: string | null },
+  env: NodeJS.ProcessEnv = process.env,
+): string => {
+  const read = readServePortChecked(opts, env);
+  return `http://127.0.0.1:${read.kind === "ok" ? read.port : DEFAULT_SERVE_PORT}/.well-known/zettel/mcp`;
+};
+
 export type ServePortRead =
   | { readonly kind: "ok"; readonly port: number; readonly source: "serve.json" | "default" }
   | { readonly kind: "unreadable"; readonly reason: string };
