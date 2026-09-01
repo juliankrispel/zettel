@@ -40,6 +40,7 @@ import {
   type ShelfDocument,
   type UnreadableShelf,
 } from "./documents.ts";
+import { fetchShelfState, type ShelfState } from "./shelf-state.ts";
 import { renderPane } from "./pane.ts";
 import { PaneThreadActions } from "./pane-view.tsx";
 import { createComposer } from "./composer.ts";
@@ -395,6 +396,11 @@ let shelfLoading = false;
 let shelfGroups: readonly ArrangedGroup[] = [];
 let shelfUnreadable: readonly UnreadableShelf[] = [];
 let shelfArrangementError: string | undefined;
+// PHASE THREE. `GET /.shelf/state`, per-reader (it is keyed on `AGENT`) and independent of both
+// phase two and the list itself -- same "never hold the list back" law, same "an empty list is a
+// claim, a refusal is a sentence" law as `shelfArrangementError` above.
+let shelfStates: readonly ShelfState[] = [];
+let shelfStateError: string | undefined;
 let documentsReturnFocus: HTMLElement | null = null;
 let documentsRead = 0;
 
@@ -423,6 +429,8 @@ const paintDocuments = (): void => {
     groups: shelfGroups,
     unreadable: shelfUnreadable,
     ...(shelfArrangementError === undefined ? {} : { arrangementError: shelfArrangementError }),
+    states: shelfStates,
+    ...(shelfStateError === undefined ? {} : { stateError: shelfStateError }),
   });
 };
 
@@ -457,6 +465,10 @@ const openDocuments = (): void => {
   shelfArrangementError = undefined;
   shelfGroups = [];
   shelfUnreadable = [];
+  // SAME RESET, SAME REASON: a second open whose state fetch fails must not go on showing the
+  // PREVIOUS open's "owed" rows over a sentence saying the state could not be read.
+  shelfStateError = undefined;
+  shelfStates = [];
   shelfLoading = true;
   paintDocuments();
   const leftEl = document.getElementById("left-pane");
@@ -485,6 +497,17 @@ const openDocuments = (): void => {
     shelfArrangementError = answer.error;
     shelfGroups = answer.groups;
     shelfUnreadable = answer.unreadable;
+    paintDocuments();
+  });
+  // PHASE THREE, same independence: it starts alongside phase two rather than after it, and its
+  // refusal is the reader's business, not the console's -- `stateError` is what the pane is built
+  // to render, and dropping it into `console.warn` would hand the pane an empty `states` list it
+  // can only read as "nothing is owed", which is the one state this whole design exists to keep
+  // separate from "the state could not be read".
+  void fetchShelfState(location.origin, AGENT).then((answer) => {
+    if (read !== documentsRead) return;
+    shelfStateError = answer.error;
+    shelfStates = answer.states;
     paintDocuments();
   });
 };
