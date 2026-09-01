@@ -366,3 +366,76 @@ test("the back control sits in the masthead's local controls and honours `hidden
   style.remove();
   button.remove();
 });
+
+// ---- the stamp and the URL are one name, not two ---------------------------
+//
+// FINAL WHOLE-BRANCH REVIEW, F2. This file's own header records the URL half of this bug being
+// fixed by adopting `hrefFor`; the state stamp beside it kept the RAW name, which is the same bug
+// one line over. `hrefFor` filters empty segments and `currentDocumentName` filters them again,
+// so for the one name shape this repo designs for -- an absolute path, which `candidatesFor`
+// produces as its last-resort candidate and which `backlinks-view.test.ts` and
+// `documents-pane.test.ts` both gate -- `/a/m` goes in and `a/m` comes back.
+//
+// `main.ts`'s `mounted()` is that round trip (`requireDocumentName(new URL(base).pathname)`), so
+// a raw stamp can never equal it, and every comparison downstream fails silently: the pop takes
+// the SWAP branch for a record already mounted, and `goToRecord`'s `attentionRecord !== name`
+// fires on every navigation to such a record.
+test("a name that is an absolute path is stamped in the same form the page will report", () => {
+  window.history.replaceState({ record: "meki" }, "", "/meki/?as=julian");
+  const h = harness();
+  h.nav.clicked(clickOn(), "/Users/j/deep/margin");
+
+  // The URL is what it always was -- no leading empty segment, no protocol-relative row.
+  expect(window.location.pathname).toBe("/Users/j/deep/margin/");
+  // THE STAMP MATCHES IT. This is the assertion the branch was missing: the two used to be
+  // `/Users/j/deep/margin` and `Users/j/deep/margin`, which compare unequal forever.
+  expect((window.history.state as { record?: string } | null)?.record).toBe("Users/j/deep/margin");
+  // AND `go` IS TOLD THE SAME NAME, which is what makes `goToRecord`'s own identity check --
+  // `attentionRecord !== name` -- answer true for the record it just mounted.
+  expect(h.went).toEqual(["Users/j/deep/margin"]);
+  h.nav.destroy();
+});
+
+test("a pop back onto such a record restores in place instead of swapping to itself", async () => {
+  window.history.replaceState({ record: "meki" }, "", "/meki/?as=julian");
+  const h = harness();
+  h.nav.clicked(clickOn(), "/Users/j/deep/margin");
+  await Promise.resolve();
+  expect(h.mountedNow()).toBe("Users/j/deep/margin");
+
+  // The entry's own state, popped back onto: `target === mounted()` must hold, or the fragment is
+  // never restored and the swap branch runs against the record already on screen.
+  window.history.replaceState(
+    { record: "Users/j/deep/margin" },
+    "",
+    "/Users/j/deep/margin/?as=julian#7.anVsaWFu",
+  );
+  window.dispatchEvent(new PopStateEvent("popstate", { state: { record: "Users/j/deep/margin" } }));
+  await Promise.resolve();
+  expect(h.went, "the record is already mounted: nothing to swap").toEqual(["Users/j/deep/margin"]);
+  expect(h.restored, "and the fragment is restored in place").toEqual(["7.anVsaWFu"]);
+  h.nav.destroy();
+});
+
+// ---- an arm that is never consumed -----------------------------------------
+//
+// FINAL WHOLE-BRANCH REVIEW, F8. `onPopState` arms unconditionally, because it cannot know
+// whether a `hashchange` is coming; `passage-hash.ts` clears the arm only when one actually
+// arrives. A traversal that changes the PATH fires no `hashchange` at all, so the arm survives
+// holding the popped fragment -- and the next unpaired `hashchange` carrying that same handle is
+// swallowed: a passage the reader asked for, and nothing on screen to say why it did not move.
+test("a traversal that changes the path does not leave the guard armed for the next navigation", async () => {
+  window.history.replaceState({ record: "meki" }, "", "/meki/?as=julian");
+  const h = harness();
+  // Standing on a `margin` entry that carries a fragment, popped back to from somewhere else.
+  window.history.replaceState({ record: "margin" }, "", "/margin/?as=julian#7.anVsaWFu");
+  window.dispatchEvent(new PopStateEvent("popstate", { state: { record: "margin" } }));
+  await Promise.resolve();
+  expect(h.armed, "the pop arms with the fragment it landed on -- no hashchange is coming")
+    .toEqual(["7.anVsaWFu"]);
+
+  h.nav.follow("roadmap");
+  expect(h.armed.at(-1), "and the next navigation disarms it rather than leaving it loaded")
+    .toBe(null);
+  h.nav.destroy();
+});

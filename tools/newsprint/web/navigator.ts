@@ -98,15 +98,25 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
    * The depth of the entry this session STARTED on, which is what "somewhere to go back to" is
    * measured against.
    *
-   * NOT ZERO, AND THE TRADE IS REAL IN BOTH DIRECTIONS. A reload deep in a session leaves the tab
-   * standing on an entry this page's navigator never pushed. Measuring from zero there would offer
-   * a Back for entries this session did not create -- and the entry below the deepest of them is
-   * whatever the tab was showing before this page, so far enough back the control walks the reader
-   * off the app entirely, out of a window with no address bar to get home from. Measuring from
-   * here declines that, and pays for it: after a reload the entries below ARE this page's own
-   * earlier pushes and a browser Back would traverse them perfectly, so the control stays hidden
-   * over a Back that genuinely works. A hidden control that could have been offered costs a
-   * reader nothing they can see; an offered one that leaves the app costs them the page.
+   * NOT ZERO, AND THE TRADE IS SMALLER THAN IT LOOKS. A reload deep in a session leaves the tab
+   * standing on an entry this page's navigator never pushed but whose state it can still read, so
+   * `depthHere()` comes back non-zero and this floor rises to meet it.
+   *
+   * WHAT THIS DOES NOT DEFEND AGAINST, said plainly because the comment here used to claim it did:
+   * the control cannot "walk the reader off the app entirely". `canGoBack` is a strict `>`, and
+   * every entry below this page's own pushes reads `depth === undefined`, which `depthHere()`
+   * answers as `0` -- so at the bottom of this page's pushes the comparison is `0 > 0` and the
+   * control is already hidden, floor or no floor. A Back cannot reach the page before this one
+   * through a control that is not on screen.
+   *
+   * The real trade is narrower, and it is about ATTRIBUTION rather than escape. Measuring from
+   * here means the control counts only the navigations THIS session made, so after a reload it
+   * stays hidden over entries that a browser Back would traverse perfectly -- this page's own
+   * earlier pushes, now unattributable to a session that no longer exists. That costs a working
+   * Back the reader cannot see was there. Measuring from zero would offer it, and would also
+   * offer it for any pushed entry another page left on the stack, whose depth this page has no
+   * grounds to read as its own. Offering a Back that lands somewhere this page cannot name is
+   * worse in a window with no address bar than declining one that would have worked.
    */
   let floor = 0;
 
@@ -152,6 +162,14 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
   };
 
   const follow = (name: string): void => {
+    // DISARM WHAT A TRAVERSAL MAY HAVE LEFT ARMED. `onPopState` arms the coordinator on EVERY
+    // pop, because it cannot know whether a `hashchange` is coming; a traversal that changes the
+    // PATH fires none, so the arm survives holding the popped fragment and the next unpaired
+    // `hashchange` carrying that same handle is swallowed -- a passage the reader asked for, and
+    // nothing on screen to say why it did not move. Clearing here is enough because this is the
+    // only other way a fragment gets acted on: `null` cannot equal a decoded handle, so a stale
+    // arm cannot survive a navigation.
+    options.suppressNextHashChange(null);
     const url = new URL(options.browser.location.href);
     // ONE PATH-BUILDER, NOT A SECOND COPY OF THE RULE. `hrefFor` is what the shelf rows and
     // `main.ts`'s `baseForRecord` both build from; the hand-rolled join this replaced dropped
@@ -159,15 +177,36 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     // to disagreed for any name with an empty segment.
     url.pathname = hrefFor(name, "");
     url.hash = "";
+    // NORMALISE ONCE, AND THE STAMP AND THE URL AGREE BY CONSTRUCTION. `hrefFor` above filters
+    // empty segments and `currentDocumentName` filters them again, so the round trip through the
+    // path is LOSSY for exactly the names this repo designs for: a shelf name that is an absolute
+    // path (`candidatesFor`'s last-resort candidate, gated in backlinks-view.test.ts and
+    // documents-pane.test.ts) goes in as `/a/m` and comes back as `a/m`.
+    //
+    // The header of this file records the URL half of that bug being fixed by adopting `hrefFor`;
+    // the state stamp beside it was left raw, which is the same bug one line over. `main.ts`'s
+    // `mounted()` is `requireDocumentName(new URL(base).pathname)` -- i.e. the round trip -- so a
+    // raw stamp never equals it: `target === options.mounted()` below takes the swap branch for a
+    // record that is already mounted (so the fragment is never restored), and `goToRecord`'s own
+    // `if (attentionRecord !== name) return;` fires on every navigation to such a record, leaving
+    // a stale "not connected" banner up, the shelf's reading row where it was, and the front door
+    // reopening the record before last.
+    //
+    // So the normalised name is what is stamped AND what is handed to `go`: one name, derived in
+    // one place, for both halves of the navigation. `?? name` covers the one input that has no
+    // normal form -- a name whose every segment is empty, which `hrefFor` collapses to `/`. That
+    // record cannot be opened at all (`requireDocumentName` refuses the path), so the entry is
+    // dead either way and keeping what the reader asked for is the more honest label on it.
+    const record = currentDocumentName(url.pathname) ?? name;
     // `?as=` rides along untouched: this page refuses a URL with no seat, so a pushed URL that
     // dropped it would be a link to a refusal.
     options.browser.history.pushState(
-      { record: name, depth: depthHere() + 1 } satisfies NavState,
+      { record, depth: depthHere() + 1 } satisfies NavState,
       "",
       url,
     );
     options.historyMoved();
-    void options.go(name);
+    void options.go(record);
   };
 
   return {
