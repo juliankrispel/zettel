@@ -28,8 +28,8 @@ import type { Arrangement } from "../../zettel-cli/src/arrangement-io.ts";
 // `shelfStateFor` from `shelf-state.ts` would boot that dependency regardless of which names are
 // used. `shelf-state-kernel.ts` imports nothing but types (see its own header for how this was
 // found: `zero-dependency.test.ts`'s GATE, red the moment this file first tried the direct
-// import). `state-sweeper.ts`'s client reaches the sweeper child through `import type` only,
-// which is erased -- that half of the original claim holds.
+// import). `state-sweeper.ts`'s client reaches the sweeper child through a TYPE-ONLY declaration
+// -- the compiler erases it before node ever sees it -- so that half of the original claim holds.
 import { shelfStateFor, isWaiting, type ShelfRecordState } from "../../zettel-cli/src/shelf-state-kernel.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
@@ -1097,28 +1097,34 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       if (viewer === null || viewer === "") {
         return sendJson(res, 400, JSON.stringify({ error: "the shelf's state is per-reader; name one with ?as=<seat>" }));
       }
-      const shelf = currentShelf();
+      // `refreshed()`, NOT `currentShelf()` (fix round 1, ruling 2026-09-01). This route LISTS
+      // documents, exactly the case `refreshed`'s own docstring calls out: "every answer that
+      // LISTS documents is worked out from disk". `GET /` and `/.shelf/arrangement` both already
+      // pay this cost on the same page load, so a record created since the last root change
+      // cannot appear in those two and be silently missing here -- a row `GET /` draws would
+      // otherwise never get a state line.
+      const shelf = refreshed();
       const paths = shelf.docs.map((doc) => doc.path);
-      // NOT `await`. THE ROUTER IS SYNCHRONOUS -- `createServer` calls `route(req, res)` inside a
-      // try/catch (serve.ts:1198) and never awaits it, so an `async route` would return a promise
-      // into a `void` context and its rejections would escape that catch entirely. `/backlinks`
-      // (line 1113) already solved this: `void ...then(onResolved, onRejected)`, with the failure
-      // arm answering rather than throwing. Same shape here, for the same reason.
+      // NOT `await`. THE ROUTER IS SYNCHRONOUS -- the try/catch in `createServer`, below, wraps a
+      // call to `route(req, res)` and never awaits it, so an `async route` would return a promise
+      // into a `void` context and its rejections would escape that catch entirely. The
+      // `/backlinks` route above already solved this: `void ...then(onResolved, onRejected)`, with
+      // the failure arm answering rather than throwing. Same shape here, for the same reason.
       void stateSweeper.conversationsFor(paths, viewer).then(
         (swept) => {
           const states: ShelfRecordState[] = shelf.docs.map((doc) => {
             const conversation = swept.get(doc.path) ?? { unknown: "this record was not in the sweep's answer" };
             // PRESENCE IS READ FROM RECORDS ALREADY SERVED, NEVER `recordFor(dir)`. That function
             // CREATES a served record -- a watcher, an event log, a seat book -- so asking it
-            // about presence would spin up that machinery for all 38 records just to be told
-            // nobody is there. `records` is keyed by `doc.path` (verified: its only caller is
-            // `recordFor(doc.path)` at line 1170), and a record nobody has opened has no entry --
-            // which correctly means no seats.
+            // about presence would spin up that machinery for every record on the shelf just to be
+            // told nobody is there. `records` is keyed by `doc.path` (verified: its only caller is
+            // the `recordFor(doc.path)` call in the route below), and a record nobody has opened
+            // has no entry -- which correctly means no seats.
             const seatsHere = records.get(doc.path)?.seatsHere() ?? [];
             const reason = shelfStateFor({
               conversation,
               seatsHere,
-              // `newestActivity` returns `string | null` (line 345); `ShelfStateInput.active` is
+              // `newestActivity` returns `string | null`; `ShelfStateInput.active` is
               // `active?: string`, optional-undefined, never null. `?? undefined` bridges the two.
               active: newestActivity(doc.path) ?? undefined,
               now: Date.now(),
@@ -1131,7 +1137,15 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         // "nothing is owed" and "I could not look" are different answers, and the client is built
         // to tell them apart.
         (err: Error) => sendJson(res, 503, JSON.stringify({ error: `the shelf's state could not be swept: ${err.message}` })),
-      );
+      ).catch(() => {
+        // THE `.then(ok, err)` TAIL IS OTHERWISE UNOWNED (fix round 1, finding 5, 2026-09-01). If
+        // `sendJson` itself throws inside either arm -- the client is already gone, the socket is
+        // destroyed -- that throw becomes an unhandled rejection on a promise nobody held, which
+        // by Node's default TERMINATES THE BUTLER. This route fires on every shelf load, far more
+        // often than `/backlinks`, so it is worth a line neither arm above can reach: there is
+        // nothing further to answer once `sendJson` itself has failed, so this only stops the
+        // crash.
+      });
       return;
     }
 
