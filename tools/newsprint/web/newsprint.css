@@ -628,6 +628,11 @@ header#masthead {
   cursor: pointer;
 }
 .masthead-back:hover { color: var(--accent); border-color: rgb(var(--ink-soft-rgb) / 0.4); }
+/* Byte-for-byte the ring `#new-document button` and `#birth-receipt button` draw. Without a rule
+   of its own this control falls back to the UA focus ring, which matches nothing beside it: every
+   other control in `.masthead-local-controls` -- the fold toggle, the New document form, the
+   theme toggle -- defines a `:focus-visible` of its own. */
+.masthead-back:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.7); outline-offset: 2px; }
 /* WITHOUT THIS RULE `hidden` IS DECORATIVE. The user-agent sheet's `[hidden] { display: none }`
    has the same specificity as the class rule above and loses to it for being the user agent's, so
    the control declared `hidden` in index.html -- and hidden again by `main.ts` whenever there is

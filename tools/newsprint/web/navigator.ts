@@ -96,8 +96,17 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
   };
   /**
    * The depth of the entry this session STARTED on, which is what "somewhere to go back to" is
-   * measured against. Not zero: a reload deep in a session leaves the tab standing on an entry
-   * this page's navigator never pushed, and this session has put nothing behind it.
+   * measured against.
+   *
+   * NOT ZERO, AND THE TRADE IS REAL IN BOTH DIRECTIONS. A reload deep in a session leaves the tab
+   * standing on an entry this page's navigator never pushed. Measuring from zero there would offer
+   * a Back for entries this session did not create -- and the entry below the deepest of them is
+   * whatever the tab was showing before this page, so far enough back the control walks the reader
+   * off the app entirely, out of a window with no address bar to get home from. Measuring from
+   * here declines that, and pays for it: after a reload the entries below ARE this page's own
+   * earlier pushes and a browser Back would traverse them perfectly, so the control stays hidden
+   * over a Back that genuinely works. A hidden control that could have been offered costs a
+   * reader nothing they can see; an offered one that leaves the app costs them the page.
    */
   let floor = 0;
 

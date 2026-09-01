@@ -2011,12 +2011,17 @@ const paintSurface = (): void => {
 // already there" means the bytes arrived. Treating it as a failure would strand a retry loop
 // on the one response that proves it succeeded.
 
-// WHICH FAILURE THE BANNER IS CURRENTLY SAYING. Two different things raise `#alarm` and set
+// WHICH FAILURES ARE CURRENTLY LIVE. Two different things raise `#alarm` and set
 // `data-writes="failing"` -- edits the butler has not accepted, and a record that would not load
 // -- and they recover on completely unrelated events: the first on the poster's next successful
-// drain, the second on the next swap that lands. Neither recovery can take the banner down
-// blindly without risking clearing the other one's, which is why each is flagged rather than
-// inferred from what the element currently reads.
+// drain, the second on the next swap that lands. Either can therefore recover while the other is
+// still true, so neither recovery may take the banner down on its own authority.
+//
+// THE RULE IS SYMMETRIC, AND BOTH HALVES ARE LOAD-BEARING. Each recovery lowers its OWN flag
+// unconditionally and then refuses to touch the banner while the other flag is still up, so the
+// second one to arrive is what clears the page and neither can strand it. Reading the element to
+// decide would not work: both write the same notice and the same dataset flag, so what is on
+// screen cannot say whose it is.
 let writesFailing = false;
 let recordLoadFailed = false;
 
@@ -2034,9 +2039,16 @@ const setFailing = (reason: string, pendingCount: number): void => {
 
 const setHealthy = (): void => {
   writesFailing = false;
-  // The drain that got through clears the banner outright, so there is nothing left of a load
-  // failure for anyone else to take down either.
-  recordLoadFailed = false;
+  // AND IT DEFERS TO THE OTHER FAILURE, exactly as `clearRecordLoadFailure` defers to this one.
+  // `onHealthy` fires after ANY successful drain, not only after a recovery, and there is a
+  // reachable path where the drain that succeeds belongs to a record that is already gone:
+  // `closeRecord` flushes the pending typing burst to the OLD record's base, `openRecord` then
+  // throws for a shelf row whose record was deleted elsewhere, and the flush POST lands anyway
+  // because the server itself is up. Clearing here would wipe the "not connected" banner and
+  // un-dim the editor over a page with no editor, no client and no stream -- leaving the reader
+  // with the furniture of a gone record and nothing on screen saying why, which is the one
+  // conclusion `reportRecordLoadFailure`'s docstring says must never be reachable.
+  if (recordLoadFailed) return;
   renderStatusNotice($("alarm"), null);
   delete document.body.dataset["writes"];
 };
@@ -2840,12 +2852,17 @@ const reportRecordLoadFailure = (base: string, err: unknown): void => {
  * semantics, where nothing can recover without a reload. Wrong the moment the failure is
  * recoverable, which is what this slice made it.
  *
- * IT WILL NOT TAKE DOWN A BANNER IT DOES NOT OWN. `setFailing` writes the same element and the
- * same dataset flag for undelivered writes, which a record loading successfully says nothing
- * about; that one comes down on the poster's own drain. In the window where both were true the
- * words on screen may be this failure's while the live one is the poster's -- both are "your
- * writing is not safe", and the poster repaints its own text on its next retry, two seconds
- * later (`reliable-post.ts` calls `onFailing` on every attempt, not once per transition).
+ * IT WILL NOT TAKE DOWN A BANNER IT DOES NOT OWN, and `setHealthy` observes the mirror of this
+ * rule for the same reason. `setFailing` writes the same element and the same dataset flag for
+ * undelivered writes, which a record loading successfully says nothing about; that one comes down
+ * on the poster's own drain. In the window where both were true the words on screen may be this
+ * failure's while the live one is the poster's -- both mean "your writing is not safe", and the
+ * poster repaints its own text on its next retry two seconds later (`reliable-post.ts` calls
+ * `onFailing` on every attempt, not once per transition).
+ *
+ * NEITHER SIDE CAN STRAND THE PAGE. This lowers `recordLoadFailed` before it consults
+ * `writesFailing`, and `setHealthy` lowers `writesFailing` before it consults `recordLoadFailed`,
+ * so whichever recovery arrives second finds the other flag already down and clears the banner.
  */
 const clearRecordLoadFailure = (): void => {
   if (!recordLoadFailed) return;
@@ -3001,8 +3018,12 @@ const load = async (): Promise<void> => {
   });
   recordNavigator = nav;
   nav.start();
-  // The opening state is asked for rather than assumed from the markup: `hidden` in index.html is
-  // what the control ships as, and this is the page agreeing with the stack it actually landed on.
+  // DEFENCE IN DEPTH, NOT A DISAGREEMENT THIS CAN RESOLVE. `start()` has just set the navigator's
+  // floor to the depth of the entry it is standing on, so `canGoBack()` is `false` here by
+  // construction and this can only ever re-assert the `hidden` index.html already ships. It stays
+  // because the two facts it reconciles -- what the markup says and what the navigator says -- are
+  // written down in different files, and a later slice that gives `start()` any other opening
+  // position should find the paint already here rather than have to notice it is missing.
   backButton.hidden = !nav.canGoBack();
 
   await openRecord(recordBase);

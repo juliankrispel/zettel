@@ -13,9 +13,10 @@ now does what its help already said — visible bug fixes included. When in doub
 ## 0.62.0 — A way back
 
 - **Opening a record no longer reloads the page.** Clicking a shelf row, or a `[[link]]` in a
-  document, swaps the document in place: the shelf, your seat, the connection and everything else
-  around the page stay exactly as they were. Middle-click, cmd-click and "open in new tab" are
-  untouched — the rows were always real links and still are.
+  document, swaps the document in place: the page around it is not rebuilt and your seat is
+  unchanged, and the live connection is re-established for the new record without a reload.
+  Middle-click, cmd-click and "open in new tab" are untouched — the rows were always real links
+  and still are.
 - **A back control appears in the masthead once you have followed something.** The editor window
   has no browser chrome of its own, so until now following a link out of a document was a one-way
   trip. It is hidden whenever there is nowhere to go.

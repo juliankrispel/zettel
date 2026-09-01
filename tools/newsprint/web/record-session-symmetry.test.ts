@@ -257,6 +257,16 @@ test("the swap that lands takes down the failed swap's notice", () => {
   expect(clearer, "and clearing means the dim comes off too, not just the words")
     .toMatch(/delete document\.body\.dataset\["writes"\];/);
 
+  // THE ARMING LINE, which is the one line the rest of this gate cannot see. Everything above
+  // watches the guard, the clear and the flag `clearRecordLoadFailure` DEFERS to -- but delete
+  // `recordLoadFailed = true` from the reporter and `if (!recordLoadFailed) return;` returns
+  // forever, the recovery becomes a no-op, and nothing anywhere reds. That is exactly the class
+  // the two gates above this one were raised to close, landing on the fix this test is about.
+  const reporter = bodyOf(code, "const reportRecordLoadFailure = (base: string, err: unknown): void => {");
+  expect(reporter, "reportRecordLoadFailure must be findable in main.ts").not.toBe("");
+  expect(reporter, "a failure nothing records is a failure nothing can recover from")
+    .toMatch(/recordLoadFailed = true;/);
+
   // The two flags have to be maintained by the two functions that raise and lower the banner, or
   // the guard above is reading a value nobody writes.
   const failing = bodyOf(code, "const setFailing = (reason: string, pendingCount: number): void => {");
@@ -266,6 +276,24 @@ test("the swap that lands takes down the failed swap's notice", () => {
   expect(failing, "setFailing raises the flag clearRecordLoadFailure defers to")
     .toMatch(/writesFailing = true;/);
   expect(healthy, "a successful drain lowers it").toMatch(/writesFailing = false;/);
-  expect(healthy, "and takes the load failure down with it -- the banner is already clear")
-    .toMatch(/recordLoadFailed = false;/);
+
+  // AND THE MIRROR OF THE GUARD ABOVE, which is what stops the notice vanishing under a live
+  // failure. `onHealthy` fires after ANY successful drain, not only after a recovery, and the
+  // path is one this file already describes: `closeRecord` flushes the pending burst to the OLD
+  // record's base, `openRecord` throws for a record deleted elsewhere, and that flush POST lands
+  // anyway because the server is up. Without this line its `onHealthy` wipes the "not connected"
+  // banner and un-dims the editor over a page with no editor, no client and no stream.
+  expect(healthy, "a drain that got through says nothing about a record that would not load")
+    .toMatch(/if \(recordLoadFailed\) return;/);
+  expect(healthy, "and it must not lower a flag it is not the recovery for")
+    .not.toMatch(/recordLoadFailed = false;/);
+
+  // NEITHER SIDE MAY STRAND THE PAGE. Each lowers its OWN flag before consulting the other, so
+  // whichever recovery arrives second finds the other flag down and clears the banner. Reverse
+  // either order and two live failures recovering in the wrong sequence leave the notice up for
+  // good.
+  expect(healthy.search(/writesFailing = false;/), "setHealthy lowers its own flag first")
+    .toBeLessThan(healthy.search(/if \(recordLoadFailed\) return;/));
+  expect(clearer.search(/recordLoadFailed = false;/), "and clearRecordLoadFailure lowers its own first")
+    .toBeLessThan(clearer.search(/if \(writesFailing\) return;/));
 });
