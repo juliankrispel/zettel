@@ -1,0 +1,87 @@
+// tools/newsprint/web/shelf-state-wiring.test.ts
+//
+// THE WIRING, WHERE THE FEATURE IS ACTUALLY TURNED ON.
+//
+// `shelf-state.ts` (the kernel), the `/.shelf/state` route, and `documents-pane.tsx`'s render of
+// `states`/`stateError` are all built and tested in isolation -- and none of that proves anything
+// calls `fetchShelfState`. Before this gate `main.ts` had zero references to shelf state: the
+// shelf would render with no band and no state lines, forever, with the whole suite green.
+//
+// `main.ts` cannot be imported by a test -- fetch/EventSource/location.search all run at its
+// module top level -- so, same as `changes-wiring.test.ts` and documents-pane.test.ts's own
+// "main.ts's arrangement wiring" block (the direct precedent for a phase-three fetch beside
+// phase two's), the wiring is gated by reading the source.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, test } from "vitest";
+
+const main = readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8");
+
+describe("main.ts's shelf-state wiring", () => {
+  test("opening the shelf fetches its state", () => {
+    const open = /const openDocuments = \(\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+    expect(open, "openDocuments must be findable in main.ts").not.toBe("");
+    expect(open, "fetchShelfState must be called from openDocuments").toMatch(/fetchShelfState\(/);
+
+    // THE VIEWER IS THE READER'S OWN SEAT, reused rather than re-parsed. `AGENT` is the module's
+    // one validated `?as=` value (the page already refuses to boot without it); a second parse
+    // here would be a second place to disagree with the first, and a fabricated fallback seat
+    // would answer "what is owed" for nobody in particular.
+    const call = /fetchShelfState\(([^)]*)\)/.exec(open)?.[1] ?? "";
+    expect(call, "the fetch must be handed this page's own validated seat").toMatch(/\bAGENT\b/);
+    expect(call, "no query string may be re-parsed for the seat").not.toMatch(/params\.get\(/);
+
+    // A SECOND OPEN RESETS THE SLOT, same law as `shelfArrangementError`/`shelfGroups`: a stale
+    // answer from a previous open must not go on being shown as this open's truth.
+    expect(open, "opening must clear the previous state error").toMatch(/shelfStateError = undefined;/);
+    expect(open, "opening must clear the previous states").toMatch(/shelfStates = \[\];/);
+  });
+
+  test("the late-answer guard applies to the state fetch, same as the arrangement fetch", () => {
+    const settle = /void fetchShelfState\([\s\S]*?\n {2}\}\);/.exec(main)?.[0] ?? "";
+    expect(settle, "the fetchShelfState continuation must be findable in main.ts").not.toBe("");
+
+    // A fetch that resolves after the reader has navigated on must not paint stale state over
+    // the current view -- `read !== documentsRead` is the only mechanism this file uses for that,
+    // and it is load-bearing here exactly as it is for `fetchArrangement`.
+    expect(settle, "a late answer must check it is still the open it was asked for")
+      .toMatch(/if \(read !== documentsRead\) return;/);
+  });
+
+  test("the state's refusal is carried into the pane, not into the console", () => {
+    const settle = /void fetchShelfState\([\s\S]*?\n {2}\}\);/.exec(main)?.[0] ?? "";
+    expect(settle, "the fetchShelfState continuation must be findable in main.ts").not.toBe("");
+
+    // The defect this whole task exists to prevent, restated: a caught refusal that never
+    // reaches the reader is indistinguishable from "nothing is owed", which is the one state
+    // this feature exists to keep separate.
+    expect(settle, "a refusal the reader cannot see is a refusal that did not happen")
+      .not.toMatch(/console\.warn/);
+    expect(settle).toMatch(/shelfStateError = answer\.error/);
+    expect(settle).toMatch(/shelfStates = answer\.states/);
+
+    // And it must actually reach the pane's props, both of them.
+    expect(main).toMatch(/states: shelfStates/);
+    expect(main).toMatch(/stateError: shelfStateError/);
+  });
+
+  test("the state fetch is independent of the arrangement fetch, not chained after it", () => {
+    // Phase two must never hold phase three back (or vice versa): both start in the same tick
+    // `openDocuments` runs, and neither `.then` is nested inside the other's.
+    const open = /const openDocuments = \(\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+    expect(open, "openDocuments must be findable in main.ts").not.toBe("");
+    const arrangementAt = open.indexOf("void fetchArrangement(");
+    const stateAt = open.indexOf("void fetchShelfState(");
+    expect(arrangementAt, "fetchArrangement must be called in openDocuments").toBeGreaterThan(-1);
+    expect(stateAt, "fetchShelfState must be called in openDocuments").toBeGreaterThan(-1);
+
+    // Neither call sits inside the other's `.then` body: the arrangement's continuation must not
+    // contain "fetchShelfState", and the state's `void fetchShelfState(...)` must appear after
+    // the arrangement's closing `});`, at the SAME nesting depth (a sibling statement, not a
+    // continuation of it).
+    const arrangementSettle = /void fetchArrangement\([\s\S]*?\n {2}\}\);/.exec(open)?.[0] ?? "";
+    expect(arrangementSettle, "the arrangement continuation must be findable").not.toBe("");
+    expect(arrangementSettle, "the state fetch must not be nested inside the arrangement's .then")
+      .not.toMatch(/fetchShelfState/);
+  });
+});
