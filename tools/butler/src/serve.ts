@@ -14,6 +14,12 @@ import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, frontDoorPage } from "./front-door.ts";
 import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
 import type { McpCtx, McpReply } from "../../zettel-cli/src/mcp.ts";
+import { groupsIn, type ShelfGroup } from "../../zettel-cli/src/arrangement.ts";
+import { outcomeFor } from "../../zettel-cli/src/links.ts";
+// `loadDoc` re-exported from doc-io.ts, not imported from `@zettel/collaboration` directly --
+// see that re-export's own comment for why this router (a declared zero-dependency relay) must
+// reach it this way.
+import { readDir, loadDoc } from "../../zettel-cli/src/doc-io.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
@@ -292,6 +298,14 @@ const MCP = `${WELL_KNOWN}/mcp`;
  *  namespace steals nothing. */
 const RELAY_RECORDS = `${WELL_KNOWN}/relay/records`;
 
+/** Where a client asks for the arrangement (shelf-as-a-record, Task 2). Dot-prefixed, same
+ *  unconstructibility as `WELL_KNOWN`/`APP_CHROME`: `shelf.ts`'s `scan` prunes any directory
+ *  whose name starts with `.`, so no document can ever be named `.shelf`. */
+const ARRANGEMENT = "/.shelf/arrangement";
+
+/** The arrangement is read from each root's own shelf record, at this fixed name within it. */
+const SHELF_RECORD = "shelf.zettel";
+
 /** One SSE frame naming a landed txn — the relay's own minimal dialect (a `name` only; it moves
  *  no bytes, `GET .../txns/<name>` does that), the same `event: <type>\ndata: <json>\n\n` shape
  *  `server.ts`'s `eventFrame` uses for its own `/events` route. */
@@ -492,6 +506,55 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     currentShelf();
     built = build(cachedRoots);
     return built.shelf;
+  };
+
+  /**
+   * The arrangement, read from each root's own shelf record.
+   *
+   * ITS OWN ROUTE, NOT PART OF `/`. The shelf list is on the render path and must stay immediate;
+   * this is a second phase the pane fills in. It is cheap by construction -- one record per root,
+   * not one per record -- so unlike the thread-state sweep it needs no child process.
+   *
+   * A ROOT WITHOUT A SHELF RECORD CONTRIBUTES NOTHING, and that is not an error: it means nobody
+   * has arranged anything there yet, and every record in it is unfiled.
+   */
+  const arrangementJson = (): string => {
+    const shelf = refreshed();
+    const out: unknown[] = [];
+    // THE HELD ROOT IS A ROOT HERE TOO. `cachedRoots` is the `roots.json` list alone; `scan()` a
+    // few lines up already unions it with `heldRoot` for exactly this reason, and an arrangement
+    // that iterated `cachedRoots` only would leave every held record permanently unfiled with no
+    // way to arrange it. Same union, same order.
+    const arrangeable = heldRoot === null ? cachedRoots : [...cachedRoots, heldRoot];
+    for (const root of arrangeable) {
+      const dir = join(root, SHELF_RECORD);
+      let groups: readonly ShelfGroup[];
+      try {
+        const { baseJson, txns } = readDir(dir);
+        groups = groupsIn(loadDoc(baseJson, txns));
+      } catch {
+        continue; // no shelf record here, or it will not load — either way, no groups
+      }
+      for (const group of groups) {
+        out.push({
+          title: group.title,
+          level: group.level,
+          note: group.note,
+          root,
+          members: group.members.map((name) => {
+            const outcome = outcomeFor(shelf, name);
+            if (outcome.kind === "resolved") {
+              return { name, outcome: "resolved", record: outcome.doc.name };
+            }
+            if (outcome.kind === "ambiguous") {
+              return { name, outcome: "ambiguous", candidates: outcome.candidates.map((c) => c.name) };
+            }
+            return { name, outcome: "dangling" };
+          }),
+        });
+      }
+    }
+    return JSON.stringify(out);
   };
 
   /** Split against one shelf. The caller decides when a disk refresh is actually warranted. */
@@ -1002,6 +1065,17 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         return sendJson(res, 404, JSON.stringify({ error: "this server carries no browser surface" }));
       }
       return void sendFile(res, resolvePath(join(staticRoot, "app")), pathname.slice(APP_CHROME.length));
+    }
+
+    // THE ARRANGEMENT (shelf-as-a-record, Task 2): its own route, not part of `/` — see
+    // `arrangementJson`'s own comment for why. Matched before the shelf split for the same reason
+    // WELL_KNOWN and APP_CHROME are: `.shelf` is unconstructible as a document name (`shelf.ts`
+    // prunes dot-prefixed directories), so no document is consulted first.
+    if (pathname === ARRANGEMENT) {
+      if (req.method !== "GET") {
+        return sendJson(res, 405, JSON.stringify({ error: `the arrangement is a GET; ${req.method} is not answered here` }));
+      }
+      return sendJson(res, 200, arrangementJson());
     }
 
     if (pathname === "/" || pathname === "") {
