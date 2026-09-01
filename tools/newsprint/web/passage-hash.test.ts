@@ -56,25 +56,6 @@ test("an instrumented link owns history and arrival without a native hashchange"
   coordinator.destroy();
 });
 
-test("history restoration navigates without replay and suppresses its following hashchange", () => {
-  const arrivals: string[] = [];
-  const restorations: string[] = [];
-  const coordinator = createPassageHashCoordinator({
-    browser: window,
-    arrive: (handle, source) => arrivals.push(`${source}:${handle}`),
-    restore: (handle) => restorations.push(handle),
-  });
-  coordinator.start();
-
-  history.replaceState(null, "", "/#31.aGlzdG9yeQ");
-  window.dispatchEvent(new PopStateEvent("popstate"));
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
-
-  expect(restorations).toEqual(["31.aGlzdG9yeQ"]);
-  expect(arrivals).toEqual([]);
-  coordinator.destroy();
-});
-
 test("a malformed fragment is ignored without disabling later hash arrivals", () => {
   history.replaceState(null, "", "/#%E0%A4%A");
   const arrivals: string[] = [];
@@ -90,5 +71,27 @@ test("a malformed fragment is ignored without disabling later hash arrivals", ()
   history.replaceState(null, "", "/#47.dmFsaWQ");
   window.dispatchEvent(new HashChangeEvent("hashchange"));
   expect(arrivals).toEqual(["47.dmFsaWQ"]);
+  coordinator.destroy();
+});
+
+test("a popstate is not this coordinator's to answer: it cannot know which record is mounted", () => {
+  const restored: string[] = [];
+  const arrived: string[] = [];
+  const coordinator = createPassageHashCoordinator({
+    browser: window,
+    arrive: (handle) => { arrived.push(handle); },
+    restore: (handle) => { restored.push(handle); },
+  });
+  window.location.hash = "#12.anVsaWFu";
+  coordinator.start();
+  arrived.length = 0;
+
+  window.dispatchEvent(new PopStateEvent("popstate"));
+
+  // A HANDLE CAN BE LIVE IN TWO RECORDS. `offset.agent-b64` is not record-scoped, so restoring on
+  // a bare popstate scrolls whatever is mounted to a block that resolves and is the wrong one.
+  // The arbitration needs the mounted record's name, which this file has no way to learn.
+  expect(restored, "popstate belongs to the navigator, which knows which record is mounted")
+    .toEqual([]);
   coordinator.destroy();
 });

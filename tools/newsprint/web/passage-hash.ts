@@ -36,18 +36,20 @@ export const createPassageHashCoordinator = (
     suppressedHashChange = null;
     if (handle !== null) options.arrive(handle, "hash");
   };
-  const onPopState = (): void => {
-    const handle = decodedHandle(options.browser);
-    suppressedHashChange = handle;
-    if (handle !== null) options.restore(handle);
-  };
+
+  // THIS FILE DOES NOT OWN `popstate`. A popped state can cross a RECORD boundary, and the
+  // arbitration it needs -- is this fragment for the record that is mounted right now? -- is a
+  // question only the navigator can answer: passage handles are `offset.agent-b64` and the same
+  // string can be live in two records, so restoring on a bare popstate scrolls the wrong paragraph
+  // and does it convincingly. `main.ts`'s navigator owns the stack and calls `restore` itself once
+  // it knows the fragment belongs here. What is left here is what this file can answer alone:
+  // `hashchange`, and `followLink` for movement inside one record.
 
   return {
     start() {
       if (started) return;
       started = true;
       options.browser.addEventListener("hashchange", onHashChange);
-      options.browser.addEventListener("popstate", onPopState);
       const handle = decodedHandle(options.browser);
       if (handle !== null) options.arrive(handle, "hash");
     },
@@ -62,7 +64,6 @@ export const createPassageHashCoordinator = (
     },
     destroy() {
       options.browser.removeEventListener("hashchange", onHashChange);
-      options.browser.removeEventListener("popstate", onPopState);
       suppressedHashChange = null;
       started = false;
     },
