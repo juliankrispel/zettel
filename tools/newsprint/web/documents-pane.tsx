@@ -136,7 +136,7 @@ export const hrefFor = (name: string, search: string): string => {
   return `${path}${search}`;
 };
 
-const Row = ({ doc, current, search, id, active, filtered, age, stateLine, onPoint, onNavigate }: {
+const Row = ({ doc, current, search, id, active, filtered, age, stateLine, listed = true, onPoint, onNavigate }: {
   readonly doc: ShelfDocument;
   /** Already formatted by the caller, which is where `now` lives. "" when the server said nothing. */
   readonly age: string;
@@ -148,6 +148,18 @@ const Row = ({ doc, current, search, id, active, filtered, age, stateLine, onPoi
    * still take a line's height, which is the furniture rule 6 exists to forbid.
    */
   readonly stateLine: string | null;
+  /**
+   * True for every row inside `#documents-results[role="listbox"]`, the pane's ONE listbox --
+   * false for a row drawn inside `.documents-band`, which is a SIBLING section, not a descendant
+   * of it. `role="option"` is only a truthful claim inside a `listbox`/`group`; a band row
+   * claiming it anyway would name a widget it does not belong to. Fix round 1, finding 2.
+   *
+   * THIS IS NOT THE ARROW-KEY MODEL. Band rows stay off `navigable`/`moveActive` deliberately --
+   * that is a separate, out-of-scope change per the coordinator's own instruction -- they are
+   * still real anchors, so Tab and Enter reach them exactly as they reach every other row. This
+   * flag only withholds a role they cannot honestly claim, nothing about focus or activation.
+   */
+  readonly listed?: boolean;
   /**
    * The row's DOM id, and the only thing `aria-activedescendant` can point at.
    *
@@ -193,9 +205,9 @@ const Row = ({ doc, current, search, id, active, filtered, age, stateLine, onPoi
       <span
         id={id}
         className="documents-row is-current"
-        role="option"
+        role={listed ? "option" : undefined}
         aria-current="page"
-        aria-selected="false"
+        aria-selected={listed ? "false" : undefined}
         title={doc.path}
         data-document-name={doc.name}
       >
@@ -214,8 +226,8 @@ const Row = ({ doc, current, search, id, active, filtered, age, stateLine, onPoi
       className={`documents-row${active ? " is-active" : ""}`}
       href={hrefFor(doc.name, search)}
       title={doc.path}
-      role="option"
-      aria-selected={active}
+      role={listed ? "option" : undefined}
+      aria-selected={listed ? active : undefined}
       data-document-name={doc.name}
       onMouseEnter={onPoint}
       onClick={(event: MouseEvent) => { onNavigate?.(event, doc.name); }}
@@ -443,7 +455,14 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   // so `list.map(rowFor)` reads the array index as `identified` -- which silently strips the
   // id from element 0 of every list in every view, id 0 being the only falsy index. Every call
   // site below wraps it in an arrow for that reason. Found by the R11 gate, not by review.
-  const rowFor = (doc: ShelfDocument, identified = true) => {
+  //
+  // `identified` and `listed` are two DIFFERENT facts about a row and are passed separately even
+  // though today's only caller of either sets them together: `identified` is about DOM id
+  // uniqueness (one id per record, held by its first appearance -- ArrangedView's own reason),
+  // `listed` is about whether the row is actually inside `#documents-results[role="listbox"]`
+  // (false only for `.documents-band`, a sibling section). A future row that is unidentified but
+  // still listed, or vice versa, should not have to fight this signature to say so.
+  const rowFor = (doc: ShelfDocument, identified = true, listed = true) => {
     const index = state.docs.indexOf(doc);
     const reason = reasonByRecord.get(doc.name);
     return <Row
@@ -456,6 +475,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       filtered={filtered}
       age={shelfAge(doc.active, state.now)}
       stateLine={reason === undefined ? null : stateSentence(reason, viewer)}
+      listed={listed}
       onPoint={() => setPointedName(doc.name)}
       {...(state.onNavigate === undefined ? {} : { onNavigate: state.onNavigate })}
     />;
@@ -599,11 +619,17 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
             reading. Band rows carry no `documents-option-*` id: the main list below is where a
             record's ONE id lives (same rule `ArrangedView` already follows for a record linked
             twice), so a record that is both owed and showing in the list below is never given two
-            elements answering to the same id. */}
+            elements answering to the same id.
+            THIS SECTION IS A SIBLING OF `#documents-results[role="listbox"]`, NOT A DESCENDANT
+            (fix round 1, finding 2) -- so its rows are drawn `listed=false`: no `role="option"`,
+            no `aria-selected`, neither of which this section's children could honestly claim. They
+            stay real anchors (Tab/Enter still reach them) and stay OFF the arrow-key model
+            (`navigable`/`moveActive` are still built from `matches`, unchanged) -- that is a
+            separate, out-of-scope behaviour change, not a role choice. */}
         {waiting.length > 0 && (
           <section className="documents-band" aria-label="Waiting on you">
             <h3 className="documents-band-heading">WAITING ON YOU</h3>
-            {waiting.map((docu) => rowFor(docu, false))}
+            {waiting.map((docu) => rowFor(docu, false, false))}
           </section>
         )}
         {/* NOT SHOWN WHILE FILTERING. A query is its own ordering -- best match first -- and a

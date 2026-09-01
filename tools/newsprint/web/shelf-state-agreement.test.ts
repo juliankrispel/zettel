@@ -50,23 +50,37 @@ const fixtureWithAllFourShapes = (): { doc: Doc; viewer: string; handles: { a: s
   const opC = openThread(doc); doc = opC.doc;
   const opD = openThread(doc); doc = opD.doc;
 
+  // FIX ROUND 1, FINDING 1's ROOT CAUSE: `Reply.author` is `r.id.agent` (comments.ts:1508) --
+  // the agent baked into the reply MARKER's position id by whichever `Allocator` minted it, NOT
+  // the `agent` argument `buildReplyRich` is handed (that only stamps the transaction's `meta`).
+  // The original fixture minted every reply through a distinct throwaway allocator name
+  // (`createAllocator("a-julian")`, `createAllocator("d-julian")`, ...), so none of them were
+  // ever actually authored "julian" or "advisor/claude" -- every reply's real author was one of
+  // those synthetic seed strings, `involved`'s `reply.author === seat` never matched anything,
+  // and shape (d)'s "the viewer spoke last" guard (`last.author === seat`) never fired either.
+  // ONE allocator per real identity, reused across every shape, is what makes the fixture's
+  // prose match what it actually builds: each is a single monotonic counter for that agent, and
+  // reusing it across threads is exactly how one seat's writes accumulate in a real record.
+  const viewerAlloc = createAllocator(VIEWER);
+  const otherAlloc = createAllocator(OTHER);
+
   // (a) the viewer replies, then someone else answers -> owed, and yourTurn.
-  doc = apply(doc, buildReplyRich(doc, VIEWER, createAllocator("a-julian"), opA.handle, [para("what should we do here?")]));
-  doc = apply(doc, buildReplyRich(doc, OTHER, createAllocator("a-other"), opA.handle, [para("here's my answer")]));
+  doc = apply(doc, buildReplyRich(doc, VIEWER, viewerAlloc, opA.handle, [para("what should we do here?")]));
+  doc = apply(doc, buildReplyRich(doc, OTHER, otherAlloc, opA.handle, [para("here's my answer")]));
 
   // (b) the viewer is only ever MENTIONED, as plain text -> owed, and yourTurn. This is the
   // shape the whole subset claim turns on: without it, `unansweredFor`'s involved clause never
   // fires and the "shelf says less" assertion is vacuous.
-  doc = apply(doc, buildReplyRich(doc, OTHER, createAllocator("b-other"), opB.handle, [para("@julian what do you think")]));
+  doc = apply(doc, buildReplyRich(doc, OTHER, otherAlloc, opB.handle, [para("@julian what do you think")]));
 
   // (c) the viewer never touches this thread at all, someone else speaks -> yourTurn, but NOT
   // owed. This is what makes the subset claim non-vacuous: without it, openCount === owedCount
   // and "says less" proves nothing.
-  doc = apply(doc, buildReplyRich(doc, OTHER, createAllocator("c-other"), opC.handle, [para("nothing to do with julian")]));
+  doc = apply(doc, buildReplyRich(doc, OTHER, otherAlloc, opC.handle, [para("nothing to do with julian")]));
 
   // (d) the viewer spoke last -> neither owed nor yourTurn.
-  doc = apply(doc, buildReplyRich(doc, OTHER, createAllocator("d-other"), opD.handle, [para("a question")]));
-  doc = apply(doc, buildReplyRich(doc, VIEWER, createAllocator("d-julian"), opD.handle, [para("answered, done")]));
+  doc = apply(doc, buildReplyRich(doc, OTHER, otherAlloc, opD.handle, [para("a question")]));
+  doc = apply(doc, buildReplyRich(doc, VIEWER, viewerAlloc, opD.handle, [para("answered, done")]));
 
   return { doc, viewer: VIEWER, handles: { a: opA.handle, b: opB.handle, c: opC.handle, d: opD.handle } };
 };
@@ -75,7 +89,7 @@ const threadByHandle = (doc: Doc, handle: string) => readThreads(doc).find((t) =
 
 describe("the shelf and the page agree about whose turn it is", () => {
   it("every thread the shelf calls waiting is one summariseThread calls yourTurn", () => {
-    const { doc, viewer } = fixtureWithAllFourShapes();
+    const { doc, viewer, handles } = fixtureWithAllFourShapes();
 
     const owed = new Set(unansweredFor(doc, viewer).map((thread) => thread.thread));
     expect(owed.size).toBeGreaterThan(0); // a vacuous subset proves nothing
@@ -84,6 +98,17 @@ describe("the shelf and the page agree about whose turn it is", () => {
       const thread = threadByHandle(doc, handle);
       expect(summariseThread(thread, viewer).yourTurn, `${handle} is owed but not yourTurn`).toBe(true);
     }
+
+    // THE CLAUSE THAT RULING 1 TURNS ON, GATED BY NAME. Shape (c) is open, somebody else spoke
+    // last, and this viewer is neither a replier nor mentioned in it -- so `yourTurn` is true for
+    // it while `owed` must NOT contain it. The two assertions above cannot catch the loss of the
+    // involved clause: `unansweredFor`'s baseline filter (`last.author !== seat`) is exactly
+    // `summariseThread`'s `yourTurn` condition, so a subset test compared against that same
+    // baseline stays green no matter how wide `owed` grows -- and `openCount > owedCount`
+    // (the next test) survives on shape (d) alone, 4 > 3, whether or not (c) leaks in. This is
+    // the one assertion that goes red if `unansweredFor` ever stops narrowing by involvement.
+    expect(owed.has(handles.c), "shape (c) was never replied to or mentioned -- it must not be owed").toBe(false);
+    expect(summariseThread(threadByHandle(doc, handles.c), viewer).yourTurn, "but it IS somebody else's turn").toBe(true);
   });
 
   it("and the shelf says LESS, which is the whole of ruling 1", () => {
