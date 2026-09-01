@@ -437,6 +437,6 @@ test("zettel serve is the host: custody and MCP answer on the served origin", as
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
     });
     const facts = (await init.json()) as { result: { serverInfo: { name: string } } };
-    assert.equal(facts.result.serverInfo.name, "kasten");
+    assert.equal(facts.result.serverInfo.name, "colophon");
   } finally { await stop(); }
 });

@@ -25,7 +25,7 @@ test("initialize names the protocol and the tools capability", async () => {
   const r = await result(reply);
   assert.equal(r["protocolVersion"], MCP_PROTOCOL);
   assert.deepEqual(r["capabilities"], { tools: {} });
-  assert.equal((r["serverInfo"] as { name: string }).name, "kasten");
+  assert.equal((r["serverInfo"] as { name: string }).name, "colophon");
 });
 
 test("initialize reports the real CLI version, not a placeholder", async () => {

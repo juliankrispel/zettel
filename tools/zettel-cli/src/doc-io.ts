@@ -4,6 +4,7 @@ import type { TxnFile } from "@zettel/collaboration";
 import { isMintableTxnName, seatOfTxnName, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
 import { txnFromJson, txnToJson, classifyRecord } from "@zettel/collaboration";
 import { suffixHint } from "./shelf.ts";
+import { DEFAULT_SERVE_PORT, readServePortChecked } from "./serve-config.ts";
 
 // Doc-directory I/O, extracted from index.ts so it can be unit-tested: index.ts runs a CLI
 // dispatch at import time, so nothing defined there is safely importable from a test.
@@ -80,11 +81,41 @@ const refuseTv0IntoSignedRecord = (dir: string, file: TxnFile): void => {
   if (existing.length === 0) return; // birth path: nothing yet to classify against
   const cls = classifyRecord(existing);
   if (cls.kind === "signed" || cls.kind === "malformed-signed") {
-    throw new Error(
-      "this record is signed; a tv:0 transaction cannot land in it — write through Kasten (MCP or Newsprint)",
-    );
+    throw new Error(signedRefusal(dir));
   }
 };
+
+// THE MCP DOOR'S URL ON THIS HOST, derived rather than hardcoded: a host carrying a serve.json
+// port would otherwise be handed an address that is wrong for it. Falls back to the compiled
+// default when serve.json is unreadable — pointing somewhere is this sentence's whole job, and a
+// config error is not the story it is here to tell (`zettel serve` tells that one, loudly, at boot).
+const mcpDoorUrl = (): string => {
+  const read = readServePortChecked();
+  return `http://127.0.0.1:${read.kind === "ok" ? read.port : DEFAULT_SERVE_PORT}/.well-known/zettel/mcp`;
+};
+
+/**
+ * NAME THE DOOR, NOT THE PRODUCT.
+ *
+ * This sentence used to read "write through Kasten (MCP or Newsprint)", which named two things
+ * that do not exist as anything a reader can run: no binary is called either, and the names
+ * appear nowhere but in strings like this one. On 2026-09-01 that cost a whole agent session —
+ * it searched PATH, /Applications, the shell profile, and `claude mcp list` for "kasten", found
+ * nothing, and correctly concluded the write path was unreachable, while the door was answering
+ * on a port it had already found. The record's owner made the same mistake in the same hour,
+ * believing Kasten was on his PATH because `zettel` is.
+ *
+ * So: an ADDRESS, not a product name, and the NEXT refusal named before it is met — a seat that
+ * reaches the MCP door still needs a grant, and discovering that as a second surprise is how one
+ * dead end becomes two.
+ */
+const signedRefusal = (dir: string): string =>
+  "this record is signed, and no CLI verb can sign — no CLI write can land in it.\n" +
+  "Two doors can write here:\n" +
+  `  browser  zettel edit ${dir}\n` +
+  `  MCP      claude mcp add --transport http colophon ${mcpDoorUrl()}\n` +
+  "('zettel serve' prints this host's exact URL.) Through MCP your seat also needs a grant in\n" +
+  "this record — if it holds none, that door refuses by name and points at zettel_grant.";
 
 export const writeTxn = (dir: string, file: TxnFile): void => {
   assertMintable(dir, file.name);

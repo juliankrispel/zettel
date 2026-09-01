@@ -413,10 +413,10 @@ test(
         // writeTxn with the minted tv:0 file (no door involved at all — the exact CLI shape).
         const rogue = new Client("julian", baseJson, txns).append("a filesystem-direct sneak", "cli", 0);
         assert.equal((JSON.parse(rogue.json) as { tv: unknown }).tv, 0);
-        assert.throws(
-          () => writeTxn(exportmeDest, rogue),
-          /^Error: this record is signed; a tv:0 transaction cannot land in it — write through Kasten \(MCP or Newsprint\)$/,
-        );
+        assert.throws(() => writeTxn(exportmeDest, rogue), (err: unknown) => {
+          assert.match((err as Error).message, /^this record is signed, and no CLI verb can sign/);
+          return true;
+        });
         const after = readDir(exportmeDest);
         assert.deepEqual(
           after.txns.map((t) => t.name).sort(), txns.map((t) => t.name).sort(),

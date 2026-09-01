@@ -17,7 +17,7 @@ import { keyFor } from "../src/keystore.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
 
-test("writeTxn refuses a tv:0 file into a signed record, whole-write, with the exact sentence", () => {
+test("writeTxn refuses a tv:0 file into a signed record, whole-write, naming both doors", () => {
   const held = tmp("choke-tv0-refuse-");
   const keysRoot = tmp("choke-tv0-refuse-keys-");
   const custody = custodyHandlers(held, { keysRoot });
@@ -30,10 +30,23 @@ test("writeTxn refuses a tv:0 file into a signed record, whole-write, with the e
   const rogue = new Client("nik", serialize(emptyDocOf())).append("sneaky", "cli", 0);
   assert.equal((JSON.parse(rogue.json) as { tv: unknown }).tv, 0);
 
-  assert.throws(
-    () => writeTxn(dir, rogue),
-    /^Error: this record is signed; a tv:0 transaction cannot land in it — write through Kasten \(MCP or Newsprint\)$/,
-  );
+  // Pinned on ACTIONABILITY, not on a sentence. The wording this replaced named two products
+  // ("Kasten", "Newsprint") that are not programs anyone can run, and an exact-string test held
+  // that unhelpfulness in place perfectly. What must not regress is that the refusal hands the
+  // reader an address they can paste and names the refusal waiting behind it.
+  assert.throws(() => writeTxn(dir, rogue), (err: unknown) => {
+    const message = (err as Error).message;
+    assert.match(message, /^this record is signed, and no CLI verb can sign/);
+    assert.match(message, /zettel edit /, "names the browser door");
+    assert.match(
+      message,
+      /claude mcp add --transport http colophon http:\/\/127\.0\.0\.1:\d+\/\.well-known\/zettel\/mcp/,
+      "names the MCP door as a pasteable command carrying this host's own port",
+    );
+    assert.match(message, /zettel_grant/, "names the grant the MCP door will ask for next");
+    assert.doesNotMatch(message, /Kasten/, "never names a product that is not a program");
+    return true;
+  });
 
   const after = readDir(dir).txns;
   assert.deepEqual(after, before, "nothing was created — a whole-write refusal");
