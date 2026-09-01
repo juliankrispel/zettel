@@ -341,6 +341,14 @@ export interface ServedRecord {
   readonly handle: (req: IncomingMessage, res: ServerResponse, path: string, url: URL) => boolean;
   /** Tear down the fs watcher and the sweep interval this record owns. */
   readonly close: () => void;
+  /**
+   * The seats connected to this record right now, from this process's own book.
+   *
+   * RULE 1 OF THE SHELF'S STATE TABLE DOES NOT GO THROUGH THE SWEEPER, and this is why: presence
+   * is knowable only here, it is free, and it is stale the moment it crosses a channel. The
+   * sweeper answers what the FILES say; this answers who is looking at them.
+   */
+  readonly seatsHere: () => readonly string[];
 }
 
 const DEFAULT_EVENT_RETENTION_LIMIT = 1024;
@@ -1200,5 +1208,6 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
       eventWatcher?.close();
       if (eventTimer) clearInterval(eventTimer);
     },
+    seatsHere: () => rosterSeats(book),
   };
 };
