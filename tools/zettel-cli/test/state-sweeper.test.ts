@@ -135,6 +135,53 @@ test("a different viewer is a different question", async () => {
   }
 });
 
+// THE THRASH THE PREVIOUS TEST CANNOT SEE (fix round 2, finding F5). "A different viewer is a
+// different question" only proves two viewers MISS on their first ask each -- that is true both
+// before and after this fix, and stays green even with a dir-only cache key. What it cannot catch
+// is what happens on the THIRD ask: with a cache keyed on dir alone (viewer merely compared), seat
+// B's read overwrites the one slot for `dir`, so seat A's SECOND ask misses too, even though
+// nothing about the record or seat A's own prior answer changed. Keyed by (viewer, dir), seat A's
+// entry is untouched by seat B ever asking, so this must cost exactly two replays -- A's first ask
+// and B's first ask -- not three.
+test("a returning viewer does not thrash the cache seat B disturbed", async () => {
+  const root = scratch();
+  const dir = recordWith(join(root, "a.zettel"), {});
+  const sweeper = createStateSweeper();
+  try {
+    await sweeper.conversationsFor([dir], "julian");
+    await sweeper.conversationsFor([dir], "atlas");
+    await sweeper.conversationsFor([dir], "julian");
+    assert.equal(sweeper.replays(), 2, "julian, atlas, julian again: two replays, not three");
+  } finally {
+    sweeper.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// THE OTHER HALF OF F5: eviction. A record that leaves the shelf must not go on holding a cache
+// slot forever -- `conversationsFor` is always called with the FULL current shelf, so a dir
+// missing from a later call is a dir that left, not a dir this particular poll happened to skip.
+test("a record that leaves the shelf is evicted, and its slot is not reused by mistake", async () => {
+  const root = scratch();
+  const staying = recordWith(join(root, "staying.zettel"), {});
+  const leaving = recordWith(join(root, "leaving.zettel"), {});
+  const sweeper = createStateSweeper();
+  try {
+    await sweeper.conversationsFor([staying, leaving], "julian");
+    assert.equal(sweeper.replays(), 2, "both records read once");
+    // `leaving` drops off the shelf; only `staying` is asked about from here on.
+    await sweeper.conversationsFor([staying], "julian");
+    assert.equal(sweeper.replays(), 2, "the unchanged, still-present record is still cached");
+    // If `leaving` re-appears later (undeleted, or a different record lands at the same path),
+    // it must be read fresh rather than answered from a slot that should have been evicted.
+    await sweeper.conversationsFor([staying, leaving], "julian");
+    assert.equal(sweeper.replays(), 3, "the returning record was re-read, not served stale");
+  } finally {
+    sweeper.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- The channel's own failures, against a stand-in child --------------------------------
 //
 // A REAL child cannot be made to answer short or lie about its work without racing it, and these

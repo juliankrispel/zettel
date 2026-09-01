@@ -16,10 +16,20 @@
 // runs from source through the tsx loader and from a tarball as bundled JS, and `spawnArgsFor`
 // already knows how to start each. A worker_thread does not inherit tsx's resolver.
 //
-// THE CACHE LIVES HERE, not in the butler. Keyed by (viewer, txn count): the viewer because "what
-// does julian owe" and "what does atlas owe" are different questions about the same bytes, and
+// THE CACHE LIVES HERE, not in the butler. Keyed by (viewer, dir) TOGETHER, with txn count as the
+// entry's own invalidation stamp: the viewer because "what does julian owe" and "what does atlas
+// owe" are different questions about the same bytes, the dir because it names which record, and
 // the count because it is the only cheap thing that changes when a record changes. Nothing on
 // disk; reading never writes.
+//
+// (viewer, dir) IS THE KEY, NOT dir ALONE WITH viewer MERELY COMPARED INSIDE THE ENTRY (fix round
+// 2, finding F5). A dir-only key means one cache slot per record, shared by every viewer who ever
+// asks about it -- so two seats alternating shelf opens invalidate EACH OTHER on every poll: seat
+// A's read fills the slot, seat B's next read misses (wrong viewer), overwrites it, and seat A's
+// read after that misses again. Each miss pays a FULL cold sweep (13.6s, see this file's header),
+// indefinitely, for as long as two seats stay active, rather than once per server lifetime. This
+// repository routinely has a human seat and one or more agent seats live at once, and unlike the
+// link sweeper (a rare verb) this one is spawned by the front door and polled continuously.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadDoc } from "@zettel/collaboration";
@@ -82,18 +92,22 @@ const txnCount = (dir: string): number => {
 };
 
 interface Cached {
-  readonly viewer: string;
+  readonly dir: string;
   readonly count: number;
   readonly state: RecordConversation | UnreadableRecord;
 }
+// `\0` CANNOT APPEAR IN A FILESYSTEM PATH OR A SEAT NAME, so joining on it is a safe, unambiguous
+// composite key -- no viewer/dir pair can collide with a different pair's key.
+const cacheKeyOf = (viewer: string, dir: string): string => `${viewer}\0${dir}`;
 const cache = new Map<string, Cached>();
 
 let replays = 0;
 
 const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRecord => {
   const count = txnCount(dir);
-  const hit = cache.get(dir);
-  if (hit !== undefined && hit.viewer === viewer && hit.count === count) return hit.state;
+  const key = cacheKeyOf(viewer, dir);
+  const hit = cache.get(key);
+  if (hit !== undefined && hit.count === count) return hit.state;
   replays++;
   let state: RecordConversation | UnreadableRecord;
   try {
@@ -104,8 +118,22 @@ const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRe
     // "unknown" about exactly this row and stay truthful about every other one.
     state = { unknown: err instanceof Error ? err.message : String(err) };
   }
-  cache.set(dir, { viewer, count, state });
+  cache.set(key, { dir, count, state });
   return state;
+};
+
+// EVICT WHAT FELL OFF THE SHELF (fix round 2, finding F5, deferred from round 1). Every request
+// this child answers carries the CURRENT complete shelf (state-sweeper.ts's `conversationsFor`
+// is always called with the full path list, never a subset) -- so any cached entry whose `dir`
+// is not in the request just answered names a record that left the shelf, and nothing will ever
+// ask about it again. Left in place, it is a slow, unbounded leak: one stale entry per
+// (viewer, retired-record) pair, for the life of the server process. Runs after every request
+// rather than only on a miss, so a shelf that only ever shrinks still empties its cache instead
+// of accreting dead weight one retirement at a time.
+const evictOffShelf = (onShelf: ReadonlySet<string>): void => {
+  for (const [key, entry] of cache) {
+    if (!onShelf.has(entry.dir)) cache.delete(key);
+  }
 };
 
 process.on("message", (raw: unknown) => {
@@ -129,6 +157,12 @@ process.on("message", (raw: unknown) => {
       if (orphaned()) process.exit(0);
       states.push(stateOf(dir, request.viewer));
     }
+    // `request.paths` IS THE WHOLE SHELF, EVERY TIME (the parent's own `conversationsFor` is
+    // always called with the full, freshly-`refreshed()` path list -- state-sweeper.ts, serve.ts)
+    // -- so it is exactly the ground truth eviction needs. Only reached on a request this process
+    // could actually answer; a malformed one below leaves the cache untouched rather than
+    // guessing at a shelf it never saw.
+    evictOffShelf(new Set(request.paths));
     send({ id: request.id, states, replays: replays - before } satisfies StateReply);
   } catch (err) {
     // AN UNUSABLE REQUEST IS ONE MESSAGE'S FAILURE, NOT THE SWEEPER'S DEATH -- mirrors
