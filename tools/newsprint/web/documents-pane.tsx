@@ -159,6 +159,23 @@ const groupsFor = (docs: readonly ShelfDocument[]): readonly DocumentGroup[] => 
   return [...grouped].map(([root, inRoot]) => ({ root, docs: inRoot }));
 };
 
+/** `ArrangedGroup.level` 1/2/3 -> the heading that announces it. `h3` stays the top level because
+ *  the pane's other headings (`.documents-title`, Folder's `.documents-root`) are already set at
+ *  that depth -- a document's own outline should not gain a level just because the shelf did. */
+const ARRANGED_HEADING_TAGS: Readonly<Record<1 | 2 | 3, "h3" | "h4" | "h5">> = { 1: "h3", 2: "h4", 3: "h5" };
+
+const idSafe = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/**
+ * A group heading's id, unique across the whole arrangement.
+ *
+ * Root and title make it findable in a debugger; `index` is what actually GUARANTEES uniqueness
+ * -- two groups can legitimately share a title under the same root (a document can repeat a
+ * heading), and only the index is certain never to collide.
+ */
+const arrangedHeadingId = (group: ArrangedGroup, index: number): string =>
+  `documents-arranged-heading-${idSafe(group.root)}-${idSafe(group.title)}-${index}`;
+
 /**
  * The arrangement: groups in the record's order, members in the order they are linked.
  *
@@ -176,29 +193,44 @@ const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
   );
   const unfiled = docs.filter((doc) => !named.has(doc.name));
   return <>
-    {groups.map((group) => (
-      <section className="documents-arranged" data-level={group.level} key={`${group.root}:${group.title}`}>
-        <h3 className="documents-arranged-title">{group.title}</h3>
-        {group.note !== "" && <p className="documents-arranged-note">{group.note}</p>}
-        {group.members.map((member) => {
-          const doc = member.record === undefined
-            ? undefined
-            : docs.find((d) => d.name === member.record);
-          return (
-            <div className="documents-member" data-outcome={member.outcome} data-record={member.record} key={member.name}>
-              {doc !== undefined
-                ? rowFor(doc)
-                : <span className="documents-member-unresolved">
-                    {member.name}
-                    {member.outcome === "ambiguous"
-                      ? ` — two records answer to this: ${(member.candidates ?? []).join(", ")}`
-                      : " — no such record"}
-                  </span>}
-            </div>
-          );
-        })}
-      </section>
-    ))}
+    {groups.map((group, index) => {
+      // THE NESTING IS REAL, NOT JUST INDENTED. A document is already a tree -- that is the whole
+      // argument for this feature over a flat `group` attribute -- so a level-2 group must be
+      // ANNOUNCED as contained by its level-1 parent, not merely drawn a little further right.
+      // `data-level` still drives the CSS indent; `Heading`/`aria-labelledby` are what carry the
+      // containment to a reader who cannot see the padding.
+      const Heading = ARRANGED_HEADING_TAGS[group.level];
+      const headingId = arrangedHeadingId(group, index);
+      return (
+        <section
+          className="documents-arranged"
+          data-level={group.level}
+          role="group"
+          aria-labelledby={headingId}
+          key={`${group.root}:${group.title}:${index}`}
+        >
+          <Heading id={headingId} className="documents-arranged-title">{group.title}</Heading>
+          {group.note !== "" && <p className="documents-arranged-note">{group.note}</p>}
+          {group.members.map((member) => {
+            const doc = member.record === undefined
+              ? undefined
+              : docs.find((d) => d.name === member.record);
+            return (
+              <div className="documents-member" data-outcome={member.outcome} data-record={member.record} key={member.name}>
+                {doc !== undefined
+                  ? rowFor(doc)
+                  : <span className="documents-member-unresolved">
+                      {member.name}
+                      {member.outcome === "ambiguous"
+                        ? ` — two records answer to this: ${(member.candidates ?? []).join(", ")}`
+                        : " — no such record"}
+                    </span>}
+              </div>
+            );
+          })}
+        </section>
+      );
+    })}
     {/* THE COUNT IS THE POINT. It is the honest measure of what filing costs, and a shelf that
         hid it would make every later judgement about this feature dishonest. */}
     <section className="documents-unfiled">

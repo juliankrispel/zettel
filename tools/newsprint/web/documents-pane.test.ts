@@ -41,6 +41,19 @@ const ARRANGED: ArrangedGroup[] = [{
   ],
 }];
 
+// A level-1 group with a level-2 child, the shape ruling R9 exists for: the document is already a
+// tree, and the pane must announce the child as CONTAINED, not merely draw it further right.
+const NESTED: ArrangedGroup[] = [
+  {
+    title: "Panel work", level: 1, note: "", root: "/Users/j/notes",
+    members: [{ name: "margin", outcome: "resolved", record: "margin" }],
+  },
+  {
+    title: "Threads", level: 2, note: "", root: "/Users/j/notes",
+    members: [{ name: "roadmap", outcome: "resolved", record: "roadmap" }],
+  },
+];
+
 /** The option whose `aria-checked` says it is the one showing. */
 const checkedView = (host: HTMLElement): string | undefined =>
   host.querySelector<HTMLElement>('.documents-view-option[aria-checked="true"]')?.dataset["view"];
@@ -362,6 +375,56 @@ describe("the arrangement", () => {
     renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
     expect(checkedView(host), "a deliberate choice outranks the default").toBe("folder");
     host.remove();
+  });
+
+  // THE MIRROR OF THE TEST ABOVE. `groups` had a dedicated late-arrival test; `unreadable` was
+  // covered only by inference from sharing the same `||` expression in the default -- the exact
+  // shape of reasoning that let ruling R7's defect through the first time. A root whose
+  // arrangement is broken must become the default view just as reliably as a root that resolved.
+  test("news that an arrangement is broken, arriving after the first paint, still becomes the default view", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderDocumentsPane(host, stateOf({ groups: [], unreadable: [] }));
+    expect(checkedView(host)).toBe("activity");
+
+    renderDocumentsPane(host, stateOf({
+      groups: [],
+      unreadable: [{ root: "/Users/j/notes", detail: "Unexpected end of JSON input" }],
+    }));
+    expect(checkedView(host), "unreadable news arrived late and must still win the default")
+      .toBe("arrangement");
+    expect(host.querySelector(".documents-unreadable-row")?.textContent).toContain("/Users/j/notes");
+    host.remove();
+  });
+
+  // RULING R9. Every group renders as a sibling `<section>` regardless of level; without a
+  // programmatic signal, a level-1 group and its level-2 child are three "heading level 3"
+  // announcements in a row, and containment is legible only to someone who can see the indent.
+  test("a group's level sets its heading tag, and its section is labelled by its own heading", () => {
+    const { host } = paint({ groups: NESTED });
+    const sections = [...host.querySelectorAll<HTMLElement>(".documents-arranged")];
+    expect(sections).toHaveLength(2);
+
+    const [parent, child] = sections as [HTMLElement, HTMLElement];
+    const parentHeading = parent.querySelector(".documents-arranged-title")!;
+    const childHeading = child.querySelector(".documents-arranged-title")!;
+
+    expect(parentHeading.tagName, "level 1 is the pane's existing heading depth").toBe("H3");
+    expect(childHeading.tagName, "level 2 nests one deeper, distinct from its parent").toBe("H4");
+
+    expect(parent.getAttribute("role")).toBe("group");
+    expect(child.getAttribute("role")).toBe("group");
+
+    // Each section's `aria-labelledby` must resolve to ITS OWN heading, not the other one, and
+    // the two headings must not share an id -- two groups with the same title in different roots
+    // (untested here, but the same code path) cannot collide either.
+    const parentLabelId = parent.getAttribute("aria-labelledby");
+    const childLabelId = child.getAttribute("aria-labelledby");
+    expect(parentLabelId, "the parent section is labelled by its own heading").not.toBeNull();
+    expect(childLabelId, "the child section is labelled by its own heading").not.toBeNull();
+    expect(parentLabelId).not.toBe(childLabelId);
+    expect(host.querySelector(`#${parentLabelId}`)).toBe(parentHeading);
+    expect(host.querySelector(`#${childLabelId}`)).toBe(childHeading);
   });
 });
 
