@@ -26,11 +26,33 @@ export interface ShelfState {
 
 const UNKNOWN = "The shelf's state is unknown, not empty.";
 
+const isStringArray = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === "string");
+
+// THE TAG IS NOT THE PAYLOAD. `{rule: "owed"}` with no `count` or `counterpart` matches the
+// discriminant and nothing else -- checking only `rule` lets it through to render "undefined
+// threads waiting on you — undefined". Each variant's fields are checked here, same discipline
+// as documents.ts's `isMember`.
 const isReason = (value: unknown): value is ShelfStateReason => {
   if (typeof value !== "object" || value === null) return false;
-  const rule = (value as { rule?: unknown }).rule;
-  return rule === "here" || rule === "owed" || rule === "open"
-    || rule === "quiet" || rule === "silent" || rule === "unknown";
+  const v = value as { rule?: unknown; [key: string]: unknown };
+  switch (v.rule) {
+    case "here":
+      return isStringArray(v.seats);
+    case "owed":
+      return typeof v.count === "number" && typeof v.others === "number"
+        && typeof v.counterpart === "string";
+    case "open":
+      return typeof v.count === "number";
+    case "quiet":
+      return typeof v.since === "string";
+    case "silent":
+      return true;
+    case "unknown":
+      return typeof v.detail === "string";
+    default:
+      return false;
+  }
 };
 
 const isState = (value: unknown): value is ShelfState =>

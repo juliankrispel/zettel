@@ -39,6 +39,25 @@ describe("fetchShelfState", () => {
     expect(answer.error).toContain("was not a shelf state");
   });
 
+  // THE TAG IS NOT THE PAYLOAD. A server that answers `{rule: "owed"}` with no `count` or
+  // `counterpart` must refuse the whole answer, not render "undefined threads waiting on you —
+  // undefined" -- the exact substitution this module exists to forbid.
+  it("refuses a state whose owed reason is missing its payload fields", async () => {
+    const answer = await fetchShelfState("http://x", "julian", ok({
+      states: [{ record: "margin", waiting: true, reason: { rule: "owed" } }],
+    }));
+    expect(answer.states).toEqual([]);
+    expect(answer.error).toContain("unknown, not empty");
+  });
+
+  it("refuses a state whose here reason's seats is not an array of strings", async () => {
+    const answer = await fetchShelfState("http://x", "julian", ok({
+      states: [{ record: "margin", waiting: true, reason: { rule: "here", seats: "julian" } }],
+    }));
+    expect(answer.states).toEqual([]);
+    expect(answer.error).toContain("unknown, not empty");
+  });
+
   it("names the viewer in the query, because the answer is per-reader", async () => {
     let asked = "";
     const spy = (async (url: string) => {
