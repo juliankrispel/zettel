@@ -22,7 +22,14 @@
 // standing on is a reload dressed as navigation.
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { byActivity, matchingDocuments, shelfAge, type ShelfDocument } from "./documents.ts";
+import {
+  byActivity,
+  matchingDocuments,
+  shelfAge,
+  type ArrangedGroup,
+  type ShelfDocument,
+  type UnreadableShelf,
+} from "./documents.ts";
 
 export interface DocumentsPaneState {
   /** `location.search` -- carried onto every row so the reader's seat survives the hop. */
@@ -38,7 +45,23 @@ export interface DocumentsPaneState {
   readonly onBack?: () => void;
   /** Injected so a test can assert a rendered age without racing the clock. */
   readonly now?: number;
+  /**
+   * The arrangement, already resolved by the server. Empty means nobody has arranged anything.
+   * Not rendered yet -- it only decides this pane's default `view` -- until Task 5 draws groups.
+   */
+  readonly groups: readonly ArrangedGroup[];
+  /** Roots whose `shelf.zettel` exists and would not load. Not surfaced yet; Task 5 draws these. */
+  readonly unreadable: readonly UnreadableShelf[];
 }
+
+/** Which reading of the shelf is showing. A view owns its ordering, at every depth. */
+export type ShelfView = "arrangement" | "activity" | "folder";
+
+const VIEW_LABELS: Readonly<Record<ShelfView, string>> = {
+  arrangement: "Arrangement",
+  activity: "Activity",
+  folder: "Folder",
+};
 
 /**
  * A document's URL on this server.
@@ -139,12 +162,9 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   const root = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [pointedName, setPointedName] = useState<string | null>(null);
-  // BY ACTIVITY IS THE DEFAULT, and folders are the alternative rather than the other way round.
-  // A shelf grouped by configured root answers "where does this live", which a reader already
-  // knows; ordered by activity it answers "what has moved", which is the question that brought
-  // them to the list. The folder view is not deleted -- provenance matters when two records share
-  // a short name -- it is one click away.
-  const [byFolder, setByFolder] = useState(false);
+  // DEFAULT: the arrangement when there is one, the feed when there is not. A reader who has
+  // arranged nothing gets exactly the shelf that shipped in 0.55.0.
+  const [view, setView] = useState<ShelfView>(state.groups.length > 0 ? "arrangement" : "activity");
   const matches = matchingDocuments(state.docs, query);
   const navigable = matches.filter((doc) => doc.name !== state.current);
   const activeName = navigable.some((doc) => doc.name === pointedName)
@@ -266,22 +286,26 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
           <p className="documents-no-matches">No documents match “{query.trim()}”.</p>
         )}
         {/* NOT SHOWN WHILE FILTERING. A query is its own ordering -- best match first -- and a
-            heading claiming "by activity" over a ranked result set would be false. */}
+            switcher choosing among orderings a ranked result set does not use would be false. */}
         {!filtered && matches.length > 0 && (
-          <div className="documents-band">
-            <span className="documents-band-label">{byFolder ? "By folder" : "By activity"}</span>
-            <button
-              type="button"
-              className="documents-band-toggle"
-              aria-pressed={byFolder}
-              onClick={() => setByFolder(!byFolder)}
-            >{byFolder ? "order by activity" : "group by folder"}</button>
+          <div className="documents-views" role="radiogroup" aria-label="How to order the shelf">
+            {(["arrangement", "activity", "folder"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                className="documents-view-option"
+                data-view={option}
+                aria-checked={view === option}
+                onClick={() => setView(option)}
+              >{VIEW_LABELS[option]}</button>
+            ))}
           </div>
         )}
         <div id="documents-results" role="listbox" aria-label="matching documents">
           {filtered
             ? matches.map(rowFor)
-            : byFolder
+            : view === "folder"
               ? groupsFor(matches).map((group) => (
                 <section className="documents-group" role="group" key={group.root || "other"}>
                   <h3 className="documents-root" title={group.root || "Root metadata unavailable"}>
@@ -290,6 +314,9 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
                   {group.docs.map(rowFor)}
                 </section>
               ))
+              // "arrangement" renders as activity for now -- Task 5 replaces this arm with the
+              // resolved groups from `state.groups`. Shipping the control ahead of the feature
+              // means a reviewer can reject one without rejecting the other.
               : byActivity(matches).map(rowFor)}
         </div>
         {/* The scale of the shelf, at its foot. Counted off the WHOLE list rather than the

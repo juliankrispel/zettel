@@ -36,6 +36,8 @@ const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => 
   docs: over.docs ?? shelf,
   current: over.current ?? null,
   loading: over.loading ?? false,
+  groups: over.groups ?? [],
+  unreadable: over.unreadable ?? [],
   ...(over.search === undefined ? {} : { search: over.search }),
   ...(over.onBack === undefined ? {} : { onBack: over.onBack }),
   ...(over.error === undefined ? {} : { error: over.error }),
@@ -97,7 +99,7 @@ describe("the rows", () => {
   // click away and is not deleted -- provenance is what tells two records with a short name
   // apart -- so this gate still owns it, and reaches it the way a reader does.
   const groupByFolder = (host: HTMLElement): void => {
-    act(() => { host.querySelector<HTMLButtonElement>(".documents-band-toggle")!.click(); });
+    act(() => { host.querySelector<HTMLButtonElement>('[data-view="folder"]')!.click(); });
   };
 
   test("documents can be grouped under the configured roots that own them", () => {
@@ -242,6 +244,29 @@ describe("the rows", () => {
     expect(host.querySelectorAll(".documents-pane")).toHaveLength(1);
     expect(host.querySelectorAll(".documents-row.is-current")).toHaveLength(1);
   });
+});
+
+test("the shelf offers three views, and the switcher is a group of choices rather than a toggle", () => {
+  const { host } = paint();
+  const options = [...host.querySelectorAll<HTMLElement>(".documents-view-option")];
+  expect(options.map((o) => o.dataset["view"])).toEqual(["arrangement", "activity", "folder"]);
+
+  // A three-way choice is a radiogroup, not a pressed button. `aria-pressed` on one of three
+  // says "this one is on" and nothing about the other two.
+  expect(host.querySelector(".documents-views")?.getAttribute("role")).toBe("radiogroup");
+  expect(options.filter((o) => o.getAttribute("aria-checked") === "true")).toHaveLength(1);
+  expect(options.every((o) => !o.hasAttribute("aria-pressed"))).toBe(true);
+});
+
+test("choosing folder groups by root; choosing activity flattens again", () => {
+  const { host } = paint();
+  const choose = (view: string) =>
+    act(() => { host.querySelector<HTMLElement>(`[data-view="${view}"]`)!.click(); });
+
+  choose("folder");
+  expect(host.querySelectorAll(".documents-group")).toHaveLength(2);
+  choose("activity");
+  expect(host.querySelectorAll(".documents-group")).toHaveLength(0);
 });
 
 describe("Quick Find", () => {
@@ -428,6 +453,8 @@ test("every row carries the query this page was opened with", () => {
     current: null,
     loading: false,
     search: "?as=julian",
+    groups: [],
+    unreadable: [],
   });
 
   // Ordered by activity; neither fixture carries a stamp, so the name tiebreak decides and
@@ -444,6 +471,8 @@ test("with no query there is nothing to carry, and no stray question mark", () =
     docs: [{ name: "other", path: "/tmp/other.zettel", root: "/tmp" }],
     current: null,
     loading: false,
+    groups: [],
+    unreadable: [],
   });
   expect(host.querySelector("a.documents-row")?.getAttribute("href")).toBe("/other/");
 });

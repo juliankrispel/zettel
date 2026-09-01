@@ -354,6 +354,10 @@ const paintDocuments = (): void => {
     ...(shelfError === undefined ? {} : { error: shelfError }),
     loading: shelfLoading,
     onBack: closeDocuments,
+    // Neither is fetched yet -- Task 5 wires `fetchArrangement` in. Until then every reader
+    // gets exactly the activity-ordered shelf that shipped in 0.55.0.
+    groups: [],
+    unreadable: [],
   });
 };
 
