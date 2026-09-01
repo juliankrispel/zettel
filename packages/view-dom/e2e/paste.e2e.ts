@@ -68,6 +68,53 @@ test("a real Cmd/Ctrl+V inserts the clipboard text through the MODEL: text lands
   expect(await page.evaluate(() => window.__editor.bailed())).toBe(0);
 });
 
+test("a real copy and paste round-trip keeps inline formatting", async ({ page }) => {
+  await page.goto("/playground.html");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const block0 = page.locator("#editor").locator("[data-z]").first();
+  await block0.evaluate((el) => {
+    const range = document.createRange();
+    range.setStart(el.firstChild!, 0);
+    range.setEnd(el.firstChild!, "Select".length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.keyboard.press("ControlOrMeta+b");
+  await page.keyboard.press("ControlOrMeta+c");
+  await page.keyboard.press("End");
+  await page.keyboard.type(" ");
+  await page.keyboard.press("ControlOrMeta+v");
+
+  await expect(block0).toHaveText(`${START_TEXT} Select`);
+  await expect(block0.locator("strong")).toHaveCount(2);
+  await expect(block0.locator("strong").nth(1)).toHaveText("Select");
+  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
+
+test("a real copy and paste round-trip keeps block structure", async ({ page }) => {
+  await page.goto("/playground.html");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("#editor ul").first().evaluate((list) => {
+    const range = document.createRange();
+    range.selectNode(list);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.keyboard.press("ControlOrMeta+c");
+  await caretAtEndOfBlock0(page);
+  await page.keyboard.press("ControlOrMeta+v");
+
+  const lists = page.locator("#editor > ul");
+  await expect(lists).toHaveCount(2);
+  await expect(lists.first().locator("li")).toHaveCount(3);
+  await expect(lists.first().locator("li").nth(0)).toHaveText("first item");
+  await expect(lists.first().locator("li").nth(1)).toHaveText("second item");
+  await expect(lists.first().locator("li").nth(2)).toHaveText("");
+  expect(await page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
+
 test("a real multi-line paste makes real blocks, and the whole paste is ONE undo", async ({ page }) => {
   await page.goto("/playground.html");
   await setClipboard(page, "\nsecond line\nthird line");

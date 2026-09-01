@@ -3315,23 +3315,26 @@ export const mount = (
         if (lo !== hi && !(renders(doc, lo) && renders(doc, hi))) { lo = caret; hi = caret; }
       }
 
-      // Where this event's text payload actually lives. For a paste the browser
-      // puts it on `dataTransfer` and leaves `.data` null (Input Events Level 2);
+      // Where this event's clipboard payload actually lives. For a paste the browser
+      // puts plain text and rich HTML on `dataTransfer` and leaves `.data` null (Input Events Level 2);
       // for everything else `.data` is it. Reading it HERE keeps intentOf a pure
       // table (see its comment). `dataTransfer` is only readable during dispatch,
       // which is exactly where we are -- and the optional chaining is not
       // defensive dressing: jsdom's InputEvent has no such field at all, and a
-      // clipboard carrying no text/plain flavour (an image, say) yields "".
+      // clipboard carrying no requested flavour yields "".
       const payload = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation"
         ? e.dataTransfer?.getData("text/plain") ?? null
         : e.data;
+      const htmlPayload = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation"
+        ? e.dataTransfer?.getData("text/html") ?? undefined
+        : undefined;
 
       // The caret's EFFECTIVE block type — what Enter means depends on it (a fence
       // takes a line where a paragraph takes a split). `blockInfo` reads the marker
       // the caret sits under; with no resolvable block there is nothing fence-like to
       // be inside, so "paragraph" is the honest answer rather than a guess.
       const caretBlockType = blockInfo(lo)?.type ?? "paragraph";
-      let intent = intentOf(e.inputType, payload, lo, hi, caretBlockType);
+      let intent = intentOf(e.inputType, payload, lo, hi, caretBlockType, htmlPayload);
       if (!intent) {
         // REFUSED, not declined. An inputType we cannot model is cancelled here,
         // so the browser's default never runs and the DOM cannot acquire content
@@ -3355,10 +3358,11 @@ export const mount = (
         return;
       }
 
-      if (intent.kind === "paste" && intent.markdown &&
-        ((intent.markdown.headings && opts?.capabilities?.markdownHeadings === false) ||
-          (intent.markdown.images && opts?.capabilities?.markdownImages === false) ||
-          (intent.markdown.nested && opts?.capabilities?.nestedMarkdown === false))) {
+      const structuredPaste = intent.kind === "paste" ? intent.html ?? intent.markdown : undefined;
+      if (intent.kind === "paste" && structuredPaste &&
+        ((structuredPaste.headings && opts?.capabilities?.markdownHeadings === false) ||
+          (structuredPaste.images && opts?.capabilities?.markdownImages === false) ||
+          (structuredPaste.nested && opts?.capabilities?.nestedMarkdown === false))) {
         intent = { kind: "paste", lo, hi, text: intent.text };
       }
 
@@ -3457,10 +3461,12 @@ export const mount = (
         }
       }
 
-      if (intent.kind === "paste" && intent.markdown?.block && lo === hi) {
+      if (intent.kind === "paste" && (intent.html ?? intent.markdown)?.block && lo === hi) {
         const bi = blockInfo(lo);
         if (bi && bi.parent === "root" && isBlockEmpty(bi) && childBlocksOf(bi.markerId).length === 0) {
-          intent = { ...intent, markdown: { ...intent.markdown, replaceEmptyAt: bi.off } };
+          intent = intent.html
+            ? { ...intent, html: { ...intent.html, replaceEmptyAt: bi.off } }
+            : { ...intent, markdown: { ...intent.markdown!, replaceEmptyAt: bi.off } };
         }
       }
 

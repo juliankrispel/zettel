@@ -29,6 +29,12 @@ describe("browser image ingestion", () => {
       ]);
   });
 
+  test("leaves copied record assets to the editor's lossless HTML paste", () => {
+    const asset = `assets/${"a".repeat(64)}.png`;
+    expect(imageSourcesFromHtml(`<img src="/${asset}" alt="local"><img src="https://example.com/remote.png" alt="remote">`))
+      .toEqual([{ src: "https://example.com/remote.png", alt: "remote" }]);
+  });
+
   test("uploads an image as bytes and validates the returned content-addressed path", async () => {
     const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
       expect(init?.method).toBe("POST");

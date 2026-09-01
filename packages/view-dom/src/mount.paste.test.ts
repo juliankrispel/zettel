@@ -2,6 +2,7 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { registerFigureIsland } from "@zettel/island-figure";
+import { registerTableIsland } from "@zettel/island-table";
 import { mount, type MountHandle } from "./mount.js";
 
 // Paste, as a CONTROLLED edit. Before this file, `insertFromPaste` was not in
@@ -45,6 +46,7 @@ let handle: MountHandle | undefined;
 
 beforeEach(() => {
   registerFigureIsland();
+  registerTableIsland();
   root = document.createElement("div");
   document.body.appendChild(root);
 });
@@ -55,15 +57,15 @@ afterEach(() => {
   root.remove();
 });
 
-// A beforeinput carrying clipboard text the way a real browser carries it: on
+// A beforeinput carrying clipboard data the way a real browser carries it: on
 // `dataTransfer`, with `data` null. jsdom's DataTransfer is not constructible and
 // its InputEvent init would reject a plain object, so the property is defined onto
 // the constructed event -- the read at the call site (`e.dataTransfer.getData`) is
 // identical either way.
-const firePaste = (clipboard: string, host: HTMLElement = root): void => {
+const firePaste = (clipboard: string, host: HTMLElement = root, html = ""): void => {
   const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
   Object.defineProperty(event, "dataTransfer", {
-    value: { getData: (type: string) => (type === "text/plain" ? clipboard : "") },
+    value: { getData: (type: string) => type === "text/plain" ? clipboard : type === "text/html" ? html : "" },
   });
   host.dispatchEvent(event);
 };
@@ -152,6 +154,51 @@ test("Markdown paste converts syntax into rich blocks instead of inserting delim
   handle.undo();
   expect([...root.children].map((el) => el.tagName)).toEqual(["P"]);
   expect(root.querySelector("p")!.innerHTML).toBe("<br>");
+});
+
+test("rich clipboard HTML preserves nested blocks and inline formatting", () => {
+  handle = mount(root, emptyParaDoc());
+  caretInEmpty("p");
+  firePaste(
+    "Why\nBold, italic, underlined, struck and linked\nfirst\nsecond",
+    root,
+    `<details><summary>Why</summary><p><strong>Bold</strong>, <em>italic</em>, <u>underlined</u>, <s>struck</s> and <a href="https://example.com">linked</a></p><ol><li>first</li><li>second</li></ol></details>`,
+  );
+
+  expect([...root.children].map((el) => el.tagName)).toEqual(["DETAILS"]);
+  expect(root.querySelector("details > summary")!.textContent).toBe("Why");
+  expect(root.querySelector("details > p > strong")!.textContent).toBe("Bold");
+  expect(root.querySelector("details > p > em")!.textContent).toBe("italic");
+  expect(root.querySelector("details > p > u")!.textContent).toBe("underlined");
+  expect(root.querySelector("details > p > s")!.textContent).toBe("struck");
+  expect(root.querySelector("details > p > a")!.getAttribute("href")).toBe("https://example.com");
+  expect([...root.querySelectorAll("details > ol > li")].map((li) => li.textContent)).toEqual(["first", "second"]);
+});
+
+test("inline rich HTML stays inline and preserves marks", () => {
+  handle = mount(root, paraDoc());
+  caretIn("p", 0, 5);
+  firePaste(" bold and code", root, ` <strong>bold</strong> and <code>code</code>`);
+
+  expect(root.querySelectorAll("p")).toHaveLength(1);
+  expect(root.querySelector("p")!.textContent).toBe("hello bold and code");
+  expect(root.querySelector("strong")!.textContent).toBe("bold");
+  expect(root.querySelector("code")!.textContent).toBe("code");
+});
+
+test("rich HTML preserves figure and table objects with their nested documents", () => {
+  handle = mount(root, emptyParaDoc());
+  caretInEmpty("p");
+  firePaste(
+    "Caption\nA\tB",
+    root,
+    `<figure><img src="/${ASSET}" alt="diagram"><figcaption><p><em>Caption</em></p></figcaption></figure><table><tbody><tr><td><p><strong>A</strong></p></td><td><p>B</p></td></tr></tbody></table>`,
+  );
+
+  expect(root.querySelector("figure img")!.getAttribute("src")).toBe(`/${ASSET}`);
+  expect(root.querySelector("figcaption em")!.textContent).toBe("Caption");
+  expect([...root.querySelectorAll("table td")].map((cell) => cell.textContent)).toEqual(["A", "B"]);
+  expect(root.querySelector("table td strong")!.textContent).toBe("A");
 });
 
 test("unsupported Markdown tables stay literal instead of being flattened", () => {

@@ -1,4 +1,7 @@
 const SUPPORTED_IMAGE = /^image\/(png|jpeg|gif|webp)$/i;
+// A copied record asset is cloned losslessly by view-dom's rich-HTML paste; re-uploading it here
+// would insert the same figure twice. Remote/data images still take this module's upload path.
+const INTERNAL_ASSET = /^(?:https?:\/\/[^/]+\/|\/)?assets\/[a-f0-9]{64}\.(?:png|jpg|gif|webp)(?:[?#].*)?$/i;
 
 export interface HtmlImageSource {
   readonly src: string;
@@ -37,7 +40,7 @@ export const imageSourcesFromHtml = (html: string): HtmlImageSource[] => {
   const doc = new DOMParser().parseFromString(html, "text/html");
   return [...doc.images].flatMap((image) => {
     const src = (image.getAttribute("src") ?? "").trim();
-    return src === "" ? [] : [{ src, alt: image.getAttribute("alt") ?? "" }];
+    return src === "" || INTERNAL_ASSET.test(src) ? [] : [{ src, alt: image.getAttribute("alt") ?? "" }];
   });
 };
 

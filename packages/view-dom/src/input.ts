@@ -1,6 +1,7 @@
 import { apply, doc as makeDoc, island, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
+import { htmlContent, htmlPasteOf, type HtmlPaste } from "./clipboard-html.js";
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -29,8 +30,9 @@ import type { Span } from "./hidden-span.js";
 //    `marker(newId, "paragraph")` split (paragraph, heading, or any other
 //    non-list block; also intentOf's own bare-split output before mount.ts
 //    ever inspects it, and every pre-existing input.test.ts split fixture).
-// The `paste` intent is `replace` plus block structure. Recognized Markdown carries
-// parsed blocks and marks; ordinary text keeps the existing rule where a newline
+// The `paste` intent is `replace` plus block structure. Clipboard HTML carries the
+// browser's exact structure; recognized Markdown is the rich fallback when HTML is absent.
+// Ordinary text keeps the existing rule where a newline
 // means what pressing Enter there means -- a new BLOCK, never a literal "\n"
 // inside a text run (the model has no such character; a text run is intra-block by
 // construction). Plain paste therefore carries the same `sibling` context
@@ -60,7 +62,7 @@ export type ToggleMark = (typeof TOGGLE_MARKS)[number];
 
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
-  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; markdown?: MarkdownPaste }
+  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling; markdown?: MarkdownPaste; html?: HtmlPaste }
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; adopt?: readonly PositionId[]; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
   | { kind: "mark"; markType: ToggleMark | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
@@ -231,11 +233,13 @@ export const planEdit = (
       return { txn: tx(meta, spliceAt(doc, lo, del, content, undefined, undefined, lid)), caretAfter: lo + intent.text.length };
     }
     case "paste": {
-      if (intent.markdown) {
-        const at = intent.markdown.replaceEmptyAt ?? lo;
-        const replacement = intent.markdown.replaceEmptyAt !== undefined;
+      const structured = intent.html ?? intent.markdown;
+      if (structured) {
+        const at = structured.replaceEmptyAt ?? lo;
+        const replacement = structured.replaceEmptyAt !== undefined;
         const replacementLid = replacement ? alloc.alloc(1)[0]! : lid;
-        const built = markdownContent(intent.markdown, intent.text, alloc, at);
+        const built = intent.html ? htmlContent(intent.html, alloc, at) : markdownContent(intent.markdown!, intent.text, alloc, at);
+        if (built === null) return null;
         const ops = replacement
           ? [spliceAt(doc, at, 1, built.content, undefined, undefined, replacementLid)]
           : carved
@@ -377,22 +381,23 @@ export const planEdit = (
 // and a default would let a call site forget to say where it is and get the paragraph
 // answer in a code block, silently. That is the failure class ADR 021 is about, so the
 // type system asks the question instead.
-export const intentOf = (inputType: string, data: string | null, lo: number, hi: number, blockType: string): Intent | null => {
+export const intentOf = (inputType: string, data: string | null, lo: number, hi: number, blockType: string, html?: string): Intent | null => {
   switch (inputType) {
     case "insertText":
     case "insertReplacementText":
       return data !== null ? { kind: "replace", lo, hi, text: data } : null;
     // Paste. `insertFromPasteAsQuotation` is the same edit for our purposes: we
-    // take text/plain either way, and the blockquote wrapper it asks for is a
+    // prefer supported text/html and fall back to text/plain either way; the blockquote wrapper it asks for is a
     // block type this vocabulary does not yet have -- pasting the text plainly is
     // the honest degradation, and it is still a CONTROLLED edit rather than a bail
     // that lets the browser write into the DOM behind the model's back.
     // An empty clipboard yields null (a genuine no-op, not an empty transaction).
     case "insertFromPaste":
     case "insertFromPasteAsQuotation":
-      if (!data) return null;
-      const markdown = markdownPaste(data);
-      return { kind: "paste", lo, hi, text: data, ...(markdown ? { markdown } : {}) };
+      const richHtml = htmlPasteOf(html ?? "", data ?? "");
+      if (!data && !richHtml) return null;
+      const markdown = markdownPaste(data ?? "");
+      return { kind: "paste", lo, hi, text: data ?? "", ...(richHtml ? { html: richHtml } : markdown ? { markdown } : {}) };
     // Cut is a delete as far as the model is concerned -- the clipboard write is
     // the `cut` event's own default action, which completes before this
     // beforeinput is dispatched, so preventDefault()ing HERE suppresses only the

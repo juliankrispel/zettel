@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.61.1
+
+- Copying and pasting rich content now preserves the structure the clipboard carries instead of
+  flattening it to plain text: headings, paragraphs, quotes, lists, Details blocks, code, figures,
+  tables, links, and inline formatting are rebuilt as document content. Plain text and Markdown
+  remain the fallback when the clipboard has no supported HTML structure.
+
 ## 0.61.0 — Collapse the selection
 
 - Selecting prose now offers **Collapse selection**, which wraps every touched block in one
