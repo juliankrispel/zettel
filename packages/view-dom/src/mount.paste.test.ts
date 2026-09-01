@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
+import { registerFigureIsland } from "@zettel/island-figure";
 import { mount, type MountHandle } from "./mount.js";
 
 // Paste, as a CONTROLLED edit. Before this file, `insertFromPaste` was not in
@@ -22,6 +23,7 @@ const paraDoc = () =>
   doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hello"));
 
 const emptyParaDoc = () => doc(marker(pid("a", 0), "paragraph"));
+const ASSET = `assets/${"a".repeat(64)}.png`;
 
 const listDoc = () =>
   doc(
@@ -34,6 +36,7 @@ let root: HTMLElement;
 let handle: MountHandle | undefined;
 
 beforeEach(() => {
+  registerFigureIsland();
   root = document.createElement("div");
   document.body.appendChild(root);
 });
@@ -126,14 +129,16 @@ test("inline Markdown paste keeps the current block and applies its marks", () =
 test("Markdown paste converts syntax into rich blocks instead of inserting delimiters", () => {
   handle = mount(root, emptyParaDoc());
   caretInEmpty("p");
-  firePaste("# Title\n\nA **bold** [link](https://example.com).\n\n- [ ] one\n- [x] two");
+  firePaste(`# Title\n\nA **bold** [link](https://example.com).\n\n- [ ] one\n- [x] two\n\n![diagram](${ASSET})`);
 
-  expect([...root.children].map((el) => el.tagName)).toEqual(["H1", "P", "UL"]);
+  expect([...root.children].map((el) => el.tagName)).toEqual(["H1", "P", "UL", "P"]);
   expect(root.querySelector("h1")!.textContent).toBe("Title");
   expect(root.querySelector("strong")!.textContent).toBe("bold");
   expect(root.querySelector("a")!.getAttribute("href")).toBe("https://example.com");
   expect([...root.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["one", "two"]);
   expect([...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((box) => box.checked)).toEqual([false, true]);
+  expect(root.querySelector("img")!.getAttribute("src")).toBe(`/${ASSET}`);
+  expect(root.querySelector("img")!.alt).toBe("diagram");
   expect(root.textContent).not.toContain("**");
 
   handle.undo();

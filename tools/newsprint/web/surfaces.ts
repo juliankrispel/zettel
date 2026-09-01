@@ -65,6 +65,7 @@ export const capabilitiesFor = (features: SurfaceFeatures): MountCapabilities =>
   inheritBlockContextOnPaste: features.indent,
   inheritQuoteContextOnSplit: features.indent,
   markdownHeadings: features.blocks.has("heading"),
+  markdownImages: features.image,
   nestedMarkdown: features.indent,
 });
 

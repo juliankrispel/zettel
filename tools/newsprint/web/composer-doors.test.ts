@@ -195,6 +195,17 @@ test("pasted heading Markdown cannot bypass the composer's flat reply vocabulary
   expect(input.querySelector("h1")).toBeNull();
 });
 
+test("pasted image Markdown cannot bypass the composer's image-free reply vocabulary", () => {
+  const { input, editor } = mounted();
+  caretAtEndOf(input.querySelector("p")!);
+  const markdown = `![diagram](assets/${"a".repeat(64)}.png)`;
+
+  firePaste(input, markdown);
+
+  expect(forestShape(editor.doc)).toBe(`root\n  paragraph "${markdown}"`);
+  expect(input.querySelector("img")).toBeNull();
+});
+
 test("pasted nested Markdown cannot bypass the composer's flat reply vocabulary", () => {
   const { input, editor } = mounted();
   caretAtEndOf(input.querySelector("p")!);
@@ -272,6 +283,7 @@ test("the derivation is real: reply capabilities shut unsupported structure, doc
     inheritBlockContextOnPaste: false,
     inheritQuoteContextOnSplit: false,
     markdownHeadings: false,
+    markdownImages: false,
     nestedMarkdown: false,
   });
   expect(capabilitiesFor(DOCUMENT_FEATURES)).toEqual({
@@ -279,6 +291,7 @@ test("the derivation is real: reply capabilities shut unsupported structure, doc
     inheritBlockContextOnPaste: true,
     inheritQuoteContextOnSplit: true,
     markdownHeadings: true,
+    markdownImages: true,
     nestedMarkdown: true,
   });
 });

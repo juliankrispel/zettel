@@ -12,7 +12,7 @@ now does what its help already said — visible bug fixes included. When in doub
 
 ## 0.57.0
 
-- Pasting supported Markdown into an editor now converts headings, lists, quotes, fenced code,
+- Pasting supported Markdown into an editor now converts headings, lists, quotes, fenced code, images,
   links, and inline formatting into rich document content instead of inserting the Markdown
   delimiters. Ordinary plain-text paste keeps its existing behavior.
 

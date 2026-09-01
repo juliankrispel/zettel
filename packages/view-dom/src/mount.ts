@@ -406,10 +406,11 @@ export interface MountCapabilities {
   // Tab at all, because a caret inside a blockquote (or a nested list item) is enough for the
   // inherited parent to arrive with the paste.
   readonly inheritBlockContextOnPaste?: boolean;
-  // Whether block Markdown may include headings, and whether it may carry explicit nested
-  // lists. These are separate from the plain-paste context fold above: Markdown can spell both
-  // shapes directly without inheriting anything from the caret.
+  // Whether block Markdown may include headings or images, and whether it may carry explicit
+  // nested lists. These are separate from the plain-paste context fold above: Markdown can
+  // spell these shapes directly without inheriting anything from the caret.
   readonly markdownHeadings?: boolean;
+  readonly markdownImages?: boolean;
   readonly nestedMarkdown?: boolean;
   // Whether Enter's split may inherit a BLOCKQUOTE context. `false` -> a split inside a quote
   // mints a flat root `paragraph` instead of a quoted sibling, and a LEAF quote is no longer
@@ -3329,6 +3330,7 @@ export const mount = (
 
       if (intent.kind === "paste" && intent.markdown &&
         ((intent.markdown.headings && opts?.capabilities?.markdownHeadings === false) ||
+          (intent.markdown.images && opts?.capabilities?.markdownImages === false) ||
           (intent.markdown.nested && opts?.capabilities?.nestedMarkdown === false))) {
         intent = { kind: "paste", lo, hi, text: intent.text };
       }

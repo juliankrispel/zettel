@@ -1,4 +1,4 @@
-import { apply, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op } from "@zettel/model";
+import { apply, doc as makeDoc, island, spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op } from "@zettel/model";
 import { parse as parseMarkdown, parseInline, type Block as MarkdownBlock, type Inline as MarkdownInline, type ListItem as MarkdownListItem } from "@zettel/markdown";
 import type { Span } from "./hidden-span.js";
 
@@ -48,6 +48,7 @@ export interface SplitContainer {
 interface MarkdownPaste {
   readonly block: boolean;
   readonly headings: boolean;
+  readonly images: boolean;
   readonly nested: boolean;
   readonly replaceEmptyAt?: number;
 }
@@ -68,11 +69,11 @@ const markdownPaste = (source: string): MarkdownPaste | undefined => {
   // Unsupported constructs stay on the old literal path; partial conversion would lose data.
   if (source.split("\n").some((line) => TABLE_DELIMITER.test(line))) return undefined;
   const blocks = parseMarkdown(source);
-  if (blocks.some((b) => b.kind === "heading" && b.level > 3) || blocks.some((b) => b.kind === "image")) return undefined;
+  if (blocks.some((b) => b.kind === "heading" && b.level > 3)) return undefined;
   if (!source.includes("\n") && blocks.length === 1 && blocks[0]?.kind === "paragraph") {
     const inline = parseInline(source);
     return inline.spans.length > 0
-      ? { block: false, headings: false, nested: false }
+      ? { block: false, headings: false, images: false, nested: false }
       : undefined;
   }
   const rich = blocks.some((b) => b.kind !== "paragraph" || b.inline.spans.length > 0);
@@ -80,6 +81,7 @@ const markdownPaste = (source: string): MarkdownPaste | undefined => {
   return {
     block: blocks.length !== 1 || blocks[0]?.kind !== "paragraph",
     headings: blocks.some((b) => b.kind === "heading"),
+    images: blocks.some((b) => b.kind === "image"),
     nested: blocks.some((b) => b.kind === "list" && b.items.some((item) => item.children.length > 0)),
   };
 };
@@ -143,7 +145,17 @@ const markdownContent = (
         for (const item of block.items) emitListItem(item, id);
         return;
       }
-      case "image": emit("paragraph", { text: `![${block.alt}](${block.src})`, spans: [] }, parent); return;
+      case "image": {
+        emit("paragraph", { text: "", spans: [] }, parent);
+        content.push(island(
+          alloc.alloc(1)[0]!,
+          "figure",
+          { asset: block.src, alt: block.alt },
+          { caption: makeDoc(marker(alloc.alloc(1)[0]!, "paragraph")) },
+        ));
+        inserted += 1;
+        return;
+      }
     }
   };
 
