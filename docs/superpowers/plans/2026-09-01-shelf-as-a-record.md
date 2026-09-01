@@ -287,7 +287,7 @@ test("the arrangement is served, with each member resolved", async () => {
     { type: "paragraph", text: "[[margin]] and [[nowhere]]" },
   ]);
 
-  const server = serveRoots({ roots: [ROOT] });
+  const server = serveRoots(() => ({ kind: "ok", roots: [ROOT] }));
   const { port } = server.address() as AddressInfo;
   const got = await (await fetch(`http://127.0.0.1:${port}/.shelf/arrangement`)).json();
   server.close();
@@ -312,7 +312,7 @@ Expected: FAIL — the response is a 404 body, not JSON matching the shape.
 
 - [ ] **Step 3: Write the minimal implementation**
 
-In `tools/butler/src/serve.ts`, beside the existing `/` handler, add:
+In `tools/butler/src/serve.ts`, **inside the `serveRoots` closure, below `refreshed`** (it closes over `refreshed`, `cachedRoots` and `heldRoot`, all closure-local), add — `SHELF_RECORD` may sit at module scope:
 
 ```ts
 /**
@@ -399,7 +399,7 @@ test("an ambiguous member names every candidate rather than picking one", async 
     { type: "paragraph", text: "[[twin]]" },
   ]);
 
-  const server = serveRoots({ roots: [ROOT] });
+  const server = serveRoots(() => ({ kind: "ok", roots: [ROOT] }));
   const { port } = server.address() as AddressInfo;
   const got = await (await fetch(`http://127.0.0.1:${port}/.shelf/arrangement`)).json();
   server.close();
@@ -430,7 +430,7 @@ test("a shelf record in the held root arranges held records", async () => {
     { type: "paragraph", text: "[[scratch]]" },
   ]);
 
-  const server = serveRoots({ roots: [ROOT], heldRoot: held });
+  const server = serveRoots(() => ({ kind: "ok", roots: [ROOT] }), { heldRoot: held });
   const { port } = server.address() as AddressInfo;
   const got = await (await fetch(`http://127.0.0.1:${port}/.shelf/arrangement`)).json();
   server.close();
@@ -443,7 +443,7 @@ test("a shelf record in the held root arranges held records", async () => {
 // A MISSING SHELF RECORD IS NOT AN ERROR. It means nobody has arranged anything here.
 test("a root with no shelf record serves an empty arrangement, not a failure", async () => {
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "zettel-arrangement-bare-")));
-  const server = serveRoots({ roots: [bare] });
+  const server = serveRoots(() => ({ kind: "ok", roots: [bare] }));
   const { port } = server.address() as AddressInfo;
   const response = await fetch(`http://127.0.0.1:${port}/.shelf/arrangement`);
   const got = await response.json();
@@ -460,7 +460,7 @@ test("a root with no shelf record serves an empty arrangement, not a failure", a
 test("serving the arrangement mints no transaction", async () => {
   const dir = join(ROOT, "shelf.zettel", "txns");
   const before = readdirSync(dir).length;
-  const server = serveRoots({ roots: [ROOT] });
+  const server = serveRoots(() => ({ kind: "ok", roots: [ROOT] }));
   const { port } = server.address() as AddressInfo;
   await (await fetch(`http://127.0.0.1:${port}/.shelf/arrangement`)).json();
   server.close();
