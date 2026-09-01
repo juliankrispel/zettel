@@ -21,6 +21,7 @@
 // The one exception is the row you are already on, which is a `<span>`: a link to the page you are
 // standing on is a reload dressed as navigation.
 import { render } from "preact";
+import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   byActivity,
@@ -47,10 +48,10 @@ export interface DocumentsPaneState {
   readonly now?: number;
   /**
    * The arrangement, already resolved by the server. Empty means nobody has arranged anything.
-   * Not rendered yet -- it only decides this pane's default `view` -- until Task 5 draws groups.
+   * Drawn by `ArrangedView`, and also what decides this pane's default `view`.
    */
   readonly groups: readonly ArrangedGroup[];
-  /** Roots whose `shelf.zettel` exists and would not load. Not surfaced yet; Task 5 draws these. */
+  /** Roots whose `shelf.zettel` exists and would not load. Drawn by `ArrangedView`. */
   readonly unreadable: readonly UnreadableShelf[];
 }
 
@@ -158,13 +159,85 @@ const groupsFor = (docs: readonly ShelfDocument[]): readonly DocumentGroup[] => 
   return [...grouped].map(([root, inRoot]) => ({ root, docs: inRoot }));
 };
 
+/**
+ * The arrangement: groups in the record's order, members in the order they are linked.
+ *
+ * NO SECOND ORDERING, at any depth. A reader must be able to tell that a row is where it is
+ * because somebody put it there -- which stops being true the moment anything here sorts.
+ */
+const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
+  readonly groups: readonly ArrangedGroup[];
+  readonly unreadable: readonly UnreadableShelf[];
+  readonly docs: readonly ShelfDocument[];
+  readonly rowFor: (doc: ShelfDocument) => JSX.Element;
+}) => {
+  const named = new Set(
+    groups.flatMap((g) => g.members.flatMap((m) => (m.record === undefined ? [] : [m.record]))),
+  );
+  const unfiled = docs.filter((doc) => !named.has(doc.name));
+  return <>
+    {groups.map((group) => (
+      <section className="documents-arranged" data-level={group.level} key={`${group.root}:${group.title}`}>
+        <h3 className="documents-arranged-title">{group.title}</h3>
+        {group.note !== "" && <p className="documents-arranged-note">{group.note}</p>}
+        {group.members.map((member) => {
+          const doc = member.record === undefined
+            ? undefined
+            : docs.find((d) => d.name === member.record);
+          return (
+            <div className="documents-member" data-outcome={member.outcome} data-record={member.record} key={member.name}>
+              {doc !== undefined
+                ? rowFor(doc)
+                : <span className="documents-member-unresolved">
+                    {member.name}
+                    {member.outcome === "ambiguous"
+                      ? ` — two records answer to this: ${(member.candidates ?? []).join(", ")}`
+                      : " — no such record"}
+                  </span>}
+            </div>
+          );
+        })}
+      </section>
+    ))}
+    {/* THE COUNT IS THE POINT. It is the honest measure of what filing costs, and a shelf that
+        hid it would make every later judgement about this feature dishonest. */}
+    <section className="documents-unfiled">
+      <h3 className="documents-arranged-title">
+        Unfiled <span className="documents-unfiled-count">{unfiled.length}</span>
+      </h3>
+      {byActivity(unfiled).map(rowFor)}
+    </section>
+    {/* AN ARRANGEMENT THAT WILL NOT LOAD IS NOT AN ABSENT ONE. Drawn only when non-empty, and
+        never as a group -- there is nothing to show, only a root and the reason. */}
+    {unreadable.length > 0 && <section className="documents-unreadable">
+      {unreadable.map((entry) => (
+        <div className="documents-unreadable-row" key={entry.root}>
+          The arrangement in {entry.root} would not load — {entry.detail}
+        </div>
+      ))}
+    </section>}
+  </>;
+};
+
 const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   const root = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [pointedName, setPointedName] = useState<string | null>(null);
-  // DEFAULT: the arrangement when there is one, the feed when there is not. A reader who has
-  // arranged nothing gets exactly the shelf that shipped in 0.55.0.
-  const [view, setView] = useState<ShelfView>(state.groups.length > 0 ? "arrangement" : "activity");
+  // THE DEFAULT IS DERIVED, THE CHOICE IS HELD. `useState`'s initializer runs once, at mount, and
+  // this pane is never unmounted -- so a view computed there would freeze against a `groups` (and
+  // `unreadable`) list that is empty at first paint and arrives, resolved, only from a second
+  // fetch. Deriving it means the arrangement (or news that it is broken) can turn up late and
+  // still be the default, while a reader who has actually picked a view keeps it. An effect that
+  // flipped `view` when the arrangement arrived would do the opposite: it would overrule someone
+  // who chose Activity on purpose.
+  //
+  // `unreadable.length > 0` belongs in the same test as `groups.length > 0`: a root whose
+  // `shelf.zettel` exists and would not load is the state that must reach the reader WITHOUT a
+  // click, same as an actual arrangement -- a reader stuck on Activity by default would never see
+  // the row that says their arrangement is broken.
+  const [chosen, setChosen] = useState<ShelfView | null>(null);
+  const view: ShelfView = chosen
+    ?? (state.groups.length > 0 || state.unreadable.length > 0 ? "arrangement" : "activity");
   const matches = matchingDocuments(state.docs, query);
   const navigable = matches.filter((doc) => doc.name !== state.current);
   const activeName = navigable.some((doc) => doc.name === pointedName)
@@ -297,7 +370,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
                 className="documents-view-option"
                 data-view={option}
                 aria-checked={view === option}
-                onClick={() => setView(option)}
+                onClick={() => setChosen(option)}
               >{VIEW_LABELS[option]}</button>
             ))}
           </div>
@@ -314,10 +387,9 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
                   {group.docs.map(rowFor)}
                 </section>
               ))
-              // "arrangement" renders as activity for now -- Task 5 replaces this arm with the
-              // resolved groups from `state.groups`. Shipping the control ahead of the feature
-              // means a reviewer can reject one without rejecting the other.
-              : byActivity(matches).map(rowFor)}
+              : view === "arrangement"
+                ? <ArrangedView groups={state.groups} unreadable={state.unreadable} docs={matches} rowFor={rowFor} />
+                : byActivity(matches).map(rowFor)}
         </div>
         {/* The scale of the shelf, at its foot. Counted off the WHOLE list rather than the
             matches, because it is answering "how much is here", not "how much did you find". */}

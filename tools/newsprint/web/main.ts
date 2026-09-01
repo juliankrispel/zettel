@@ -32,7 +32,14 @@ import { createRecordLinkOfferPresenter } from "./record-links-offer.tsx";
 import { type BacklinkRow } from "./backlinks-view.tsx";
 import { createBacklinksFootPresenter } from "./backlinks-foot.ts";
 import { createLeftPaneShell } from "./left-pane-shell.ts";
-import { currentDocumentName, fetchDocuments, type ShelfDocument } from "./documents.ts";
+import {
+  currentDocumentName,
+  fetchArrangement,
+  fetchDocuments,
+  type ArrangedGroup,
+  type ShelfDocument,
+  type UnreadableShelf,
+} from "./documents.ts";
 import { renderPane } from "./pane.ts";
 import { PaneThreadActions } from "./pane-view.tsx";
 import { createComposer } from "./composer.ts";
@@ -333,6 +340,11 @@ let documentsOpen = false;
 let shelfDocs: readonly ShelfDocument[] = [];
 let shelfError: string | undefined;
 let shelfLoading = false;
+// PHASE TWO. The shelf list above answers `GET /`; these two answer `GET /.shelf/arrangement`,
+// a separate, slower fetch that must never hold the list itself back. Default empty, which
+// `documents-pane.tsx` reads as "nobody has arranged anything" until this resolves.
+let shelfGroups: readonly ArrangedGroup[] = [];
+let shelfUnreadable: readonly UnreadableShelf[] = [];
 let documentsReturnFocus: HTMLElement | null = null;
 let documentsRead = 0;
 
@@ -354,10 +366,8 @@ const paintDocuments = (): void => {
     ...(shelfError === undefined ? {} : { error: shelfError }),
     loading: shelfLoading,
     onBack: closeDocuments,
-    // Neither is fetched yet -- Task 5 wires `fetchArrangement` in. Until then every reader
-    // gets exactly the activity-ordered shelf that shipped in 0.55.0.
-    groups: [],
-    unreadable: [],
+    groups: shelfGroups,
+    unreadable: shelfUnreadable,
   });
 };
 
@@ -392,6 +402,16 @@ const openDocuments = (): void => {
     shelfDocs = answer.docs;
     shelfError = answer.error;
     shelfLoading = false;
+    paintDocuments();
+  });
+  // PHASE TWO. The list above is already painted by the time this settles; a slow or failed
+  // arrangement fetch leaves a working shelf with no groups -- never a spinner where a list
+  // should be, and never a reason to hold the list itself back.
+  void fetchArrangement(location.origin).then((answer) => {
+    if (read !== documentsRead) return;
+    if (answer.error !== undefined) console.warn("newsprint:", answer.error);
+    shelfGroups = answer.groups;
+    shelfUnreadable = answer.unreadable;
     paintDocuments();
   });
 };

@@ -16,7 +16,7 @@
 // on a doubled tree counts instead of asking.
 import { describe, expect, test } from "vitest";
 import { act } from "preact/test-utils";
-import type { ShelfDocument } from "./documents.ts";
+import type { ArrangedGroup, ShelfDocument } from "./documents.ts";
 import {
   clearDocumentsPane,
   DOCUMENTS_HOST_ID,
@@ -31,6 +31,19 @@ const shelf: readonly ShelfDocument[] = [
   { name: "roadmap", path: "/Users/j/projects/roadmap.zettel", root: "/Users/j/projects" },
   { name: "notes/margin", path: "/Users/j/notes/archive/margin.zettel", root: "/Users/j/notes" },
 ];
+
+const ARRANGED: ArrangedGroup[] = [{
+  title: "Margins", level: 1, note: "Why these belong together.", root: "/Users/j/notes",
+  members: [
+    { name: "margin", outcome: "resolved", record: "margin" },
+    { name: "twin", outcome: "ambiguous", candidates: ["a/twin", "b/twin"] },
+    { name: "nowhere", outcome: "dangling" },
+  ],
+}];
+
+/** The option whose `aria-checked` says it is the one showing. */
+const checkedView = (host: HTMLElement): string | undefined =>
+  host.querySelector<HTMLElement>('.documents-view-option[aria-checked="true"]')?.dataset["view"];
 
 const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => ({
   docs: over.docs ?? shelf,
@@ -267,6 +280,89 @@ test("choosing folder groups by root; choosing activity flattens again", () => {
   expect(host.querySelectorAll(".documents-group")).toHaveLength(2);
   choose("activity");
   expect(host.querySelectorAll(".documents-group")).toHaveLength(0);
+});
+
+describe("the arrangement", () => {
+  test("the arrangement renders its groups, in the record's order and not activity's", () => {
+    const { host } = paint({ groups: ARRANGED });
+    expect(host.querySelector(".documents-arranged-title")?.textContent).toBe("Margins");
+    expect(host.querySelector(".documents-arranged-note")?.textContent)
+      .toBe("Why these belong together.");
+  });
+
+  // EVERY MEMBER IS RENDERED. A member may change appearance; it may never vanish.
+  test("an unresolved member is shown as unresolved, never dropped", () => {
+    const { host } = paint({ groups: ARRANGED });
+    const members = [...host.querySelectorAll<HTMLElement>(".documents-member")];
+    expect(members).toHaveLength(3);
+    expect(members.map((m) => m.dataset["outcome"]))
+      .toEqual(["resolved", "ambiguous", "dangling"]);
+    expect(members[1]!.textContent, "an ambiguous member names its candidates")
+      .toContain("a/twin");
+  });
+
+  // UNFILED IS A PARTITION, and "looks right" cannot see a record that fell out of both sides.
+  test("every record appears exactly once: in a group, or unfiled", () => {
+    const { host } = paint({ groups: ARRANGED });
+    const arranged = [...host.querySelectorAll<HTMLElement>(".documents-member[data-outcome='resolved']")]
+      .map((m) => m.dataset["record"]);
+    const unfiled = [...host.querySelectorAll<HTMLElement>(".documents-unfiled .documents-row")]
+      .map((r) => r.dataset["documentName"]);
+    const shelfNames = shelf.map((d) => d.name);
+
+    expect([...arranged, ...unfiled].sort()).toEqual([...shelfNames].sort());
+    expect(new Set([...arranged, ...unfiled]).size).toBe(shelfNames.length);
+  });
+
+  test("a shelf with no arrangement opens on Activity and says nothing about groups", () => {
+    const { host } = paint({ groups: [] });
+    expect(host.querySelector("[data-view='activity']")?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector(".documents-unfiled")).toBeNull();
+  });
+
+  // THE THIRD STATE. Without this row a root whose arrangement is broken is indistinguishable from
+  // a root nobody has arranged -- the same collapse Task 2's ruling R5 removed from the server, put
+  // back one layer up. Assert the ROOT and the REASON both reach the reader.
+  test("a root whose arrangement would not load says so, rather than reading as unarranged", () => {
+    const { host } = paint({
+      groups: [],
+      unreadable: [{ root: "/Users/j/notes", detail: "Unexpected end of JSON input" }],
+    });
+    const said = host.querySelector<HTMLElement>(".documents-unreadable-row")?.textContent ?? "";
+    expect(said).toContain("/Users/j/notes");
+    expect(said).toContain("Unexpected end of JSON input");
+  });
+
+  // THE DEFAULT MUST SURVIVE THE SECOND PHASE (ruling R7). `useState`'s initializer runs once, at
+  // mount, and this pane is never unmounted -- so a view computed there freezes against a `groups`
+  // list that is empty at first paint and arrives, resolved, only after a second fetch.
+  test("an arrangement arriving after the first paint still becomes the default view", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    // FIRST PAINT WITH NOTHING ARRANGED -- the shape of a real boot, where the shelf list answers
+    // immediately and the arrangement is a second fetch.
+    renderDocumentsPane(host, stateOf({ groups: [], unreadable: [] }));
+    expect(checkedView(host)).toBe("activity");
+
+    renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+    expect(checkedView(host), "the arrangement arrived late and must still win the default")
+      .toBe("arrangement");
+    host.remove();
+  });
+
+  test("a view the reader chose is not overruled when the arrangement arrives", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+    act(() => {
+      host.querySelector<HTMLElement>('.documents-view-option[data-view="folder"]')!.click();
+    });
+    expect(checkedView(host)).toBe("folder");
+
+    renderDocumentsPane(host, stateOf({ groups: ARRANGED, unreadable: [] }));
+    expect(checkedView(host), "a deliberate choice outranks the default").toBe("folder");
+    host.remove();
+  });
 });
 
 describe("Quick Find", () => {

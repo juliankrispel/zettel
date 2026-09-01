@@ -144,6 +144,7 @@
   --success-rgb: 63 113 96;
   --working-rgb: 46 112 92;
   --warning-rgb: 138 84 36;
+  --attention-rgb: 158 74 15;
   --danger-rgb: 138 51 36;
   --danger-deep-rgb: 122 31 20;
   --danger-ink-rgb: 246 239 228;
@@ -179,6 +180,7 @@
   --success: rgb(var(--success-rgb));
   --working: rgb(var(--working-rgb));
   --warning: rgb(var(--warning-rgb));
+  --attention: rgb(var(--attention-rgb));
   --danger: rgb(var(--danger-rgb));
   --danger-deep: rgb(var(--danger-deep-rgb));
   --danger-ink: rgb(var(--danger-ink-rgb));
@@ -210,6 +212,7 @@
   --success-rgb: 129 187 166;
   --working-rgb: 123 190 166;
   --warning-rgb: 221 160 102;
+  --attention-rgb: 224 148 84;
   --danger-rgb: 225 129 112;
   --danger-deep-rgb: 123 48 40;
   --danger-ink-rgb: 255 240 229;
@@ -3657,6 +3660,44 @@ body.is-left-open #left-pane {
 }
 .documents-view-option[aria-checked="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
 .documents-view-option:hover { color: var(--accent); }
+
+.documents-arranged { display: flex; flex-direction: column; }
+.documents-arranged[data-level="2"] { padding-left: 0.9rem; }
+.documents-arranged[data-level="3"] { padding-left: 1.8rem; }
+.documents-arranged-title {
+  margin: 0.9rem 0 0.3rem;
+  padding: 0 0.4rem;
+  color: var(--ink-muted);
+  font-family: var(--font-address);
+  font-size: 0.58rem;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+.documents-arranged-note {
+  margin: 0 0 0.35rem;
+  padding: 0 0.4rem;
+  color: var(--ink-caption);
+  font-size: 0.66rem;
+  line-height: 1.45;
+}
+/* An unresolved member is SHOWN, in a register that says it needs a hand -- never the quiet grey
+   a settled row wears. */
+.documents-member-unresolved {
+  display: block;
+  padding: 0.34rem 0.4rem;
+  color: var(--attention);
+  font-family: var(--font-address);
+  font-size: 0.66rem;
+}
+.documents-unfiled-count { font-variant-numeric: tabular-nums; color: var(--ink-caption); }
+.documents-unreadable { margin-top: 0.9rem; }
+.documents-unreadable-row {
+  font-size: 0.62rem;
+  line-height: 1.5;
+  color: var(--ink-caption);
+  border-left: 2px solid rgb(var(--ink-soft-rgb) / 0.3);
+  padding-left: 0.5rem;
+}
 
 /* A ROW IS A NAME AND AN AGE, so the age is a column rather than something wedged after the
    name: the whole point of an activity-ordered shelf is scanning the right-hand edge. `min-width:

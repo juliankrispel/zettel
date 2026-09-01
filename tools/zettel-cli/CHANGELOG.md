@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.57.0 — The shelf is a record
+
+- **Arrange your records by writing a record.** A `shelf.zettel` in any root groups its records:
+  a heading is a group, a deeper heading a subgroup, and a `[[link]]` beneath one is a member.
+  It is committed with the records it organises, so a clone arrives with the structure — and a
+  record can sit in two groups, because it is linked from both.
+- The shelf has three views — **Arrangement**, **Activity**, **Folder** — and each owns its
+  ordering completely. Arrangement is the default where a shelf record exists; without one the
+  shelf is exactly what it was.
+- A member that names nothing, or names two records, is **shown as such** rather than dropped.
+- **Unfiled** is drawn with its count, because that number is what filing actually costs.
+
 ## 0.56.0 — a runner that re-fires, a session registry with no writer yet, and the door that carries what is owed
 
 - **Every seat-bearing MCP tool now tells a seat what it owes the moment it acts, not before.**
