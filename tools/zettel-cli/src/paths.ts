@@ -87,9 +87,11 @@ export const linksSweeperEntry = (): string =>
   BUNDLED ? join(HERE, "links-sweeper-child.js") : join(HERE, "links-sweeper-child.ts");
 
 // The STATE SWEEPER, the second thing a server starts that is not a server. Same reason as the
-// link sweeper above and the same story about how this package starts a copy of itself: reading
-// every record's threads is 3.31s of CRDT replay across this repository's own shelf (measured
-// 2026-09-01, 38 records), and node is single-threaded.
+// link sweeper above and the same story about how this package starts a copy of itself: the
+// shipped route's cold sweep measured 13.6s across this repository's own shelf (measured
+// 2026-09-01, 42 records) -- 3.31s of that is CRDT replay proper, the rest is `readDir` +
+// `loadDoc` JSON parsing plus this child's own tsx boot, none of which an in-process `await`
+// would avoid either. node is single-threaded, so all of it blocks whichever thread runs it.
 export const stateSweeperEntry = (): string =>
   BUNDLED ? join(HERE, "state-sweeper-child.js") : join(HERE, "state-sweeper-child.ts");
 

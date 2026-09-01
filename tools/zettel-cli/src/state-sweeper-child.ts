@@ -3,10 +3,14 @@
 // THE SHELF'S STATE, IN A PROCESS THAT HAS NOTHING ELSE TO DO.
 //
 // WHY A PROCESS AND NOT AN await -- the same reason links-sweeper-child.ts gives, measured for
-// this question rather than inherited: reading every record's threads on this repository's own
-// shelf is 3.31s of CRDT replay across 38 records (2026-09-01). It is not slow because it waits;
-// it is arithmetic on a core, and there is no arrangement of awaits that lets a single-threaded
-// process answer a seat while it is doing that.
+// this question rather than inherited: the shipped route's cold sweep is 13.6s across this
+// repository's own shelf (measured 2026-09-01, 42 records). Of that, 3.31s is CRDT replay proper
+// -- reading every record's threads -- and the rest is `readDir` + `loadDoc` JSON parsing and
+// this child's own tsx boot; the difference between 38 and 42 records accounts for well under a
+// second of the gap, not most of it. None of it is waiting: it is arithmetic and I/O on a core,
+// and there is no arrangement of awaits that lets a single-threaded process answer a seat while
+// it is doing that -- which makes the argument for a child process STRONGER at 13.6s than it
+// would be at 3.31s alone, not weaker.
 //
 // A PROCESS RATHER THAN A WORKER THREAD, for the boring reason its sibling gives: this package
 // runs from source through the tsx loader and from a tarball as bundled JS, and `spawnArgsFor`
