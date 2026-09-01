@@ -108,7 +108,16 @@ const Row = ({ doc, current, search, id, active, filtered, age, onPoint }: {
   /** Already formatted by the caller, which is where `now` lives. "" when the server said nothing. */
   readonly age: string;
   readonly current: boolean;
-  readonly id: string;
+  /**
+   * The row's DOM id, and the only thing `aria-activedescendant` can point at.
+   *
+   * ABSENT ON A REPEAT APPEARANCE. A record linked from two groups draws two rows -- that is the
+   * property this whole feature turns on -- and two elements carrying one id is invalid HTML with
+   * no defined resolution in assistive tech. `ArrangedView` gives the id to the FIRST appearance
+   * and withholds it from the rest, which costs a later row nothing it uses: it is still an
+   * anchor, still carries `data-document-name`, and is still followed by click and by Enter.
+   */
+  readonly id?: string;
   readonly active: boolean;
   readonly filtered: boolean;
   readonly onPoint: () => void;
@@ -242,12 +251,26 @@ const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
   readonly groups: readonly ArrangedGroup[];
   readonly unreadable: readonly UnreadableShelf[];
   readonly docs: readonly ShelfDocument[];
-  readonly rowFor: (doc: ShelfDocument) => JSX.Element;
+  readonly rowFor: (doc: ShelfDocument, identified?: boolean) => JSX.Element;
 }) => {
   const named = new Set(
     groups.flatMap((g) => g.members.flatMap((m) => (m.record === undefined ? [] : [m.record]))),
   );
   const unfiled = docs.filter((doc) => !named.has(doc.name));
+  // ONE ID PER RECORD, AND IT BELONGS TO THE FIRST APPEARANCE (ruling R11). Duplicate rendering is
+  // deliberate and gated; duplicate DOM ids are neither. `aria-activedescendant` names an id, and
+  // it is populated with NO QUERY TYPED -- `matchingDocuments(docs, "")` returns the whole shelf
+  // and `onPaneKeyDown`'s arrow branch is gated on the query input having focus, not on filtering
+  // and not on the view -- so in Arrangement, ArrowDown over a twice-linked record would otherwise
+  // point one attribute at two elements. Derived here rather than counted during render: a set
+  // mutated inside a `.map` callback depends on child render order, which is Preact's business
+  // and not something a component should be right about.
+  const firstSeen = new Set<string>();
+  const isFirstAppearance = groups.map((group) => group.members.map((member) => {
+    if (member.record === undefined || firstSeen.has(member.record)) return false;
+    firstSeen.add(member.record);
+    return true;
+  }));
   return <>
     {groups.map((group, index) => {
       // THE NESTING IS ANNOUNCED, NOT JUST INDENTED. A document is already a tree -- that is the
@@ -274,13 +297,15 @@ const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
         >
           <Heading id={headingId} className="documents-arranged-title">{group.title}</Heading>
           {group.note !== "" && <p className="documents-arranged-note">{group.note}</p>}
-          {group.members.map((member) => {
+          {group.members.map((member, memberIndex) => {
             const doc = member.record === undefined
               ? undefined
               : docs.find((d) => d.name === member.record);
             return (
               <div className="documents-member" data-outcome={member.outcome} data-record={member.record} key={member.name}>
-                {doc !== undefined ? rowFor(doc) : <UnrowedMember member={member} />}
+                {doc !== undefined
+                  ? rowFor(doc, isFirstAppearance[index]![memberIndex]!)
+                  : <UnrowedMember member={member} />}
               </div>
             );
           })}
@@ -293,7 +318,7 @@ const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
       <h3 className="documents-arranged-title">
         Unfiled <span className="documents-unfiled-count">{unfiled.length}</span>
       </h3>
-      {byActivity(unfiled).map(rowFor)}
+      {byActivity(unfiled).map((doc) => rowFor(doc))}
     </section>
     {/* AN ARRANGEMENT THAT WILL NOT LOAD IS NOT AN ABSENT ONE. Drawn only when non-empty, and
         never as a group -- there is nothing to show, only a root and the reason. */}
@@ -340,14 +365,23 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
     active?.scrollIntoView?.({ block: "nearest" });
   }, [activeName]);
 
-  const rowFor = (doc: ShelfDocument) => {
+  // `identified` defaults to TRUE because every ordering except the arrangement draws a record
+  // at most once; only a repeat appearance inside a group asks for it to be false. The id is
+  // still derived from the record's position in `state.docs`, which is what keeps it the same
+  // string `aria-activedescendant` builds from that same list.
+  //
+  // NEVER PASS THIS STRAIGHT TO `.map`. `map` calls its callback with (element, INDEX, array),
+  // so `list.map(rowFor)` reads the array index as `identified` -- which silently strips the
+  // id from element 0 of every list in every view, id 0 being the only falsy index. Every call
+  // site below wraps it in an arrow for that reason. Found by the R11 gate, not by review.
+  const rowFor = (doc: ShelfDocument, identified = true) => {
     const index = state.docs.indexOf(doc);
     return <Row
       key={doc.name}
       doc={doc}
       current={doc.name === state.current}
       search={state.search ?? ""}
-      id={`documents-option-${index}`}
+      {...(identified ? { id: `documents-option-${index}` } : {})}
       active={doc.name === activeName}
       filtered={filtered}
       age={shelfAge(doc.active, state.now)}
@@ -506,19 +540,19 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
         )}
         <div id="documents-results" role="listbox" aria-label="matching documents">
           {filtered
-            ? matches.map(rowFor)
+            ? matches.map((doc) => rowFor(doc))
             : view === "folder"
               ? groupsFor(matches).map((group) => (
                 <section className="documents-group" role="group" key={group.root || "other"}>
                   <h3 className="documents-root" title={group.root || "Root metadata unavailable"}>
                     {group.root || "Other documents"}
                   </h3>
-                  {group.docs.map(rowFor)}
+                  {group.docs.map((doc) => rowFor(doc))}
                 </section>
               ))
               : view === "arrangement"
                 ? <ArrangedView groups={state.groups} unreadable={state.unreadable} docs={matches} rowFor={rowFor} />
-                : byActivity(matches).map(rowFor)}
+                : byActivity(matches).map((doc) => rowFor(doc))}
         </div>
         {/* The scale of the shelf, at its foot. Counted off the WHOLE list rather than the
             matches, because it is answering "how much is here", not "how much did you find". */}

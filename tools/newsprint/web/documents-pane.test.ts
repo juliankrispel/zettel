@@ -520,6 +520,60 @@ describe("the arrangement", () => {
     expect(host.querySelector(".documents-unfiled-count")?.textContent).toBe("1");
   });
 
+  // RULING R11. Duplicate ROWS are the point; duplicate DOM IDS are a bug, and the fix for finding
+  // 5 is what made this reachable -- a record drawn twice used to be an accident, and is now a
+  // proven property. Two elements sharing one id is invalid HTML with no defined resolution in
+  // assistive tech, and `aria-activedescendant` is exactly the attribute that names one.
+  //
+  // THE PART THAT MATTERS IS "NO QUERY TYPED", because that is where the first reading of this
+  // went wrong. `aria-activedescendant` is not a Quick Find affair: `matchingDocuments(docs, "")`
+  // returns the whole shelf unchanged, so `activeName` is populated at rest, and
+  // `onPaneKeyDown`'s arrow branch is gated only on the query input having focus -- not on
+  // `filtered`, not on `view`. Open the pane, stay in Arrangement, press ArrowDown: ordinary
+  // keyboard use, walking a list that contains a twice-linked record.
+  test("no id is drawn twice, and the active descendant resolves to exactly one row", () => {
+    const { host } = paint({ groups: TWICE });
+    expect(checkedView(host), "TWICE arranges something, so Arrangement is the default")
+      .toBe("arrangement");
+
+    const idsInDocumentOrder = [...host.querySelectorAll<HTMLElement>("[id]")].map((el) => el.id);
+    const seen = new Set(idsInDocumentOrder);
+    expect(idsInDocumentOrder.length, `no id twice, got ${idsInDocumentOrder.join(", ")}`)
+      .toBe(seen.size);
+
+    // WALK THE WHOLE LIST WITH NO QUERY. One press is not enough: the active row starts on
+    // `margin` and the first ArrowDown moves OFF the duplicated record, so a single press would
+    // sail past the one case this test exists for.
+    const input = host.querySelector<HTMLInputElement>(".documents-query")!;
+    const arrowDown = () => act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    const activeRowNames: (string | undefined)[] = [];
+    for (let press = 0; press <= shelf.length; press += 1) {
+      const activeId = input.getAttribute("aria-activedescendant");
+      expect(activeId, "a row is always active with no query typed").not.toBeNull();
+      const named = host.querySelectorAll(`#${activeId}`);
+      expect(named.length, `aria-activedescendant="${activeId}" must name exactly one element`)
+        .toBe(1);
+      activeRowNames.push(named[0]!.querySelector(".documents-row-name")?.textContent ?? undefined);
+      arrowDown();
+    }
+    // It really did walk the shelf, and really did stand on the twice-linked record -- otherwise
+    // the assertion above is three restatements of a case that never came up.
+    expect(activeRowNames).toEqual(["margin", "roadmap", "notes/margin", "margin"]);
+
+    // AND THE ROWS THE ID WAS WITHHELD FROM LOST NOTHING THEY USE. Both appearances are still
+    // anchors, still linked to the same record, still carrying the name a click resolves by.
+    const marginRows = [...host.querySelectorAll<HTMLAnchorElement>(
+      ".documents-member[data-record='margin'] .documents-row")];
+    expect(marginRows).toHaveLength(2);
+    expect(marginRows.every((r) => r.tagName === "A")).toBe(true);
+    expect(marginRows.map((r) => r.getAttribute("href"))).toEqual(["/margin/", "/margin/"]);
+    expect(marginRows.map((r) => r.dataset["documentName"])).toEqual(["margin", "margin"]);
+    expect(marginRows.filter((r) => r.id !== "").length, "exactly one of them carries the id")
+      .toBe(1);
+  });
+
   // THE ORDERING GUARANTEE, which the spec names and which was previously described rather than
   // gated: the rendered order is the LINK order, at every depth. The fixture's activity order is
   // the exact reverse, and it crosses a `data-level` boundary -- groups arrive as a flat array
