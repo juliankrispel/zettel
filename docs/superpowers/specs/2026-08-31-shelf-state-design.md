@@ -71,6 +71,20 @@ record says. Deriving it is impossible and authoring it breaks the rule above.
 
 ## 3. One band
 
+> **SUPERSEDED (Ruling 1, 2026-09-01).** The paragraph below says the band's predicate is
+> *exactly* `summariseThread(thread, viewer).yourTurn`. It is not, and the owner overturned that
+> deliberately: the predicate additionally requires `unansweredFor`'s *involved* clause — this
+> reader must have replied in the thread, or been mentioned in it — the same clause
+> `unanswered.ts` already required for `read --unanswered`, for the same reason its own comment
+> gives: *"without it every thread in a busy document is owed by everyone, the list stops being
+> actionable."* Measured over the real corpus (38 records, viewer `julian`, 2026-09-01): §3 as
+> written bands **14 of 38** records; with the involved clause, **9 of 38**. `roadmap` is the
+> record the clause turns on — it enters the band under the paragraph below on the strength of 14
+> open threads the reader never touched and was never mentioned in, and drops back out with the
+> clause applied. Full measurement and reasoning:
+> `docs/superpowers/plans/2026-09-01-shelf-says-what-is-owed.md`, "Ruling 1". The paragraph is
+> kept as written rather than rewritten, same policy as this file's own top banner.
+
 > **WAITING ON YOU**
 > *(the records that owe you a turn)*
 >
