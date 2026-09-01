@@ -2011,6 +2011,15 @@ const paintSurface = (): void => {
 // already there" means the bytes arrived. Treating it as a failure would strand a retry loop
 // on the one response that proves it succeeded.
 
+// WHICH FAILURE THE BANNER IS CURRENTLY SAYING. Two different things raise `#alarm` and set
+// `data-writes="failing"` -- edits the butler has not accepted, and a record that would not load
+// -- and they recover on completely unrelated events: the first on the poster's next successful
+// drain, the second on the next swap that lands. Neither recovery can take the banner down
+// blindly without risking clearing the other one's, which is why each is flagged rather than
+// inferred from what the element currently reads.
+let writesFailing = false;
+let recordLoadFailed = false;
+
 const setFailing = (reason: string, pendingCount: number): void => {
   const el = $("alarm");
   renderStatusNotice(el, {
@@ -2019,10 +2028,15 @@ const setFailing = (reason: string, pendingCount: number): void => {
     "Keep this tab open: delivery is retried every few seconds, and everything you typed is " +
     "still here.",
   });
+  writesFailing = true;
   document.body.dataset["writes"] = "failing";
 };
 
 const setHealthy = (): void => {
+  writesFailing = false;
+  // The drain that got through clears the banner outright, so there is nothing left of a load
+  // failure for anyone else to take down either.
+  recordLoadFailed = false;
   renderStatusNotice($("alarm"), null);
   delete document.body.dataset["writes"];
 };
@@ -2398,8 +2412,13 @@ const scheduler = createCommitScheduler({
  * file and allowing `closeRecord` exactly one: the hand-back. Clearing it here would be a second
  * hand on a set whose whole design is that it has one, and would red a gate whose own comment
  * warns against raising its number to make it green. The exposure it leaves is a name marked read
- * in the window between two records; nothing can reach that window to write one, because
- * acknowledgement runs off `arrivals`, which the line above has just emptied.
+ * in the window between two records, and WHAT MAKES THAT NIL IS ORDERING, not unreachability.
+ * Something CAN reach that window: `visibleReadTracker` is not stopped here, and a dwell armed
+ * under the record being closed carries its own captured file list into `markAttentionRead`
+ * without consulting `arrivals`, so it can fire after the swap and land in this set. What no
+ * reader ever sees is the result -- `openRecord` points `attentionReadFiles` at the new record's
+ * ledger BEFORE it seeds anything from that record's files, so nothing this page paints for the
+ * next record is ever read out of `preLedgerReadFiles` at all.
  *
  * A later slice that adds to either class will not be caught here. That is the gate's edge, and
  * it is written down rather than left to be discovered from the screen.
@@ -2791,21 +2810,6 @@ const openRecord = async (base: string): Promise<void> => {
 };
 
 /**
- * Take the page from the record it is showing to `name`, without reloading it.
- *
- * The whole swap, in the order the two lifetimes demand: close, then open. `closeRecord` flushes
- * the typing burst that belongs to the record being left BEFORE anything of the next one exists,
- * which is why this cannot be `openRecord` alone.
- *
- * THE SHELF SURVIVES A NAVIGATION, DELIBERATELY. `openRecord` refetches `GET /` today because it
- * was carved out of `load()` whole; the list it produces is the same list for every record on
- * this host, so a navigation gets a fresh one for free. What does NOT happen is a refetch driven
- * by anything else: no polling, no refresh on focus. A record created elsewhere appears on the
- * next navigation or the next boot, and until then link decorations rank against the list this
- * page last fetched. Slice 3's autocomplete inherits exactly this and should say so rather than
- * discovering it.
- */
-/**
  * The record could not be loaded, said on screen rather than to the console.
  *
  * ONE SURFACE FOR BOTH ROUTES. The boot path has rendered this since before the page could
@@ -2820,9 +2824,52 @@ const reportRecordLoadFailure = (base: string, err: unknown): void => {
     detail: `could not load the record from ${base} (${err instanceof Error ? err.message : String(err)}). ` +
     "This page is not editable: nothing typed here could be saved.",
   });
+  recordLoadFailed = true;
   document.body.dataset["writes"] = "failing";
 };
 
+/**
+ * A record is on screen again, so the notice from the one that would not load comes down.
+ *
+ * THE HALF THAT WAS MISSING, AND IT IS THE HALF THAT MATTERS. The notice above says "nothing
+ * typed here could be saved" and dims the editor with it -- correct while it is true, and the one
+ * thing this surface must never get wrong once it is not. Before this, only `setHealthy` cleared
+ * either, and `setHealthy` fires on a successful POST drain; so the natural next act after a
+ * failed swap -- clicking another, VALID, shelf row -- mounted a working record under a
+ * not-connected banner and left it there until the reader's first successful write. Right as boot
+ * semantics, where nothing can recover without a reload. Wrong the moment the failure is
+ * recoverable, which is what this slice made it.
+ *
+ * IT WILL NOT TAKE DOWN A BANNER IT DOES NOT OWN. `setFailing` writes the same element and the
+ * same dataset flag for undelivered writes, which a record loading successfully says nothing
+ * about; that one comes down on the poster's own drain. In the window where both were true the
+ * words on screen may be this failure's while the live one is the poster's -- both are "your
+ * writing is not safe", and the poster repaints its own text on its next retry, two seconds
+ * later (`reliable-post.ts` calls `onFailing` on every attempt, not once per transition).
+ */
+const clearRecordLoadFailure = (): void => {
+  if (!recordLoadFailed) return;
+  recordLoadFailed = false;
+  if (writesFailing) return;
+  renderStatusNotice($("alarm"), null);
+  delete document.body.dataset["writes"];
+};
+
+/**
+ * Take the page from the record it is showing to `name`, without reloading it.
+ *
+ * The whole swap, in the order the two lifetimes demand: close, then open. `closeRecord` flushes
+ * the typing burst that belongs to the record being left BEFORE anything of the next one exists,
+ * which is why this cannot be `openRecord` alone.
+ *
+ * THE SHELF SURVIVES A NAVIGATION, DELIBERATELY. `openRecord` refetches `GET /` today because it
+ * was carved out of `load()` whole; the list it produces is the same list for every record on
+ * this host, so a navigation gets a fresh one for free. What does NOT happen is a refetch driven
+ * by anything else: no polling, no refresh on focus. A record created elsewhere appears on the
+ * next navigation or the next boot, and until then link decorations rank against the list this
+ * page last fetched. Slice 3's autocomplete inherits exactly this and should say so rather than
+ * discovering it.
+ */
 const goToRecord = async (name: string): Promise<void> => {
   const base = baseForRecord(name);
   closeRecord();
@@ -2830,7 +2877,8 @@ const goToRecord = async (name: string): Promise<void> => {
   // promise (`void options.go(name)`), and there is no `unhandledrejection` handler on this page,
   // so an unguarded rejection here would leave a reader with no editor, no stream and nothing on
   // screen to say why. A shelf row for a record deleted elsewhere reaches this on a stale list --
-  // which `goToRecord`'s own doc comment says is a state this page can be in.
+  // and the shelf paragraph in this function's own doc comment is why that list is allowed to be
+  // stale: nothing refetches it between navigations.
   try {
     await openRecord(base);
   } catch (err) {
@@ -2840,8 +2888,12 @@ const goToRecord = async (name: string): Promise<void> => {
   // A SECOND CLICK MAY HAVE OVERTAKEN THIS ONE, in which case `openRecord` returned without
   // mounting anything and the page belongs to that later record. `attentionRecord` is assigned by
   // whichever call ran last, so comparing against it is asking "is this swap still the one on
-  // screen?" -- and the three page-level facts below must only be told about the record that is.
+  // screen?" -- and the page-level facts below must only be told about the record that is.
   if (attentionRecord !== name) return;
+  // A RECORD IS ON SCREEN, so the notice left by one that would not load is no longer true. It
+  // says "nothing typed here could be saved" and dims the editor to match, and until this line
+  // the only thing that took either down was the reader's next successful write.
+  clearRecordLoadFailure();
   // The front door reopens the record you were last in. Before this slice every visit was a page
   // load and remembered itself on the way in; a swap has to say so too, or navigating away from
   // the boot record and closing the tab reopens the one you left.
@@ -2920,7 +2972,18 @@ const load = async (): Promise<void> => {
   // Task 1 because it cannot tell whether a popped fragment belongs to the record on screen --
   // handles are `offset.agent-b64` and the same string is live in two records -- and this is the
   // half that can, because it is the half that knows what `go` just mounted.
-  recordNavigator = createRecordNavigator({
+  //
+  // AND THE CONTROL THAT MAKES IT USABLE. This window has no browser chrome of its own -- no
+  // address bar, no Back button -- so following a record link out of a document was a one-way
+  // trip while the stack was being written perfectly. `history.back()` rather than a name this
+  // page remembers: the stack already knows where the reader came from, and a second memory of it
+  // would be a second answer to disagree with.
+  const backButton = $("go-back");
+  backButton.addEventListener("click", () => { history.back(); });
+  // BOUND TO A LOCAL, NOT TO `recordNavigator`. The module-scope binding is nullable and this
+  // callback would have to answer for a null it can never receive -- it is handed to the object
+  // being built, so it cannot run before that object exists.
+  const nav: RecordNavigator = createRecordNavigator({
     browser: window,
     // READ, NEVER CAPTURED: `attentionRecord` is reassigned by every `openRecord`, and a pop
     // compares against what is mounted NOW, not what was mounted when this was built.
@@ -2934,8 +2997,13 @@ const load = async (): Promise<void> => {
     // `hashchange`; this page hears the first here and the second in `passage-hash.ts`, and
     // arming it is what stops one traversal being acted on twice.
     suppressNextHashChange: (handle) => { passageHash?.suppressNextHashChange(handle); },
+    historyMoved: () => { backButton.hidden = !nav.canGoBack(); },
   });
-  recordNavigator.start();
+  recordNavigator = nav;
+  nav.start();
+  // The opening state is asked for rather than assumed from the markup: `hidden` in index.html is
+  // what the control ships as, and this is the page agreeing with the stack it actually landed on.
+  backButton.hidden = !nav.canGoBack();
 
   await openRecord(recordBase);
 

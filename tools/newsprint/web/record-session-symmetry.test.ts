@@ -190,3 +190,82 @@ test("a late answer cannot paint under the record that replaced it", () => {
   expect(open, "the backlinks response must decline to paint for a record that has been replaced")
     .toMatch(/if \(generation !== recordGeneration\) return;/);
 });
+
+// ---- what the symmetry sweep above is blind to -----------------------------
+//
+// That gate reads module-scope `let`s, because a `let` is the only thing it can enumerate. Two of
+// this slice's fixes are invisible to it by construction -- one lives on a `const`, the other is
+// control flow rather than a binding at all -- so deleting either leaves the whole suite green.
+// These are the gates for exactly those two.
+
+test("closeRecord empties the arrival feed, which the symmetry sweep cannot enumerate", () => {
+  const code = codeOf(read("main.ts"));
+  const close = bodyOf(code, "const closeRecord = (): void => {");
+  expect(close, "closeRecord must be findable in main.ts").not.toBe("");
+
+  // `arrivals` is a `const` (`const arrivals = createArrivalLog()`), so the sweep above filters it
+  // out with everything else that is not a module `let`. It is also the per-record collection with
+  // the worst failure: it dedupes by FILE NAME, and file names collide across records
+  // (`julian.1.json` is in nearly all of them), so a feed carried over refuses the next record's
+  // own arrivals AND paints the previous record's seat, time and thread over the survivors.
+  expect(close, "the arrival feed belongs to the record that was reading it")
+    .toMatch(/\barrivals\.clear\(\)/);
+  expect(close, "and so does the queue of threads it has not been able to place yet")
+    .toMatch(/\bpendingAttentionThreads\.clear\(\)/);
+});
+
+test("a swap that throws says so on screen, and cannot become an unhandled rejection", () => {
+  const code = codeOf(read("main.ts"));
+  const go = bodyOf(code, "const goToRecord = async (name: string): Promise<void> => {");
+  expect(go, "goToRecord must be findable in main.ts").not.toBe("");
+
+  // BOTH of the navigator's call paths discard this promise (`void options.go(name)`), and this
+  // page installs no `unhandledrejection` handler -- so an unguarded throw here leaves a reader
+  // with no editor, no stream and nothing on screen to say why. A shelf row for a record deleted
+  // elsewhere reaches this on a stale list, which is a state this page is designed to be in.
+  expect(go, "the open must be guarded").toMatch(/try \{[\s\S]*?await openRecord\(base\);[\s\S]*?\} catch/);
+  expect(go, "and the catch must SAY it, not swallow it")
+    .toMatch(/\} catch \(\w+\) \{[\s\S]*?reportRecordLoadFailure\(/);
+});
+
+// THE RECOVERY, which is the half that was missing. `reportRecordLoadFailure` sets
+// `data-writes="failing"` and an alarm reading "nothing typed here could be saved" -- true while
+// it is true, and the worst thing this surface can say once it is not. Only `setHealthy` used to
+// clear either, and it fires on a successful POST drain, so the natural next act after a failed
+// swap -- clicking another, VALID, shelf row -- left a working mounted record under a
+// not-connected banner with the editor dimmed until the reader's first successful write.
+test("the swap that lands takes down the failed swap's notice", () => {
+  const code = codeOf(read("main.ts"));
+  const go = bodyOf(code, "const goToRecord = async (name: string): Promise<void> => {");
+  expect(go, "goToRecord must be findable in main.ts").not.toBe("");
+
+  // AFTER the identity check, with the other page-level facts: a swap that was overtaken is not
+  // the swap on screen and has nothing to say about what the page is showing.
+  const identity = go.search(/if \(attentionRecord !== name\) return;/);
+  const cleared = go.search(/clearRecordLoadFailure\(\)/);
+  expect(identity, "goToRecord must still check that this swap is the one on screen").toBeGreaterThan(-1);
+  expect(cleared, "the swap that lands must clear the failed swap's notice").toBeGreaterThan(-1);
+  expect(cleared, "and only once it knows it is the swap on screen").toBeGreaterThan(identity);
+
+  // AND IT MUST NOT TAKE DOWN A BANNER IT DOES NOT OWN. `setFailing` writes the same `#alarm` and
+  // the same dataset flag for a different failure -- edits the butler has not accepted -- which a
+  // record loading successfully says nothing about. That one clears on the poster's own drain.
+  const clearer = bodyOf(code, "const clearRecordLoadFailure = (): void => {");
+  expect(clearer, "clearRecordLoadFailure must be findable in main.ts").not.toBe("");
+  expect(clearer, "undelivered writes are a different failure with a different recovery")
+    .toMatch(/if \(writesFailing\) return;/);
+  expect(clearer, "and clearing means the dim comes off too, not just the words")
+    .toMatch(/delete document\.body\.dataset\["writes"\];/);
+
+  // The two flags have to be maintained by the two functions that raise and lower the banner, or
+  // the guard above is reading a value nobody writes.
+  const failing = bodyOf(code, "const setFailing = (reason: string, pendingCount: number): void => {");
+  const healthy = bodyOf(code, "const setHealthy = (): void => {");
+  expect(failing, "setFailing must be findable").not.toBe("");
+  expect(healthy, "setHealthy must be findable").not.toBe("");
+  expect(failing, "setFailing raises the flag clearRecordLoadFailure defers to")
+    .toMatch(/writesFailing = true;/);
+  expect(healthy, "a successful drain lowers it").toMatch(/writesFailing = false;/);
+  expect(healthy, "and takes the load failure down with it -- the banner is already clear")
+    .toMatch(/recordLoadFailed = false;/);
+});

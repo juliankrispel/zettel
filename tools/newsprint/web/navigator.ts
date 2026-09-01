@@ -39,6 +39,15 @@ export interface NavigatorOptions {
    * acted on twice. Wired to `PassageHashCoordinator.suppressNextHashChange`.
    */
   readonly suppressNextHashChange: (handle: string | null) => void;
+  /**
+   * The history position moved: whatever is drawn from `canGoBack` needs repainting.
+   *
+   * FIRED WHERE THE ANSWER CAN CHANGE, WHICH IS NOT WHERE THE RECORD CHANGES. Hanging the paint
+   * off the swap instead would miss the traversal that lands on the record already mounted --
+   * following the row you are already in pushes an entry, and the Back off it swaps nothing while
+   * moving the stack by one. This says the stack moved; the page decides what to draw.
+   */
+  readonly historyMoved: () => void;
 }
 
 export interface RecordNavigator {
@@ -51,8 +60,23 @@ export interface RecordNavigator {
   readonly canGoBack: () => boolean;
 }
 
-/** The whole protocol Task 1 made necessary: which record a history entry belongs to. */
-interface NavState { readonly record: string }
+/**
+ * The whole protocol Task 1 made necessary: which record a history entry belongs to, and how far
+ * into this tab's record navigations that entry sits.
+ *
+ * `depth` IS ON THE ENTRY BECAUSE A COUNTER CANNOT ANSWER FOR IT. The first version of
+ * `canGoBack` was a local `depth` incremented on push and decremented on `popstate` -- but a
+ * `popstate` is the same event whether the reader went back or forward, so Back-then-Forward
+ * decremented twice and the control disappeared at exactly the moment Back was available again.
+ * Nothing this file can observe distinguishes the two directions; the position does, and the only
+ * place to keep a position is on the entry that has it.
+ *
+ * The other two writers onto this stack (`passage-hash.ts`'s `followLink` and `main.ts`'s
+ * `navigateToPassage`) carry the state they find forward unchanged, so a passage entry inherits
+ * the depth of the record entry it was pushed from -- which is right: moving inside a record is
+ * not a record navigation, and this control is about records.
+ */
+interface NavState { readonly record: string; readonly depth?: number }
 
 const isPlainClick = (event: MouseEvent): boolean =>
   event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
@@ -65,7 +89,17 @@ const fragmentOf = (browser: Window): string | null => {
 };
 
 export const createRecordNavigator = (options: NavigatorOptions): RecordNavigator => {
-  let depth = 0;
+  /** How deep the entry the browser is standing on is. An entry with no depth is the floor. */
+  const depthHere = (): number => {
+    const state = options.browser.history.state as NavState | null;
+    return typeof state?.depth === "number" ? state.depth : 0;
+  };
+  /**
+   * The depth of the entry this session STARTED on, which is what "somewhere to go back to" is
+   * measured against. Not zero: a reload deep in a session leaves the tab standing on an entry
+   * this page's navigator never pushed, and this session has put nothing behind it.
+   */
+  let floor = 0;
 
   const swapThenRestore = async (name: string): Promise<void> => {
     await options.go(name);
@@ -79,10 +113,13 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
 
   const onPopState = (event: PopStateEvent): void => {
     const state = event.state as NavState | null;
-    depth = Math.max(0, depth - 1);
     // ARM THE GUARD FIRST. The paired `hashchange` is already on its way; if it lands unarmed,
     // `passage-hash.ts` reads it as a fresh arrival and the passage is acted on twice.
     options.suppressNextHashChange(fragmentOf(options.browser));
+    // THE STACK MOVED, WHICHEVER WAY AND WHATEVER FOLLOWS. Announced before the two early returns
+    // below: an entry this cannot attribute is still an entry the reader is now standing on, and
+    // a pop onto the record already mounted still changes how much is behind them.
+    options.historyMoved();
     // WHICH RECORD THIS ENTRY IS, asked in the order of what can be trusted. The state is the
     // answer when it has one. When it does not -- an entry pushed before this page was loaded,
     // or by a writer predating ruling R10 -- the URL is, because this page is served at
@@ -115,8 +152,12 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     url.hash = "";
     // `?as=` rides along untouched: this page refuses a URL with no seat, so a pushed URL that
     // dropped it would be a link to a refusal.
-    options.browser.history.pushState({ record: name } satisfies NavState, "", url);
-    depth += 1;
+    options.browser.history.pushState(
+      { record: name, depth: depthHere() + 1 } satisfies NavState,
+      "",
+      url,
+    );
+    options.historyMoved();
     void options.go(name);
   };
 
@@ -145,9 +186,12 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
           options.browser.location.href,
         );
       }
+      // Read AFTER the stamp above, which may have rewritten this entry's state, and before any
+      // push of this session's own can move it.
+      floor = depthHere();
       options.browser.addEventListener("popstate", onPopState);
     },
     destroy() { options.browser.removeEventListener("popstate", onPopState); },
-    canGoBack: () => depth > 0,
+    canGoBack: () => depthHere() > floor,
   };
 };

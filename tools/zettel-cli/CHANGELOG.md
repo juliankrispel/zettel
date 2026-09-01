@@ -10,6 +10,22 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.62.0 — A way back
+
+- **Opening a record no longer reloads the page.** Clicking a shelf row, or a `[[link]]` in a
+  document, swaps the document in place: the shelf, your seat, the connection and everything else
+  around the page stay exactly as they were. Middle-click, cmd-click and "open in new tab" are
+  untouched — the rows were always real links and still are.
+- **A back control appears in the masthead once you have followed something.** The editor window
+  has no browser chrome of its own, so until now following a link out of a document was a one-way
+  trip. It is hidden whenever there is nowhere to go.
+- Going back across records no longer restores the previous record's passage into the new one. A
+  passage handle is not unique between records, so the old behaviour could scroll you to a
+  paragraph that resolved perfectly and was the wrong one.
+- A record that fails to load says so, and the notice now comes down when the next record opens.
+  It used to stay up — with the editor dimmed and the page claiming nothing you typed could be
+  saved — over a perfectly working record, until your first successful write.
+
 ## 0.59.0 — The fold
 
 - **Condense a record to its shape.** The newsprint editor keeps headings, each section's first

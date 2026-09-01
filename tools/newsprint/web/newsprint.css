@@ -611,6 +611,30 @@ header#masthead {
      costs nothing at any width because this cluster is `flex: none` beside a `flex: 1`. */
   margin-left: 0.75rem;
 }
+/* The way back. This window has no browser chrome of its own, so this is the only Back a reader
+   has; it is sized to sit quietly beside the masthead's other local controls rather than to be
+   found, because a reader who has not followed anything never sees it at all. */
+.masthead-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 1px solid rgb(var(--ink-soft-rgb) / 0.22);
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-caption);
+  cursor: pointer;
+}
+.masthead-back:hover { color: var(--accent); border-color: rgb(var(--ink-soft-rgb) / 0.4); }
+/* WITHOUT THIS RULE `hidden` IS DECORATIVE. The user-agent sheet's `[hidden] { display: none }`
+   has the same specificity as the class rule above and loses to it for being the user agent's, so
+   the control declared `hidden` in index.html -- and hidden again by `main.ts` whenever there is
+   nowhere to go -- would be painted at every instant. `navigator.test.ts` computes the style of
+   both states rather than trusting this. */
+.masthead-back[hidden] { display: none; }
+
 /* The theme toggle: the masthead's one remaining reader-local glyph.
 
    `#changes-open` shared this rule and is gone -- the Changes glyph is a pane button now, beside

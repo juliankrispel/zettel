@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect } from "vitest";
-import { createRecordNavigator } from "./navigator.ts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createRecordNavigator, type RecordNavigator } from "./navigator.ts";
 
 const clickOn = (over: Partial<MouseEvent> = {}): MouseEvent =>
   new MouseEvent("click", { button: 0, bubbles: true, cancelable: true, ...over });
@@ -16,6 +18,7 @@ const harness = () => {
     go: async (name) => { went.push(name); mounted = name; },
     restorePassage: (h) => { restored.push(h); },
     suppressNextHashChange: (h) => { armed.push(h); },
+    historyMoved: () => {},
   });
   nav.start();
   return { nav, went, restored, armed, mountedNow: () => mounted };
@@ -97,6 +100,7 @@ test("a swap that was overtaken restores nothing -- the fragment belongs to the 
     go: async (name) => { mounted = name; await Promise.resolve(); mounted = "other"; },
     restorePassage: (h) => { restored.push(h); },
     suppressNextHashChange: () => {},
+    historyMoved: () => {},
   });
   nav.start();
   window.dispatchEvent(new PopStateEvent("popstate", { state: { record: "meki" } }));
@@ -118,6 +122,7 @@ test("the fragment is restored after the swap, into the record that arrived", as
     go: async (name) => { mounted = name; },
     restorePassage: (h) => { seen.push(`${h} into ${mounted}`); },
     suppressNextHashChange: () => {},
+    historyMoved: () => {},
   });
   nav.start();
   window.dispatchEvent(new PopStateEvent("popstate", { state: { record: "meki" } }));
@@ -245,6 +250,7 @@ test("a navigation swaps the record and never asks the browser to leave", async 
     go: async (name) => { mounted = name; recordSession = {}; built.push(recordSession); },
     restorePassage: () => {},
     suppressNextHashChange: () => {},
+    historyMoved: () => {},
   });
   nav.start();
   const sessionBefore = recordSession;
@@ -257,4 +263,106 @@ test("a navigation swaps the record and never asks the browser to leave", async 
   expect(built.length, "exactly one new session, not one per listener").toBe(1);
   expect(left, "a reload was never requested -- this is the whole claim of the slice").toEqual([]);
   nav.destroy();
+});
+
+// ---- the control, and the signal it is painted from ------------------------
+//
+// The window this page runs in has NO BROWSER CHROME -- no address bar, no Back button -- which
+// is why "I click a graph link in a doc and I can't easily go back to where I came from" was a
+// real report even while the history stack was being written correctly the whole time. The
+// masthead control is the only way back a reader has, so what it says has to be true at every
+// instant, not merely at the instants something happens to repaint it.
+
+const settle = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 20); });
+
+// A COUNTER CANNOT ANSWER THIS, and the first version tried. `canGoBack` was `depth > 0` with
+// `depth` decremented on every `popstate` -- and a `popstate` is the same event whether the
+// reader went back or forward, so one Back followed by one Forward read as two steps back. The
+// control then vanished at exactly the moment Back was available again. The answer has to come
+// from WHERE IN THE STACK the current entry sits, which only the entry itself can carry: this
+// traverses for real (jsdom implements `back`/`forward` and fires `popstate` for both) rather
+// than hand-dispatching an event, because the direction is the whole subject.
+test("Back then Forward leaves the control offered -- a pop is not always a step backwards", async () => {
+  window.history.replaceState({ record: "meki" }, "", "/meki/?as=julian");
+  const h = harness();
+  expect(h.nav.canGoBack(), "nothing behind us at the start of a session").toBe(false);
+
+  h.nav.clicked(clickOn(), "margin");
+  await settle();
+  expect(h.nav.canGoBack(), "one navigation deep, back is available").toBe(true);
+
+  window.history.back();
+  await settle();
+  expect(h.mountedNow(), "the traversal swapped the record").toBe("meki");
+  expect(h.nav.canGoBack(), "back at the entry this session started on").toBe(false);
+
+  window.history.forward();
+  await settle();
+  expect(h.mountedNow(), "and forward swapped it back").toBe("margin");
+  expect(h.nav.canGoBack(), "forward put an entry behind us again").toBe(true);
+  h.nav.destroy();
+});
+
+// PAINTED WHEREVER THE ANSWER CAN CHANGE, WHICH IS NOT WHERE THE RECORD CHANGES. A paint hung off
+// the swap alone misses the pop that lands on the same record (clicking the row you are already
+// in pushes an entry, and the Back off it swaps nothing), so the navigator says when the stack
+// moved and the page decides what to draw.
+test("the back control appears only when there is somewhere to go, and is painted without being asked", async () => {
+  window.history.replaceState({ record: "meki" }, "", "/meki/?as=julian");
+  const host = document.createElement("button");
+  document.body.append(host);
+  let mounted = "meki";
+  const nav: RecordNavigator = createRecordNavigator({
+    browser: window,
+    mounted: () => mounted,
+    go: async (name) => { mounted = name; },
+    restorePassage: () => {},
+    suppressNextHashChange: () => {},
+    historyMoved: () => { host.hidden = !nav.canGoBack(); },
+  });
+  nav.start();
+  host.hidden = !nav.canGoBack();
+  expect(host.hidden, "nothing to go back to at the start of a session").toBe(true);
+
+  nav.clicked(clickOn(), "margin");
+  expect(host.hidden, "one navigation deep, back is offered -- painted by the push itself").toBe(false);
+
+  window.history.back();
+  await settle();
+  expect(host.hidden, "and taken away again by the traversal, with nothing else asking").toBe(true);
+
+  nav.destroy();
+  host.remove();
+});
+
+// THE MARKUP, AND THE ONE RULE THAT MAKES `hidden` MEAN ANYTHING. `.masthead-back` sets a
+// `display`, and an author `display` at equal specificity beats the user-agent sheet's
+// `[hidden] { display: none }` -- so without the `[hidden]` rule of its own the control is
+// painted at every instant and the `hidden` property everything above sets is decorative.
+test("the back control sits in the masthead's local controls and honours `hidden`", () => {
+  const html = readFileSync(resolve(process.cwd(), "tools/newsprint/web/index.html"), "utf8");
+  const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
+
+  const controls = /<div class="masthead-local-controls">[\s\S]*?<\/div>\s*<\/header>/.exec(html)?.[0] ?? "";
+  expect(controls, "the masthead's local controls must be findable in index.html").not.toBe("");
+  expect(controls, "the control belongs beside the other reader-local chrome").toContain('id="go-back"');
+  expect(controls, "and ships hidden: at boot there is nowhere to go")
+    .toMatch(/id="go-back"[\s\S]{0,200}?\shidden\b/);
+  expect(controls, "the glyph is an arrow, so the control needs a name of its own")
+    .toContain('aria-label="Back to the previous record"');
+
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.append(style);
+  const button = document.createElement("button");
+  button.className = "masthead-back";
+  button.hidden = true;
+  document.body.append(button);
+  expect(getComputedStyle(button).display, "`hidden` must actually take the control off the page")
+    .toBe("none");
+  button.hidden = false;
+  expect(getComputedStyle(button).display, "and offered, it is the flex box the glyph is centred in")
+    .toBe("inline-flex");
+  style.remove();
+  button.remove();
 });

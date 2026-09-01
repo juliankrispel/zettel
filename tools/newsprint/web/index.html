@@ -123,6 +123,19 @@
           aria-pressed="false"
           title="Condense document — Cmd/Ctrl+Shift+F"
         >Condense</button>
+        <!-- THE ONLY BACK A READER HAS. This window has no browser chrome -- no address bar, no
+             Back button -- so following a record link inside a document was a one-way trip even
+             once the history stack was being written correctly. Kept `hidden` until there is
+             somewhere to go: `main.ts` paints it from the navigator's `historyMoved`, and
+             `.masthead-back[hidden]` in newsprint.css is what makes `hidden` outrank this
+             control's own `display`. -->
+        <button id="go-back" type="button" class="masthead-back" hidden
+          aria-label="Back to the previous record">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" width="12" height="12">
+            <path d="M10 2 L4 8 L10 14" fill="none" stroke="currentColor" stroke-width="1.6"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
         <!-- NOT BEFORE THE RECORD'S NAME. This stood between the menu and the name, so the first
              thing the bar said was a verb and the second was which document you were in -- and
              the header's whole job is the second one. It is also not ABOUT this record: it makes
