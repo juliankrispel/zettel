@@ -10,13 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.62.0 — A way back
+## 0.65.0 — A way back
 
-- **Opening a record no longer reloads the page.** Clicking a shelf row, or a `[[link]]` in a
-  document, swaps the document in place: the page around it is not rebuilt and your seat is
-  unchanged, and the live connection is re-established for the new record without a reload.
-  Middle-click, cmd-click and "open in new tab" are untouched — the rows were always real links
-  and still are.
+- **Opening a record from the shelf or from a `[[link]]` no longer reloads the page.** Clicking a
+  shelf row, or a record link in a document, swaps the document in place: the page around it is
+  not rebuilt and your seat is unchanged, and the live connection is re-established for the new
+  record without a reload. Middle-click, cmd-click and "open in new tab" are untouched — the rows
+  were always real links and still are. A "Referenced by" citation at the foot of a document is
+  still a plain link and still loads the page afresh.
 - **A back control appears in the masthead once you have followed something.** The editor window
   has no browser chrome of its own, so until now following a link out of a document was a one-way
   trip. It is hidden whenever there is nowhere to go.
@@ -26,6 +27,65 @@ now does what its help already said — visible bug fixes included. When in doub
 - A record that fails to load says so, and the notice now comes down when the next record opens.
   It used to stay up — with the editor dimmed and the page claiming nothing you typed could be
   saved — over a perfectly working record, until your first successful write.
+- A first record that will not load no longer costs you the rest of the page. The shelf, the fold,
+  the passage machinery, the image ingest and the editor's keyboard are all built anyway, so the
+  next record you click is a working one rather than a document mounted onto a half-built page.
+- Navigating away no longer carries the record you left into the one you arrive in. A thread frame
+  open in the pane, an image still uploading, a change scrolling past on its way to being marked
+  read, and a peer's transaction arriving while you click: each of these belongs to the record it
+  started in, and each is now declined rather than folded into the next one.
+
+## 0.64.0 — The doorbell says whether you can answer
+
+- `zettel watch` now tells you when the seat it holds cannot write to the record it is watching.
+  A signed record only accepts writes from a seat whose key is granted in its trust chain, and
+  until now the doorbell delivered the mention without ever asking that question — so a seat could
+  be summoned, compose an answer, and discover at the door that nothing it could run would land it.
+  The wake still arrives: a mention that vanishes because its recipient was unprovisioned is the
+  failure this verb exists to prevent. The notice rides beside it, naming the grant and the door,
+  and appears as `cannotWrite` in `--json` output (absent when the seat can write, so older
+  consumers are unaffected).
+- The notice asks the door's own question — *is this key authorized in this record* — rather than
+  the weaker one the other wake path asks, *does a key exist on this host*. A seat whose key was
+  minted but never granted passes the second and is refused by the first.
+
+## 0.63.0 — Name the door, not the product
+
+- A signed record's write refusal now hands you somewhere to go. It used to read *"write through
+  Kasten (MCP or Newsprint)"*, naming two things that are not programs: nothing on any machine is
+  called either, and the names appear nowhere but in that sentence. It now says plainly that no
+  CLI verb can sign, and prints both doors — `zettel edit <dir>` for the browser, and a pasteable
+  `claude mcp add --transport http colophon <url>` carrying **this host's own port**, read from
+  `serve.json` rather than assumed. It also names the refusal waiting behind that door, so a seat
+  without a grant learns about `zettel_grant` once instead of twice.
+- The MCP server introduces itself as **`colophon`**, not `kasten` — this is the string
+  `claude mcp list` prints, so it is the installed artifact's name. If you added the server under
+  the old name, nothing breaks; the name you gave it locally is yours.
+- `zettel bootstrap` now teaches agents that a signed record takes no CLI writes at all — for any
+  seat, the founder included — and which two doors do work. The instructions previously described
+  a CLI-only path that cannot succeed on a signed record, and shipped that description into every
+  repository that ran `bootstrap --repo`.
+
+## 0.61.1
+
+- Copying and pasting rich content now preserves the structure the clipboard carries instead of
+  flattening it to plain text: headings, paragraphs, quotes, lists, Details blocks, code, figures,
+  tables, links, and inline formatting are rebuilt as document content. Plain text and Markdown
+  remain the fallback when the clipboard has no supported HTML structure.
+
+## 0.61.0 — Collapse the selection
+
+- Selecting prose now offers **Collapse selection**, which wraps every touched block in one
+  Details block without copying or flattening its content. The default summary is selected for
+  immediate renaming, and the whole gesture is one undo step.
+- Multi-line paste in a Details body now keeps every pasted paragraph inside that disclosure.
+
+## 0.60.0 — Details, chosen by the author
+
+- **Add a Details block from the editor's block menu.** Its title is a native HTML summary and
+  its child blocks are the body, so the author explicitly chooses what may be collapsed.
+- The automatic document-wide **Condense** heuristic and its **Cmd/Ctrl+Shift+F** shortcut are
+  removed. Ordinary blocks are never hidden; only the body of a closed Details block is.
 
 ## 0.59.0 — The fold
 
