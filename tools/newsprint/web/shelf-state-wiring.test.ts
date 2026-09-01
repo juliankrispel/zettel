@@ -101,12 +101,29 @@ describe("main.ts's shelf-state wiring", () => {
     expect(stateAt, "fetchShelfState must be called in openDocuments").toBeGreaterThan(-1);
 
     // Neither call sits inside the other's `.then` body: the arrangement's continuation must not
-    // contain "fetchShelfState", and the state's `void fetchShelfState(...)` must appear after
-    // the arrangement's closing `});`, at the SAME nesting depth (a sibling statement, not a
-    // continuation of it).
+    // contain "fetchShelfState".
     const arrangementSettle = /void fetchArrangement\([\s\S]*?\n {2}\}\);/.exec(open)?.[0] ?? "";
     expect(arrangementSettle, "the arrangement continuation must be findable").not.toBe("");
     expect(arrangementSettle, "the state fetch must not be nested inside the arrangement's .then")
       .not.toMatch(/fetchShelfState/);
+
+    // THE STATE CALL IS A SIBLING STATEMENT, TEXTUALLY AFTER THE ARRANGEMENT'S CLOSING `});` --
+    // not merely "somewhere later in the string", which `stateAt > arrangementAt` alone would
+    // accept even from a position still inside the arrangement's own continuation body. Requiring
+    // it to start at or after `arrangementSettle`'s own end is what actually rules that out.
+    const arrangementEndsAt = open.indexOf(arrangementSettle) + arrangementSettle.length;
+    expect(stateAt, "fetchShelfState must appear after the arrangement continuation's closing `});`")
+      .toBeGreaterThanOrEqual(arrangementEndsAt);
+
+    // ...AND AT THE SAME NESTING DEPTH, which position alone cannot tell apart from "later, but
+    // one level deeper inside some other callback that itself starts after the arrangement's
+    // `});`". Indentation is what stripped source has to say about nesting: both calls are direct
+    // statements of `openDocuments`'s own body, so both start their line at the same indent.
+    const indentBefore = (at: number): string => {
+      const lineStart = open.lastIndexOf("\n", at - 1) + 1;
+      return open.slice(lineStart, at);
+    };
+    expect(indentBefore(stateAt), "the state fetch must sit at the same nesting depth as the arrangement's, not a deeper one")
+      .toBe(indentBefore(arrangementAt));
   });
 });
