@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.66.1
+
+- The shelf's WAITING ON YOU band no longer steals the caret. Scrolling to the top of the shelf
+  dragged the cursor across the band, and a band row's hover became the active row — so the list
+  scrolled to that record's copy further down, yanking the reader back to the middle on every
+  scroll to the top. The band is a section beside the listbox, not part of it: it does not point.
+
 ## 0.66.0 — The shelf says what is owed
 
 - The shelf says what is owed. A new `GET /.shelf/state?as=<seat>` answers, per record, why it is

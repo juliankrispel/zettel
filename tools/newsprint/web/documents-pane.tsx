@@ -486,7 +486,20 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       age={shelfAge(doc.active, state.now)}
       stateLine={reason === undefined ? null : stateSentence(reason, viewer)}
       listed={listed}
-      onPoint={() => setPointedName(doc.name)}
+      // POINTING IS PART OF THE LISTBOX'S MODEL, so a row outside it does not point.
+      //
+      // A band row is a SIBLING of `#documents-results`, and it is already outside every other
+      // part of that model: no `role="option"`, no `aria-selected`, no DOM id, no `active`, and
+      // `navigable`/`moveActive` are built from `matches` rather than `waiting`. `onPoint` was
+      // the one thread still tying it in, and it drove the caret: `mouseenter` set
+      // `pointedName`, which is what `activeName` falls back to, which the scroll effect watches.
+      //
+      // The bug that cost: scrolling to the TOP of the shelf drags the cursor across the band,
+      // whose rows then became `activeName` -- and the scroll effect, correctly scoped to
+      // `#documents-results`, answered by scrolling to that record's copy DOWN IN THE LIST. Every
+      // scroll to the top yanked the reader back to the middle. Reported from the live shelf on
+      // 2026-09-01, the day the band shipped.
+      {...(listed ? { onPoint: () => setPointedName(doc.name) } : { onPoint: () => {} })}
       {...(state.onNavigate === undefined ? {} : { onNavigate: state.onNavigate })}
     />;
   };
