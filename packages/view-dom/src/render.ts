@@ -7,6 +7,7 @@ import type { IslandRenderCtx } from "./islands/island-registry.js";
 // per-block entry shape without duplicating it structurally.
 export interface OffsetMapEntry { markerId: PositionId; inlines: { node: Node; len: number }[] }
 export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
+export const DETAILS_TOGGLE_ATTR = "data-z-details-toggle";
 
 const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "heading-3": "h3", "list-item": "li", blockquote: "blockquote", list: "ul", "ordered-list": "ol", code: "pre", details: "details" };
 export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
@@ -14,9 +15,29 @@ export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
 export const inlineHostForBlock = (el: HTMLElement, b: BlockNode): HTMLElement => {
   if (b.blockType !== "details") return el;
   const existing = Array.from(el.children).find((child) => child.tagName === "SUMMARY") as HTMLElement | undefined;
-  if (existing !== undefined) return existing;
-  const summary = document.createElement("summary");
-  el.prepend(summary);
+  const summary = existing ?? document.createElement("summary");
+  if (existing === undefined) el.prepend(summary);
+  if (summary.querySelector(`:scope > [${DETAILS_TOGGLE_ATTR}]`) === null) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "z-details-toggle";
+    toggle.setAttribute(DETAILS_TOGGLE_ATTR, "true");
+    toggle.setAttribute(CARD_PART_ATTR, "true");
+    toggle.setAttribute("contenteditable", "false");
+    const sync = (): void => {
+      const open = (el as HTMLDetailsElement).open;
+      toggle.setAttribute("aria-label", open ? "Collapse details" : "Expand details");
+      toggle.setAttribute("aria-expanded", String(open));
+    };
+    toggle.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      (el as HTMLDetailsElement).open = !(el as HTMLDetailsElement).open;
+      sync();
+    });
+    sync();
+    summary.prepend(toggle);
+  }
   return summary;
 };
 

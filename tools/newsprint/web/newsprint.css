@@ -1241,10 +1241,26 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   border-left: 2px solid rgb(var(--accent-rgb) / 0.28);
 }
 #editor details[data-z] > summary {
-  cursor: pointer;
+  position: relative;
+  padding-left: 1.35rem;
+  cursor: text;
   font-weight: 650;
+  list-style: none;
 }
-#editor details[data-z] > summary::marker { color: var(--accent); }
+#editor details[data-z] > summary::-webkit-details-marker { display: none; }
+#editor .z-details-toggle {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1.1rem;
+  height: 1.8em;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+#editor .z-details-toggle::before { content: "▸"; }
+#editor details[open] > summary > .z-details-toggle::before { content: "▾"; }
 
 /* Tables are structural islands, but they still read as part of the page: full measure, quiet
    rules, and no spreadsheet chrome until a cell actually holds the caret. Cell paragraphs undo

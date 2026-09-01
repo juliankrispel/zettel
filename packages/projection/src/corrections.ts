@@ -34,7 +34,7 @@ export const CONTAINMENT: Readonly<Record<string, readonly string[]>> = {
   "ordered-list": ["list-item"],
   "list-item": ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "code"],
   blockquote: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list"],
-  details: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code"],
+  details: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code", "details"],
 };
 
 export const canContain = (parentType: string, childType: string): boolean =>

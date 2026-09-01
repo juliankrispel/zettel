@@ -39,8 +39,9 @@ test("renders a details block as native disclosure with its own text in summary"
 
   expect(disclosure.open).toBe(false);
   expect(summary.textContent).toBe("Why it matters");
+  expect(summary.querySelector("[data-z-details-toggle]")?.getAttribute("aria-label")).toBe("Expand details");
   expect(disclosure.querySelector(":scope > p")?.textContent).toBe("Hidden body");
-  expect(map.blocks.get(disclosure)!.inlines[0]!.node).toBe(summary.firstChild);
+  expect(map.blocks.get(disclosure)!.inlines[0]!.node).toBe(summary.lastChild);
 });
 
 test("renders an empty block with a <br> filler", () => {

@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.65.1
+
+- Details titles now edit without opening or closing the disclosure; a separate arrow controls
+  visibility. Paste and Enter stay in the Details body, Backspace after it removes only the
+  current block boundary, and Details blocks can be nested.
+
 ## 0.65.0 — A way back
 
 - **Opening a record from the shelf or from a `[[link]]` no longer reloads the page.** Clicking a

@@ -2637,24 +2637,46 @@ export const mount = (
       const r = resolveRange();
       if (r === null || r.lo === r.hi) { bailed++; return; }
       const doc = ctx.getDoc();
-      const roots: BlockInfo[] = [];
-      const seen = new Set<string>();
-      for (const selected of selectedBlocks(r.lo, r.hi)) {
-        let info = infoForMarker(selected, doc);
-        while (info !== null && info.parent !== "root") info = infoForMarker(info.parent, doc);
-        if (info === null || !canContain("details", info.type)) { bailed++; return; }
-        const key = `${info.markerId.agent}:${info.markerId.counter}`;
-        if (!seen.has(key)) { seen.add(key); roots.push(info); }
+      const selected = selectedBlocks(r.lo, r.hi).map((id) => infoForMarker(id, doc));
+      if (selected.some((info) => info === null)) { bailed++; return; }
+      const blocks = selected as BlockInfo[];
+      const firstParent = blocks[0]?.parent;
+      if (firstParent === undefined) { bailed++; return; }
+      let parent: PositionId | "root" = firstParent;
+      const childUnder = (block: BlockInfo, candidate: PositionId | "root"): BlockInfo | null => {
+        let child = block;
+        while (candidate === "root"
+          ? child.parent !== "root"
+          : child.parent === "root" || !pidEquals(child.parent, candidate)) {
+          if (child.parent === "root") return null;
+          const next = infoForMarker(child.parent, doc);
+          if (next === null) return null;
+          child = next;
+        }
+        return child;
+      };
+      let roots = blocks.map((block) => childUnder(block, parent));
+      while (roots.some((root) => root === null)) {
+        if (parent === "root") { bailed++; return; }
+        const parentInfo = infoForMarker(parent, doc);
+        if (parentInfo === null) { bailed++; return; }
+        parent = parentInfo.parent;
+        roots = blocks.map((block) => childUnder(block, parent));
       }
-      if (roots.length === 0) { bailed++; return; }
-      roots.sort((a, b) => a.off - b.off);
+      const parentType = parent === "root" ? "root" : infoForMarker(parent, doc)?.type;
+      const unique = [...new Map((roots as BlockInfo[]).map((root) => [`${root.markerId.agent}:${root.markerId.counter}`, root])).values()];
+      if (parentType === undefined || !canContain(parentType, "details") || unique.some((info) => !canContain("details", info.type))) {
+        bailed++;
+        return;
+      }
+      const ordered = unique.sort((a, b) => a.off - b.off);
       const summary = "Details";
       const detailsId = alloc.alloc(1)[0]!;
       const summaryId = alloc.alloc(summary.length)[0]!;
-      const at = roots[0]!.off;
+      const at = ordered[0]!.off;
       dispatch([
-        spliceAt(doc, at, 0, [marker(detailsId, "details"), text(summaryId, summary)]),
-        ...roots.map((root) => indent(doc, root.markerId, detailsId, alloc.alloc(1)[0]!)),
+        spliceAt(doc, at, 0, [marker(detailsId, "details", {}, parent === "root" ? undefined : parent), text(summaryId, summary)]),
+        ...ordered.map((root) => indent(doc, root.markerId, detailsId, alloc.alloc(1)[0]!)),
       ], { select: { lo: at + 1, hi: at + 1 + summary.length } });
     };
 
@@ -2861,14 +2883,13 @@ export const mount = (
       redoStack = []; resetBurst();
     };
 
-    // Backspace at the content-start of a LATER list-item: merge it into the
-    // block visually above by deleting its OWN marker (a 1-wide splice). The
-    // item's text runs stay in the sequence; their nearest preceding marker
+    // Backspace at a block's content-start: merge it into the block visually above by deleting
+    // its OWN marker (a 1-wide splice). The
+    // block's text runs stay in the sequence; their nearest preceding marker
     // becomes the previous block -> the merge. Caret lands at the join
     // (bi.off = r.lo - 1, the previous block's content end). One undo unit;
-    // mirrors outdentItem's commit/caret/undoStack/resetBurst tail. Only called
-    // when the item HAS a preceding same-list sibling AND owns no child block
-    // (a child-owning merge would orphan the child -> deferred, see onKeyDown).
+    // mirrors outdentItem's commit/caret/undoStack/resetBurst tail. Callers only use this for a
+    // childless block with a valid visual predecessor.
     const mergeIntoPrevious = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
@@ -3045,10 +3066,9 @@ export const mount = (
         return;
       }
       if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // Structural Backspace has two content-start cases. An empty leaf immediately after a
-        // rendered island retires its OWN marker and selects that void; a SECOND Backspace may
-        // then delete the selected island. A list-item keeps its existing outdent/merge rules.
-        // Every other Backspace falls through to beforeinput/browser handling unchanged.
+        // Structural Backspace handles an empty leaf after an island, a root block immediately
+        // after Details, and list-item outdent/merge. Every other Backspace falls through to
+        // beforeinput/browser handling unchanged.
         const r = resolveRange();
         if (r === null || r.lo !== r.hi) return; // a real range -> normal delete path
         const bi = blockInfo(r.lo);
@@ -3064,7 +3084,15 @@ export const mount = (
           }
         }
 
-        if (bi.type !== "list-item") return; // non-list without the void boundary -> unchanged
+        if (bi.type !== "list-item") {
+          const host = mergeHost(bi.off);
+          const hostInfo = host === null ? null : infoForMarker(host);
+          if (bi.parent !== "root" || hasChildBlocks(bi.markerId) || hostInfo === null || hostInfo.parent === "root" || infoForMarker(hostInfo.parent)?.type !== "details") return;
+          e.preventDefault();
+          markHandled();
+          loop.runExclusive(() => mergeIntoPrevious(bi, r));
+          return;
+        }
         // This IS a structural Backspace.
         e.preventDefault();
         markHandled(); // defensive: suppress a residual native deleteContentBackward beforeinput (the Ctrl+K precedent)
@@ -3429,6 +3457,8 @@ export const mount = (
               ? { ...intent, sibling: { type: "paragraph", parent: bi.markerId } }
               : { ...intent, container: { markerId: bi.markerId, contentStart: bi.off + 1, childType: "paragraph" } };
           }
+        } else if (bi && bi.type !== "details" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "details") {
+          intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         }
       }
 
@@ -3676,6 +3706,12 @@ export const mount = (
 
     const onClick = (e: MouseEvent): void => {
       const target = e.target;
+      const targetElement = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+      const summary = targetElement?.closest("summary") ?? null;
+      if (summary?.parentElement instanceof HTMLDetailsElement && map.blocks.has(summary.parentElement)) {
+        e.preventDefault();
+        return;
+      }
       if (target instanceof HTMLInputElement && target.getAttribute("data-z-task-checkbox") === "true") {
         e.preventDefault();
         if (isForeign(target)) return;

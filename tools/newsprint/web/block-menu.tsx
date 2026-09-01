@@ -2,6 +2,7 @@
 import { boundaryAfterBlock, type Editor } from "@zettel/editor";
 import { cellKey } from "@zettel/island-table";
 import { applyOp, docAtPath, marker, offsetOf, positionCount, readingOf, spliceAt, text, type Allocator, type PositionId } from "@zettel/model";
+import { canContain } from "@zettel/projection";
 import {
   CheckSquare,
   CircleHelp,
@@ -200,15 +201,21 @@ export const attachBlockMenu = (opts: BlockMenuOpts): (() => void) => {
     const selection = editor.activeSelection();
     if (selection === null) return;
     const activeDoc = docAtPath(editor.doc, selection.path);
+    const reading = readingOf(activeDoc);
     const at = afterLeaf === null
       ? positionCount(activeDoc)
       : boundaryAfterBlock(activeDoc, afterLeaf) ?? positionCount(activeDoc);
+    const leaf = reading.blockAt(selection.from);
+    const leafParent = leaf === null ? undefined : reading.blockInfo(leaf)?.parent;
+    const parent = leafParent === undefined || leafParent === "root" || !canContain(reading.blockInfo(leafParent)?.type ?? "", "details")
+      ? undefined
+      : leafParent;
     const summary = "Details";
     const detailsId = opts.alloc.alloc(1)[0]!;
     const summaryId = opts.alloc.alloc(summary.length)[0]!;
     const bodyId = opts.alloc.alloc(1)[0]!;
     const insert = spliceAt(activeDoc, at, 0, [
-      marker(detailsId, "details"), text(summaryId, summary), marker(bodyId, "paragraph", {}, detailsId),
+      marker(detailsId, "details", {}, parent), text(summaryId, summary), marker(bodyId, "paragraph", {}, detailsId),
     ]);
     const inserted = applyOp(activeDoc, insert);
     const summaryOffset = offsetOf(inserted, detailsId);
