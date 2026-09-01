@@ -1,25 +1,40 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 // THE ZERO-DEPENDENCY LAW, GATED AS A CLASS, NOT AN INSTANCE.
 //
 // `serve.ts` says, at every one of `custody`/`mcp`/`grantAtDoor`/`signedOf`/`syncOf`/`relay`/
-// `arrangement`, that this router must never import `@zettel/*` at runtime -- everything that
-// needs it is injected through `ServeOptions` instead. `seat-grammar.test.ts`'s "drift gate"
-// checks ONE such seam by hand (no second seat regex). This checks the general law: starting
-// from `serve.ts`, follow every VALUE import (never a `type`-only one -- those are erased before
-// node ever sees them) through every relative specifier it reaches, and fail if ANY of them is a
-// bare `@zettel/...` specifier.
+// `arrangement`, that this router must never pull a workspace package in at runtime -- everything
+// that needs one is injected through `ServeOptions` instead. `seat-grammar.test.ts`'s "drift
+// gate" checks ONE such seam by hand (no second seat regex). This checks the general law:
+// starting from `serve.ts`, follow every VALUE import (never a `type`-only one -- those are
+// erased before node ever sees them) through every relative specifier it reaches, and fail on
+// anything that leaves the butler's own tree.
+//
+// CLASSIFIED BY DESTINATION, NOT BY SPELLING, and that distinction is the whole gate. An earlier
+// draft of this file failed a specifier only if the STRING began with `@zettel/` -- while
+// `server.ts`, three lines from the top, reaches `packages/marginalia/src/mentions.ts` by
+// relative path. That is the house dialect in this tree, which makes the relative form the
+// LIKELY bypass rather than the exotic one: a future `loadDoc` smuggled in as
+// `../../../packages/collaboration/src/doc-io.ts` would have sailed straight through a gate whose
+// header claimed to catch exactly that. So a value edge is resolved to a path and judged on where
+// it LANDS: inside `tools/`, or on the short list below.
+//
+// THE LAW'S REAL SHAPE, which classifying by destination is what finally makes legible:
+// NO PACKAGE BOOT -- except these three leaf modules, by path, which `server.ts` and `clients.ts`
+// already relied on before any of this. They are tolerated rather than fixed because they predate
+// this gate and removing them is a separate piece of work; they are tolerated as LEAVES, and the
+// walk descends into them to keep that true. Each one today imports nothing at all, or nothing
+// but types, so the graph stops there -- the day one of them grows a value edge into another
+// package, this gate says so.
 //
 // The existing `package.json`-only gate (this file's sibling `seat-grammar.test.ts`, and this
 // package's own manifest) passes mechanically on an empty `dependencies` field while the actual
 // import graph can still smuggle `@zettel/collaboration` in through a relative path to a
 // zettel-cli module that itself imports it as a value -- exactly what task 2's first pass did
-// with `loadDoc`. This is the gate that would have caught it: it does not care whether the
-// specifier is a workspace package or an npm one, only whether `serve.ts`'s own boot ever
-// executes it.
+// with `loadDoc`. This is the gate that catches it, by either spelling.
 //
 // STATIC, NOT A CHILD-PROCESS MODULE-LIST INSPECTION. The `typescript` package installed in this
 // repo is the new native (Go) compiler and does not expose the classic `ts.createSourceFile`
@@ -29,6 +44,23 @@ import { dirname, join, resolve } from "node:path";
 // second technique.
 
 const SERVE_TS = resolve(join(import.meta.dirname, "../src/serve.ts"));
+/** The repo root: this file is `tools/butler/test/`, so three levels up. */
+const REPO = resolve(join(import.meta.dirname, "../../.."));
+/** The one tree `serve.ts`'s boot may walk freely: the butler's own, and its neighbours' sources. */
+const TOOLS = join(REPO, "tools");
+
+/**
+ * The three leaf modules `tools/butler/src` already imports by relative path, all of them value
+ * imports, all of them older than this gate. Named individually and absolutely, so that
+ * tolerating them cannot widen into tolerating the packages they live in.
+ */
+const TOLERATED = new Set([
+  join(REPO, "packages/marginalia/src/mentions.ts"),   // server.ts: mentionedSeats
+  join(REPO, "packages/model/src/ids.ts"),             // server.ts: pidCompare, serializePositionId
+  join(REPO, "packages/collaboration/src/seat-grammar.ts"), // server.ts + clients.ts: seat shapes
+]);
+
+const insideTools = (file: string): boolean => file === TOOLS || file.startsWith(TOOLS + sep);
 
 interface ImportEdge {
   readonly specifier: string;
@@ -88,9 +120,16 @@ test("SANITY: importEdges reads value vs type-only correctly, on fixed input", (
   assert.equal(edges.get("./reexport-type.ts"), false);
 });
 
-/** Walk every VALUE-reachable relative file from `entry`, and report every `@zettel/*` value
- *  specifier found, with the chain of files that led there. */
-const walk = (entry: string): readonly string[] => {
+/**
+ * Walk every VALUE-reachable file from `entry`, and report every edge that leaves `tools/`.
+ *
+ * Two spellings reach the same place and both are reported: a bare `@zettel/*` specifier (which
+ * resolves through node_modules, so there is no path to judge -- the string IS the destination),
+ * and a relative specifier that lands outside `tools/`. Reporting the resolved path rather than
+ * the specifier is deliberate: `../../../packages/model/src/doc.ts` says nothing about which law
+ * it broke until you have counted the dots yourself.
+ */
+const walk = (entry: string): { violations: readonly string[]; reached: ReadonlySet<string> } => {
   const violations: string[] = [];
   const visited = new Set<string>();
   const visit = (file: string, chain: readonly string[]): void => {
@@ -99,26 +138,48 @@ const walk = (entry: string): readonly string[] => {
     const src = readFileSync(file, "utf8");
     for (const edge of importEdges(src)) {
       if (!edge.isValue) continue; // erased before node ever runs; cannot pull anything in
+      const from = [...chain, file].map((f) => relative(REPO, f)).join(" -> ");
       if (edge.specifier.startsWith("@zettel/")) {
-        violations.push(`${[...chain, file].join(" -> ")} imports "${edge.specifier}" as a VALUE`);
+        violations.push(`${from} imports "${edge.specifier}" as a VALUE (a workspace package)`);
         continue;
       }
-      if (edge.specifier.startsWith(".")) {
-        visit(resolve(dirname(file), edge.specifier), [...chain, file]);
-      }
+      if (!edge.specifier.startsWith(".")) continue;
       // A bare non-`@zettel` specifier (node:*, and nothing else appears in this graph today) is
       // outside this law's scope -- butler's OWN package.json declaring it would be the gate for
       // that, and it already exists (seat-grammar.test.ts's sibling test in this file).
+      const target = resolve(dirname(file), edge.specifier);
+      if (!insideTools(target) && !TOLERATED.has(target)) {
+        violations.push(
+          `${from} imports "${edge.specifier}" as a VALUE, which resolves OUTSIDE tools/ to ` +
+          `${relative(REPO, target)}`);
+        continue;
+      }
+      // Tolerated modules are descended into as well, which is what keeps "leaf" a fact rather
+      // than an assumption: a tolerated module that grows a value edge into another package is
+      // reported at that edge.
+      visit(target, [...chain, file]);
     }
   };
   visit(entry, []);
-  return violations;
+  return { violations, reached: visited };
 };
 
-test("GATE: serve.ts's value-import graph never reaches @zettel/*", () => {
-  const violations = walk(SERVE_TS);
+test("GATE: serve.ts's value-import graph never boots a workspace package", () => {
+  const { violations } = walk(SERVE_TS);
   assert.deepEqual(violations, [],
-    "serve.ts is a declared zero-dependency relay; anything needing @zettel/* must be injected " +
-    "through ServeOptions (see custody/mcp/grantAtDoor/signedOf/syncOf/relay/arrangement), never " +
-    "imported here or through a relative path into a zettel-cli module that imports it as a value");
+    "serve.ts is a declared zero-dependency relay; anything needing a workspace package must be " +
+    "injected through ServeOptions (see custody/mcp/grantAtDoor/signedOf/syncOf/relay/" +
+    "arrangement), never imported here -- by bare specifier OR by a relative path out of tools/, " +
+    "which is the spelling server.ts's own imports make the natural one");
+});
+
+// AN ALLOWLIST NOBODY CHECKS IS A HOLE WITH A COMMENT ON IT. Three entries are tolerated because
+// they predate this gate and are actually relied on; the moment one stops being relied on it must
+// be deleted, or it sits there quietly permitting an import nothing makes any more.
+test("GATE: every tolerated module is still actually reached, so the list cannot rot", () => {
+  const { reached } = walk(SERVE_TS);
+  const unused = [...TOLERATED].filter((file) => !reached.has(file)).map((f) => relative(REPO, f));
+  assert.deepEqual(unused, [],
+    "these modules are on the tolerated list but nothing in serve.ts's value graph imports them " +
+    "any more; delete them from TOLERATED rather than leaving a standing permission");
 });
