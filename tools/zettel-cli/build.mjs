@@ -98,7 +98,8 @@ export const build = async () => {
     // Spawned through `stateSweeperEntry()`; omitting this entry left `dist/state-sweeper-child.js`
     // unbuilt while `stateSweeperEntry()` still pointed at it, so every `conversationsFor` in an
     // installed CLI failed to spawn and rejected -- caught by fix-round-1 (2026-09-01), before it
-    // ever shipped. `test/paths.test.ts` asserts the file this produces exists.
+    // ever shipped. `test/paths.test.ts` asserts the file this produces exists (source-mode only);
+    // `test/pack-install.test.ts` is the gate that actually proves the tarball ships it.
     nodeEntry(join(HERE, "src/state-sweeper-child.ts"), join(DIST, "state-sweeper-child.js")),
     // NO `newsprint-server.js`. The tarball used to ship a second node entry whose only job was to
     // static-serve `newsprint-static/`; `zettel serve` serves that directory itself now, from the

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { linksSweeperEntry } from "../src/paths.ts";
+import { linksSweeperEntry, stateSweeperEntry } from "../src/paths.ts";
 import { readServer } from "../src/discovery.ts";
 import { docName } from "./stub-routes.ts";
 
@@ -115,6 +115,14 @@ test("the packed tarball installs into a bare directory and works end to end", a
     basename(linksSweeperEntry()).replace(/\.ts$/, ".js"),
   );
   assert.ok(existsSync(sweeperInTarball), `zettel serve spawns ${basename(sweeperInTarball)}; the tarball ships none`);
+
+  // The state sweeper, spawned by the same server on the same terms. Same derivation as above:
+  // the accessor names the source file in this process, and the tarball must ship its built sibling.
+  const stateSweeperInTarball = join(
+    install, "node_modules", "zettel", "dist",
+    basename(stateSweeperEntry()).replace(/\.ts$/, ".js"),
+  );
+  assert.ok(existsSync(stateSweeperInTarball), `zettel serve spawns ${basename(stateSweeperInTarball)}; the tarball ships none`);
 
   // The manifest, DERIVED FROM THE PAGE rather than hand-listed: every relative reference the
   // packaged index.html makes must exist as a file at the path it names, resolved inside the
