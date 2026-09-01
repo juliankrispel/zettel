@@ -234,6 +234,17 @@ export const unreadThreadMessageCounts = (model: AttentionModel): ReadonlyMap<st
 export const createArrivalLog = (): {
   readonly offer: (frame: Omit<ArrivalEvent, "file"> & { readonly file: string }) => boolean;
   readonly events: () => readonly ArrivalEvent[];
+  /**
+   * Empty the log, for a surface that has moved to a different record.
+   *
+   * THE DEDUPE KEY IS A FILE NAME, AND FILE NAMES COLLIDE ACROSS RECORDS -- `julian.1.json`
+   * exists in very nearly every one. So a log carried from one record into the next is wrong in
+   * two directions at once: `offer` returns `false` for every name the previous record already
+   * held, dropping the NEW record's arrivals from the feed entirely, and the survivors are then
+   * joined to the new record's files by that same name, rendering the OLD record's seat, claimed
+   * time, activity and thread over the new record's content.
+   */
+  readonly clear: () => void;
 } => {
   const events: ArrivalEvent[] = [];
   const seen = new Map<string, number>(); // file -> index in `events`
@@ -257,6 +268,10 @@ export const createArrivalLog = (): {
       return true;
     },
     events: () => events,
+    clear: () => {
+      events.length = 0;
+      seen.clear();
+    },
   };
 };
 

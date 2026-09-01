@@ -832,7 +832,10 @@ const navigateToPassage = (
   if (cause === "notification") {
     const url = new URL(location.href);
     url.hash = target.handle;
-    history.pushState(null, "", url);
+    // The state rides along, never `null` -- see `passage-hash.ts`'s `followLink` for the whole
+    // argument (ruling R10). This entry is the same record at a different passage, so the record
+    // on the state it inherits is still the right one.
+    history.pushState(history.state, "", url);
   }
   if (target.kind === "removed") {
     removedPassage?.show(target.position);
@@ -2379,15 +2382,27 @@ const scheduler = createCommitScheduler({
  * this record's most visible facts come from and it is a sibling function, not a nested one; that
  * was a real hole until this slice, and this comment claimed otherwise before anyone had checked.
  *
- * WHAT IS STILL NOT SCANNED, said plainly rather than implied. Anything written by a function
- * those two merely CALL: `recomputeMentionSeats` writes `cachedMentionable` and `cachedMenuSeats`,
- * which this function does release, by calling it. And anything declared `const`, which the
- * gate's `let` sweep cannot see: `arrivals` (this tab's per-record feed of what arrived) and
- * `pendingAttentionThreads` are both in that class, and NEITHER IS RELEASED HERE -- they have no
- * clearing door to call, and giving them one is a change to the attention surface rather than to
- * this one. Their cost across a navigation is the Changes pane showing the previous record's
- * arrivals until the reader's next visit. Known, unfixed, and written down so the next reader
- * does not have to rediscover it from the screen.
+ * WHAT IS RELEASED HERE BUT NOT SCANNED, said plainly rather than implied -- because a reader who
+ * trusts the gate needs to know where it stops. Two classes fall outside it:
+ *
+ *   * Anything written by a function those two merely CALL. `recomputeMentionSeats` writes
+ *     `cachedMentionable` and `cachedMenuSeats`; this function releases them by calling it.
+ *   * Anything declared `const`, which the gate's `let` sweep cannot see by construction:
+ *     `arrivals` and `pendingAttentionThreads`, both per-record and both keyed on FILE NAMES,
+ *     which collide across records. Both are cleared above, by hand.
+ *
+ * AND ONE THAT IS DELIBERATELY NOT CLEARED: `preLedgerReadFiles`, the set `attentionReadFiles` is
+ * pointed back at above. It is keyed on file names too, so in principle it collides the same way
+ * -- but `markAttentionRead` is its ONLY writer and only while no ledger exists, and
+ * `changes-wiring.test.ts` pins that confinement by counting every mention of the set in this
+ * file and allowing `closeRecord` exactly one: the hand-back. Clearing it here would be a second
+ * hand on a set whose whole design is that it has one, and would red a gate whose own comment
+ * warns against raising its number to make it green. The exposure it leaves is a name marked read
+ * in the window between two records; nothing can reach that window to write one, because
+ * acknowledgement runs off `arrivals`, which the line above has just emptied.
+ *
+ * A later slice that adds to either class will not be caught here. That is the gate's edge, and
+ * it is written down rather than left to be discovered from the screen.
  */
 const closeRecord = (): void => {
   // THE PENDING BURST BELONGS TO THE RECORD THAT TYPED IT, and it is FLUSHED, never discarded:
@@ -2447,6 +2462,16 @@ const closeRecord = (): void => {
   recordAlloc = null;
   seatsInRecord.clear();
   composerDocDir = null;
+  // THE ARRIVAL FEED, WHICH IS THIS TAB'S READING OF ONE RECORD. It dedupes by FILE NAME and file
+  // names collide across records -- `julian.1.json` is in nearly all of them -- so carrying it
+  // over corrupts the next record's Changes surface in both directions: `seedAttentionFromRecord`
+  // offers B's files and every name A already held is refused, dropping B's own arrivals; the
+  // survivors are then joined to B's files by name (`changesLedger`), painting A's seat, claimed
+  // time, activity and thread over B's content, and lighting A's acts in the attribution lane.
+  // Exactly the class `remoteSelections` above is cleared for, on the surface it shows up on
+  // most.
+  arrivals.clear();
+  pendingAttentionThreads.clear();
   // The two caches derived from the four lists cleared above plus `seatsInRecord`. Recomputed
   // rather than assigned here, so there is one definition of what a mentionable seat is; with
   // every input now empty it yields empty, and the masthead is repainted to match. Both calls are
@@ -2780,9 +2805,38 @@ const openRecord = async (base: string): Promise<void> => {
  * page last fetched. Slice 3's autocomplete inherits exactly this and should say so rather than
  * discovering it.
  */
+/**
+ * The record could not be loaded, said on screen rather than to the console.
+ *
+ * ONE SURFACE FOR BOTH ROUTES. The boot path has rendered this since before the page could
+ * navigate, on the argument that "the one thing the human must not conclude is that the page is
+ * merely slow". A failed SWAP leaves the reader strictly worse off than a failed boot: the editor
+ * has already been destroyed, the stream hung up and `client` nulled by `closeRecord`, so the
+ * page is showing the furniture of a record that is gone. It gets the same notice.
+ */
+const reportRecordLoadFailure = (base: string, err: unknown): void => {
+  renderStatusNotice($("alarm"), {
+    label: "not connected",
+    detail: `could not load the record from ${base} (${err instanceof Error ? err.message : String(err)}). ` +
+    "This page is not editable: nothing typed here could be saved.",
+  });
+  document.body.dataset["writes"] = "failing";
+};
+
 const goToRecord = async (name: string): Promise<void> => {
+  const base = baseForRecord(name);
   closeRecord();
-  await openRecord(baseForRecord(name));
+  // A SWAP THAT THROWS MUST NOT BE SILENT. Both of the navigator's call paths discard this
+  // promise (`void options.go(name)`), and there is no `unhandledrejection` handler on this page,
+  // so an unguarded rejection here would leave a reader with no editor, no stream and nothing on
+  // screen to say why. A shelf row for a record deleted elsewhere reaches this on a stale list --
+  // which `goToRecord`'s own doc comment says is a state this page can be in.
+  try {
+    await openRecord(base);
+  } catch (err) {
+    reportRecordLoadFailure(base, err);
+    return;
+  }
   // A SECOND CLICK MAY HAVE OVERTAKEN THIS ONE, in which case `openRecord` returned without
   // mounting anything and the page belongs to that later record. `attentionRecord` is assigned by
   // whichever call ran last, so comparing against it is asking "is this swap still the one on
@@ -3184,13 +3238,7 @@ const load = async (): Promise<void> => {
 // line: if the record cannot be loaded there is no editor to type into, and the one thing the
 // human must not conclude is that the page is merely slow.
 void load().catch((err: unknown) => {
-  const el = $("alarm");
-  renderStatusNotice(el, {
-    label: "not connected",
-    detail: `could not load the record from ${recordBase} (${err instanceof Error ? err.message : String(err)}). ` +
-    "This page is not editable: nothing typed here could be saved.",
-  });
-  document.body.dataset["writes"] = "failing";
+  reportRecordLoadFailure(recordBase, err);
   // `mount()` was never reached, so the editor is still not editable -- which is now the whole
   // point rather than an accident. The boot notice stays on screen, correcting itself, because
   // "loading the editor…" forever is its own quiet lie.

@@ -57,7 +57,11 @@ export const createReliablePoster = (opts: ReliablePostOptions): ReliablePoster 
     try {
       res = await fetchImpl(queued.url, { method: "POST", body: queued.file.json });
     } catch {
-      return { ok: false, reason: `the record server at ${opts.butler()} is not answering` };
+      // THE ALARM NAMES THE SERVER THIS WRITE WAS ADDRESSED TO, which is the one on the queued
+      // URL -- not `opts.butler()`, which after a navigation answers with the record now on
+      // screen and would report the wrong address for a write bound for the previous one. This
+      // was the last place in this file that resolved the base at send time.
+      return { ok: false, reason: `the record server at ${new URL(queued.url).origin} is not answering` };
     }
     if (res.ok || res.status === 409) return { ok: true };
     const detail = await res.text().catch(() => "");

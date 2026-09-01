@@ -156,3 +156,58 @@ test("canGoBack is false at the start of a session and true after a navigation",
   expect(h.nav.canGoBack()).toBe(true);
   h.nav.destroy();
 });
+
+// RULING R10. THREE WRITERS PUSH ONTO THIS STACK AND TWO OF THEM PUSHED `null`:
+// `passage-hash.ts`'s `followLink` and `main.ts`'s `navigateToPassage` on a notification -- and
+// the boot entry carries no state at all. Reading "no record in this state" as "the record on
+// screen" is the exact wrong-paragraph restore this file exists to prevent, arrived at from the
+// other side: boot `/meki/`, follow a passage link, click the `margin` row, press Back, and the
+// entry underneath is null-state at `/meki/#7.x` while `margin` is mounted.
+test("a popstate with no record in its state is attributed by the URL, not assumed to be mounted", async () => {
+  window.history.replaceState({ record: "meki" }, "", "/meki/?as=julian");
+  const h = harness();
+  h.nav.clicked(clickOn(), "margin");
+  await Promise.resolve();
+  h.restored.length = 0;
+
+  // Back onto a null-state entry: a passage link's push, or the boot entry itself.
+  window.history.replaceState(null, "", "/meki/?as=julian#7.anVsaWFu");
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  await Promise.resolve(); await Promise.resolve();
+
+  expect(h.mountedNow(), "the URL names meki, so meki is what must be on screen").toBe("meki");
+  expect(h.restored, "and only then is the fragment restored, into the record it belongs to")
+    .toEqual(["7.anVsaWFu"]);
+  h.nav.destroy();
+});
+
+// THE OTHER HALF OF R10: stamp the entry that is already there, so the first Back is
+// attributable without having to fall back to the URL at all.
+test("start() stamps the record onto an entry that carries none", () => {
+  window.history.replaceState(null, "", "/meki/?as=julian");
+  const h = harness();
+  expect((window.history.state as { record?: string } | null)?.record).toBe("meki");
+  h.nav.destroy();
+});
+
+test("start() leaves an entry that already names a record alone", () => {
+  window.history.replaceState({ record: "elsewhere" }, "", "/meki/?as=julian");
+  const h = harness();
+  expect(
+    (window.history.state as { record?: string } | null)?.record,
+    "the stamp fills a gap; it does not overrule an entry that has already been attributed",
+  ).toBe("elsewhere");
+  h.nav.destroy();
+});
+
+// AND THE ENTRY THAT CANNOT BE ATTRIBUTED AT ALL -- pushed by whatever the tab was showing
+// before this page. There is nothing to swap to, and the fragment on it belongs to nobody this
+// page can name, so it is no ground for a restore either.
+test("a pop onto an entry that names no record restores nothing", () => {
+  const h = harness();
+  window.history.replaceState(null, "", "/?as=julian#7.anVsaWFu");
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  expect(h.went, "nothing to swap to").toEqual([]);
+  expect(h.restored, "an entry this cannot attribute is no ground for a restore").toEqual([]);
+  h.nav.destroy();
+});

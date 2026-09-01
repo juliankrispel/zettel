@@ -11,6 +11,17 @@
 // browser's own history -- "features you get for free by choosing the right element, and lose
 // invisibly by choosing wrong." That rule is about the ELEMENT. This intercepts the EVENT, and
 // only the unmodified primary one; everything else falls through untouched.
+//
+// EVERY ENTRY THIS PAGE PUSHES CARRIES ITS RECORD (ruling R10). Three writers push onto this
+// stack -- this file, `passage-hash.ts`'s `followLink`, and `main.ts`'s `navigateToPassage` --
+// and the two passage writers used to push `null`, as did the boot entry nobody pushes at all.
+// A pop onto one of those cannot be read as "the record on screen": Back out of a swap onto a
+// passage link's entry and the URL says `meki` while `margin` is mounted, so "stay put" both
+// leaves the URL disagreeing with the screen AND restores meki's fragment into margin -- the
+// wrong-paragraph scroll this file exists to prevent, reached from the other side.
+
+import { hrefFor } from "./documents-pane.tsx";
+import { currentDocumentName } from "./documents.ts";
 
 export interface NavigatorOptions {
   readonly browser: Window;
@@ -72,8 +83,21 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     // ARM THE GUARD FIRST. The paired `hashchange` is already on its way; if it lands unarmed,
     // `passage-hash.ts` reads it as a fresh arrival and the passage is acted on twice.
     options.suppressNextHashChange(fragmentOf(options.browser));
-    const target = state?.record ?? null;
-    if (target === null || target === options.mounted()) {
+    // WHICH RECORD THIS ENTRY IS, asked in the order of what can be trusted. The state is the
+    // answer when it has one. When it does not -- an entry pushed before this page was loaded,
+    // or by a writer predating ruling R10 -- the URL is, because this page is served at
+    // `/<name>/` and the path IS the record. What must never happen is the third reading, "no
+    // record in state means the record on screen": that one is silent, and it is wrong in both
+    // directions at once (the swap that does not happen, and the fragment restored into the
+    // record that did not move).
+    const target = typeof state?.record === "string"
+      ? state.record
+      : currentDocumentName(options.browser.location.pathname);
+    // AN ENTRY THIS CANNOT ATTRIBUTE TO ANY RECORD. There is nothing to swap to -- and no ground
+    // for a restore either: a fragment whose record is unknown could belong to any of them, and
+    // `offset.agent-b64` will resolve against whatever is mounted and look right.
+    if (target === null) return;
+    if (target === options.mounted()) {
       const handle = fragmentOf(options.browser);
       if (handle !== null) options.restorePassage(handle);
       return;
@@ -83,7 +107,11 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
 
   const follow = (name: string): void => {
     const url = new URL(options.browser.location.href);
-    url.pathname = `/${name.split("/").map(encodeURIComponent).join("/")}/`;
+    // ONE PATH-BUILDER, NOT A SECOND COPY OF THE RULE. `hrefFor` is what the shelf rows and
+    // `main.ts`'s `baseForRecord` both build from; the hand-rolled join this replaced dropped
+    // `hrefFor`'s empty-segment filter, so the URL this pushed and the base the page then talked
+    // to disagreed for any name with an empty segment.
+    url.pathname = hrefFor(name, "");
     url.hash = "";
     // `?as=` rides along untouched: this page refuses a URL with no seat, so a pushed URL that
     // dropped it would be a link to a refusal.
@@ -103,7 +131,22 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     // resolves, and called preventDefault -- and its `navigate` callback carries no event. There
     // is nothing left to weigh, so this does not pretend to weigh it.
     follow,
-    start() { options.browser.addEventListener("popstate", onPopState); },
+    start() {
+      // STAMP THE ENTRY THAT IS ALREADY THERE (ruling R10, first half). The boot entry is nobody's
+      // push, so nothing has ever put a record on it, and the first Back in a session lands on it.
+      // Filling the gap here is what keeps that pop attributable from state rather than from the
+      // URL fallback. It fills a gap and never overrules: an entry already carrying a record is
+      // left exactly as it is, and any other keys on the state ride along.
+      const state = options.browser.history.state as NavState | null;
+      if (typeof state?.record !== "string") {
+        options.browser.history.replaceState(
+          { ...(state ?? {}), record: options.mounted() },
+          "",
+          options.browser.location.href,
+        );
+      }
+      options.browser.addEventListener("popstate", onPopState);
+    },
     destroy() { options.browser.removeEventListener("popstate", onPopState); },
     canGoBack: () => depth > 0,
   };

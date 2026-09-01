@@ -60,7 +60,13 @@ export const createPassageHashCoordinator = (
       suppressedHashChange = null;
       const url = new URL(options.browser.location.href);
       url.hash = handle;
-      options.browser.history.pushState(null, "", url);
+      // CARRY THE STATE FORWARD, NEVER `null` (ruling R10). The navigator decides on `popstate`
+      // whether a popped fragment belongs to the record on screen, and it reads `state.record` to
+      // do it. An entry pushed here with `null` state is one this page cannot attribute: a Back
+      // onto it, after a record swap, would restore THIS record's fragment into whatever is
+      // mounted by then -- and passage handles resolve against any record, so it would look right.
+      // Movement inside one record does not change which record it is, so the state is unchanged.
+      options.browser.history.pushState(options.browser.history.state, "", url);
       options.arrive(handle, "in-page-link");
     },
     destroy() {
