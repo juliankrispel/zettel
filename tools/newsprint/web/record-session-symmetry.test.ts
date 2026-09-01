@@ -1,22 +1,26 @@
 // tools/newsprint/web/record-session-symmetry.test.ts
 //
-// THE SYMMETRY GATE: `closeRecord` must release everything `openRecord` acquires.
+// THE SYMMETRY GATE: `closeRecord` must release everything `openRecord` -- and the `connect()` it
+// ends with -- acquires.
 //
 // `main.ts` now carries two lifetimes. `load()` builds the page -- the shell, the presenters,
 // every listener on `#editor` and on `document` -- once, for as long as the tab is open.
 // `openRecord(base)` builds one RECORD onto that furniture, and `closeRecord()` takes it back off
 // again before the next one arrives. The whole slice rests on those two being inverses.
 //
-// Nothing behavioural can catch an asymmetry yet, because nothing calls `closeRecord()` yet: the
-// page still boots exactly once. And when a navigation does exist, the failure modes are the
-// quiet kind -- a listener still armed on a destroyed mount, a buffered typing burst folded into
-// the NEXT record's Store, a handle that makes a gesture take a dead path instead of the fallback
-// the code already has for it. Each of those stays green in every content assertion, because the
-// DOM they produce is not wrong so much as it belongs to the wrong document.
+// `goToRecord` calls `closeRecord()` now -- this file was written a task earlier, when nothing
+// did, and the argument it made then was that the gate had to exist BEFORE the caller. It still
+// holds for the reason that outlives the caller: the failure modes here are the quiet kind -- a
+// listener still armed on a destroyed mount, a buffered typing burst folded into the NEXT
+// record's Store, a stale roster of peers who are in a record the reader has left, a handle that
+// makes a gesture take a dead path instead of the fallback the code already has for it. Each of
+// those stays green in every content assertion, because the DOM they produce is not wrong so much
+// as it belongs to the wrong document. A behavioural test would have to know to look.
 //
 // So this reads `main.ts` itself, the way `single-subscribe.test.ts` and `changes-wiring.test.ts`
 // already read this directory, and asks the one question no behavioural test can ask today:
-// **is there a module-scope binding that `openRecord` writes and `closeRecord` never mentions?**
+// **is there a module-scope binding that `openRecord` or `connect()` writes and `closeRecord`
+// never mentions?**
 // A fourth acquisition, added by a later slice and forgotten, reds here on the day it lands
 // rather than on the day someone navigates twice.
 //
@@ -55,6 +59,14 @@ const bodyOf = (code: string, declaration: string): string => {
  * below reds if the claim stops being true in either direction.
  */
 const UNRELEASED: Readonly<Record<string, string>> = {
+  recordBase:
+    "the ADDRESS of the record on screen, which is replaced by the next `openRecord` rather than " +
+    "released. Nulling it would leave the page unable to say which record it was showing in the " +
+    "window between two -- and the boot-failure notice and `flushForPageExit` both read it.",
+  attentionRecord:
+    "the NAME of the same record, assigned on the line below `recordBase` and out of the same " +
+    "string. It is replaced, never released, for exactly the reason `recordBase` is: a null " +
+    "record name is not a page between records, it is a page that cannot name what it is showing.",
   shelf:
     "the server-wide roster from `GET /` -- the same answer for every record on this shelf, so " +
     "there is nothing record-specific in it to release. `openRecord` refreshes it.",
@@ -78,16 +90,30 @@ const UNRELEASED: Readonly<Record<string, string>> = {
 test("closeRecord releases everything openRecord acquires", () => {
   const code = codeOf(read("main.ts"));
 
-  const open = bodyOf(code, "const openRecord = async (base: string): Promise<void> => {");
+  // TWO ACQUIRING FUNCTIONS, NOT ONE. `connect()` is where the live stream's frames are folded
+  // into the roster, the working claims and the remote carets -- state as record-specific as the
+  // Store, and the reason `closeRecord`'s comment used to be able to claim "the live stream" was
+  // enforced when nothing was reading this function at all. It is a SIBLING of `openRecord`
+  // (called from its last line), so its body has to be added rather than falling inside the
+  // range. Functions those two merely call are still not followed; `closeRecord`'s own doc
+  // comment names what that leaves out.
+  const openBody = bodyOf(code, "const openRecord = async (base: string): Promise<void> => {");
+  const connectBody = bodyOf(code, "const connect = (): void => {");
+  const acquiring = openBody + connectBody;
   const close = bodyOf(code, "const closeRecord = (): void => {");
-  expect(open, "openRecord must be findable in main.ts").not.toBe("");
+  expect(openBody, "openRecord must be findable in main.ts").not.toBe("");
+  expect(connectBody, "connect must be findable in main.ts").not.toBe("");
   expect(close, "closeRecord must be findable in main.ts").not.toBe("");
+  for (const known of ["eventSource", "remoteSelections", "rosterSeats", "workingClaims"]) {
+    expect(connectBody, `${known} is written by connect(), which this gate must be reading`)
+      .toContain(`${known} =`);
+  }
   // A fixture floor on the ranges themselves. A regex that silently matched a few characters
   // would find no acquisitions and pass forever -- the shape of decorative gate this repo has
   // been bitten by before.
-  expect(open.length, "openRecord's range must be the whole function, mountEditor included")
+  expect(openBody.length, "openRecord's range must be the whole function, mountEditor included")
     .toBeGreaterThan(3000);
-  expect(open, "openRecord's range must include mountEditor").toContain("const mountEditor");
+  expect(openBody, "openRecord's range must include mountEditor").toContain("const mountEditor");
 
   // Module-scope mutable bindings: the only things that can survive a record.
   const moduleLets = new Set([...code.matchAll(/^let (\w+)/gm)].map((m) => m[1]!));
@@ -101,11 +127,11 @@ test("closeRecord releases everything openRecord acquires", () => {
   // handles); the mutator arm covers the collections that are filled rather than replaced, which
   // is how `seatsInRecord` is loaded and would otherwise read as untouched.
   const acquired = new Set([
-    ...named(open, /(?:^|[\s{;(])(\w+) (?:=|\+=|\?\?=) /g),
-    ...named(open, /(?:^|[\s{;(])(\w+)\.(?:add|set|delete|clear|push)\(/g),
+    ...named(acquiring, /(?:^|[\s{;(])(\w+) (?:=|\+=|\?\?=) /g),
+    ...named(acquiring, /(?:^|[\s{;(])(\w+)\.(?:add|set|delete|clear|push)\(/g),
   ]);
   // Positive control: if this ever comes back empty or tiny, the extraction broke, not the code.
-  expect(acquired.size, "openRecord must be seen to acquire the record's own state")
+  expect(acquired.size, "openRecord and connect must be seen to acquire the record's own state")
     .toBeGreaterThan(10);
   for (const known of ["client", "editor", "attentionReadLedger", "seatsInRecord", "recordAlloc"]) {
     expect([...acquired], `${known} is an acquisition this gate must be able to see`).toContain(known);
@@ -116,8 +142,8 @@ test("closeRecord releases everything openRecord acquires", () => {
   const unaccounted = [...acquired].filter((n) => !releases(n) && !(n in UNRELEASED)).sort();
   expect(
     unaccounted,
-    "openRecord writes these and closeRecord never mentions them. Release them in closeRecord, " +
-    "or add each to UNRELEASED above with the reason it is safe to leave.",
+    "openRecord or connect writes these and closeRecord never mentions them. Release them in " +
+    "closeRecord, or add each to UNRELEASED above with the reason it is safe to leave.",
   ).toEqual([]);
 
   // The excuses cannot outlive what they excuse, in either direction.

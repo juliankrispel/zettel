@@ -22,7 +22,14 @@
 // smallest thing that is still distinguishable from success, which is the bar -- not silence, and
 // not an alarm the situation does not warrant.
 export interface EphemeralPostDeps {
-  readonly butler: string;
+  /**
+   * The record server this seat's presence goes to, ASKED at post time and never captured.
+   *
+   * This poster is built once for the page and outlives every record shown on it. A presence
+   * frame is about NOW -- where this seat's caret is, in the record on screen -- so the base it
+   * is addressed to has to be the record on screen too, not the one the page happened to boot in.
+   */
+  readonly butler: () => string;
   // Injectable so a test can drive the failure branch without a server. Defaults to the global.
   readonly fetch?: typeof globalThis.fetch;
   readonly warn?: (message: string) => void;
@@ -32,7 +39,7 @@ export const createEphemeralPost = (deps: EphemeralPostDeps): ((path: string, bo
   const doFetch = deps.fetch ?? globalThis.fetch.bind(globalThis);
   const warn = deps.warn ?? ((message: string) => { console.warn(message); });
   return (path, body) => {
-    void doFetch(`${deps.butler}${path}`, {
+    void doFetch(`${deps.butler()}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),

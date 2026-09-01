@@ -19,7 +19,15 @@ export interface PendingImage {
 
 export interface ImageIngestOptions {
   readonly host: HTMLElement;
-  readonly butler: string;
+  /**
+   * The record server an upload's bytes go to, ASKED at drop time and never captured.
+   *
+   * This listener is installed once, on `#editor`, for the life of the page -- the element
+   * survives a record swap and so does the listener. A base captured at install would put every
+   * later paste's asset in the record the page booted in, and then insert a `![](...)` pointing
+   * at it from a record that does not hold it.
+   */
+  readonly butler: () => string;
   readonly fetch?: typeof globalThis.fetch;
   getInsertionAnchor?(event: ClipboardEvent | DragEvent): string | undefined;
   onPending?(image: PendingImage): void;
@@ -109,7 +117,7 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
       let insertionAnchor = initialAnchor;
       for (const image of queued) {
         try {
-          const stored = await uploadImage(options.butler, image.blob, fetchImpl);
+          const stored = await uploadImage(options.butler(), image.blob, fetchImpl);
           const insertedBlock = await options.onInsert(stored, image.alt, insertionAnchor);
           if (typeof insertedBlock === "string") insertionAnchor = insertedBlock;
         } catch (error) {
@@ -140,7 +148,7 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
           const response = await fetchImpl(source.src);
           if (!response.ok) throw new Error(`could not read pasted image (${response.status})`);
           const blob = await response.blob();
-          const stored = await uploadImage(options.butler, blob, fetchImpl);
+          const stored = await uploadImage(options.butler(), blob, fetchImpl);
           const insertedBlock = await options.onInsert(stored, source.alt, insertionAnchor);
           if (typeof insertedBlock === "string") insertionAnchor = insertedBlock;
         } catch (error) {

@@ -662,7 +662,11 @@ describe("the masthead dot answers on boot, before anything arrives", () => {
   // the arrival log is seeded, not merely construct it.
   test("load() paints the changes state once the ledger has hydrated", () => {
     const main = codeOf(read("main.ts"));
-    const boot = /attentionReadFiles = attentionReadLedger\.readFiles;[\s\S]*?paneShell = createPaneShell/.exec(main)?.[0] ?? "";
+    // The anchor is the HYDRATION, not the expression that supplies it: the ledger is opened into
+    // a local now and published only after a generation check (a swap during the open must leave
+    // nothing behind), so the right-hand side is no longer `attentionReadLedger`. What this gate
+    // is about -- that the painter runs after the read set is live -- is unchanged.
+    const boot = /attentionReadFiles = \w+\.readFiles;[\s\S]*?paneShell = createPaneShell/.exec(main)?.[0] ?? "";
 
     expect(boot, "the boot sequence must be findable in main.ts").not.toBe("");
     expect(boot).toMatch(/seedAttentionFromRecord\(/);
