@@ -85,15 +85,28 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
       const waiting = pending.get(reply.id);
       if (waiting === undefined) return; // an answer to a question already abandoned
       forget(reply.id);
-      replayed += reply.replays;
+      // A REPLY WHOSE LENGTH DOESN'T MATCH THE QUESTION IS REFUSED, NOT PATCHED OVER. The
+      // `StateReply` contract above promises "never short, never reordered" -- a promise nothing
+      // enforced until this check existed. Looping with `reply.states[at] !== undefined` would
+      // silently build a map missing whole records (a short reply) or silently drop extras (a
+      // long one), which is the `?? ""` substitution shape this house rejects: absence must
+      // refuse, never stand in for an answer.
+      if (reply.states.length !== waiting.paths.length) {
+        waiting.reject(new Error(
+          `the state sweeper answered ${reply.states.length} record(s) for a question about ${waiting.paths.length}`,
+        ));
+        return;
+      }
+      // A malformed `replays` count (missing, NaN, non-integer) is ignored rather than added --
+      // one bad reply must not poison `replays()` with NaN for the sweeper's life, which would
+      // make the cache-cost gate silently pass anything ever after.
+      if (Number.isInteger(reply.replays)) replayed += reply.replays;
       // THE CHILD ANSWERS IN THE ORDER IT WAS ASKED, so the map is built here rather than crossing
       // the channel: a Map does not survive JSON, and rebuilding it from the caller's own path
       // list is what keeps "every path asked about comes back" checkable.
       const out = new Map<string, RecordState>();
-      waiting.paths.forEach((path, at) => {
-        const state = reply.states[at];
-        if (state !== undefined) out.set(path, state);
-      });
+      // Non-null: the length check above already proved `reply.states` has one entry per path.
+      waiting.paths.forEach((path, at) => out.set(path, reply.states[at]!));
       waiting.resolve(out);
     });
     started.on("error", (err: Error) => drop(`the state sweeper could not be started: ${err.message}`, started));

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { BUNDLED, linksSweeperEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
+import { BUNDLED, linksSweeperEntry, stateSweeperEntry, newsprintStaticDir, cliInvocation, spawnArgsFor } from "../src/paths.ts";
 
 const PATHS_MODULE = fileURLToPath(new URL("../src/paths.ts", import.meta.url));
 // tools/zettel-cli/src/paths.ts -> src -> zettel-cli -> tools -> repo root. Genuinely a
@@ -31,6 +31,12 @@ test("source mode resolves the real sibling tool trees, which exist on disk", ()
   // on the one route nothing else covers.
   assert.ok(linksSweeperEntry().endsWith("src/links-sweeper-child.ts"), linksSweeperEntry());
   assert.ok(existsSync(linksSweeperEntry()), `links sweeper entry must exist: ${linksSweeperEntry()}`);
+  // The state sweeper's own build entry. Fix-round-1 (2026-09-01) found `stateSweeperEntry()`
+  // pointing at a file `build.mjs` never produced -- this assertion in SOURCE mode only proves
+  // the .ts sibling exists, not that the tarball builds it; that half is what `build.mjs`'s own
+  // entry list (checked separately) and a real `node build.mjs` run are for.
+  assert.ok(stateSweeperEntry().endsWith("src/state-sweeper-child.ts"), stateSweeperEntry());
+  assert.ok(existsSync(stateSweeperEntry()), `state sweeper entry must exist: ${stateSweeperEntry()}`);
 });
 
 // The cwd pin. A cwd-derived path WORKS whenever cwd happens to be right, so asserting from

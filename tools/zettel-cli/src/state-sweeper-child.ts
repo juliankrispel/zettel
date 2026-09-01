@@ -16,7 +16,7 @@
 // does julian owe" and "what does atlas owe" are different questions about the same bytes, and
 // the count because it is the only cheap thing that changes when a record changes. Nothing on
 // disk; reading never writes.
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadDoc } from "@zettel/collaboration";
 import { readDir } from "./doc-io.ts";
@@ -54,12 +54,27 @@ const send = process.send.bind(process);
 const BORN_UNDER = process.ppid;
 const orphaned = (): boolean => process.ppid !== BORN_UNDER;
 
+// RECURSIVE, MIRRORING `readDir`'s OWN WALK (doc-io.ts) -- load-bearing, not incidental, and NOT
+// TO BE "SIMPLIFIED" BACK TO A FLAT `readdirSync(...).length`. Every namespaced seat this repo
+// has (advisor/, cc/, agent/, import/) writes to `txns/<namespace>/<seat>.<range>.json`, one
+// directory level `readDir` descends into and a flat count would never see. A cache keyed on a
+// flat count leaves the key UNCHANGED when a namespaced agent replies, so it serves the
+// pre-reply answer for the life of the server process -- exactly the case this feature exists to
+// report ("an agent replied, you owe a turn"). Measured 2026-09-01: 27 of ~40 records on this
+// repository's own shelf have nested txn directories (`docs/roadmap.zettel`: 196 top-level
+// entries, 405 total). Still a cheap directory-entry count: no file contents, no parsing.
 const txnCount = (dir: string): number => {
-  try {
-    return readdirSync(join(dir, "txns")).length;
-  } catch {
-    return -1; // no txns directory is a real state, and a distinct one from "zero txns"
-  }
+  const txnsDir = join(dir, "txns");
+  if (!existsSync(txnsDir)) return -1; // no txns directory is a real state, and a distinct one from "zero txns"
+  let count = 0;
+  const walk = (d: string): void => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(d, e.name));
+      else count++;
+    }
+  };
+  walk(txnsDir);
+  return count;
 };
 
 interface Cached {
@@ -92,16 +107,33 @@ const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRe
 process.on("message", (raw: unknown) => {
   const request = raw as StateRequest;
   const before = replays;
-  const states: (RecordConversation | UnreadableRecord)[] = [];
-  for (const dir of request.paths) {
-    // THE RECORD BOUNDARY IS WHERE AN ORPHAN BECOMES CHECKABLE WITHOUT A LOOP. `disconnect` is an
-    // event and this sweep is not an await, so a child whose server was SIGKILLed mid-sweep would
-    // otherwise finish the whole shelf as an orphan. This bounds that at one record's replay --
-    // the honest limit of what a process can promise about a signal its parent never sent.
-    if (orphaned()) process.exit(0);
-    states.push(stateOf(dir, request.viewer));
+  try {
+    const states: (RecordConversation | UnreadableRecord)[] = [];
+    for (const dir of request.paths) {
+      // THE RECORD BOUNDARY IS WHERE AN ORPHAN BECOMES CHECKABLE WITHOUT A LOOP, but only
+      // BETWEEN records of a multi-record sweep, and no further than that. This check runs
+      // before each record's replay, so on a request naming N paths it can stop records 2..N
+      // from starting once the parent is gone -- caught while record 1..N-1 was still
+      // replaying -- but it does not interrupt the record already in flight when the parent
+      // dies, and there is no check after the LAST record. That means it bounds NOTHING for a
+      // single-path request, and nothing for the final path of any request: on those, the
+      // record simply runs to completion regardless of whether the parent is still there.
+      // `disconnect` below is what actually catches that case, once the interrupted record's
+      // replay yields control back to the event loop (a parent SIGKILL mid-sweep was verified
+      // to exit within one loop turn -- observed <5s, 2026-09-01). This check narrows the WORST
+      // case for a multi-record sweep; it does not, on its own, bound any one record's replay.
+      if (orphaned()) process.exit(0);
+      states.push(stateOf(dir, request.viewer));
+    }
+    send({ id: request.id, states, replays: replays - before } satisfies StateReply);
+  } catch (err) {
+    // AN UNUSABLE REQUEST IS ONE MESSAGE'S FAILURE, NOT THE SWEEPER'S DEATH -- mirrors
+    // links-sweeper-child.ts's per-message try/catch. `states` comes back empty (never
+    // fabricated), which the client's own length check (state-sweeper.ts) turns into a named
+    // rejection for exactly this request. It does not resolve empty, and it does not take the
+    // warm cache down for every other question this process might still be asked.
+    send({ id: request.id, states: [], replays: replays - before } satisfies StateReply);
   }
-  send({ id: request.id, states, replays: replays - before } satisfies StateReply);
 });
 
 // THE PARENT IS THE ONLY REASON THIS EXISTS. `disconnect` fires when the channel closes, which

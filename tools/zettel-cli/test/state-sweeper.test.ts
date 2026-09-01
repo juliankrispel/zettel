@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStateSweeper } from "../src/state-sweeper.ts";
+import type { ChildProcess } from "node:child_process";
+import { createStateSweeper, type SpawnSweeper } from "../src/state-sweeper.ts";
 
 // A record on disk with one thread, opened by `other`, so `julian` is involved via a mention.
 const recordWith = (dir: string, files: Record<string, string>, base = '{"markOps":[],"runs":[],"v":1}'): string => {
@@ -95,6 +97,28 @@ test("a landed txn re-reads that record", async () => {
   }
 });
 
+// A NAMESPACED SEAT'S TXN IS A LANDED TXN TOO. Every agent seat in this repository writes to
+// `txns/<namespace>/<seat>.<range>.json` -- one directory level below the flat files the other
+// cache tests write. If the cache key only counted TOP-LEVEL entries, this write would leave the
+// key unchanged and the sweeper would keep serving the pre-reply answer for the rest of the
+// server's life, which is exactly the headline case this feature exists to report: an agent
+// replied, and you owe a turn. Fix-round-1 finding CRITICAL 1, 2026-09-01.
+test("a txn landed in a namespaced seat's subdirectory re-reads that record", async () => {
+  const root = scratch();
+  const dir = recordWith(join(root, "a.zettel"), {});
+  const sweeper = createStateSweeper();
+  try {
+    await sweeper.conversationsFor([dir], "julian");
+    mkdirSync(join(dir, "txns", "cc"), { recursive: true });
+    writeFileSync(join(dir, "txns", "cc", "gloss-review.0.json"), "{}");
+    await sweeper.conversationsFor([dir], "julian");
+    assert.equal(sweeper.replays(), 2, "the nested file moved the count, so the record was re-read");
+  } finally {
+    sweeper.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // THE VIEWER IS PART OF THE KEY. "What does julian owe" and "what does atlas owe" are different
 // questions about the same bytes, and a cache that forgets this answers the wrong person.
 test("a different viewer is a different question", async () => {
@@ -109,4 +133,65 @@ test("a different viewer is a different question", async () => {
     sweeper.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ---- The channel's own failures, against a stand-in child --------------------------------
+//
+// A REAL child cannot be made to answer short or lie about its work without racing it, and these
+// properties are about the near end of the channel, not the far one. `stub` is a
+// ChildProcess-shaped emitter: it records what was sent and answers when told to. Mirrors
+// links-sweeper.test.ts's own stub, deliberately.
+
+interface Stub {
+  readonly child: ChildProcess;
+  readonly sent: unknown[];
+  reply(message: unknown): void;
+}
+
+const stub = (): Stub => {
+  const emitter = new EventEmitter() as unknown as ChildProcess & EventEmitter;
+  const sent: unknown[] = [];
+  Object.assign(emitter, {
+    pid: 4242,
+    channel: { ref: () => {}, unref: () => {} },
+    unref: () => {},
+    kill: () => true,
+    send: (message: unknown, callback?: (err: Error | null) => void) => {
+      sent.push(message);
+      callback?.(null);
+      return true;
+    },
+  });
+  return {
+    child: emitter,
+    sent,
+    reply: (message) => emitter.emit("message", message),
+  };
+};
+
+const spawning = (one: Stub): SpawnSweeper => () => one.child;
+
+// A SHORT REPLY IS REFUSED, NOT PATCHED OVER. `StateReply`'s own doc comment promises "one entry
+// per path asked about... never short, never reordered" -- this is what makes that promise real
+// rather than aspirational. Fix-round-1 finding IMPORTANT 3, 2026-09-01.
+test("a reply with fewer states than paths asked about is rejected, not silently short", async () => {
+  const one = stub();
+  const sweeper = createStateSweeper(spawning(one));
+  const asked = sweeper.conversationsFor(["/a.zettel", "/b.zettel"], "julian");
+  one.reply({ id: 0, states: [{ owedCount: 0, counterpart: null, counterparts: 0, openCount: 0 }], replays: 1 });
+  await assert.rejects(asked, (err: Error) => /1 record\(s\) for a question about 2/.test(err.message));
+  sweeper.close();
+});
+
+// A malformed `replays` COUNT DOES NOT POISON THE RUNNING TOTAL. One reply with a missing or
+// non-integer `replays` must not turn every later `replays()` read into NaN, which would make the
+// cache-cost gate silently pass anything ever after. Fix-round-1 finding IMPORTANT 4, 2026-09-01.
+test("a reply with a non-integer replays count is ignored, not added", async () => {
+  const one = stub();
+  const sweeper = createStateSweeper(spawning(one));
+  const asked = sweeper.conversationsFor(["/a.zettel"], "julian");
+  one.reply({ id: 0, states: [{ owedCount: 0, counterpart: null, counterparts: 0, openCount: 0 }], replays: "not a number" });
+  await asked;
+  assert.equal(sweeper.replays(), 0, "the malformed count contributed nothing, not NaN");
+  sweeper.close();
 });
