@@ -128,6 +128,15 @@ export const shelfStateFor = (input: ShelfStateInput): ShelfStateReason => {
     return { rule: "owed", count: owedCount, counterpart, others: Math.max(0, counterparts - 1) };
   }
 
+  // AN INCONSISTENT CONVERSATION IS NOT AN ANSWER. `conversationOf` cannot produce this shape --
+  // a non-empty owed set always names a last author -- but this input crosses an IPC channel from
+  // the sweeper child, and a value nothing here assembled by hand must not be trusted to mean
+  // "nobody's turn". Falling through to rule 4 would render as a plausible "N threads open, none
+  // yours", which is exactly the substitution absence must refuse rather than make.
+  if (owedCount > 0 && counterpart === null) {
+    return { rule: "unknown", detail: `${owedCount} thread(s) owed with no counterpart named` };
+  }
+
   // 4. Open threads, none of them this reader's. (3 is absent by ruling; see the header.)
   if (openCount > 0) return { rule: "open", count: openCount };
 

@@ -70,6 +70,20 @@ test("an unreadable record reports unknown, never quiet", () => {
   assert.deepEqual(reason, { rule: "unknown", detail: "base.json is not JSON" });
 });
 
+// THE HOUSE LAW AGAIN, but the input this time is not the sweep's own report -- it is a
+// conversation `conversationOf` could never produce (owed with no counterpart), the shape an IPC
+// channel could one day carry. It must not fall through and render as rule 4's "open" answer.
+test("an owed count with no counterpart is unknown, never open", () => {
+  const reason = shelfStateFor({
+    conversation: { owedCount: 1, counterpart: null, counterparts: 0, openCount: 3 },
+    seatsHere: [],
+    active: new Date(NOW).toISOString(),
+    now: NOW,
+  });
+  assert.equal(reason.rule, "unknown");
+  assert.notEqual(reason.rule, "open");
+});
+
 // Presence still wins over a failed read: the butler KNOWS who is connected, whatever the sweep did.
 test("presence outranks an unreadable record", () => {
   const reason = shelfStateFor({
