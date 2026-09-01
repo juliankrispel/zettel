@@ -179,6 +179,118 @@ describe("fetchArrangement", () => {
     expect(bad.error, "an empty arrangement and a failed one are different answers")
       .toContain("ECONNREFUSED");
   });
+
+  test("a bad origin is refused rather than thrown", async () => {
+    const got = await fetchArrangement("not an origin");
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error, "a URL that cannot be built must be stated").toBeDefined();
+    expect(got.error).toContain("unknown, not empty");
+  });
+
+  test("a non-200 answer is a stated reason, never an empty arrangement", async () => {
+    const got = await fetchArrangement("http://x/", async () =>
+      new Response(JSON.stringify({ groups: [], unreadable: [] }), { status: 503 }));
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error, "a non-200 must state its status").toContain("503");
+    expect(got.error).toContain("unknown, not empty");
+  });
+
+  test("a body that is not JSON is a stated reason", async () => {
+    const got = await fetchArrangement("http://x/", async () =>
+      new Response("{broken", { status: 200 }));
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error, "an unparseable body must be stated").toBeDefined();
+    expect(got.error).toContain("readable");
+    expect(got.error).toContain("unknown, not empty");
+  });
+
+  test("a group with a missing level is refused, not silently substituted", async () => {
+    // THE SHAPE IS CHECKED, NOT ASSERTED. A group that passes the envelope check but lacks
+    // `level` would be handed back typed as ArrangedGroup[], silently vouching for data the
+    // function never checked. The fix deepens the guard so this is refused.
+    const got = await fetchArrangement("http://x/", async () =>
+      new Response(JSON.stringify({
+        groups: [{ title: "x", note: "", root: "/r", members: [] }],
+        unreadable: [],
+      }), { status: 200 }));
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error, "a group without a level must be refused, not returned").toBeDefined();
+    expect(got.error).toContain("unknown, not empty");
+  });
+
+  test("a member that is not a valid member is refused, not silently substituted", async () => {
+    // A member that is 42 would pass the old shallow guard (it is *some* array element) but
+    // violates the contract. This proves the deepened isMember guard is enforced.
+    const got = await fetchArrangement("http://x/", async () =>
+      new Response(JSON.stringify({
+        groups: [{
+          title: "x", level: 1, note: "", root: "/r",
+          members: [42],
+        }],
+        unreadable: [],
+      }), { status: 200 }));
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error, "a malformed member must be refused").toBeDefined();
+    expect(got.error).toContain("unknown, not empty");
+  });
+
+  test("a member with an invalid outcome is refused", async () => {
+    const got = await fetchArrangement("http://x/", async () =>
+      new Response(JSON.stringify({
+        groups: [{
+          title: "x", level: 1, note: "", root: "/r",
+          members: [{ name: "m", outcome: "invalid" }],
+        }],
+        unreadable: [],
+      }), { status: 200 }));
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error).toBeDefined();
+  });
+
+  test("a member with optional record present but wrong type is refused", async () => {
+    const got = await fetchArrangement("http://x/", async () =>
+      new Response(JSON.stringify({
+        groups: [{
+          title: "x", level: 1, note: "", root: "/r",
+          members: [{ name: "m", outcome: "resolved", record: 123 }],
+        }],
+        unreadable: [],
+      }), { status: 200 }));
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error).toBeDefined();
+  });
+
+  test("a member with optional candidates that is not a string array is refused", async () => {
+    const got = await fetchArrangement("http://x/", async () =>
+      new Response(JSON.stringify({
+        groups: [{
+          title: "x", level: 1, note: "", root: "/r",
+          members: [{ name: "m", outcome: "resolved", candidates: ["a", 123] }],
+        }],
+        unreadable: [],
+      }), { status: 200 }));
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error).toBeDefined();
+  });
+
+  test("a group with an invalid level is refused", async () => {
+    const got = await fetchArrangement("http://x/", async () =>
+      new Response(JSON.stringify({
+        groups: [{ title: "x", note: "", root: "/r", level: 4, members: [] }],
+        unreadable: [],
+      }), { status: 200 }));
+    expect(got.groups).toEqual([]);
+    expect(got.unreadable).toEqual([]);
+    expect(got.error).toBeDefined();
+  });
 });
 
 describe("currentDocumentName", () => {

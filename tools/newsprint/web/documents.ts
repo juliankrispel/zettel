@@ -340,7 +340,8 @@ export const fetchArrangement = async (
   origin: string,
   doFetch: typeof fetch = fetch,
 ): Promise<{ groups: readonly ArrangedGroup[]; unreadable: readonly UnreadableShelf[]; error?: string }> => {
-  const refuse = (error: string) => ({ groups: [], unreadable: [], error });
+  const UNKNOWN = "The arrangement is unknown, not empty.";
+  const refuse = (error: string) => ({ groups: [], unreadable: [], error: `${error} ${UNKNOWN}` });
   let url: string;
   try {
     url = new URL("/.shelf/arrangement", origin).toString();
@@ -373,10 +374,23 @@ export const fetchArrangement = async (
   return { groups: envelope.groups, unreadable: envelope.unreadable };
 };
 
+const isMember = (value: unknown): value is ArrangedMember =>
+  typeof value === "object" && value !== null
+  && typeof (value as { name?: unknown }).name === "string"
+  && ["resolved", "ambiguous", "dangling"].includes((value as { outcome?: unknown }).outcome as string)
+  && ((value as { record?: unknown }).record === undefined || typeof (value as { record?: unknown }).record === "string")
+  && ((value as { candidates?: unknown }).candidates === undefined
+    || (Array.isArray((value as { candidates?: unknown }).candidates)
+      && (value as { candidates?: unknown[] }).candidates!.every((c) => typeof c === "string")));
+
 const isGroup = (value: unknown): value is ArrangedGroup =>
   typeof value === "object" && value !== null
   && typeof (value as { title?: unknown }).title === "string"
-  && Array.isArray((value as { members?: unknown }).members);
+  && typeof (value as { note?: unknown }).note === "string"
+  && typeof (value as { root?: unknown }).root === "string"
+  && [1, 2, 3].includes((value as { level?: unknown }).level as number)
+  && Array.isArray((value as { members?: unknown[] }).members)
+  && (value as { members?: unknown[] }).members!.every(isMember);
 
 const isUnreadable = (value: unknown): value is UnreadableShelf =>
   typeof value === "object" && value !== null
