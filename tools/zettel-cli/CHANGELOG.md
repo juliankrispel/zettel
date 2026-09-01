@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.57.0 — The shelf is a record
+## 0.58.0 — The shelf is a record
 
 - **Arrange your records by writing a record.** A `shelf.zettel` in any root groups its records:
   a heading is a group, a deeper heading a subgroup, and a `[[link]]` beneath one is a member.
