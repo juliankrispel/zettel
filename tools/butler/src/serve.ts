@@ -1108,7 +1108,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // NOT `await`. THE ROUTER IS SYNCHRONOUS -- the try/catch in `createServer`, below, wraps a
       // call to `route(req, res)` and never awaits it, so an `async route` would return a promise
       // into a `void` context and its rejections would escape that catch entirely. The
-      // `/backlinks` route above already solved this: `void ...then(onResolved, onRejected)`, with
+      // `/backlinks` route below already solved this: `void ...then(onResolved, onRejected)`, with
       // the failure arm answering rather than throwing. Same shape here, for the same reason.
       void stateSweeper.conversationsFor(paths, viewer).then(
         (swept) => {
