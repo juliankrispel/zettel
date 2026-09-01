@@ -5,15 +5,6 @@ import { isMintableTxnName, seatOfTxnName, seatRefusal } from "@zettel/collabora
 import { txnFromJson, txnToJson, classifyRecord } from "@zettel/collaboration";
 import { suffixHint } from "./shelf.ts";
 
-// Re-exported so `@zettel-tools/butler` -- which declares NO dependency on `@zettel/collaboration`
-// in its own package.json (see serve.ts's repeated "zero-dependency relay" comments) -- can turn
-// bytes into a `Doc` without adding one. Node resolves a bare specifier against the FILE that
-// imports it, not the ultimate caller, so a butler route importing `loadDoc` FROM HERE resolves
-// through zettel-cli's own node_modules, exactly as `readDir` (below) already does; importing it
-// straight from `@zettel/collaboration` inside `tools/butler/src` has no node_modules path to it
-// and throws `ERR_MODULE_NOT_FOUND` at import time -- measured, not theorised.
-export { loadDoc } from "@zettel/collaboration";
-
 // Doc-directory I/O, extracted from index.ts so it can be unit-tested: index.ts runs a CLI
 // dispatch at import time, so nothing defined there is safely importable from a test.
 

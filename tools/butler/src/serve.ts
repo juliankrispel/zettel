@@ -14,12 +14,12 @@ import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, frontDoorPage } from "./front-door.ts";
 import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
 import type { McpCtx, McpReply } from "../../zettel-cli/src/mcp.ts";
-import { groupsIn, type ShelfGroup } from "../../zettel-cli/src/arrangement.ts";
-import { outcomeFor } from "../../zettel-cli/src/links.ts";
-// `loadDoc` re-exported from doc-io.ts, not imported from `@zettel/collaboration` directly --
-// see that re-export's own comment for why this router (a declared zero-dependency relay) must
-// reach it this way.
-import { readDir, loadDoc } from "../../zettel-cli/src/doc-io.ts";
+// TYPE ONLY. `arrangementOf` (the real computation) needs `loadDoc` (`@zettel/collaboration`),
+// which transitively needs `@zettel/projection`/`@zettel/marginalia` -- exactly the packages this
+// zero-dependency relay must not import, for the same law `custody`/`mcp`/`grantAtDoor`/
+// `signedOf`/`syncOf`/`relay` are all injected for. See `ServeOptions.arrangement` and
+// `arrangement-io.ts`'s own header comment.
+import type { Arrangement } from "../../zettel-cli/src/arrangement-io.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
@@ -152,6 +152,23 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
     readonly pending: readonly string[];
     readonly collisions: readonly string[];
   } | null;
+  /**
+   * `GET /.shelf/arrangement`'s real computation (shelf-as-a-record spec) — injected like
+   * `signedOf`/`syncOf`, and for the same law: reading a shelf record needs `loadDoc`
+   * (`@zettel/collaboration`), which drags in `@zettel/projection` and `@zettel/marginalia`
+   * through `groupsIn`/`outcomeFor` — all of it exactly what this zero-dependency relay must not
+   * import. The real implementation (`arrangementOf`, `tools/zettel-cli/src/arrangement-io.ts`)
+   * is wired in `serve-verb.ts`'s `cmdServe`, beside `signedOf`/`syncOf`.
+   *
+   * Takes the roots to search (this router already knows how to union `cachedRoots` with
+   * `heldRoot` — see the route) and the current `Shelf`, so the resolution of every member name
+   * happens against the SAME shelf the rest of this process is answering from.
+   *
+   * Absent, the route answers 503, never an empty arrangement — "started without a reader" and
+   * "nobody has arranged anything" are different facts, and answering the second for the first
+   * would be substituting for absence.
+   */
+  readonly arrangement?: (roots: readonly string[], shelf: Shelf) => Arrangement;
   /**
    * The relay's mailboxes (spec §3, the Kasten sync design) — injected exactly like
    * `custody`/`mcp`/`grantAtDoor`, and for the same law: gating a posted transaction against a
@@ -302,9 +319,6 @@ const RELAY_RECORDS = `${WELL_KNOWN}/relay/records`;
  *  unconstructibility as `WELL_KNOWN`/`APP_CHROME`: `shelf.ts`'s `scan` prunes any directory
  *  whose name starts with `.`, so no document can ever be named `.shelf`. */
 const ARRANGEMENT = "/.shelf/arrangement";
-
-/** The arrangement is read from each root's own shelf record, at this fixed name within it. */
-const SHELF_RECORD = "shelf.zettel";
 
 /** One SSE frame naming a landed txn — the relay's own minimal dialect (a `name` only; it moves
  *  no bytes, `GET .../txns/<name>` does that), the same `event: <type>\ndata: <json>\n\n` shape
@@ -506,55 +520,6 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     currentShelf();
     built = build(cachedRoots);
     return built.shelf;
-  };
-
-  /**
-   * The arrangement, read from each root's own shelf record.
-   *
-   * ITS OWN ROUTE, NOT PART OF `/`. The shelf list is on the render path and must stay immediate;
-   * this is a second phase the pane fills in. It is cheap by construction -- one record per root,
-   * not one per record -- so unlike the thread-state sweep it needs no child process.
-   *
-   * A ROOT WITHOUT A SHELF RECORD CONTRIBUTES NOTHING, and that is not an error: it means nobody
-   * has arranged anything there yet, and every record in it is unfiled.
-   */
-  const arrangementJson = (): string => {
-    const shelf = refreshed();
-    const out: unknown[] = [];
-    // THE HELD ROOT IS A ROOT HERE TOO. `cachedRoots` is the `roots.json` list alone; `scan()` a
-    // few lines up already unions it with `heldRoot` for exactly this reason, and an arrangement
-    // that iterated `cachedRoots` only would leave every held record permanently unfiled with no
-    // way to arrange it. Same union, same order.
-    const arrangeable = heldRoot === null ? cachedRoots : [...cachedRoots, heldRoot];
-    for (const root of arrangeable) {
-      const dir = join(root, SHELF_RECORD);
-      let groups: readonly ShelfGroup[];
-      try {
-        const { baseJson, txns } = readDir(dir);
-        groups = groupsIn(loadDoc(baseJson, txns));
-      } catch {
-        continue; // no shelf record here, or it will not load — either way, no groups
-      }
-      for (const group of groups) {
-        out.push({
-          title: group.title,
-          level: group.level,
-          note: group.note,
-          root,
-          members: group.members.map((name) => {
-            const outcome = outcomeFor(shelf, name);
-            if (outcome.kind === "resolved") {
-              return { name, outcome: "resolved", record: outcome.doc.name };
-            }
-            if (outcome.kind === "ambiguous") {
-              return { name, outcome: "ambiguous", candidates: outcome.candidates.map((c) => c.name) };
-            }
-            return { name, outcome: "dangling" };
-          }),
-        });
-      }
-    }
-    return JSON.stringify(out);
   };
 
   /** Split against one shelf. The caller decides when a disk refresh is actually warranted. */
@@ -1067,15 +1032,31 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return void sendFile(res, resolvePath(join(staticRoot, "app")), pathname.slice(APP_CHROME.length));
     }
 
-    // THE ARRANGEMENT (shelf-as-a-record, Task 2): its own route, not part of `/` — see
-    // `arrangementJson`'s own comment for why. Matched before the shelf split for the same reason
-    // WELL_KNOWN and APP_CHROME are: `.shelf` is unconstructible as a document name (`shelf.ts`
-    // prunes dot-prefixed directories), so no document is consulted first.
+    // THE ARRANGEMENT (shelf-as-a-record, Task 2): its own route, not part of `/` -- the shelf
+    // list is on the render path and must stay immediate, and this is a second phase the pane
+    // fills in later. Matched before the shelf split for the same reason WELL_KNOWN and
+    // APP_CHROME are: `.shelf` is unconstructible as a document name (`shelf.ts` prunes
+    // dot-prefixed directories), so no document is consulted first.
+    //
+    // THE COMPUTATION IS INJECTED, NEVER IMPORTED HERE — see `ServeOptions.arrangement`'s own
+    // comment for the law this follows. Absent, this answers 503, never an empty arrangement:
+    // "started without a reader" and "nobody has arranged anything" are different facts, and
+    // answering the second for the first would be substituting for absence.
     if (pathname === ARRANGEMENT) {
       if (req.method !== "GET") {
         return sendJson(res, 405, JSON.stringify({ error: `the arrangement is a GET; ${req.method} is not answered here` }));
       }
-      return sendJson(res, 200, arrangementJson());
+      const arrangementOf = opts.arrangement;
+      if (arrangementOf === undefined) {
+        return sendJson(res, 503, JSON.stringify({ error: "this server holds no arrangement reader; it was started without one" }));
+      }
+      const shelf = refreshed();
+      // THE HELD ROOT IS A ROOT HERE TOO — same union, same reason `build()` (above) already
+      // unions it with `cachedRoots`: a held record belongs to no configured root, and an
+      // arrangement that iterated `cachedRoots` alone would leave it permanently unfiled with no
+      // way to arrange it.
+      const arrangeable = heldRoot === null ? cachedRoots : [...cachedRoots, heldRoot];
+      return sendJson(res, 200, JSON.stringify(arrangementOf(arrangeable, shelf)));
     }
 
     if (pathname === "/" || pathname === "") {
