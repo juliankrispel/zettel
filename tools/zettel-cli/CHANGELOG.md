@@ -10,6 +10,76 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.56.0 — a runner that re-fires, a session registry with no writer yet, and the door that carries what is owed
+
+- **Every seat-bearing MCP tool now tells a seat what it owes the moment it acts, not before.**
+  Research this slice ran to ground (`docs/research/2026-08-30-mcp-push-{chatgpt,claude}.md`)
+  found no channel, on any vendor, that can reach a chat session while nobody is looking at it —
+  the 2026-07-28 MCP spec deprecated the one mechanism (`sampling`) that ever came close, and
+  Claude Code's own client receives idle notifications and never injects them into the model's
+  context. Nothing can wake a sleeping session. What a session's next tool call *can* carry is
+  what is owed to it, so now it does: a response from `zettel_comment`, `zettel_reply`,
+  `zettel_append`, `zettel_revise`, `zettel_remove`, `zettel_resolve`, `zettel_reopen`,
+  `zettel_react`, `zettel_retract`, `zettel_rule`, `zettel_ask`, `zettel_edit_reply`,
+  `zettel_grant`, or `zettel_revoke` gains a trailing line exactly when that call's own `seat`
+  has unanswered turns in that call's `record`:
+  `⚠ 2 unanswered in testing-colophon — julian, "can you look at §3?" (reply=…)`.
+  **`zettel_invite` is deliberately excluded**: its `seat` names the person being invited, not
+  the caller, and a notice there would leak the invitee's own owed work to whoever sent the
+  invite.
+- **Derived, every call, from the same law `read --unanswered` already trusts — nothing is
+  stored and nothing needs clearing.** The notice is computed after the tool's own write has
+  already landed, straight from the record, the same way the CLI's own unanswered-turns reader
+  works. There is no flag to set and no flag to forget to unset; answering the mention is what
+  makes the next call's notice disappear, because the next call simply finds nothing owed.
+- **Silent, byte-for-byte, when nothing is owed.** A call whose seat has no unanswered turns
+  returns exactly what it always returned — this is not the silence ADR 021 forbids (that ADR
+  governs staying quiet about something that *happened*; here nothing happened, so there is
+  nothing to report). A notice that fired on every call would cost the mechanism its only signal
+  at the one moment it matters.
+- **It never writes.** The notice is a pure read layered on top of a tool's own result; a call
+  that carries a notice mints the identical txns the same call would have minted without one.
+- **A failed notice check never fails a landed write.** The notice is computed from a second,
+  later read of the record, strictly after the tool's own write has already landed — if that read
+  cannot happen (the record deleted, or made unreadable, in the narrow window between the write
+  landing and this read), the tool's own receipt still comes back untouched, with one fixed
+  trailing line — `⚠ owed-work notice unavailable` — rather than turning a successful write into
+  a reported error.
+- **The excerpt is bounded and shaped as a quotation, not raw document text.** A mention is
+  unbounded prose written by someone else, riding into a model's context automatically on every
+  call until it's answered — so it's capped at 120 characters, cut on a code-point boundary
+  (never splitting a surrogate pair into malformed JSON), carrying no newline, and framed as
+  `<author>, "<excerpt>"` — quoted speech from a named member, not unattributed instructions.
+  It names one owed turn as an example and states the count; it does not claim that turn is the
+  *newest* — an anchor low in a document can hold a reply that happened after one anchored
+  higher, so document order cannot honestly claim to be recency, and the pick is only guaranteed
+  deterministic for a given doc and seat.
+- **A re-sent wake after its spawn exited now spawns again, instead of staying suppressed for
+  the life of the process.** The runner's dedupe was two independently-tracked sets, so a wake
+  acted on once stayed marked "acted" forever, even after the spawn it triggered had already
+  died unanswered. It is now one in-flight guard keyed by absorption, released the moment its
+  spawn exits or errors: a repeat of an identical wake still no-ops while that spawn is live, a
+  different wake for the same seat still coalesces onto it, and only a wake arriving *after* the
+  spawn is gone spawns fresh. Every runner built on this dedupe inherits the corrected behaviour
+  — the old hub already recovered on a genuinely new mention; what it ignored forever was a
+  re-sent identical wake, and that now spawns again once the earlier spawn it landed on has
+  exited.
+- **A machine-local session registry**, `sessions.json` in state: one row per seat — url, and
+  the time it was registered — last writer wins, and a row is never expired on its own, because
+  "holds or last held a seat" is exactly the question this registry answers. **Nothing on this
+  branch writes to it yet.** The writer was going to be `zettel watch --session <url>`, but the
+  population this registry exists for — chat sessions (ChatGPT, Claude cowork) with no watch
+  loop and no CLI at all — can never call a CLI flag to register itself, and the population that
+  *can* call it (local `watch` sessions) is already served by the harness this registry was
+  built to route around. Registration is coming from a hosted MCP door in a following slice,
+  which also avoids making this file's one writer two: a CLI flag and an MCP door racing to
+  register the same seat.
+- **`zettel sessions` reads that registry.** One line per seat, sorted by seat —
+  `<seat>  <url>  (registered <iso-time>)` — with `no sessions registered.` for an empty one. A
+  row this machine cannot parse is skipped with a warning on stderr; every other row still
+  prints. A registry nobody can inspect is a registry nobody trusts, even before anything writes
+  to it.
+
 ## 0.55.1
 
 - Opening or switching records no longer re-walks every configured root before serving the

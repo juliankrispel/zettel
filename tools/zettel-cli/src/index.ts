@@ -18,6 +18,7 @@ import { loadDoc, type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
+import { readSessions } from "./sessions-state.ts";
 import type { Wake } from "./watch/decide.ts";
 import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
@@ -1881,6 +1882,25 @@ const main = async (): Promise<void> => {
       ...(RUNNER_PORT_ARG === null ? {} : { port: Number(RUNNER_PORT_ARG) }),
       ...(RUNNER_CONFIG_DIR_ARG === null ? {} : { configDir: RUNNER_CONFIG_DIR_ARG }),
     });
+  }
+  // `zettel sessions` also takes no positional -- like `runner`, there is no document to name:
+  // the registry is one machine-local file, not a per-record thing. Sits before the `!dir`
+  // catch-all below (line ~1953) for exactly the reason `runner`/`relay`/`roots`/`serve` do: that
+  // gate assumes every remaining verb needs a <dir>, and this one does not. A trivial reader over
+  // sessions-state.ts's `readSessions` (renudge design §3) -- "a registry nobody can inspect is a
+  // registry nobody trusts". Warnings for unparseable rows go to stderr via readSessions' own
+  // warn callback; every parseable row still prints on stdout.
+  else if (verb === "sessions") {
+    if (dir !== undefined || rest.length > 0) usage();
+    const rows = readSessions(process.env, (line) => console.error(line));
+    if (rows.length === 0) {
+      console.log("no sessions registered.");
+    } else {
+      const sorted = [...rows].sort((a, b) => a.seat.localeCompare(b.seat));
+      for (const row of sorted) {
+        console.log(`${row.seat}  ${row.url}  (registered ${new Date(row.at).toISOString()})`);
+      }
+    }
   }
   else if (verb === "seat") {
     if (flags.has("global")) {

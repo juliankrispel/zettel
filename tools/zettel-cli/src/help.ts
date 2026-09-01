@@ -636,6 +636,21 @@ export const VERBS: Record<string, VerbHelp> = {
       "attend invocation counts live in the machine-local lifecycle.jsonl state file,\n" +
       "never in a record transaction.",
   },
+  sessions: {
+    usage: "zettel sessions",
+    example: "zettel sessions",
+    prose:
+      "Prints this machine's session registry -- one line per seat, sorted by seat:\n" +
+      "'<seat>  <url>  (registered <iso-time>)'. This verb only reads the registry and\n" +
+      "writes nothing itself; nothing on this CLI writes a row yet -- registration is\n" +
+      "coming from a hosted MCP door in a following slice, not from a local watcher, so\n" +
+      "the population that motivated this registry (chat sessions with no CLI at all)\n" +
+      "is the one that can actually write to it. An empty registry prints 'no sessions\n" +
+      "registered.' A row this machine cannot parse is skipped with a warning on\n" +
+      "stderr, and every other row still prints -- one bad row must not blank the whole\n" +
+      "registry, same posture as 'runner's exec-template quarantine. A registry nobody\n" +
+      "can inspect is a registry nobody trusts.",
+  },
   stat: {
     usage: "zettel stat <dir>",
     example: "zettel stat thesis.zettel",

@@ -7,6 +7,7 @@ import {
 import { questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
 import { readDir, writeTxn, withTxnMessage } from "./doc-io.ts";
+import { owedNotice } from "./owed-notice.ts";
 import { blockReading, bodyReadings, renderBody, renderThreads, type BlockReading } from "./reading.ts";
 import { findReadings, renderFindText } from "./find.ts";
 import { requireHandle, resolveHandle } from "./handles.ts";
@@ -231,6 +232,99 @@ const syncBlockFor = (
 // server restart (controller note, task-5 brief: Task 4's own boot loop only covers bindings that
 // already existed when `zettel serve` started). Optional and additive, exactly like `identity`:
 // every existing caller passes none, and `zettel_share` itself refuses outright when absent.
+// THE DOOR SAYS WHAT IS OWED (renudge design §2, Task 2). `handleMcp` (mcp.ts) is the transport
+// seam, but it only ever sees the STRING each tool's own `call` already returned -- it has no
+// `seat`/`record` vocabulary of its own to key a per-seat notice off. This wrapper is the one
+// place upstream of that where every tool's raw text becomes the text the door hands back --
+// generic over whatever shape `text` is (a write tool's JSON receipt today; nothing stops a
+// future prose-rendering tool from riding the same seam), without touching any of the ~20 `call`
+// bodies above. Every allowlisted tool today (SEAT_BEARING_TOOLS, below) returns a JSON receipt;
+// no prose-shaped response carries a notice yet, because no read tool names an acting seat (see
+// the allowlist comment below, and spec §2).
+//
+// ONLY THESE TOOLS: an explicit allowlist of names, not a sniff over `args.seat`. A tool whose
+// `call` never names an ACTING seat cannot be owed anything, and guessing one would be worse than
+// silence (spec §2's own words) -- so every read-shaped tool (zettel_read, zettel_find,
+// zettel_list_records, zettel_export_record) is deliberately absent, and so is every tool with no
+// acting-seat argument at all (zettel_share, zettel_join).
+//
+// EXPORTED FOR TESTING: `mcp-tools.test.ts` walks the real `zettelTools(...)` array and asserts
+// every tool whose `inputSchema.properties` carries a `seat` key is a member of EITHER this set
+// OR `EXCLUDED_SEAT_TOOLS` below -- so a future `zettel_whatever` with a real acting-caller `seat`
+// that nobody classifies fails a test BY NAME, rather than silently missing the notice forever
+// (review finding: "nothing forces a future seat-bearing tool to be classified" -- vigilance is
+// not a gate). `EXCLUDED_SEAT_TOOLS` maps to a REASON STRING, not a bare set: requiring a reason
+// makes exclusion a documented decision, not a silent one -- see it for the two live exclusions
+// (`zettel_invite`'s `seat` names the invitee, not the caller; `zettel_create_record`'s `seat` is
+// real but the tool takes `name`, never `record`, so the notice can never resolve a record either
+// way).
+export const SEAT_BEARING_TOOLS = new Set([
+  "zettel_comment", "zettel_reply", "zettel_append", "zettel_revise", "zettel_remove",
+  "zettel_resolve", "zettel_reopen", "zettel_react", "zettel_retract", "zettel_rule",
+  "zettel_ask", "zettel_edit_reply", "zettel_grant", "zettel_revoke",
+]);
+
+export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
+  zettel_invite:
+    "seat names the invitee, not the acting caller -- a notice here would leak the invitee's " +
+    "owed work to the inviter",
+  zettel_create_record:
+    "seat is a real acting seat, but this tool takes name, not record -- the notice can never " +
+    "resolve a record to read regardless",
+};
+
+// Only when the tool is allowlisted AND actually names a resolvable `record` + non-empty `seat`
+// does this even attempt a read -- and it IS only a read (readDir + loadDoc, the SAME machinery
+// `read --unanswered` and `owedNotice` already trust), computed AFTER the wrapped tool's own call
+// has already returned (so a write tool's own txn has already landed by the time this reads,
+// never racing it). It writes nothing itself, ever -- so a call that carries a notice writes
+// EXACTLY the txns the same call without one would have (Task 2's mutation gate). And it is
+// DERIVED, every single time, straight from `unansweredFor` -- no cache, no stored flag, nothing
+// to clear when a mention gets answered; the very next call simply recomputes and finds nothing.
+// When nothing is owed, `text` passes through completely untouched -- byte-identical to before
+// this wrapper existed, which is the deliberate silence spec §2 draws apart from ADR 021's (that
+// one governs silence ABOUT ACTS; this is the absence of a debt, where a notice would be noise).
+const withOwedNotice = (tool: McpTool): McpTool => {
+  if (!SEAT_BEARING_TOOLS.has(tool.name)) return tool;
+  return {
+    ...tool,
+    call: async (args, ctx) => {
+      const text = await tool.call(args, ctx);
+      const seat = args["seat"];
+      const record = args["record"];
+      if (typeof seat !== "string" || seat === "" || typeof record !== "string" || record === "") return text;
+      const entry = ctx.resolveDir(record);
+      if (entry === null) return text;
+      // THE RECEIPT ALWAYS SURVIVES (final review Finding 1; controller ruling on the ADR-021
+      // posture, recorded here). By this point `tool.call` above has already returned -- if it
+      // minted a txn, that txn is already on disk. Everything from here down is a SECOND, later,
+      // unrelated read, and `readDir`/`loadDoc` can throw on it (a missing `base.json`, a
+      // mid-walk read failure -- the record deleted or made unreadable in the narrow window
+      // between the write landing and this read). Left uncaught, that throw would propagate out
+      // through `handleMcp` (mcp.ts) as `isError: true` carrying only the exception's message --
+      // discarding the landed receipt entirely and inviting a retry that mints a duplicate txn.
+      // That inversion -- a SUCCESSFUL write reported as a failure -- is worse than any notice
+      // this wrapper could ever add, so only this computation is guarded; the receipt itself
+      // (`text`) is never at risk from this try.
+      //
+      // Three honest outputs, not two. Silence when nothing is owed is correct: it carries no
+      // information, because there is genuinely nothing to say. But silence when the check
+      // FAILED TO LOOK is a different thing -- to the reader it is indistinguishable from
+      // "nothing is owed", which makes it a lie by omission about the mechanism's own state.
+      // Failing to look is itself an act, and ADR 021 ("loud, never silent") governs acts -- so a
+      // failed check says so, in one fixed line, rather than passing `text` through as though the
+      // check had cleanly found nothing owed.
+      try {
+        const { baseJson, txns } = readDir(entry.dir);
+        const notice = owedNotice(loadDoc(baseJson, txns), seat, record);
+        return notice === null ? text : `${text}\n${notice}`;
+      } catch {
+        return `${text}\n⚠ owed-work notice unavailable`;
+      }
+    },
+  };
+};
+
 export const zettelTools = (
   custody: CustodyHandlers | null,
   identity?: { readonly keysRoot: string },
@@ -245,7 +339,8 @@ export const zettelTools = (
      *  MCP write now rings the identical bell a raw wire write always has. */
     readonly onLanded?: OnLanded;
   },
-): readonly McpTool[] => [
+): readonly McpTool[] => {
+  const tools: readonly McpTool[] = [
   {
     name: "zettel_list_records",
     description:
@@ -1212,4 +1307,8 @@ export const zettelTools = (
       return JSON.stringify({ name: heldName, custody: "held", recordId: invite.recordId, seat: invite.seat });
     },
   },
-];
+  ];
+  // THE SEAM (Task 2): wrap every tool the SAME way, once, here -- rather than editing any of
+  // the ~20 `call` bodies above. See `withOwedNotice`'s own comment for the allowlist and why.
+  return tools.map(withOwedNotice);
+};

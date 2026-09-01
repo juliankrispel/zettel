@@ -99,8 +99,10 @@ test("cmdRunner: same (recordId,seat,file) twice → one spawn (idempotent)", as
   const sp = recordingSpawn();
   const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
   await post(h.origin, good);
-  sp.fireExits();                      // first child finishes
-  await post(h.origin, good);          // identical wake — already acted
+  // Second post arrives WHILE the first spawn is still live — its dedupe key was absorbed by
+  // that live spawn, so this is the in-flight no-op case (not "acted forever": a re-send after
+  // the spawn exits spawns again — see the two tests below).
+  await post(h.origin, good);          // identical wake, in flight — no-op
   assert.equal(sp.calls.length, 1);
   await h.stop();
 });
@@ -145,22 +147,48 @@ test("cmdRunner: a spawn 'error' (not 'exit') clears in-flight — the seat is n
   await h.stop();
 });
 
-test("cmdRunner: 'acted' is bounded (FIFO) — an old dedupe key is eventually forgotten", async () => {
+test("cmdRunner: many concurrent seats' absorbed state returns to zero after they all exit", async () => {
   const sp = recordingSpawn();
   const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
-  const CAP = 1024;
-  // One more than the cap, each a distinct (recordId,seat,file) so every post is a fresh dedupe
-  // key; fire exit after each so the seat is never coalesced-blocked.
-  for (let i = 0; i < CAP + 1; i++) {
-    await post(h.origin, { ...good, file: `cc/foo.${i}-${i}.json` });
-    sp.fireExits();
-  }
-  assert.equal(sp.calls.length, CAP + 1);
-  // The very first wake's key was evicted (FIFO, cap 1024) to make room for the (CAP+1)th, so
-  // replaying it must spawn AGAIN rather than dedupe silently — that is the observable proof the
-  // bound actually holds, since `acted` itself is private.
-  await post(h.origin, { ...good, file: "cc/foo.0-0.json" });
-  assert.equal(sp.calls.length, CAP + 2, "the oldest dedupe key should have been evicted, not remembered forever");
+  const N = 500;
+  // N distinct (recordId,seat) pairs, none exited yet — every one spawns and stays resident in
+  // `absorbed` at once. This is the pattern the old FIFO-cap test never drove: that test reused a
+  // single k2 and fired exit after every post, so `release()` cleared before any bound logic could
+  // matter. Here nothing releases until all N are in flight.
+  const wakes = Array.from({ length: N }, (_, i) => ({ ...good, recordId: null, record: `seat-${i}`, seat: `cc/foo-${i}` }));
+  for (const w of wakes) await post(h.origin, w);
+  assert.equal(sp.calls.length, N, "every distinct seat spawns once, all concurrently in flight");
+  sp.fireExits();                            // release every one of the N spawns at once
+  // If any seat's absorbed entry failed to clear, its re-sent (byte-identical) wake would silently
+  // no-op here instead of spawning — this is the behavioral proof that resident state returns to
+  // zero, since `absorbed` itself is private and there is no other seam to inspect it from.
+  for (const w of wakes) await post(h.origin, w);
+  assert.equal(sp.calls.length, 2 * N, "every seat's absorbed entry must have cleared — none stay wedged");
+  await h.stop();
+});
+
+test("cmdRunner: a re-sent wake after its spawn exited without answering spawns AGAIN", async () => {
+  const sp = recordingSpawn();
+  const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
+  await post(h.origin, good);   // spawns, stays in flight
+  sp.fireExits();               // the spawn died without ever answering the mention
+  await post(h.origin, good);   // byte-identical wake, re-sent (e.g. via a nudge)
+  assert.equal(sp.calls.length, 2, "a dead spawn's absorbed dedupe key must clear, not suppress forever");
+  await h.stop();
+});
+
+test("cmdRunner: an identical wake DURING a live spawn still no-ops, and a different-file wake still coalesces; after exit both spawn fresh", async () => {
+  const sp = recordingSpawn();
+  const h = await cmdRunner({ port: 0, configDir: mkdtempSync(join(tmpdir(), "runner-")), spawn: sp.fn });
+  await post(h.origin, good);                                     // spawns, stays in flight
+  await post(h.origin, good);                                     // identical wake, still in flight — no-op
+  assert.equal(sp.calls.length, 1, "identical wake during a live spawn must not spawn again");
+  const w2 = { ...good, file: "cc/foo.9-9.json" };
+  await post(h.origin, w2);                                       // same seat, different file — coalesces
+  assert.equal(sp.calls.length, 1, "a different-file wake for the same seat while in flight still coalesces");
+  sp.fireExits();                                                 // the spawn exits, unanswered
+  await post(h.origin, w2);                                       // w2's k3 was only ever absorbed by the dead spawn
+  assert.equal(sp.calls.length, 2, "w2's dedupe key must clear with the spawn that absorbed it");
   await h.stop();
 });
 

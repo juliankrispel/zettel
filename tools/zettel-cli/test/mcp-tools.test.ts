@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
@@ -14,8 +14,9 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { custodyHandlers } from "../src/custody.ts";
 import {
   zettelTools, survivorReceipt, unsignedShareRefusal, alreadySharedElsewhereRefusal,
+  SEAT_BEARING_TOOLS, EXCLUDED_SEAT_TOOLS,
 } from "../src/mcp-tools.ts";
-import type { McpCtx, McpRecordEntry, McpTool } from "../src/mcp.ts";
+import { handleMcp, type McpCtx, type McpRecordEntry, type McpTool } from "../src/mcp.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { blockReading, bodyReadings } from "../src/reading.ts";
 import { keyFor } from "../src/keystore.ts";
@@ -2412,4 +2413,230 @@ test("zettel_edit_reply on a RULED question turn refuses with the freeze sentenc
     ),
   );
   assert.equal(readDir(dir).txns.length, txnCountBefore, "the refusal mints nothing");
+});
+
+// ── renudge Task 2: the door appends the owed notice ──────────────────────────────────────────
+// Spec: docs/superpowers/specs/2026-08-30-renudge-design.md §2. Built entirely on Task 1's pure
+// `owedNotice` (owed-notice.ts) -- these tests prove it actually rides the wire, at the single
+// seam every tool's result passes through (mcp-tools.ts's own wrapper, before mcp.ts's handleMcp
+// ever sees the string) -- without touching any of the ~20 individual `call` bodies above. The
+// seam is generic over whatever shape `text` is; every tool it is actually wired to today
+// (SEAT_BEARING_TOOLS) returns a JSON write receipt, so that is the only shape these tests cover
+// -- no read tool names an acting seat yet, so no prose-shaped response carries a notice today.
+
+/** Fixture: julian appends a fresh block, then comments on it @-mentioning `seat` -- the
+ *  standard way every test below puts `seat` in debt on one open thread. Returns that thread's
+ *  handle, entirely through the MCP doors (never the raw kernel Client). */
+const mentionSeat = async (
+  tools: readonly McpTool[], ctx: McpCtx, record: string, seat: string, label: string,
+): Promise<{ readonly thread: string }> => {
+  const appended = JSON.parse(await toolNamed(tools, "zettel_append").call(
+    { record, markdown: `block for ${label}`, seat: "julian" }, ctx)) as { appended: string[] };
+  const commented = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record, handle: appended.appended[0]!, text: `please look @${seat}`, seat: "julian" }, ctx)) as { thread: string };
+  return { thread: commented.thread };
+};
+
+test("renudge (a): a seat-bearing write tool's response carries the owed notice, and the receipt's own JSON is byte-identical to the no-debt case", async () => {
+  const held = tmp("renudge-a-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-a", seat: "cc/founder" }, ctx);
+  const MYSEAT = "cc/renudge-a";
+
+  // The no-debt baseline, captured BEFORE MYSEAT is owed anything at all: a fully predictable
+  // receipt, with no notice possible (nothing anywhere names MYSEAT yet).
+  const controlThread = (await mentionSeat(tools, ctx, "door-a", "cc/bystander", "control")).thread;
+  const noDebt = await toolNamed(tools, "zettel_resolve").call({ record: "door-a", handle: controlThread, seat: MYSEAT }, ctx);
+  assert.equal(noDebt, JSON.stringify({ resolved: controlThread }), "no-debt baseline: pure receipt, nothing appended");
+
+  const owedThread = (await mentionSeat(tools, ctx, "door-a", MYSEAT, "owed")).thread;
+  // Cleared immediately (not asserted) so the debt below is armed by exactly ONE open thread.
+  await toolNamed(tools, "zettel_resolve").call({ record: "door-a", handle: owedThread, seat: MYSEAT }, ctx);
+
+  // Re-arm the debt, then have MYSEAT act on a THIRD thread -- proving the notice fires from ANY
+  // write tool, not just one that happens to touch the owed thread itself.
+  const reArmed = (await mentionSeat(tools, ctx, "door-a", MYSEAT, "re-armed")).thread;
+  const another = (await mentionSeat(tools, ctx, "door-a", "cc/bystander", "another")).thread;
+  const owedResponse = await toolNamed(tools, "zettel_resolve").call({ record: "door-a", handle: another, seat: MYSEAT }, ctx);
+
+  const lines = owedResponse.split("\n");
+  assert.equal(lines.length, 2, `expected exactly one trailing notice line, got: ${JSON.stringify(owedResponse)}`);
+  assert.equal(lines[0], JSON.stringify({ resolved: another }), "the receipt's own JSON is byte-identical to the no-debt case");
+  assert.match(lines[1]!, new RegExp(`^⚠ 1 unanswered in door-a — julian, "please look @${MYSEAT.replace("/", "\\/")}" \\(reply=`));
+  void owedThread; // exercised above only to prove resolving it clears its own debt; unused past that
+  void reArmed; // exercised above only to arm the SECOND debt; unused past that
+});
+
+test("renudge (b): nothing owed -> the response is byte-identical, single line, no residue", async () => {
+  const held = tmp("renudge-b-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-b", seat: "cc/founder" }, ctx);
+  const MYSEAT = "cc/renudge-b";
+
+  const text = await toolNamed(tools, "zettel_append").call({ record: "door-b", markdown: "nothing owed here", seat: MYSEAT }, ctx);
+  assert.doesNotMatch(text, /\n/, "a nothing-owed response carries no trailing notice line");
+  assert.equal(text, JSON.stringify(JSON.parse(text)), "the response is exactly its own JSON, nothing appended");
+  assert.doesNotMatch(text, /⚠/);
+});
+
+test("renudge (c): the notice never mutates -- the txn filename set is byte-identical before and after the SAME wrapped call that carries one", async () => {
+  const held = tmp("renudge-c-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-c", seat: "cc/founder" }, ctx);
+  const dir = join(held, "door-c.zettel");
+  const MYSEAT = "cc/renudge-c";
+
+  const handle = growParagraph(dir, "cc/fixture", "revise text, held constant");
+  // Arms a debt for MYSEAT on a DIFFERENT block -- fixture setup, not the call under test.
+  await mentionSeat(tools, ctx, "door-c", MYSEAT, "owed");
+
+  // `readDir(dir).txns.map(name).sort()` (not a top-level `readdirSync`): a seat with a slash
+  // (every `cc/...` seat in this suite) writes into a nested `txns/cc/` subdirectory, so a flat
+  // top-level listing can miss a file landing one level down. `readDir` already walks recursively
+  // (doc-io.ts) into the SAME flat `TxnFile[]` every other test in this file counts by.
+  const filenamesOf = (): readonly string[] => readDir(dir).txns.map((t) => t.name).sort();
+  const before = filenamesOf();
+
+  // `zettel_revise` with markdown IDENTICAL to the block's current text takes its own documented
+  // no-op path (mcp-tools.ts: `if (oldText === markdown) return receipt({ ..., unchanged: true
+  // }, ...)`) and mints NOTHING -- a write-shaped, seat-bearing call whose UNDERLYING operation is
+  // guaranteed to write zero txns of its own. That isolates whatever the notice wrapper itself
+  // might write from whatever the tool's own operation writes: this is the SAME call, SAME
+  // directory, measured immediately before and immediately after, exactly as brief Task 2's own
+  // mutation gate asks (capture the txn file SET before/after and assert equality).
+  const response = await toolNamed(tools, "zettel_revise").call(
+    { record: "door-c", handle, markdown: "revise text, held constant", seat: MYSEAT }, ctx);
+  assert.match(response, /⚠ 1 unanswered/, "fixture sanity: this call really does carry a notice");
+  assert.match(response, /"unchanged":true/, "fixture sanity: the tool's OWN operation really is a no-op");
+
+  const after = filenamesOf();
+  assert.deepEqual(after, before, "the notice adds not a single txn file, even for a call whose own response carries one");
+});
+
+test("renudge (d): a seatless read tool carries no notice, even with a stray 'seat' key an owed seat would match", async () => {
+  const held = tmp("renudge-d-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-d", seat: "cc/founder" }, ctx);
+  const MYSEAT = "cc/renudge-d";
+  await mentionSeat(tools, ctx, "door-d", MYSEAT, "owed");
+
+  // zettel_read's own schema declares no `seat` -- it cannot name whom to check. Passing one
+  // through the raw arguments object anyway (a caller could always do this; MCP arguments are
+  // not schema-enforced at the JS-object boundary this wrapper sees) must not make the door guess.
+  const text = await toolNamed(tools, "zettel_read").call({ record: "door-d", seat: MYSEAT }, ctx);
+  assert.doesNotMatch(text, /⚠/, "a read tool that names no acting seat must never carry a notice");
+});
+
+test("renudge (e): answering the mention makes the very next call clean again -- derived, nothing cleared", async () => {
+  const held = tmp("renudge-e-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-e", seat: "cc/founder" }, ctx);
+  const MYSEAT = "cc/renudge-e";
+  const { thread } = await mentionSeat(tools, ctx, "door-e", MYSEAT, "owed");
+
+  const before = await toolNamed(tools, "zettel_append").call({ record: "door-e", markdown: "before answering", seat: MYSEAT }, ctx);
+  assert.match(before, /⚠ 1 unanswered/, "fixture sanity: MYSEAT really is owed before answering");
+
+  await toolNamed(tools, "zettel_reply").call({ record: "door-e", handle: thread, markdown: "answering now", seat: MYSEAT }, ctx);
+
+  const after = await toolNamed(tools, "zettel_append").call({ record: "door-e", markdown: "after answering", seat: MYSEAT }, ctx);
+  assert.doesNotMatch(after, /⚠/, "the very next call is clean -- derived from the record, nothing to clear");
+});
+
+test("renudge (f): a failed notice computation never fails a landed write -- the receipt survives, and the door says the check failed", async () => {
+  const held = tmp("renudge-f-");
+  const tools = zettelTools(custodyHandlers(held));
+  const baseCtx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "door-f", seat: "cc/founder" }, baseCtx);
+  const dir = join(held, "door-f.zettel");
+  const MYSEAT = "cc/renudge-f";
+  const txnCountBefore = readDir(dir).txns.length;
+
+  // A ctx whose `resolveDir` mutates the filesystem out from under the SECOND caller only. The
+  // FIRST call is the tool's own `found()`, at the very top of its `call` -- BEFORE it reads or
+  // writes anything. The SECOND is `withOwedNotice`'s own lookup, which runs strictly AFTER
+  // `tool.call` has already returned (so the write, if any, has already landed). Renaming
+  // `base.json` away right there reproduces exactly the narrow window Finding 1 names -- a record
+  // made unreadable between a landed write and the notice's later, separate read -- deterministically,
+  // with no race and no timing dependency.
+  let resolveDirCalls = 0;
+  const basePath = join(dir, "base.json");
+  const movedPath = join(dir, "base.json.moved");
+  const ctx: McpCtx = {
+    list: baseCtx.list,
+    resolveDir: (name) => {
+      resolveDirCalls += 1;
+      const entry = baseCtx.resolveDir(name);
+      if (resolveDirCalls === 2 && entry !== null) renameSync(basePath, movedPath);
+      return entry;
+    },
+  };
+
+  const body = JSON.stringify({
+    jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: "zettel_append", arguments: { record: "door-f", markdown: "lands anyway", seat: MYSEAT } },
+  });
+  const reply = await handleMcp(tools, body, ctx);
+  assert.equal(reply.status, 200);
+  const parsed = JSON.parse(reply.body!) as { result: { content: { text: string }[]; isError: boolean } };
+
+  // (a) the response is NOT an error -- a failed notice must never turn a landed write into a
+  // reported failure.
+  assert.equal(parsed.result.isError, false, `expected success, got: ${parsed.result.content[0]!.text}`);
+
+  const responseText = parsed.result.content[0]!.text;
+  const lines = responseText.split("\n");
+  // (b) the tool's own receipt is intact and parseable.
+  const receipt = JSON.parse(lines[0]!) as { appended: string[] };
+  assert.ok(Array.isArray(receipt.appended) && receipt.appended.length > 0, "receipt parses and names the appended block");
+  // (c) the response carries the fixed "notice unavailable" line, not a swallowed silence and not
+  // a raw exception message.
+  assert.equal(lines.length, 2, `expected exactly one trailing line, got: ${JSON.stringify(responseText)}`);
+  assert.equal(lines[1], "⚠ owed-work notice unavailable");
+
+  // restore base.json before reading the directory back for assertion (d).
+  renameSync(movedPath, basePath);
+  // (d) the tool's txn is still on disk -- the write truly landed, independent of the notice.
+  assert.equal(readDir(dir).txns.length, txnCountBefore + 1, "the write landed despite the notice computation failing");
+});
+
+test("renudge: SEAT_BEARING_TOOLS is exhaustive -- every real tool declaring a 'seat' schema property is classified", async () => {
+  // TOTALITY, NOT VIGILANCE (review finding): nothing else forces a future `zettel_whatever` with
+  // a real acting-caller `seat` to be added to SEAT_BEARING_TOOLS -- a human reading the comment
+  // above it is the only thing keeping today's list correct. This test closes that gap: it walks
+  // the REAL tool array `zettelTools(...)` returns (not a hand-written mirror of it) and demands
+  // every tool whose own `inputSchema.properties` declares `seat` be accounted for by name, either
+  // as a notice-bearing tool (SEAT_BEARING_TOOLS) or as a documented exclusion
+  // (EXCLUDED_SEAT_TOOLS, keyed to a REASON string -- an empty or missing reason fails too, so
+  // exclusion stays a decision someone wrote down, not a silent omission).
+  const tools = zettelTools(null);
+  const unclassified: string[] = [];
+  for (const tool of tools) {
+    const props = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+    if (!("seat" in props)) continue;
+    if (SEAT_BEARING_TOOLS.has(tool.name)) continue;
+    if (Object.prototype.hasOwnProperty.call(EXCLUDED_SEAT_TOOLS, tool.name)) {
+      assert.ok(
+        EXCLUDED_SEAT_TOOLS[tool.name]!.trim().length > 0,
+        `EXCLUDED_SEAT_TOOLS.${tool.name} must carry a real reason string, not an empty one`,
+      );
+      continue;
+    }
+    unclassified.push(tool.name);
+  }
+  assert.deepEqual(
+    unclassified, [],
+    `these tools declare a "seat" schema property but are classified in NEITHER SEAT_BEARING_TOOLS ` +
+    `nor EXCLUDED_SEAT_TOOLS -- add each to one, with a reason if excluded (spec §2, Task 2 review)`,
+  );
+
+  // Sanity: today's two genuine exclusions are really the ones present, so a typo'd key in
+  // EXCLUDED_SEAT_TOOLS (matching no real tool name) can't silently launder an unclassified tool
+  // past the loop above.
+  assert.deepEqual(Object.keys(EXCLUDED_SEAT_TOOLS).sort(), ["zettel_create_record", "zettel_invite"]);
 });
