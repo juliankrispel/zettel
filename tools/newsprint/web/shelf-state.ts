@@ -93,11 +93,27 @@ export const fetchShelfState = async (
     return refuse(`The shelf's state from ${url} was not readable JSON (${detail}).`);
   }
   const envelope = body as { states?: unknown };
-  if (typeof body !== "object" || body === null
-    || !Array.isArray(envelope.states) || !envelope.states.every(isState)) {
+  if (typeof body !== "object" || body === null || !Array.isArray(envelope.states)) {
     return refuse(`The state from ${url} was not a shelf state.`);
   }
-  return { states: envelope.states };
+  // A REJECTED ENTRY DEGRADES ITS OWN ROW, NOT THE WHOLE SHELF (whole-branch review, F2). The
+  // ordinary way this fires is forward compatibility: the kernel gains a `ShelfStateReason`
+  // variant this build's `isReason` does not recognise yet, the route emits it for one record,
+  // and `every(isState)` used to fail the ENTIRE array over that one row -- every other record on
+  // the shelf lost its second line and the band vanished, for a defect that touched one record.
+  // Filtering keeps every row that DID parse; only a body where NOTHING parsed (every entry
+  // invalid, same as an empty response saying nothing) falls back to a full refusal, because
+  // there is then nothing to show and no reason to claim otherwise.
+  const valid = envelope.states.filter(isState);
+  const dropped = envelope.states.length - valid.length;
+  if (dropped === 0) return { states: valid };
+  if (valid.length === 0) return refuse(`The state from ${url} was not a shelf state.`);
+  return {
+    states: valid,
+    error: `${dropped} of ${envelope.states.length} records from ${url} answered with a state `
+      + `this build does not recognise. Their second line and band membership are unknown, not `
+      + `empty; the rest of the shelf's state is shown below.`,
+  };
 };
 
 /** `["a","b","c"]` -> `"a, b and c"`. An Oxford-less join, because this is a sentence, not a list. */

@@ -58,6 +58,39 @@ describe("fetchShelfState", () => {
     expect(answer.error).toContain("unknown, not empty");
   });
 
+  // WHOLE-BRANCH REVIEW, F2. A body where ONE entry does not parse (the ordinary way this
+  // happens: a server one release ahead emits a `ShelfStateReason` variant this build's
+  // `isReason` does not recognise yet) must not cost every OTHER record its second line and the
+  // whole band -- that was the failure mode before this test existed. The good rows still come
+  // back, and the reader is told one row is missing rather than the pane looking like nothing is
+  // owed anywhere.
+  it("degrades the one entry that will not parse, and keeps the rest", async () => {
+    const answer = await fetchShelfState("http://x", "julian", ok({
+      states: [
+        { record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
+        { record: "roadmap", waiting: true, reason: { rule: "urgent" } }, // a variant this build has never heard of
+      ],
+    }));
+    expect(answer.states).toHaveLength(1);
+    expect(answer.states[0]!.record).toBe("margin");
+    expect(answer.error).toContain("1 of 2");
+  });
+
+  // ...AND WHEN NOTHING PARSES, there is nothing to degrade to -- this is indistinguishable from
+  // the pre-existing full-refusal cases above, and the two prior tests
+  // ("...missing its payload fields" / "...seats is not an array of strings") already cover this
+  // shape with a single bad entry; this one confirms it holds with more than one, all bad.
+  it("refuses when every entry fails to parse, same as before", async () => {
+    const answer = await fetchShelfState("http://x", "julian", ok({
+      states: [
+        { record: "margin", waiting: true, reason: { rule: "owed" } },
+        { record: "roadmap", waiting: true, reason: { rule: "urgent" } },
+      ],
+    }));
+    expect(answer.states).toEqual([]);
+    expect(answer.error).toContain("unknown, not empty");
+  });
+
   it("names the viewer in the query, because the answer is per-reader", async () => {
     let asked = "";
     const spy = (async (url: string) => {
