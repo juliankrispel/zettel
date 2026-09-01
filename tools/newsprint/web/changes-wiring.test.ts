@@ -689,13 +689,26 @@ test("the reader's read set is handed out as a ReadonlySet", () => {
   expect(main).toMatch(/let attentionReadFiles: ReadonlySet<string> = preLedgerReadFiles;/);
   expect(main, "no reader may mutate the shared set").not.toMatch(/attentionReadFiles\.(add|delete|clear)\(/);
 
-  // FOUR sanctioned mentions of the mutable handle, and THE COUNT IS THE GATE: its declaration,
-  // the hand-over that types it readonly for everyone else, and the two reads/writes inside
-  // `markAttentionRead`, which is the only writer. A fifth means someone found a second hand.
-  expect([...main.matchAll(/preLedgerReadFiles/g)].length).toBe(4);
+  // FIVE sanctioned mentions of the mutable handle, and THE COUNT IS THE GATE: its declaration,
+  // the hand-over that types it readonly for everyone else, the two reads/writes inside
+  // `markAttentionRead`, which is the only writer, and the hand-BACK in `closeRecord`. A sixth
+  // means someone found a second hand.
+  //
+  // The hand-back is the fifth as of the page/record split (2026-09-01): the page now outlives
+  // the record it is showing, so closing a record has to put `attentionReadFiles` back on the
+  // pre-ledger set it started on rather than leave it pointing at the closed record's durable
+  // one. It is the exact inverse of the hand-over, and it is confined below the same way the
+  // writer is -- which is what keeps this a count of SANCTIONED hands rather than a number that
+  // gets raised whenever it goes red.
+  expect([...main.matchAll(/preLedgerReadFiles/g)].length).toBe(5);
   const writer = /const markAttentionRead = [\s\S]*?\n};/.exec(main)?.[0] ?? "";
   expect(writer, "markAttentionRead must be findable").not.toBe("");
   expect([...writer.matchAll(/preLedgerReadFiles/g)].length).toBe(2);
+  const closer = /const closeRecord = \(\): void => \{[\s\S]*?\n};/.exec(main)?.[0] ?? "";
+  expect(closer, "closeRecord must be findable").not.toBe("");
+  expect([...closer.matchAll(/preLedgerReadFiles/g)].length, "the hand-back, and only the hand-back").toBe(1);
+  expect(closer, "the hand-back restores the readonly view; it never mutates the set")
+    .toMatch(/attentionReadFiles = preLedgerReadFiles;/);
 });
 
 // MINORS 3 + 4 (review). The lane click, which `main.ts` alone can run and no test can import.
