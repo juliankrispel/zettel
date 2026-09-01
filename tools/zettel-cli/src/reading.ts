@@ -1,5 +1,5 @@
 import {
-  attributesAt, authorship, pidEquals, serializePositionId,
+  attributesAt, authorOf, pidEquals, serializePositionId,
   type Doc, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
@@ -257,7 +257,12 @@ const computeBodyReadings = (doc: Doc): readonly BlockReading[] => {
             text: value,
             ...(checked === undefined ? {} : { checked }),
             rendered,
-            author: authorship(doc, span.from - 1, span.from)[0]?.agent ?? block.id.agent,
+            // THE ADDRESS IS THE BYLINE (attribution.ts's own first rule): a PositionId's agent
+            // is its author, "a field read that cannot drift". A block's address is its marker,
+            // and `span` is keyed by that marker's own id -- so this was already the answer the
+            // old line fell back to, after spending a whole-document `authorship` scan per block
+            // to arrive at it. Reading one byline is not a question about the document.
+            author: authorOf(block.id),
             // DERIVED, not recomputed. `textOnly` and the segments answer the same question --
             // does this block hold a placeholder -- and two independent answers to one question
             // is how a guard and the arithmetic it guards start disagreeing.

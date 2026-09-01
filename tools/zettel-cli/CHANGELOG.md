@@ -10,6 +10,21 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.57.1
+
+- Reading a record is no longer quadratic in its own history. `attributesAt` re-resolved every
+  mark in the document on every call, and `blockSpans` asks it once per block — so reading a
+  157-block record carrying 209 marks cost about 65,600 position lookups, and the cost grew as a
+  document gained comments rather than as it gained prose. The resolution is now computed once per
+  document state and shared. Measured on a real 5.6k-character record: a keystroke's reading fell
+  from ~100ms to ~35ms, with byte-identical answers.
+
+- The same shape again, one layer up: a block's byline was read with `authorship(doc, from, to)`,
+  which walks every run in the document — asked once per block, with a one-character range. On the
+  same record that was ~945,000 run visits to answer 157 single-position questions. A block's
+  address is its marker and a position id carries its author, so the byline was already in hand.
+  Together with the mark fix, a keystroke's reading falls from ~100ms to ~5.5ms.
+
 ## 0.57.0
 
 - Pasting supported Markdown into an editor now converts headings, lists, quotes, fenced code, images,

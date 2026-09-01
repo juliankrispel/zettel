@@ -63,3 +63,57 @@ test("concurrent turnInto resolves last-writer-wins", () => {
   const t2 = applyOp(t1, turnInto(t1, pid("a", 0), "quote", pid("a", 2))); // lower id -> heading (a:5) still wins
   expect(blockTypeAt(t2, offsetOf(t2, pid("a", 0))!)).toBe("heading");
 });
+
+// ── ONE RESOLUTION PER DOC, NOT ONE PER CALL ───────────────────────────────────────────────────
+//
+// `attributesAt` used to re-resolve EVERY mark in the document on every call, and its callers ask
+// it once per block. `blockSpans` (tools/zettel-cli/src/reading.ts) is the one that hurt: on a
+// real 157-block record carrying 209 marks, that came to ~65,600 `resolveAnchor` calls -- 72ms of
+// a 120ms keystroke, measured on `meki` 2026-09-01. Two nested loops with the position lookup on
+// the inside, so the cost is O(blocks x marks) and a document degrades as it gains comments.
+//
+// The resolution is LOOP-INVARIANT: within one pass `doc` never changes, so all 157 calls resolve
+// the same marks to the same offsets.
+//
+// THIS GATE COUNTS, IT DOES NOT TIME. A duration gate on a hot path is a flake generator and tells
+// you nothing about why; the count is the defect stated directly. `offsetOf` is the store call
+// every `resolveAnchor` bottoms out in (doc.ts: `offsetOf = (doc, id) => doc.store.offsetOf(id)`),
+// so counting it counts the work.
+test("resolving a doc's marks happens once for the doc, not once per offset asked about", () => {
+  let d = applyOp(base, addMark(base, 0, 4, "bold", pid("a", 0), true));
+  d = applyOp(d, addMark(d, 1, 3, "italic", pid("a", 1), true));
+
+  // A SHALLOW COPY, NOT A PROXY. The store is frozen and `offsetOf` is a read-only own property,
+  // so a proxy's `get` trap is forbidden from returning anything but the real function.
+  let lookups = 0;
+  const real = d.store.offsetOf.bind(d.store);
+  const counting = {
+    ...d,
+    store: { ...d.store, offsetOf: (id: Parameters<typeof real>[0]) => { lookups += 1; return real(id); } },
+  } as typeof d;
+
+  // The SAME doc object throughout -- a fresh wrapper each time would be a different doc, and
+  // asking a different doc is exactly when re-resolution is correct.
+  expect(attributesAt(counting, 0)).toEqual({ bold: true });
+  expect(attributesAt(counting, 1)).toEqual({ bold: true, italic: true });
+  expect(attributesAt(counting, 2)).toEqual({ bold: true, italic: true });
+  expect(attributesAt(counting, 3)).toEqual({ bold: true });
+  const afterFour = lookups;
+
+  // Two marks, two anchors each. Anything above this means a later call re-resolved what the
+  // first already knew; four calls x two marks x two anchors = 16 is the shape of the defect.
+  expect(afterFour, "four questions about one unchanged doc must not resolve its marks four times")
+    .toBeLessThanOrEqual(4);
+
+  // And asking again costs nothing at all.
+  attributesAt(counting, 2);
+  expect(lookups, "a fifth question about the same doc must resolve nothing new").toBe(afterFour);
+});
+
+test("a doc that has actually changed is resolved afresh, not answered from the old one", () => {
+  const d1 = applyOp(base, addMark(base, 0, 2, "bold", pid("a", 0), true));
+  expect(attributesAt(d1, 3)).toEqual({});
+  // Same store lineage, new mark log: the memo must not answer this from d1's resolution.
+  const d2 = applyOp(d1, addMark(d1, 2, 4, "bold", pid("a", 1), true));
+  expect(attributesAt(d2, 3), "a new mark must be visible immediately").toEqual({ bold: true });
+});
