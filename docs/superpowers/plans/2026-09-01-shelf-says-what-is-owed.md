@@ -983,7 +983,14 @@ Directly after the `ARRANGEMENT` branch (which ends at line 1059):
             const reason = shelfStateFor({
               conversation,
               seatsHere,
-              active: newestActivity(doc.path),
+              // TWO SPELLINGS OF ABSENCE MEET HERE, AND THIS IS THE ONLY PLACE THEY DO.
+              // `newestActivity` returns `string | null` (serve.ts:345); `ShelfStateInput.active`
+              // is optional-undefined. Both mean the same thing -- the server has no observation
+              // of when this record last changed -- and rule 5 refuses to call a record "quiet"
+              // without one either way. Converted here rather than widened at the kernel, because
+              // a seam where two absences meet is exactly where somebody eventually types `!` to
+              // make a compiler error go away.
+              active: newestActivity(doc.path) ?? undefined,
               now: Date.now(),
             });
             return { record: doc.name, waiting: isWaiting(reason), reason };
@@ -1573,19 +1580,22 @@ node --import tsx --test test/version.test.ts
 
 Expected: PASS.
 
-- [ ] **Step 3: File rule 3's row on the board**
+- [ ] **Step 3: Verify rule 3's row is on the board**
 
-Per the board's own rule, **this lands on `main`, in its own commit** — a row that lives only on a feature branch is invisible to every other session. Append to `docs/task-board.md`:
+**Already filed** — row 94 landed on `main` on 2026-09-01, before Task 2 ran, because the board's whole purpose is visibility to other sessions and this anchor is explicitly shared with the Changes-digest milestone: a session could claim it while this slice is still mid-flight. This step is now a check, not a write.
+
+```bash
+cd /Users/juliankrispel/projects/zettel
+git log --oneline -- docs/task-board.md | head -3
+grep -c '^| 94 |' docs/task-board.md   # expect 1
+```
+
+For the record, the row as filed:
 
 ```markdown
 | 94 | **The reader-local read anchor — seat to last-seen-seq per record, stored outside the record.** *(Filed 2026-09-01 from the shelf-state slice, which shipped §4's table without rule 3 because this does not exist.)* Rule 3 of the shelf's state table ("`cc/codex` wrote 4 passages" — acts arrived since this reader last read this record) needs a durable, cross-record, reader-local anchor. What exists is browser-side and scoped to one open page (`tools/newsprint/web/changes.ts`, gated by `read-set-is-unwritable.papertest.ts`). It is the SAME anchor the Changes digest and the shelf's fresh-ink marks both need, so it wants its own slice and its own design rather than being grown under whichever feature reaches it first. **The constraint that must survive into that design:** a record this reader has never opened has no read-set, and "since you were last here" is meaningless when you were never here — such a record falls through to rule 4 or 5 and must NEVER render as "everything is new", which is the shape this failure takes if unread is derived by subtraction. Reading is not a write; the anchor never enters the record. | — | `docs/superpowers/specs/2026-08-31-shelf-state-design.md` §4 rule 3 · roadmap "Changes digest" milestone | — | **OPEN — unclaimed.** |
 ```
 
-```bash
-cd /Users/juliankrispel/projects/zettel
-git add docs/task-board.md
-git commit -m "board: row 94 — the reader-local read anchor, filed from the shelf-state slice"
-```
 
 - [ ] **Step 4: Full suite, both runners**
 
@@ -1597,19 +1607,27 @@ cd tools/zettel-cli; node --import tsx --test test/*.test.ts 2>&1 | tail -15
 
 Compare against the baseline recorded before Task 1. **Pre-existing reds vary by worker count** — a red you did not cause is not a red you must fix, but it must be *named* in the merge receipt, not waved past.
 
-- [ ] **Step 5: Look at it**
+- [ ] **Step 5: Look at it — on a scratch port, NOT the live daemon**
 
-The global install is a **frozen copy, not a symlink** — `node build.mjs` alone does not reach the running server.
+**Do not `npm i -g .` and do not `launchctl kickstart`.** That swaps the machine's running server onto an unmerged branch, and if the merge question is answered *no*, the live binary sits ahead of `main` until somebody remembers it. Installing is a post-merge act and belongs to Julian's runsheet, not to this task.
+
+Serve this worktree's own build on an OS-chosen port instead, against the same roots:
 
 ```bash
 cd /Users/juliankrispel/projects/zettel/.worktrees/shelf-says-owed/tools/zettel-cli
-node build.mjs; npm i -g .; launchctl kickstart -k gui/$(id -u)/com.zettel.serve
-curl -s http://127.0.0.1:9388/.well-known/zettel | grep build
+node --import tsx src/index.ts serve --port 0 --no-browser
 ```
 
-Confirm the live build stamp matches this branch **before trusting what the browser shows**. Then open the shelf and check: the band is there and holds ~9 records; `roadmap` is **not** in it; every row's second line is one sentence; a young record has no second line at all.
+`--port 0` asks the OS to pick (`zettel serve --help` documents it), so this cannot collide with the daemon on 9388. **A second read-only server over live records is safe by the house's own law** — reading never writes, and presence is ephemeral by design — so the live daemon can keep running throughout.
 
-Also confirm the two-phase promise with your own eyes — stop the sweeper mid-load (or point the page at a server whose state route 503s) and watch the list stay complete and navigable.
+The command prints the port it was given; open the shelf there and check:
+
+- the band exists and holds roughly **9** records, not 14;
+- **`roadmap` is NOT in the band** — it is the record ruling 1 turns on, and its presence would mean the involved clause was dropped;
+- every second line is one sentence, never two;
+- a young record with nothing open has no second line at all.
+
+Then confirm the two-phase promise with your own eyes: kill the sweeper child mid-load (`pkill -f state-sweeper-child`) and watch the list stay complete and navigable, with the refusal sentence shown rather than a shelf that looks like nothing is owed.
 
 - [ ] **Step 6: Commit and report**
 
@@ -1633,7 +1651,7 @@ git commit -m "chore(cli): this slice ships as 0.66.0"
 | §3 the predicate ("one derivation") | Task 1 `conversationOf`; Task 6 step 1's agreement gate, in ruling 1's subset form |
 | §4 rules 1, 2, 4, 5, 6 | Task 1 (precedence, one test per rule); Task 5 (the sentences) |
 | §4 rule 2 names the counterpart and counts the rest | Task 1's `counterpart`/`counterparts`; Task 5's `+N` test |
-| §4 rule 3 | **Deliberately absent — ruling 2.** Filed as board row 94 in Task 7 step 3. The kernel has no `unread` variant and Task 1 gates that it cannot be faked. |
+| §4 rule 3 | **Deliberately absent — ruling 2.** Filed as board row 94, landed on `main` 2026-09-01; Task 7 step 3 only verifies it. The guarantee is the **type** — `ShelfStateReason` has no `unread` variant and `ShelfStateInput` carries nothing one could be derived from — plus the header comment saying why. Task 1's `assert.notEqual(reason.rule, "unread")` records that intent in the suite but **cannot fail at runtime** and is not counted among the gates. |
 | §4 rule 5's date is the server's observation | Task 4 passes `newestActivity(doc.path)`; Task 1 refuses to call a record quiet without one |
 | §5 project/custody attribute | **Already shipped** as `.documents-row-root`. Verified in the tree, not assumed. Not in scope. |
 | §6 two phases, `GET /` unchanged | Task 4 (new route only); Task 6 step 3's "phase two cannot break phase one" test |
