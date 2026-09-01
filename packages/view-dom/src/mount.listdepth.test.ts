@@ -174,65 +174,35 @@ test("Tab inside an ordered list creates an ordered sub-list, not a bullet sub-l
   expect(effectiveInfo(handle.getDoc(), item2Info.parent as PositionId).type).toBe("ordered-list");
 });
 
-test("Tab joins an EXISTING sub-list instead of creating a second nested <ul>", () => {
+test("Enter before an item's sub-list puts the new sibling before that sub-list", () => {
   handle = mount(root, oneBlockDoc("a"));
-  buildTwoItemList(); // item1 "a", item2 "b"
+  buildTwoItemList();
 
-  // First, indent item2 under item1 -- item1 now has a sub-list containing item2.
   let items = root.querySelectorAll("li");
   selectIn(items[1]!, 1);
-  fireTab();
+  fireTab(); // a > b
 
-  // Add a THIRD item, sibling of item1 and item2 at the top level: caret at end
-  // of item2 (now nested), Enter creates item3 as item2's sibling (i.e. inside
-  // the sub-list, per the context-aware split). To get a top-level sibling of
-  // item1 instead, place caret at end of item1's OWN text ("a") and Enter.
-  const outerLi = root.querySelector("ul")!.children[0]!;
-  // outerLi's own text node is its first child.
-  const outerLiTextNode = outerLi.childNodes[0]! as Text;
-  const r = document.createRange();
-  r.setStart(outerLiTextNode, outerLiTextNode.data.length);
-  r.collapse(true);
+  const parent = root.querySelector("ul")!.children[0]!;
+  const ownText = parent.childNodes[0]! as Text;
+  const range = document.createRange();
+  range.setStart(ownText, ownText.data.length);
+  range.collapse(true);
   window.getSelection()!.removeAllRanges();
-  window.getSelection()!.addRange(r);
-  fireEnter(); // new item3, sibling of item1 (same top-level list)
+  window.getSelection()!.addRange(range);
+  fireEnter();
+
+  let outer = root.querySelector("ul")!;
+  expect(outer.children).toHaveLength(2);
+  expect(outer.children[0]!.querySelector("ul")).toBeNull();
+  expect(outer.children[1]!.firstElementChild?.tagName).toBe("BR");
+  expect(outer.children[1]!.querySelector("ul")?.textContent).toBe("b");
+  expect(outer.children[1]!.contains(window.getSelection()!.anchorNode)).toBe(true);
+
   fireInsertText("c");
 
-  // Sanity: item1's sub-list still has just item2 ("b"); item3 is a new
-  // top-level sibling of item1, NOT yet indented.
-  let outerUl = root.querySelector("ul")!;
-  expect(outerUl.children).toHaveLength(2); // item1, item3
-  const item1Li = outerUl.children[0]!;
-  const item3Li = outerUl.children[1]!;
-  expect(item3Li.textContent).toBe("c");
-  const innerUlBefore = item1Li.querySelector("ul");
-  expect(innerUlBefore).not.toBeNull();
-  expect(innerUlBefore!.children).toHaveLength(1);
-
-  // Now Tab item3 -- it should JOIN item1's existing sub-list (still ONE
-  // nested <ul>, now with two items), not create a second nested <ul>.
-  selectIn(item3Li, 1);
-  fireTab();
-
-  outerUl = root.querySelector("ul")!;
-  expect(outerUl.children).toHaveLength(1); // only item1 remains at top level
-  const finalOuterLi = outerUl.children[0]!;
-  const nestedUls = finalOuterLi.querySelectorAll("ul");
-  expect(nestedUls).toHaveLength(1); // ONE nested <ul>, not two
-  expect(nestedUls[0]!.children).toHaveLength(2);
-  // Join is a pure MARK change (indent) -- it does NOT physically relocate
-  // item3's run in the position stream, so sibling order within the joined
-  // sub-list follows PHYSICAL/document order, not join order. item3 was
-  // spliced in physically right after item1's own text ("a"), i.e. BEFORE
-  // the sub-list marker and item2 ("b") -- so item3 ("c") sorts first, item2
-  // ("b") second. (This physical adjacency -- item3 immediately following
-  // item1 with nothing else between -- is also exactly what makes
-  // `doc.store.blockAt(bi.off - 1)` resolve to item1, not item2, letting the
-  // join succeed at all: a top-level item physically positioned AFTER
-  // item2's own content instead would find item2 -- a different effective
-  // parent -- as its "previous block" and bail.)
-  expect(nestedUls[0]!.children[0]!.textContent).toBe("c");
-  expect(nestedUls[0]!.children[1]!.textContent).toBe("b");
+  outer = root.querySelector("ul")!;
+  expect(outer.children[1]!.textContent).toBe("cb");
+  expect(outer.children[1]!.querySelector("ul")?.textContent).toBe("b");
 });
 
 test("Tab on the FIRST item of a list bails (no previous sibling to indent under)", () => {

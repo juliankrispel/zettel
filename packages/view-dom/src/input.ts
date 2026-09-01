@@ -19,6 +19,8 @@ import type { Span } from "./hidden-span.js";
 //    (a same-type sibling; today always {type:"list-item", parent:<the
 //    list's marker id>}, but left general rather than a boolean so a future
 //    nested-list-type could reuse this without changing the shape again).
+//    `adopt`, when present, reparents the current item's direct children onto
+//    that new sibling, so splitting before a sub-list keeps document order.
 //  - `emptyExit` set: the current block is an EMPTY list-item -- planEdit
 //    does NOT insert a marker at all; instead it turns `emptyExit.markerId`
 //    itself into a root paragraph (turnInto + indent), exiting the list.
@@ -48,7 +50,7 @@ export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
   | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling }
   | { kind: "delete"; lo: number; hi: number }
-  | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
+  | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; adopt?: readonly PositionId[]; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
   | { kind: "mark"; markType: ToggleMark | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every
@@ -202,12 +204,17 @@ export const planEdit = (
       // Non-empty list-item -> a new SAME-TYPE sibling marker (fields, not
       // marks -- segment.ts reads markerType/parent straight off the run);
       // any other block (no `sibling`, incl. intentOf's bare split output)
-      // -> the original, unchanged plain-paragraph split.
+      // -> the original, unchanged plain-paragraph split. Direct child blocks
+      // follow the new sibling when `adopt` is present.
+      const newMarkerId = alloc.alloc(1)[0]!;
       const newMarker = intent.sibling
-        ? marker(alloc.alloc(1)[0]!, intent.sibling.type, {}, intent.sibling.parent)
-        : marker(alloc.alloc(1)[0]!, "paragraph");
-      if (carved) return { txn: tx(meta, ...carvedOps([newMarker])), caretAfter: lo + 1 };
-      return { txn: tx(meta, spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)), caretAfter: lo + 1 };
+        ? marker(newMarkerId, intent.sibling.type, {}, intent.sibling.parent)
+        : marker(newMarkerId, "paragraph");
+      const ops = carved
+        ? carvedOps([newMarker])
+        : [spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)];
+      for (const child of intent.adopt ?? []) ops.push(indent(doc, child, newMarkerId, alloc.alloc(1)[0]!));
+      return { txn: tx(meta, ...ops), caretAfter: lo + 1 };
     }
     case "mark": {
       if (del === 0) return null; // collapsed selection -> no-op, caller bails

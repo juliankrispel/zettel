@@ -3369,7 +3369,7 @@ export const mount = (
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
-            : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+            : { ...intent, sibling: { type: "list-item", parent: bi.parent }, adopt: childBlocksOf(bi.markerId) };
         } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
           if (isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
           else if (quoteFold) intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };

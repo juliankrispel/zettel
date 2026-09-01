@@ -83,6 +83,10 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     // above) -- bottoming out at a leaf (no child blocks) via the own-inline
     // -sum path below.
     const childBlocks = Array.from(el.children).filter((c) => map.blocks.has(c as HTMLElement)) as HTMLElement[];
+    // An empty list-item can also own a sub-list. Its leading <br> is the item's
+    // own editable line, so a caret before/after that filler belongs to this item,
+    // not to the first nested child.
+    if (entry.inlines.length === 0 && el.firstElementChild?.tagName === "BR" && domOffset <= 1) return start;
     if (childBlocks.length > 0 && entry.inlines.length === 0) {
       if (domOffset < childBlocks.length) return domPointToOffset(doc, map, childBlocks[domOffset]!, 0);
       const last = childBlocks[childBlocks.length - 1]!;
@@ -173,9 +177,10 @@ export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { no
     // detached text node here would not be a usable Selection endpoint and
     // would break the round-trip contract.
     //
-    // Container boundary: descend to the deepest first-descendant leaf and
-    // land on its text node (browsers want a text-addressed caret; a bare
-    // container element is a poor endpoint).
+    // An own filler is already a real caret line, even when child blocks follow it.
+    if (el.firstElementChild?.tagName === "BR") return { node: el, offset: 0 };
+    // Container boundary: descend to the deepest first-descendant leaf and land
+    // on its text node (a bare container element is a poor endpoint).
     let cur: HTMLElement = el;
     for (;;) {
       const firstChild = Array.from(cur.children).find((c) => map.blocks.has(c as HTMLElement)) as HTMLElement | undefined;

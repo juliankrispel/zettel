@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.56.1
+
+- Pressing Enter at the end of a list item before its nested sub-list now inserts the new item
+  before that sub-list. The sub-list follows the new item, and the caret stays on the new item's
+  blank line instead of typing into its first nested child.
+
 ## 0.56.0 — a runner that re-fires, a session registry with no writer yet, and the door that carries what is owed
 
 - **Every seat-bearing MCP tool now tells a seat what it owes the moment it acts, not before.**

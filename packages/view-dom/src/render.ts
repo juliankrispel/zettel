@@ -443,7 +443,7 @@ const islandRenderCtx: IslandRenderCtx = {
 const islandPropsSeen = new WeakMap<HTMLElement, string>();
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
-// caret-filler <br> when the block is a childless leaf with no own text. Returns the
+// caret-filler <br> when the block has no editable line of its own. Returns the
 // (node,len) capture read into the block's OffsetMap entry. Shared by render.ts's create path
 // and reconcile.ts's patch path so the OffsetMap shape is identical regardless of which one
 // built it.
@@ -597,7 +597,7 @@ export const captureInline = (
   // among `b.inline`, e.g. removed) is genuinely gone — remove its shell from the DOM.
   if (existingIslands) for (const [key, tableEl] of existingIslands) if (!usedIslandKeys.has(key)) tableEl.remove();
 
-  // Caret filler for a leaf block the caret would otherwise have nowhere to sit in.
+  // Caret filler for a block whose own line the caret could not otherwise occupy.
   // Two cases, one reason — a line with no box is a line no caret can occupy:
   //   - no text at all (the empty block), and
   //   - text ENDING in a newline. A trailing "\n" in a `white-space: pre-wrap` block
@@ -606,10 +606,12 @@ export const captureInline = (
   //     the new line. Measured in real Chromium (M2.5 Task 10): typing "one", Enter, "two"
   //     inside a fence produced "onetwo\n". jsdom cannot see this — it has no layout —
   //     which is exactly why that gate runs in a browser.
-  // A container (has children) still gets no filler: a real child block element exists
-  // for the caret to land on.
+  // A container (has children) usually gets no filler: a real child block element exists
+  // for the caret to land on. A list-item is the exception because it can own both inline
+  // text and a sub-list; without a line of its own, a caret at its content start falls into
+  // the first child item and typing edits that child instead.
   const endsWithNewline = lastText.endsWith("\n");
-  const needsBr = (!anyText || endsWithNewline) && b.children.length === 0;
+  const needsBr = (!anyText || endsWithNewline) && (b.children.length === 0 || b.blockType === "list-item");
   if (needsBr) el.appendChild(existing?.br ?? document.createElement("br"));
   else if (existing?.br) existing.br.remove();
 

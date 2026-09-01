@@ -435,7 +435,8 @@ test("a container block's blockType change preserves descendant block element id
   // The container's own tag changed, so its identity loss is legitimate.
   expect(newContainerEl).not.toBe(containerEl);
   // But the untouched child block element must be REUSED (moved), not recreated.
-  expect(newContainerEl.children[0]!).toBe(childEl);
+  expect(newContainerEl.firstElementChild?.tagName).toBe("BR");
+  expect(childEl.parentElement).toBe(newContainerEl);
   expect(childEl.childNodes[0]!).toBe(childTextNode);
   expect(childEl.textContent).toBe("hi");
   expect(newMap.blocks.get(childEl as HTMLElement)).toBeDefined();

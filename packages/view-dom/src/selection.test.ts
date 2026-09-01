@@ -483,7 +483,7 @@ test("empty item: a list-item with no own text (marker only, <br> filler) resolv
   expect(root.contains(point.node)).toBe(true);
 });
 
-test("nested list: a list-item with NO own text but a nested list child descends through to the deepest leaf's start, and round-trips", () => {
+test("nested list: a list-item with no own text keeps its caret on its own filler line", () => {
   // outer list -> list-item (no own text) -> nested list -> list-item -> text "deep"
   const d = doc(
     marker(pid("j", 0), "list"),
@@ -494,16 +494,18 @@ test("nested list: a list-item with NO own text but a nested list child descends
   const { root, map } = render(d, project(d));
   const outerUl = root.children[0] as HTMLElement;
   const outerLi = outerUl.children[0] as HTMLElement;
-  const innerUl = outerLi.children[0] as HTMLElement;
+  const innerUl = outerLi.querySelector("ul")!;
   const innerLi = innerUl.children[0] as HTMLElement;
   const innerLiText = innerLi.childNodes[0]!;
+  expect(outerLi.firstElementChild?.tagName).toBe("BR");
   expect(innerLiText.textContent).toBe("deep");
 
   const offset = domPointToOffset(d, map, outerUl, 0);
-  expect(offset).toBe(domPointToOffset(d, map, innerLiText, 0));
+  expect(offset).toBe(domPointToOffset(d, map, outerLi, 0));
+  expect(offset).not.toBe(domPointToOffset(d, map, innerLiText, 0));
 
   const point = offsetToDomPoint(d, map, offset);
-  expect(point.node).toBe(innerLiText);
+  expect(point.node).toBe(outerLi);
   expect(point.offset).toBe(0);
 });
 
