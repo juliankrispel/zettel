@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { decideWake, type Wake } from "./decide.ts";
+import { writabilityNotice } from "./writability.ts";
 import { listTxnFiles, startFeed, type Feed } from "./seen.ts";
 import { createQueue } from "./queue.ts";
 import { fetchRoster, routeWake, type RosterRead } from "./dispatch.ts";
@@ -68,6 +69,13 @@ export interface WatchOpts {
   readonly json?: boolean;
   /** Where the JSON stream goes. Injected so a test never has to monkey-patch stdout. */
   readonly emit?: (line: string) => void;
+  /**
+   * Keystore root for the writability notice. Injected so a test can be hermetic: the default
+   * reads the developer's REAL keystore, which would make "is this seat granted" depend on
+   * whatever happens to be in `~/.local/share/zettel/keys` on the machine running the suite.
+   * Read-only either way — the notice never mints (see writability.ts).
+   */
+  readonly keysRoot?: string;
   /** One-shot mode for agents: called with the first wake, then the watcher stops. */
   readonly onNext?: (wake: Wake) => void;
   /**
@@ -573,8 +581,14 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
     const roster = await rosterOf(butler);
     const route = routeWake(self, roster, wakes);
     if (route.kind === "await") await opts?.onWakes?.(wakes);
+    // WARN, NEVER SWALLOW. Computed once per dispatched batch (not per file event), and only
+    // ever ADDED to the output: a seat that cannot write to this record still gets its mention,
+    // because a mention that disappears because the recipient was not provisioned is the failure
+    // this whole verb exists to prevent. See writability.ts for why this is not in decide.ts.
+    const cannotWrite = writabilityNotice(docDir, self, opts?.keysRoot === undefined ? undefined : { keysRoot: opts.keysRoot });
     if (!emitJson) {
       log(route.line);
+      if (cannotWrite !== null) log(cannotWrite);
       return;
     }
     // ONE OBJECT PER LINE, and the prose line rides inside it rather than being replaced: the
@@ -591,6 +605,9 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
       // from the beginning of the record, which is the wrong answer confidently given.
       ...(seqs.length === 0 ? {} : { seq: Math.max(...seqs) }),
       line: route.line,
+      // Absent when the seat CAN write, so a reader tests presence rather than comparing against
+      // a sentinel — and an older consumer that never looks for the field is unaffected.
+      ...(cannotWrite === null ? {} : { cannotWrite }),
     }));
   };
 

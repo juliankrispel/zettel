@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.64.0 — The doorbell says whether you can answer
+
+- `zettel watch` now tells you when the seat it holds cannot write to the record it is watching.
+  A signed record only accepts writes from a seat whose key is granted in its trust chain, and
+  until now the doorbell delivered the mention without ever asking that question — so a seat could
+  be summoned, compose an answer, and discover at the door that nothing it could run would land it.
+  The wake still arrives: a mention that vanishes because its recipient was unprovisioned is the
+  failure this verb exists to prevent. The notice rides beside it, naming the grant and the door,
+  and appears as `cannotWrite` in `--json` output (absent when the seat can write, so older
+  consumers are unaffected).
+- The notice asks the door's own question — *is this key authorized in this record* — rather than
+  the weaker one the other wake path asks, *does a key exist on this host*. A seat whose key was
+  minted but never granted passes the second and is refused by the first.
+
 ## 0.63.0 — Name the door, not the product
 
 - A signed record's write refusal now hands you somewhere to go. It used to read *"write through
