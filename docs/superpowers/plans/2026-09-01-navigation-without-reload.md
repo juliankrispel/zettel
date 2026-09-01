@@ -551,14 +551,28 @@ git commit -m "feat(newsprint): a plain click swaps the record, it does not relo
 - [ ] **Step 1: Write the failing test**
 
 ```ts
-test("a navigation swaps the record and leaves the page standing", async () => {
+// WHAT A UNIT TEST CAN HONESTLY ASSERT. An earlier draft of this compared a page-lifetime object
+// to itself -- `expect(pageFurniture).toBe(pageFurniture)` -- which cannot fail and therefore
+// proves nothing while reading as covered. The navigator's side of "does not reload" is that it
+// never asks the browser to leave, so the browser is a FAKE here and the assertion is on it.
+test("a navigation swaps the record and never asks the browser to leave", async () => {
+  const left: string[] = [];
+  const fakeBrowser = {
+    location: {
+      href: "http://x/meki/?as=julian",
+      get hash() { return ""; },
+      assign: (url: string) => { left.push(url); },
+    },
+    history: { pushState: () => {}, back: () => {} },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  } as unknown as Window;
+
   const built: object[] = [];
   let mounted = "meki";
-  // Two page-lifetime objects and one per-record object, so the assertion can tell them apart.
-  const pageFurniture = {};
   let recordSession = {};
   const nav = createRecordNavigator({
-    browser: window,
+    browser: fakeBrowser,
     mounted: () => mounted,
     go: async (name) => { mounted = name; recordSession = {}; built.push(recordSession); },
     restorePassage: () => {},
@@ -569,11 +583,10 @@ test("a navigation swaps the record and leaves the page standing", async () => {
   nav.clicked(new MouseEvent("click", { button: 0, cancelable: true }), "margin");
   await Promise.resolve();
 
-  expect(mounted).toBe("margin");
-  expect(recordSession, "the record session is rebuilt").not.toBe(sessionBefore);
-  expect(pageFurniture, "the page furniture is the SAME object -- a reload would replace it")
-    .toBe(pageFurniture);
+  expect(mounted, "the record swapped").toBe("margin");
+  expect(recordSession, "and its session was rebuilt").not.toBe(sessionBefore);
   expect(built.length, "exactly one new session, not one per listener").toBe(1);
+  expect(left, "a reload was never requested -- this is the whole claim of the slice").toEqual([]);
   nav.destroy();
 });
 ```
