@@ -63,14 +63,50 @@ export const isLiveClaim = (op: MarkOp, retired: ReadonlySet<string>): boolean =
   return !retired.has(serializePositionId(op.id));
 };
 
-export const attributesAt = (doc: Doc, offset: number): Attrs => {
+/** One live claim with its anchors already turned into offsets, for a doc that is not changing. */
+interface ResolvedClaim { readonly op: MarkOp; readonly start: number; readonly end: number }
+
+// ── THE MEMO ───────────────────────────────────────────────────────────────────────────────────
+//
+// ONE RESOLUTION PER DOC, NOT ONE PER CALL. `attributesAt` used to re-resolve every mark in the
+// document on every call, and its callers ask it once per block: `blockSpans`
+// (tools/zettel-cli/src/reading.ts) reads a block's effective parent that way, so reading a
+// 157-block record carrying 209 marks cost ~65,600 `resolveAnchor` calls -- two nested loops with
+// the position lookup on the inside, O(blocks x marks), degrading as a document gains comments.
+// Measured on `meki` 2026-09-01: 72ms of a 120ms keystroke, and 70.8ms -> 1.4ms once hoisted,
+// answers byte-identical.
+//
+// Keyed on the `(store, markOps)` PAIR by identity, exactly as `tools/zettel-cli/src/reading.ts`
+// keys `readingsMemo` and for the same reason: every op returns a new `{store, markOps}` object,
+// so a doc that has changed is never the doc that was cached. BOTH halves are load-bearing here.
+// The store alone is not enough -- `mark --set` changes the mark log with no splice at all, and
+// this is the function that reads it. `markOps` alone is not enough either: an anchor resolves
+// through the store, so a splice moves these offsets while the mark log stands still.
+//
+// A WeakMap rather than a sized cache: entries die with the docs that own them, so probe docs
+// cost nothing and there is no capacity number to tune.
+const resolvedMarksMemo = new WeakMap<object, {
+  readonly markOps: readonly MarkOp[];
+  readonly claims: readonly ResolvedClaim[];
+}>();
+
+const resolvedClaims = (doc: Doc): readonly ResolvedClaim[] => {
+  const cached = resolvedMarksMemo.get(doc.store);
+  if (cached !== undefined && cached.markOps === doc.markOps) return cached.claims;
   const retired = retiredSet(doc.markOps);
-  const winner = new Map<string, MarkOp>();
+  const claims: ResolvedClaim[] = [];
   for (const op of doc.markOps) {
     if (!isLiveClaim(op, retired)) continue; // ADR 019: retired by name, or a retirement itself
-    const s = resolveAnchor(doc, op.start);
-    const e = resolveAnchor(doc, op.end);
-    if (offset < s || offset >= e) continue; // half-open [s, e)
+    claims.push({ op, start: resolveAnchor(doc, op.start), end: resolveAnchor(doc, op.end) });
+  }
+  resolvedMarksMemo.set(doc.store, { markOps: doc.markOps, claims });
+  return claims;
+};
+
+export const attributesAt = (doc: Doc, offset: number): Attrs => {
+  const winner = new Map<string, MarkOp>();
+  for (const { op, start, end } of resolvedClaims(doc)) {
+    if (offset < start || offset >= end) continue; // half-open [start, end)
     const cur = winner.get(op.type);
     if (cur === undefined || pidCompare(op.id, cur.id) > 0) winner.set(op.type, op);
   }
