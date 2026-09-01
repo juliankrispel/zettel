@@ -212,6 +212,12 @@ test("a pop onto an entry that names no record restores nothing", () => {
   h.nav.destroy();
 });
 
+// WHAT A UNIT TEST CAN HONESTLY ASSERT. An earlier draft of this compared a page-lifetime object
+// to itself -- `expect(pageFurniture).toBe(pageFurniture)` -- which cannot fail and therefore
+// proves nothing while reading as covered. The navigator's side of "does not reload" is that it
+// never asks the browser to leave, so the browser is a FAKE here and the assertion is on it.
+// A spy-or-throw proof fails under jsdom's unimplemented navigation for reasons unrelated to the
+// assertion; this fake makes the failure mean what it says.
 test("a navigation swaps the record and never asks the browser to leave", async () => {
   const left: string[] = [];
   const fakeBrowser = {
