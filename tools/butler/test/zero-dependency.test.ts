@@ -15,7 +15,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 //
 // CLASSIFIED BY DESTINATION, NOT BY SPELLING, and that distinction is the whole gate. An earlier
 // draft of this file failed a specifier only if the STRING began with `@zettel/` -- while
-// `server.ts`, three lines from the top, reaches `packages/marginalia/src/mentions.ts` by
+// `server.ts`, in its first ten lines, reaches `packages/marginalia/src/mentions.ts` by
 // relative path. That is the house dialect in this tree, which makes the relative form the
 // LIKELY bypass rather than the exotic one: a future `loadDoc` smuggled in as
 // `../../../packages/collaboration/src/doc-io.ts` would have sailed straight through a gate whose

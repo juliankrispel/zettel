@@ -205,9 +205,9 @@ const arrangedHeadingId = (group: ArrangedGroup, index: number): string =>
  * server has already said this name IS a record on this shelf; the only thing missing is a
  * `ShelfDocument` to draw, and that goes missing for reasons that say nothing about the record.
  * Both fetches start in the same tick, so on a first open the arrangement can settle while `docs`
- * is still `[]` -- and if `GET /` failed outright, `docs` stays `[]` for good. Printing "no such
- * record" in either case contradicts the server about a record it just resolved, under an error
- * sentence that has already told the reader the list is the thing that is missing.
+ * is still `[]` -- and if `GET /` failed outright, `docs` stays `[]` for that whole open. Printing
+ * "no such record" in either case contradicts the server about a record it just resolved, under
+ * an error sentence that has already told the reader the list is the thing that is missing.
  *
  * So this arm says the record's name and stops. Say nothing rather than something false.
  */
