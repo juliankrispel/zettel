@@ -3,9 +3,12 @@
 // `epochsOf` (packages/collaboration/src/epochs.ts) folds the record's own clear fields and never
 // touches a key; this module is the only place a private key meets a wrap.
 //
-// Nothing here reads a document. It reads transaction ENVELOPES (clear fields) and the keystore,
-// and answers two questions: which epoch keys does seat X hold, and can this terminal read this
-// record at all. `read-record.ts` is the only caller that turns those answers into a reading.
+// Nothing here PROJECTS a document. It reads transaction ENVELOPES (clear fields), the record
+// directory's bytes, and the keystore, and answers three questions: which epoch keys does seat X
+// hold, can this terminal read this record at all, and what does each file look like unsealed.
+// `read-record.ts` is the only caller that turns the first two into a projected reading; the
+// unsealed VIEWS at the foot of this file are bytes for surfaces that fold for themselves, and
+// the one document they ever construct is the EMPTY one that stands for a base they cannot open.
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize, type Op } from "@zettel/model";
 import {
@@ -256,6 +259,10 @@ const baseViewOf = (baseJson: string, ring: ReadonlyMap<string, Buffer>, salt: s
   return unsealBaseContent({ epochKey, recordSalt: salt, sealedBaseJson: baseJson });
 };
 
+/** What a reader says when the bytes are sealed and nothing in the record can say under what. */
+export const SEALED_WITHOUT_SALT =
+  "epoch-keys: sealed record without a salt — refusing to hand ciphertext back as a view";
+
 export interface RecordViews {
   readonly baseJson: string;
   readonly txns: readonly TxnFile[];
@@ -276,11 +283,22 @@ export interface RecordViews {
 export const viewsOf = (dir: string, keysRoot: string, warn: Warn = console.warn): RecordViews | null => {
   const { baseJson, txns } = readDir(dir);
   const cls = classifyRecord(txns);
-  if (cls.kind !== "signed" || cls.regime !== "sealed" || cls.salt === null) return { baseJson, txns };
-  const salt = cls.salt;
-  const seats = seatsWithKeys(cls, keysRoot);
+  const sealed = cls.kind === "signed" && cls.regime === "sealed" ? cls : null;
+  if (sealed === null || sealed.salt === null) {
+    // Nothing sealed: the record's own files ARE the view. But a SEALED BASE sitting on disk with
+    // no salt to derive from is ciphertext this reader cannot open, and handing it back as "the
+    // view" would be a substitution dressed as a reading (house law: absence refuses). Two ways
+    // in: a sealed record whose founding transaction is tampered or missing, so the fold reports
+    // no regime and no salt at all; and a `salt: null` on a sealed classification, which
+    // `isFoundingSelfGrant` makes unconstructible and which would therefore be a defect, not a
+    // regime. Both refuse in the same sentence rather than one refusing and one lying.
+    if (parseSealedBase(baseJson) !== null) throw new Error(SEALED_WITHOUT_SALT);
+    return { baseJson, txns };
+  }
+  const salt = sealed.salt;
+  const seats = seatsWithKeys(sealed, keysRoot);
   if (seats.length === 0) return null;
-  const ring = ringOver(seats, cls, salt, txns, keysRoot, warn);
+  const ring = ringOver(seats, sealed, salt, txns, keysRoot, warn);
   return {
     baseJson: baseViewOf(baseJson, ring, salt),
     // A non-tv:2 file inside a sealed record is regime landfill the fold already quarantines

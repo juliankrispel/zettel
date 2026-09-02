@@ -1,17 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
 import {
-  classifyRecord, docDigest, loadDoc, parseAnyTxn, parseSealedBase, unsealBase,
-  PLAINTEXT_EXPORT_SENTENCE,
+  Client, classifyRecord, docDigest, loadDoc, parseAnyTxn, parseSealedBase, sealContent,
+  sealedHalfOf, signSealedTxnFile, unsealBase, PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
 import { custodyHandlers, defaultHeldRoot } from "../src/custody.ts";
-import { readDir } from "../src/doc-io.ts";
+import { readDir, writeTxn } from "../src/doc-io.ts";
 import { keyFor } from "../src/keystore.ts";
-import { heldEpochsFor } from "../src/epoch-keys.ts";
+import { heldEpochsFor, SEALED_WITHOUT_SALT } from "../src/epoch-keys.ts";
 import { readRecord } from "../src/read-record.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
@@ -346,4 +346,65 @@ test("a plaintext export refuses when this terminal holds no key", () => {
   const dest = join(tmp("custody-plain-nokey-dest-"), "thesis.zettel");
   assert.throws(() => keyless.exportTo(dir, dest, { clear: true }), new RegExp("holds no key for any of its seats"));
   assert.ok(!existsSync(dest), "the refused export planted nothing");
+});
+
+test("a DAMAGED sealed record still exports: the byte proof needs neither a key nor a live chain", () => {
+  const held = tmp("custody-damaged-export-");
+  const keysRoot = tmp("custody-damaged-export-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  custody.birth("thesis", "julian");
+  const dir = join(held, "thesis.zettel");
+
+  // Grow the record by one sealed transaction, by hand: the doors do not seal until task 10, and
+  // a one-file record whose only file is deleted classifies "unsigned" (nothing left to fold)
+  // rather than "malformed-signed" — which is the class this test is about.
+  const born = readDir(dir);
+  const foundingName = born.txns[0]!.name;
+  const founding = parseAnyTxn(born.txns[0]!.json);
+  if (founding.tv !== 2) throw new Error("expected a sealed birth");
+  const salt = founding.mint!.salt!;
+  const epochKey = heldEpochsFor(born.txns, "julian", keysRoot).get(foundingName)!;
+  const seatKey = keyFor("julian", keysRoot);
+  const minted = new Client("julian", serialize(emptyDocOf()), []).append("a second line", "test/custody", 0);
+  const mintedEnv = parseAnyTxn(minted.json);
+  if (mintedEnv.tv !== 0) throw new Error("expected a tv:0 mint");
+  writeTxn(dir, signSealedTxnFile(
+    {
+      name: minted.name,
+      sealed: {
+        epoch: foundingName,
+        enc: sealContent({
+          epochKey, recordSalt: salt, epochName: foundingName, fileName: minted.name,
+          plaintext: sealedHalfOf({ meta: mintedEnv.meta, ops: mintedEnv.ops }),
+        }),
+      },
+    },
+    { agent: "julian", range: mintedEnv.range, seq: mintedEnv.seq, key: seatKey.publicKey },
+    seatKey.privateKeyPem,
+  ));
+
+  // THE DAMAGE: the founding transaction is gone. The record now has no regime and no salt --
+  // and a sealed base.json sitting on disk regardless.
+  rmSync(join(dir, "txns", foundingName));
+  assert.equal(classifyRecord(readDir(dir).txns).kind, "malformed-signed", "setup: a tampered birth");
+  assert.notEqual(parseSealedBase(readDir(dir).baseJson), null, "setup: the base is still sealed");
+
+  // The export still lands, and is still PROVED -- by bytes, which need no key and no chain. Under
+  // a classification-keyed predicate this fell into the doc-digest branch, which builds no
+  // unsealer and hands loadDoc a sealed base: a throw instead of a proof, on the one path this
+  // module exists to preserve evidence for.
+  const dest = join(tmp("custody-damaged-export-dest-"), "thesis.zettel");
+  const receipt = custody.exportTo(dir, dest);
+  assert.equal(receipt.txns, 1);
+  assert.equal(receipt.plaintext, undefined);
+  assert.match(receipt.digest, /^sha256:/);
+  const a = readDir(dir); const b = readDir(dest);
+  assert.equal(a.baseJson, b.baseJson);
+  assert.deepEqual(a.txns, b.txns);
+
+  // And a PLAINTEXT export of the same damage refuses rather than writing ciphertext under a
+  // receipt that calls it a reading: there is no salt left to unseal anything with.
+  const plainDest = join(tmp("custody-damaged-plain-dest-"), "thesis.zettel");
+  assert.throws(() => custody.exportTo(dir, plainDest, { clear: true }), new RegExp(SEALED_WITHOUT_SALT));
+  assert.ok(!existsSync(plainDest), "the refused export planted nothing");
 });

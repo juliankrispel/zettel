@@ -2716,6 +2716,16 @@ test("zettel_export_record: `clear: true` writes the reading and says so; the de
   assert.equal((JSON.parse(exported.txns[0]!.json) as { tv: unknown }).tv, 1);
   assert.notEqual(classifyRecord(exported.txns).kind, "signed", "a reading is not a chain");
 
+  // A regime is never guessed at on the way OUT either: a non-boolean refuses by name, and the
+  // destination stays untouched, so a caller who typed `"yes"` does not find a half-artifact whose
+  // regime nobody can name.
+  const guessedDest = join(tmp("tools-export-guessed-dest-"), "thesis.zettel");
+  await assert.rejects(
+    toolNamed(tools, "zettel_export_record").call({ record: "thesis", dest: guessedDest, clear: "yes" }, ctx),
+    /clear must be a boolean/,
+  );
+  assert.ok(!existsSync(guessedDest), "the refused flag wrote nothing");
+
   const sealedDest = join(tmp("tools-export-sealed-dest-"), "thesis.zettel");
   const snapshot = JSON.parse(await toolNamed(tools, "zettel_export_record").call(
     { record: "thesis", dest: sealedDest }, ctx)) as { plaintext?: true; note?: string };

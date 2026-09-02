@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
 import {
   Client, classifyRecord, clearEnvelopeOf, docDigest, mintEpochKey, mintRecordSalt, noKeyToReadSentence,
-  parseAnyTxn, sealBase, sealContent, sealedHalfOf, signSealedTxnFile, signTxnFile, wrapEpochKey,
+  parseAnyTxn, parseSealedBase, sealBase, sealContent, sealedHalfOf, signSealedTxnFile,
+  signTxnFile, wrapEpochKey,
   PLAINTEXT_EXPORT_SENTENCE, type TxnFile,
 } from "@zettel/collaboration";
 import { isMintableSeat, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
@@ -27,7 +28,7 @@ import { viewsOf } from "./epoch-keys.ts";
 // clear), `unsigned` (tv:0). There is no verb that changes one into another — sealing an existing
 // clear record means export and re-create, the same law as signing.
 export type BirthRegime = "sealed" | "clear" | "unsigned";
-//
+
 // `keyPath`/`keyNote` are present only for a SIGNED birth (spec §5) — the key-loss sentence,
 // named at birth so a caller can surface it where the user will actually read it: "your key
 // lives at <path>; if you lose it and you're the only member, this record becomes read-only."
@@ -236,7 +237,15 @@ export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: s
 
     const held = readDir(dir);
     const cls = classifyRecord(held.txns);
-    const sealed = cls.kind === "signed" && cls.regime === "sealed";
+    // SEALED IS AN ON-DISK FACT FIRST, A CLASSIFICATION SECOND. A sealed record whose founding
+    // transaction is tampered or missing classifies `malformed-signed` — no regime, no salt — and
+    // keying the proof on the classification alone would drop exactly that record into the
+    // doc-digest branch, which builds no unsealer and hands `loadDoc` a sealed base. That is the
+    // damaged-record path this module preserves copies FOR, so it is the last place to lose the
+    // proof. `parseSealedBase` reads the bytes that are actually there, and the byte proof below
+    // needs neither a key nor a live chain to run.
+    const sealed = parseSealedBase(held.baseJson) !== null
+      || (cls.kind === "signed" && cls.regime === "sealed");
 
     // A PLAINTEXT EXPORT IS A READING, NOT A RECORD (spec §8.3). It is written from the unsealed
     // VIEWS, not copied: base as plaintext, each transaction as its `tv:1` shape with no `sig`.

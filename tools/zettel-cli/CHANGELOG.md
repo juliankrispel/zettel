@@ -25,9 +25,12 @@ now does what its help already said — visible bug fixes included. When in doub
   own bytes, sealed ones included.
 - `zettel_share` takes no regime flag: it shares whatever the record was born under, and its
   receipt now names that regime.
-- Exporting a sealed record no longer needs a key. The copy is proved by byte equality of every
-  file plus transaction count, so a host can export a record it holds but cannot read; a clear or
-  unsigned record is still proved by replaying both sides and comparing document digests.
+- Exporting a sealed record no longer needs a key, **or a live chain**. The copy is proved by byte
+  equality of every file plus transaction count, so a host can export a record it holds but cannot
+  read — and a record whose founding transaction is tampered or missing exports under that same
+  proof rather than failing on a base it cannot open. A clear or unsigned record is still proved by
+  replaying both sides and comparing document digests. A plaintext export of such a damaged record
+  refuses instead: there is no salt left to unseal anything with.
 
 ## 0.68.0
 
