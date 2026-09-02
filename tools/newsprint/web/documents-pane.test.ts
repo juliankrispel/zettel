@@ -115,6 +115,7 @@ const stateOf = (over: Partial<DocumentsPaneState> = {}): DocumentsPaneState => 
   ...(over.stateError === undefined ? {} : { stateError: over.stateError }),
   ...(over.now === undefined ? {} : { now: over.now }),
   ...(over.onNavigate === undefined ? {} : { onNavigate: over.onNavigate }),
+  ...(over.find === undefined ? {} : { find: over.find }),
 });
 
 /** A left pane with something already in it, because that is what the real one has. */
@@ -242,10 +243,18 @@ describe("the rows", () => {
     expect(foot).not.toContain("fixture");
   });
 
-  test("the drawer uses the same back-title header grammar as the rest of Newsprint", () => {
+  // NO HEADER (spec 2026-09-02 §2.10). The masthead's button already names and opens this pane;
+  // the back arrow duplicated Escape and that button. The title stays for the OUTLINE only.
+  test("the drawer has no header and no back button, and keeps its title for the outline", () => {
     const { host } = paint();
-    expect(host.querySelector(".documents-back")?.getAttribute("aria-label")).toBe("Back to contents");
-    expect(host.querySelector(".documents-title")?.textContent).toBe("Documents");
+    expect(host.querySelector(".documents-back")).toBeNull();
+    expect(host.querySelector(".documents-header")).toBeNull();
+    const title = host.querySelector(".documents-title");
+    expect(title?.tagName).toBe("H2");
+    expect(title?.textContent).toBe("Documents");
+    // And no search row at rest: Quick Find is asked for with ⌘P, not offered above every list.
+    expect(host.querySelector(".documents-query")).toBeNull();
+    expect(host.querySelector(".documents-top")).toBeNull();
   });
 
   test("one row per document, each a real anchor to its own URL", () => {
@@ -545,7 +554,7 @@ describe("the arrangement", () => {
   // `filtered`, not on `view`. Open the pane, stay in Arrangement, press ArrowDown: ordinary
   // keyboard use, walking a list that contains a twice-linked record.
   test("no id is drawn twice, and the active descendant resolves to exactly one row", () => {
-    const { host } = paint({ groups: TWICE });
+    const { host } = paint({ groups: TWICE, find: true });
     expect(checkedView(host), "TWICE arranges something, so Arrangement is the default")
       .toBe("arrangement");
     // Unfiled is opened first so the walk below covers the whole shelf; the folded case has its
@@ -594,7 +603,7 @@ describe("the arrangement", () => {
   // away under Unfiled has no element to name, so a walk that included it would point the
   // attribute at nothing -- and Enter would follow a row the reader cannot see.
   test("a folded Unfiled keeps its records out of the arrow walk, and opening it lets them in", () => {
-    const { host } = paint({ groups: TWICE });
+    const { host } = paint({ groups: TWICE, find: true });
     const input = host.querySelector<HTMLInputElement>(".documents-query")!;
     const arrowDown = () => act(() => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
@@ -759,21 +768,23 @@ describe("Quick Find", () => {
   // saying between them what a magnifier and a placeholder say on their own -- and the box drew a
   // second surface inside a pane that has one. What must survive the deletion is the ACCESSIBLE
   // NAME the visible label used to supply, which is the half a redesign drops without noticing.
-  test("the search row is a glyph, a field and its chord, with no box and no lost name", () => {
-    const { host } = paint();
+  // THE FIELD IS SUMMONED (spec 2026-09-02 §2.10): absent at rest, drawn when the reader asked for
+  // Quick Find. What must survive is the ACCESSIBLE NAME the visible label used to supply, which is
+  // the half a redesign drops without noticing. The chord is gone with the resting row: it named
+  // the key the reader has just pressed to make the row appear.
+  test("the search row appears only when asked for, as a glyph and a field with no box and no lost name", () => {
+    expect(paint().host.querySelector(".documents-query"), "no field at rest").toBeNull();
+    const { host } = paint({ find: true });
     const input = host.querySelector<HTMLInputElement>(".documents-query")!;
-
+    expect(input).not.toBeNull();
     expect(host.querySelector(".documents-query-label"), "the visible label is gone").toBeNull();
     expect(input.getAttribute("aria-label"), "and its name is not").toBe("Quick find a document");
     expect(host.querySelector(".documents-query-glyph"), "the glyph carries the meaning").not.toBeNull();
-    expect(host.querySelector(".documents-query-chord")?.textContent).toContain("P");
-    // The chord is drawn, not announced: the button that opens this pane already carries
-    // `aria-keyshortcuts`, and saying it twice is how a screen reader reads out a keyboard map.
-    expect(host.querySelector(".documents-query-chord")?.getAttribute("aria-hidden")).toBe("true");
+    expect(host.querySelector(".documents-query-chord"), "no chord").toBeNull();
   });
 
   test("the document browser is a labelled combobox and an empty query keeps the whole shelf", () => {
-    const { host } = paint();
+    const { host } = paint({ find: true });
     const input = host.querySelector<HTMLInputElement>(".documents-query");
     expect(input).not.toBeNull();
     expect(input!.getAttribute("role")).toBe("combobox");
@@ -785,7 +796,7 @@ describe("Quick Find", () => {
   });
 
   test("typing filters into one ranked result list without replacing anchors with buttons", async () => {
-    const { host } = paint();
+    const { host } = paint({ find: true });
     const input = await typeQuery(host, "margin");
 
     expect(input.getAttribute("aria-expanded")).toBe("true");
@@ -797,10 +808,10 @@ describe("Quick Find", () => {
   });
 
   test("a shelf response does not replace the query typed while that response was in flight", async () => {
-    const { host } = paint({ docs: [], loading: true });
+    const { host } = paint({ docs: [], loading: true, find: true });
     const input = await typeQuery(host, "road");
 
-    renderDocumentsPane(host, stateOf({ docs: shelf, loading: false }));
+    renderDocumentsPane(host, stateOf({ docs: shelf, loading: false, find: true }));
     await Promise.resolve();
 
     expect(host.querySelector<HTMLInputElement>(".documents-query")).toBe(input);
@@ -810,7 +821,7 @@ describe("Quick Find", () => {
   });
 
   test("the current document is never the keyboard navigation target", async () => {
-    const { host } = paint({ current: "margin" });
+    const { host } = paint({ current: "margin", find: true });
     const input = await typeQuery(host, "margin");
     const activeId = input.getAttribute("aria-activedescendant");
     const active = activeId === null ? null : host.querySelector<HTMLElement>(`#${activeId}`);
@@ -827,7 +838,7 @@ describe("Quick Find", () => {
   });
 
   test("arrow keys move through navigable matches and Enter follows the active real anchor", async () => {
-    const { host } = paint({ current: "margin" });
+    const { host } = paint({ current: "margin", find: true });
     const input = host.querySelector<HTMLInputElement>(".documents-query")!;
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
     await Promise.resolve();
@@ -843,7 +854,7 @@ describe("Quick Find", () => {
 
   test("no matches is different from an empty shelf, and Escape asks the owner to close", async () => {
     let closes = 0;
-    const { host } = paint({ onBack: () => { closes += 1; } });
+    const { host } = paint({ onBack: () => { closes += 1; }, find: true });
     const input = await typeQuery(host, "not-on-this-shelf");
     expect(host.querySelector(".documents-no-matches")?.textContent).toContain("not-on-this-shelf");
     expect(host.querySelectorAll(".documents-empty")).toHaveLength(0);
@@ -853,7 +864,7 @@ describe("Quick Find", () => {
   });
 
   test("the owner can focus and select the live query when Cmd/Ctrl+P opens the pane again", async () => {
-    const { host } = paint();
+    const { host } = paint({ find: true });
     const input = await typeQuery(host, "road");
     expect(focusDocumentsQuery(host)).toBe(true);
     expect(document.activeElement).toBe(input);
@@ -982,7 +993,7 @@ describe("main.ts's arrangement wiring", () => {
   // The blanking-on-open that made every open a staged load stays gone; the read replaces the
   // data wholesale, and the pane dims what it shows meanwhile (`shelfLoading`).
   test("opening the pane clears the sentences but KEEPS what it last knew", () => {
-    const open = /const openDocuments = \(\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+    const open = /const openDocuments = \(find = false\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
     expect(open, "openDocuments must be findable in main.ts").not.toBe("");
     expect(open).toMatch(/shelfArrangementError = undefined;/);
     expect(open).toMatch(/shelfStateError = undefined;/);
@@ -1231,6 +1242,7 @@ describe("the shelf's state", () => {
       let host: HTMLElement | undefined;
       act(() => {
         host = paint({
+          find: true,
           states: [
             { record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
             { record: "roadmap", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },

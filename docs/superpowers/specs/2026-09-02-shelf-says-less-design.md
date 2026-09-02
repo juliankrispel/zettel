@@ -121,3 +121,23 @@ amended where the DOM they assert changed.
 
 Newsprint ships inside the CLI. Visible new shape (a disclosure where a list was, fixtures kept
 out, one paint) — **minor**: 0.67.0.
+
+## 7. Amendment, same day: no header, no search row, no scroll on navigation
+
+Seen on the live host after 0.67.0: "I thought we are getting rid of the find a document thing as
+well as the ← documents, because we are reducing noise. Also the shelf scrolls when I navigate."
+
+10. **No header, no search row at rest.** "← DOCUMENTS" named a pane the masthead's button already
+    names and opens; the arrow duplicated Escape and that button. The title survives visually
+    hidden so the group headings keep an `h2` above them. **Quick Find is asked for, not
+    offered**: ⌘P opens the pane with the field focused, or reveals the field on an open pane;
+    the masthead's button opens the pane without it. The field (glyph, input; no chord) lives
+    until the pane closes. Arrow-key walking, being the combobox's, lives with the field.
+11. **Only a caret the reader moved is followed — and only while it stays where they put it.**
+    Clicking a row navigates in place; the row becomes current, leaves the navigable set, and the
+    active row falls back to an arbitrary first row. Following that fallback scrolled the pane on
+    every navigation. The scroll effect runs only when the pointed row IS the active row.
+
+Gates: no `.documents-header`/`.documents-back` in the DOM or stylesheet; `.documents-query` is
+absent at rest and present with `find`; a pointed row that becomes current causes no
+`scrollIntoView`. Version 0.68.0 (new shape: the field is summoned).

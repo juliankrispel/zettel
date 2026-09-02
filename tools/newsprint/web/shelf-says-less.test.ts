@@ -77,7 +77,7 @@ describe("§2.7 fixtures are kept out of the way", () => {
   });
 
   test("Quick Find still reaches a fixture, because hidden must never mean unreachable", () => {
-    const host = paint();
+    const host = paint({ find: true });
     type(host, "mixed");
     expect(names(host)).toEqual(["mixed-record"]);
     type(host, "thesis");
@@ -119,7 +119,7 @@ describe("§2.1 a row is a name", () => {
   });
 
   test("a ranked (typed) list shows the age too, since it is one ordering among others", () => {
-    const host = paint();
+    const host = paint({ find: true });
     type(host, "ma");
     expect(host.querySelector("#documents-results .documents-row-age")?.textContent).toBe("2h");
   });
@@ -181,6 +181,7 @@ describe("§3 opening the pane does not move it", () => {
       act(() => {
         host = paint({
           groups: GROUPS,
+          find: true,
           states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "x", others: 0 } }],
         });
       });
@@ -196,6 +197,49 @@ describe("§3 opening the pane does not move it", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+});
+
+describe("§7 navigating from the shelf does not move it", () => {
+  // REPORTED 2026-09-02: "the shelf scrolls when I navigate". A click navigates in place; the
+  // clicked row becomes `current`, leaves `navigable`, and `activeName` falls back to
+  // `navigable[0]` with `pointedName` still set from the hover -- and the effect followed the
+  // fallback. A fallback is not a movement.
+  test("a pointed row that becomes current does not scroll the pane to the fallback", () => {
+    const calls: HTMLElement[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: HTMLElement): void { calls.push(this); };
+    try {
+      const left = document.createElement("div"); left.id = "contents"; document.body.append(left);
+      const host = documentsPaneHost(left);
+      const state = (over: Partial<DocumentsPaneState>) => ({
+        docs: shelf, current: null, loading: false, groups: GROUPS, unreadable: [], now: NOW, ...over,
+      } as DocumentsPaneState);
+      act(() => { renderDocumentsPane(host, state({})); });
+      // The reader points at roadmap (hover), which is what a click begins with.
+      act(() => {
+        host.querySelector<HTMLElement>('#documents-results .documents-row[data-document-name="roadmap"]')!
+          .dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+      });
+      calls.length = 0;
+      // The navigation lands: roadmap is now the current record.
+      act(() => { renderDocumentsPane(host, state({ current: "roadmap" })); });
+      expect(calls.filter((el) => host.contains(el)), "the fallback caret is not followed").toEqual([]);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  test("no header, no back button, no search row at rest; the field is summoned", () => {
+    const rest = paint({ groups: GROUPS });
+    expect(rest.querySelector(".documents-header")).toBeNull();
+    expect(rest.querySelector(".documents-back")).toBeNull();
+    expect(rest.querySelector(".documents-query")).toBeNull();
+    const asked = paint({ groups: GROUPS, find: true });
+    expect(asked.querySelector(".documents-query")).not.toBeNull();
+    const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).not.toMatch(/\.documents-header|\.documents-back|\.documents-query-chord/);
   });
 });
 
