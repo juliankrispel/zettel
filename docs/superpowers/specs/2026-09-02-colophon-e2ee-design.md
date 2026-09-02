@@ -213,7 +213,11 @@ CLI's characterization goldens under `tools/zettel-cli/test/fixtures/characteriz
 and asserted byte-identical.
 
 Node's own `node:crypto` provides X25519, HKDF, and AES-256-GCM. No dependency is added. The
-browser bundle's `node:crypto` stub stays a throwing stub: the browser never holds a key.
+browser bundle's `node:crypto` stub stays a throwing stub: the browser never holds a key. The stub
+today exports only the six names signing needs; the sealing module's imports (`randomBytes`,
+`hkdfSync`, `createCipheriv`, `createDecipheriv`, `diffieHellman`, `generateKeyPairSync`) must
+gain matching throwing exports in the same stub, or esbuild fails to resolve them and the bundle
+does not build at all. Both build sites alias the one stub file.
 
 ## 4. Epochs
 
@@ -408,8 +412,10 @@ write a signed record, sealed or not; that refusal is unchanged.
 
 The wire does not change: Newsprint posts clear operations to its host over loopback and reads a
 projected document back, so the browser never holds a key. The record pill shows the regime.
-A file sealed to others renders as a named absence in the reading and the scrubber, with the
-sentence from §4.6. Refusals from §2.5 and §4.4 land in the existing banner path. Newsprint stays
+A file sealed to others renders as a named absence in the reading, joining the family that
+already carries "This passage was removed." and the anchor liveness states (the scrubber is
+retired; there is no second history surface). The sentence is §4.6's: `sealed to others`, with
+the epoch name on hover. Refusals from §2.5 and §4.4 land in the existing banner path. Newsprint stays
 newsprint inside the surface; Colophon is the installed artifact's name only.
 
 ## 9. Riders, designed and reserved
