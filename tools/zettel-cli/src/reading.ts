@@ -454,7 +454,10 @@ export const renderThread = (thread: Thread): string => {
   const state = thread.deleted
     ? threadDeletionTag(thread)
     : thread.resolved ? "[resolved] " : "";
-  const head = `● ${state}“${thread.anchorText || "(deleted)"}”  thread=${thread.handle}${reactionChip(thread.reactions)}`;
+  // A record-scoped thread (spec §4.4) quotes nothing: "(this record)" in the reader's
+  // parenthetical register, never "(deleted)" -- nothing was deleted.
+  const about = thread.scope === "record" ? "(this record)" : `“${thread.anchorText || "(deleted)"}”`;
+  const head = `● ${state}${about}  thread=${thread.handle}${reactionChip(thread.reactions)}`;
   const proposes = thread.proposal === undefined ? "" : `\n  proposes: ${proposalLine(thread.proposal)}`;
 
   // The grouping path only engages when some reply actually carries a reference (B-G1): a

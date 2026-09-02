@@ -153,13 +153,15 @@ export const PaneThreadActions = ({ view, work, opts }: {
     : <ThreadWorkers work={work} onAction={opts.onAgentWorkAction} />}
   {view.thread.proposal?.status === "open" && opts.onAccept !== undefined && <button type="button" className="pane-proposal-accept" data-proposal-accept onClick={() => opts.onAccept?.(view.thread.handle)}>Accept</button>}
   {view.thread.proposal?.status === "open" && opts.onReject !== undefined && <button type="button" className="pane-proposal-reject" data-proposal-reject onClick={() => opts.onReject?.(view.thread.handle)}>Reject</button>}
-  <IconButton
-    className="pane-locate"
-    label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
-    icon="locate"
-    disabled={opts.onGoToAnchor === undefined}
-    onClick={opts.onGoToAnchor === undefined ? undefined : () => opts.onGoToAnchor?.(view.thread.handle)}
-  />
+  {view.scope === "anchored" && (
+    <IconButton
+      className="pane-locate"
+      label={view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text"}
+      icon="locate"
+      disabled={opts.onGoToAnchor === undefined}
+      onClick={opts.onGoToAnchor === undefined ? undefined : () => opts.onGoToAnchor?.(view.thread.handle)}
+    />
+  )}
   <IconButton
     className="pane-action"
     label={view.resolved ? "Reopen thread" : "Resolve thread"}
@@ -217,6 +219,7 @@ const speakersOf = (thread: ThreadView["thread"]): readonly string[] => {
 };
 
 const PaneQuote = ({ view, viewer }: { readonly view: ThreadView; readonly viewer?: string }) => {
+  if (view.scope === "record") return null;
   const passage = view.thread.anchorText?.trim() ?? "";
   if (passage === "" || view.orphaned) return null;
   // THE SAME QUESTION THE UNDERLINE ANSWERS, so the quote here and the mark in the prose agree at

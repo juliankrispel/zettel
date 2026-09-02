@@ -15,7 +15,7 @@ import {
   renderCommentsRoot,
   type CommentsRootState,
 } from "./comments-root.tsx";
-import type { ThreadView } from "./threads.ts";
+import { ORPHAN_SENTENCE, type ThreadView } from "./threads.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -25,7 +25,9 @@ const view = (handle: string, over: Partial<Omit<ThreadView, "thread">> & {
   // `deleted` is part of the fixture because live-vs-retracted is now a distinction the row
   // MAKES: it counts live replies only, and a retracted last turn changes who the thread is
   // waiting on. A helper that could not express a retracted reply could not set up that case.
-  readonly replies?: readonly { author: string; handle: string; deleted?: boolean }[];
+  // `text` lets a record-scoped fixture carry the turn's own words -- the Row's record arm reads
+  // `firstTurn.text`, which no earlier caller ever needed.
+  readonly replies?: readonly { author: string; handle: string; deleted?: boolean; text?: string }[];
   readonly anchorText?: string;
 } = {}): ThreadView => ({
   thread: {
@@ -33,10 +35,12 @@ const view = (handle: string, over: Partial<Omit<ThreadView, "thread">> & {
     anchorText: over.anchorText ?? `the anchored words of ${handle}`,
     replies: (over.replies ?? [{ author: "julian", handle: `${handle}-r0` }]) as never,
     resolved: over.resolved ?? false,
+    scope: over.scope ?? "anchored",
   } as never,
   open: over.open ?? true,
   orphaned: over.orphaned ?? false,
   resolved: over.resolved ?? false,
+  scope: over.scope ?? "anchored",
 });
 
 describe("the two tabs are two lifecycles, not two sort orders", () => {
@@ -261,5 +265,34 @@ describe("the list", () => {
     const current = [...host.querySelectorAll("[aria-current='true']")];
     expect(current).toHaveLength(1);
     expect((current[0] as HTMLElement).dataset["thread"]).toBe("b");
+  });
+
+  test("G19: a record thread's row leads with its first turn, says 'to this record', and never says a passage was removed", () => {
+    // Both rows come from ONE render: the claim under test is that a record thread's row is
+    // itself unchanged for its ANCHORED sibling, which only a shared host can show. Two separate
+    // `paint()` calls would each get their own tree and prove nothing about coexistence.
+    const host = paint({ open: [
+      view("t-rec", {
+        scope: "record", anchorText: "",
+        replies: [{ author: "advisor/claude", handle: "r0", text: "Is the introduction too long?\nSecond paragraph." }],
+      }),
+      view("t-a", { anchorText: "the words" }),
+    ] });
+    const row = host.querySelector<HTMLElement>('.comments-row[data-thread="t-rec"]')!;
+    expect(row.classList.contains("is-orphaned")).toBe(false);
+    expect(row.querySelector(".is-orphaned")).toBeNull();
+    expect(row.textContent).not.toContain(ORPHAN_SENTENCE);
+    expect(row.textContent).not.toContain("a removed passage");
+    expect(row.getAttribute("aria-label")).toMatch(/^Thread to this record, 1 turn, last from advisor\/claude/);
+    expect(row.children[0]!.className).toContain("comments-row-anchor");
+    expect(row.children[0]!.textContent).toBe("Is the introduction too long?");
+
+    // the anchored row, from that SAME render, is unchanged
+    const anchored = host.querySelector<HTMLElement>('.comments-row[data-thread="t-a"]')!;
+    expect(anchored.querySelector(".comments-row-anchor")!.textContent).toBe("the words");
+
+    const empty = paint({ open: [view("t-empty", { scope: "record", anchorText: "", replies: [] })] });
+    expect(empty.querySelector(".comments-row")!.getAttribute("aria-label")).toBe("Thread to this record, no turns yet");
+    expect(empty.querySelector(".comments-row-anchor")).toBeNull();
   });
 });

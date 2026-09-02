@@ -11,7 +11,7 @@ import { blockedDeletes, blockedDeleteRefusal, lostDeletes, type BlockedDelete }
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import { parseAnyTxn } from "./identity.ts";
 import {
-  buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
+  buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, buildRecordThread, readThreads, parseMentions,
   buildQuestionRuling, bodyEndOffset,
   buildSuggestion, buildAccept, buildReject,
   type Thread, type ReplyInputBlock, type RulingInput, type SuggestionHunk,
@@ -1290,6 +1290,16 @@ export class Client {
   comment(from: number, to: number, door: string, time?: number): { file: TxnFile; handle: string } {
     const { file, extra } = this.commit((doc, alloc) => {
       const { txn, handle } = buildComment(doc, this.agent, alloc, from, to);
+      return { txn, extra: handle };
+    }, door, time);
+    return { file, handle: extra };
+  }
+
+  // A thread scoped to the record (record-scoped-threads spec §3.2): the same one-line shape as
+  // `comment`, minus the range there is deliberately no way to pass.
+  recordThread(door: string, time?: number): { file: TxnFile; handle: string } {
+    const { file, extra } = this.commit((doc, alloc) => {
+      const { txn, handle } = buildRecordThread(doc, this.agent, alloc);
       return { txn, extra: handle };
     }, door, time);
     return { file, handle: extra };

@@ -16,6 +16,8 @@ import { readThreads, type Thread } from "@zettel/marginalia";
 export interface OwedThread {
   readonly thread: string;
   readonly anchorText: string;
+  /** What the thread is about -- prose, or the record itself. `anchorText` is "" for `record`. */
+  readonly scope: "anchored" | "record";
   /** Who spoke last. */
   readonly lastAuthor: string;
   readonly lastReply: string;
@@ -69,6 +71,7 @@ export const unansweredFor = (doc: Doc, seat: string): readonly OwedThread[] => 
     out.push({
       thread: thread.handle,
       anchorText: thread.anchorText,
+      scope: thread.scope,
       lastAuthor: last.author,
       lastReply: last.handle,
       lastText: last.text,
@@ -91,7 +94,7 @@ export const renderUnanswered = (owed: readonly OwedThread[], seat: string): str
   for (const row of owed) {
     lines.push("");
     lines.push(`thread=${row.thread}  ${row.lastAuthor}${row.mentioned ? "  @you" : ""}`);
-    if (row.anchorText.length > 0) lines.push(`  on: ${JSON.stringify(oneLine(row.anchorText, 60))}`);
+    if (row.scope === "anchored" && row.anchorText.length > 0) lines.push(`  on: ${JSON.stringify(oneLine(row.anchorText, 60))}`);
     lines.push(`  ${oneLine(row.lastText)}`);
     lines.push(`  reply=${row.lastReply}`);
   }

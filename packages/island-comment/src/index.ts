@@ -63,7 +63,15 @@ export interface ProposalProps {
   readonly inserts: readonly IdRange[];
 }
 
+// THE ONE SCOPE CLAIM (record-scoped-threads spec §3.1). A thread that says nothing is anchored
+// -- the ground state, like `paragraph` for a reply block -- so "anchored" is never written and
+// `ThreadScope` has exactly one member. Set at birth by `buildRecordThread` (marginalia); no
+// CommentChange kind names it, so no verb can write or strip it after birth. `applyComment`
+// spreads `...p` on every change, which is what carries it; G1 pins that.
+export type ThreadScope = "record";
+
 export interface CommentProps {
+  readonly scope?: ThreadScope;
   readonly resolved?: boolean;
   readonly resolvedBy?: PositionId;
   readonly reactions?: Readonly<Record<string, ReactionEntry>>;

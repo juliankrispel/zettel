@@ -1,8 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Client, classifyRecord, foundingTxnFile, loadDoc, parseAnyTxn, recordIdOf, txnFromJson,
-  type InputBlockSpec, type TxnFile,
+  Client, classifyRecord, emptyMarkdownRefusal, foundingTxnFile, loadDoc, parseAnyTxn, recordIdOf,
+  txnFromJson, type InputBlockSpec, type TxnFile,
 } from "@zettel/collaboration";
 import { questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
 import { attributesAt, materialize, serializePositionId, type Doc } from "@zettel/model";
@@ -259,7 +259,7 @@ const syncBlockFor = (
 // real but the tool takes `name`, never `record`, so the notice can never resolve a record either
 // way).
 export const SEAT_BEARING_TOOLS = new Set([
-  "zettel_comment", "zettel_reply", "zettel_append", "zettel_revise", "zettel_remove",
+  "zettel_comment", "zettel_post", "zettel_reply", "zettel_append", "zettel_revise", "zettel_remove",
   "zettel_resolve", "zettel_reopen", "zettel_react", "zettel_retract", "zettel_rule",
   "zettel_ask", "zettel_edit_reply", "zettel_grant", "zettel_revoke",
   "zettel_suggest", "zettel_accept", "zettel_reject",
@@ -452,6 +452,35 @@ export const zettelTools = (
         // actual verb in a real refusal message.
         const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
         const reply = c.replyMarkdown(thread, text, "comment/mcp", Date.now(), seatsInDoc(c.doc));
+        writeAtDoor(dir, file, seat, txns, identity, sync);
+        writeAtDoor(dir, reply, seat, txns, identity, sync);
+        return receipt({ thread }, unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_post",
+    description: "Post to the record itself — open a thread scoped to the whole record, not to a block, with its first reply. Mention a seat with @ to address it. To add prose to the document, use zettel_append; to comment on a block, use zettel_comment.",
+    inputSchema: {
+      type: "object",
+      properties: { record: { type: "string" }, text: { type: "string" }, seat: { type: "string" } },
+      required: ["record", "text", "seat"],
+    },
+    call: async (args, ctx) => {
+      // THE MIS-GRAB THAT CANNOT SUCCEED QUIETLY (spec §8): a caller who reached for this tool
+      // with a block in mind is told the door that takes one, before anything is minted.
+      if (args["handle"] !== undefined) {
+        throw new Error("zettel_post: takes no handle — it posts to the record itself. To comment on a block, use zettel_comment.");
+      }
+      const { dir } = found(ctx, args["record"]);
+      const text = asString(args, "text");
+      const seat = asString(args, "seat");
+      if (text.trim() === "") throw new Error(emptyMarkdownRefusal("post"));
+      return withLock(dir, () => {
+        const { client: c, txns, unverified } = clientFor(dir, seat);
+        // MINT BOTH, THEN WRITE BOTH -- cmdPost's whole-write shape, same reason as zettel_comment.
+        const { file, handle: thread } = c.recordThread("post/mcp", Date.now());
+        const reply = c.replyMarkdown(thread, text, "post/mcp", Date.now(), seatsInDoc(c.doc));
         writeAtDoor(dir, file, seat, txns, identity, sync);
         writeAtDoor(dir, reply, seat, txns, identity, sync);
         return receipt({ thread }, unverified);

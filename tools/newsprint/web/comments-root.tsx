@@ -84,18 +84,22 @@ const Row = ({ view, unread, active, viewer, onOpen }: {
   const size = summary.lastSpeaker === null
     ? "no turns yet"
     : `${summary.count} ${summary.count === 1 ? "turn" : "turns"}`;
+  const record = view.scope === "record";
+  const firstTurn = view.thread.replies.find((r) => !r.deleted);
+  // WHAT LEADS THE ROW. An anchored thread is called by its passage. A record-scoped thread has
+  // no passage and nothing was removed, so it leads with its opening turn's first line -- the
+  // thing an "on" line would have quoted about THIS conversation -- and with nothing at all
+  // before its first turn exists (spec §4.4). Never ORPHAN_SENTENCE: no prose died.
+  const lead = record
+    ? (firstTurn === undefined ? null : (firstTurn.text.split("\n")[0] ?? "").trim() || null)
+    : (view.orphaned || view.thread.anchorText.trim() === "" ? ORPHAN_SENTENCE : view.thread.anchorText);
   const passage = view.thread.anchorText.trim() === "" ? "a removed passage" : view.thread.anchorText;
+  const where = record ? "Thread to this record" : `Thread on ${passage}`;
   // A thread nobody has spoken in has no seat to name, so the row names none rather than
   // reporting an "unknown seat" -- which would describe a person who does not exist.
   const label = summary.lastSpeaker === null
-    ? `Thread on ${passage}, no turns yet`
-    : `Thread on ${passage}, ${size}, last from ${summary.lastSpeaker}`;
-  // An orphan's anchorText is the empty string, because `readThreads` resolves a dead anchor to
-  // its collapse point. Rendering that as empty quotation marks would read as a bug; the
-  // published sentence says what happened.
-  const anchor = view.orphaned || view.thread.anchorText.trim() === ""
-    ? ORPHAN_SENTENCE
-    : view.thread.anchorText;
+    ? `${where}, no turns yet`
+    : `${where}, ${size}, last from ${summary.lastSpeaker}`;
   return (
     <button
       type="button"
@@ -106,7 +110,9 @@ const Row = ({ view, unread, active, viewer, onOpen }: {
       aria-current={active ? "true" : undefined}
       onClick={() => onOpen(view.thread.handle)}
     >
-      <span className={`comments-row-anchor${view.orphaned ? " is-orphaned" : ""}`}>{anchor}</span>
+      {lead !== null && (
+        <span className={`comments-row-anchor${!record && view.orphaned ? " is-orphaned" : ""}${record ? " comments-row-first" : ""}`}>{lead}</span>
+      )}
       <span className="comments-row-head">
         {/* The same two channels the prose anchor uses: colour for whose turn, shape for
             person-or-agent -- and a third state for a thread nobody has spoken in, which has

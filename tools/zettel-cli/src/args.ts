@@ -242,9 +242,23 @@ export const CLI_OPTIONS: OptionSpec = {
  */
 export const TEXT_AFTER: Readonly<Record<string, number>> = {
   append: 2,  // verb, dir
+  post: 2,    // verb, dir -- no handle: the text is to the record itself
   image: 3,   // verb, dir, source file
   comment: 3, // verb, dir, block-handle
   revise: 3,  // verb, dir, block-handle
   reply: 3,   // verb, dir, thread-handle
   answer: 3,  // verb, dir, thread-handle/reply-handle/wake-file
 };
+
+/**
+ * Verbs that accept `-m/--message` -- a one-line claimed intent stamped on the write's
+ * txn(s). One list, so the gate in test/help.test.ts can hold it against every verb's
+ * advertised usage line: a verb in this set must advertise `[-m <message>]`, and a verb
+ * that advertises it must be in this set. `post` was missing here even though `help.ts`
+ * advertised it and `cmdPost` already threaded `message` through -- that gap is why this
+ * moved out of `main` and got a gate.
+ */
+export const MESSAGE_VERBS: ReadonlySet<string> = new Set([
+  "init", "append", "image", "comment", "post", "revise", "remove", "reply", "answer", "resolve",
+  "react", "retract", "mark", "rule",
+]);

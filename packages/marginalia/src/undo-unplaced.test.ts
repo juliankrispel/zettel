@@ -22,7 +22,7 @@ import {
 } from "@zettel/model";
 import { commentThreadIsland, registerCommentIsland } from "@zettel/island-comment";
 import {
-  buildComment, buildReply, buildResolve, buildRetractThread, readThreads, COMMENT_MARK,
+  buildComment, buildReply, buildResolve, buildRetractThread, buildRecordThread, readThreads, COMMENT_MARK,
 } from "./index.js";
 
 beforeAll(() => registerCommentIsland());
@@ -274,4 +274,24 @@ test("FINDING 3 (placed target): a bare island-retire naming a PLACED island ref
   const seeded = apply(placed, tx({ origin: "test", agent: "julian" }, addMark(placed, 1, 6, "status", alloc.alloc(1)[0]!, "open")));
   const retireTheMark = tx({ origin: "test", agent: "julian" }, retireMark(seeded.markOps[0]!, alloc.alloc(1)[0]!));
   expect(invert(retireTheMark, seeded, createAllocator("julian", 8600)).barrier).toBe(false);
+});
+
+test("G2: retract → undo of a RECORD thread re-mints one island-file carrying scope, and ZERO comment adds", () => {
+  const { base, alloc } = seed();
+  const rec = buildRecordThread(base, "julian", alloc);
+  let d = apply(base, rec.txn);
+  d = apply(d, buildReply(d, "julian", alloc, rec.handle, "to the record"));
+  const retract = buildRetractThread(d, "julian", alloc, rec.handle);
+  const retracted = apply(d, retract);
+  const undo = inverseOf(invert(retract, d, createAllocator("julian", 6000)));
+  expect(undo.ops.filter((o) => o.op === "island-file").length).toBe(1);
+  expect(undo.ops.filter((o) => o.op === "mark" && (o as { markOp: MarkOp }).markOp.type === COMMENT_MARK).length).toBe(0);
+  const back = apply(retracted, undo);
+  const rows = readThreads(back);
+  expect(rows.length).toBe(1);
+  expect(rows[0]!.scope).toBe("record");
+  expect(rows[0]!.anchor).toBeNull();
+  expect(rows[0]!.handle).not.toBe(rec.handle); // a second life, never a resurrection
+  expect(rows[0]!.replies.map((r) => r.text)).toEqual(["to the record"]);
+  expect(liveAnchors(back).length).toBe(0);
 });
