@@ -349,3 +349,6 @@ Red first, every gate; mutation-checked where a gate could be decorative.
 - A `zettel suggest` CLI verb (§ 2.5).
 - Agent colour on the painted spans.
 - Folding the marks in search, mentions, quoted targets or Quick Find.
+- A `revise` (or any ordinary edit) that deletes text under an open proposal. It lands, and the
+  proposal then reads `text since removed` on decision; refusing or warning `revise` on a block
+  with an open proposal is a follow-up.
