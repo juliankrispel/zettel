@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+//
+// THE OPEN MUST NOT BLANK WHAT IT ALREADY KNOWS.
+//
+// `main.ts` cannot be imported by a test — it runs fetch/EventSource/location.search at module
+// top level — so this reads its source, the same way `changes-wiring.test.ts` and
+// `shelf-state-wiring.test.ts` do. Comments are stripped first: a gate about which assignments
+// exist is otherwise satisfied by an assignment sitting in a comment, which is exactly how a
+// sibling gate in this repo was found to be decorative (2026-09-01).
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, test } from "vitest";
+
+const codeOf = (src: string): string =>
+  src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+const main = codeOf(readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8"));
+const openBody = /const openDocuments = \(\)[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+
+describe("opening the shelf does not blank what it already knows", () => {
+  test("the open body exists and is what we are reading", () => {
+    expect(openBody.length).toBeGreaterThan(200);
+    expect(openBody).toMatch(/fetchDocuments\(/);
+  });
+
+  // THE BUG THIS GATES. Emptying these on open made every open a three-stage load: groups
+  // cleared flipped `view` to activity and reordered the list, the arrangement reordered it
+  // back, and the state dropped in a band and grew a second line on every row.
+  test.each(["shelfGroups", "shelfUnreadable", "shelfStates"])(
+    "%s is NOT emptied when the pane opens — it survives to be replaced wholesale",
+    (slot) => {
+      expect(openBody).not.toMatch(new RegExp(`${slot}\\s*=\\s*\\[\\s*\\]`));
+    },
+  );
+
+  // ...but the SENTENCES must not outlive the read that produced them.
+  test.each(["shelfArrangementError", "shelfStateError"])(
+    "%s IS cleared on open, so last open's refusal cannot sit over this open's data",
+    (slot) => {
+      expect(openBody).toMatch(new RegExp(`${slot}\\s*=\\s*undefined`));
+    },
+  );
+
+  // THE OTHER HALF OF THE OLD CLAUSE, gated: what survives must be MARKED, never shown as
+  // current. Rendered, not just wired — a flag nobody paints is the blanking's cost with none of
+  // its protection.
+  test("a pane still re-reading marks the copy it is showing", async () => {
+    const { documentsPaneHost, renderDocumentsPane } = await import("./documents-pane.tsx");
+    const left = document.createElement("div"); left.id = "contents"; document.body.append(left);
+    const host = documentsPaneHost(left);
+    const docs = [{ name: "margin", path: "/r/m.zettel", root: "/r" }];
+    const states = [{ record: "margin", waiting: true,
+      reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }];
+
+    renderDocumentsPane(host, { docs, current: null, loading: false, groups: [], unreadable: [],
+      states, stateLoading: true } as never);
+    const pane = host.querySelector(".documents-pane")!;
+    expect(pane.className, "a pane awaiting its state says so").toContain("is-state-rereading");
+    expect(host.querySelector(".documents-band")).not.toBeNull();
+
+    // ...and the mark comes off the moment that fetch lands, without the band going anywhere.
+    renderDocumentsPane(host, { docs, current: null, loading: false, groups: [], unreadable: [],
+      states, stateLoading: false } as never);
+    const settled = host.querySelector(".documents-pane")!;
+    expect(settled.className).not.toContain("is-state-rereading");
+    expect(host.querySelector(".documents-band"), "the band must not blink out on settle").not.toBeNull();
+  });
+
+  // The invariant that makes the above safe: each settle assigns data and reason TOGETHER, and
+  // both fetches refuse with empty data, so a failure clears the stale data as it reports.
+  test("each settle assigns its data beside its reason", () => {
+    const arrangement = /fetchArrangement\([\s\S]*?\n {2}\}\);/.exec(main)?.[0] ?? "";
+    expect(arrangement).toMatch(/shelfArrangementError = answer\.error/);
+    expect(arrangement).toMatch(/shelfGroups = answer\.groups/);
+    const state = /fetchShelfState\([\s\S]*?\n {2}\}\);/.exec(main)?.[0] ?? "";
+    expect(state).toMatch(/shelfStateError = answer\.error/);
+    expect(state).toMatch(/shelfStates = answer\.states/);
+  });
+});

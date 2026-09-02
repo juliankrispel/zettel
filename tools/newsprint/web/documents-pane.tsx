@@ -44,6 +44,18 @@ export interface DocumentsPaneState {
   readonly error?: string;
   /** A poll is in flight. Orthogonal to `docs`: a re-poll keeps the known list on screen. */
   readonly loading: boolean;
+  /**
+   * Phase two is still out, per fetch. The pane KEEPS the last-known arrangement and state across
+   * an open rather than blanking them -- blanking is what made every open a three-stage load --
+   * so these say the visible copy is being re-read. The old contract cleared the data instead,
+   * on the reasoning that stale data must never show "with nothing on screen saying it is a
+   * stale one"; this is that same clause, honoured by SAYING SO rather than by going blank.
+   *
+   * Rendered as a dimming, never as an inserted line: a line would reflow the pane, which is the
+   * very flash this whole change exists to remove.
+   */
+  readonly arrangementLoading?: boolean;
+  readonly stateLoading?: boolean;
   /** Return to the current document's outline without closing the whole reading context. */
   readonly onBack?: () => void;
   /** Injected so a test can assert a rendered age without racing the clock. */
@@ -569,7 +581,14 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   // empty shelf on either is the same lie in two costumes.
   const empty = state.docs.length === 0 && state.error === undefined && !state.loading;
   return (
-    <div ref={root} className="documents-pane" onKeyDown={onPaneKeyDown}>
+    <div
+      ref={root}
+      // THE STALE MARKERS LIVE ON THE ROOT so the styling can reach both the band and every
+      // row's second line without threading a prop through both `Row` variants. They dim; they
+      // never insert or remove an element, because a reflow here is the flash being fixed.
+      className={`documents-pane${state.arrangementLoading === true ? " is-arrangement-rereading" : ""}${state.stateLoading === true ? " is-state-rereading" : ""}`}
+      onKeyDown={onPaneKeyDown}
+    >
       <div className="documents-top">
         <header className="documents-header">
           <button type="button" className="documents-back" aria-label="Back to contents" onClick={state.onBack}>
@@ -650,7 +669,11 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
             (`navigable`/`moveActive` are still built from `matches`, unchanged) -- that is a
             separate, out-of-scope behaviour change, not a role choice. */}
         {waiting.length > 0 && (
-          <section className="documents-band" aria-label="Waiting on you">
+          <section
+          className="documents-band"
+          aria-label="Waiting on you"
+          {...(state.stateLoading === true ? { "aria-busy": "true" } : {})}
+        >
             <h3 className="documents-band-heading">WAITING ON YOU</h3>
             {waiting.map((docu) => rowFor(docu, false, false))}
           </section>

@@ -388,6 +388,12 @@ let documentsOpen = false;
 let shelfDocs: readonly ShelfDocument[] = [];
 let shelfError: string | undefined;
 let shelfLoading = false;
+// PHASE TWO IS IN FLIGHT, PER FETCH. What these buy is the clause the old blanking was really
+// after: the pane may keep showing what it last knew across an open, but it must never show it
+// as though it were current. Each clears the moment its OWN fetch settles, so the arrangement
+// stops looking stale as soon as it lands even while the slower state read is still out.
+let shelfArrangementLoading = false;
+let shelfStateLoading = false;
 // PHASE TWO. The shelf list above answers `GET /`; these three answer `GET /.shelf/arrangement`,
 // a separate, slower fetch that must never hold the list itself back. Default empty, which
 // `documents-pane.tsx` reads as "nobody has arranged anything" until this resolves -- and
@@ -421,6 +427,8 @@ const paintDocuments = (): void => {
     search: location.search,
     ...(shelfError === undefined ? {} : { error: shelfError }),
     loading: shelfLoading,
+    arrangementLoading: shelfArrangementLoading,
+    stateLoading: shelfStateLoading,
     // A ROW IS STILL AN ANCHOR; this only takes the click it is entitled to. `false` -- here
     // because no navigator exists yet, inside because the click carried a modifier -- means the
     // browser follows the `href`, which is what a cmd/middle/shift click must get.
@@ -455,21 +463,29 @@ const openDocuments = (): void => {
   documentsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   documentsOpen = true;
   shelfError = undefined;
-  // EVERY ARRANGEMENT SLOT RESETS, not just the sentence. These are module-level and outlive the
-  // pane, so a second open whose arrangement fetch fails would otherwise draw the PREVIOUS open's
-  // groups -- an arrangement of a shelf nobody just read, beside a sentence saying the
-  // arrangement could not be read, with nothing marking which of the two the screen is showing.
-  // `shelfDocs` deliberately survives instead of clearing: it has `shelfLoading` to say it is
-  // being re-read, and is replaced wholesale when the list settles. The arrangement has no such
-  // flag, so emptying it is the only thing that keeps its three states apart across an open.
+  // ONLY THE SENTENCES RESET. The DATA survives the open, exactly as `shelfDocs` always has, and
+  // for the same reason: what this pane knew a moment ago is a better thing to show while it
+  // re-reads than a blank it will fill in half a second later.
+  //
+  // This block used to empty `shelfGroups`/`shelfUnreadable`/`shelfStates` too, arguing that a
+  // second open whose fetch FAILED would otherwise draw the previous open's data beside a
+  // sentence saying it could not be read. That danger is real and it is already handled one
+  // layer down: `fetchArrangement` and `fetchShelfState` both refuse by returning EMPTY data
+  // AND a reason, and both settle handlers assign the two together -- so a failure clears the
+  // stale data at the moment it reports the failure. Clearing here as well bought nothing and
+  // cost three visible stages on EVERY open: groups emptied flipped `view` back to activity and
+  // reordered the list, the arrangement's arrival reordered it again, and the state's arrival
+  // (the slowest of the three) dropped a band in above the list and grew a second line on every
+  // row. Reported from the live shelf as "three flashes and then everything is there".
+  //
+  // What is left cleared is the pair of SENTENCES, which must never outlive the read that
+  // produced them: showing last open's refusal over this open's data would be the same lie in
+  // the other direction.
   shelfArrangementError = undefined;
-  shelfGroups = [];
-  shelfUnreadable = [];
-  // SAME RESET, SAME REASON: a second open whose state fetch fails must not go on showing the
-  // PREVIOUS open's "owed" rows over a sentence saying the state could not be read.
   shelfStateError = undefined;
-  shelfStates = [];
   shelfLoading = true;
+  shelfArrangementLoading = true;
+  shelfStateLoading = true;
   paintDocuments();
   const leftEl = document.getElementById("left-pane");
   if (leftEl !== null) focusDocumentsQuery(documentsPaneHost(leftEl));
@@ -497,6 +513,7 @@ const openDocuments = (): void => {
     shelfArrangementError = answer.error;
     shelfGroups = answer.groups;
     shelfUnreadable = answer.unreadable;
+    shelfArrangementLoading = false;
     paintDocuments();
   });
   // PHASE THREE, same independence: it starts alongside phase two rather than after it, and its
@@ -508,6 +525,7 @@ const openDocuments = (): void => {
     if (read !== documentsRead) return;
     shelfStateError = answer.error;
     shelfStates = answer.states;
+    shelfStateLoading = false;
     paintDocuments();
   });
 };

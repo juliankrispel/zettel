@@ -5136,3 +5136,17 @@ body.is-resizing-composer {
   color: rgb(var(--ink-rgb) / 0.6);
   margin-top: 0.1rem;
 }
+
+/* PHASE TWO IS BEING RE-READ, and the copy on screen is the last one we knew. The pane keeps that
+   copy across an open rather than blanking it -- blanking made every open a three-stage load, and
+   was reported from the live shelf as "three flashes and then everything is there". The clause the
+   blanking was really protecting ("nothing on screen saying it is a stale one") is honoured here
+   instead: the stale copy is dimmed while its fetch is out, and undims the moment that fetch
+   lands. A DIMMING rather than a spinner or a line, deliberately -- inserting or removing an
+   element would reflow the pane, which is the flash itself. */
+.documents-pane.is-arrangement-rereading .documents-group,
+.documents-pane.is-state-rereading .documents-band,
+.documents-pane.is-state-rereading .documents-row-state { opacity: 0.55; }
+@media (prefers-reduced-motion: no-preference) {
+  .documents-group, .documents-band, .documents-row-state { transition: opacity 120ms ease-out; }
+}

@@ -47,10 +47,20 @@ describe("main.ts's shelf-state wiring", () => {
     expect(call, "location.origin must be the first argument, AGENT the second")
       .toMatch(/^location\.origin\s*,\s*AGENT\s*$/);
 
-    // A SECOND OPEN RESETS THE SLOT, same law as `shelfArrangementError`/`shelfGroups`: a stale
-    // answer from a previous open must not go on being shown as this open's truth.
+    // AMENDED 2026-09-02. This used to require that opening EMPTIED `shelfStates` as well, on the
+    // law that "a stale answer from a previous open must not go on being shown as this open's
+    // truth". The law stands; the blanking was the wrong instrument for it. Emptying on open made
+    // the band and every row's second line vanish and re-appear on EVERY open -- one of the three
+    // stages Julian reported from the live shelf as "three flashes and then everything is there".
+    //
+    // The law is now kept by SAYING SO: the last-known states survive the open and are dimmed
+    // while the fetch is out (`shelfStateLoading`), so nothing is shown as current that is not.
+    // The failure case is covered a layer down and asserted below: `fetchShelfState` refuses with
+    // EMPTY states AND a reason, and the settle assigns the pair together -- so a failure clears
+    // the stale copy at the moment it reports the failure.
     expect(open, "opening must clear the previous state error").toMatch(/shelfStateError = undefined;/);
-    expect(open, "opening must clear the previous states").toMatch(/shelfStates = \[\];/);
+    expect(open, "opening must NOT blank what it last knew").not.toMatch(/shelfStates = \[\];/);
+    expect(open, "what is kept must be marked as being re-read").toMatch(/shelfStateLoading = true;/);
   });
 
   test("the late-answer guard applies to the state fetch, same as the arrangement fetch", () => {
