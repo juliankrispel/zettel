@@ -22,7 +22,8 @@ import { parseAnyTxn, txnOf, rangeStart } from "@zettel/collaboration";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";
-import { mountConversation, skipCollector } from "./boot.ts";
+import { skipCollector } from "./boot.ts";
+import { createEditorMount } from "./editor-mount.ts";
 import { shelfFromEntries } from "./record-links.ts";
 import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
 import { classify, type ThreadView, anchorSummaries } from "./threads.ts";
@@ -2541,6 +2542,51 @@ const scheduler = createCommitScheduler({
   post,
 });
 
+// The host-bound implementation of the public EditorMount contract. It is built from the
+// import-safe adapter module so this legacy page and the new shell consume the same seam; all
+// legacy pane and question behavior remains owned here.
+const mountEditor = createEditorMount({
+  agent: AGENT,
+  alloc,
+  onSkip: skips.sink,
+  shelf: () => shelf,
+  extraDecorations: (doc) => remoteSelectionDecorations(doc, remoteSelections, AGENT),
+  registerOpenThread: (open) => { openThreadInMount = open; },
+  registerCloseThread: (close) => { closeThreadInMount = close; },
+  onOpen: (handle) => {
+    showThread(handle);
+    lastPaneHandle = handle;
+    recomputeMentionSeats();
+    requestAnimationFrame(() => {
+      if (watchUnreadThread(handle)) pendingAttentionThreads.delete(handle);
+    });
+  },
+  onRepaint: paintSurface,
+  onOptionTap: (question, option, optionText) => {
+    try {
+      if (writer === null) return;
+      writer.rule(question, option, question.markerId.agent, optionText);
+    } catch (err) {
+      if (err instanceof MintRefusedError) { reportRefusal(); return; }
+      if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
+      throw err;
+    }
+  },
+  onQuestionOther: (question, asker, slot) => {
+    openQuestionOtherForm(slot, {
+      onSubmit: (answer) => {
+        if (writer === null) return;
+        writer.answerOther(question, asker, answer);
+      },
+      onError: (err) => {
+        if (err instanceof MintRefusedError) { reportRefusal(); return; }
+        if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
+        throw err;
+      },
+    });
+  },
+});
+
 /**
  * Everything the record on screen owns, released. Called before `openRecord` swaps to another
  * one -- the page around it (its shell, its listeners, its presenters) is deliberately untouched.
@@ -2553,8 +2599,8 @@ const scheduler = createCommitScheduler({
  *
  * THAT LIST IS ENFORCED, NOT MERELY WRITTEN DOWN -- FOR TWO FUNCTIONS, AND THE BOUNDARY IS THE
  * POINT. `record-session-symmetry.test.ts` reads this file and takes every module-scope binding
- * written by `openRecord` (its whole range, `mountEditor` included) and by `connect()`, then reds
- * on any one this function never mentions -- unless it is named in that test's `UNRELEASED` map
+ * written by `openRecord`, the callbacks bound into `mountEditor`, and `connect()`, then reds on
+ * any one this function never mentions -- unless it is named in that test's `UNRELEASED` map
  * with the reason it is safe to leave. `connect()` is scanned because the stream is where four of
  * this record's most visible facts come from and it is a sibling function, not a nested one; that
  * was a real hole until this slice, and this comment claimed otherwise before anyone had checked.
@@ -2796,201 +2842,94 @@ const openRecord = async (base: string): Promise<void> => {
     onNavigate: (heading) => passageHash?.followLink(heading.id),
   });
   figureCaptionDoors = createFigureCaptionDoors({ host: $("editor") });
-  // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
-  // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
-  // the writer's prose -- this surface carries no marginalia organs of its own), while
-  // `decorations: decorationsFor` (Task 3) paints the conversation anchored INSIDE the body,
-  // and the rail paints on mount and repaints on every subsequent doc change. `isBodyBlock`'s
-  // rule is IMPORTED there, not restated: `@zettel/marginalia`'s predicate is the same one
-  // `zettel read` skips the region by, so the two readers of one record cannot drift about
-  // what the document says. The region's own block stays reachable only through
-  // `zettel read --comments`; this hides the block, not the thread anchored inside the body.
-  // Extracted to boot.ts (not inlined here) so a test can call the exact same assembly this
-  // page mounts with -- main.ts itself cannot be imported by a test (fetch/EventSource/
-  // location.search all run at its module top level).
-  //
-  // Task 9: pulled out of the boot sequence into a NAMED function -- the ONE mount path, so any
-  // future remount (there is none today; the time machine's scrub-triggered remount was the
-  // original reason and is retired -- see Task 8) reaches the SAME assembly the boot path uses,
-  // not a second, drifting copy. Re-registering `editor.onCommit` on every call matters:
-  // `onCommit` is a listener on the ONE `Editor` instance `mountConversation` just built, and a
-  // fresh instance starts with no listeners of its own.
-  const mountEditor = (): void => {
-    editor = mountConversation({
-      agent: AGENT, doc: client!.doc, alloc,
-      editorHost: $("editor"),
-      // The SAME collector `client` was constructed with, above -- one place, not two, per
-      // the doc comment on `skips` (round-1 review: two collectors would just be two black
-      // holes instead of one).
-      onSkip: skips.sink,
-      // Task 8: closes Task 7's gap. `shelf` (module scope, above) is resolved -- or
-      // definitively `null` -- by `load()` BEFORE this function's first call, so the very
-      // first mount already carries whatever `GET /` answered; a `[[name]]` never renders
-      // plain and then repaints styled. `mountConversation`'s own `opts.shelf ?? null`
-      // handles the `null` case as the unconstructible arm (record-links.ts), not a fallback.
-      shelf,
-      extraDecorations: (doc) => remoteSelectionDecorations(doc, remoteSelections, AGENT),
-      // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
-      // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
-      // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No
-      // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
-      // second `editor.subscribe` matters (round-1 review, Important).
-      registerOpenThread: (open) => { openThreadInMount = open; },
-      registerCloseThread: (close) => { closeThreadInMount = close; },
-      onOpen: (handle) => {
-        // `mountConversation` has already set its own active handle; this pushes the frame that
-        // makes the pane show it. Without it the thread is decorated in the prose and the dock
-        // never opens -- the state says "a thread is active" and the screen says nothing.
-        showThread(handle);
-        lastPaneHandle = handle;
-        recomputeMentionSeats(); // composer opened: refresh @ from current roster ∪ working ∪ authors
-        // The mount paints immediately after this callback. Observe on the next frame so a rail
-        // click counts only replies that are genuinely on-screen, never the act of opening.
-        requestAnimationFrame(() => {
-          if (watchUnreadThread(handle)) pendingAttentionThreads.delete(handle);
-        });
-      },
-      // THE ONE REPAINT SEAM (round-1 review, Important): boot.ts's `editor.subscribe(paint)` is
-      // already this surface's single "the doc changed, redraw" signal for the rail; the pane
-      // rides that SAME signal via `onRepaint` rather than a second, independent
-      // `editor.subscribe(paintPane)` of this module's own. Two subscriptions repainting
-      // overlapping DOM (the pane can show the same reply the rail's excerpt is built from) is
-      // how a surface starts double-firing and how one of them quietly loses -- see boot.ts's
-      // own `onRepaint` doc comment for the full reasoning, including why `paintPane`'s
-      // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
-      // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
-      onRepaint: paintSurface,
-      // Task 6: the tap. A click on a question card's option button reaches here already
-      // resolved to the QUESTION's and the chosen OPTION's own markers (mount's own DOM->model
-      // translation) plus the option's rendered text -- this callback's only job is minting,
-      // through the one write door (`writer.rule`), same refusal shape as every other write
-      // callback in this module. The asker is the question marker's OWN minting agent
-      // (`askerSeatOf` in tools/zettel-cli/src/index.ts reads the identical field) -- never
-      // session state, never the seat that clicked.
-      //
-      // TWO REFUSAL TYPES, deliberately handled apart (fix round 1, Finding 2). `MintRefusedError`
-      // (writes.ts's `ensureFlushed`) is about EDITOR STATE -- not mounted, or a composition
-      // still open -- so its message ("an edit looks still in progress...") is right for that
-      // and wrong for anything else, which is why `reportRefusal()` is called with NO argument
-      // there: the curated default IS the message. `RulingRefusedError`
-      // (@zettel/marginalia's `buildQuestionRuling`) is about RECORD STATE -- a peer deleted the
-      // question or the option between render and tap -- a different reason entirely, so it is
-      // shown with ITS OWN message (`reportRefusal(err.message)`), never the composition text.
-      // Before this fix `RulingRefusedError`'s predecessor was a bare `Error`, which this catch
-      // could not distinguish from a genuine bug: it rethrew, escaping `mount.ts`'s
-      // `handleOptionTap` before its own post-write `writeSelection(before)` ran, so a dead-option
-      // tap both showed the reader nothing AND stranded the caret wherever the button put it.
-      // Swallowing (not rethrowing) either refusal here is what lets that restore still happen.
-      onOptionTap: (question, option, optionText) => {
-        try {
-          if (writer === null) return;
-          writer.rule(question, option, question.markerId.agent, optionText);
-        } catch (err) {
-          if (err instanceof MintRefusedError) { reportRefusal(); return; }
-          if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
-          throw err;
-        }
-      },
-      onQuestionOther: (question, asker, slot) => {
-        openQuestionOtherForm(slot, {
-          onSubmit: (answer) => {
-            if (writer === null) return;
-            writer.answerOther(question, asker, answer);
-          },
-          onError: (err) => {
-            if (err instanceof MintRefusedError) { reportRefusal(); return; }
-            if (err instanceof RulingRefusedError) { reportRefusal(err.message); return; }
-            throw err;
-          },
-        });
-      },
-    });
-    // THE PREVIEW IS ATTACHED PER MOUNT, and torn down with it. It listens on the editor host, so
-    // a detach that outlived its editor would keep a dead node's listeners alive and hand the next
-    // mount a second set. `detachAnchorPreview` holds exactly one teardown at a time.
-    detachAnchorPreview?.();
-    detachAnchorPreview = attachAnchorPreview({
-      editorEl: $("editor"),
-      hostEl: anchorPreviewHost($("anchor-preview-host")),
-      previewFor,
-      // The SAME door every other opener uses -- the mount's, so the anchor is decorated too. A
-      // preview that opened the pane without marking the prose would be the half-opened thread
-      // `goToThread` has warned about since before this slice.
-      onOpen: (handle) => goToThread(handle, false),
-    });
-    // TASK 10: closes Task 8's gap -- `installRecordLinks` existed, was correct, and had no call
-    // site. Same discipline as the anchor preview just above: torn down and rebuilt per mount, so
-    // a remount cannot leave a dead listener behind a live second one.
-    detachRecordLinks?.();
-    detachRecordLinks = installRecordLinks($("editor"), {
-      // A GETTER, not the value captured at this call: `shelf` (module scope) is resolved once,
-      // before `load()`'s first `mountEditor()` call, but reading it live rather than by value
-      // costs nothing and matches every other accessor this mount closure hands downstream
-      // (`editor: () => editor`, `doc: () => editor?.doc ?? null`, etc.).
-      shelf: () => shelf,
-      // THE ROUTE THE BUTLER ALREADY SERVES. `baseForRecord` is built from `hrefFor`, the SAME
-      // path-builder the Documents pane's rows use (documents-pane.tsx), so a record-link and a
-      // shelf row agree on what a name's URL is -- and the navigator carries `?as=` (this
-      // reader's seat) onto every URL it pushes, so the page the click lands on is still seated.
-      //
-      // This used to read "A full navigation, not a client-side route change -- this page has
-      // none", and that was true until the navigator existed. `follow` rather than `clicked`
-      // because this caller is a SPAN's handler: the adapter above has already caught the event,
-      // decided the name resolves, and called preventDefault -- there is no event here to weigh,
-      // and no browser default left to fall back to.
-      navigate: (name) => { recordNavigator?.follow(name); },
-      offerCreate: (offer) => recordLinkOffer.show(offer),
-    });
-    editor.onCommit((txn, meta) => {
+  editor = mountEditor(client.doc, $("editor"), {
+    onCommit: (txn, meta) => {
       passageArrival?.clearIfAffected(footprintOf(editor!.doc, [txn]));
       scheduler.onCommit(txn, meta);
-    });
-    // Fix round 1 (Critical / Minor-5): `liveSync`/`writer`/`peerBoundary` are rebuilt HERE,
-    // fresh, on EVERY mount (boot, and any future remount) -- not constructed once and handed a
-    // `Proxy` that forwards to whatever `editor` currently is. The Proxy this replaced only had
-    // a `get` trap: `in`, `set`, `Object.keys`, and `instanceof` all fell through to the empty
-    // target object and LIED, and it re-bound a fresh function on every single property access
-    // (`liveEditor.f !== liveEditor.f`). Worse, it did not remove the actual hazard by itself --
-    // a captured value goes stale, and a forwarding proxy just relabels the crash it produces
-    // once accessed. Rebuilding these three objects against THIS mount's real, freshly-live
-    // `editor` closes the hazard structurally: nothing downstream ever holds a reference to an
-    // editor this function did not just construct. The window where no mount exists at all
-    // (formerly the whole duration of a scrub session; today, briefly, between `editor.destroy()`
-    // and the next `mountEditor()` call, e.g. across a re-mount) is closed separately, atomically,
-    // by `editorReady` below -- see `writes.ts`'s `ensureFlushed` for why a live reference alone
-    // is not sufficient to close that half.
+    },
+    onPassageArrival: requestPassageArrival,
+    onRefusal: reportRefusal,
+  });
+  // THE PREVIEW IS ATTACHED PER MOUNT, and torn down with it. It listens on the editor host, so
+  // a detach that outlived its editor would keep a dead node's listeners alive and hand the next
+  // mount a second set. `detachAnchorPreview` holds exactly one teardown at a time.
+  detachAnchorPreview?.();
+  detachAnchorPreview = attachAnchorPreview({
+    editorEl: $("editor"),
+    hostEl: anchorPreviewHost($("anchor-preview-host")),
+    previewFor,
+    // The SAME door every other opener uses -- the mount's, so the anchor is decorated too. A
+    // preview that opened the pane without marking the prose would be the half-opened thread
+    // `goToThread` has warned about since before this slice.
+    onOpen: (handle) => goToThread(handle, false),
+  });
+  // TASK 10: closes Task 8's gap -- `installRecordLinks` existed, was correct, and had no call
+  // site. Same discipline as the anchor preview just above: torn down and rebuilt per mount, so
+  // a remount cannot leave a dead listener behind a live second one.
+  detachRecordLinks?.();
+  detachRecordLinks = installRecordLinks($("editor"), {
+    // A GETTER, not the value captured at this call: `shelf` (module scope) is resolved once,
+    // before `load()`'s first `mountEditor()` call, but reading it live rather than by value
+    // costs nothing and matches every other accessor this mount closure hands downstream
+    // (`editor: () => editor`, `doc: () => editor?.doc ?? null`, etc.).
+    shelf: () => shelf,
+    // THE ROUTE THE BUTLER ALREADY SERVES. `baseForRecord` is built from `hrefFor`, the SAME
+    // path-builder the Documents pane's rows use (documents-pane.tsx), so a record-link and a
+    // shelf row agree on what a name's URL is -- and the navigator carries `?as=` (this
+    // reader's seat) onto every URL it pushes, so the page the click lands on is still seated.
     //
-    // ADR 023 amendment: `liveSync.boundary` is the ONE peer-render boundary instance for this
-    // mount's lifetime: `refresh()` (module scope, below) hands it every peer arrival, and
-    // `writer` hands it every write-door mint (Task 8 fix round 1, Finding 1) -- sharing the
-    // instance is what coalesces the two into one owed render when they race the same open
-    // composition.
-    const liveSync = createLiveSync({ editor, client: client!, scheduler });
-    peerBoundary = liveSync.boundary;
-    // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
-    // doc, which the write anchors against, never lags a burst the editor already committed),
-    // refuses to mint while pending work survives that flush OR the editor is absent
-    // (writes.ts's own `ensureFlushed` -- `editorReady` is this task's addition, checked FIRST,
-    // before either the flush or any Client verb runs), then feeds the Client's freshly-minted
-    // txn's ids to THIS editor's allocator (`observeIds`) and hands the render to
-    // `liveSync.boundary` -- closing both the two-allocators-one-seat gate AND (Finding 1) the
-    // composition gate a direct `setDoc` used to skip entirely.
-    // `onApplied` arrives from the passage-arrival work that landed on `main` while this slice
-    // was in review. It is wired HERE, inside `mountEditor`, rather than at the module scope it
-    // originally occupied: this task deleted the `Proxy` live-handle that made a once-built
-    // `writer` survive a scrub teardown, and rebuilds the writer per mount instead. Its body is
-    // unchanged -- it still clears any arrival marker the freshly-minted txn's footprint covers,
-    // against the Client's post-write doc rather than the editor's, which is the point of the
-    // `postDoc` parameter.
-    writer = createWriter({
-      client: client!, editor, scheduler, boundary: liveSync.boundary, post, mentionableSeats,
-      editorReady: () => editor !== null,
-      onApplied: (txn, postDoc) => {
-        passageArrival?.clearIfAffected(footprintOf(postDoc, [txn]));
-      },
-    });
-  };
-  mountEditor();
+    // This used to read "A full navigation, not a client-side route change -- this page has
+    // none", and that was true until the navigator existed. `follow` rather than `clicked`
+    // because this caller is a SPAN's handler: the adapter above has already caught the event,
+    // decided the name resolves, and called preventDefault -- there is no event here to weigh,
+    // and no browser default left to fall back to.
+    navigate: (name) => { recordNavigator?.follow(name); },
+    offerCreate: (offer) => recordLinkOffer.show(offer),
+  });
+  // Fix round 1 (Critical / Minor-5): `liveSync`/`writer`/`peerBoundary` are rebuilt HERE,
+  // fresh, on EVERY mount (boot, and any future remount) -- not constructed once and handed a
+  // `Proxy` that forwards to whatever `editor` currently is. The Proxy this replaced only had
+  // a `get` trap: `in`, `set`, `Object.keys`, and `instanceof` all fell through to the empty
+  // target object and LIED, and it re-bound a fresh function on every single property access
+  // (`liveEditor.f !== liveEditor.f`). Worse, it did not remove the actual hazard by itself --
+  // a captured value goes stale, and a forwarding proxy just relabels the crash it produces
+  // once accessed. Rebuilding these three objects against THIS mount's real, freshly-live
+  // `editor` closes the hazard structurally: nothing downstream ever holds a reference to an
+  // editor this function did not just construct. The window where no mount exists at all
+  // (formerly the whole duration of a scrub session; today, briefly, between `editor.destroy()`
+  // and the next `mountEditor()` call, e.g. across a re-mount) is closed separately, atomically,
+  // by `editorReady` below -- see `writes.ts`'s `ensureFlushed` for why a live reference alone
+  // is not sufficient to close that half.
+  //
+  // ADR 023 amendment: `liveSync.boundary` is the ONE peer-render boundary instance for this
+  // mount's lifetime: `refresh()` (module scope, below) hands it every peer arrival, and
+  // `writer` hands it every write-door mint (Task 8 fix round 1, Finding 1) -- sharing the
+  // instance is what coalesces the two into one owed render when they race the same open
+  // composition.
+  const liveSync = createLiveSync({ editor, client: client!, scheduler });
+  peerBoundary = liveSync.boundary;
+  // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
+  // doc, which the write anchors against, never lags a burst the editor already committed),
+  // refuses to mint while pending work survives that flush OR the editor is absent
+  // (writes.ts's own `ensureFlushed` -- `editorReady` is this task's addition, checked FIRST,
+  // before either the flush or any Client verb runs), then feeds the Client's freshly-minted
+  // txn's ids to THIS editor's allocator (`observeIds`) and hands the render to
+  // `liveSync.boundary` -- closing both the two-allocators-one-seat gate AND (Finding 1) the
+  // composition gate a direct `setDoc` used to skip entirely.
+  // `onApplied` arrives from the passage-arrival work that landed on `main` while this slice
+  // was in review. It is wired HERE, beside the mount, rather than at the module scope it
+  // originally occupied: this task deleted the `Proxy` live-handle that made a once-built
+  // `writer` survive a scrub teardown, and rebuilds the writer per mount instead. Its body is
+  // unchanged -- it still clears any arrival marker the freshly-minted txn's footprint covers,
+  // against the Client's post-write doc rather than the editor's, which is the point of the
+  // `postDoc` parameter.
+  writer = createWriter({
+    client: client!, editor, scheduler, boundary: liveSync.boundary, post, mentionableSeats,
+    editorReady: () => editor !== null,
+    onApplied: (txn, postDoc) => {
+      passageArrival?.clearIfAffected(footprintOf(postDoc, [txn]));
+    },
+  });
 
   // Task 10: "Referenced by" -- the corpus's own citations to this record (Task 6's route).
   // Fired here, after each record's first mount; nothing about the foot depends on the editor
