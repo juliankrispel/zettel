@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.66.2
+
+- Opening the shelf no longer loads in three stages. The pane used to blank its arrangement and
+  its state on every open, so each open reordered the list twice and then dropped a band in above
+  it — reported as "three flashes and then everything is there". It now keeps what it last knew
+  and replaces it wholesale when each fetch lands.
+- What is kept says so: the still-being-read copy is dimmed until its own fetch settles. That is
+  the clause the blanking was protecting — stale data must never show as current — kept by saying
+  so rather than by going blank. A failed fetch still clears the stale copy as it reports, because
+  both fetches refuse with empty data and a reason together.
+
 ## 0.66.1
 
 - The shelf's WAITING ON YOU band no longer steals the caret. Scrolling to the top of the shelf

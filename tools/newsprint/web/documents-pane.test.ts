@@ -941,15 +941,37 @@ describe("main.ts's arrangement wiring", () => {
     expect(main).toMatch(/arrangementError: shelfArrangementError/);
   });
 
-  test("opening the pane resets every arrangement slot, not just the sentence", () => {
+  // AMENDED 2026-09-02. This gate used to require that opening the pane EMPTIED `shelfGroups`
+  // and `shelfUnreadable`, on the reasoning that a second open whose fetch fails must not draw
+  // the previous open's arrangement "with nothing on screen saying it is a stale one".
+  //
+  // That clause still holds and is still gated -- but the blanking was the wrong instrument for
+  // it. Emptying on open made every open a staged load: groups cleared flipped `view` back to
+  // activity and reordered the list, the arrangement's arrival reordered it again, and the
+  // state's arrival dropped a band in and grew a second line on every row. Reported from the
+  // live shelf as "three flashes and then everything is there" (Julian, 2026-09-02).
+  //
+  // The clause is now honoured by SAYING SO instead of by going blank: the data survives the
+  // open and is dimmed while its own fetch is out. The failure case the old gate feared is
+  // covered one layer down, and asserted below -- both fetches refuse with EMPTY data AND a
+  // reason, and each settle assigns the pair together, so a failure clears the stale copy at the
+  // moment it reports the failure.
+  test("opening the pane clears the sentences but KEEPS what it last knew", () => {
     const open = /const openDocuments = \(\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
     expect(open, "openDocuments must be findable in main.ts").not.toBe("");
 
-    // A second open whose fetch fails would otherwise draw the PREVIOUS open's arrangement, with
-    // nothing on screen saying it is a stale one.
+    // The sentences must never outlive the read that produced them.
     expect(open).toMatch(/shelfArrangementError = undefined;/);
-    expect(open).toMatch(/shelfGroups = \[\];/);
-    expect(open).toMatch(/shelfUnreadable = \[\];/);
+    expect(open).toMatch(/shelfStateError = undefined;/);
+
+    // ...but the DATA is not blanked. This is the flash.
+    expect(open).not.toMatch(/shelfGroups = \[\];/);
+    expect(open).not.toMatch(/shelfUnreadable = \[\];/);
+    expect(open).not.toMatch(/shelfStates = \[\];/);
+
+    // ...and what is kept is marked as being re-read, which is the old clause, kept.
+    expect(open).toMatch(/shelfArrangementLoading = true;/);
+    expect(open).toMatch(/shelfStateLoading = true;/);
   });
 });
 
