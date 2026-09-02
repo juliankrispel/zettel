@@ -9,3 +9,4 @@ export * from "./seat-grammar.ts";
 export * from "./liveness-guard.ts";
 export * from "./identity.ts";
 export * from "./sync-manifest.ts";
+export * from "./seal.ts";
