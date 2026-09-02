@@ -115,6 +115,23 @@ const wrapMarks = (core: Node, attrs: Attrs): Node => {
   return node;
 };
 
+// A PROPOSAL'S PAINT (docs/superpowers/specs/2026-09-02-suggested-edits-design.md §5). Valued
+// marks (the value is the thread handle), so `wrapMarks`'s boolean table cannot carry them.
+// <ins>/<del> are the semantic pair for "proposed to add / proposed to remove"; the class keeps
+// them distinct from the showDeleted reading's tombstone <del> (which carries `del-author-*`).
+const wrapSuggest = (core: Node, attrs: Attrs): Node => {
+  let node = core;
+  for (const [attr, tag] of [["suggest-insert", "ins"], ["suggest-delete", "del"]] as const) {
+    if (typeof attrs[attr] === "string") {
+      const w = document.createElement(tag);
+      w.className = "zsuggest";
+      w.appendChild(node);
+      node = w;
+    }
+  }
+  return node;
+};
+
 // Reads a run's `link` attr value, or undefined when absent/empty/non-string (island runs,
 // whose attrs are always `{}`, likewise yield undefined).
 const linkOf = (attrs: Attrs): string | undefined => {
@@ -578,7 +595,7 @@ export const captureInline = (
     // cheap; the TEXT node identity (recorded below) is what selection needs preserved
     // across reconcile. `node` itself is never wrapped in place: the OffsetMap always
     // records the TEXT node, never any wrapper.
-    let inner = inl.kind === "text" ? wrapMarks(node, inl.attrs) : node;
+    let inner = inl.kind === "text" ? wrapSuggest(wrapMarks(node, inl.attrs), inl.attrs) : node;
     // showDeleted reading: a tombstoned text node is struck through. <del> is the
     // semantic strike; `del-author-<slug>` colours it by its deleter. Deleted nodes
     // carry no marks/link/class (Task 1 emits only {deleted, deletedBy}), so `inner`

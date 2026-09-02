@@ -1,0 +1,168 @@
+// SUGGESTED EDITS -- the builders (docs/superpowers/specs/2026-09-02-suggested-edits-design.md §3).
+//
+// The proposal's words go INTO the sequence (agent-authored splices, marked `suggest-insert`);
+// the words to remove stay put (marked `suggest-delete`); the thread's `proposal` prop names,
+// by position id, the atoms to remove and the atoms inserted. Accept and reject each mint ONE
+// splice naming those ids -- never offsets, never the painted span -- plus a retirement of every
+// live claim of both mark types by name (ADR 019) and an LWW status change.
+//
+// FENCE (scripts/whole-record-fence.test.ts): this file is inside packages/marginalia/src and
+// reads NO `doc.markOps` / `store.runs()` directly. Claims come through comments.ts's exported
+// `liveMarkClaims` / `anchorAddOp`; liveness through the model's `isDeleted`.
+import {
+  addMark, apply, emptyDoc, isDeleted, materialize, parsePositionId, positionIdAt, requireIsland, retireMark,
+  resolveAnchor, serializePositionId, spliceAt, text, tx,
+  type AgentId, type Allocator, type Doc, type MarkOp, type Op, type PositionId, type Transaction,
+} from "@zettel/model";
+import { textDiffHunks } from "@zettel/text-diff";
+import {
+  commentThreadIsland, expandIdRanges, setProposal,
+  type CommentProps, type IdRange, type ProposalProps, type ProposalStatus,
+} from "@zettel/island-comment";
+import { anchorAddOp, buildReplyRich, commentMark, liveMarkClaims } from "./comments.js";
+
+export const SUGGEST_INSERT_MARK = "suggest-insert";
+export const SUGGEST_DELETE_MARK = "suggest-delete";
+
+/** A refusal about RECORD STATE, thrown before any op is minted (shape of RulingRefusedError). */
+export class ProposalRefusedError extends Error {
+  constructor(message: string) { super(message); this.name = "ProposalRefusedError"; }
+}
+
+export interface SuggestionHunk { readonly deleted: string; readonly inserted: string }
+
+const meta = (origin: string, agent: AgentId) => ({ origin, agent });
+
+// Consecutive counters from one agent fold into one range -- the run-shaped spelling.
+const idRanges = (ids: readonly PositionId[]): IdRange[] => {
+  const out: IdRange[] = [];
+  for (const id of ids) {
+    const last = out[out.length - 1];
+    if (last && last.id.agent === id.agent && last.id.counter + last.length === id.counter) out[out.length - 1] = { ...last, length: last.length + 1 };
+    else out.push({ id, length: 1 });
+  }
+  return out;
+};
+
+const positionIds = (doc: Doc, from: number, to: number): PositionId[] => {
+  const out: PositionId[] = [];
+  for (let at = from; at < to; at++) out.push(positionIdAt(doc, at));
+  return out;
+};
+
+export const buildSuggestion = (
+  doc: Doc, agent: AgentId, alloc: Allocator, from: number, to: number, newText: string, note?: string,
+): { txn: Transaction; handle: string; hunks: SuggestionHunk[] } => {
+  const oldText = materialize(doc).slice(from, to);
+  const hunks = textDiffHunks(oldText, newText);
+  if (hunks.length === 0) throw new ProposalRefusedError("suggest: the proposed text is the block's text -- nothing to propose, nothing was written.");
+
+  const threadId = alloc.alloc(1)[0]!;
+  const handle = serializePositionId(threadId);
+
+  // Descending oldStart: an insert at a higher offset never moves a lower one, so every hunk's
+  // OWN offsets stay valid in `working` at the moment they're computed, without rebasing.
+  //
+  // Each mark is minted INLINE, right where its span is known -- never deferred to a pass over
+  // `deleteSpans`/`insertSpans` after the loop. `addMark` resolves a numeric offset to a
+  // PositionId-based Anchor immediately (`anchorAt`); once resolved, that Anchor is immune to
+  // offset drift elsewhere in the doc. But a hunk processed LATER in this loop has a SMALLER
+  // oldStart -- it sits to the LEFT of every hunk already handled -- so its insert shifts every
+  // later-in-file offset rightward. An `addMark` deferred until after the whole loop would
+  // resolve an earlier hunk's now-stale offset against the FINAL `working`, landing the mark on
+  // whatever text has since slid into that slot (verified against this file's own suite: the
+  // deferred form marks part of "brown" instead of "fox" on the two-hunk fixture below).
+  // Minting each mark the moment its offset is valid sidesteps that entirely.
+  let working = doc;
+  const splices: Op[] = [];
+  const marks: Op[] = [];
+  const removes: PositionId[] = [];
+  const inserts: IdRange[] = [];
+  const shapes: SuggestionHunk[] = [];
+  for (const h of [...hunks].sort((a, b) => b.oldStart - a.oldStart)) {
+    const at = from + h.oldStart;
+    if (h.deleteCount > 0) {
+      removes.unshift(...positionIds(working, at, at + h.deleteCount));
+      marks.unshift(addMark(working, at, at + h.deleteCount, SUGGEST_DELETE_MARK, alloc.alloc(1)[0]!, handle));
+    }
+    if (h.insertText.length > 0) {
+      const startId = alloc.alloc(h.insertText.length)[0]!;
+      const op = spliceAt(working, at + h.deleteCount, 0, [text(startId, h.insertText)]);
+      working = apply(working, tx(meta("suggest", agent), op));
+      splices.push(op);
+      inserts.unshift({ id: startId, length: h.insertText.length });
+      marks.unshift(addMark(working, at + h.deleteCount, at + h.deleteCount + h.insertText.length, SUGGEST_INSERT_MARK, alloc.alloc(1)[0]!, handle));
+    }
+    shapes.unshift({ deleted: oldText.slice(h.oldStart, h.oldStart + h.deleteCount), inserted: h.insertText });
+  }
+
+  const props: CommentProps = { proposal: { status: "open", removes: idRanges(removes), inserts } };
+  const file: Op = { op: "island-file", island: commentThreadIsland(threadId, emptyDoc(), props) }; // body slot: an EMPTY doc, exactly as buildComment files one
+
+  // blockTo > from always: `hunks.length === 0` refused above, so a proposal against an empty
+  // block ([from, to) with from === to) always minted at least one insert, and `[from, blockTo)`
+  // is never empty -- the "anchor on the marker" arm this used to need can't arise.
+  const blockTo = to + inserts.reduce((n, r) => n + r.length, 0);
+  const anchor: Op = commentMark(working, from, blockTo, alloc.alloc(1)[0]!, handle);
+
+  const filed = apply(working, tx(meta("suggest", agent), file, anchor));
+  const reply = note === undefined || note.trim() === "" ? [] : buildReplyRich(filed, agent, alloc, handle, [{ text: note, spans: [] }]).ops;
+  return { txn: tx(meta("suggest", agent), ...splices, ...marks, file, anchor, ...reply), handle, hunks: shapes };
+};
+
+const proposalOf = (doc: Doc, handle: string, verb: string): { threadId: PositionId; proposal: ProposalProps } => {
+  const threadId = parsePositionId(handle);
+  const hit = requireIsland(doc, threadId); // IslandAbsentError if the thread never existed
+  if (anchorAddOp(doc, handle) === undefined) throw new ProposalRefusedError(`${verb}: thread ${handle} was retracted -- nothing was written.`);
+  const proposal = (hit.island.props as CommentProps).proposal;
+  if (proposal === undefined) throw new ProposalRefusedError(`${verb}: thread ${handle} is a comment, not a proposal -- nothing was written.`);
+  if (proposal.status !== "open") {
+    throw new ProposalRefusedError(`${verb}: this proposal was already ${proposal.status} by ${proposal.decidedBy?.agent ?? "?"} -- nothing was written.`);
+  }
+  return { threadId, proposal };
+};
+
+const decide = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, status: Exclude<ProposalStatus, "open">): Transaction => {
+  const verb = status === "accepted" ? "accept" : "reject";
+  const { threadId, proposal } = proposalOf(doc, handle, verb);
+  const named = expandIdRanges(status === "accepted" ? proposal.removes : proposal.inserts);
+  const live = named.filter((id) => !isDeleted(doc, id));
+  const ops: Op[] = [];
+  if (live.length > 0) ops.push({ op: "splice", deleteIds: live, livenessId: alloc.alloc(1)[0]! });
+  const claims = liveMarkClaims(doc, [SUGGEST_INSERT_MARK, SUGGEST_DELETE_MARK], (op: MarkOp) => String(op.value) === handle);
+  for (const claim of claims) ops.push(retireMark(claim, alloc.alloc(1)[0]!));
+  ops.push(setProposal(threadId, alloc.alloc(1)[0]!, status));
+  return tx(meta(verb, agent), ...ops);
+};
+
+export const buildAccept = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction => decide(doc, agent, alloc, handle, "accepted");
+export const buildReject = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction => decide(doc, agent, alloc, handle, "rejected");
+
+// ---- reading (called by readThreads's rowFor; the claims are handed in, never re-walked) ----
+
+export interface ProposalSpan { readonly from: number; readonly to: number; readonly text: string }
+export interface ProposalReading {
+  readonly status: ProposalStatus;
+  readonly decidedBy?: AgentId | undefined;
+  readonly inserts: readonly ProposalSpan[];
+  readonly deletes: readonly ProposalSpan[];
+  readonly survives: boolean;
+}
+
+export const proposalReading = (doc: Doc, full: string, props: ProposalProps, claims: readonly MarkOp[]): ProposalReading => {
+  const span = (op: MarkOp): ProposalSpan => { const from = resolveAnchor(doc, op.start), to = resolveAnchor(doc, op.end); return { from, to, text: full.slice(from, to) }; };
+  const inserts = claims.filter((op) => op.type === SUGGEST_INSERT_MARK).map(span).sort((a, b) => a.from - b.from);
+  const deletes = claims.filter((op) => op.type === SUGGEST_DELETE_MARK).map(span).sort((a, b) => a.from - b.from);
+  const kept = props.status === "accepted" ? props.inserts : props.status === "rejected" ? props.removes : [];
+  // Lazy over `kept`'s ranges, not `expandIdRanges(kept).some(...)`: the latter materializes
+  // every id in every range before `.some` can short-circuit, even though the answer is usually
+  // yes on the very first live atom.
+  const anyLive = (): boolean => {
+    for (const r of kept) for (let i = 0; i < r.length; i++) {
+      if (!isDeleted(doc, { agent: r.id.agent, counter: r.id.counter + i })) return true;
+    }
+    return false;
+  };
+  const survives = props.status === "open" || anyLive();
+  return { status: props.status, decidedBy: props.decidedBy?.agent, inserts, deletes, survives };
+};

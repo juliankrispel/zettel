@@ -13,7 +13,8 @@ import { parseAnyTxn } from "./identity.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   buildQuestionRuling, bodyEndOffset,
-  type Thread, type ReplyInputBlock, type RulingInput,
+  buildSuggestion, buildAccept, buildReject,
+  type Thread, type ReplyInputBlock, type RulingInput, type SuggestionHunk,
 } from "@zettel/marginalia";
 import { parse as parseMarkdown, type Block as MdBlock, type Inline, type ListItem as MdListItem } from "@zettel/markdown";
 import { canContain } from "@zettel/projection";
@@ -1302,6 +1303,25 @@ export class Client {
       return { txn, extra: thread };
     }, door, time);
     return { file, thread: extra };
+  }
+
+  // SUGGESTED EDITS (docs/superpowers/specs/2026-09-02-suggested-edits-design.md §3): three
+  // builders in @zettel/marginalia, wrapped here so the MCP door and the browser writer share one
+  // write shape -- the `rule` precedent. `acceptProposal`/`rejectProposal` delete, so both pass
+  // through `commit`'s liveness guard and refuse whole-write when the named atoms carry a holder
+  // this seat cannot outrank (§3.4). `suggest` never deletes and can never be refused there.
+  suggest(from: number, to: number, newText: string, note: string | undefined, door: string, time?: number): { file: TxnFile; handle: string; hunks: SuggestionHunk[] } {
+    const { file, extra } = this.commit((doc, alloc) => {
+      const r = buildSuggestion(doc, this.agent, alloc, from, to, newText, note);
+      return { txn: r.txn, extra: { handle: r.handle, hunks: r.hunks } };
+    }, door, time);
+    return { file, handle: extra.handle, hunks: extra.hunks };
+  }
+  acceptProposal(handle: string, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildAccept(doc, this.agent, alloc, handle), extra: null }), door, time).file;
+  }
+  rejectProposal(handle: string, door: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReject(doc, this.agent, alloc, handle), extra: null }), door, time).file;
   }
 
   // `seats` is the mentionable set — the caller's knowledge, never fetched here. The browser

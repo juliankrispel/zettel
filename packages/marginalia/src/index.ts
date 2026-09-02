@@ -7,3 +7,4 @@ export * from "./agent-color.js";
 export * from "./mentions.js";
 export * from "./scrub.js";
 export * from "./footprint.js";
+export * from "./proposals.js";

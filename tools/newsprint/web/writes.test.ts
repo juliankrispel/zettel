@@ -912,3 +912,48 @@ test("both new verbs refuse to mint while a composition is open, like every othe
   expect(() => writer.retractReply("0.aa", "0.bb")).toThrow(MintRefusedError);
   editor.destroy();
 });
+
+test("Writer.accept and Writer.reject go through the shared builders at the editor doors and post the file", () => {
+  // Same assembly as "minting a thread advances the editor's own allocator" above: a file-backed
+  // seed, a mounted editor, a `post` spy. The suggestion arrives from a SECOND client (the agent)
+  // and is folded into julian's client the way SSE delivery does -- `applyExternal` on a txn file.
+  //
+  // DEPARTURE FROM THE TASK BRIEF'S LITERAL CODE: the brief builds the peer as
+  // `new Client("cc/bot", serialize(client.doc))` -- a base with no txn history, so its Lamport
+  // clock starts at 0 and its own first commit lands at seq 1, TYING julian's own seed commit
+  // (also seq 1). `compareOrder` (packages/editor-core/src/store.ts) breaks a seq tie by AGENT
+  // NAME, and "cc/bot" < "julian", so the peer's splice-inserts replay BEFORE the julian text
+  // they anchor onto -- their anchors do not exist yet, and the inserts land in `doc.unplaced`
+  // forever (proven with a throwaway repro: `unplaced.size === 1`, the proposal's own `inserts`
+  // spans read back as empty `{from:20,to:20,text:""}`). This is exactly the in-order-vs-straggler
+  // hazard thread-cache.test.ts's "peer"/"lagging" fixtures already name and avoid: the peer must
+  // `integrate` (or be constructed with) julian's own files FIRST, so its clock accounts for the
+  // seq julian already spent and its own commit sorts strictly after. `client.files()` at
+  // construction time gives the peer that history without a second `integrate` round trip.
+  const client = seedRecord("the quick brown fox");
+  const emptyBase = serialize(doc(marker(pid("julian", 0), "paragraph")));
+  const bot = new Client("cc/bot", emptyBase, client.files());
+  const s = bot.suggest(1, 20, "the slow brown pug", "tighter", "suggest/mcp");
+  client.integrate([s.file]);
+  const editor = mountSeeded(client);
+  const posted: { name: string; json: string }[] = [];
+  const writer = createWriter({
+    editorReady: () => true,
+    client, editor, post: (f) => posted.push(f),
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+
+  writer.accept(s.handle);
+  expect(JSON.parse(posted.at(-1)!.json).meta.door).toBe("editor/accept");
+  expect(materialize(client.doc).slice(1, 19)).toBe("the slow brown pug");
+  expect(readThreads(client.doc).find((t) => t.handle === s.handle)!.proposal!.status).toBe("accepted");
+
+  const bot2 = new Client("cc/bot", emptyBase, client.files());
+  const s2 = bot2.suggest(1, 19, "the slow brown cat", undefined, "suggest/mcp");
+  client.integrate([s2.file]);
+  writer.reject(s2.handle);
+  expect(JSON.parse(posted.at(-1)!.json).meta.door).toBe("editor/reject");
+  expect(materialize(client.doc).slice(1, 19)).toBe("the slow brown pug");
+  expect(readThreads(client.doc).find((t) => t.handle === s2.handle)!.proposal!.status).toBe("rejected");
+});

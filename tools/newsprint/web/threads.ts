@@ -343,6 +343,8 @@ const translateClassification = (
 ): ThreadClassification | null => {
   const views: ThreadView[] = [];
   for (const view of [...previous.classification.open, ...previous.classification.group]) {
+    // A proposal's spans are offsets this arithmetic does not model (spec §4): decline, full read.
+    if (view.thread.proposal !== undefined && view.thread.proposal.status === "open") return null;
     const mark = previous.anchorMarksByHandle.get(view.thread.handle);
     if (!mark || view.thread.deleted) { views.push(view); continue; }
     const anchor = { from: resolveAnchor(d, mark.start), to: resolveAnchor(d, mark.end) };

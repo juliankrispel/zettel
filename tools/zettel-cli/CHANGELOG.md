@@ -10,6 +10,26 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.69.0
+
+- **Suggested edits.** Three MCP tools: `zettel_suggest {record, handle, text, note?, seat}` files a
+  proposal against a block without deleting anything (the proposed words land marked
+  `suggest-insert`, the words to remove stay marked `suggest-delete`, and a comment thread carries
+  the decision); `zettel_accept` and `zettel_reject` decide it in one transaction from the deciding
+  seat. Both decisions are bid-guarded like every delete. Retracting an open proposal is refused
+  and points at reject.
+- **`read` shows a pending proposal in place** as CriticMarkup — `{++proposed++}` and
+  `{--to remove--}` — while `--json` block `text` stays the sequence and gains
+  `proposals: [<thread handle>]`. `--comments` prints a `proposes:` line with the diff and its
+  status, and says `text since removed` when a decision's text is gone. The `proposes:` line joins
+  an adjacent delete-then-insert pair with no separator (`{--quick--}{++slow++}`) and keeps a ` … `
+  gap between hunks that are not actually adjacent in the record — by record position, not by
+  what the stringified output happens to look like.
+- **Markdown export is the current text, never the proposed one:** pending insertions are dropped
+  and reported through the skip sink.
+- **`zettel_revise`'s liveness refusal now names `zettel_suggest`** as the way through.
+- Spec: `docs/superpowers/specs/2026-09-02-suggested-edits-design.md`.
+
 ## 0.68.0
 
 - The shelf has no header and no search row at rest. "← DOCUMENTS" and "Find a document" are gone:

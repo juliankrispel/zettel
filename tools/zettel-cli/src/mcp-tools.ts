@@ -262,6 +262,7 @@ export const SEAT_BEARING_TOOLS = new Set([
   "zettel_comment", "zettel_reply", "zettel_append", "zettel_revise", "zettel_remove",
   "zettel_resolve", "zettel_reopen", "zettel_react", "zettel_retract", "zettel_rule",
   "zettel_ask", "zettel_edit_reply", "zettel_grant", "zettel_revoke",
+  "zettel_suggest", "zettel_accept", "zettel_reject",
 ]);
 
 export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
@@ -538,17 +539,105 @@ export const zettelTools = (
         }
         if (oldText === markdown) return receipt({ revised: handle, unchanged: true }, unverified);
         // The liveness stale-guard (Client.commit, via blockedDeletes) refuses this whole-write,
-        // unmodified, when this block's positions carry a stamp this seat cannot outrank.
-        const result = c.replaceBlockMarkdown(
-          range.markerOffset, range.from, range.to, range.blockType, range.parent,
-          oldText, markdown, "revise/mcp", Date.now(),
-        );
+        // unmodified, when this block's positions carry a stamp this seat cannot outrank. When it
+        // does, point at the other door: zettel_suggest never deletes, so it can never be refused
+        // here (spec §9, task-5 brief).
+        let result;
+        try {
+          result = c.replaceBlockMarkdown(
+            range.markerOffset, range.from, range.to, range.blockType, range.parent,
+            oldText, markdown, "revise/mcp", Date.now(),
+          );
+        } catch (err) {
+          if (err instanceof Error && /liveness stamp held by/.test(err.message)) {
+            throw new Error(`${err.message} Or propose it: zettel_suggest files the change for a human to accept.`);
+          }
+          throw err;
+        }
         // Same pattern zettel_rule uses: the message labels the act without touching ops or
         // filename (withTxnMessage, doc-io.ts), so it is applied to the SAME file object that
         // is both written and handed to survivorReceipt below.
         const written = typeof message === "string" && message !== "" ? withTxnMessage(result.file, message) : result.file;
         writeAtDoor(dir, written, seat, txns, identity, sync);
         return survivorReceipt({ revised: handle }, c.doc, written, "revise", unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_suggest",
+    description:
+      "Propose a change to a block's text (by handle from zettel_read) without deleting anything: the " +
+      "proposed words land marked, the words to remove stay marked, and a human accepts or rejects " +
+      "the proposal in one tap. Use it when the block is someone else's prose, or when zettel_revise " +
+      "was refused. Text only -- inline formatting is not part of a proposal.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        record: { type: "string" }, handle: { type: "string" },
+        text: { type: "string", description: "the block's desired new text" },
+        note: { type: "string", description: "optional: one line saying why (becomes the thread's first reply)" },
+        seat: { type: "string" },
+      },
+      required: ["record", "handle", "text", "seat"],
+    },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const handle = asString(args, "handle");
+      const newText = asString(args, "text");
+      const noteArg = args["note"];
+      const note = typeof noteArg === "string" && noteArg.trim() !== "" ? noteArg : undefined;
+      const seat = asString(args, "seat");
+      return withLock(dir, () => {
+        const { client: c, txns, unverified } = clientFor(dir, seat);
+        const range = requireBlock(c.doc, dir, handle, "suggest");
+        // ISLAND GUARD (mirrors zettel_revise's own, above): reparsing text holding an inline
+        // object (the "￼" placeholder) cannot preserve that object's identity.
+        if (!range.textOnly) {
+          throw new Error(
+            `suggest: block ${handle} holds an island or inline object, and a whole-block replace ` +
+            "would have to reparse its text -- which cannot preserve that object's identity. " +
+            "Nothing was written.",
+          );
+        }
+        const r = c.suggest(range.from, range.to, newText, note, "suggest/mcp", Date.now());
+        writeAtDoor(dir, r.file, seat, txns, identity, sync);
+        return receipt({ suggested: handle, thread: r.handle, hunks: r.hunks }, unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_accept",
+    description: "Accept a proposal (by its thread handle): the marked words to remove are deleted under YOUR seat, the proposed words stay, the marks retire. Bid-guarded like every delete: refused by name if a higher seat holds the marked text.",
+    inputSchema: { type: "object", properties: { record: { type: "string" }, handle: { type: "string" }, seat: { type: "string" } }, required: ["record", "handle", "seat"] },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const handle = asString(args, "handle");
+      const seat = asString(args, "seat");
+      return withLock(dir, () => {
+        const { client: c, txns, unverified } = clientFor(dir, seat);
+        const t = requireHandle(c.doc, dir, handle, { accept: ["thread"], door: "accept", surface: "mcp" });
+        const file = c.acceptProposal(t.handle, "accept/mcp", Date.now());
+        writeAtDoor(dir, file, seat, txns, identity, sync);
+        const text = readThreads(c.doc).find((x) => x.handle === t.handle)?.anchorText ?? "";
+        return survivorReceipt({ accepted: t.handle, text }, c.doc, file, "accept", unverified);
+      });
+    },
+  },
+  {
+    name: "zettel_reject",
+    description: "Reject a proposal (by its thread handle): the proposed words are deleted under YOUR seat, the words to remove stay, the marks retire.",
+    inputSchema: { type: "object", properties: { record: { type: "string" }, handle: { type: "string" }, seat: { type: "string" } }, required: ["record", "handle", "seat"] },
+    call: async (args, ctx) => {
+      const { dir } = found(ctx, args["record"]);
+      const handle = asString(args, "handle");
+      const seat = asString(args, "seat");
+      return withLock(dir, () => {
+        const { client: c, txns, unverified } = clientFor(dir, seat);
+        const t = requireHandle(c.doc, dir, handle, { accept: ["thread"], door: "reject", surface: "mcp" });
+        const file = c.rejectProposal(t.handle, "reject/mcp", Date.now());
+        writeAtDoor(dir, file, seat, txns, identity, sync);
+        const text = readThreads(c.doc).find((x) => x.handle === t.handle)?.anchorText ?? "";
+        return survivorReceipt({ rejected: t.handle, text }, c.doc, file, "reject", unverified);
       });
     },
   },

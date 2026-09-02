@@ -39,7 +39,7 @@ test("code is non-expanding at its right edge, so typing after inline code exits
   expect(attributesAt(d, 3)).toEqual({});
 });
 
-import { turnInto, indent, blockTypeAt, parentAt } from "./marks.js";
+import { turnInto, indent, blockTypeAt, parentAt, configFor } from "./marks.js";
 import { marker } from "./fixtures.js";
 import { offsetOf } from "./doc.js";
 
@@ -108,6 +108,15 @@ test("resolving a doc's marks happens once for the doc, not once per offset aske
   // And asking again costs nothing at all.
   attributesAt(counting, 2);
   expect(lookups, "a fifth question about the same doc must resolve nothing new").toBe(afterFour);
+});
+
+test("suggest-insert and suggest-delete are registered non-expanding (spec §3.1)", () => {
+  // A proposal names a span; a human typing at its edge must not grow it. Same reason
+  // `in-reply-to` is pinned: the expanding default would let a mark over an empty span swallow
+  // whatever is typed next.
+  expect(configFor("suggest-insert")).toEqual({ startBias: "before", endBias: "after" });
+  expect(configFor("suggest-delete")).toEqual({ startBias: "before", endBias: "after" });
+  expect(configFor("some-unknown-mark")).toEqual({ startBias: "after", endBias: "before" }); // control
 });
 
 test("a doc that has actually changed is resolved afresh, not answered from the old one", () => {

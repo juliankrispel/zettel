@@ -18,6 +18,15 @@ import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 // erased at compile time) — there is no runtime cycle for a bundler or Node's ESM loader to trip
 // on, only a type-level one that TypeScript itself resolves lazily.
 import { rulingsTargeting } from "./question-card.js";
+// suggested-edits Task 3: the SAME circular-import shape as question-card.ts's own import above
+// (this file's own comment, lines 13-20) -- proposals.ts imports `anchorAddOp`/`buildReplyRich`/
+// `liveMarkClaims` from THIS file, and this file imports these value bindings back. Every use on
+// both sides is inside a function body (never at top-level module-init evaluation), so ESM's
+// live-binding circular-import handling resolves both directions once both modules finish
+// loading -- ordinary, not `import type`-only, because `readThreads`/`buildRetractThread` need
+// the runtime VALUES `ProposalRefusedError`/`SUGGEST_INSERT_MARK`/`SUGGEST_DELETE_MARK`/
+// `proposalReading`, not just their types.
+import { ProposalRefusedError, SUGGEST_INSERT_MARK, SUGGEST_DELETE_MARK, proposalReading, type ProposalReading } from "./proposals.js";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -106,7 +115,7 @@ const meta = (origin: string, agent: AgentId) => ({ origin, agent });
 // The comment mark is NON-EXPANDING (like `link`): editing at either boundary does not
 // pull the comment over the new text. Built directly (the model's `configFor` treats an
 // unknown type as expanding), so this needs no model change.
-const commentMark = (doc: Doc, from: number, to: number, id: PositionId, handle: string): { op: "mark"; markOp: MarkOp } => ({
+export const commentMark = (doc: Doc, from: number, to: number, id: PositionId, handle: string): { op: "mark"; markOp: MarkOp } => ({
   op: "mark",
   markOp: { id, type: COMMENT_MARK, action: "add", start: anchorAt(doc, from, "before"), end: anchorAt(doc, to, "after"), value: handle },
 });
@@ -933,7 +942,7 @@ export const buildEditReply = (
 // (scripts/whole-record-allowlist.ts, row `packages/marginalia/src/comments.ts` × `doc.markOps`,
 // count 8), so a second hand-rolled loop would be a ratchet turn paid for a read this shape
 // already performs.
-const liveMarkClaims = (body: Doc, types: readonly string[], selects: (op: MarkOp) => boolean): MarkOp[] => {
+export const liveMarkClaims = (body: Doc, types: readonly string[], selects: (op: MarkOp) => boolean): MarkOp[] => {
   const retired = retiredSet(body.markOps);
   const out: MarkOp[] = [];
   for (const op of body.markOps) {
@@ -977,7 +986,7 @@ const liveMarkClaimsAnchoredAt = (body: Doc, markerId: PositionId, types: readon
 
 // The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
 // uses (by op.value === handle among action:"add" comment ops).
-const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
+export const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
   // ADR 019: skip claims that are already retired, or a second retract would name an op that is
   // dead anyway and leave the LIVE anchor (a re-anchored one) standing.
   const retired = retiredSet(doc.markOps);
@@ -1014,6 +1023,18 @@ const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
 export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, thread: string): Transaction => {
   const threadId = parsePositionId(thread);
   const hit = requireIsland(doc, threadId); // refuses (IslandAbsentError) if the thread never existed at all
+  // suggested-edits §3.7: retract refuses while the proposal is OPEN -- tombstoning the island
+  // would leave live `suggest-insert`/`suggest-delete` claims painted over text with no card to
+  // answer them, forever. Reject is always available to the proposing agent (except the §3.3
+  // losing-bid case, which reject's own refusal names); a DECIDED proposal has no live claims
+  // and retracts like any ordinary thread, so this check is scoped to `status === "open"` alone.
+  const proposal = (hit.island.props as CommentProps).proposal;
+  if (proposal !== undefined && proposal.status === "open") {
+    throw new ProposalRefusedError(
+      `retract-thread: ${thread} is an open proposal; retracting it would leave painted text with no card. ` +
+      "Reject it instead (zettel_reject), or ask a human to decide it.",
+    );
+  }
   const add = anchorAddOp(doc, thread);
 
   if (hit.placement === "unplaced") {
@@ -1099,6 +1120,9 @@ export interface Thread {
    * reading, so B-G1's byte-identity gate (which never prints it) is untouched by its addition.
    */
   readonly replyBoundaries: ReadonlyMap<string, { readonly deleted: boolean; readonly deletedBy?: AgentId | undefined }>;
+  // suggested-edits §4: present only when this thread's island carries a `proposal` prop --
+  // an ordinary comment has no `proposal`, so it has no field here either. See proposals.ts.
+  readonly proposal?: ProposalReading | undefined;
 }
 
 // Every comment-thread island in the doc, with its resolved state, replies (each with its
@@ -1117,8 +1141,21 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   const retirers = retirerMap(doc.markOps);
   const retired = new Set(retirers.keys());
   const markByHandle = new Map<string, MarkOp>();
-  for (const op of doc.markOps)
+  // suggested-edits §4: the live `suggest-insert`/`suggest-delete` claims, gathered by handle in
+  // this SAME walk (never a second `doc.markOps` loop -- the whole-record fence
+  // (scripts/whole-record-fence.test.ts) counts this file's `doc.markOps` sites and refuses a
+  // new one). `rowFor` hands the per-handle slice to `proposalReading`, which folds it into
+  // live `inserts`/`deletes` spans for threads whose island carries a `proposal` prop.
+  const suggestByHandle = new Map<string, MarkOp[]>();
+  for (const op of doc.markOps) {
     if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
+    if ((op.type === SUGGEST_INSERT_MARK || op.type === SUGGEST_DELETE_MARK) && op.action === "add" && isLiveClaim(op, retired)) {
+      const k = String(op.value);
+      let list = suggestByHandle.get(k);
+      if (list === undefined) { list = []; suggestByHandle.set(k, list); }
+      list.push(op);
+    }
+  }
   const full = materialize(doc);
 
   // THE SPLICES THAT TOOK PROSE WITH THEM. A `livenessId` names the splice that tombstoned a
@@ -1163,6 +1200,7 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
       anchorText = full.slice(from, to);
     }
     const props = r.props as CommentProps;
+    const proposal = props.proposal === undefined ? undefined : proposalReading(doc, full, props.proposal, suggestByHandle.get(handle) ?? []);
     const { replies, replyBoundaries } = readReplies(r.slots["body"], props, showDeleted);
     return {
       handle,
@@ -1175,6 +1213,7 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
       anchor,
       anchorText,
       replyBoundaries,
+      ...(proposal === undefined ? {} : { proposal }),
     };
   };
 

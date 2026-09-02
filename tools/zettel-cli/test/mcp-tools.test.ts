@@ -2640,3 +2640,135 @@ test("renudge: SEAT_BEARING_TOOLS is exhaustive -- every real tool declaring a '
   // past the loop above.
   assert.deepEqual(Object.keys(EXCLUDED_SEAT_TOOLS).sort(), ["zettel_create_record", "zettel_invite"]);
 });
+
+test("zettel_suggest → zettel_accept: the agent proposes, julian lands it, authorship is the agent's (spec §6)", async () => {
+  const held = tmp("tools-suggest-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "draft", seat: "cc/fixture" }, ctx);
+  const dir = join(held, "draft.zettel");
+  const handle = growParagraph(dir, "julian", "the quick brown fox");
+
+  const s = JSON.parse(await toolNamed(tools, "zettel_suggest").call(
+    { record: "draft", handle, text: "the slow brown pug", note: "tighter", seat: "cc/bot" }, ctx)) as { suggested: string; thread: string; hunks: unknown[] };
+  assert.equal(s.suggested, handle);
+  assert.deepEqual(s.hunks, [{ deleted: "quick", inserted: "slow" }, { deleted: "fox", inserted: "pug" }]);
+
+  // The plain reading shows the proposal in place (Task 6's string, asserted here end to end).
+  const read = await toolNamed(tools, "zettel_read").call({ record: "draft" }, ctx);
+  assert.match(read, /the \{--quick--\}\{\+\+slow\+\+\} brown \{--fox--\}\{\+\+pug\+\+\}/);
+  assert.match(read, /proposes: .* · open/);
+
+  const a = JSON.parse(await toolNamed(tools, "zettel_accept").call({ record: "draft", handle: s.thread, seat: "julian" }, ctx)) as { accepted: string; text: string };
+  assert.equal(a.accepted, s.thread);
+  assert.equal(a.text, "the slow brown pug");
+  const after = loadDoc(readDir(dir).baseJson, readDir(dir).txns);
+  const row = bodyReadings(after).find((r) => r.handle === handle)!;
+  assert.equal(row.text, "the slow brown pug");
+  const t = readThreads(after).find((x) => x.handle === s.thread)!;
+  assert.equal(t.proposal!.status, "accepted");
+  assert.equal(t.proposal!.decidedBy, "julian");
+  // A second accept refuses by name.
+  await assert.rejects(toolNamed(tools, "zettel_accept").call({ record: "draft", handle: s.thread, seat: "julian" }, ctx), /already accepted by julian/);
+});
+
+test("zettel_suggest → zettel_reject restores the text; suggest refuses an unchanged text and a non-block handle", async () => {
+  const held = tmp("tools-reject-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "draft", seat: "cc/fixture" }, ctx);
+  const dir = join(held, "draft.zettel");
+  const handle = growParagraph(dir, "julian", "the quick brown fox");
+  await assert.rejects(toolNamed(tools, "zettel_suggest").call({ record: "draft", handle, text: "the quick brown fox", seat: "cc/bot" }, ctx), /nothing to propose/);
+  await assert.rejects(toolNamed(tools, "zettel_suggest").call({ record: "draft", handle: "advisor/claude.999", text: "x", seat: "cc/bot" }, ctx), /no BLOCK/);
+  const s = JSON.parse(await toolNamed(tools, "zettel_suggest").call({ record: "draft", handle, text: "the slow brown pug", seat: "cc/bot" }, ctx)) as { thread: string };
+  const r = JSON.parse(await toolNamed(tools, "zettel_reject").call({ record: "draft", handle: s.thread, seat: "julian" }, ctx)) as { rejected: string; text: string };
+  assert.equal(r.text, "the quick brown fox");
+  const read = await toolNamed(tools, "zettel_read").call({ record: "draft", view: "comments" }, ctx);
+  assert.match(read, /proposes: rejected by julian/);
+});
+
+test("zettel_accept from a lower seat against STAMPED text is refused whole-write, naming the holder (spec §3.4)", async () => {
+  const held = tmp("tools-accept-guard-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "guarded", seat: "cc/fixture" }, ctx);
+  const { dir, handle } = watermarkedRecord(held, "guarded");
+  const s = JSON.parse(await toolNamed(tools, "zettel_suggest").call({ record: "guarded", handle, text: "entirely new words", seat: "cc/bot" }, ctx)) as { thread: string };
+  const before = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_accept").call({ record: "guarded", handle: s.thread, seat: "advisor/claude" }, ctx),
+    // A validator function against `err.message` directly, not a bare regex handed to
+    // assert.rejects — assert.rejects tests a bare RegExp against `String(error)`, which prepends
+    // "Error: " and would defeat the `^` anchor (same gotcha as the zettel_remove guard test above).
+    (err: Error) => {
+      assert.match(err.message, /^zettel accept: \d+ positions? in this write carry a liveness stamp held by julian, which outranks this seat/);
+      return true;
+    },
+  );
+  assert.equal(readDir(dir).txns.length, before, "nothing was written");
+});
+
+test("zettel_revise's liveness refusal now names zettel_suggest as the way through", async () => {
+  const held = tmp("tools-revise-pointer-");
+  const tools = zettelTools(custodyHandlers(held));
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "guarded", seat: "cc/fixture" }, ctx);
+  const { handle } = watermarkedRecord(held, "guarded");
+  await assert.rejects(
+    toolNamed(tools, "zettel_revise").call({ record: "guarded", handle, markdown: "the replacement text", seat: "advisor/claude" }, ctx),
+    /Or propose it: zettel_suggest files the change for a human to accept\./,
+  );
+});
+
+// Finding B (whole-branch review, spec §8): zettel_suggest / zettel_accept / zettel_reject are
+// three of the SEAT_BEARING_TOOLS and, per § 6, write through writeAtDoor "so grants and the
+// signed-record frontier check apply as to any write" -- but nothing exercised that sentence for
+// these three specifically. Mirrors the signed-record + grant pattern the Task 6 section above
+// uses (`signedRecord`, `zettel_grant`, `classifyRecord`), with the fixture paragraph grown
+// through the door (`zettel_append` as the founder) rather than `growParagraph`, exactly as
+// "zettel_comment on a signed record" does above -- growParagraph writes an unsigned tv:0 txn
+// directly to disk, which would corrupt a signed record's chain.
+test("zettel_suggest / zettel_accept / zettel_reject on a SIGNED record: a granted seat proposes, the founder decides, every txn is tv:1 and chain-valid (spec §6, §8)", async () => {
+  const held = tmp("tools-suggest-signed-");
+  const keysRoot = tmp("tools-suggest-signed-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust-suggest", "julian");
+
+  await toolNamed(tools, "zettel_grant").call({ record: "trust-suggest", seat: "julian", grantee: "cc/bot" }, ctx);
+  await toolNamed(tools, "zettel_append").call(
+    { record: "trust-suggest", markdown: "the quick brown fox", seat: "julian" }, ctx);
+  const grown = readDir(dir);
+  const handle = bodyReadings(loadDoc(grown.baseJson, grown.txns)).find((r) => r.text === "the quick brown fox")!.handle;
+
+  // Accept half.
+  const s = JSON.parse(await toolNamed(tools, "zettel_suggest").call(
+    { record: "trust-suggest", handle, text: "the slow brown pug", seat: "cc/bot" }, ctx)) as { thread: string };
+  const a = JSON.parse(await toolNamed(tools, "zettel_accept").call(
+    { record: "trust-suggest", handle: s.thread, seat: "julian" }, ctx)) as { accepted: string; text: string };
+  assert.equal(a.text, "the slow brown pug");
+
+  const afterAccept = readDir(dir);
+  const clsAccept = classifyRecord(afterAccept.txns);
+  assert.equal(clsAccept.kind, "signed");
+  if (clsAccept.kind !== "signed") throw new Error("unreachable");
+  assert.equal(clsAccept.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(clsAccept.quarantined)}`);
+  for (const t of afterAccept.txns) assert.match(t.json, /"tv":1/, `${t.name} must be tv:1 in a signed record`);
+  const rowAfterAccept = bodyReadings(loadDoc(afterAccept.baseJson, afterAccept.txns)).find((r) => r.handle === handle)!;
+  assert.equal(rowAfterAccept.text, "the slow brown pug");
+
+  // Reject half, on a fresh suggestion against the same (now-decided) block.
+  const s2 = JSON.parse(await toolNamed(tools, "zettel_suggest").call(
+    { record: "trust-suggest", handle, text: "the slow purple pug", seat: "cc/bot" }, ctx)) as { thread: string };
+  const r = JSON.parse(await toolNamed(tools, "zettel_reject").call(
+    { record: "trust-suggest", handle: s2.thread, seat: "julian" }, ctx)) as { rejected: string; text: string };
+  assert.equal(r.text, "the slow brown pug");
+
+  const afterReject = readDir(dir);
+  const clsReject = classifyRecord(afterReject.txns);
+  assert.equal(clsReject.kind, "signed");
+  if (clsReject.kind !== "signed") throw new Error("unreachable");
+  assert.equal(clsReject.quarantined.length, 0, `nothing should quarantine: ${JSON.stringify(clsReject.quarantined)}`);
+  for (const t of afterReject.txns) assert.match(t.json, /"tv":1/, `${t.name} must be tv:1 in a signed record`);
+  const rowAfterReject = bodyReadings(loadDoc(afterReject.baseJson, afterReject.txns)).find((r) => r.handle === handle)!;
+  assert.equal(rowAfterReject.text, "the slow brown pug");
+});

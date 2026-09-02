@@ -656,3 +656,24 @@ test(
     }
   },
 );
+
+test("a pure text splice while a proposal is OPEN declines translation, so spans are re-read (spec §5, cache)", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const bot = new Client("cc/bot", base);
+  const s = bot.suggest(1, 1 + PROSE.length, `NEW ${PROSE}`, undefined, "suggest/mcp");
+  const { editor, editorHost, railEl } = mountDoc(bot.doc);
+  try {
+    const before = classify(editor.doc).open.find((v) => v.thread.handle === s.handle)!;
+    expect(before.thread.proposal!.inserts[0]).toMatchObject({ from: 1, to: 5, text: "NEW " });
+
+    // A pure insertion BEFORE the proposal: exactly the shape the cache translates for anchors.
+    editor.dispatch(spliceAt(editor.doc, 1, 0, [text(pid("typing-before", 0), "xx")]), { select: { lo: 3, hi: 3 } });
+
+    const after = classify(editor.doc).open.find((v) => v.thread.handle === s.handle)!;
+    const fresh = readThreads(editor.doc).find((t) => t.handle === s.handle)!;
+    expect(after.thread.proposal!.inserts[0]).toEqual(fresh.proposal!.inserts[0]); // { from: 3, to: 7, text: "NEW " }, never the stale 1..5
+    expect(after.thread.proposal!.inserts[0]!.from).toBe(3);
+  } finally {
+    editor.destroy(); editorHost.remove(); railEl.remove();
+  }
+});
