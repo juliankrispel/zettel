@@ -113,3 +113,26 @@ test("undo -> redo round-trips a setResolved exactly via History", () => {
   ({ doc: d, history: h } = redo(h, d, alloc));
   expect(resolvedOf(d)).toBe(true); // re-resolved
 });
+
+import { setProposal } from "./index.js";
+
+const proposalStatusOf = (d: Doc): string | undefined => (findThread(d).props as CommentProps).proposal?.status;
+
+test("setProposal -> invert -> apply restores the prior status (open), with a fresh op id", () => {
+  const open = { status: "open" as const, removes: [{ id: pid("julian", 5), length: 3 }], inserts: [{ id: pid("bot", 10), length: 4 }] };
+  const before = doc(commentThreadIsland(THREAD, doc(), { proposal: open }));
+  expect(proposalStatusOf(before)).toBe("open");
+
+  const t = tx({ origin: "test", agent: "a" }, setProposal(THREAD, pid("a", 1), "accepted"));
+  const after = apply(before, t);
+  expect(proposalStatusOf(after)).toBe("accepted");
+
+  const inv = invert(t, before);
+  if (inv.barrier) throw new Error("unexpected barrier");
+  const change = inv.tx.ops.find((op) => op.op === "island");
+  expect(change && change.op === "island" ? change.change : null).toMatchObject({ kind: "setProposal", status: "open" });
+  expect(change && change.op === "island" ? (change.change as { id: unknown }).id : null).not.toEqual(pid("a", 1)); // fresh, never the original
+  const restored = apply(after, inv.tx);
+  expect(proposalStatusOf(restored)).toBe("open");
+  expect((findThread(restored).props as CommentProps).proposal!.removes).toEqual(open.removes); // the ranges never move
+});

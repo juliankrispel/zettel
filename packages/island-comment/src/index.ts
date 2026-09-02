@@ -47,25 +47,49 @@ export interface ReactionEntry {
   readonly agent: AgentId;
 }
 
+export interface IdRange {
+  readonly id: PositionId;
+  readonly length: number;
+}
+
+export type ProposalStatus = "open" | "accepted" | "rejected";
+
+// THE DECISION'S SUBJECT, BY NAME (spec §2.3, §3.8): the atoms a proposal wants removed and the
+// atoms it inserted, as run-shaped ranges. The marks paint; these decide.
+export interface ProposalProps {
+  readonly status: ProposalStatus;
+  readonly decidedBy?: PositionId;
+  readonly removes: readonly IdRange[];
+  readonly inserts: readonly IdRange[];
+}
+
 export interface CommentProps {
   readonly resolved?: boolean;
   readonly resolvedBy?: PositionId;
   readonly reactions?: Readonly<Record<string, ReactionEntry>>;
+  readonly proposal?: ProposalProps;
 }
 
 export type CommentChange =
   | { readonly kind: "setResolved"; readonly id: PositionId; readonly value: boolean }
-  | { readonly kind: "react"; readonly id: PositionId; readonly target: PositionId; readonly emoji: string; readonly value: boolean };
+  | { readonly kind: "react"; readonly id: PositionId; readonly target: PositionId; readonly emoji: string; readonly value: boolean }
+  | { readonly kind: "setProposal"; readonly id: PositionId; readonly status: ProposalStatus };
 
 // A comment-thread island: a `body` doc of reply blocks; `props` starts empty (a fresh
 // thread is unresolved — `resolved` absent).
-export const commentThreadIsland = (id: PositionId, body: Doc): IslandRun => ({
+export const commentThreadIsland = (id: PositionId, body: Doc, props: CommentProps = {}): IslandRun => ({
   kind: "island",
   id,
   islandType: "comment-thread",
-  props: {},
+  props: props as Readonly<Record<string, unknown>>,
   slots: { [BODY]: body },
 });
+
+export const expandIdRanges = (ranges: readonly IdRange[]): PositionId[] => {
+  const out: PositionId[] = [];
+  for (const r of ranges) for (let i = 0; i < r.length; i++) out.push({ agent: r.id.agent, counter: r.id.counter + i });
+  return out;
+};
 
 const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [], unplaced: new Map() });
 const bodyDoc = (island: IslandRun): Doc => island.slots[BODY] ?? emptyDoc();
@@ -105,6 +129,11 @@ const applyComment = (island: IslandRun, change: unknown): IslandRun => {
     if (p.resolvedBy !== undefined && pidCompare(c.id, p.resolvedBy) <= 0) return island; // stale writer loses
     return { ...island, props: { ...p, resolved: c.value, resolvedBy: c.id } };
   }
+  if (c.kind === "setProposal") {
+    if (p.proposal === undefined) return island; // not a proposal: identity, faithful
+    if (p.proposal.decidedBy !== undefined && pidCompare(c.id, p.proposal.decidedBy) <= 0) return island; // stale writer loses
+    return { ...island, props: { ...p, proposal: { ...p.proposal, status: c.status, decidedBy: c.id } } };
+  }
   if (c.kind === "react") {
     const key = reactionKey(c.target, c.id.agent, c.emoji);
     const entry: ReactionEntry = { present: c.value, opId: c.id, emoji: c.emoji, target: c.target, agent: c.id.agent };
@@ -129,6 +158,8 @@ const idsInCommentChange = (c: CommentChange): PositionId[] => {
     case "react":
       ids.push(c.target); // a reference, not freshly minted — harmless to observe (advance no-ops)
       break;
+    case "setProposal":
+      break; // carries no extra ids
     // setResolved carries no extra ids
   }
   return ids;
@@ -138,6 +169,10 @@ const idsInCommentProps = (props: CommentProps): PositionId[] => {
   const ids: PositionId[] = [];
   if (props.resolvedBy !== undefined) ids.push(props.resolvedBy);
   for (const e of Object.values(props.reactions ?? {})) ids.push(e.opId, e.target);
+  if (props.proposal !== undefined) {
+    if (props.proposal.decidedBy !== undefined) ids.push(props.proposal.decidedBy);
+    for (const r of [...props.proposal.removes, ...props.proposal.inserts]) ids.push(r.id);
+  }
   return ids;
 };
 
@@ -148,6 +183,9 @@ const change = (islandId: PositionId, c: CommentChange, path?: Path): IslandChan
 
 export const setResolved = (islandId: PositionId, id: PositionId, value: boolean, path?: Path): IslandChange =>
   change(islandId, { kind: "setResolved", id, value }, path); // touches resolved, resolvedBy
+
+export const setProposal = (islandId: PositionId, id: PositionId, status: ProposalStatus, path?: Path): IslandChange =>
+  change(islandId, { kind: "setProposal", id, status }, path); // touches proposal.status, proposal.decidedBy
 
 export const react = (islandId: PositionId, id: PositionId, target: PositionId, emoji: string, value: boolean, path?: Path): IslandChange =>
   change(islandId, { kind: "react", id, target, emoji, value }, path); // touches reactions
@@ -201,6 +239,9 @@ const invertCommentChange = (island: IslandRun, c: CommentChange, alloc: Allocat
   if (c.kind === "react") {
     const before = p.reactions?.[reactionKey(c.target, c.id.agent, c.emoji)]?.present ?? false;
     return { kind: "react", id: freshId, target: c.target, emoji: c.emoji, value: before };
+  }
+  if (c.kind === "setProposal") {
+    return { kind: "setProposal", id: freshId, status: p.proposal?.status ?? "open" };
   }
   const before = p.resolved ?? false;
   return { kind: "setResolved", id: freshId, value: before };
@@ -286,7 +327,7 @@ const renderComment = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 export const registerCommentIsland = (): void => {
   defineIslandModel("comment-thread", {
     applyChange: applyComment,
-    fieldTouches: { setResolved: ["resolved", "resolvedBy"], react: ["reactions"] },
+    fieldTouches: { setResolved: ["resolved", "resolvedBy"], setProposal: ["proposal"], react: ["reactions"] },
     invertChange: (island, c, alloc) => invertCommentChange(island, c as CommentChange, alloc),
     idsInChange: (c) => idsInCommentChange(c as CommentChange),
     idsInProps: (props) => idsInCommentProps(props as CommentProps),
