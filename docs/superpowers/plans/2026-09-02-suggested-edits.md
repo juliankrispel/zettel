@@ -367,16 +367,16 @@ const claimsFor = (doc: Doc, handle: string) =>
 
 test("suggest files marked inserts, marked removes, a thread with the proposal prop, and NO delete (spec §3.1)", () => {
   const { doc, from, to } = seed();
-  const { txn, handle, hunks, after } = suggest(doc, from, to, "the slow brown dog", "tighter");
+  const { txn, handle, hunks, after } = suggest(doc, from, to, "the slow brown pug", "tighter");
   expect(txn.ops.some((op) => op.op === "splice" && op.deleteIds.length > 0)).toBe(false);
-  expect(hunks).toEqual([{ deleted: "quick", inserted: "slow" }, { deleted: "fox", inserted: "dog" }]);
+  expect(hunks).toEqual([{ deleted: "quick", inserted: "slow" }, { deleted: "fox", inserted: "pug" }]);
   // Old then new, in the sequence (the reading order §3.1 fixes). `materialize` renders the
   // marker as one space, hence the slice(1) every assertion in this file uses.
-  expect(materialize(after).slice(1)).toBe("the quickslow brown foxdog");
+  expect(materialize(after).slice(1)).toBe("the quickslow brown foxpug");
   const thread = readThreads(after).find((t) => t.handle === handle)!;
   expect(thread.proposal).toMatchObject({ status: "open", survives: true });
   expect(thread.proposal!.deletes.map((s) => s.text)).toEqual(["quick", "fox"]);
-  expect(thread.proposal!.inserts.map((s) => s.text)).toEqual(["slow", "dog"]);
+  expect(thread.proposal!.inserts.map((s) => s.text)).toEqual(["slow", "pug"]);
   expect(thread.replies.map((r) => r.text)).toEqual(["tighter"]);
   // The unchanged middle keeps its author; the inserted words are the agent's.
   const full = materialize(after);
@@ -401,10 +401,10 @@ test("suggest refuses an unchanged text before minting", () => {
 
 test("accept: the block reads as proposed, authorship is exact, no live claim names the handle (spec §3.2)", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const { after } = decide(proposed, "julian", handle, "accept");
   const full = materialize(after);
-  expect(full.slice(1)).toBe("the slow brown dog");
+  expect(full.slice(1)).toBe("the slow brown pug");
   expect(authorOf(positionIdAt(after, full.indexOf("slow")))).toBe("cc/bot");
   const quickId = positionIdAt(proposed, materialize(proposed).indexOf("quick"));
   expect(isDeleted(after, quickId)).toBe(true);
@@ -416,7 +416,7 @@ test("accept: the block reads as proposed, authorship is exact, no live claim na
 
 test("reject: the block reads as before, the agent's words are tombstoned under the decider", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const { after } = decide(proposed, "julian", handle, "reject");
   expect(materialize(after).slice(1)).toBe("the quick brown fox");
   const slowId = positionIdAt(proposed, materialize(proposed).indexOf("slow"));
@@ -427,7 +427,7 @@ test("reject: the block reads as before, the agent's words are tombstoned under 
 
 test("a second decision refuses by name and writes nothing (spec §3.4)", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const { after } = decide(proposed, "julian", handle, "accept");
   expect(() => buildAccept(after, "julian", allocFor("julian"), handle)).toThrow(/already accepted by julian/);
   expect(() => buildReject(after, "julian", allocFor("julian"), handle)).toThrow(/already accepted by julian/);
@@ -443,7 +443,7 @@ test("accept on a plain comment thread refuses: not a proposal", () => {
 
 test("accept on a RESOLVED proposal lands without reopening it (spec §3.7: two state machines)", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const julian = allocFor("julian");
   const resolved = apply(proposed, buildResolve(proposed, "julian", julian, handle));
   const open = readThreads(resolved).find((t) => t.handle === handle)!;
@@ -458,13 +458,13 @@ test("accept on a RESOLVED proposal lands without reopening it (spec §3.7: two 
 
 test("a human word typed inside the INSERT span survives both decisions; the agent's own reject still lands (spec §3.5)", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const julian = allocFor("julian");
   const at = materialize(proposed).indexOf("slow") + 2; // inside "slow"
   const typed = apply(proposed, tx({ origin: "type", agent: "julian" }, spliceAt(proposed, at, 0, [text(julian.alloc(2)[0]!, "XY")])));
   expect(materialize(typed)).toContain("slXYow");
   const accepted = decide(typed, "julian", handle, "accept").after;
-  expect(materialize(accepted).slice(1)).toBe("the slXYow brown dog");
+  expect(materialize(accepted).slice(1)).toBe("the slXYow brown pug");
   const rejected = decide(typed, "cc/bot", handle, "reject");
   const bid = rejected.txn.ops.find((op) => op.op === "splice");
   expect(bid !== undefined && bid.op === "splice" && bid.deleteIds.every((id) => id.agent === "cc/bot")).toBe(true); // the agent's bid names only its own atoms
@@ -473,29 +473,29 @@ test("a human word typed inside the INSERT span survives both decisions; the age
 
 test("a human word typed inside the DELETE span survives both decisions", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const julian = allocFor("julian");
   const at = materialize(proposed).indexOf("quick") + 2;
   const typed = apply(proposed, tx({ origin: "type", agent: "julian" }, spliceAt(proposed, at, 0, [text(julian.alloc(2)[0]!, "XY")])));
-  expect(materialize(decide(typed, "julian", handle, "accept").after).slice(1)).toBe("the XYslow brown dog");
+  expect(materialize(decide(typed, "julian", handle, "accept").after).slice(1)).toBe("the XYslow brown pug");
   expect(materialize(decide(typed, "julian", handle, "reject").after).slice(1)).toBe("the quXYick brown fox");
 });
 
 test("marked text hand-deleted before the decision: accept still lands, and nothing is double-deleted", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const julian = allocFor("julian");
   const q = materialize(proposed).indexOf("quick");
   const cut = apply(proposed, tx({ origin: "cut", agent: "julian" }, spliceAt(proposed, q, 5, undefined, undefined, undefined, julian.alloc(1)[0]!)));
   const { txn, after } = decide(cut, "julian", handle, "accept");
   const splice = txn.ops.find((op) => op.op === "splice");
   expect(splice === undefined || (splice.op === "splice" && splice.deleteIds.length === 3)).toBe(true); // only "fox" is still live
-  expect(materialize(after).slice(1)).toBe("the slow brown dog");
+  expect(materialize(after).slice(1)).toBe("the slow brown pug");
 });
 
 test("TWO DECISIONS (spec §3.6): accept and reject from two replicas converge to neither text, status = pidCompare winner, survives = false", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   const accept = buildAccept(proposed, "julian", allocFor("julian"), handle);
   const reject = buildReject(proposed, "nik", allocFor("nik"), handle);
   const ar = apply(apply(proposed, accept), reject);
@@ -519,7 +519,7 @@ test("TWO DECISIONS (spec §3.6): accept and reject from two replicas converge t
 
 test("retract refuses an OPEN proposal and points at reject; a decided one retracts (spec §3.7)", () => {
   const { doc, from, to } = seed();
-  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
+  const { handle, after: proposed } = suggest(doc, from, to, "the slow brown pug");
   expect(() => buildRetractThread(proposed, "cc/bot", allocFor("cc/bot"), handle)).toThrow(/reject/);
   const { after } = decide(proposed, "julian", handle, "reject");
   expect(() => buildRetractThread(after, "cc/bot", allocFor("cc/bot"), handle)).not.toThrow();
@@ -766,13 +766,13 @@ const base = () => serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid
 test("suggest → accept through the Client: doors and origins as specified", () => {
   const b = base();
   const bot = new Client("cc/bot", b);
-  const s = bot.suggest(1, 20, "the slow brown dog", "tighter", "suggest/mcp");
+  const s = bot.suggest(1, 20, "the slow brown pug", "tighter", "suggest/mcp");
   expect(JSON.parse(s.file.json).meta.door).toBe("suggest/mcp");
-  expect(s.hunks).toEqual([{ deleted: "quick", inserted: "slow" }, { deleted: "fox", inserted: "dog" }]);
+  expect(s.hunks).toEqual([{ deleted: "quick", inserted: "slow" }, { deleted: "fox", inserted: "pug" }]);
   const julian = new Client("julian", b, [s.file]);
   const a = julian.acceptProposal(s.handle, "accept/mcp");
   expect(JSON.parse(a.json).meta.door).toBe("accept/mcp");
-  expect(materialize(julian.doc).slice(1)).toBe("the slow brown dog");
+  expect(materialize(julian.doc).slice(1)).toBe("the slow brown pug");
   expect(readThreads(julian.doc)[0]!.proposal!.status).toBe("accepted");
 });
 
@@ -791,10 +791,10 @@ test("accept against STAMPED text from a lower seat is refused whole-write by Cl
   expect(low.doc).toBe(before); // nothing minted, nothing integrated
   // Control: the same seat accepting a proposal against unstamped text lands.
   const bot2 = new Client("cc/bot", b);
-  const s2 = bot2.suggest(1, 20, "the quick brown dog", undefined, "suggest/mcp");
+  const s2 = bot2.suggest(1, 20, "the quick brown pug", undefined, "suggest/mcp");
   const low2 = new Client("advisor/claude", b, [s2.file]);
   expect(() => low2.acceptProposal(s2.handle, "accept/mcp")).not.toThrow();
-  expect(materialize(low2.doc).slice(1)).toBe("the quick brown dog");
+  expect(materialize(low2.doc).slice(1)).toBe("the quick brown pug");
 });
 
 test("reject refuses when the agent's own atoms were stamped by julian (spec §3.3), and julian's reject lands", () => {
@@ -880,21 +880,21 @@ test("zettel_suggest → zettel_accept: the agent proposes, julian lands it, aut
   const handle = growParagraph(dir, "julian", "the quick brown fox");
 
   const s = JSON.parse(await toolNamed(tools, "zettel_suggest").call(
-    { record: "draft", handle, text: "the slow brown dog", note: "tighter", seat: "cc/bot" }, ctx)) as { suggested: string; thread: string; hunks: unknown[] };
+    { record: "draft", handle, text: "the slow brown pug", note: "tighter", seat: "cc/bot" }, ctx)) as { suggested: string; thread: string; hunks: unknown[] };
   assert.equal(s.suggested, handle);
-  assert.deepEqual(s.hunks, [{ deleted: "quick", inserted: "slow" }, { deleted: "fox", inserted: "dog" }]);
+  assert.deepEqual(s.hunks, [{ deleted: "quick", inserted: "slow" }, { deleted: "fox", inserted: "pug" }]);
 
   // The plain reading shows the proposal in place (Task 6's string, asserted here end to end).
   const read = await toolNamed(tools, "zettel_read").call({ record: "draft" }, ctx);
-  assert.match(read, /the \{--quick--\}\{\+\+slow\+\+\} brown \{--fox--\}\{\+\+dog\+\+\}/);
+  assert.match(read, /the \{--quick--\}\{\+\+slow\+\+\} brown \{--fox--\}\{\+\+pug\+\+\}/);
   assert.match(read, /proposes: .* · open/);
 
   const a = JSON.parse(await toolNamed(tools, "zettel_accept").call({ record: "draft", handle: s.thread, seat: "julian" }, ctx)) as { accepted: string; text: string };
   assert.equal(a.accepted, s.thread);
-  assert.equal(a.text, "the slow brown dog");
+  assert.equal(a.text, "the slow brown pug");
   const after = loadDoc(readDir(dir).baseJson, readDir(dir).txns);
   const row = bodyReadings(after).find((r) => r.handle === handle)!;
-  assert.equal(row.text, "the slow brown dog");
+  assert.equal(row.text, "the slow brown pug");
   const t = readThreads(after).find((x) => x.handle === s.thread)!;
   assert.equal(t.proposal!.status, "accepted");
   assert.equal(t.proposal!.decidedBy, "julian");
@@ -911,7 +911,7 @@ test("zettel_suggest → zettel_reject restores the text; suggest refuses an unc
   const handle = growParagraph(dir, "julian", "the quick brown fox");
   await assert.rejects(toolNamed(tools, "zettel_suggest").call({ record: "draft", handle, text: "the quick brown fox", seat: "cc/bot" }, ctx), /nothing to propose/);
   await assert.rejects(toolNamed(tools, "zettel_suggest").call({ record: "draft", handle: "advisor/claude.999", text: "x", seat: "cc/bot" }, ctx), /no BLOCK/);
-  const s = JSON.parse(await toolNamed(tools, "zettel_suggest").call({ record: "draft", handle, text: "the slow brown dog", seat: "cc/bot" }, ctx)) as { thread: string };
+  const s = JSON.parse(await toolNamed(tools, "zettel_suggest").call({ record: "draft", handle, text: "the slow brown pug", seat: "cc/bot" }, ctx)) as { thread: string };
   const r = JSON.parse(await toolNamed(tools, "zettel_reject").call({ record: "draft", handle: s.thread, seat: "julian" }, ctx)) as { rejected: string; text: string };
   assert.equal(r.text, "the quick brown fox");
   const read = await toolNamed(tools, "zettel_read").call({ record: "draft", view: "comments" }, ctx);
@@ -1086,21 +1086,21 @@ const base = () => serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid
 test("read: a pending proposal renders as CriticMarkup in `rendered`, plain in `text`, and lists its handle in JSON (spec §4)", () => {
   const b = base();
   const bot = new Client("cc/bot", b);
-  const s = bot.suggest(1, 20, "the slow brown dog", undefined, "suggest/mcp");
+  const s = bot.suggest(1, 20, "the slow brown pug", undefined, "suggest/mcp");
   const rows = bodyReadings(bot.doc);
-  assert.equal(rows[0]!.rendered, "the {--quick--}{++slow++} brown {--fox--}{++dog++}");
+  assert.equal(rows[0]!.rendered, "the {--quick--}{++slow++} brown {--fox--}{++pug++}");
   assert.equal(rows[0]!.text, materialize(bot.doc).slice(1)); // what --old quotes against: the sequence
   assert.deepEqual(rows[0]!.proposals, [s.handle]);
   assert.match(renderBodyJson(rows), new RegExp(`"proposals":\\["${s.handle.replace(/[.\\/]/g, "\\$&")}"\\]`));
   assert.match(renderBody(rows), /\{--quick--\}\{\+\+slow\+\+\}/);
 
   const open = readThreads(bot.doc).find((t) => t.handle === s.handle)!;
-  assert.match(renderThread(open), /\n  proposes: \{--quick--\}\{\+\+slow\+\+\} … \{--fox--\}\{\+\+dog\+\+\} · open$/m);
+  assert.match(renderThread(open), /\n  proposes: \{--quick--\}\{\+\+slow\+\+\} … \{--fox--\}\{\+\+pug\+\+\} · open$/m);
 
   const julian = new Client("julian", b, [s.file]);
   julian.acceptProposal(s.handle, "accept/mcp");
   const after = bodyReadings(julian.doc);
-  assert.equal(after[0]!.rendered, "the slow brown dog");
+  assert.equal(after[0]!.rendered, "the slow brown pug");
   assert.equal(after[0]!.proposals, undefined);
   assert.doesNotMatch(renderBodyJson(after), /proposals/);
   const decided = readThreads(julian.doc).find((t) => t.handle === s.handle)!;
@@ -1326,7 +1326,7 @@ git commit -m "feat(view-dom): paint suggest-insert/suggest-delete as ins/del.zs
 test("an open proposal's card shows the diff and Accept/Reject; a decided one shows the decision line (spec §5)", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox")));
   const bot = new Client("cc/bot", base);
-  const s = bot.suggest(1, 20, "the slow brown dog", "tighter", "suggest/mcp");
+  const s = bot.suggest(1, 20, "the slow brown pug", "tighter", "suggest/mcp");
   const julian = new Client("julian", base, [s.file]);
   const view = classify(julian.doc).open.find((v) => v.thread.handle === s.handle)!;
   const el = paneEl();
@@ -1356,7 +1356,7 @@ test("an open proposal's card shows the diff and Accept/Reject; a decided one sh
 test("a resolved-but-open proposal still shows its buttons (spec §3.7)", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox")));
   const bot = new Client("cc/bot", base);
-  const s = bot.suggest(1, 20, "the slow brown dog", undefined, "suggest/mcp");
+  const s = bot.suggest(1, 20, "the slow brown pug", undefined, "suggest/mcp");
   const julian = new Client("julian", base, [s.file]);
   julian.resolve(s.handle, "editor/resolve");
   const view = classify(julian.doc).group.find((v) => v.thread.handle === s.handle)!;
@@ -1375,7 +1375,7 @@ test("Writer.accept and Writer.reject go through the shared builders at the edit
   // and is folded into julian's client the way SSE delivery does -- `applyExternal` on a txn file.
   const client = seedRecord("the quick brown fox");
   const bot = new Client("cc/bot", serialize(client.doc));
-  const s = bot.suggest(1, 20, "the slow brown dog", "tighter", "suggest/mcp");
+  const s = bot.suggest(1, 20, "the slow brown pug", "tighter", "suggest/mcp");
   client.integrate([s.file]);
   const editor = mountSeeded(client);
   const posted: { name: string; json: string }[] = [];
@@ -1388,7 +1388,7 @@ test("Writer.accept and Writer.reject go through the shared builders at the edit
 
   writer.accept(s.handle);
   expect(JSON.parse(posted.at(-1)!.json).meta.door).toBe("editor/accept");
-  expect(materialize(client.doc).slice(1, 19)).toBe("the slow brown dog");
+  expect(materialize(client.doc).slice(1, 19)).toBe("the slow brown pug");
   expect(readThreads(client.doc).find((t) => t.handle === s.handle)!.proposal!.status).toBe("accepted");
 
   const bot2 = new Client("cc/bot", serialize(client.doc));
@@ -1396,7 +1396,7 @@ test("Writer.accept and Writer.reject go through the shared builders at the edit
   client.integrate([s2.file]);
   writer.reject(s2.handle);
   expect(JSON.parse(posted.at(-1)!.json).meta.door).toBe("editor/reject");
-  expect(materialize(client.doc).slice(1, 19)).toBe("the slow brown dog");
+  expect(materialize(client.doc).slice(1, 19)).toBe("the slow brown pug");
 });
 ```
 (`Client.integrate(files)` is the fold-a-peer-file method, client-core.ts ~line 673. Do not construct a second Client over the file list instead, because the writer's client must be the one that mounted the editor.)
@@ -1572,7 +1572,7 @@ test("an agent's suggestion arrives, the card shows the diff, Accept lands it, a
     await waitUntilReady(page);
 
     // ARRIVAL over SSE: the proposal is seeded AFTER the page is open.
-    const r = spawnSync("node", ["--import", TSX_LOADER, SEED_SCRIPT, s.rec, "cc/bot", handle, "the slow brown dog", "tighter"],
+    const r = spawnSync("node", ["--import", TSX_LOADER, SEED_SCRIPT, s.rec, "cc/bot", handle, "the slow brown pug", "tighter"],
       { cwd: s.home, encoding: "utf8", env: isolatedEnv(s.home) });
     expect(r.status, r.stderr || r.stdout).toBe(0);
     const thread = (JSON.parse(r.stdout) as { thread: string }).thread;
@@ -1592,7 +1592,7 @@ test("an agent's suggestion arrives, the card shows the diff, Accept lands it, a
 
     await expect(editor.locator("ins.zsuggest")).toHaveCount(0);
     await expect(editor.locator("del.zsuggest")).toHaveCount(0);
-    await expect(editor).toContainText("the slow brown dog");
+    await expect(editor).toContainText("the slow brown pug");
     await expect(pane.locator("p.pane-proposal-decided")).toHaveText(`accepted by ${s.seat}`);
     await expect(pane.locator("[data-proposal-accept]")).toHaveCount(0);
     await expect.poll(() => txnNames(s.rec).length).toBeGreaterThan(before.size);
@@ -1601,7 +1601,7 @@ test("an agent's suggestion arrives, the card shows the diff, Accept lands it, a
     const read = zettel(["read", s.rec, "--comments"], s.home);
     expect(read.stdout).toContain(`proposes: accepted by ${s.seat}`);
     const body = zettel(["read", s.rec], s.home);
-    expect(body.stdout).toContain("the slow brown dog");
+    expect(body.stdout).toContain("the slow brown pug");
     expect(body.stdout).not.toContain("{++");
   } finally { await s.stop(); }
 });
