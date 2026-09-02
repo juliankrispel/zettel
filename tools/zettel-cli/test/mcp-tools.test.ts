@@ -617,12 +617,14 @@ test("zettel_export_record: the inside-held-root containment refusal travels the
 // this task's brief names explicitly — every one of them stayed green (verified above this
 // section was added), never touching writeAtDoor's signing branch at all.
 
-// CLEAR, DELIBERATELY, UNTIL THE DOORS SEAL. Task 9 made `birth` seal by DEFAULT (spec §0.5),
-// but the write doors (`writeAtDoor`, `grantAtDoor`, `revokeAtDoor`, `acceptTxn`) do not seal
-// until task 10 — so every signed fixture from here down asks for `clear: true` and keeps
-// exercising exactly the tv:1 chain it was written to exercise. Task 10 flips them to sealed as
-// it teaches the doors; a fixture that silently became sealed here would instead prove that the
-// doors refuse regime-mismatched writes, which is a different test than the one written.
+// CLEAR, DELIBERATELY, AND PERMANENTLY SO (task 10's ruling). The doors now seal — that is what
+// `sealed-doors.test.ts` is for, and it carries the sealed twin of every claim below that has
+// one (a write lands under an epoch, a grant wraps, a revoke mints and evicts, a regime mismatch
+// is refused at both doors). This helper stays CLEAR because its dependants are about the tv:1
+// CHAIN specifically: they assert `"tv":1` on disk, hand-sign tv:1 files with `signTxnFile` to
+// force a frontier or a foreign key, and replay through a keyless `loadDoc`. Flipping them would
+// not strengthen them — it would delete them and leave a differently-named test in their place.
+// The individual `clear: true` sites further down each carry their own one-line reason.
 
 /** A signed record: `custody.birth` (Ruling 1) mints the founding self-grant with `founder`'s
  *  own keystore key. Returns the tools/ctx/dir this section's tests share. */
@@ -915,7 +917,7 @@ test("zettel_list_records: signed and unsigned records on the same shelf report 
   const held = tmp("tools-grant-list-");
   const keysRoot = tmp("tools-grant-list-keys-");
   custodyHandlers(held).birth("plain", "cc/mcp");
-  custodyHandlers(held, { keysRoot }).birth("trust6", "julian", { clear: true });
+  custodyHandlers(held, { keysRoot }).birth("trust6", "julian");
 
   const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot });
   const ctx = ctxOver(held);
@@ -1169,7 +1171,7 @@ test(
     const tools = zettelTools(custody, { keysRoot }, { syncRoot });
     const ctx = ctxOver(held);
 
-    custody.birth("shared", "julian", { clear: true });
+    custody.birth("shared", "julian", { clear: true }); // clear: this scene SHARES the record end to end, and a sealed share needs the join box's key (task 11) and the sealed tracer (task 15)
     const dir = join(held, "shared.zettel");
     // Grow the record beyond its founding txn -- the founding itself lands via the relay's own
     // `create`, so this is the one file whose PUSH this test can actually observe.
@@ -1248,7 +1250,7 @@ test("zettel_share: sharing twice is idempotent -- same recordId, no duplicate b
   const custody = custodyHandlers(held, { keysRoot });
   const tools = zettelTools(custody, { keysRoot }, { syncRoot });
   const ctx = ctxOver(held);
-  custody.birth("dup", "julian", { clear: true });
+  custody.birth("dup", "julian");
 
   const relay = await startRelay("tools-share-dup-relay-");
   try {
@@ -1280,7 +1282,7 @@ test(
     const custody = custodyHandlers(held, { keysRoot });
     const tools = zettelTools(custody, { keysRoot }, { syncRoot });
     const ctx = ctxOver(held);
-    custody.birth("elsewhere", "julian", { clear: true });
+    custody.birth("elsewhere", "julian");
 
     const relayA = await startRelay("tools-share-elsewhere-relay-a-");
     const relayB = await startRelay("tools-share-elsewhere-relay-b-");
@@ -1338,7 +1340,7 @@ test("zettel_share: a dead relay surfaces a named error (operation + origin), ne
   const custody = custodyHandlers(held, { keysRoot });
   const tools = zettelTools(custody, { keysRoot }, { syncRoot });
   const ctx = ctxOver(held);
-  custody.birth("dead", "julian", { clear: true });
+  custody.birth("dead", "julian");
 
   const port = await closedPort();
   const deadOrigin = `http://127.0.0.1:${port}`;
@@ -1430,6 +1432,7 @@ test(
       });
       stop = stopServe;
 
+      // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
       const birthReceipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "shared3", seat: "julian", clear: true })) as
         { name: string; custody: string };
       assert.equal(birthReceipt.custody, "held");
@@ -1481,7 +1484,7 @@ test(
     const tools = zettelTools(custody, { keysRoot }, { syncRoot });
     const ctx = ctxOver(held);
 
-    custody.birth("pushed", "julian", { clear: true });
+    custody.birth("pushed", "julian", { clear: true }); // clear: this scene SHARES the record end to end, and a sealed share needs the join box's key (task 11) and the sealed tracer (task 15)
     const dir = join(held, "pushed.zettel");
     await toolNamed(tools, "zettel_grant").call({ record: "pushed", seat: "julian", grantee: "nik" }, ctx);
 
@@ -1589,6 +1592,7 @@ test(
     try {
       hostA = await rootsA.open({});
 
+      // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
       const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "shared6", seat: "julian", clear: true })) as
         { name: string; custody: string };
       assert.equal(createReceipt.custody, "held");
@@ -1786,7 +1790,7 @@ test(
     let hostB: FixWaveHost | null = null;
     try {
       hostA = await openFixWaveHost("tools-c1-a-");
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian", clear: true });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian" });
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "c1rec", relay: relay.origin })) as
         { recordId: string };
       const recordId = shareReceipt.recordId;
@@ -1868,7 +1872,7 @@ test(
       hostA = await openFixWaveHost("tools-i1a-a-", {
         onSyncDone: (dir, report) => { if (dir === dirA) { lastPushed = report.pushed; watcher.onSyncDone(); } },
       });
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1arec", seat: "julian", clear: true });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1arec", seat: "julian" });
       dirA = join(hostA.heldRoot, "i1arec.zettel");
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "i1arec", relay: relay.origin })) as
         { recordId: string };
@@ -1915,6 +1919,7 @@ test(
       // A SHORT poll -- this is what proves the timer, not the 3s production default, which a
       // test would otherwise just get lucky waiting past.
       hostA = await openFixWaveHost("tools-i1b-a-", { countersignPollMs: 50 });
+      // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
       await mcpTool(hostA.origin, "zettel_create_record", { name: "i1brec", seat: "julian", clear: true });
       await mcpTool(hostA.origin, "zettel_share", { record: "i1brec", relay: relay.origin });
       const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i1brec", seat: "nik" })) as
@@ -1962,6 +1967,7 @@ test(
     let hostB: FixWaveHost | null = null;
     try {
       hostA = await openFixWaveHost("tools-i3-a-");
+      // clear: this scene SHARES/JOINS end to end; a sealed one needs the join box's key (task 11) and the sealed tracer (task 15).
       await mcpTool(hostA.origin, "zettel_create_record", { name: "i3rec", seat: "julian", clear: true });
       await mcpTool(hostA.origin, "zettel_share", { record: "i3rec", relay: relay.origin });
       const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i3rec", seat: "nik" })) as

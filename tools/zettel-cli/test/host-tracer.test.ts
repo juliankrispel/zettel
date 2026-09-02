@@ -74,8 +74,9 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
     port: 0,
   });
   try {
-    // `clear: true`: task 9 made birth SEAL by default (spec §0.5); this tracer's doors do not
-    // seal until task 10, so it stays on the tv:1 regime it was written against.
+    // `clear: true`, AND IT STAYS (task 10's ruling): the doors seal now, but this tracer reads
+    // its record back through raw bytes (`new Client(seat, baseJson, txns)` and a byte-faithful
+    // export diff), which on a sealed record is ciphertext. The sealed tracer is task 15.
     // Birth, through the first caller.
     await tool(origin, "zettel_create_record", { name: "notebook", seat: "cc/tracer", clear: true });
 

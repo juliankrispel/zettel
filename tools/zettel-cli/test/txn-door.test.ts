@@ -37,9 +37,14 @@ test("an unsigned record's posted body passes through VERBATIM, regardless of sh
   assert.deepEqual(door(dir, minted.name, minted.json), { ok: true, bytes: minted.json });
 });
 
-// `clear: true` DELIBERATELY: task 9 made birth SEAL by default (spec §0.5), and the write
-// doors do not seal until task 10 — so the fixtures below ask for the tv:1 regime they were
-// written against. Task 10 flips them as it teaches the doors to seal.
+// `clear: true` DELIBERATELY, AND PERMANENTLY (task 10's ruling). Birth SEALS by default (spec
+// §0.5) and the doors now seal — this file is the CLEAR door's file, and every fixture below is
+// about the tv:1 chain in so many words: a tv:0 post upgraded to tv:1, a tampered tv:1 signature,
+// a foreign-key tv:1, a tv:1 grant body's rank rule, a frontier proved with hand-signed tv:1
+// files. Each also builds its carrier with `new Client(seat, baseJson, txns)` over the
+// directory's OWN bytes, which on a sealed record are ciphertext a Client refuses by name. The
+// sealed twin of every claim here that has one lives in `sealed-doors.test.ts`; flipping these
+// would not strengthen them, it would replace them with a different test wearing their name.
 test("a tv:0 post into a signed record is UPGRADED: signed with the poster's already-authorized key, chain-valid on disk", () => {
   const held = tmp("txn-door-upgrade-");
   const keysRoot = tmp("txn-door-upgrade-keys-");

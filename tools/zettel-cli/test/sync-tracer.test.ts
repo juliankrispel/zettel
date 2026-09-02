@@ -250,8 +250,9 @@ test(
       const reportsA: SyncReport[] = [];
       hostA = await rootsA.open({ onSyncDone: (_dir, report) => { reportsA.push(report); watcherA.onSyncDone(); } });
 
-      // `clear: true`: task 9 made birth SEAL by default (spec §0.5); the write doors seal in
-      // task 10, so this scene stays on the tv:1 regime it was written against until then.
+      // `clear: true`, AND IT STAYS (task 10's ruling): this scene reads both replicas back through
+      // raw bytes and compares them file by file. The sealed tracer — the same scene with a relay
+      // inspector who can read nothing — is task 15.
       // BIRTH SIGNED ON A.
       const birthReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "scene", seat: "julian", clear: true })) as
         { readonly custody: string };

@@ -114,8 +114,8 @@ test(
       port: 0,
     });
     try {
-      // `clear: true`: task 9 made birth SEAL by default (spec §0.5); the write doors seal in
-      // task 10, so this scene stays on the tv:1 regime it was written against until then.
+      // `clear: true`, AND IT STAYS (task 10's ruling): the doors seal now, but every adversarial
+      // arm here is a hand-signed tv:1 file and a raw-bytes reading. The sealed tracer is task 15.
       // ── 1. Birth signed, over MCP ─────────────────────────────────────────────────────────
       const birthReceipt = JSON.parse(await tool(origin, "zettel_create_record", { name: "notebook", seat: "julian", clear: true })) as
         { name: string; keyPath?: string; keyNote?: string; custody: string };

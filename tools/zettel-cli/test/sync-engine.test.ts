@@ -504,8 +504,8 @@ test(
       });
       stopA = stopServeA;
 
-      // `clear: true`: task 9 made birth SEAL by default (spec §0.5); the write doors seal in
-      // task 10, so this scene stays on the tv:1 regime it was written against until then.
+      // `clear: true`, AND IT STAYS (task 10's ruling): this scene reads both replicas back through
+      // raw bytes. Sealed sync end to end is task 15.
       const birthReceipt = JSON.parse(await tool(originA, "zettel_create_record", { name: "notebook", seat: "julian", clear: true })) as
         { name: string; custody: string };
       assert.equal(birthReceipt.custody, "held");

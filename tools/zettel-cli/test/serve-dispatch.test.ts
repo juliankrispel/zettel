@@ -150,8 +150,9 @@ test(
         onSyncDone: () => { watcher.poke(); },
       });
 
-      // `clear: true`: task 9 made birth SEAL by default (spec §0.5); the write doors seal in
-      // task 10, so this scene stays on the tv:1 regime it was written against until then.
+      // `clear: true`, AND IT STAYS (task 10's ruling): dispatch reads the arriving file's mentions
+      // from raw bytes, which a sealed record does not carry in the clear. Serving a sealed record
+      // to the surfaces that fold for themselves is task 12; the sealed tracer is task 15.
       // BIRTH (signed by default -- `keysRoot` is configured) AND SHARE. Birth itself never
       // rings `onLanded` (`custody.ts`'s `birth` calls `writeTxn` directly, not `writeAtDoor`),
       // and `zettel_share` only pushes what ALREADY landed locally -- neither step should add to

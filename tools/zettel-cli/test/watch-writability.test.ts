@@ -15,12 +15,13 @@ import { runWatch } from "../src/watch/index.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
 
-// `clear: true` DELIBERATELY: task 9 made birth SEAL by default (spec §0.5), and the write
-// doors do not seal until task 10 — so the fixtures below ask for the tv:1 regime they were
-// written against. Task 10 flips them as it teaches the doors to seal.
+// FLIPPED BACK TO THE SEALED DEFAULT (task 10): the doors seal now, and every claim below —
+// who holds a granted key, what a pending join says, what a watcher may write — is about the
+// trust CHAIN, whose fields are clear in both regimes. So these fixtures take the real
+// default a host gives them, and prove the claim holds over ciphertext too.
 const signedRecord = (held: string, keysRoot: string, name: string, founder: string): string => {
   const custody = custodyHandlers(held, { keysRoot });
-  const receipt = custody.birth(name, founder, { clear: true });
+  const receipt = custody.birth(name, founder);
   assert.ok(receipt.keyPath, "setup: custody.birth with a keysRoot signs by default");
   return join(held, `${name}.zettel`);
 };
