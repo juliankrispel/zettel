@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultKeysRoot, hasKeyFor, keyFor } from "../src/keystore.ts";
+import { boxRaw32, mintKeypair } from "@zettel/collaboration";
 
 // ALWAYS a fresh temp keysRoot — never the real default (Task-7-slice-1 lesson: a test that
 // touches `~/.local/share/zettel/keys` is a test that can poison a developer's real keystore).
@@ -131,4 +132,71 @@ test("hasKeyFor: a slash seat, and every containment-refused seat, answer false 
     assert.doesNotThrow(() => hasKeyFor(seat, root));
     assert.equal(hasKeyFor(seat, root), false, `seat ${JSON.stringify(seat)} names no key inside this keystore`);
   }
+});
+
+// TASK 7: a box (X25519) keypair is minted alongside the signing (Ed25519) key, at a sibling
+// `.box.pem` path, with the same read-or-mint / containment / mode discipline.
+
+test("keyFor mints a box key beside the signing key: valid SPKI, sibling path, mode 0600, stable across calls", () => {
+  const root = tmp("keystore-box-mint-");
+  const minted = keyFor("julian", root);
+
+  assert.equal(minted.box.path, join(root, "julian.box.pem"));
+  assert.ok(existsSync(minted.box.path), "the box private key landed on disk");
+  assert.ok(minted.box.privateKeyPem.includes("PRIVATE KEY"));
+  assert.equal(modeOf(minted.box.path), 0o600, "the box key file is mode 0600");
+
+  // A 44-byte SPKI DER, base64url-encoded — boxRaw32 accepts it as an X25519 public key.
+  assert.doesNotThrow(() => boxRaw32(minted.box.publicKey), "the minted box public key is a valid X25519 SPKI");
+  assert.equal(Buffer.from(minted.box.publicKey, "base64url").length, 44, "the SPKI DER is 44 bytes");
+
+  // Calling keyFor again returns the SAME box key, not a fresh mint.
+  const loaded = keyFor("julian", root);
+  assert.equal(loaded.box.publicKey, minted.box.publicKey);
+  assert.equal(loaded.box.privateKeyPem, minted.box.privateKeyPem);
+  assert.equal(loaded.box.path, minted.box.path);
+
+  // The signing key itself is unaffected by the box key's presence.
+  assert.equal(loaded.publicKey, minted.publicKey);
+  assert.equal(loaded.privateKeyPem, minted.privateKeyPem);
+});
+
+test("a pre-existing signing PEM with no box file gains one lazily on the next keyFor — signing key untouched", () => {
+  // Simulate a keystore written before this feature existed: only the signing PEM on disk, no
+  // `.box.pem` sibling — `keyFor` itself always mints both together, so the pre-migration state
+  // has to be built by hand rather than by calling `keyFor` first.
+  const root = tmp("keystore-box-migration-");
+  mkdirSync(root, { recursive: true });
+  const path = join(root, "julian.pem");
+  const preExisting = mintKeypair();
+  writeFileSync(path, preExisting.privateKeyPem, { mode: 0o600 });
+  assert.ok(!existsSync(join(root, "julian.box.pem")), "no box file exists yet (pre-migration state)");
+
+  const migrated = keyFor("julian", root);
+  assert.equal(migrated.privateKeyPem, preExisting.privateKeyPem, "the pre-existing signing key is untouched by the lazy box mint");
+  assert.equal(migrated.publicKey, preExisting.publicKey);
+  assert.ok(existsSync(migrated.box.path), "the box key was minted lazily alongside the pre-existing signing key");
+  assert.doesNotThrow(() => boxRaw32(migrated.box.publicKey));
+});
+
+test("a corrupt box PEM refuses loudly, names the box path, and is never silently re-minted over", () => {
+  const root = tmp("keystore-box-corrupt-");
+  keyFor("julian", root); // mint the signing key (and, incidentally, the box key) first
+  const boxPath = join(root, "julian.box.pem");
+  writeFileSync(boxPath, "not a pem at all\n");
+
+  assert.throws(() => keyFor("julian", root), (err: unknown) => {
+    assert.ok(err instanceof Error);
+    assert.match(err.message, /julian\.box\.pem/, "the refusal names the box path");
+    return true;
+  });
+
+  assert.equal(readFileSync(boxPath, "utf8"), "not a pem at all\n", "the corrupt box file is left untouched");
+});
+
+test("hasKeyFor still answers on the signing key alone — a missing box file does not flip it false", () => {
+  const root = tmp("keystore-haskeyfor-box-");
+  assert.equal(hasKeyFor("julian", root), false);
+  keyFor("julian", root);
+  assert.equal(hasKeyFor("julian", root), true, "hasKeyFor answers true once the signing key exists");
 });

@@ -1982,8 +1982,15 @@ test(
         await watcherB.waitUntil(() => syncCount > before, 15_000, `sync round ${i} never completed`);
       }
 
-      assert.deepEqual(readdirSync(hostB.keysRoot), ["nik.pem"], "B's keystore holds ONLY its own seat's key");
+      // `keyFor` mints a box (X25519) key beside the signing (Ed25519) key (Task 7), so B's own
+      // seat now owns TWO files -- still only its own seat's files, never the founder's.
+      assert.deepEqual(
+        readdirSync(hostB.keysRoot).sort(),
+        ["nik.box.pem", "nik.pem"],
+        "B's keystore holds ONLY its own seat's keys (signing + box)",
+      );
       assert.ok(!existsSync(join(hostB.keysRoot, "julian.pem")), "no key was ever minted under the founder's name on B's host");
+      assert.ok(!existsSync(join(hostB.keysRoot, "julian.box.pem")), "no box key was ever minted under the founder's name on B's host");
     } finally {
       if (hostB) await hostB.stop();
       if (hostA) await hostA.stop();
