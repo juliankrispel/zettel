@@ -242,6 +242,7 @@ export const CLI_OPTIONS: OptionSpec = {
  */
 export const TEXT_AFTER: Readonly<Record<string, number>> = {
   append: 2,  // verb, dir
+  post: 2,    // verb, dir -- no handle: the text is to the record itself
   image: 3,   // verb, dir, source file
   comment: 3, // verb, dir, block-handle
   revise: 3,  // verb, dir, block-handle

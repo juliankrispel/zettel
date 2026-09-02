@@ -14,7 +14,7 @@ import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { Client } from "@zettel/collaboration";
-import { loadDoc, type TxnFile } from "@zettel/collaboration";
+import { loadDoc, type TxnFile, emptyMarkdownRefusal } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
@@ -555,6 +555,27 @@ const cmdComment = async (
   writeTxn(dir, file);
   if (reply) writeTxn(dir, reply);
   console.log(`commented ${handle} → thread ${thread}${reply ? summoned(reply) : ""}${actingSuffix()}`);
+};
+
+// `zettel post` -- record-scoped-threads spec §5.1. The same MINT BOTH, THEN WRITE BOTH shape as
+// cmdComment (a refused reply must not leave a permanent empty thread in an append-only record),
+// with one difference cmdComment does not have: the text is REQUIRED, because a record thread
+// with no first turn says nothing to anyone. Emptiness is refused before anything is minted.
+const cmdPost = async (
+  dir: string,
+  textArg: string,
+  butler: string | null,
+  message: string | null,
+): Promise<void> => {
+  if (textArg.trim() === "") throw new Error(emptyMarkdownRefusal("post"));
+  const c = clientFor(dir, requireAgent(dir));
+  const { file: rawFile, handle: thread } = c.recordThread("post", Date.now());
+  const rawReply = c.replyMarkdown(thread, textArg, "post", Date.now(), await mintableSeats(c.doc, butler));
+  const file = withTxnMessage(rawFile, message);
+  const reply = withTxnMessage(rawReply, message);
+  writeTxn(dir, file);
+  writeTxn(dir, reply);
+  console.log(`posted to ${dir} → thread ${thread}${summoned(reply)}${actingSuffix()}`);
 };
 
 /**
@@ -1981,6 +2002,7 @@ const main = async (): Promise<void> => {
     );
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), serverBaseFor(SERVER_FLAG, dir), message); }
+  else if (verb === "post") { warnIfUnbootstrapped(verb, dir); if (rest[0] === undefined) usage(); else await cmdPost(dir, text(0), serverBaseFor(SERVER_FLAG, dir), message); }
   else if (verb === "revise") {
     warnIfUnbootstrapped(verb, dir);
     if (REVISE_BATCH !== null) {

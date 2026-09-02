@@ -271,6 +271,17 @@ export const VERBS: Record<string, VerbHelp> = {
       "Options come before the text — anywhere up to the block handle. Everything\n" +
       "after it is your text, verbatim.",
   },
+  post: {
+    usage: "zettel post [--server <origin>] [-m <message>] <dir> <text>",
+    example: `zettel post thesis.zettel "@julian is anything missing from the argument?"`,
+    prose:
+      "Posts to the record itself: a thread scoped to the whole record, not to a\n" +
+      "block, with your text as its first reply. Prints the new thread's handle.\n" +
+      "'append' adds prose to the document; 'post' starts a conversation about it,\n" +
+      "addressed with @ -- mention a seat to summon it. Read, reply, resolve and\n" +
+      "retract it like any thread. Options come before the text — anywhere up to\n" +
+      "<dir>. Everything after it is your text, verbatim.",
+  },
   revise: {
     usage: "zettel revise [--reading <token>] [--old <text>] [--new <text>] [--at <span>] [--expect <text>] [--batch (- | PATH)] [--require-fresh] [--message <text>] <dir> [block-handle] [legacy-new-text]",
     example: `zettel revise thesis.zettel BLOCK-HANDLE "The argument begins here, revised."`,
@@ -694,7 +705,7 @@ Intent:   record write verbs accept -m/--message with one line of claimed intent
           The message is attributed speech; the transaction ops remain the evidence.
 
 Arguments: options are read up to the point a verb's own free text begins —
-          after <dir> for 'append', after the image file for 'image', after the handle for 'comment', 'revise',
+          after <dir> for 'append' and 'post', after the image file for 'image', after the handle for 'comment', 'revise',
           'reply', and 'answer'.
           Every other verb takes options anywhere. From the text onward every
           token is content, written exactly as given and needing no escaping.
