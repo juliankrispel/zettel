@@ -17,15 +17,20 @@ rejection, which the record already pays for every deletion. Do not re-propose i
 
 ## 1. The gap
 
-A delete is a bid, and in this repository every agent seat loses the bid against `julian`. So an
-agent that wants to change a sentence Julian wrote has exactly two moves today, and both are wrong:
-`zettel_revise` is refused whole-write by the liveness guard, and appending a corrected copy files
-Julian's words under the agent's seat and strands every comment anchored to the original. There is
-no verb for *propose this change and let the owner land it*.
+A delete is a bid. The guard (`blockedDeletes`, `packages/collaboration/src/liveness-guard.ts`)
+refuses a delete only against a position whose liveness is already **held** by a seat the writer
+cannot outrank; a position whose liveness was never written is deletable by any seat. So an agent
+that wants to change a sentence Julian wrote has two moves today, and both are wrong: `zettel_revise`
+lands **silently** against prose he typed and never revived, rewriting the owner's words with no
+decision taken; and where his seat has stamped the text (an undo, a repair) it is refused whole-write
+with no way through. Appending a corrected copy is the third wrong move: it files Julian's words
+under the agent's seat and strands every comment anchored to the original. There is no verb for
+*propose this change and let the owner land it*.
 
-Suggested edits are that verb. The agent never deletes anything, so nothing is refused; the human
-who accepts is the one whose seat lands the delete. The liveness bar stops being an obstacle and
-becomes the mechanism.
+Suggested edits are that verb. The agent never deletes anything, so nothing is refused and nothing
+is rewritten; the human who accepts is the one whose seat lands the delete. The liveness bar stops
+being an obstacle and becomes the mechanism, and where it never bit, the proposal supplies the
+decision that was missing.
 
 ## 2. Rulings
 
@@ -41,8 +46,12 @@ becomes the mechanism.
    island and two mark types on the text. Audience is unchanged (collaborators, never readers), so
    there is no reason for a second island type; docket 011's "audience as type name" rule applies
    to gloss versus comment, not to this.
-3. **One tap decides the whole proposal.** Accept and reject act on every hunk the proposal filed.
-   Per-hunk decisions are not in this slice.
+3. **One tap decides the whole proposal, and a decision touches only the positions the proposal
+   named.** The proposal records, by position id, the atoms it wants removed and the atoms it
+   inserted. Accept deletes the former, reject deletes the latter, each as one splice naming those
+   ids, whichever are still live. Anything typed inside a painted span since the proposal was filed
+   belongs to whoever typed it and is touched by neither decision. The marks say **where** (paint);
+   the ids say **what** (the decision). Per-hunk decisions are not in this slice.
 4. **The deciding seat writes the decision.** Accept deletes under the deciding seat's liveness
    id and inherits `blockedDeletes`' refusal unchanged: a seat that cannot delete the marked text
    is told so by name, before anything is minted. Nothing is ever written under another seat's id.
@@ -70,8 +79,12 @@ live text range `[from, to)` and `textDiffHunks(oldText, newText)`:
     new), then an `add` mark of type **`suggest-insert`** over the inserted span, valued with the
     thread handle.
 - A `comment-thread` island filed unplaced (`island-file`, exactly as `buildComment` does) with
-  props `{ proposal: { status: "open" } }`, and the ordinary `comment` mark over the block's live
-  text range (the marker's own position when the block is empty), valued with the handle.
+  props `{ proposal: { status: "open", removes: IdRange[], inserts: IdRange[] } }`, where an
+  `IdRange` is `{ id: PositionId, length: number }` naming `length` consecutive counters from `id`
+  (the same run-shaped spelling every text run already uses): `removes` is every position under the
+  hunks' delete spans at filing time, `inserts` every position the hunks' inserts minted. And the
+  ordinary `comment` mark over the block's live text range (the marker's own position when the
+  block is empty), valued with the handle.
 - If the agent gave a note, one reply in the body slot via `buildReplyRich`, authored by the
   agent. Without a note the thread has zero replies; the card shows the diff alone.
 
@@ -93,26 +106,27 @@ survivor receipt has nothing to report. That is the point.
 
 One transaction from the deciding seat, door `accept/mcp` or `editor/accept`, origin `accept`:
 
-- resolve every live `suggest-delete` claim valued with the handle to its current offsets, and
-  splice-delete the still-live positions under each, in descending order, all carrying the
-  transaction's liveness id;
+- one splice op whose `deleteIds` are every position in `proposal.removes` that is still live
+  (`isDeleted` false), carrying a fresh liveness id from the decider's allocator; omitted when
+  none is live;
 - `retireMark` every live `suggest-insert` and `suggest-delete` claim valued with the handle
   (retirement by name, ADR 019: the claim dies whoever authored it, no rank needed);
-- set the island prop to `{ status: "accepted", decidedBy: <this op's id> }`.
+- `setProposal` to `{ status: "accepted", decidedBy: <this op's id> }`.
 
-After accept the block reads as the proposed text, the inserted words are authored by the agent,
-the removed words are tombstoned under the decider's seat, and no live claim of either mark type
-names the handle.
+No offsets anywhere: the splice names atoms, so a proposal whose text moved, or whose block gained
+words since, is decided exactly. After accept the block reads as the proposed text, the inserted
+words are authored by the agent, the removed words are tombstoned under the decider's seat, and no
+live claim of either mark type names the handle.
 
 ### 3.3 Reject
 
-The mirror, door `reject/mcp` or `editor/reject`, origin `reject`: splice-delete the still-live
-positions under every `suggest-insert` claim, retire both mark types, set
-`{ status: "rejected", decidedBy }`. A rejecting human always wins the bid. An agent rejecting its
-own proposal wins too, **unless a human has since typed inside the insert span** (§ 3.5): those
-characters are the human's, the agent's reject would have to delete them, and it is refused by
-name like any losing bid. The remedy is the human's: reject, or accept what is now a co-authored
-span.
+The mirror, door `reject/mcp` or `editor/reject`, origin `reject`: one splice whose `deleteIds`
+are every position in `proposal.inserts` still live, retire both mark types, `setProposal` to
+`{ status: "rejected", decidedBy }`. Only the proposal's own words are named, so a human's
+characters typed inside the insert span are never in the bid (§ 3.5) and an agent rejecting its own
+proposal ordinarily wins: its own atoms carry no liveness holder. The one way it loses is if a
+higher seat has since stamped those atoms (deleted and revived them), and then it is refused by name
+like any losing bid, with the human's reject as the remedy.
 
 ### 3.4 Refusals shared by accept and reject
 
@@ -125,10 +139,13 @@ any op is minted:
   the standing decision).
 
 Both verbs delete, so both inherit `blockedDeletes`' refusal from `Client.commit`, which names the
-holder and the remedy: accept when a lower-sorting seat decides against higher-sorting text, reject
-when the insert span has since gained a higher-sorting seat's characters (§ 3.3). It is deliberately
-not softened: narrowing either verb to "retire the marks and leave the text" would report success
-on a decision that did not land.
+holder and the remedy: accept when the named atoms carry a liveness holder the decider cannot
+outrank (in this repo, Julian's stamp from an undo or a repair, and a lower seat deciding), reject
+in the § 3.3 case. Note what the guard does **not** do: it never refuses a delete of an atom whose
+liveness was never written, so an agent accepting a proposal against Julian's freshly typed prose
+lands; the door is bid-guarded (§ 6), and a bid nobody holds is won. The refusal is deliberately not
+softened: narrowing either verb to "retire the marks and leave the text" would report success on a
+decision that did not land.
 
 ### 3.5 Text that moved before the decision
 
@@ -137,13 +154,13 @@ The marks ride the positions, so a decision is always about what is live now:
 - Julian deletes some marked text by hand before accepting: accept deletes what is still live and
   succeeds. If nothing under `suggest-delete` is live, accept still lands the retirements and the
   status.
-- Julian types inside a `suggest-insert` span: his words are his (authored by his seat), sit inside
-  the span, and are kept on accept and deleted on reject along with the agent's. The card's diff
-  shows the span as it currently reads. (And an agent can no longer reject it, § 3.3.)
-- Julian types inside a `suggest-delete` span: the decision is about the live span, so **accept
-  deletes his word with the rest**, under his own seat, and **reject leaves it**, because reject
-  touches only insert spans. Stated so an implementer does not narrow accept to the agent's
-  original range.
+- Julian types inside a `suggest-insert` span: his words are his (authored by his seat) and sit
+  inside the painted span, so the card's diff shows them as part of the proposal while it is open.
+  Neither decision names them: accept keeps them with the agent's words, reject deletes the agent's
+  words around them and leaves his standing. Nothing is refused.
+- Julian types inside a `suggest-delete` span: the same rule. Accept deletes the atoms the proposal
+  named and leaves his word standing in the block; reject leaves everything. Stated so an
+  implementer does not widen a decision to the painted span.
 - Two proposals on one block coexist as ranges. Two proposals that mark the same characters
   `suggest-delete` are the LWW tie every mark type already has, per offset by `pidCompare`; the
   losing proposal's card shows the shorter span it still holds. Accepting either deletes the shared
@@ -181,10 +198,14 @@ story in the changes pane.
 
 ### 3.8 Island facets
 
-`CommentProps` gains `proposal?: { status: "open" | "accepted" | "rejected"; decidedBy?: PositionId }`.
-`CommentChange` gains `{ kind: "setProposal", id, status, decidedBy }`. `applyComment`,
-`invertCommentChange` and `idsInCommentChange` handle it; `reMintComment` copies the prop with the
-rest. The decider's seat is `decidedBy.agent`, the same derivation `resolvedBy` uses.
+`CommentProps` gains
+`proposal?: { status: "open" | "accepted" | "rejected"; decidedBy?: PositionId; removes: IdRange[]; inserts: IdRange[] }`,
+set whole at filing time through `commentThreadIsland(id, body, props)`. `CommentChange` gains
+`{ kind: "setProposal", id, status }`, an LWW register on `decidedBy` exactly like `setResolved` on
+`resolvedBy`: the highest op id wins, so two concurrent decisions converge byte-identically in
+either order. `applyComment`, `invertCommentChange` and `idsInCommentChange` handle it;
+`idsInCommentProps` reports `decidedBy` and the first id of every range; `reMintComment` copies the
+prop with the rest. The decider's seat is `decidedBy.agent`, the same derivation `resolvedBy` uses.
 
 ## 4. How it reads
 
@@ -202,10 +223,10 @@ readonly proposal?: {
 
 Spans are the live claims of each mark type valued with this handle, resolved to doc offsets and
 folded through `retiredSet` like every other claim reader; a decided proposal has empty arrays.
-`survives` is derived from the **retired** claims, whose anchors still resolve: for an accepted
-proposal, whether any position under a retired `suggest-insert` claim is live; for a rejected one,
-whether any position under a retired `suggest-delete` claim is live. It is `true` for an open
-proposal, and it is what separates a landed decision from § 3.6's vanished one.
+`survives` is derived from the named ids in the island prop, never from marks: for an accepted
+proposal, whether any position in `inserts` is live; for a rejected one, whether any position in
+`removes` is live. It is `true` for an open proposal, and it is what separates a landed decision
+from § 3.6's vanished one.
 
 Three readers that materialize text fold the two marks. Nothing else does in this slice.
 
@@ -216,7 +237,8 @@ Three readers that materialize text fold the two marks. Nothing else does in thi
   `rejected by julian`, and when `survives` is false, `accepted by julian · text since removed`).
   A decided proposal has no live spans and renders as plain text.
 - **`--handles --json`.** Block `text` is unchanged (it is what `--old` quotes against and must
-  match the sequence). A block carrying live claims gains `proposals: [{ handle, status }]`.
+  match the sequence). A block carrying live claims gains `proposals: [<thread handle>, …]`; a
+  live claim exists only while a proposal is open, so no status field is needed.
 - **Markdown export** (`fromDoc` in `@zettel/markdown`, which `zettel_export_record` and the CLI
   export use): text under `suggest-insert` is dropped, text under `suggest-delete` is kept. The
   exported artifact is the current text, never the proposed one.
@@ -290,13 +312,16 @@ Red first, every gate; mutation-checked where a gate could be decorative.
   - `buildReject` yields the original text and the same claim emptiness;
   - a second accept, a reject after accept, and accept on a plain comment each throw
     `ProposalRefusedError` with the documented sentence;
-  - accept from a lower-sorting seat against higher-sorting text is refused by `Client.commit`
-    with `blockedDeleteRefusal`, and the record is byte-identical afterwards;
-  - the § 3.5 cases: hand-deleted marked text; a human word typed inside an insert span is kept by
-    accept and deleted by reject; a human word typed inside a delete span is deleted by accept and
-    kept by reject;
-  - the § 3.3 case: after a human word lands inside the insert span, the agent's own reject is
-    refused by `blockedDeleteRefusal` naming the human seat, and the human's reject lands;
+  - accept from a lower-sorting seat against text the higher seat has **stamped** (the fixture is
+    `mcp-tools.test.ts`'s `watermarkedRecord`: `julian` deletes and undoes, leaving his liveness
+    holder on live text) is refused by `Client.commit` with `blockedDeleteRefusal`, and the record
+    is byte-identical afterwards; the same accept against unstamped text lands, proving the guard
+    is the bid and not a role;
+  - the § 3.5 cases: hand-deleted marked text; a human word typed inside an insert span survives
+    both accept and reject; a human word typed inside a delete span survives both; the agent's own
+    reject after the human typed inside lands and leaves the human's word;
+  - the § 3.3 case: the agent's inserted atoms stamped by `julian` (delete and undo) make the
+    agent's own reject refused by `blockedDeleteRefusal` naming `julian`, and `julian`'s reject lands;
   - **two decisions (§ 3.6)**: two replicas from one record, accept on one and reject on the
     other, both arrival orders, asserting the exact converged state: both spans dead, `deleterOf`
     naming each decider, no live claim of either type, `status` the `pidCompare` winner, and
