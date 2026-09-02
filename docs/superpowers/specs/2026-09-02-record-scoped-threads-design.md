@@ -149,9 +149,13 @@ export interface Thread {
 }
 ```
 
-- **Always present**, like `replyBoundaries`: a new field on a TypeScript interface, not a
-  rendered reading, so the byte-identity gates over the pre-ship fixture (unplaced G2,
-  reply-branches B-G1) are untouched by its addition.
+- **Always present**, like `replyBoundaries`. The rendered-output byte-identity gates
+  (`read --comments` over the vendored fixture, reply-branches B-G1) are untouched by its
+  addition. One gate serializes the *rows themselves* — `pre-ship-reading.test.ts` pins
+  `JSON.stringify(readThreads(doc))` against `pre-ship.rows.json` — and that fixture is
+  re-frozen with exactly one added line per row (`"scope": "anchored"`), in its own commit,
+  with the diff proven to contain nothing else. This is the precedent `d9249271` set when
+  `replyBoundaries` landed; the frozen *document* is never touched.
 - **Derived by strict equality**: `props.scope === "record"` → `"record"`; anything else,
   including absence and a hostile `scope: "banana"`, → `"anchored"`. This is not a fallback that
   substitutes a value for a missing one; "did not claim record scope" *is* the ground state, and
@@ -385,8 +389,9 @@ are the test names to write, not descriptions.
   higher-sorting author's record thread lands (unplaced G5, third form).
 - G7 `record rows sort last, by handle`: a mixed fixture (placed, unplaced-anchored, record) reads
   placed first, anchored-unplaced by `anchor.from`, record rows last in `pidCompare` order.
-- G8 `pre-ship fixture byte-identity, plus scope`: the vendored fixture's rows are byte-identical
-  to the pinned reading and every row has `scope: "anchored"`.
+- G8 `pre-ship fixture byte-identity, plus scope`: the vendored fixture's DOCUMENT is untouched;
+  its rows fixture is re-frozen in its own commit and the diff is proven to consist only of
+  `"scope": "anchored"` lines, one per row; the existing test then passes unchanged.
 - G9 `both-forms parity, three forms`: reply-branches' B-G4 fixture gains a record-scoped thread;
   the same reply/branch/retract sequence yields the same `replies`/`inReplyTo`/`foldBranches`
   reading on all three.
@@ -421,9 +426,11 @@ are the test names to write, not descriptions.
   `reply=`; no anchor text is consulted (the sentence is unchanged, so this pins that it stays
   unchanged when the only owed thread is record-scoped).
 - G17 `dispatch sees a record thread`: `decideDispatch` (`tools/zettel-cli/src/dispatch.ts`, over
-  `mentionedSeats` from `@zettel/marginalia`) given a landed reply that mentions a runner-backed
-  seat in a record-scoped thread posts a wake whose envelope names that thread's handle; the
-  same reply in an anchored thread posts the same shape, asserted in one test.
+  `mentionedSeats` from `@zettel/marginalia`) given a REAL reply transaction (minted through
+  `Client`, never a hand-shaped envelope) that mentions a runner-backed seat in a record-scoped
+  thread posts exactly one wake; the same reply in an anchored thread posts one wake of the same
+  shape, asserted in one test. (Plan correction: the wake envelope names the record, seat, txn
+  file and seq — never a thread handle; the thread is derived by the wake's reader.)
 - Version gate: `test/version.test.ts`, as always.
 
 **`tools/newsprint`**
