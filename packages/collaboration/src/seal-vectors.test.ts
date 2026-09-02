@@ -30,8 +30,11 @@ const compute = (v: Omit<Vectors, "expected">) => {
 };
 
 test("the frozen vectors reproduce byte-for-byte", () => {
-  if (WRITE || !existsSync(join(DIR, "vectors.json"))) {
-    if (!WRITE) throw new Error("no vectors.json — run once with E2EE_VECTORS_WRITE=1");
+  if (WRITE) {
+    // The gate cannot pass under the write flag: writing and verifying in the same run would let
+    // a vector "pass" by construction, against whatever the code currently computes, rather than
+    // against the frozen fixture a later change must reproduce. Write, then force a second,
+    // flag-free run to do the actual verification.
     const grantee = mintBoxKeypair();
     const eph = mintBoxKeypair();
     const inputs = {
@@ -42,8 +45,11 @@ test("the frozen vectors reproduce byte-for-byte", () => {
       granterSeat: "julian", granteeSeat: "alice",
     };
     mkdirSync(DIR, { recursive: true });
-    writeFileSync(join(DIR, "vectors.json"), JSON.stringify({ ...inputs, expected: compute(inputs) }, null, 2) + "\n");
+    const path = join(DIR, "vectors.json");
+    writeFileSync(path, JSON.stringify({ ...inputs, expected: compute(inputs) }, null, 2) + "\n");
+    throw new Error(`vectors written to ${path}; re-run WITHOUT E2EE_VECTORS_WRITE to verify them`);
   }
+  if (!existsSync(join(DIR, "vectors.json"))) throw new Error("no vectors.json — run once with E2EE_VECTORS_WRITE=1");
   const v = load();
   expect(compute(v)).toEqual(v.expected);
 });
