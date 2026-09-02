@@ -78,3 +78,31 @@ test("the scrolling wide contents list keeps every title reachable and advertise
     await s.stop();
   }
 });
+
+test("the contents outline starts at the top of the document gutter", async ({ page }) => {
+  const s = await startSession({ prefix: "contents-placement-e2e-", seat: "agent" });
+  try {
+    const appended = zettel(["--agent", s.seat, "append", s.rec, "## Section"], s.home);
+    expect(appended.status, appended.stderr || appended.stdout).toBe(0);
+
+    await page.setViewportSize({ width: 1280, height: 562 });
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    await expect(page.locator(".contents-link")).toHaveCount(1);
+    await page.getByRole("button", { name: "Collapse contents" }).click();
+
+    const placement = await page.evaluate(() => {
+      const contents = document.querySelector<HTMLElement>("#contents")!;
+      const measure = document.querySelector<HTMLElement>(".measure")!;
+      return {
+        actual: contents.getBoundingClientRect().top,
+        expected: measure.getBoundingClientRect().top
+          + parseFloat(getComputedStyle(measure).paddingTop)
+          + parseFloat(getComputedStyle(contents).top),
+      };
+    });
+    expect(Math.abs(placement.actual - placement.expected)).toBeLessThan(1);
+  } finally {
+    await s.stop();
+  }
+});

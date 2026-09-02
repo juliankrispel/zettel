@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.69.1
+
+- The table of contents now starts at the top of the document gutter instead of being pushed
+  below the attribution strip.
+
 ## 0.69.0
 
 - **Suggested edits.** Three MCP tools: `zettel_suggest {record, handle, text, note?, seat}` files a
