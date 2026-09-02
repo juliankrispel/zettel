@@ -108,10 +108,17 @@ export const acceptTxn = (keysRoot: string): NonNullable<ServeOptions["acceptTxn
       const signed = signTxnFile({ name, json: body }, { key: seatKey.publicKey }, seatKey.privateKeyPem);
       bytesToWrite = signed.json;
     } else {
-      // env.tv === 1: already signed off the wire. Verify the signature and the canonical-form
-      // fixed point together (verifySignature does both), then check the signing key is actually
-      // authorized in THIS record -- a valid signature under an unauthorized (or foreign) key is
-      // exactly the impersonation arm, not a pass.
+      // env.tv === 1 OR 2: already signed off the wire — a sealed (tv:2) body reaches this branch
+      // too, and `verifySignature` handles both dialects. Verify the signature and the
+      // canonical-form fixed point together (verifySignature does both), then check the signing
+      // key is actually authorized in THIS record -- a valid signature under an unauthorized (or
+      // foreign) key is exactly the impersonation arm, not a pass.
+      //
+      // OWED, Task 10: the REGIME check (spec §2.5). This door does not yet refuse a clear body
+      // posted into a sealed record, or the mirror, with the sentences in `sentences.ts`
+      // (`regimeClearInSealed` / `regimeSealedInClear`). The fold quarantines such a file by
+      // name, so nothing wrong lands in the doc — but the door should refuse it before it is
+      // written at all.
       const verified = verifySignature(body);
       if (!verified.ok) {
         return refuse(`identity: posted transaction does not chain-validate (${verified.reason})`);

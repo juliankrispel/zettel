@@ -39,18 +39,25 @@ const sealedFile = (
   );
 };
 
-const sealedBirth = () => {
-  const name = "julian.0.json";
-  const wrap = wrapEpochKey({
-    epochKey: epoch0, recordSalt: salt, epochName: name,
-    granterSeat: "julian", granteeSeat: "julian", granteeBox: founderBox.publicKey,
+const BIRTH = "julian.0.json";
+
+const wrapTo = (granteeSeat: string, epochName: string = BIRTH) =>
+  wrapEpochKey({
+    epochKey: epoch0, recordSalt: salt, epochName,
+    granterSeat: "julian", granteeSeat, granteeBox: founderBox.publicKey,
   });
-  return sealedFile("julian", "0", 1, name, {
+
+// The founding shape (spec §4.2's founding row, §2.3, §3.1), with every clause a parameter. The
+// negative tests below break exactly ONE clause each and SIGN the result — never string-patch
+// signed bytes — so the signature still verifies and the only thing that fails is the shape.
+const sealedBirthWith = (extra: Parameters<typeof sealedFile>[4]) => sealedFile("julian", "0", 1, BIRTH, extra);
+
+const sealedBirth = () =>
+  sealedBirthWith({
     grant: { seat: "julian", keys: [founder.publicKey], box: founderBox.publicKey },
     mint: { parents: [], salt },
-    wraps: [wrap],
+    wraps: [wrapTo("julian")],
   });
-};
 
 const clearFile = (seat: string, range: string, seq: number) =>
   signTxnFile(
@@ -91,12 +98,14 @@ test("a clear founding classifies as clear, and a tv:2 file in it is quarantined
   expect(cls.kind === "signed" && cls.regime).toBe("clear");
   expect(cls.kind === "signed" && cls.quarantined.find((q) => q.name === "julian.1.json")?.reason)
     .toBe(REGIME_SEALED_IN_CLEAR_REASON);
+  expect(cls.kind === "signed" && cls.valid.has("julian.1.json")).toBe(false);
 });
 
 test("a tv:1 file in a sealed record is quarantined with the regime reason", () => {
   const cls = classifyRecord([sealedBirth(), clearFile("julian", "1", 2)]);
   expect(cls.kind === "signed" && cls.quarantined.find((q) => q.name === "julian.1.json")?.reason)
     .toBe(REGIME_CLEAR_IN_SEALED_REASON);
+  expect(cls.kind === "signed" && cls.valid.has("julian.1.json")).toBe(false);
 });
 
 test("a grant without a box key in a sealed record is quarantined", () => {
@@ -105,4 +114,74 @@ test("a grant without a box key in a sealed record is quarantined", () => {
   const cls = classifyRecord([sealedBirth(), g]);
   expect(cls.kind === "signed" && cls.quarantined.find((q) => q.name === "julian.1.json")?.reason)
     .toBe(GRANT_WITHOUT_BOX_REASON);
+});
+
+// --- THE FOUNDING SHAPE, CLAUSE BY CLAUSE (spec §4.2's founding row, §2.3, §3.1). A sealed
+// founding transaction is the only place a record's salt, its founder's box key, and epoch zero
+// can come from; a first file missing any one of them founds nothing, and the record reads as
+// case 2 — a tampered or missing birth — rather than as a sealed record nobody holds a key to.
+// Each case below is validly SIGNED, so `malformed-signed` can only come from the broken clause.
+
+const kindOfBirth = (birth: { name: string; json: string }): string => classifyRecord([birth]).kind;
+
+test("a sealed founding grant without a box key founds nothing", () => {
+  expect(kindOfBirth(sealedBirthWith({
+    grant: { seat: "julian", keys: [founder.publicKey] },
+    mint: { parents: [], salt },
+    wraps: [wrapTo("julian")],
+  }))).toBe("malformed-signed");
+});
+
+test("a sealed founding mint with parents founds nothing — epoch zero has none", () => {
+  expect(kindOfBirth(sealedBirthWith({
+    grant: { seat: "julian", keys: [founder.publicKey], box: founderBox.publicKey },
+    mint: { parents: ["x"], salt },
+    wraps: [wrapTo("julian")],
+  }))).toBe("malformed-signed");
+});
+
+test("a sealed founding mint without the record salt founds nothing", () => {
+  expect(kindOfBirth(sealedBirthWith({
+    grant: { seat: "julian", keys: [founder.publicKey], box: founderBox.publicKey },
+    mint: { parents: [] },
+    wraps: [wrapTo("julian")],
+  }))).toBe("malformed-signed");
+});
+
+test("a sealed founding transaction carrying two wraps founds nothing — epoch zero goes to the founder alone", () => {
+  expect(kindOfBirth(sealedBirthWith({
+    grant: { seat: "julian", keys: [founder.publicKey], box: founderBox.publicKey },
+    mint: { parents: [], salt },
+    wraps: [wrapTo("julian"), wrapTo("nik")],
+  }))).toBe("malformed-signed");
+});
+
+test("a sealed founding wrap for another epoch founds nothing — the epoch is named by this very file", () => {
+  expect(kindOfBirth(sealedBirthWith({
+    grant: { seat: "julian", keys: [founder.publicKey], box: founderBox.publicKey },
+    mint: { parents: [], salt },
+    wraps: [wrapTo("julian", "julian.9.json")],
+  }))).toBe("malformed-signed");
+});
+
+test("a sealed founding wrap addressed to another seat founds nothing", () => {
+  expect(kindOfBirth(sealedBirthWith({
+    grant: { seat: "julian", keys: [founder.publicKey], box: founderBox.publicKey },
+    mint: { parents: [], salt },
+    wraps: [wrapTo("nik")],
+  }))).toBe("malformed-signed");
+});
+
+// --- Sealing, like signing, is a birth property: a tv:2 file smuggled into an UNSIGNED record is
+// named in `skipped`, never applied and never silent (the mirror of tv:1's own receipt).
+test("a tv:2 file in an unsigned record is skipped with its own named receipt", () => {
+  const tv0Birth = {
+    name: "julian.0.json",
+    json: txnToJson(envelopeOf({ ops: [], meta: { agent: "julian", origin: "test" } }, "0", "test", { seq: 1, time: 0 })),
+  };
+  const cls = classifyRecord([tv0Birth, sealedFile("julian", "1", 2, BIRTH)]);
+  expect(cls.kind).toBe("unsigned");
+  if (cls.kind !== "unsigned") return;
+  expect(cls.skipped.find((x) => x.name === "julian.1.json")?.reason)
+    .toBe("`tv:2` transaction in an unsigned record — skipped: sealing, like signing, is a birth property");
 });
