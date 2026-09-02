@@ -268,11 +268,17 @@ describe("the list", () => {
   });
 
   test("G19: a record thread's row leads with its first turn, says 'to this record', and never says a passage was removed", () => {
-    const host = paint({ open: [view("t-rec", {
-      scope: "record", anchorText: "",
-      replies: [{ author: "advisor/claude", handle: "r0", text: "Is the introduction too long?\nSecond paragraph." }],
-    })] });
-    const row = host.querySelector<HTMLElement>(".comments-row")!;
+    // Both rows come from ONE render: the claim under test is that a record thread's row is
+    // itself unchanged for its ANCHORED sibling, which only a shared host can show. Two separate
+    // `paint()` calls would each get their own tree and prove nothing about coexistence.
+    const host = paint({ open: [
+      view("t-rec", {
+        scope: "record", anchorText: "",
+        replies: [{ author: "advisor/claude", handle: "r0", text: "Is the introduction too long?\nSecond paragraph." }],
+      }),
+      view("t-a", { anchorText: "the words" }),
+    ] });
+    const row = host.querySelector<HTMLElement>('.comments-row[data-thread="t-rec"]')!;
     expect(row.classList.contains("is-orphaned")).toBe(false);
     expect(row.querySelector(".is-orphaned")).toBeNull();
     expect(row.textContent).not.toContain(ORPHAN_SENTENCE);
@@ -280,11 +286,13 @@ describe("the list", () => {
     expect(row.getAttribute("aria-label")).toMatch(/^Thread to this record, 1 turn, last from advisor\/claude/);
     expect(row.children[0]!.className).toContain("comments-row-anchor");
     expect(row.children[0]!.textContent).toBe("Is the introduction too long?");
+
+    // the anchored row, from that SAME render, is unchanged
+    const anchored = host.querySelector<HTMLElement>('.comments-row[data-thread="t-a"]')!;
+    expect(anchored.querySelector(".comments-row-anchor")!.textContent).toBe("the words");
+
     const empty = paint({ open: [view("t-empty", { scope: "record", anchorText: "", replies: [] })] });
     expect(empty.querySelector(".comments-row")!.getAttribute("aria-label")).toBe("Thread to this record, no turns yet");
     expect(empty.querySelector(".comments-row-anchor")).toBeNull();
-    // the anchored row in the same render is unchanged
-    const anchored = paint({ open: [view("t-a", { anchorText: "the words" })] });
-    expect(anchored.querySelector(".comments-row-anchor")!.textContent).toBe("the words");
   });
 });

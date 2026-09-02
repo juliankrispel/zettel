@@ -1,7 +1,9 @@
 import { test, expect } from "vitest";
-import { apply, createAllocator, doc, marker, pid, text, serialize } from "@zettel/model";
+import {
+  apply, createAllocator, doc, marker, pid, text, serialize, tx, anchorAt, spliceAt, type MarkOp,
+} from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { buildComment, buildRecordThread } from "@zettel/marginalia";
+import { buildComment, buildRecordThread, COMMENT_MARK } from "@zettel/marginalia";
 import { Client } from "@zettel/collaboration";
 import { classify, debugSetFallbackSinkForTest, decorationsFor, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
 
@@ -105,7 +107,7 @@ test("Ruling 4 / Pin 3: two threads anchored to one span render in pidCompare(ha
 });
 
 test("G18: a record thread is open and never orphaned; a real orphan beside it still is", () => {
-  const { c, both } = seeded();
+  const { c, open, both } = seeded();
   const record = c.recordThread("post", 1_785_000_000_010).handle;
   const r = classify(c.doc);
   const rec = [...r.open, ...r.group].find((v) => v.thread.handle === record)!;
@@ -115,7 +117,13 @@ test("G18: a record thread is open and never orphaned; a real orphan beside it s
   expect(r.open.map((v) => v.thread.handle)).toContain(record);
   expect(r.group.find((v) => v.thread.handle === both)!.orphaned).toBe(true);
   expect(r.counts.orphaned).toBe(1);
-  expect(decorationsFor(c.doc).some((d) => d.className.includes(record.replace(/\W/g, "")))).toBe(false);
+  // POSITIVE CONTROL: the anchored open thread's handle IS present in some decoration's
+  // className, so the negative assertion below is checking absence, not a predicate that can
+  // never be true. (The earlier form of this assertion stripped `\W` from the handle before
+  // searching, which strips the `.` `classFor` never strips -- the predicate could not match
+  // any handle, ever, and the assertion was vacuous.)
+  expect(decorationsFor(c.doc).some((d) => d.className.includes(open))).toBe(true);
+  expect(decorationsFor(c.doc).some((d) => d.className.includes(record))).toBe(false);
 });
 
 test("G18b: a pure prose edit after a record thread exists still translates (no forced full read)", () => {
@@ -128,4 +136,39 @@ test("G18b: a pure prose edit after a record thread exists still translates (no 
   classify(c.doc);
   restore();
   expect(seen).toEqual([]);
+});
+
+// §3.3 forged-mark guard, ungated until now: `translateClassification` (threads.ts:353-355)
+// declines to resolve a record-scoped row's cached view through its `anchorMarksByHandle` even
+// when a forged anchor mark exists for that handle -- `!mark || view.thread.deleted ||
+// view.thread.scope === "record"` short-circuits on the scope check and pushes the view
+// unchanged instead. Build the forged mark the way record-thread.test.ts's G5 does (anchorAt +
+// COMMENT_MARK, applied at the c.doc level -- never through Client, which has no API for
+// planting a hostile mark), then exercise the incremental path with a one-character insert and
+// confirm neither a fallback fired nor the record thread's view grew an anchor.
+test("G18c / §3.3: a forged comment mark on a record thread's handle never resolves into a live anchor", () => {
+  const { c } = seeded();
+  const record = c.recordThread("post", 1_785_000_000_010).handle;
+  classify(c.doc); // seed the cache before the forgery
+
+  const forgeAlloc = createAllocator("hostile", 0);
+  const forged: MarkOp = {
+    id: forgeAlloc.alloc(1)[0]!, type: COMMENT_MARK, action: "add",
+    start: anchorAt(c.doc, 1, "before"), end: anchorAt(c.doc, 6, "after"), value: record,
+  };
+  const forgedDoc = apply(c.doc, tx({ origin: "hostile", agent: "hostile" }, { op: "mark", markOp: forged }));
+  classify(forgedDoc); // seed the cache WITH the forged mark present, so the next edit below
+                        // exercises translateClassification rather than a full read
+
+  const seen: string[] = [];
+  const restore = debugSetFallbackSinkForTest((f) => seen.push(f.reason));
+  const editAlloc = createAllocator("test", 0);
+  const editedDoc = apply(forgedDoc, tx({ origin: "insert", agent: "test" },
+    spliceAt(forgedDoc, 8, 0, [text(editAlloc.alloc(1)[0]!, "X")]))); // one-character insert, a pure edit
+  const r = classify(editedDoc);
+  restore();
+
+  expect(seen, "no fallback reason announced").toEqual([]);
+  const row = [...r.open, ...r.group].find((v) => v.thread.handle === record)!;
+  expect(row.thread.anchor).toBeNull();
 });

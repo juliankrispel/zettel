@@ -1,7 +1,7 @@
 import { test, expect, beforeAll } from "vitest";
 import {
   doc, marker, text, createAllocator, apply, tx, anchorAt, serializePositionId, parsePositionId,
-  retiredSet, isLiveClaim, type Doc, type MarkOp, type Op,
+  retiredSet, isLiveClaim, positionCount, type Doc, type MarkOp, type Op,
 } from "@zettel/model";
 import { commentThreadIsland, registerCommentIsland } from "@zettel/island-comment";
 import {
@@ -30,6 +30,7 @@ test("G3: buildRecordThread files exactly one op, and buildComment on the same d
   expect(filed.island.islandType).toBe("comment-thread");
   expect(filed.island.props).toEqual({ scope: "record" });
   expect(serializePositionId(filed.island.id)).toBe(rec.handle);
+  expect(positionCount(filed.island.slots["body"]!)).toBe(0);
   // POSITIVE CONTROL in the same gate (unplaced §13 pin 4): the anchored filing still mints both.
   const anchored = buildComment(base, "julian", alloc, 1, 6);
   expect(anchored.txn.ops.map((o) => o.op)).toEqual(["island-file", "mark"]);
