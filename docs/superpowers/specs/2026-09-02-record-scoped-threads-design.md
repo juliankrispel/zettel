@@ -266,9 +266,12 @@ zettel post thesis.zettel "@advisor/claude is anything missing from the argument
   mintable seats become objects, the rest is prose. Receipt: `posted to thesis.zettel → thread
   <handle><summoned…>`, mirroring `commented <handle> → thread <handle>`.
 - `--help` carries one Example, executed by the help-examples test like every verb's.
-- `read --comments`, `reply`, `answer`, `resolve`, `reopen`, `react`, `retract`, `edit-reply`,
+- `read --comments`, `reply`, `answer`, `resolve`, `react`, `retract`, `edit-reply`,
   `read --thread`, `read --unanswered`, `find`: all reach a record-scoped thread through
   `resolveHandle` → `readThreads`, so they need no change and are gated for it (§9).
+  (Correction during execution: an earlier draft listed `reopen` here, but the CLI has never
+  had a `reopen` verb — only `Client.reopen` and the MCP tool `zettel_reopen` exist. Reopen on a
+  record thread is gated at the MCP door, G14. Adding a CLI verb is a separate decision.)
 
 ### 5.2 MCP: `zettel_post`
 
