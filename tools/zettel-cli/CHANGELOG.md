@@ -10,6 +10,20 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.70.0
+
+- **Record-scoped threads.** `zettel post <dir> <text>` opens a thread scoped to the whole record —
+  not to a block — with the text as its first reply; `zettel_post {record, text, seat}` is the MCP
+  door. `append` adds prose to the document; `post` starts a conversation about it, addressed with @.
+  Same island, filed with no anchor mark and `scope: "record"` in its props; nothing about existing
+  records changes.
+- **`read --comments` heads a record thread `● (this record)  thread=…`** instead of quoting a
+  passage; `read --unanswered` prints no `on:` line for one. `Thread` rows from `readThreads` carry
+  `scope: "anchored" | "record"` (always present).
+- Reply, answer, resolve, reopen, react, retract and edit reach a record thread exactly as any other.
+  `zettel_post` refuses a `handle` by name and points at `zettel_comment`; empty text refuses as
+  `zettel post: empty markdown` with nothing written.
+
 ## 0.69.1
 
 - The table of contents now starts at the top of the document gutter instead of being pushed
