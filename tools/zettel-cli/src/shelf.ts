@@ -37,8 +37,20 @@ const RECORD_SUFFIX = ".zettel";
  * own sake (`zettel init node_modules/plainbox` is accepted and births a record no root above
  * `node_modules` can see — the prune, not `recordDirName`, is what makes it unservable). An
  * explicitly configured root still walks into it, exactly as it does for a dot-directory root.
+ *
+ * `fixtures` is the third, and it is a RULING rather than a mechanism: "Fixtures are not
+ * documents. A record under a fixtures/ path is test material and the shelf hides it by
+ * convention -- no mark, no config, a path rule" (docs/the-shelf.zettel). Measured before the
+ * rule was built (2026-09-02): this repository's own `tools/zettel-cli/test/fixtures/` put five
+ * test records on the owner's shelf, two of them frozen copies of live Terradon records. The
+ * copies collided with their originals, BOTH originals were lengthened to `zettel/…`, and every
+ * `[[terradon-game-thesis]]` on the shelf read ambiguous -- which the shelf-state design filed as
+ * "link resolution is broken". The resolver was never wrong; the shelf was naming test data
+ * against the documents it was cut from. Same escape hatch as the other two: `zettel roots add
+ * ./fixtures` walks it. Reading by path (`zettel read <dir>`) never consulted the shelf at all.
  */
-const prunes = (name: string): boolean => name.startsWith(".") || name === "node_modules";
+const prunes = (name: string): boolean =>
+  name.startsWith(".") || name === "node_modules" || name === "fixtures";
 
 /**
  * THE NAME A RECORD DIRECTORY MUST HAVE, or the reason it cannot have one.

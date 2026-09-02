@@ -164,6 +164,33 @@ test("a *.zettel directory with no base.json is named, not silently dropped", ()
   assert.deepEqual(found.malformed.map((p) => p.slice(root.length)), ["/broken.zettel"]);
 });
 
+test("a record under a fixtures/ path is test material and never reaches the shelf", () => {
+  // THE RULING (docs/the-shelf.zettel): "Fixtures are not documents. A record under a fixtures/
+  // path is test material and the shelf hides it by convention — no mark, no config, a path
+  // rule." Measured before this rule existed (2026-09-02): the live shelf carried five fixture
+  // rows, the two frozen copies of the Terradon records collided with their originals, both
+  // originals were lengthened to `zettel/…`, and every `[[terradon-game-thesis]]` on the shelf
+  // read ambiguous. The link resolver was never wrong; the shelf was naming test data.
+  const root = tmpRoot();
+  const live = record(join(root, "docs", "thesis.zettel"));
+  record(join(root, "tools", "cli", "test", "fixtures", "thesis.zettel"));
+  record(join(root, "fixtures", "other.zettel"));
+
+  assert.deepEqual(scan([root]).docs, [live]);
+  const shelf = shelfFor([root]);
+  assert.equal(shelf.docs[0]!.name, "thesis", "the live record keeps its short name");
+  assert.equal(resolve(shelf, "thesis").kind, "one", "so a [[thesis]] link resolves to it");
+});
+
+test("an explicitly configured fixtures root still walks, like a dot-directory root", () => {
+  // Same escape hatch as `.notes` and `node_modules`: the prune applies BELOW a root, never to
+  // the root itself. `zettel roots add ./fixtures` is a supported way to read test material.
+  const parent = tmpRoot();
+  const root = join(parent, "fixtures");
+  record(join(root, "thesis.zettel"));
+  assert.equal(scan([root]).docs.length, 1);
+});
+
 test("an explicitly configured dot-directory root still works", () => {
   // The prune applies BELOW a root, never to the root itself: `zettel roots add ~/.notes`.
   const parent = tmpRoot();
