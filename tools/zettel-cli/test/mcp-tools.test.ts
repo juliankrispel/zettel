@@ -1790,7 +1790,9 @@ test(
     let hostB: FixWaveHost | null = null;
     try {
       hostA = await openFixWaveHost("tools-c1-a-");
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian" });
+      // clear: sealed once Task 11 threads the join body's box into the countersign; a sealed C1
+      // today would mint a local box the joiner cannot open.
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian", clear: true });
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "c1rec", relay: relay.origin })) as
         { recordId: string };
       const recordId = shareReceipt.recordId;

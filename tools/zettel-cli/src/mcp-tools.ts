@@ -43,8 +43,15 @@ import type { McpCtx, McpRecordEntry, McpTool } from "./mcp.ts";
 // shape into the identical `Promise<T>` this function has always returned.
 const locks = new Map<string, Promise<unknown>>();
 /** One write through the door, with this host's identity and sync already bound — what a tool
- *  body is handed by `withWrites` below, so no tool can forget to thread either. */
-type DoorWrite = (dir: string, file: TxnFile, seat: string, txns: readonly TxnFile[]) => WriteReceipt;
+ *  body is handed by `withWrites` below, so no tool can forget to thread either.
+ *
+ *  It takes the tool's own `Client`, NOT a transaction set (fix round 1, Critical 1). A set is a
+ *  snapshot, and a tool that mints two files from one Client — `zettel_comment` mints a thread and
+ *  its first reply, `zettel_ask` a question and its marks — used to hand BOTH door calls the SAME
+ *  stale one. Handing over the Client instead makes the stale-set mistake unspellable: the door
+ *  call reads the directory itself, and the Client is exactly what knows the counters minted in
+ *  this turn but not yet landed. */
+type DoorWrite = (dir: string, file: TxnFile, seat: string, client: Client) => WriteReceipt;
 
 const withLock = <T>(dir: string, act: () => T | Promise<T>): Promise<T> => {
   const prev = locks.get(dir) ?? Promise.resolve();
@@ -382,8 +389,23 @@ export const zettelTools = (
   // byte-identical receipt it always has.
   const withWrites = (dir: string, act: (write: DoorWrite) => string): Promise<string> => {
     const notes: string[] = [];
-    const write: DoorWrite = (target, file, seat, txns) => {
-      const landed = writeAtDoor(target, file, seat, txns, identity, sync);
+    const write: DoorWrite = (target, file, seat, client) => {
+      // (a) EVERY door call re-reads. The previous call in this same tool body may have landed
+      // two files (a write and a heal), and a door deciding against a set that predates them
+      // re-decides a heal that already exists and names it into a counter that is already spent.
+      const onDisk = readDir(target).txns;
+      // (b) ...and belt: the counters this Client has minted in this turn that have NOT landed
+      // yet are spent too, and the directory cannot see them. `file` itself is excluded — the
+      // door is about to write it and already reserves its own name.
+      const landedNames = new Set(onDisk.map((t) => t.name));
+      const pending = client.files()
+        .map((f) => f.name)
+        .filter((name) => name !== file.name && !landedNames.has(name));
+      const landed = writeAtDoor(target, file, seat, onDisk, identity, sync, pending);
+      // The reverse direction of the same law: a heal the DOOR minted spent a counter in this
+      // seat's space, and this Client has never heard of it. Without this, the tool's next mint
+      // (the reply, the question's marks) would be drawn from a ledger missing the heal.
+      if (landed.minted.length > 0) client.reserveCounters(landed.minted);
       if (landed.note !== undefined && !notes.includes(landed.note)) notes.push(landed.note);
       return landed;
     };
@@ -494,7 +516,7 @@ export const zettelTools = (
       const text = asString(args, "text");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         const block = blockReading(c.doc, handle);
         if (block === null) throw new Error(`no block with handle ${JSON.stringify(handle)}; zettel_read lists them`);
         if (block.from === block.to) throw new Error("cannot comment an empty block");
@@ -509,8 +531,8 @@ export const zettelTools = (
         // actual verb in a real refusal message.
         const { file, handle: thread } = c.comment(block.from, block.to, "comment/mcp", Date.now());
         const reply = c.replyMarkdown(thread, text, "comment/mcp", Date.now(), seatsInDoc(c.doc));
-        write(dir, file, seat, txns);
-        write(dir, reply, seat, txns);
+        write(dir, file, seat, c);
+        write(dir, reply, seat, c);
         return receipt({ thread }, unverified);
       });
     },
@@ -529,14 +551,14 @@ export const zettelTools = (
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         // Resolved through requireHandle, the same as the CLI's own cmdReply (index.ts:934) —
         // the raw handle must never reach Client.replyMarkdown's own parser (Finding 1,
         // final-review.md): a garbage string used to surface the model's private position-parser
         // vocabulary instead of a sentence naming this door and where a real handle is printed.
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reply", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        write(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, txns);
+        write(dir, c.replyMarkdown(thread, markdown, "reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, c);
         return receipt({ replied: thread }, unverified);
       });
     },
@@ -554,11 +576,11 @@ export const zettelTools = (
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         // Client.append itself raises the M2.5 markdown-subset refusals (unsupported block/mark,
         // heading level, list nesting, tables, empty markdown) — let them propagate, unmodified.
         const file = c.append(markdown, "append/mcp", Date.now());
-        write(dir, file, seat, txns);
+        write(dir, file, seat, c);
         return receipt({ appended: createdBlockHandles(c.doc, file.json) }, unverified);
       });
     },
@@ -582,7 +604,7 @@ export const zettelTools = (
       const message = args["message"];
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         const range = requireBlock(c.doc, dir, handle, "revise");
         const oldText = materialize(c.doc).slice(range.from, range.to);
         // ISLAND GUARD (mirrors cmdRevise, index.ts ~577): reparsing text holding an inline
@@ -605,7 +627,7 @@ export const zettelTools = (
         // filename (withTxnMessage, doc-io.ts), so it is applied to the SAME file object that
         // is both written and handed to survivorReceipt below.
         const written = typeof message === "string" && message !== "" ? withTxnMessage(result.file, message) : result.file;
-        write(dir, written, seat, txns);
+        write(dir, written, seat, c);
         return survivorReceipt({ revised: handle }, c.doc, written, "revise", unverified);
       });
     },
@@ -628,13 +650,13 @@ export const zettelTools = (
       const message = args["message"];
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         const block = requireBlock(c.doc, dir, handle, "remove");
         const file = c.deleteRanges(
           [{ offset: block.markerOffset, count: block.to - block.markerOffset }], "remove/mcp", Date.now(),
         );
         const written = typeof message === "string" && message !== "" ? withTxnMessage(file, message) : file;
-        write(dir, written, seat, txns);
+        write(dir, written, seat, c);
         return survivorReceipt({ removed: handle }, c.doc, written, "remove", unverified);
       });
     },
@@ -652,10 +674,10 @@ export const zettelTools = (
       const handle = asString(args, "handle");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        write(dir, c.resolve(thread, "resolve/mcp", Date.now()), seat, txns);
+        write(dir, c.resolve(thread, "resolve/mcp", Date.now()), seat, c);
         return receipt({ resolved: thread }, unverified);
       });
     },
@@ -673,10 +695,10 @@ export const zettelTools = (
       const handle = asString(args, "handle");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "reopen", surface: "mcp" });
         const thread = target.kind === "reply" ? target.thread.handle : target.handle;
-        write(dir, c.reopen(thread, "reopen/mcp", Date.now()), seat, txns);
+        write(dir, c.reopen(thread, "reopen/mcp", Date.now()), seat, c);
         return receipt({ reopened: thread }, unverified);
       });
     },
@@ -705,7 +727,7 @@ export const zettelTools = (
       if (value !== undefined && typeof value !== "boolean") throw new Error(`value must be a boolean: {"value": true|false}`);
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         const first = requireHandle(c.doc, dir, threadArg, { accept: ["thread", "reply"], door: "react", surface: "mcp" });
         // The four-argument form's own contract (cmdReact, index.ts ~1208): the first handle must
         // itself resolve as a THREAD -- a reply already names its own thread implicitly.
@@ -717,7 +739,7 @@ export const zettelTools = (
         if (owner !== first.handle) {
           throw new Error(`react: ${targetArg} is not a target in thread ${first.handle}`);
         }
-        write(dir, c.react(first.handle, inner.handle, emoji, value ?? true, "react/mcp", Date.now()), seat, txns);
+        write(dir, c.react(first.handle, inner.handle, emoji, value ?? true, "react/mcp", Date.now()), seat, c);
         return receipt({ reacted: value ?? true, emoji, on: inner.handle, thread: first.handle }, unverified);
       });
     },
@@ -741,7 +763,7 @@ export const zettelTools = (
       const replyArg = args["reply"];
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         // Two positionals, same as cmdRetract (index.ts ~1237): thread then reply, resolved
         // rather than passed through raw.
         if (typeof replyArg === "string" && replyArg !== "") {
@@ -751,7 +773,7 @@ export const zettelTools = (
           if (reply.thread.handle !== thread.handle) {
             throw new Error(`retract: ${reply.handle} is a REPLY in thread ${reply.thread.handle}, not in ${thread.handle}`);
           }
-          write(dir, c.retractReply(thread.handle, reply.handle, "retract/mcp", Date.now()), seat, txns);
+          write(dir, c.retractReply(thread.handle, reply.handle, "retract/mcp", Date.now()), seat, c);
           return receipt({ retracted: reply.handle, thread: thread.handle }, unverified);
         }
         // One positional: THE GRAIN GOVERNS (no ownership check -- buildRetractThread/
@@ -759,10 +781,10 @@ export const zettelTools = (
         // rank", per their own doc comments in packages/marginalia/src/comments.ts).
         const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "retract", surface: "mcp" });
         if (target.kind === "reply") {
-          write(dir, c.retractReply(target.thread.handle, target.handle, "retract/mcp", Date.now()), seat, txns);
+          write(dir, c.retractReply(target.thread.handle, target.handle, "retract/mcp", Date.now()), seat, c);
           return receipt({ retracted: target.handle, thread: target.thread.handle }, unverified);
         }
-        write(dir, c.retractThread(target.handle, "retract/mcp", Date.now()), seat, txns);
+        write(dir, c.retractThread(target.handle, "retract/mcp", Date.now()), seat, c);
         return receipt({ retracted: target.handle }, unverified);
       });
     },
@@ -793,7 +815,7 @@ export const zettelTools = (
       const seat = asString(args, "seat");
       const optionArg = args["option"];
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
 
         // MARGIN FORM (spec §3/§4): the address is a question turn's reply= handle plus the
         // option's 0-based ordinal — checked BEFORE the body path below so a reply handle never
@@ -831,7 +853,7 @@ export const zettelTools = (
             { kind: "ruling", ordinal: optionArg, text: optionText, spans: [], objects: [{ offset: 0, seat: asker }] },
           ];
           const file = c.replyBlocks(target.thread.handle, blocks, "rule/mcp", Date.now(), target.handle);
-          write(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, txns);
+          write(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, c);
           return receipt(
             { ruled: optionArg, question: target.handle, thread: target.thread.handle, decidedFor: asker },
             unverified,
@@ -860,7 +882,7 @@ export const zettelTools = (
           asker,
           optionText: materialize(c.doc).slice(option.from, option.to),
         }, "rule/mcp", Date.now());
-        write(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, txns);
+        write(dir, typeof note === "string" && note !== "" ? withTxnMessage(file, note) : file, seat, c);
         return receipt({ ruled: option.handle, question: question.handle, thread, decidedFor: asker }, unverified);
       });
     },
@@ -911,7 +933,7 @@ export const zettelTools = (
         throw new Error("ask: reply branches a margin question, which needs its thread — pass thread too, or drop reply.");
       }
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
 
         // THREAD MODE (spec §3): the card lands as ONE reply turn in the thread's margin —
         // never touching the document body. `reply` optionally branches the question turn onto
@@ -940,7 +962,7 @@ export const zettelTools = (
             })),
           ];
           const file = c.replyBlocks(threadTarget.handle, blocks, "ask/mcp", Date.now(), replyTo);
-          write(dir, file, seat, txns);
+          write(dir, file, seat, c);
           // Read the new turn back the way the crossed-writes fixture does (client-core's own
           // replyBlocks test): it mints exactly one new reply, landing last in the thread body's
           // own slot order.
@@ -964,7 +986,7 @@ export const zettelTools = (
           ...rawOptions.map((text) => ({ kind: "list-item", parent: "OPTS", text, spans: [] })),
         ];
         const file = c.appendBlocks(blocks, undefined, undefined, "ask/mcp", Date.now());
-        write(dir, file, seat, txns);
+        write(dir, file, seat, c);
         // Read the minted blocks back by ordered text match: the question block is emitted
         // before its options, and duplicate option texts resolve sequentially.
         const readings = createdBlockHandles(c.doc, file.json)
@@ -983,12 +1005,12 @@ export const zettelTools = (
         }
         // The kind=question mark is what makes the structure a CARD — rule's own gate refuses
         // an unmarked chain, and the browser renders the tap buttons off the same mark.
-        write(dir, c.setMarkerMark(qBlock.markerOffset, "kind", "question", "ask/mcp", Date.now()), seat, txns);
+        write(dir, c.setMarkerMark(qBlock.markerOffset, "kind", "question", "ask/mcp", Date.now()), seat, c);
         let recommendedHandle: string | undefined;
         if (typeof recommended === "number") {
           const optReading = blockReading(c.doc, optionHandles[recommended]!);
           if (optReading === null) throw new Error("ask: could not re-read the recommended option after marking the question");
-          write(dir, c.setMarkerMark(optReading.markerOffset, "recommended", true, "ask/mcp", Date.now()), seat, txns);
+          write(dir, c.setMarkerMark(optReading.markerOffset, "recommended", true, "ask/mcp", Date.now()), seat, c);
           recommendedHandle = optReading.handle;
         }
         return receipt({
@@ -1020,7 +1042,7 @@ export const zettelTools = (
       const markdown = asString(args, "markdown");
       const seat = asString(args, "seat");
       return withWrites(dir, (write) => {
-        const { client: c, txns, unverified } = clientFor(dir, seat, identity?.keysRoot);
+        const { client: c, unverified } = clientFor(dir, seat, identity?.keysRoot);
         // No CLI verb wraps edit-reply (there is no cmdEditReply to mirror), but the two handle
         // args are resolved through requireHandle exactly as resolve/reopen/react/retract already
         // do (Finding 1, final-review.md): the raw strings used to reach Client.editReplyMarkdown
@@ -1035,7 +1057,7 @@ export const zettelTools = (
         if (replyTarget.thread.handle !== threadTarget.handle) {
           throw new Error(`edit-reply: ${replyTarget.handle} is a REPLY in thread ${replyTarget.thread.handle}, not in ${threadTarget.handle}`);
         }
-        write(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, txns);
+        write(dir, c.editReplyMarkdown(threadTarget.handle, replyTarget.handle, markdown, "edit-reply/mcp", Date.now(), seatsInDoc(c.doc)), seat, c);
         return receipt({ edited: replyTarget.handle, thread: threadTarget.handle }, unverified);
       });
     },
@@ -1130,7 +1152,10 @@ export const zettelTools = (
       // so that branch is reachable there and merely redundant, never wrong, here.
       const entry = found(ctx, record);
       return withLock(entry.dir, async () => {
-        const result = revokeAtDoor(ctx, identity.keysRoot)({ record, seat, target });
+        // The doorbell, exactly as `zettel_grant` rings it above: a sealed revoke MINTS an epoch
+        // that every other replica needs before it can read anything sealed after it, so a revoke
+        // that propagated only on the next unrelated write would leave members briefly blind.
+        const result = revokeAtDoor(ctx, identity.keysRoot, sync && { onLanded: sync.onLanded })({ record, seat, target });
         if (!result.ok) throw new Error(result.refusal);
 
         // PUSH WHEN BOUND (spec §9): a revoke that never reaches the relay quarantines nothing

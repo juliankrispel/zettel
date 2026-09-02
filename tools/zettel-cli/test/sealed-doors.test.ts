@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  Client, classifyRecord, epochsOf, healOwedRefusal, mintEpochKey, parseAnyTxn,
+  Client, classifyRecord, epochsOf, healOwedRefusal, mintEpochKey, nextCounterFor, parseAnyTxn,
   regimeClearInSealed, regimeSealedInClear, revokeEvictionSentence, sealContent, sealedHalfOf,
   sealedUnderReceipt, signSealedTxnFile, signTxnFile, wrapEpochKey,
   type RecordClass, type TxnFile,
@@ -61,6 +61,29 @@ const bodyTextOf = (doc: Parameters<typeof bodyReadings>[0]): string =>
 const textOf = (dir: string, keysRoot: string): string =>
   bodyTextOf(readRecord(dir, { keysRoot }).doc);
 
+/** The counter interval a txn FILENAME claims. The allocator ledger is the range tokens, never
+ *  the names, so two distinct names can still collide: `ada.2.json` and `ada.2-27.json` are
+ *  different files that both spend counter 2, which is an overlapping PositionId, silently. */
+const rangeOf = (name: string): { seat: string; from: number; to: number } => {
+  const m = /^(.*)\.(\d+)(?:-(\d+))?\.json$/.exec(name);
+  if (m === null) throw new Error(`not a txn filename: ${name}`);
+  return { seat: m[1]!, from: Number(m[2]), to: Number(m[3] ?? m[2]) };
+};
+
+/** No two files in `names` spend the same counter in the same seat's space. */
+const assertDisjointRanges = (names: readonly string[]): void => {
+  const rows = names.map(rangeOf);
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const a = rows[i]!;
+      const b = rows[j]!;
+      if (a.seat !== b.seat) continue;
+      assert.ok(a.to < b.from || b.to < a.from,
+        `${names[i]} and ${names[j]} both spend a counter in ${a.seat}'s space`);
+    }
+  }
+};
+
 /** `1 + the highest seq present` — the Lamport discipline every writer in this house follows. */
 const nextSeq = (txns: readonly TxnFile[]): number =>
   txns.reduce((m, t) => Math.max(m, parseAnyTxn(t.json).seq), -1) + 1;
@@ -79,6 +102,9 @@ const mintByHand = (
   extra: { readonly revoke?: { grant: string; frontier: number } } = {},
 ): { file: TxnFile; epochKey: Buffer } => {
   const name = `${minter}.${range}.json`;
+  // A hand-picked range is still a claim on the ledger: assert it does not overlap one already
+  // spent, or the fixture itself plants the very defect these tests exist to catch.
+  assertDisjointRanges([...readDir(dir).txns.map((t) => t.name), name]);
   const epochKey = mintEpochKey();
   const key = keyFor(minter, keysRoot);
   const enc = sealContent({
@@ -236,13 +262,18 @@ test("revokeAtDoor: the revoke mints an epoch named by its own file, wraps only 
 // ── 4. The partition, and the heal ────────────────────────────────────────────────────────────
 
 /** The spec's §4.7 partition, built on disk: two concurrent revokes off epoch zero, both tainted. */
-const partition = (label: string) => {
-  const { dir, keysRoot } = sealed(label);
+const partition = (label: string, seed?: string) => {
+  const { held, dir, keysRoot } = sealed(label);
   const ctx = { resolveDir: (name: string) => (name === "notebook" ? { dir } : null) };
   const grant = grantAtDoor(ctx, keysRoot);
   for (const seat of ["nik", "ada", "wen"]) {
     const r = grant({ record: "notebook", seat: "julian", grantee: seat });
     assert.equal(r.ok, true, r.ok ? "" : r.refusal);
+  }
+  // Optional content, written BEFORE the fork (a comment needs a block to hang on, and writing
+  // one after the fork would heal it).
+  if (seed !== undefined) {
+    writeAtDoor(dir, carrier(dir, keysRoot, "julian", seed), "julian", readDir(dir).txns, { keysRoot });
   }
   const txns = readDir(dir).txns;
   const cls = signedOf(txns);
@@ -256,11 +287,12 @@ const partition = (label: string) => {
   // Two revokes by julian's two sessions, neither aware of the other: both name epoch zero as
   // their only parent, and each wraps the member the OTHER has just revoked — so both taint.
   const seq = nextSeq(txns);
-  const k1 = mintByHand(dir, keysRoot, salt, "julian", "8", seq, [zero], ["julian", "ada", "wen"],
+  const next = nextCounterFor(txns.map((t) => t.name), "julian"); // never a range already spent
+  const k1 = mintByHand(dir, keysRoot, salt, "julian", String(next), seq, [zero], ["julian", "ada", "wen"],
     { revoke: { grant: grantOf("nik"), frontier: 99 } });
-  const k2 = mintByHand(dir, keysRoot, salt, "julian", "9", seq, [zero], ["julian", "ada", "nik"],
+  const k2 = mintByHand(dir, keysRoot, salt, "julian", String(next + 1), seq, [zero], ["julian", "ada", "nik"],
     { revoke: { grant: grantOf("wen"), frontier: 99 } });
-  return { dir, keysRoot, zero, k1: k1.file.name, k2: k2.file.name };
+  return { held, dir, keysRoot, zero, k1: k1.file.name, k2: k2.file.name };
 };
 
 test("the partition: an eligible writer heals FIRST and seals under the heal; both files land, the heal named first", () => {
@@ -333,8 +365,9 @@ test("an ineligible writer holding a SAFE tip seals under it and the receipt nam
   const zero = epochsOf(cls, txns).tips[0]!;
   const seq = nextSeq(txns);
   // Two heals mint concurrently off epoch zero: julian's covers every member, ada's forgets wen.
-  const h1 = mintByHand(dir, keysRoot, cls.salt!, "julian", "8", seq, [zero], ["julian", "ada", "wen"]).file.name;
-  const h2 = mintByHand(dir, keysRoot, cls.salt!, "ada", "0", seq, [zero], ["julian", "ada"]).file.name;
+  const names = txns.map((t) => t.name);
+  const h1 = mintByHand(dir, keysRoot, cls.salt!, "julian", String(nextCounterFor(names, "julian")), seq, [zero], ["julian", "ada", "wen"]).file.name;
+  const h2 = mintByHand(dir, keysRoot, cls.salt!, "ada", String(nextCounterFor(names, "ada")), seq, [zero], ["julian", "ada"]).file.name;
 
   const before = readDir(dir).txns;
   const view = epochsOf(signedOf(before), before);
@@ -522,4 +555,227 @@ test("the MCP tools write and read a sealed record: zettel_append seals, zettel_
   writeFileSync(join(nikOnly, "nik.pem"), readFileSync(keyFor("nik", keysRoot).path, "utf8"), { mode: 0o600 });
   writeFileSync(join(nikOnly, "nik.box.pem"), readFileSync(keyFor("nik", keysRoot).box.path, "utf8"), { mode: 0o600 });
   assert.equal(textOf(dir, nikOnly), "written through the MCP door");
+});
+
+// ── 8. Fix round 1 ────────────────────────────────────────────────────────────────────────────
+
+test("a heal never takes a sibling's counter: zettel_comment on a FORKED record lands one heal and both files", async () => {
+  // The bug this pins: a tool that mints two files from ONE Client used to hand BOTH door calls
+  // the same stale `txns`. The first call's heal was named from `nextCounterFor(disk + the file
+  // being sealed)` — which is exactly the counter the sibling reply already held — so the heal
+  // landed under the reply's name, the second call re-decided against the same stale view and
+  // minted a SECOND heal, and the reply's own `writeTxn` then refused `wx`.
+  const { held, dir, keysRoot } = partition("sibling-counter", "a paragraph to comment on");
+  const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot });
+  const ctx = ctxOver(held);
+  const before = readDir(dir).txns;
+
+  const handles = await toolNamed(tools, "zettel_read").call({ record: "notebook", view: "handles" }, ctx);
+  const handle = handles.split("\n").find((l) => l.includes("a paragraph to comment on"))?.split(" ")[0];
+  assert.ok(handle, `a block handle to comment on: ${handles}`);
+
+  const receipt = await toolNamed(tools, "zettel_comment").call(
+    { record: "notebook", handle, text: "commented across the fork", seat: "ada" }, ctx);
+  assert.match(receipt, /"thread"/);
+
+  const after = readDir(dir).txns;
+  const fresh = after.filter((t) => !before.some((b) => b.name === t.name));
+  assert.equal(fresh.length, 3, `exactly the heal, the comment and its reply: ${fresh.map((f) => f.name).join(", ")}`);
+  assert.equal(new Set(after.map((t) => t.name)).size, after.length, "every file name distinct");
+  // The stronger claim, and the one the bug actually broke: distinct NAMES can still spend the
+  // same counter. `ada.2.json` (the stolen heal) and `ada.2-27.json` (the reply) were the exact
+  // pair this produced before the fix.
+  assertDisjointRanges(after.map((t) => t.name));
+
+  const view = epochsOf(signedOf(after), after);
+  assert.equal(view.tips.length, 1, "ONE heal, not two: the second door call saw the first one land");
+  assert.equal(view.healOwed, false);
+  const healName = view.tips[0]!;
+  for (const f of fresh) {
+    if (f.name === healName) continue;
+    const env = parseAnyTxn(f.json);
+    if (env.tv !== 2) throw new Error("unreachable");
+    assert.equal(env.epoch, healName, `${f.name} must be sealed under the one heal`);
+  }
+  assert.match(await toolNamed(tools, "zettel_read").call({ record: "notebook" }, ctx), /commented across the fork/);
+});
+
+/** Two heals off epoch zero, one of them under-covering: julian's covers wen, ada's does not.
+ *  The one fixture behind every `cannotRead > 0` claim below. */
+const underCovered = (label: string) => {
+  const { held, dir, keysRoot } = sealed(label);
+  const ctx = { resolveDir: (name: string) => (name === "notebook" ? { dir } : null) };
+  const grant = grantAtDoor(ctx, keysRoot);
+  for (const seat of ["ada", "wen"]) assert.equal(grant({ record: "notebook", seat: "julian", grantee: seat }).ok, true);
+  const txns = readDir(dir).txns;
+  const cls = signedOf(txns);
+  const zero = epochsOf(cls, txns).tips[0]!;
+  const seq = nextSeq(txns);
+  const names = txns.map((t) => t.name);
+  const h1 = mintByHand(dir, keysRoot, cls.salt!, "julian", String(nextCounterFor(names, "julian")), seq, [zero], ["julian", "wen"]).file.name;
+  const h2 = mintByHand(dir, keysRoot, cls.salt!, "ada", String(nextCounterFor(names, "ada")), seq, [zero], ["julian", "ada"]).file.name;
+  return { held, dir, keysRoot, h1, h2 };
+};
+
+test("§4.4's under-coverage receipt names how many members cannot read: `cannotRead > 0`, verbatim", () => {
+  const { dir, keysRoot, h1 } = underCovered("cannot-read");
+  const before = readDir(dir).txns;
+  const view = epochsOf(signedOf(before), before);
+  assert.equal(view.healOwed, true);
+  assert.deepEqual(view.eligible, ["julian"], "only julian holds both tips");
+
+  // wen holds h1 and nothing else: it seals under h1 — untainted, safe — and h1 is missing ada.
+  const result = writeAtDoor(dir, carrier(dir, keysRoot, "wen", "wen writes under a partial tip"), "wen", before, { keysRoot });
+  assert.equal(result.note, sealedUnderReceipt(h1, "julian", 1), "the sentence names the count, verbatim");
+  assert.match(result.note!, /which 1 member\(s\) cannot read/);
+});
+
+test("the MCP receipt carries §4.4's debt sentence verbatim, after the JSON", async () => {
+  const { held, dir, keysRoot, h1 } = underCovered("mcp-note");
+  const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot });
+  const ctx = ctxOver(held);
+  const receipt = await toolNamed(tools, "zettel_append").call(
+    { record: "notebook", markdown: "wen writes through the tool", seat: "wen" }, ctx);
+  assert.match(receipt, new RegExp(sealedUnderReceipt(h1, "julian", 1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    `the tool's receipt must carry the debt sentence: ${receipt}`);
+  assert.match(receipt, /^\{/, "the JSON receipt is still first");
+  assert.ok(readDir(dir).txns.length > 0);
+});
+
+test("§4.4's empty-set refusal: when NO member holds every tip, the sentence says so", () => {
+  const { dir, keysRoot } = sealed("no-healer");
+  const ctx = { resolveDir: (name: string) => (name === "notebook" ? { dir } : null) };
+  const grant = grantAtDoor(ctx, keysRoot);
+  for (const seat of ["ada", "nik"]) assert.equal(grant({ record: "notebook", seat: "julian", grantee: seat }).ok, true);
+  const txns = readDir(dir).txns;
+  const cls = signedOf(txns);
+  const zero = epochsOf(cls, txns).tips[0]!;
+  const seq = nextSeq(txns);
+  // Two heals minted by two different seats, each wrapping only itself: no member is covered by
+  // both, so the fold has no eligible healer to name and history stays split until a grant or a
+  // heal changes that (spec §4.5's last paragraph).
+  const names = txns.map((t) => t.name);
+  mintByHand(dir, keysRoot, cls.salt!, "julian", String(nextCounterFor(names, "julian")), seq, [zero], ["julian"]);
+  mintByHand(dir, keysRoot, cls.salt!, "ada", String(nextCounterFor(names, "ada")), seq, [zero], ["ada"]);
+
+  const before = readDir(dir).txns;
+  const view = epochsOf(signedOf(before), before);
+  assert.equal(view.tips.length, 2);
+  assert.deepEqual(view.eligible, [], "no member holds every tip");
+  assert.equal(view.expectedHealer, null);
+
+  const first = view.tips[0]!; // nik holds neither, so the refusal names the canonically-first
+  assert.throws(
+    () => writeAtDoor(dir, carrier(dir, keysRoot, "nik", "nowhere to go at all"), "nik", before, { keysRoot }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal(err.message, healOwedRefusal(first, null), "the empty-set sentence, verbatim");
+      assert.match(err.message, /no member currently can; history stays split until a grant or heal changes that/);
+      return true;
+    },
+  );
+  assert.equal(readDir(dir).txns.length, before.length, "refused, so nothing was written");
+});
+
+test("a sealed revoke refuses unless the revoker holds every tip — a mint's parents are all of them (§4.2, §4.5)", () => {
+  const { dir, keysRoot, h1 } = underCovered("revoke-ineligible");
+  const ctx = { resolveDir: (name: string) => (name === "notebook" ? { dir } : null) };
+  const before = readDir(dir).txns;
+  const view = epochsOf(signedOf(before), before);
+  assert.deepEqual(view.eligible, ["julian"]);
+
+  // wen holds h1 alone. It could SEAL under h1 (§4.4's availability arm) — but a revoke MINTS,
+  // and a mint names every tip as its parent, so a revoker that cannot open one of them cannot
+  // carry that history forward. It refuses in the writer rule's own words.
+  const result = revokeAtDoor(ctx, keysRoot)({ record: "notebook", seat: "wen", target: "wen" });
+  assert.equal(result.ok, false);
+  if (result.ok) throw new Error("unreachable");
+  assert.equal(result.refusal, healOwedRefusal(h1, "julian"), "the writer rule's sentence, verbatim");
+  assert.equal(readDir(dir).txns.length, before.length, "refused, so nothing was minted");
+
+  // julian, who holds both, revokes and the heal folds into the same file (§4.2's revoke row).
+  const ok = revokeAtDoor(ctx, keysRoot)({ record: "notebook", seat: "julian", target: "wen" });
+  assert.equal(ok.ok, true, ok.ok ? "" : ok.refusal);
+  if (!ok.ok) throw new Error("unreachable");
+  const receipt = JSON.parse(ok.receipt) as { epoch: string; healed: boolean; wrapped: number };
+  assert.equal(receipt.healed, true, "the revoke folded the owed heal in");
+  assert.equal(receipt.wrapped, 2, "julian and ada — the members minus the target");
+  const after = readDir(dir).txns;
+  const healedView = epochsOf(signedOf(after), after);
+  assert.deepEqual(healedView.tips, [receipt.epoch], "one tip: the revoke closed the fork");
+  assert.equal(healedView.healOwed, false, "and the re-wraps settled the debt");
+  const env = parseAnyTxn(after.find((t) => t.name === receipt.epoch)!.json);
+  if (env.tv !== 2) throw new Error("unreachable");
+  assert.equal(env.wraps!.some((w) => w.to === "wen"), false, "never a wrap to the revoked seat, re-wraps included");
+});
+
+test("zettel_revoke rings the doorbell with the minted epoch and the door provenance", async () => {
+  const { held, dir, keysRoot } = sealed("revoke-bell");
+  const tools = zettelTools(
+    custodyHandlers(held, { keysRoot }), { keysRoot },
+    { syncRoot: tmp("sealed-doors-revoke-bell-sync-"), onLanded: (d, files, provenance) => rings.push({ d, files: [...files], provenance }) },
+  );
+  const rings: { d: string; files: string[]; provenance: string }[] = [];
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_grant").call({ record: "notebook", seat: "julian", grantee: "nik" }, ctx);
+  rings.length = 0;
+
+  const receipt = JSON.parse(await toolNamed(tools, "zettel_revoke").call(
+    { record: "notebook", seat: "julian", target: "nik" }, ctx)) as { epoch: string };
+  assert.deepEqual(rings, [{ d: dir, files: [receipt.epoch], provenance: "door" }],
+    "a revoke mints an epoch other replicas must learn, so it rings like every other door write");
+});
+
+test("the door's own belt: a heal skips the counters its caller's Client has minted but not landed", () => {
+  // `withWrites` re-reads the directory before every door call, which closes this window through
+  // the MCP tools — so this claim needs a test at the DOOR, where a caller holding a live Client
+  // is the one thing the directory cannot see. Two files minted from one Client, only the first
+  // offered: the heal must skip BOTH counters, not just the one it is sealing.
+  const { dir, keysRoot } = partition("door-reserved");
+  const views = viewsOf(dir, keysRoot)!;
+  const client = new Client("ada", views.baseJson, views.txns);
+  const first = client.append("the first of two", "test", 0);
+  const second = client.append("the second of two", "test", 0);
+  assert.notEqual(first.name, second.name);
+
+  const landed = writeAtDoor(dir, first, "ada", readDir(dir).txns, { keysRoot }, undefined, [second.name]);
+  assert.equal(landed.minted.length, 1, "a heal was owed, so the door minted one");
+  const healName = landed.minted[0]!.name;
+  // Not merely a different NAME: a different counter RANGE. Without the `reserved` spread the heal
+  // is named `ada.2.json` while the unlanded second file holds `ada.2-27.json` — two names, one
+  // counter, an overlapping PositionId nothing would ever report.
+  assertDisjointRanges([first.name, second.name, healName]);
+
+  // And the second file still lands, under the heal, with no collision.
+  client.reserveCounters(landed.minted);
+  const third = client.append("minted after the heal", "test", 0);
+  assert.notEqual(third.name, healName, "reserving the door's mint keeps the Client's ledger honest");
+  writeAtDoor(dir, second, "ada", readDir(dir).txns, { keysRoot });
+  const after = readDir(dir).txns;
+  assertDisjointRanges(after.map((t) => t.name));
+  assert.equal(epochsOf(signedOf(after), after).tips.length, 1, "one heal settled the fork");
+});
+
+test("a Client that mints AFTER a door call sees the heal's counter: zettel_ask on a forked record", async () => {
+  // The reverse direction of Critical 1. `zettel_ask`'s body form writes the question card and
+  // THEN mints its `kind=question` / `recommended` marks from the same Client — a Client that has
+  // never heard of the heal the door minted in between, and would draw its next counter straight
+  // through the range the heal just spent.
+  const { held, dir, keysRoot } = partition("ask-after-heal");
+  const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot });
+  const ctx = ctxOver(held);
+  const before = readDir(dir).txns;
+
+  await toolNamed(tools, "zettel_ask").call({
+    record: "notebook", seat: "ada", question: "Which way across the fork?",
+    options: ["heal first", "wait"], recommended: 0,
+  }, ctx);
+
+  const after = readDir(dir).txns;
+  assertDisjointRanges(after.map((t) => t.name));
+  assert.ok(after.length > before.length + 1, "the card and its marks all landed");
+  const view = epochsOf(signedOf(after), after);
+  assert.equal(view.tips.length, 1, "one heal, however many files the card took");
+  assert.equal(view.healOwed, false);
+  assert.match(await toolNamed(tools, "zettel_read").call({ record: "notebook" }, ctx), /Which way across the fork\?/);
 });
