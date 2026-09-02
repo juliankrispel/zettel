@@ -138,9 +138,10 @@ A `tv:1` file into a sealed record, or a `tv:2` file into a clear record, is:
   `regime: clear transaction in a sealed record` (mirror), never silently applied and never
   fatal.
 
-An older build that does not know `tv:2` refuses the file at `parseAnyTxn`'s allowlist and
-quarantines it by name, the same path the `revoke` amendment proved: a reader that cannot read a
-file says so and keeps reading the rest.
+An older build that does not know `tv:2` refuses the file at `parseAnyTxn`'s version dispatch
+(`identity: unsupported txn format tv 2`, which fires before the allowlist) and quarantines it by
+name, the same path the `revoke` amendment proved: a reader that cannot read a file says so and
+keeps reading the rest. The plan's first task proves this claim red-first rather than trusting it.
 
 ## 3. Keys
 
@@ -206,7 +207,10 @@ Frozen fixtures under `packages/collaboration/src/fixtures/e2ee-vectors/`: for t
 subkey, and the wrap, each with fixed inputs (keys, salt, names, ephemeral secret, nonce) and the
 expected bytes. Every host implementation must reproduce them. A vector suite is the only way two
 hosts prove they agree on info strings and byte orders, which is the whole of interoperability
-here; the Ed25519 vectors already follow this discipline.
+here. Corrected 2026-09-02: no Ed25519 vectors exist in this repository, every signing test mints
+a fresh key pair, so these are the first frozen-vector fixtures. The nearest precedent is the
+CLI's characterization goldens under `tools/zettel-cli/test/fixtures/characterization/`, loaded
+and asserted byte-identical.
 
 Node's own `node:crypto` provides X25519, HKDF, and AES-256-GCM. No dependency is added. The
 browser bundle's `node:crypto` stub stays a throwing stub: the browser never holds a key.
