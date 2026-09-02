@@ -168,8 +168,10 @@ const Row = ({ doc, current, search, id, active, filtered, age, owed, sentence, 
    */
   readonly sentence: string | null;
   /**
-   * Text for the trailing lane in place of the age -- the counterpart's seat on an expanded band
-   * row. Undefined everywhere else.
+   * The counterpart's seat on an expanded band row, drawn as a second line under the name (the
+   * age lane is too narrow for a seat, and a seat cut at its namespace says nothing). Undefined
+   * everywhere else -- and the band is the ONE place a row grows a second line, because a reader
+   * opened it to ask exactly this.
    */
   readonly trailing?: string;
   /**
@@ -515,7 +517,14 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   const waiting = browsable.filter((doc) => stateByRecord.get(doc.name)?.waiting === true);
 
   useEffect(() => {
-    if (activeName === null) return;
+    // ONLY A MOVED CARET SCROLLS. At rest `activeName` falls back to `navigable[0]`, which is
+    // whatever the server listed first that is on screen -- an arbitrary row, and in Arrangement
+    // often one far down the list. Scrolling to it on mount is what made opening the shelf land
+    // the reader on `assets` with the band and the first four groups hidden under the sticky
+    // header (measured 2026-09-02: `scrollIntoView` on the resting active row, 87px, on every
+    // open with a band). `pointedName` is non-null only after the reader has moved the caret --
+    // by hover or by arrow -- and that is the only caret worth following.
+    if (activeName === null || pointedName === null) return;
     // SCOPED TO `#documents-results`, DELIBERATELY. `.documents-row` also matches the band's
     // rows, which sit as a SIBLING section above the listbox (§3) -- an unscoped query finds
     // whichever copy is first in DOM order, and when the active record is also banded that is
@@ -524,7 +533,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
     const active = [...(root.current?.querySelectorAll<HTMLElement>("#documents-results .documents-row") ?? [])]
       .find((row) => row.dataset["documentName"] === activeName);
     active?.scrollIntoView?.({ block: "nearest" });
-  }, [activeName]);
+  }, [activeName, pointedName]);
 
   // `identified` defaults to TRUE because every ordering except the arrangement draws a record
   // at most once; only a repeat appearance inside a group asks for it to be false. The id is

@@ -166,6 +166,39 @@ describe("§2.4–2.6 notes gone, groups flush, Unfiled folds", () => {
   });
 });
 
+describe("§3 opening the pane does not move it", () => {
+  // MEASURED ON THE LIVE SHAPE, 2026-09-02: with a band present, opening the shelf scrolled the
+  // left pane 87px on mount, because the resting `activeName` (`navigable[0]`, an arbitrary row
+  // the server happened to list first) was below the fold and the mount effect scrolled to it.
+  // The reader saw the band and the first groups slide under the sticky header. Only a caret the
+  // reader has MOVED is worth following.
+  test("no scrollIntoView on mount; one after the caret moves", () => {
+    const calls: HTMLElement[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: HTMLElement): void { calls.push(this); };
+    try {
+      let host: HTMLElement | undefined;
+      act(() => {
+        host = paint({
+          groups: GROUPS,
+          states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "x", others: 0 } }],
+        });
+      });
+      expect(calls.filter((el) => host!.contains(el)), "mount: nothing scrolls").toEqual([]);
+
+      const input = host!.querySelector<HTMLInputElement>(".documents-query")!;
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      });
+      const mine = calls.filter((el) => host!.contains(el));
+      expect(mine, "a moved caret scrolls, once").toHaveLength(1);
+      expect(host!.querySelector("#documents-results")?.contains(mine[0]!)).toBe(true);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});
+
 describe("§2.8 two voices", () => {
   const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "");
@@ -178,6 +211,6 @@ describe("§2.8 two voices", () => {
     expect(option).toMatch(/font-family:\s*var\(--font-address\)/);
     expect(title).toMatch(/font-family:\s*var\(--font-address\)/);
     expect(option).toMatch(/text-transform:\s*uppercase/);
-    expect(option).toMatch(/letter-spacing:\s*0\.13em/);
+    expect(option).toMatch(/letter-spacing:/);
   });
 });

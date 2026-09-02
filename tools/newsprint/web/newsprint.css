@@ -3725,7 +3725,7 @@ body.is-left-open #left-pane {
 }
 /* THREE CHOICES, NOT A TOGGLE. The old control was one button whose label named the OTHER state
    -- fine for two, incoherent for three. */
-.documents-views { display: flex; flex-direction: row; gap: 0.5rem; }
+.documents-views { display: flex; flex-direction: row; gap: 0.5rem; min-width: 0; }
 .documents-view-option {
   border: 0;
   background: none;
@@ -3734,8 +3734,8 @@ body.is-left-open #left-pane {
   /* THE ADDRESS FACE, like the group labels: the pane has two voices -- address for names and
      labels, talk for sentences -- and a switcher in a third was one of the five it used to have. */
   font-family: var(--font-address);
-  font-size: 0.58rem;
-  letter-spacing: 0.13em;
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
 }
@@ -3745,6 +3745,9 @@ body.is-left-open #left-pane {
 .documents-arranged { display: flex; flex-direction: column; }
 .documents-arranged-title {
   margin: 0.9rem 0 0.3rem;
+  /* A HANGING HEADING: the label starts at the lane, its rows one lane in. Aligning labels with
+     the names was tried (2026-09-02) and wrapped "SHARING AND CUSTODY" onto two lines at the
+     pane's real width; the outdent reads as a heading and keeps every label on one line. */
   padding: 0 0.4rem;
   color: var(--ink-muted);
   font-family: var(--font-address);
@@ -3814,10 +3817,15 @@ body.is-left-open #left-pane {
   line-height: 1;
   text-align: left;
 }
-/* A band row names the counterpart where a list row would show an age. Truncated from the right,
-   so the namespace survives and the session suffix is what goes. */
+/* A band row names the counterpart on a SECOND LINE, under the name and indented past the lane.
+   Beside the name, both truncated -- "collab…  agent/margi…" -- and a seat cut at its namespace
+   says nothing. The band is opened on purpose, so a two-line row there costs nothing it was not
+   asked for. */
 .documents-row-trailing {
-  max-width: 45%;
+  flex: 1 0 100%;
+  margin: 0.05rem 0 0;
+  padding-left: 1.3rem;
+  color: var(--ink-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3891,6 +3899,7 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
 /* Bold and an accent rule under the name, and nothing else: the row you are on is told apart by
    weight, not by a tinted bar the eye has to read as a fourth state. */
 .documents-row.is-current .documents-row-name {
+  flex: 0 1 auto;
   border-bottom: 1.5px solid var(--accent);
   padding-bottom: 1px;
 }
