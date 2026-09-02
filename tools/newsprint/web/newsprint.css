@@ -3731,17 +3731,18 @@ body.is-left-open #left-pane {
   background: none;
   padding: 0;
   color: var(--ink-caption);
-  font: inherit;
-  letter-spacing: 0.04em;
-  text-transform: none;
+  /* THE ADDRESS FACE, like the group labels: the pane has two voices -- address for names and
+     labels, talk for sentences -- and a switcher in a third was one of the five it used to have. */
+  font-family: var(--font-address);
+  font-size: 0.58rem;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
   cursor: pointer;
 }
 .documents-view-option[aria-checked="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
 .documents-view-option:hover { color: var(--accent); }
 
 .documents-arranged { display: flex; flex-direction: column; }
-.documents-arranged[data-level="2"] { padding-left: 0.9rem; }
-.documents-arranged[data-level="3"] { padding-left: 1.8rem; }
 .documents-arranged-title {
   margin: 0.9rem 0 0.3rem;
   padding: 0 0.4rem;
@@ -3750,13 +3751,6 @@ body.is-left-open #left-pane {
   font-size: 0.58rem;
   letter-spacing: 0.13em;
   text-transform: uppercase;
-}
-.documents-arranged-note {
-  margin: 0 0 0.35rem;
-  padding: 0 0.4rem;
-  color: var(--ink-caption);
-  font-size: 0.66rem;
-  line-height: 1.45;
 }
 /* An unresolved member is SHOWN, in a register that says it needs a hand -- never the quiet grey
    a settled row wears. */
@@ -3809,7 +3803,47 @@ body.is-left-open #left-pane {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
 }
-.documents-row-age[data-reading] { color: var(--accent); }
+/* THE LEAD LANE: fixed width, drawn on every row, holding the dot when the record is owed to this
+   reader and nothing otherwise -- so the names stand in one column whether or not a dot is there.
+   The dot is the one thing the old second line said that survives on the row. */
+.documents-row-lane {
+  flex: none;
+  width: 0.7rem;
+  color: var(--attention);
+  font-size: 0.5rem;
+  line-height: 1;
+  text-align: left;
+}
+/* A band row names the counterpart where a list row would show an age. Truncated from the right,
+   so the namespace survives and the session suffix is what goes. */
+.documents-row-trailing {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* A FOLD: the band and Unfiled each collapse to one line with a count. A button inside the
+   heading, in the heading.s own face, so the fold reads as the label it replaces. */
+.documents-fold {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.documents-fold:hover { color: var(--accent); }
+.documents-fold:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 2px; }
+.documents-fold-chevron { font-size: 0.7rem; line-height: 1; }
+.documents-band-fold { color: var(--attention); }
+.documents-band-fold .documents-row-lane { width: auto; }
 .documents-footnote {
   margin: 0.9rem 0 0;
   padding: 0 0.4rem;
@@ -3847,34 +3881,18 @@ a.documents-row:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45)
   font-weight: 400;
   line-height: 1.35;
 }
-/* §4's second line -- ONE SENTENCE, said once per row, and it must never read as loudly as the
-   name above it. Same structural treatment as `.documents-row-root` (its own second line): a
-   full-width row that breaks the flex line rather than a trailing fragment, ellipsised rather
-   than wrapped so a long sentence cannot push a row's height around. It carries prose, not an
-   address, so it keeps the pane's ordinary text -- `.documents-row-root`'s mono face is what an
-   address wears, and dressing a sentence in it would make the two lines compete on WEIGHT where
-   they should differ only in what they say. */
-.documents-row-state {
-  display: block;
-  flex: 1 0 100%;
-  min-width: 0;
-  margin-top: 0.1rem;
-  color: var(--ink-muted);
-  font-size: 0.62rem;
-  font-weight: 400;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* The document you are already reading is NOT a link to itself -- it is where you are. Marked
    rather than clickable, so the menu answers "which one is this" without offering a no-op. */
 .documents-row.is-current {
   color: var(--ink);
   font-weight: 600;
-  background: rgb(var(--paper-passage-rgb) / 0.4);
-  box-shadow: inset 2px 0 0 var(--accent);
   cursor: default;
+}
+/* Bold and an accent rule under the name, and nothing else: the row you are on is told apart by
+   weight, not by a tinted bar the eye has to read as a fourth state. */
+.documents-row.is-current .documents-row-name {
+  border-bottom: 1.5px solid var(--accent);
+  padding-bottom: 1px;
 }
 .documents-error,
 .documents-empty,
@@ -5148,9 +5166,8 @@ body.is-resizing-composer {
    instead: the stale copy is dimmed while its fetch is out, and undims the moment that fetch
    lands. A DIMMING rather than a spinner or a line, deliberately -- inserting or removing an
    element would reflow the pane, which is the flash itself. */
-.documents-pane.is-arrangement-rereading .documents-group,
-.documents-pane.is-state-rereading .documents-band,
-.documents-pane.is-state-rereading .documents-row-state { opacity: 0.55; }
+.documents-pane.is-rereading .documents-band,
+.documents-pane.is-rereading #documents-results { opacity: 0.55; }
 @media (prefers-reduced-motion: no-preference) {
-  .documents-group, .documents-band, .documents-row-state { transition: opacity 120ms ease-out; }
+  .documents-band, #documents-results { transition: opacity 120ms ease-out; }
 }

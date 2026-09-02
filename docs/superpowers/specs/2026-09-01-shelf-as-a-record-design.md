@@ -124,6 +124,11 @@ It is not special-cased anywhere else: the reader unions the shelf records it ca
 
 ## 5. What the pane shows: three views, one ordering each
 
+> **AMENDED 2026-09-02 (`2026-09-02-shelf-says-less-design.md` §2.6–2.7).** Unfiled still says how
+> many, always; its ROWS now fold behind that count. And one deliberate exception to "never
+> hiding": a record whose path has a `fixtures` segment is kept out of the three browse views and
+> the unfiled count, reachable by Quick Find, and counted at the foot.
+
 **A view owns its ordering entirely.** The first draft of this section had groups in document
 order with records inside them in *activity* order — two orderings in one view, which makes
 neither trustworthy: a reader cannot tell whether a row is where it is because somebody put it

@@ -71,6 +71,9 @@ record says. Deriving it is impossible and authoring it breaks the rule above.
 
 ## 3. One band
 
+> **SUPERSEDED IN FORM (2026-09-02, `2026-09-02-shelf-says-less-design.md` §2.3).** The predicate
+> stands; the band is now ONE LINE, "N waiting on you", folded by default and opened for the rows.
+
 > **SUPERSEDED (Ruling 1, 2026-09-01).** The paragraph below says the band's predicate is
 > *exactly* `summariseThread(thread, viewer).yourTurn`. It is not, and the owner overturned that
 > deliberately: the predicate additionally requires `unansweredFor`'s *involved* clause — this
@@ -103,6 +106,10 @@ Records below the band keep the ordering that shipped in 0.55.0 — newest activ
 the server can date sinking to the bottom.
 
 ## 4. The state line
+
+> **SUPERSEDED (2026-09-02, `2026-09-02-shelf-says-less-design.md` §2.2).** The table below is no
+> longer rendered as a line on the row. What survives on the row is a dot when rule 2 applies; the
+> sentence is kept on the row's `title`. Rules 1, 3, 4 and 5 are silent on the row.
 
 Each row gains a second line saying *why* it is where it is. One sentence, never two.
 
