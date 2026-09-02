@@ -54,8 +54,15 @@ export interface DocumentsPaneState {
    * very flash the single paint exists to remove.
    */
   readonly loading: boolean;
-  /** Return to the current document's outline without closing the whole reading context. */
+  /** Close the pane (Escape). The `←` button that used to call this is gone with the header. */
   readonly onBack?: () => void;
+  /**
+   * QUICK FIND IS ASKED FOR, NOT OFFERED. The query field is drawn only when the reader invoked
+   * it (⌘P, `main.ts`'s `openDocuments(true)`); a pane opened from the masthead has no field, no
+   * glyph and no chord above its list. Reducing noise was the 2026-09-02 ruling, and a search row
+   * that sits above every list whether or not anyone is searching is noise on every open but one.
+   */
+  readonly find?: boolean;
   /** Injected so a test can assert a rendered age without racing the clock. */
   readonly now?: number;
   /**
@@ -524,7 +531,13 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
     // header (measured 2026-09-02: `scrollIntoView` on the resting active row, 87px, on every
     // open with a band). `pointedName` is non-null only after the reader has moved the caret --
     // by hover or by arrow -- and that is the only caret worth following.
-    if (activeName === null || pointedName === null) return;
+    //
+    // AND ONLY WHILE THE CARET IS WHERE THE READER PUT IT. Clicking a row navigates without a
+    // reload; the clicked row becomes `current`, leaves `navigable`, and `activeName` FALLS BACK to
+    // `navigable[0]` -- with `pointedName` still set from the hover. Following that fallback
+    // scrolled the pane to an arbitrary row on every navigation (reported 2026-09-02: "the shelf
+    // scrolls when I navigate"). A fallback is not a movement.
+    if (activeName === null || pointedName !== activeName) return;
     // SCOPED TO `#documents-results`, DELIBERATELY. `.documents-row` also matches the band's
     // rows, which sit as a SIBLING section above the listbox (§3) -- an unscoped query finds
     // whichever copy is first in DOM order, and when the active record is also banded that is
@@ -676,19 +689,16 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       className={`documents-pane${rereading ? " is-rereading" : ""}`}
       onKeyDown={onPaneKeyDown}
     >
-      <div className="documents-top">
-        <header className="documents-header">
-          <button type="button" className="documents-back" aria-label="Back to contents" onClick={state.onBack}>
-            <span aria-hidden="true">←</span>
-          </button>
-          <h2 className="documents-title">Documents</h2>
-        </header>
-        {/* A SEARCH ROW, NOT A LABELLED FIELD. "QUICK FIND" over a bordered box was two pieces of
-            chrome saying what a magnifier and a placeholder say between them -- and the box drew a
-            second surface inside a pane that has one. The glyph carries the meaning, the
-            placeholder carries the invitation, and the shortcut sits at the end where a reader
-            looks for it. `aria-label` on the input keeps the accessible name the visible label
-            used to supply, so nothing is lost by the eye's route being shorter. */}
+      {/* NO HEADER (spec 2026-09-02 §2.10). "← DOCUMENTS" named a pane the masthead's own button
+          already names and opened, and the arrow duplicated Escape and that button. The title
+          survives for the outline only, visually hidden, so the group headings below it still
+          have an `h2` to sit under. */}
+      <h2 className="documents-title">Documents</h2>
+      {state.find === true && <div className="documents-top">
+        {/* A SEARCH ROW, NOT A LABELLED FIELD, AND ONLY WHEN ASKED FOR. The glyph carries the
+            meaning, the placeholder carries the invitation. The chord is gone: it named the key the
+            reader has just pressed to make this row appear. `aria-label` on the input keeps the
+            accessible name the visible label used to supply. */}
         <div className="documents-query-wrap">
           <svg className="documents-query-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <circle cx="11" cy="11" r="7" />
@@ -715,12 +725,8 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
               setPointedName(null);
             }}
           />
-          {/* The chord that opens this pane, said where the pane is. `aria-hidden` because the
-              button that opens it already carries `aria-keyshortcuts`; announcing it twice is how
-              a screen reader ends up reading a keyboard map. */}
-          <kbd className="documents-query-chord" aria-hidden="true">⌘P</kbd>
         </div>
-      </div>
+      </div>}
       <nav className="documents-list" aria-label="documents on this server">
         {state.loading && <p className="documents-loading">reading the document list…</p>}
         {state.error !== undefined && <p className="documents-error">{state.error}</p>}

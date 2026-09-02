@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.68.0
+
+- The shelf has no header and no search row at rest. "← DOCUMENTS" and "Find a document" are gone:
+  the masthead's button already names and opens the pane, and Escape closes it. Quick Find is
+  asked for by name -- ⌘P opens the pane WITH the field, focused, or reveals it on a pane already
+  open -- and the field lives until the pane closes.
+- Navigating from the shelf no longer scrolls it. Clicking a row made that row current, and the
+  pane followed the caret's fallback to an arbitrary row; only a caret the reader has moved is
+  followed now.
+
 ## 0.67.0
 
 - The shelf says less. A row is a name: the age column is drawn in Activity only, the word

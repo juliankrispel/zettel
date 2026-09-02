@@ -20,7 +20,7 @@ const codeOf = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 
 const main = codeOf(readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8"));
-const openBody = /const openDocuments = \(\)[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+const openBody = /const openDocuments = \(find = false\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
 const readBody = /const readShelf = async \(read: number\)[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
 
 describe("opening the shelf does not blank what it already knows", () => {
@@ -107,7 +107,10 @@ describe("the shelf is read once and painted once", () => {
     const paints = [...readBody.matchAll(/paintDocuments\(\);/g)].map((m) => m.index!);
     expect(paints, "readShelf paints exactly once").toHaveLength(1);
     expect(paints[0]!).toBeGreaterThan(readBody.indexOf("await Promise.all("));
-    expect(openBody.match(/paintDocuments\(\);/g)?.length, "the open itself paints once, before the read").toBe(1);
+    // Counted from the point the pane actually opens: the early branch above it (an already-open
+    // pane asked for Quick Find) repaints to reveal the field, which is not an open.
+    const opening = openBody.slice(openBody.indexOf("documentsOpen = true"));
+    expect(opening.match(/paintDocuments\(\);/g)?.length, "the open itself paints once, before the read").toBe(1);
     // and the open does NOT paint per fetch any more -- no continuation of its own
     expect(openBody).not.toMatch(/\.then\(/);
   });

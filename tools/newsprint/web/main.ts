@@ -404,6 +404,8 @@ let shelfStates: readonly ShelfState[] = [];
 let shelfStateError: string | undefined;
 let documentsReturnFocus: HTMLElement | null = null;
 let documentsRead = 0;
+// Quick Find was asked for (⌘P) this open. Reset on close; see `openDocuments`.
+let documentsFind = false;
 
 const paintDocuments = (): void => {
   const leftEl = document.getElementById("left-pane");
@@ -422,6 +424,7 @@ const paintDocuments = (): void => {
     search: location.search,
     ...(shelfError === undefined ? {} : { error: shelfError }),
     loading: shelfLoading,
+    find: documentsFind,
     // A ROW IS STILL AN ANCHOR; this only takes the click it is entitled to. `false` -- here
     // because no navigator exists yet, inside because the click carried a modifier -- means the
     // browser follows the `href`, which is what a cmd/middle/shift click must get.
@@ -438,6 +441,7 @@ const paintDocuments = (): void => {
 function closeDocuments(): void {
   if (!documentsOpen) return;
   documentsOpen = false;
+  documentsFind = false;
   paintDocuments();
   const target = documentsReturnFocus;
   documentsReturnFocus = null;
@@ -447,14 +451,24 @@ function closeDocuments(): void {
   }
 }
 
-const openDocuments = (): void => {
+/**
+ * `find` is Quick Find asked for by name -- ⌘P. The masthead's button opens the pane without a
+ * query field (spec 2026-09-02 §2.10); the chord opens it WITH one, focused, or reveals the field
+ * on a pane already open. The field lives until the pane closes.
+ */
+const openDocuments = (find = false): void => {
   if (documentsOpen) {
+    if (find && !documentsFind) {
+      documentsFind = true;
+      paintDocuments();
+    }
     const leftEl = document.getElementById("left-pane");
-    if (leftEl !== null) focusDocumentsQuery(documentsPaneHost(leftEl));
+    if (leftEl !== null && documentsFind) focusDocumentsQuery(documentsPaneHost(leftEl));
     return;
   }
   documentsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   documentsOpen = true;
+  documentsFind = find;
   // ONLY THE SENTENCES RESET. The DATA survives the open, exactly as `shelfDocs` always has, and
   // for the same reason: what this pane knew a moment ago is a better thing to show while it
   // re-reads than a blank it will fill in half a second later. The failure case is handled one
@@ -468,7 +482,7 @@ const openDocuments = (): void => {
   shelfLoading = true;
   paintDocuments();
   const leftEl = document.getElementById("left-pane");
-  if (leftEl !== null) focusDocumentsQuery(documentsPaneHost(leftEl));
+  if (leftEl !== null && find) focusDocumentsQuery(documentsPaneHost(leftEl));
   void readShelf(++documentsRead);
 };
 
@@ -526,7 +540,7 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || !matchShortcut("quick-find", event)) return;
   event.preventDefault();
   event.stopPropagation();
-  openDocuments();
+  openDocuments(true);
 });
 
 /**
