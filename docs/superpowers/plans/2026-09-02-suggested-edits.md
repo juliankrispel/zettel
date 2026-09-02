@@ -323,7 +323,7 @@ git commit -m "feat(island-comment): proposal prop, setProposal LWW change, id r
 - [ ] **Step 1: Write the failing tests** — `packages/marginalia/src/proposals.test.ts`:
 
 ```ts
-import { expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import {
   apply, arrayStore, createAllocator, marker, text, tx, spliceAt, materialize, isDeleted, authorOf, deleterOf,
   positionIdAt, attributesAt, type Doc, type PositionId, type Allocator,
@@ -339,20 +339,26 @@ registerCommentIsland();
 // One paragraph: marker at 0, "the quick brown fox" at 1..20. Same allocator returned, same
 // reason question-ruling.test.ts's seed returns its own: a second createAllocator for one
 // agent would restart at counter 0 and collide.
+// ONE allocator per seat per test (beforeEach clears): a second createAllocator for a seat that already
+// minted here would restart at counter 0 and collide with those ids.
+const allocs = new Map<string, Allocator>();
+const allocFor = (seat: string): Allocator => { let a = allocs.get(seat); if (a === undefined) { a = createAllocator(seat); allocs.set(seat, a); } return a; };
+beforeEach(() => allocs.clear());
+
 const seed = (agent = "julian"): { doc: Doc; alloc: Allocator; from: number; to: number } => {
-  const alloc = createAllocator(agent);
+  const alloc = allocFor(agent);
   const m = alloc.alloc(1)[0]!;
   const t = alloc.alloc(19)[0]!;
   const doc: Doc = { store: arrayStore([marker(m, "paragraph"), text(t, "the quick brown fox")]), markOps: [], unplaced: new Map() };
   return { doc, alloc, from: 1, to: 20 };
 };
 const suggest = (doc: Doc, from: number, to: number, newText: string, note?: string) => {
-  const agent = createAllocator("cc/bot");
+  const agent = allocFor("cc/bot");
   const r = buildSuggestion(doc, "cc/bot", agent, from, to, newText, note);
   return { ...r, after: apply(doc, r.txn), agent };
 };
 const decide = (doc: Doc, seat: string, handle: string, verb: "accept" | "reject") => {
-  const alloc = createAllocator(seat);
+  const alloc = allocFor(seat);
   const txn = (verb === "accept" ? buildAccept : buildReject)(doc, seat, alloc, handle);
   return { txn, after: apply(doc, txn) };
 };
@@ -389,7 +395,7 @@ test("suggest with no note files a thread with zero replies", () => {
 
 test("suggest refuses an unchanged text before minting", () => {
   const { doc, from, to } = seed();
-  expect(() => buildSuggestion(doc, "cc/bot", createAllocator("cc/bot"), from, to, "the quick brown fox"))
+  expect(() => buildSuggestion(doc, "cc/bot", allocFor("cc/bot"), from, to, "the quick brown fox"))
     .toThrow(ProposalRefusedError);
 });
 
@@ -423,8 +429,8 @@ test("a second decision refuses by name and writes nothing (spec §3.4)", () => 
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
   const { after } = decide(proposed, "julian", handle, "accept");
-  expect(() => buildAccept(after, "julian", createAllocator("julian"), handle)).toThrow(/already accepted by julian/);
-  expect(() => buildReject(after, "julian", createAllocator("julian"), handle)).toThrow(/already accepted by julian/);
+  expect(() => buildAccept(after, "julian", allocFor("julian"), handle)).toThrow(/already accepted by julian/);
+  expect(() => buildReject(after, "julian", allocFor("julian"), handle)).toThrow(/already accepted by julian/);
 });
 
 test("accept on a plain comment thread refuses: not a proposal", () => {
@@ -438,7 +444,7 @@ test("accept on a plain comment thread refuses: not a proposal", () => {
 test("accept on a RESOLVED proposal lands without reopening it (spec §3.7: two state machines)", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
-  const julian = createAllocator("julian");
+  const julian = allocFor("julian");
   const resolved = apply(proposed, buildResolve(proposed, "julian", julian, handle));
   const open = readThreads(resolved).find((t) => t.handle === handle)!;
   expect(open.resolved).toBe(true);
@@ -453,7 +459,7 @@ test("accept on a RESOLVED proposal lands without reopening it (spec §3.7: two 
 test("a human word typed inside the INSERT span survives both decisions; the agent's own reject still lands (spec §3.5)", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
-  const julian = createAllocator("julian");
+  const julian = allocFor("julian");
   const at = materialize(proposed).indexOf("slow") + 2; // inside "slow"
   const typed = apply(proposed, tx({ origin: "type", agent: "julian" }, spliceAt(proposed, at, 0, [text(julian.alloc(2)[0]!, "XY")])));
   expect(materialize(typed)).toContain("slXYow");
@@ -468,7 +474,7 @@ test("a human word typed inside the INSERT span survives both decisions; the age
 test("a human word typed inside the DELETE span survives both decisions", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
-  const julian = createAllocator("julian");
+  const julian = allocFor("julian");
   const at = materialize(proposed).indexOf("quick") + 2;
   const typed = apply(proposed, tx({ origin: "type", agent: "julian" }, spliceAt(proposed, at, 0, [text(julian.alloc(2)[0]!, "XY")])));
   expect(materialize(decide(typed, "julian", handle, "accept").after).slice(1)).toBe("the XYslow brown dog");
@@ -478,7 +484,7 @@ test("a human word typed inside the DELETE span survives both decisions", () => 
 test("marked text hand-deleted before the decision: accept still lands, and nothing is double-deleted", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
-  const julian = createAllocator("julian");
+  const julian = allocFor("julian");
   const q = materialize(proposed).indexOf("quick");
   const cut = apply(proposed, tx({ origin: "cut", agent: "julian" }, spliceAt(proposed, q, 5, undefined, undefined, undefined, julian.alloc(1)[0]!)));
   const { txn, after } = decide(cut, "julian", handle, "accept");
@@ -490,8 +496,8 @@ test("marked text hand-deleted before the decision: accept still lands, and noth
 test("TWO DECISIONS (spec §3.6): accept and reject from two replicas converge to neither text, status = pidCompare winner, survives = false", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
-  const accept = buildAccept(proposed, "julian", createAllocator("julian"), handle);
-  const reject = buildReject(proposed, "nik", createAllocator("nik"), handle);
+  const accept = buildAccept(proposed, "julian", allocFor("julian"), handle);
+  const reject = buildReject(proposed, "nik", allocFor("nik"), handle);
   const ar = apply(apply(proposed, accept), reject);
   const ra = apply(apply(proposed, reject), accept);
   expect(materialize(ar)).toBe(materialize(ra));
@@ -514,13 +520,12 @@ test("TWO DECISIONS (spec §3.6): accept and reject from two replicas converge t
 test("retract refuses an OPEN proposal and points at reject; a decided one retracts (spec §3.7)", () => {
   const { doc, from, to } = seed();
   const { handle, after: proposed } = suggest(doc, from, to, "the slow brown dog");
-  expect(() => buildRetractThread(proposed, "cc/bot", createAllocator("cc/bot"), handle)).toThrow(/reject/);
+  expect(() => buildRetractThread(proposed, "cc/bot", allocFor("cc/bot"), handle)).toThrow(/reject/);
   const { after } = decide(proposed, "julian", handle, "reject");
-  expect(() => buildRetractThread(after, "cc/bot", createAllocator("cc/bot"), handle)).not.toThrow();
+  expect(() => buildRetractThread(after, "cc/bot", allocFor("cc/bot"), handle)).not.toThrow();
 });
 ```
 
-Then finish the "accept on a plain comment thread refuses" test properly: import `buildComment` from `./comments.js`, file `buildComment(doc, "julian", createAllocator("julian"), 1, 4)`, apply it, and assert `buildAccept(applied, "julian", createAllocator("julian"), comment.handle)` throws `/not a proposal/`. Delete the placeholder lines.
 
 - [ ] **Step 2: Run, watch it fail**
 
