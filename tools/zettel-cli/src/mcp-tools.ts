@@ -299,10 +299,10 @@ const withOwedNotice = (tool: McpTool, keysRoot?: string): McpTool => {
       // THE RECEIPT ALWAYS SURVIVES (final review Finding 1; controller ruling on the ADR-021
       // posture, recorded here). By this point `tool.call` above has already returned -- if it
       // minted a txn, that txn is already on disk. Everything from here down is a SECOND, later,
-      // unrelated read, and `readRecord` can throw on it (a missing `base.json`, a sealed record
-      // this host holds no key for, a
-      // mid-walk read failure -- the record deleted or made unreadable in the narrow window
-      // between the write landing and this read). Left uncaught, that throw would propagate out
+      // unrelated read, and `readRecord` can throw on it (a missing `base.json`, a mid-walk read
+      // failure, a sealed record this host holds no key for -- the record deleted, made
+      // unreadable, or simply unreadable BY THIS HOST in the narrow window between the write
+      // landing and this read). Left uncaught, that throw would propagate out
       // through `handleMcp` (mcp.ts) as `isError: true` carrying only the exception's message --
       // discarding the landed receipt entirely and inviting a retry that mints a duplicate txn.
       // That inversion -- a SUCCESSFUL write reported as a failure -- is worse than any notice

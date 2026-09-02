@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import {
   classifyRecord, epochsOf, parseSealedBase, parseSealedHalf, unsealBase as unsealBaseContent,
   unsealContent, unwrapEpochKey,
-  type RecordClass, type TxnEnvelopeV2, type TxnFile, type Unsealer,
+  type EpochView, type RecordClass, type TxnEnvelopeV2, type TxnFile, type Unsealer,
 } from "@zettel/collaboration";
 import { hasKeyFor, keyFor } from "./keystore.ts";
 
@@ -58,21 +58,22 @@ export const heldEpochsFor = (
 ): ReadonlyMap<string, Buffer> => {
   const cls = classifyRecord(txns);
   if (cls.kind !== "signed" || cls.regime !== "sealed" || cls.salt === null) return new Map();
-  return heldFrom(cls, cls.salt, txns, seat, keysRoot, warn);
+  return heldFrom(epochsOf(cls, txns), cls.salt, seat, keysRoot, warn);
 };
 
-// The shared body, over an ALREADY-CLASSIFIED record: `unsealerFor` folds several seats into one
-// ring and must not re-classify (and re-verify every signature) once per seat.
+// The shared body, over an ALREADY-FOLDED record. Both the classification and the epoch fold are
+// hoisted out and passed in: `unsealerFrom` builds ONE ring from N seats, and folding (or
+// re-verifying every signature) once per seat would make a two-seat host pay twice for an answer
+// that does not depend on the seat at all. `epochsOf` is a pure function of (cls, txns), so one
+// view serves every seat in the same read.
 const heldFrom = (
-  cls: Signed,
+  view: EpochView,
   salt: string,
-  txns: readonly TxnFile[],
   seat: string,
   keysRoot: string,
   warn: Warn,
 ): ReadonlyMap<string, Buffer> => {
   const held = new Map<string, Buffer>();
-  const view = epochsOf(cls, txns);
   const wraps = view.wrapsFor(seat);
   if (wraps.length === 0) return held; // nothing addressed here — never touch the keystore for it
   const granteeBox = view.boxOf.get(seat);
@@ -154,9 +155,10 @@ export const unsealerFrom = (
 ): Unsealer | null => {
   const seats = seatsWithKeys(cls, keysRoot);
   if (seats.length === 0) return null;
+  const view = epochsOf(cls, txns); // ONE fold for the whole ring, however many seats it holds
   const held = new Map<string, Buffer>();
   for (const seat of seats) {
-    for (const [epoch, key] of heldFrom(cls, salt, txns, seat, keysRoot, warn)) {
+    for (const [epoch, key] of heldFrom(view, salt, seat, keysRoot, warn)) {
       if (!held.has(epoch)) held.set(epoch, key);
     }
   }

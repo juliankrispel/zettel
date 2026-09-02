@@ -5,8 +5,15 @@
 // reader that forgot to build one would not fail loudly, it would throw doc-dir's internal
 // "a sealed record needs an unsealer" at whatever surface happened to call it. So there is now
 // exactly ONE place that turns a directory into a document, and exactly one place that builds an
-// unsealer. `read-record.test.ts` gates that structurally: no `loadDoc(` survives anywhere else
-// under `src/`.
+// unsealer. `read-record.test.ts` gates that structurally: no file under `src/` but this one may
+// call `loadDoc` OR IMPORT IT (an alias defeats a call-site pattern; the import arm is what
+// actually closes the class).
+//
+// WHAT THIS IS NOT, YET: `new Client(agent, baseJson, txns)` replays the same files into a Doc
+// without passing through here -- `clientFor` in `index.ts` and `mcp-tools.ts`, and the write
+// doors behind them. Those readings are routed through UNSEALED VIEWS by the doors slice (Task
+// 10, spec §8.1/§8.3), not by this module; until then a sealed record reaches them unread. Named
+// here so the gate's silence about them is a decision on the record, not an oversight.
 //
 // The refusal is spec §8.2's sentence, verbatim from `sentences.ts` — never paraphrased here.
 import type { Doc } from "@zettel/model";

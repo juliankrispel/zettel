@@ -2,8 +2,11 @@
 //
 // Two halves. The behavioural half proves `readRecord` reads a sealed record with the founder's
 // key, refuses one it holds no key for in spec §8.2's exact words, and never so much as looks at
-// a keystore for a clear record. The STRUCTURAL half proves nothing else in `src/` still loads a
-// document on its own — which is the only thing that can keep the first half true tomorrow.
+// a keystore for a clear record. The STRUCTURAL half proves nothing else in `src/` still calls OR
+// IMPORTS `loadDoc` — which is the only thing that can keep the first half true tomorrow. What it
+// does NOT claim is that `readRecord` is the only way to build a Doc: `new Client(agent, baseJson,
+// txns)` replays the same files too, and routing THAT through unsealed views is the doors slice's
+// (Task 10) work, not this gate's.
 //
 // Fixtures are hand-signed (Task 9's sealed birth does not exist yet), reproducing
 // `identity-v2.test.ts`'s sealed shapes and `sync-tracer.test.ts`'s `makeDocDir` in shape rather
@@ -223,7 +226,7 @@ const sources = (): readonly { readonly file: string; readonly code: string }[] 
 
 const countOf = (code: string, needle: RegExp): number => code.match(needle)?.length ?? 0;
 
-test("every read path in src/ goes through readRecord, and nothing else calls loadDoc", () => {
+test("no read path in src/ calls or imports loadDoc except read-record.ts", () => {
   const files = sources();
   assert.equal(files.length > 0, true, "the source tree must not be empty");
 
@@ -238,11 +241,22 @@ test("every read path in src/ goes through readRecord, and nothing else calls lo
     `expected at least 9 readRecord/replayRecord call sites outside read-record.ts, found ${readRecordCalls}`,
   );
 
-  // AND THE NEGATIVE. `read-record.ts` is the one place allowed to say it.
+  // AND THE NEGATIVE, IN TWO ARMS. `read-record.ts` is the one place allowed to say it.
   const stragglers = callers
     .map((f) => ({ file: f.file, n: countOf(f.code, /\bloadDoc\(/g) }))
     .filter((x) => x.n > 0);
   assert.deepEqual(stragglers, [], `loadDoc( must appear only in read-record.ts`);
+
+  // THE CALL-SITE ARM ALONE IS DEFEATED BY ONE WORD (fix 1, review Important 1). The pre-image of
+  // `links-verb.ts` said `import { loadDoc as loadFromDir }` and called `loadFromDir(...)` -- a
+  // real second reader that the `loadDoc(` pattern above could never see, because the token it
+  // bans never appears at the call. So ban the IMPORT too: `/import\s*\{[^}]*\bloadDoc\b/`
+  // matches the plain name and every alias of it, which is what makes this arm the one that
+  // actually closes the class rather than one spelling of it.
+  const importers = callers
+    .map((f) => ({ file: f.file, n: countOf(f.code, /import\s*\{[^}]*\bloadDoc\b/g) }))
+    .filter((x) => x.n > 0);
+  assert.deepEqual(importers, [], `loadDoc must be imported only by read-record.ts (aliases included)`);
 
   // And exactly one module builds an unsealer.
   const builders = files
