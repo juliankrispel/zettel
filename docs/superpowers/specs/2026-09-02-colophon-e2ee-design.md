@@ -260,23 +260,31 @@ All of it is linear in the number of minting transactions, which is a handful pe
 
 ### 4.4 Writer rule
 
-Heal-owed has two causes, and they cost different things, so the writer treats them differently.
+**An eligible writer always heals when a heal is owed, whatever the cause.** Heal first, then
+seal under the heal: two files. That one sentence is what makes "the next write heals"
+unconditionally true. Without it a third case lingers: tips {k₁ untainted, h tainted}, say a heal
+minted concurrently with a revoke, where every writer holds k₁, nobody ever seals under h, and
+`heal owed: yes` stands in every report forever, a signal permanently red and therefore never
+acted on. No confidentiality is lost in that case; the debt signal is what rots.
+
+The two causes of heal-owed differ only in what an **ineligible** writer may do.
 
 **Taint is a confidentiality boundary.** A writer never seals under a tainted tip. It seals under
-the canonically-first untainted tip for which it holds a wrap. If none exists, the heal is owed
-to the writer itself: if eligible, it mints the heal in the same breath and seals under it, two
-files, the heal first. If not eligible, the write refuses:
+the canonically-first untainted tip for which it holds a wrap. An ineligible writer holding
+such a tip proceeds under it, with the receipt below. If it holds none, the write refuses:
 `write: this record's epochs forked and a heal is owed; you hold no wrap for epoch <name>, so you
 cannot heal; <seat> can. Nothing was written.` When no member is eligible, the last clause
 becomes: `no member currently can; history stays split until a grant or heal changes that.
 Nothing was written.`
 
 **Under-coverage is an availability defect.** Sealing under an under-covered untainted tip leaks
-nothing, so the write may proceed, but a writer that is eligible to heal **must** heal in the
-same breath, heal first, and seal under the heal. Only an ineligible writer seals under the
-under-covered tip and leaves the debt standing, and its receipt says so:
-`sealed under epoch <name>, which <n> member(s) cannot read; a heal is owed and <seat> can mint
-it.` Without this arm, the concurrent grant-and-revoke case of §4.5 locks the new member out
+nothing, so an ineligible writer proceeds under it and leaves the debt standing. Its receipt,
+which is also the receipt for an ineligible writer sealing under a safe tip while a tainted tip
+lingers, says so: `sealed under epoch <name>; a heal is owed and <seat> can mint it.` When no
+member is eligible: `sealed under epoch <name>; a heal is owed; no member currently can mint it.`
+Under-coverage adds to the first form how many members cannot read the file: `sealed under epoch
+<name>, which <n> member(s) cannot read; a heal is owed and <seat> can mint it.` Without the
+unifying sentence above, the concurrent grant-and-revoke case of §4.5 locks the new member out
 forever while every old member writes happily and the fold reports a debt to nobody.
 
 ### 4.5 The heal
@@ -286,7 +294,7 @@ exactly the merged member set and never to a revoked seat, plus re-wraps of each
 any merged member lacking one. Eligibility requires holding every tip precisely so the heal can
 carry history: the concurrent-grant case (A grants W while B mints k₂ without knowing W) leaves W
 without a k₂ wrap until someone holding k₂ re-wraps it. After union, k₂ is the only tip and it is
-untainted, so nothing forces a refusal; it is §4.4's under-coverage arm that makes the next
+untainted, so nothing forces a refusal; it is §4.4's unifying sentence that makes the next
 eligible writer heal, which is what "the next write heals" (§8.3) rests on.
 
 If no eligible member exists, history stays split: some members cannot read some pre-heal files,
@@ -321,7 +329,11 @@ the salt, epoch zero's wrap, and the founder's box key; it is still self-certify
 
 The wake channel is untouched. The 2026-08-30 transport ruling replaced SSE with WebSockets on
 both relays and fixed the wake payload as information-poor (the hosted relay's wake carries at
-most `changed`; the Node relay follows the same contract suite); this spec does not reopen that.
+most `changed`; the Node relay follows the same contract suite); this spec does not reopen that. The ruling is recorded in §1 of the consolidated hosted-relay
+kickoff, a delivered document outside this repository; the plan carries the pointer, and the
+kickoff is to be committed under `docs/superpowers/` when the hosted-relay slice opens, so the
+authority has a citable home before code depends on it. Until that slice ships, the sync design's
+§3 and the Node relay's events route still describe SSE, as expected.
 A name in a wake would leak nothing new (§2.4 already grants the relay file names), but the
 information-poor rule was about correctness-trust, not privacy, and this is not the place a name
 sneaks back into a frame. Catch-up is a manifest diff, as today. Mention dispatch (the agent hub)
@@ -385,8 +397,8 @@ write a signed record, sealed or not; that refusal is unchanged.
 - `zettel_read` reports the regime, the current tips, and `heal owed: <yes|no>` with the expected
   healer when yes.
 - `zettel_revoke`'s receipt is §7's.
-- No heal verb: the next write by an eligible member heals (§4.4, both arms), and a record nobody
-  writes to has nothing new to seal.
+- No heal verb: the next write by an eligible member heals, whatever the cause (§4.4), and a
+  record nobody writes to has nothing new to seal.
 
 ### 8.4 Newsprint
 
@@ -444,8 +456,10 @@ tip; the eviction assertion goes red.
 **Concurrent grant and revoke.** A member granted on one side lacks the other side's epoch, which
 is the only tip and untainted; the next write by an eligible member heals (the under-coverage
 arm) and re-wraps it; the member reads the whole history afterwards. Mutation one: drop the
-re-wraps; red. Mutation two: remove the under-coverage arm so the writer seals without healing;
-the member-reads-everything assertion goes red while every old member's write still lands.
+re-wraps; red. Mutation two: remove the unifying sentence so an eligible writer holding a safe tip seals without
+healing; the member-reads-everything assertion goes red while every old member's write still
+lands. **Lingering taint.** Tips {k₁ untainted, h tainted}; the next eligible write heals and the
+report's `heal owed` goes to no. Mutation: same removal; `heal owed: yes` stands forever; red.
 
 **Duplicate heals.** Two eligible members heal concurrently; the fold reports nothing owed; no
 third heal is minted by the next writer. Mutation: make the fold treat two untainted covered tips
