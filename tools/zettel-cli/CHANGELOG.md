@@ -20,7 +20,8 @@ now does what its help already said — visible bug fixes included. When in doub
 - **`read --comments` heads a record thread `● (this record)  thread=…`** instead of quoting a
   passage; `read --unanswered` prints no `on:` line for one. `Thread` rows from `readThreads` carry
   `scope: "anchored" | "record"` (always present).
-- Reply, answer, resolve, reopen, react, retract and edit reach a record thread exactly as any other.
+- Reply, answer, resolve, react, retract and edit reach a record thread exactly as any other (and
+  `zettel_reopen` at the MCP door).
   `zettel_post` refuses a `handle` by name and points at `zettel_comment`; empty text refuses as
   `zettel post: empty markdown` with nothing written.
 

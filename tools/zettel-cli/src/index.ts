@@ -16,7 +16,7 @@ import { registerFigureIsland } from "@zettel/island-figure";
 import { Client } from "@zettel/collaboration";
 import { loadDoc, type TxnFile, emptyMarkdownRefusal } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
-import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
+import { parseArgv, CLI_OPTIONS, TEXT_AFTER, MESSAGE_VERBS } from "./args.ts";
 import { acknowledgeSeat, runWatch, parseResume } from "./watch/index.ts";
 import { readSessions } from "./sessions-state.ts";
 import type { Wake } from "./watch/decide.ts";
@@ -1806,11 +1806,7 @@ const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: s
 
 const main = async (): Promise<void> => {
   const message = validateMessage(MESSAGE_ARG);
-  const messageVerbs = new Set([
-    "init", "append", "image", "comment", "revise", "remove", "reply", "answer", "resolve", "react", "retract",
-    "mark", "rule",
-  ]);
-  if (message !== null && !messageVerbs.has(verb ?? "")) {
+  if (message !== null && !MESSAGE_VERBS.has(verb ?? "")) {
     throw new Error(`zettel: -m/--message belongs to a record write verb, not ${verb ?? "this command"}`);
   }
   if ((APPEND_BEFORE !== null || APPEND_AFTER !== null) && verb !== "append" && verb !== "image") {

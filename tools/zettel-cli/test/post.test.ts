@@ -5,6 +5,8 @@ import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { txnFromJson } from "@zettel/collaboration";
+import { readDir } from "../src/doc-io.ts";
 
 // `zettel post` -- record-scoped-threads spec §5.1, G13. A thread to the record itself: no
 // handle, no anchor; the text is the first turn; whole-write like `comment`.
@@ -92,4 +94,18 @@ test("G11: the head line of a record thread is `● (this record)  thread=…`, 
   run(["resolve", dir, record]);
   assert.match(run(["read", dir, "--comments"]).out, new RegExp(`^● \\[resolved\\] \\(this record\\)  thread=${record}$`, "m"));
   assert.doesNotMatch(out, /\(deleted\)/);
+});
+
+// Finding 1 -- `post` was missing from the message-verb set: help.ts advertised `-m <message>`
+// but main() refused it, even though cmdPost already threaded `message` through withTxnMessage.
+test("-m stamps claimed intent on both txns a post writes", () => {
+  const dir = fresh();
+  const before = new Set(readDir(dir).txns.map((f) => f.name));
+  const r = run(["post", "-m", "why I'm asking", dir, "@julian is anything missing?"]);
+  assert.equal(r.code, 0, r.out);
+  const written = readDir(dir).txns.filter((f) => !before.has(f.name));
+  assert.equal(written.length, 2);
+  for (const file of written) {
+    assert.equal(txnFromJson(file.json).meta.message, "why I'm asking");
+  }
 });
