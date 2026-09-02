@@ -159,6 +159,21 @@ export const buildComment = (
   return { txn: tx(meta("comment", agent), file, mark), handle };
 };
 
+// A thread scoped to the RECORD (record-scoped-threads spec §3.2): the same island, filed the
+// same way (`island-file` into `doc.unplaced`), with `scope: "record"` in its props and NO
+// comment mark. A sibling of `buildComment`, never a flag on it -- a `from`/`to` that could be
+// omitted is how a caller files a fake anchor by accident, and the wrong shape must be
+// unconstructible rather than discouraged. `_doc` is unused on purpose: nothing about the
+// document decides anything here, and the signature stays parallel to `buildResolve`'s.
+export const buildRecordThread = (
+  _doc: Doc, agent: AgentId, alloc: Allocator,
+): { txn: Transaction; handle: string } => {
+  const threadId = alloc.alloc(1)[0]!;
+  const handle = serializePositionId(threadId);
+  const thread = commentThreadIsland(threadId, emptyDoc(), { scope: "record" });
+  return { txn: tx(meta("comment", agent), { op: "island-file", island: thread }), handle };
+};
+
 /** The block a ruling act addresses: its live offset and its permanent marker id. */
 export interface RulingTarget {
   readonly markerOffset: number;
@@ -1035,7 +1050,9 @@ export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, t
       "Reject it instead (zettel_reject), or ask a human to decide it.",
     );
   }
-  const add = anchorAddOp(doc, thread);
+  // Spec §3.3: a record-scoped thread never owned an anchor, so a live `comment` claim valued
+  // with its handle is somebody else's forgery, not this thread's to retire. Skip the lookup.
+  const add = (hit.island.props as CommentProps).scope === "record" ? undefined : anchorAddOp(doc, thread);
 
   if (hit.placement === "unplaced") {
     const span = add ? { start: add.start, end: add.end } : undefined;
@@ -1091,6 +1108,14 @@ export interface Reply {
 }
 export interface Thread {
   readonly handle: string;
+  /**
+   * WHAT THIS THREAD IS ABOUT: prose it points at, or the record itself (spec §4.1). Derived by
+   * STRICT EQUALITY on the island's own `props.scope === "record"`; absence -- and any third
+   * value this reader does not know -- is the anchored ground state, not a fallback. A future
+   * scope is a new named claim with its own reader update (spec §4.1's inheritance warning).
+   * ALWAYS present; for `"record"`, `anchor` is null and `anchorText` is "" unconditionally.
+   */
+  readonly scope: "anchored" | "record";
   readonly resolved: boolean;
   readonly deleted: boolean;
   readonly deletedBy?: AgentId | undefined;        // the retractor (island livenessId agent), when deleted — exactOptionalPropertyTypes: allow explicit `undefined` writes below
@@ -1191,7 +1216,12 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   // island lives, which is the whole point of the anchor-carries-placement design (spec §1).
   const rowFor = (r: Extract<Run, { kind: "island" }>, dead: ThreadDeath): Thread => {
     const handle = serializePositionId(r.id);
-    const mark = markByHandle.get(handle);
+    const props = r.props as CommentProps;
+    // SCOPE FIRST (spec §3.3): a record-scoped row never asks `markByHandle` at all -- its anchor
+    // is null because the question was never put, not because a lookup came back empty. A forged
+    // `comment` mark valued with this handle is therefore inert here (G5).
+    const scope: Thread["scope"] = props.scope === "record" ? "record" : "anchored";
+    const mark = scope === "record" ? undefined : markByHandle.get(handle);
     let anchor: Thread["anchor"] = null;
     let anchorText = "";
     if (mark && !dead.deleted) {                          // a retracted thread's anchor mark was removed
@@ -1199,11 +1229,11 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
       anchor = { from, to };
       anchorText = full.slice(from, to);
     }
-    const props = r.props as CommentProps;
     const proposal = props.proposal === undefined ? undefined : proposalReading(doc, full, props.proposal, suggestByHandle.get(handle) ?? []);
     const { replies, replyBoundaries } = readReplies(r.slots["body"], props, showDeleted);
     return {
       handle,
+      scope,
       resolved: props.resolved === true,
       deleted: dead.deleted,
       deletedBy: dead.deletedBy,
@@ -1254,9 +1284,9 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
   // Placed rows above keep TODAY's byte-stable document order untouched. Unplaced rows have no
   // sequence position to order by, so they sort by the one thing every reading DOES resolve for
   // them — the anchor — with a total tiebreak (pidCompare of the thread's own handle) for two
-  // threads sharing one span, and null-anchor rows (an orphan whose mark is gone entirely — not
-  // reachable via retraction, since retraction never touches an unplaced thread's anchor mark,
-  // but kept total rather than partial) sorted last.
+  // threads sharing one span, and null-anchor rows (a RECORD-SCOPED thread, spec §4.2 -- every one
+  // of them has a null anchor by construction, so they follow every anchored row, in
+  // pidCompare(handle) order; this is the rule, not an incidental null arm) sorted last.
   unplacedRows.sort((x, y) =>
     x.anchor === null ? (y.anchor === null ? pidCompare(parsePositionId(x.handle), parsePositionId(y.handle)) : 1)
     : y.anchor === null ? -1
