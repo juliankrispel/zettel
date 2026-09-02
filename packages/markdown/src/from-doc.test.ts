@@ -148,6 +148,19 @@ test("G-11: one unspellable mark reports ONCE, not once per run", () => {
   expect(skips.filter((s) => s.code === "no-markdown-spelling")).toHaveLength(1);
 });
 
+test("export is the CURRENT text: a pending suggest-insert is dropped and reported, a suggest-delete stays (spec §4)", () => {
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "the quick brown fox"));
+  // Insert "slow " after "quick": creates "the quickslow  brown fox" with "slow " in a new text node
+  d = applyOp(d, { op: "splice", deleteIds: [], insert: { after: pid("a", 9), content: [text(pid("bot", 0), "slow ")] } });
+  // Now mark "quick" for deletion and "slow " for insertion as a proposal
+  d = applyOp(d, addMark(d, 5, 10, "suggest-delete", pid("bot", 50), "bot.99"));
+  d = applyOp(d, addMark(d, 10, 15, "suggest-insert", pid("bot", 51), "bot.99"));
+  const { md, skips } = collect(d);
+  expect(md.trim()).toBe("the quick brown fox");
+  expect(skips).toContainEqual({ code: "no-markdown-spelling", detail: "proposed text (pending suggestion)" });
+  expect(skips).toContainEqual({ code: "no-markdown-spelling", detail: "mark 'suggest-delete'" });
+});
+
 test("G-11: an inline object is skipped as no-markdown-spelling", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x"), inlineObject(pid("a", 5), "widget"));
   expect(collect(d).skips.map((s) => s.code)).toContain("no-markdown-spelling");
