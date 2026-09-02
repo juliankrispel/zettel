@@ -1014,6 +1014,11 @@ test("an open proposal's card shows the diff and Accept/Reject; a decided one sh
   expect(header.querySelectorAll("del").length).toBe(2);
   expect(header.querySelectorAll("ins").length).toBe(2);
   expect(header.textContent).toContain("quick"); expect(header.textContent).toContain("slow");
+  // THE VERBATIM JOINING RULE: an adjacent delete+insert reads joined, with no separator between
+  // them ("quick" struck directly against "slow" underlined); a hunk boundary (fox's delete does
+  // not immediately follow slow's insert) gets the ellipsis. Pins the exact rendered text, not
+  // just its parts.
+  expect(header.textContent).toBe("quickslow … foxpug");
 
   const clicked: string[] = [];
   const opts: ThreadActionOpts = { onResolve: () => {}, onReopen: () => {}, onAccept: (h) => clicked.push(`accept:${h}`), onReject: (h) => clicked.push(`reject:${h}`) };

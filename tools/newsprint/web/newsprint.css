@@ -2423,7 +2423,7 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 /* SUGGESTED EDITS (spec §5): proposed words underlined, words to remove struck; one fixed style each. */
 ins.zsuggest { text-decoration: underline; text-decoration-color: rgb(var(--accent-rgb) / 0.7); text-decoration-thickness: 2px; text-underline-offset: 0.3em; background: rgb(var(--accent-rgb) / 0.08); }
 del.zsuggest { text-decoration: line-through; text-decoration-color: rgb(var(--working-rgb) / 0.7); text-decoration-thickness: 2px; background: rgb(var(--working-rgb) / 0.08); }
-.pane-proposal { font-family: var(--font-prose, inherit); line-height: 1.5; }
+.pane-proposal { font-family: var(--font-document); line-height: 1.5; }
 .pane-proposal del { text-decoration: line-through; opacity: 0.7; }
 .pane-proposal ins { text-decoration: underline; }
 .pane-proposal-decided { opacity: 0.8; font-style: italic; }

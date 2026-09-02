@@ -10,11 +10,11 @@ import {
   seatsFromEnvelopes,
   footprintOf,
   RulingRefusedError,
-  ProposalRefusedError,
 } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { h } from "preact";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
+import { explainDecisionRefusal } from "./decision-refusal.ts";
 import { Client } from "@zettel/collaboration";
 import { lostDeleteNotice, type BlockedDelete } from "@zettel/collaboration";
 import { nextCounterFor } from "@zettel/collaboration";
@@ -1082,13 +1082,31 @@ const threadActionOpts = {
   onReopen: (handle: string) => {
     try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
   },
+  // TWO REFUSAL TYPES, the same split `onOptionTap` (above) already makes, plus a THIRD this
+  // door alone can hit: `MintRefusedError` (writes.ts's `ensureFlushed`) is EDITOR state, shown
+  // with the curated default (`reportRefusal()`, no argument); `explainDecisionRefusal`
+  // (decision-refusal.ts) answers for the two RECORD-state refusals a decision can throw --
+  // `ProposalRefusedError` (the proposal was already decided, or its thread retracted) and the
+  // liveness stale-guard's bare `Error` (spec §5: "a liveness refusal surfaces through the
+  // existing refusal report, not a throw across a keypress") -- both shown with THEIR OWN
+  // message. Anything else is a real bug and still rethrows.
   onAccept: (handle: string) => {
     try { writer?.accept(handle); }
-    catch (err) { if (!(err instanceof MintRefusedError) && !(err instanceof ProposalRefusedError)) throw err; reportRefusal(); }
+    catch (err) {
+      if (err instanceof MintRefusedError) { reportRefusal(); return; }
+      const why = explainDecisionRefusal(err);
+      if (why !== null) { reportRefusal(why); return; }
+      throw err;
+    }
   },
   onReject: (handle: string) => {
     try { writer?.reject(handle); }
-    catch (err) { if (!(err instanceof MintRefusedError) && !(err instanceof ProposalRefusedError)) throw err; reportRefusal(); }
+    catch (err) {
+      if (err instanceof MintRefusedError) { reportRefusal(); return; }
+      const why = explainDecisionRefusal(err);
+      if (why !== null) { reportRefusal(why); return; }
+      throw err;
+    }
   },
   onAgentWorkAction: steerAgentWork,
   onClose: () => closeActiveThread(),

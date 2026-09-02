@@ -955,4 +955,5 @@ test("Writer.accept and Writer.reject go through the shared builders at the edit
   writer.reject(s2.handle);
   expect(JSON.parse(posted.at(-1)!.json).meta.door).toBe("editor/reject");
   expect(materialize(client.doc).slice(1, 19)).toBe("the slow brown pug");
+  expect(readThreads(client.doc).find((t) => t.handle === s2.handle)!.proposal!.status).toBe("rejected");
 });
