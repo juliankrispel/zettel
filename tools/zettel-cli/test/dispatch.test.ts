@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decideDispatch, type DispatchCtx } from "../src/dispatch.ts";
+import { doc, marker, pid, serialize, text } from "@zettel/model";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { Client } from "@zettel/collaboration";
+
+registerCommentIsland();
 
 // A minimal envelope shaped like a txn: `agent` (author) + `ops` mentioning a seat.
 // The mention run shape follows @zettel/marginalia's mentionedSeats contract:
@@ -58,4 +63,23 @@ test("decideDispatch: fires always — the decision installs no suppression", ()
   const e = envMentioning("nik/x", "cc/foo");
   assert.equal(decideDispatch(e, c).length, 1);
   assert.equal(decideDispatch(e, c).length, 1);   // identical input, identical output, no dedupe
+});
+
+test("G17: decideDispatch over a real reply in a RECORD thread posts one wake, same as in an anchored thread", () => {
+  const base = serialize(doc(marker(pid("nik", 0), "paragraph"), text(pid("nik", 1), "prose")));
+  const c = new Client("nik/x", base);
+  const record = c.recordThread("post").handle;
+  const anchored = c.comment(1, 6, "comment").handle;
+  const inRecord = c.replyMarkdown(record, "@cc/foo look", "post", undefined, ["cc/foo"]);
+  const inAnchored = c.replyMarkdown(anchored, "@cc/foo look", "reply", undefined, ["cc/foo"]);
+  const wakeFor = (file: { json: string }) => {
+    const parsed = JSON.parse(file.json);
+    const env = { ...parsed, seq: typeof parsed.seq === "number" ? parsed.seq : 5 };
+    return decideDispatch(env, ctx());
+  };
+  const a = wakeFor(inRecord), b = wakeFor(inAnchored);
+  assert.equal(a.length, 1);
+  assert.equal(b.length, 1);
+  assert.equal(a[0]!.wake.seat, "cc/foo");
+  assert.deepEqual(Object.keys(a[0]!.wake).sort(), Object.keys(b[0]!.wake).sort());
 });
