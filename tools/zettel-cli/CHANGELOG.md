@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.66.4
+
+- The shelf no longer lists test fixtures. A record under any `fixtures/` directory below a root
+  is test material and is never shelved — the path rule `docs/the-shelf.zettel` ruled and nobody
+  built. Before it, this repository's own `test/fixtures/` put five test records on the shelf, two
+  of them frozen copies of live records; the copies collided with their originals, both originals
+  were lengthened to `zettel/…`, and every `[[terradon-game-thesis]]` read ambiguous. That is the
+  whole of the "link resolution is broken" finding in the shelf-state design: the resolver was
+  right, the shelf was naming test data. Same escape hatch as `.notes` and `node_modules` — an
+  explicitly configured `fixtures` root still walks — and `zettel read <dir>` never consulted the
+  shelf, so a fixture still reads by path.
+
 ## 0.66.3
 
 - Details arrows now scale with their summary text, and an open Details summary stays visible

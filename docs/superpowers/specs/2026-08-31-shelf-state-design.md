@@ -193,6 +193,11 @@ the owner's ruling, because it touches strings a reader has learned.
 - **Link resolution is broken.** `shelve()` lengthening a name on collision silently invalidates
   every `[[link]]` written against the short name. Measured on this corpus: three linking
   records, ten targets, zero resolving. Its own defect, its own fix.
+  *Fixed 2026-09-02 (CLI 0.66.4), and the diagnosis moved: the resolver was right. The three
+  linking records were the two frozen fixture copies under `tools/zettel-cli/test/fixtures/` plus
+  `record-links`; the live Terradon record carries no links any more. The fixtures collided with
+  the originals they were cut from, which lengthened the originals. `scan()` now prunes
+  `fixtures/` below a root — the path rule `docs/the-shelf.zettel` ruled.*
 - **A per-reply timestamp in the margin.** A `Reply` carries no time; times live on the
   transaction envelope and the pane renders from the doc. Separate work.
 - **An authored tree.** Deliberately deferred, not refused. If the bands and the project
