@@ -56,6 +56,28 @@ test("details titles edit separately from disclosure content, which stays struct
     await page.getByLabel("Search blocks").fill("details");
     await page.keyboard.press("Enter");
     await expect(disclosure.locator(":scope > details")).toHaveCount(1);
+
+    const toggle = summary.getByRole("button", { name: "Collapse details" });
+    const fonts = await page.evaluate(() => {
+      const summary = document.querySelector<HTMLElement>("#editor details > summary")!;
+      const toggle = summary.querySelector<HTMLElement>("[data-z-details-toggle]")!;
+      return [getComputedStyle(summary).fontSize, getComputedStyle(toggle).fontSize];
+    });
+
+    await body.nth(2).evaluate((el) => { el.style.minHeight = "200vh"; });
+    const sticky = await page.evaluate(() => {
+      const measure = document.querySelector<HTMLElement>(".measure")!;
+      const summary = document.querySelector<HTMLElement>("#editor details > summary")!;
+      measure.scrollTop += summary.getBoundingClientRect().top - measure.getBoundingClientRect().top + 20;
+      return {
+        measureTop: measure.getBoundingClientRect().top,
+        measurePaddingTop: parseFloat(getComputedStyle(measure).paddingTop),
+        summaryTop: summary.getBoundingClientRect().top,
+      };
+    });
+    expect(Math.abs(sticky.summaryTop - sticky.measureTop - sticky.measurePaddingTop)).toBeLessThan(1);
+    expect(fonts[1]).toBe(fonts[0]);
+    await expect(toggle).toBeVisible();
   } finally {
     await session.stop();
   }

@@ -1241,8 +1241,11 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   border-left: 2px solid rgb(var(--accent-rgb) / 0.28);
 }
 #editor details[data-z] > summary {
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 1;
   padding-left: 1.35rem;
+  background: var(--paper);
   cursor: text;
   font-weight: 650;
   list-style: none;
@@ -1257,6 +1260,7 @@ body:not(.is-left-collapsed) .contents-link-activity { display: flex; }
   border: 0;
   background: none;
   color: var(--accent);
+  font: inherit;
   cursor: pointer;
 }
 #editor .z-details-toggle::before { content: "▸"; }
