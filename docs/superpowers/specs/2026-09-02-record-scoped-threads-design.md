@@ -135,6 +135,11 @@ asked, not because a lookup came back empty. Consequences, each gated (§9):
   thread there is none, so the re-mint is `[island-file({...island, id: newId})]` — props, and
   therefore `scope`, carried across. This is the facet's existing no-anchor arm ("an ORDINARY
   state, not a failure"), now reachable on purpose.
+- `tools/zettel-cli/src/block-marks.ts` `threadAnchorStates` (revise receipts) keys on live mark
+  values that are thread handles, so a FORGED mark valued with a record-scoped handle would list
+  that thread in a revise receipt with `quoted: ""`. Accepted rather than guarded (final review,
+  2026-09-02): no builder can mint the mark, and the consequence is one cosmetic receipt line.
+  The three sites above are the guarded ones.
 
 ## 4 · How it reads
 
@@ -195,7 +200,7 @@ the compiler cannot force a predicate:
 | `threads.ts` `decorationsFor` | skips null anchors | unchanged, by construction |
 | `tools/zettel-cli/src/reading.ts` `renderThread` | `● “<anchorText or (deleted)>”  thread=…` | §4.4 |
 | `unanswered.ts` `renderUnanswered` | `on:` line when `anchorText.length > 0` | `on:` line when `scope === "anchored" && anchorText.length > 0`; `OwedThread` gains `scope` |
-| `block-marks.ts` `threadAnchorStates` (revise receipts) | threads with no live anchor op are skipped | unchanged — a record thread is never in a revise receipt, by construction |
+| `block-marks.ts` `threadAnchorStates` (revise receipts) | threads with no live anchor op are skipped | unchanged — a record thread is never in a revise receipt by any builder; under §3.3's forged-mark adversary it would appear with `quoted: ""` (accepted, see §3.3) |
 | `owed-notice.ts`, `find.ts`, `since.ts`, `links.ts`, `record-links.ts`, `handles.ts`, butler dispatch | read no anchor | unchanged; `since.ts` and MCP `zettel_read view="comments"` render through `renderThread`, so §4.4 covers them |
 
 ### 4.4 Rendering with no "on" line
