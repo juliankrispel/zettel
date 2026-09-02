@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, expect, beforeEach, afterEach } from "vitest";
@@ -130,6 +130,7 @@ test("Gate 1: typing 10 characters produces <= 2 txn files in the record dir", (
 
   const tmp = mkdtempSync(join(tmpdir(), "coalesce-gate1-"));
   try {
+    writeFileSync(join(tmp, "base.json"), serialize(doc()));
     for (const f of client.files()) writeTxn(tmp, f);
     const count = readdirSync(join(tmp, "txns")).length;
     // 1 birth marker + <=2 burst-flush files (the "burst-boundary heuristic tolerance" the

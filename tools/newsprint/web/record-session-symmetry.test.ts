@@ -19,8 +19,8 @@
 //
 // So this reads `main.ts` itself, the way `single-subscribe.test.ts` and `changes-wiring.test.ts`
 // already read this directory, and asks the one question no behavioural test can ask today:
-// **is there a module-scope binding that `openRecord` or `connect()` writes and `closeRecord`
-// never mentions?**
+// **is there a module-scope binding that `openRecord`, its bound mount adapter, or `connect()`
+// writes and `closeRecord` never mentions?**
 // A fourth acquisition, added by a later slice and forgotten, reds here on the day it lands
 // rather than on the day someone navigates twice.
 //
@@ -43,13 +43,20 @@ const codeOf = (source: string): string =>
  * A top-level function's body, by its exact declaration.
  *
  * Terminated on `\n};` at COLUMN ZERO, which is the only place a top-level arrow function closes
- * in this file -- so `openRecord`'s range deliberately includes the whole of `mountEditor`, which
- * is nested inside it and is where four of the acquisitions actually happen.
+ * in this file. The importable `mountEditor` is module-scoped; its call and the record-owned
+ * objects built from the returned editor remain inside `openRecord`.
  */
 const bodyOf = (code: string, declaration: string): string => {
   const start = code.indexOf(declaration);
   if (start === -1) return "";
   const end = code.indexOf("\n};", start);
+  return end === -1 ? "" : code.slice(start, end);
+};
+
+const initializerOf = (code: string, declaration: string): string => {
+  const start = code.indexOf(declaration);
+  if (start === -1) return "";
+  const end = code.indexOf("\n});", start);
   return end === -1 ? "" : code.slice(start, end);
 };
 
@@ -103,10 +110,12 @@ test("closeRecord releases everything openRecord acquires", () => {
   // range. Functions those two merely call are still not followed; `closeRecord`'s own doc
   // comment names what that leaves out.
   const openBody = bodyOf(code, "const openRecord = async (base: string): Promise<void> => {");
+  const mountBinding = initializerOf(code, "const mountEditor = createEditorMount({");
   const connectBody = bodyOf(code, "const connect = (): void => {");
-  const acquiring = openBody + connectBody;
+  const acquiring = openBody + mountBinding + connectBody;
   const close = bodyOf(code, "const closeRecord = (): void => {");
   expect(openBody, "openRecord must be findable in main.ts").not.toBe("");
+  expect(mountBinding, "the bound mount adapter must be findable in main.ts").not.toBe("");
   expect(connectBody, "connect must be findable in main.ts").not.toBe("");
   expect(close, "closeRecord must be findable in main.ts").not.toBe("");
   for (const known of ["eventSource", "remoteSelections", "rosterSeats", "workingClaims"]) {
@@ -116,9 +125,13 @@ test("closeRecord releases everything openRecord acquires", () => {
   // A fixture floor on the ranges themselves. A regex that silently matched a few characters
   // would find no acquisitions and pass forever -- the shape of decorative gate this repo has
   // been bitten by before.
-  expect(openBody.length, "openRecord's range must be the whole function, mountEditor included")
+  expect(openBody.length, "openRecord's range must be the whole function")
     .toBeGreaterThan(3000);
-  expect(openBody, "openRecord's range must include mountEditor").toContain("const mountEditor");
+  expect(openBody, "openRecord must mount through the shared adapter")
+    .toContain('editor = mountEditor(client.doc, $("editor"), {');
+  for (const callback of ["onCommit", "onPassageArrival", "onRefusal"]) {
+    expect(openBody, `the mount call must supply ${callback}`).toContain(`${callback}:`);
+  }
 
   // Module-scope mutable bindings: the only things that can survive a record.
   const moduleLets = new Set([...code.matchAll(/^let (\w+)/gm)].map((m) => m[1]!));
@@ -147,7 +160,7 @@ test("closeRecord releases everything openRecord acquires", () => {
   const unaccounted = [...acquired].filter((n) => !releases(n) && !(n in UNRELEASED)).sort();
   expect(
     unaccounted,
-    "openRecord or connect writes these and closeRecord never mentions them. Release them in " +
+    "openRecord, its mount adapter, or connect writes these and closeRecord never mentions them. Release them in " +
     "closeRecord, or add each to UNRELEASED above with the reason it is safe to leave.",
   ).toEqual([]);
 
