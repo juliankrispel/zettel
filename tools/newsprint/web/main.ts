@@ -10,6 +10,7 @@ import {
   seatsFromEnvelopes,
   footprintOf,
   RulingRefusedError,
+  ProposalRefusedError,
 } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { h } from "preact";
@@ -1080,6 +1081,14 @@ const threadActionOpts = {
   },
   onReopen: (handle: string) => {
     try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+  },
+  onAccept: (handle: string) => {
+    try { writer?.accept(handle); }
+    catch (err) { if (!(err instanceof MintRefusedError) && !(err instanceof ProposalRefusedError)) throw err; reportRefusal(); }
+  },
+  onReject: (handle: string) => {
+    try { writer?.reject(handle); }
+    catch (err) { if (!(err instanceof MintRefusedError) && !(err instanceof ProposalRefusedError)) throw err; reportRefusal(); }
   },
   onAgentWorkAction: steerAgentWork,
   onClose: () => closeActiveThread(),

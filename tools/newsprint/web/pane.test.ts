@@ -1001,3 +1001,45 @@ test("an empty thread says it once, not once in the head and again in the body",
   expect(el.querySelector(".pane-where")?.textContent).toContain("What's next?");
   expect((el.textContent!.match(/[Nn]o turns yet/g) ?? []).length).toBe(1);
 });
+
+test("an open proposal's card shows the diff and Accept/Reject; a decided one shows the decision line (spec §5)", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox")));
+  const bot = new Client("cc/bot", base);
+  const s = bot.suggest(1, 20, "the slow brown pug", "tighter", "suggest/mcp");
+  const julian = new Client("julian", base, [s.file]);
+  const view = classify(julian.doc).open.find((v) => v.thread.handle === s.handle)!;
+  const el = paneEl();
+  renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  const header = el.querySelector("p.pane-proposal")!;
+  expect(header.querySelectorAll("del").length).toBe(2);
+  expect(header.querySelectorAll("ins").length).toBe(2);
+  expect(header.textContent).toContain("quick"); expect(header.textContent).toContain("slow");
+
+  const clicked: string[] = [];
+  const opts: ThreadActionOpts = { onResolve: () => {}, onReopen: () => {}, onAccept: (h) => clicked.push(`accept:${h}`), onReject: (h) => clicked.push(`reject:${h}`) };
+  const host = paneEl();
+  act(() => { render(h(PaneThreadActions, { view, opts }), host); });
+  (host.querySelector("[data-proposal-accept]") as HTMLButtonElement).click();
+  (host.querySelector("[data-proposal-reject]") as HTMLButtonElement).click();
+  expect(clicked).toEqual([`accept:${s.handle}`, `reject:${s.handle}`]);
+
+  julian.acceptProposal(s.handle, "editor/accept");
+  const decided = [...classify(julian.doc).open, ...classify(julian.doc).group].find((v) => v.thread.handle === s.handle)!;
+  renderPane({ view: decided, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  expect(el.querySelector("p.pane-proposal")).toBeNull();
+  expect(el.querySelector("p.pane-proposal-decided")?.textContent).toBe("accepted by julian");
+  act(() => { render(h(PaneThreadActions, { view: decided, opts }), host); });
+  expect(host.querySelector("[data-proposal-accept]")).toBeNull();
+});
+
+test("a resolved-but-open proposal still shows its buttons (spec §3.7)", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox")));
+  const bot = new Client("cc/bot", base);
+  const s = bot.suggest(1, 20, "the slow brown pug", undefined, "suggest/mcp");
+  const julian = new Client("julian", base, [s.file]);
+  julian.resolve(s.handle, "editor/resolve");
+  const view = classify(julian.doc).group.find((v) => v.thread.handle === s.handle)!;
+  const host = paneEl();
+  act(() => { render(h(PaneThreadActions, { view, opts: { onResolve: () => {}, onReopen: () => {}, onAccept: () => {}, onReject: () => {} } }), host); });
+  expect(host.querySelector("[data-proposal-accept]")).not.toBeNull();
+});

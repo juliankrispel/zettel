@@ -167,6 +167,9 @@ export interface Writer {
   // range, already decided) -- RECORD state, same category `rule`/`answerOther` above already
   // use -- so callers can catch it by type exactly like the body card's own tap does.
   ruleMargin(threadHandle: string, questionHandle: string, ordinal: number): void;
+  // SUGGESTED EDITS (spec §5): one transaction each, the shared builders, the editor doors.
+  accept(handle: string): void;
+  reject(handle: string): void;
 }
 
 const questionBlock = (nodes: readonly ChildNode[], question: PositionId): BlockNode | null => {
@@ -352,6 +355,8 @@ export const createWriter = (deps: WriteDeps): Writer => {
       postAndApply(file);
       return thread;
     },
+    accept(handle) { ensureFlushed(); postAndApply(client.acceptProposal(handle, "editor/accept")); },
+    reject(handle) { ensureFlushed(); postAndApply(client.rejectProposal(handle, "editor/reject")); },
     answerOther(question, asker, answer) {
       const value = answer.trim();
       if (value === "") throw new Error("question: an unlisted answer cannot be empty");
