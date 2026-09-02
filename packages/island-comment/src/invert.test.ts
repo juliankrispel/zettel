@@ -7,8 +7,8 @@
 // general, not table-shaped.
 import { test, expect, beforeAll } from "vitest";
 import { doc, pid, createAllocator, tx, apply, invert, getIslandModel, emptyHistory, commit, undo, redo } from "@zettel/model";
-import type { IslandRun, Doc } from "@zettel/model";
-import { commentThreadIsland, setResolved, registerCommentIsland, type CommentProps } from "./index.js";
+import type { IslandRun, Doc, Transaction } from "@zettel/model";
+import { commentThreadIsland, setResolved, registerCommentIsland, react, setProposal, type CommentProps } from "./index.js";
 
 beforeAll(() => registerCommentIsland());
 
@@ -114,8 +114,6 @@ test("undo -> redo round-trips a setResolved exactly via History", () => {
   expect(resolvedOf(d)).toBe(true); // re-resolved
 });
 
-import { setProposal } from "./index.js";
-
 const proposalStatusOf = (d: Doc): string | undefined => (findThread(d).props as CommentProps).proposal?.status;
 
 test("setProposal -> invert -> apply restores the prior status (open), with a fresh op id", () => {
@@ -135,4 +133,27 @@ test("setProposal -> invert -> apply restores the prior status (open), with a fr
   const restored = apply(after, inv.tx);
   expect(proposalStatusOf(restored)).toBe("open");
   expect((findThread(restored).props as CommentProps).proposal!.removes).toEqual(open.removes); // the ranges never move
+});
+
+test("G1: scope survives every change kind and every inverse", () => {
+  const SCOPED = pid("s", 0);
+  const scopeOf = (d: Doc): unknown => {
+    const isl = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.id.agent === "s");
+    return (isl!.props as CommentProps).scope;
+  };
+  const base = doc(commentThreadIsland(SCOPED, doc(), { scope: "record" }));
+  const changes = [
+    setResolved(SCOPED, pid("a", 1), true),
+    react(SCOPED, pid("a", 2), SCOPED, "👍", true),
+    setProposal(SCOPED, pid("a", 3), "accepted"), // identity on a non-proposal; scope must still ride through
+  ];
+  for (const change of changes) {
+    const t = tx({ origin: "test", agent: "a" }, change);
+    const after = apply(base, t);
+    expect(scopeOf(after), `after ${JSON.stringify(change)}`).toBe("record");
+    const inv = invert(t, base, createAllocator("a", 100));
+    expect(inv.barrier).toBe(false);
+    const back = apply(after, (inv as { tx: Transaction }).tx);
+    expect(scopeOf(back), `after inverting ${JSON.stringify(change)}`).toBe("record");
+  }
 });
