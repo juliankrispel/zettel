@@ -208,10 +208,9 @@ test("G9: 'read --comments' lists both storage forms with IDENTICAL row treatmen
   const blocks = out.split("\n--- comments ---\n")[1]!.trim().split("\n\n");
   assert.equal(blocks.length, 2, `expected 2 thread blocks, got:\n${out}`);
 
-  // `Thread` (packages/marginalia/src/comments.ts) carries no placement field at all -- readThreads
-  // erases the distinction on purpose (spec §1) -- so `renderThread` (reading.ts) cannot spell a
-  // per-placement difference even if it wanted to. Assert that structurally: the SAME head-line
-  // shape for both, whichever thread it is.
+  // `Thread` now carries `scope` (record-scoped-threads), and `renderThread` spells it; PLACEMENT
+  // is still erased on purpose -- both threads here are anchored, so the head-line shape must be
+  // identical for both.
   const HEAD_LINE = /^● (?:\[[^\]]*\] )?“[^”]*”  thread=\S+(?:  .+)?$/;
   const heads = blocks.map((b) => b.split("\n")[0]!);
   for (const head of heads) assert.match(head, HEAD_LINE, `row shape must match for every thread:\n${head}`);

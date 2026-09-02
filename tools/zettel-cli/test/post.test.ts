@@ -80,3 +80,16 @@ test("the receipt names summoned seats like comment does", () => {
   const r = run(["post", dir, "@agent/y please read"]);
   assert.match(r.out, /agent\/y/);
 });
+
+test("G11: the head line of a record thread is `● (this record)  thread=…`, anchored heads unchanged", () => {
+  const dir = fresh();
+  const block = /^(\S+)\s+Some prose\./m.exec(run(["read", dir, "--handles"]).out)![1]!;
+  const anchored = /thread (\S+)/.exec(run(["comment", dir, block, "on prose"]).out)![1]!;
+  const record = /thread (\S+)/.exec(run(["post", dir, "to the record"]).out)![1]!;
+  const out = run(["read", dir, "--comments"]).out;
+  assert.match(out, new RegExp(`^● \\(this record\\)  thread=${record}$`, "m"));
+  assert.match(out, new RegExp(`^● “Some prose\\.”  thread=${anchored}$`, "m"));
+  run(["resolve", dir, record]);
+  assert.match(run(["read", dir, "--comments"]).out, new RegExp(`^● \\[resolved\\] \\(this record\\)  thread=${record}$`, "m"));
+  assert.doesNotMatch(out, /\(deleted\)/);
+});

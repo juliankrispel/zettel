@@ -13,7 +13,7 @@ import { renderThread } from "../src/reading.ts";
 
 const thread = (over: Record<string, unknown>) => ({
   handle: "29.anVsaWFu", resolved: false, deleted: false, removedWithText: false,
-  anchor: null, anchorText: "", reactions: [], replies: [],
+  anchor: null, anchorText: "", scope: "anchored", reactions: [], replies: [],
   ...over,
 }) as never;
 
