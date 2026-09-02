@@ -155,6 +155,11 @@ export interface Thread {
   including absence and a hostile `scope: "banana"`, → `"anchored"`. This is not a fallback that
   substitutes a value for a missing one; "did not claim record scope" *is* the ground state, and
   a claim of some third scope this reader does not know is not a claim of this one.
+  **Inheritance warning for whoever designs a third scope:** an unknown *future* scope degrades
+  in this reader to orphan rendering — no anchor, `“(deleted)”`, the removed-passage sentence —
+  precisely as an old reader of *this* slice degrades a record-scoped thread (§7). A new scope
+  is therefore a new named claim with its own reader update and its own born-under paragraph,
+  never a value quietly added to `ThreadScope`.
 - For `scope: "record"`: `anchor === null`, `anchorText === ""`, unconditionally.
 - **The three placement-decided fields are unchanged** (`deleted`/`deletedBy`/`removedWithText`,
   through `ThreadDeath`): a record-scoped thread is an unplaced island and dies by retirement like
@@ -223,11 +228,11 @@ text; the working line is being redesigned under Track S, and this slice does no
 
 ## 5 · The doors
 
-### 5.1 CLI: `zettel write`
+### 5.1 CLI: `zettel post`
 
 ```
-zettel write [--server <origin>] [-m <message>] <dir> <text>
-zettel write thesis.zettel "@advisor/claude is anything missing from the argument?"
+zettel post [--server <origin>] [-m <message>] <dir> <text>
+zettel post thesis.zettel "@advisor/claude is anything missing from the argument?"
 ```
 
 - A **new verb**, not a flag on `comment`. `comment`'s grammar is `<dir> <block-handle> <text>`
@@ -236,33 +241,43 @@ zettel write thesis.zettel "@advisor/claude is anything missing from the argumen
   whose meaning turns on an argument being absent is the substitution the house law forbids.
   `comment`'s help text and behaviour stay byte-identical (born-under applies to the help, too:
   a guest's pasted Example still works).
-- Named after the compose line it is the protocol form of ("Write to this document"), which is
-  the phrase audit row 39 and the agents kickoff both use. The help text draws the line against
-  `append` in one sentence: *`append` adds prose to the document; `write` starts a conversation
-  about it, addressed with @.* (§11 names `post` as the fallback if the advisor finds the
-  `append`/`write` neighbourhood too costly.)
+- **`post`, not `write` (advisor ruling, §13).** The compose line says "Write to this document"
+  and keeps saying it; surface copy is for humans, the verb is for the callers who mis-grab.
+  A tool named `zettel_write` sitting beside `zettel_append`, `zettel_comment`, `zettel_revise`
+  is the name a cold session takes when it means *add prose*, and that mistake cannot refuse:
+  it *succeeds wrongly*, birthing a correspondence thread that carries a paragraph which wanted
+  to be document text, silently, in an append-only record. A mis-grab that cannot refuse is
+  prevented by the name. `post` has no such neighbour. The help text draws the line in one
+  sentence: *`append` adds prose to the document; `post` starts a conversation about it,
+  addressed with @.*
+- **The handle grammar never learns `post`.** `handles.ts`'s `VERB_FOR` maps a grain to the verb
+  that takes it, and `post` takes no handle of any grain, so it never enters that table; the
+  grain refusal `comment` gives for a thread handle (`'zettel reply' / 'zettel resolve' takes a
+  THREAD`) is unchanged, and no refusal anywhere needs to name `post`. The plan states this
+  rather than discovers it (the SIBLING map stays four rows, as its own comment demands).
 - **Whole-write**: mint the thread and the first turn, then write both, in that order — the
   `cmdComment` shape and its reason (a refused reply must not leave a permanent empty thread in
   an append-only record). The text is parsed exactly as `comment`'s: markdown, mentions of
-  mintable seats become objects, the rest is prose. Receipt: `wrote to thesis.zettel → thread
+  mintable seats become objects, the rest is prose. Receipt: `posted to thesis.zettel → thread
   <handle><summoned…>`, mirroring `commented <handle> → thread <handle>`.
 - `--help` carries one Example, executed by the help-examples test like every verb's.
 - `read --comments`, `reply`, `answer`, `resolve`, `reopen`, `react`, `retract`, `edit-reply`,
   `read --thread`, `read --unanswered`, `find`: all reach a record-scoped thread through
   `resolveHandle` → `readThreads`, so they need no change and are gated for it (§9).
 
-### 5.2 MCP: `zettel_write`
+### 5.2 MCP: `zettel_post`
 
 ```
-zettel_write { record, text, seat }   →  { thread }
+zettel_post { record, text, seat }   →  { thread }
 ```
 
-- Description: *"Write to the record itself — open a thread scoped to the whole record, not to a
-  block, with its first reply. Mention a seat with @ to address it."*
+- Description: *"Post to the record itself — open a thread scoped to the whole record, not to a
+  block, with its first reply. Mention a seat with @ to address it. To add prose to the
+  document, use zettel_append; to comment on a block, use zettel_comment."*
 - Joins `SEAT_BEARING_TOOLS`; the classification test lists it.
 - Whole-write like `zettel_comment`: both files minted, then both written through `writeAtDoor`.
 - Signed records: the CLI verb refuses with the existing signed-record refusal naming the two
-  doors; `zettel_write` is one of those doors and needs a grant like every write tool — all by
+  doors; `zettel_post` is one of those doors and needs a grant like every write tool — all by
   construction, all gated.
 
 ### 5.3 The browser
@@ -325,16 +340,16 @@ Each is thrown before any op is minted (whole-write), and each names the door th
 
 | situation | sentence |
 |---|---|
-| `zettel write` with empty or whitespace text | `zettel write: empty markdown` (through `emptyMarkdownRefusal("write")` — one helper, the verb derived from the door, as row 80 settled) |
-| `zettel write` on a signed record | the existing signed-record refusal from `doc-io.ts`, unchanged, naming the browser editor and the MCP door with this host's URL |
-| `zettel_write` from a seat with no grant in the record | the existing grant refusal, unchanged, pointing at `zettel_grant` |
-| `zettel_write` called with a `handle` | `zettel_write: takes no handle — it writes to the record itself. To comment on a block, use zettel_comment.` |
+| `zettel post` with empty or whitespace text | `zettel post: empty markdown` (through `emptyMarkdownRefusal("post")` — one helper, the verb derived from the door, as row 80 settled) |
+| `zettel post` on a signed record | the existing signed-record refusal from `doc-io.ts`, unchanged, naming the browser editor and the MCP door with this host's URL |
+| `zettel_post` from a seat with no grant in the record | the existing grant refusal, unchanged, pointing at `zettel_grant` |
+| `zettel_post` called with a `handle` | `zettel_post: takes no handle — it posts to the record itself. To comment on a block, use zettel_comment.` |
 | `zettel comment <dir> <record-thread-handle> <text>` | unchanged `requireHandle` grain refusal: `comment: <handle> names a THREAD, and comment takes a BLOCK. 'zettel reply' / 'zettel resolve' takes a THREAD — …` |
 | `zettel_accept` / `zettel_reject` on a record-scoped thread | unchanged: the "not a proposal" `ProposalRefusedError` (suggested-edits §3.4) — a record thread is a plain comment |
 | `zettel read <dir> --block <record-thread-handle>` | unchanged SIBLING refusal naming `--thread` |
 | any builder asked to file a record thread **with** a range | unconstructible: `buildRecordThread` takes no range, `buildComment` requires one, and there is no third signature |
 
-Considered and rejected: refusing `zettel write` when the first token of the text resolves to a
+Considered and rejected: refusing `zettel post` when the first token of the text resolves to a
 live handle ("did you mean `comment`?"). A message that opens with a handle is legitimate prose —
 "julian.12 needs a rewrite" is exactly the kind of thing one writes to a record — and the help
 already says the text is verbatim. A heuristic refusal would make honest messages fail to protect
@@ -384,11 +399,11 @@ are the test names to write, not descriptions.
   head line unchanged in the same test.
 - G12 `renderUnanswered: no on: line for a record thread`: the four-line row for an anchored owed
   thread and the three-line row for a record-scoped one, in one output, exact.
-- G13 `zettel write` end to end: files two txns (thread, reply), the receipt names the handle,
+- G13 `zettel post` end to end: files two txns (thread, reply), the receipt names the handle,
   `read --comments` shows the §4.4 head, `reply`/`answer`/`resolve`/`reopen`/`react`/`retract`
   each succeed against the handle, `comment` with the handle is refused by the grain sentence,
-  empty text is refused by `zettel write: empty markdown` with nothing on disk.
-- G14 `zettel_write` handler: same sequence through MCP on an unsigned and a signed record; the
+  empty text is refused by `zettel post: empty markdown` with nothing on disk.
+- G14 `zettel_post` handler: same sequence through MCP on an unsigned and a signed record; the
   `handle` refusal sentence exact; `SEAT_BEARING_TOOLS` classification includes it.
 - G15 `the shelf band agrees` — **the gate the brief asks for by name.**
   `tools/newsprint/web/shelf-state-agreement.test.ts`'s fixture gains two shapes:
@@ -439,10 +454,10 @@ island type. Any change to the attention panel's working-now labels.
    mark-absence reading would have made *permanent*. Cost: one optional prop on `CommentProps`
    and a strict-equality read. Alternative rejected: a second island type (`record-thread`),
    which docket 011 reserves for audience.
-2. **The verb is `write`, a sibling of `comment`, never a flag on it.** Matches the compose line
-   and audit row 39. Named fallback if the `append`/`write` neighbourhood is judged too
-   confusing for guests: `post` (`zettel post <dir> <text>` / `zettel_post`) — everything else in
-   this spec is unchanged under the rename.
+2. **The verb is a sibling of `comment`, never a flag on it.** As drafted it was `write`, after
+   the compose line and audit row 39, with `post` named as the fallback. **Ruled `post`** (§13):
+   the `append`/`write` neighbourhood is a mis-grab that succeeds wrongly and cannot refuse.
+   Everything else in this spec is unchanged under the name; §5.1 carries the argument.
 3. **The CLI head line is `(this record)`**, in the reader's existing parenthetical vocabulary.
    Alternative: a bracketed tag (`[record]`), rejected because brackets there are state.
 4. **Scope does not widen involvement** (§2 ruling 4). The alternative — every member owes every
@@ -458,4 +473,35 @@ island type. Any change to the attention panel's working-now labels.
 
 `tools/zettel-cli`: **minor**. A new verb and a new MCP tool are new things for a reader of the
 help to learn; `read --comments` has a new head-line form. One changelog entry, in the landing
-commit, listing `write`, `zettel_write`, the `(this record)` head, and `scope` on `Thread`.
+commit, listing `post`, `zettel_post`, the `(this record)` head, and `scope` on `Thread`.
+
+## 13 · Approval ruling (advisor, 2026-09-02) — appended
+
+Approved 2026-09-02; proceed to plan. Read in full, §3 and §9 twice; G17's target verified in
+the tree (`decideDispatch`, `mentionedSeats`). The six §11 targets, ruled:
+
+1. **Prop, not absence — confirmed.** Absence already means orphan; a scope read off a missing
+   mark makes deliberate and accidental indistinguishable forever. §7's old-reader analysis is
+   the clincher. **Carried into §4.1:** an unknown future scope degrades to orphan rendering
+   exactly like an old reader of this slice, so a third scope inherits the warning rather than
+   rediscovering it.
+2. **The verb is `post`, not `write` — ruled.** Agents read tool lists cold; `zettel_write`
+   beside `zettel_append`/`zettel_comment`/`zettel_revise` is the name a fresh session grabs
+   when it means *add prose*, and that failure is not a refusal anyone can craft — it succeeds
+   wrongly, filing a correspondence thread around a paragraph that wanted to be document text,
+   silently, in an append-only record. A mis-grab that cannot refuse is prevented by the name.
+   `post` has no neighbour-collision; surface copy ("Write to this document") and protocol verb
+   need not rhyme. So: `zettel post`, `zettel_post`, receipt `posted to …`,
+   `emptyMarkdownRefusal("post")`.
+3. **`(this record)` — confirmed.** Parenthetical is the register; brackets are state.
+4. **Scope does not widen involvement — confirmed, emphatically.** Shelf ruling 1 and W7 with
+   one voice: the @ is the promise; a message addressed to nobody is owed by nobody. The
+   14-of-38 sentence stays in this spec forever.
+5. **Sort last — confirmed**, honesty rider carried forward as written.
+6. **Legacy reads, never composes — confirmed.** Building the compose twice is the pay-twice
+   trap this program exists to avoid.
+
+**One carry for the plan:** G13's verb touches the help-examples test, and the plan must *state*
+whether the grain refusal's cross-reference (`'zettel reply' / 'zettel resolve'`) learns `post`
+rather than discover it. Answered in §5.1: it does not — `post` takes no handle of any grain and
+never enters `VERB_FOR` or the SIBLING map.
