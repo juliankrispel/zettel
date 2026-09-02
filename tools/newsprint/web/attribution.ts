@@ -1,6 +1,6 @@
 import { runLength, type AgentId, type Doc, type PositionId, type Run, type Transaction } from "@zettel/model";
 import { agentColor } from "@zettel/marginalia";
-import { parseAnyTxn } from "@zettel/collaboration";
+import { clearEnvelopeOf, parseAnyTxn } from "@zettel/collaboration";
 import { h, render } from "preact";
 import { MastheadAttributionView } from "./attribution-view.tsx";
 import { initialOf } from "./mention-menu.ts";
@@ -46,7 +46,7 @@ export const agentShaped = (seat: AgentId): boolean => seat.includes("/");
 
 export const claimsFromFiles = (files: readonly { readonly json: string }[]): readonly TxnClaim[] =>
   files.map((f) => {
-    const env = parseAnyTxn(f.json);
+    const env = clearEnvelopeOf(parseAnyTxn(f.json));
     return env.meta.time === undefined
       ? { agent: env.agent, range: env.range }
       : { agent: env.agent, range: env.range, time: env.meta.time };

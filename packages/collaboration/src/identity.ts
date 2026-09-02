@@ -1,6 +1,10 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign as edSign, verify as edVerify, type KeyObject } from "node:crypto";
-import { canonicalJson } from "@zettel/model";
+import { canonicalJson, type Op } from "@zettel/model";
 import { opToPlain, plainToOp, rangeEnd, txnFromJson, type TxnEnvelope, type TxnMeta } from "./txn-io.ts";
+import type { Wrap } from "./seal.ts";
+import {
+  GRANT_WITHOUT_BOX_REASON, REGIME_CLEAR_IN_SEALED_REASON, REGIME_SEALED_IN_CLEAR_REASON,
+} from "./sentences.ts";
 
 // THE tv:1 ENVELOPE (ADR 027). tv:0 is txn-io's and untouched; this module owns the signed
 // dialect: key (signer pubkey, spki-der-b64url), optional grant, sig over the canonical
@@ -21,6 +25,55 @@ export interface TxnEnvelopeV1 extends Omit<TxnEnvelope, "tv"> {
   readonly revoke?: Revoke;
   readonly sig?: string;
 }
+
+// THE tv:2 ENVELOPE (E2EE spec §2.1). A tv:1 transaction with `ops` and `meta` lifted out of the
+// clear and sealed into `enc`, plus the fields that carry key material. Everything the FOLD reads
+// stays clear by construction — that is what lets a relay that cannot read a word of the content
+// keep verifying signatures and enforcing the chain (spec §1, ruling 3).
+//
+// `mint` names a new epoch, whose NAME is this transaction's own file name (spec §4.1: epoch
+// identity is a transaction, never a counter). `salt` rides on the founding transaction only
+// (§2.3: every info string binds to it, and the record id cannot be it because the id is the hash
+// of the founding bytes). `wraps` carry that epoch key to one seat each (§3.3).
+export interface Mint { readonly parents: readonly string[]; readonly salt?: string }
+// The grantee's X25519 box public key (spec §3.1), published in the clear beside the signing key.
+// Optional in the TYPE because tv:1 grants have none; REQUIRED in a sealed record, where a grant
+// without it is refused — a member who cannot be wrapped cannot read.
+export interface GrantV2 extends Grant { readonly box?: string }
+export interface TxnEnvelopeV2 {
+  readonly tv: 2;
+  readonly agent: string;
+  readonly range: string;
+  readonly seq: number;
+  readonly key: string;
+  readonly grant?: GrantV2;
+  readonly revoke?: Revoke;
+  readonly mint?: Mint;
+  readonly wraps?: readonly Wrap[];
+  readonly epoch: string;
+  readonly enc: string;
+  readonly sig?: string;
+}
+
+// Every envelope dialect this build speaks, and the two that carry a signature.
+export type AnyEnvelope = TxnEnvelope | TxnEnvelopeV1 | TxnEnvelopeV2;
+export type SignedEnvelope = TxnEnvelopeV1 | TxnEnvelopeV2;
+// A record's regime is a BIRTH property (spec §2.5, ruling 5): the founding transaction's `tv`
+// fixes it forever, exactly the way signing is fixed at birth.
+export type Regime = "sealed" | "clear";
+
+// tv:2 carries no clear `ops`/`meta` — they are ciphertext in `enc`. Every caller that
+// materializes a document from an envelope needs that pair, so this is the one narrowing they
+// share: a sealed envelope refuses BY NAME rather than substituting empty ops (house law: absence
+// refuses, it never substitutes). Unsealing is the host's job, not a parser's.
+export const clearEnvelopeOf = (env: AnyEnvelope): TxnEnvelope | TxnEnvelopeV1 => {
+  if (env.tv === 2)
+    throw new Error(
+      `identity: ${env.agent}.${env.range} is a sealed (tv:2) transaction — its \`ops\` and \`meta\` are ` +
+      "ciphertext, not clear fields; unseal it before replay (spec §2.2).",
+    );
+  return env;
+};
 
 const b64url = (b: Buffer): string => b.toString("base64url");
 
@@ -51,11 +104,167 @@ export const txnToJsonV1 = (env: Omit<TxnEnvelopeV1, "tv">): string =>
 // launder a junk field the signer never saw.
 const TV1_FIELDS = new Set(["tv", "agent", "range", "seq", "meta", "ops", "key", "grant", "revoke", "sig"]);
 
-export const parseAnyTxn = (json: string): TxnEnvelope | TxnEnvelopeV1 => {
+// The exact tv:2 top-level field set (spec §2.1). `pack` and `snapshot` are RESERVED for the two
+// riders designed in §9 and built in neither slice — their absence here is the refusal: the
+// generic `unknown field` sentence turns a file from a build that ships them into a named
+// quarantine rather than a silently-dropped field.
+const TV2_FIELDS = new Set([
+  "tv", "agent", "range", "seq", "key", "grant", "revoke", "mint", "wraps", "epoch", "enc", "sig",
+]);
+
+// The one writer of tv:2 bytes — the same fixed point tv:1 keeps (ADR 027): `canonicalJson` sorts
+// the keys, so the literal order below is documentation, never the byte order.
+export const txnToJsonV2 = (env: Omit<TxnEnvelopeV2, "tv">): string =>
+  canonicalJson({
+    tv: 2, agent: env.agent, range: env.range, seq: env.seq, key: env.key,
+    ...(env.grant === undefined ? {} : { grant: env.grant }),
+    ...(env.revoke === undefined ? {} : { revoke: env.revoke }),
+    ...(env.mint === undefined ? {} : { mint: env.mint }),
+    ...(env.wraps === undefined ? {} : { wraps: env.wraps }),
+    epoch: env.epoch, enc: env.enc,
+    ...(env.sig === undefined ? {} : { sig: env.sig }),
+  });
+
+/** The sealed half (spec §2.2): canonical `{meta, ops}` exactly as tv:1 carries them, islands
+ * walked by the SAME `opToPlain` — so a transaction's plaintext is byte-identical to the two
+ * fields a tv:1 file would have shown in the clear, and nothing else goes inside. */
+export const sealedHalfOf = (env: { meta: TxnMeta; ops: readonly Op[] }): string =>
+  canonicalJson({ meta: env.meta, ops: env.ops.map(opToPlain) });
+
+export const parseSealedHalf = (json: string): { meta: TxnMeta; ops: readonly Op[] } => {
+  const o = JSON.parse(json) as Record<string, unknown>;
+  if (typeof o["meta"] !== "object" || o["meta"] === null || !Array.isArray(o["ops"]))
+    throw new Error("identity: sealed half is not `{meta, ops}`");
+  if (Object.keys(o).length !== 2) throw new Error("identity: sealed half carries an unknown field");
+  return { meta: o["meta"] as TxnMeta, ops: (o["ops"] as readonly unknown[]).map(plainToOp) };
+};
+
+// The shape checkers the two signed dialects SHARE (spec §2.1: "`grant`: as tv:1, plus `box`";
+// "`revoke`: as tv:1"). Extracted rather than duplicated so a tv:2 grant can never drift from a
+// tv:1 one; `tv` rides in only to keep each dialect's sentence naming its own version.
+const checkGrantShape = (o: Record<string, unknown>, tv: 1 | 2): GrantV2 | undefined => {
+  if (o["grant"] === undefined) return undefined;
+  const g = o["grant"] as Record<string, unknown> | null;
+  if (
+    g === null || typeof g !== "object" ||
+    typeof g["seat"] !== "string" ||
+    !Array.isArray(g["keys"]) || !(g["keys"] as unknown[]).every((k) => typeof k === "string")
+  )
+    throw new Error(`identity: tv:${tv} envelope \`grant\` must be \`{ seat: string, keys: string[] }\``);
+  if (tv === 1) return { seat: g["seat"], keys: g["keys"] as readonly string[] };
+  // tv:2 only: the grantee's box key (spec §3.1). A tv:1 envelope that carries `box` drops it
+  // here and then fails verifySignature's fixed-point check — the same defense the top-level
+  // allowlist gives every other stray field.
+  if (g["box"] !== undefined && typeof g["box"] !== "string")
+    throw new Error("identity: tv:2 envelope `grant.box` must be a string when present (the grantee's X25519 public key)");
+  return {
+    seat: g["seat"],
+    keys: g["keys"] as readonly string[],
+    ...(g["box"] === undefined ? {} : { box: g["box"] as string }),
+  };
+};
+
+const checkRevokeShape = (o: Record<string, unknown>, tv: 1 | 2): Revoke | undefined => {
+  if (o["revoke"] === undefined) return undefined;
+  const rv = o["revoke"] as Record<string, unknown> | null;
+  if (
+    rv === null || typeof rv !== "object" ||
+    typeof rv["grant"] !== "string" ||
+    typeof rv["frontier"] !== "number" || !Number.isInteger(rv["frontier"]) || rv["frontier"] < 0 ||
+    Object.keys(rv).length !== 2
+  )
+    throw new Error(
+      `identity: tv:${tv} envelope \`revoke\` must be \`{ grant: string, frontier: number }\` with ` +
+      "`frontier` a non-negative integer and no extra keys",
+    );
+  return { grant: rv["grant"], frontier: rv["frontier"] };
+};
+
+const checkSigShape = (o: Record<string, unknown>, tv: 1 | 2): string | undefined => {
+  if (o["sig"] === undefined) return undefined;
+  if (typeof o["sig"] !== "string") throw new Error(`identity: tv:${tv} envelope \`sig\` must be a string when present`);
+  return o["sig"];
+};
+
+// The SEALED dialect's parse (spec §2.1). Mirrors the tv:1 arm field for field: strict allowlist
+// first, then every clear field checked by shape. Nothing here decrypts: `enc` is an opaque
+// base64url string to this module, exactly as it is to the relay.
+const parseV2 = (o: Record<string, unknown>): TxnEnvelopeV2 => {
+  for (const k of Object.keys(o))
+    if (!TV2_FIELDS.has(k)) throw new Error(`identity: tv:2 envelope has unknown field \`${k}\``);
+  if (typeof o["agent"] !== "string") throw new Error("identity: tv:2 envelope missing string `agent`");
+  if (typeof o["range"] !== "string") throw new Error("identity: tv:2 envelope missing string `range`");
+  if (typeof o["seq"] !== "number") throw new Error("identity: tv:2 envelope missing number `seq`");
+  if (typeof o["key"] !== "string") throw new Error("identity: tv:2 envelope missing string `key` (the signer's public key)");
+  if (typeof o["epoch"] !== "string") throw new Error("identity: tv:2 envelope missing string `epoch` (the epoch its `enc` is sealed under)");
+  if (typeof o["enc"] !== "string") throw new Error("identity: tv:2 envelope missing string `enc` (the sealed half)");
+
+  const grant = checkGrantShape(o, 2);
+  const revoke = checkRevokeShape(o, 2);
+
+  let mint: Mint | undefined;
+  if (o["mint"] !== undefined) {
+    const m = o["mint"] as Record<string, unknown> | null;
+    if (
+      m === null || typeof m !== "object" ||
+      !Array.isArray(m["parents"]) || !(m["parents"] as unknown[]).every((x) => typeof x === "string") ||
+      (m["salt"] !== undefined && typeof m["salt"] !== "string") ||
+      Object.keys(m).some((k) => k !== "parents" && k !== "salt")
+    )
+      throw new Error(
+        "identity: tv:2 envelope `mint` must be `{ parents: string[], salt?: string }` with no extra keys",
+      );
+    mint = {
+      parents: m["parents"] as readonly string[],
+      ...(m["salt"] === undefined ? {} : { salt: m["salt"] as string }),
+    };
+  }
+
+  let wraps: readonly Wrap[] | undefined;
+  if (o["wraps"] !== undefined) {
+    if (!Array.isArray(o["wraps"])) throw new Error("identity: tv:2 envelope `wraps` must be an array");
+    wraps = (o["wraps"] as readonly unknown[]).map((w) => {
+      const r = w as Record<string, unknown> | null;
+      if (
+        r === null || typeof r !== "object" ||
+        typeof r["epoch"] !== "string" || typeof r["to"] !== "string" ||
+        typeof r["eph"] !== "string" || typeof r["ct"] !== "string" ||
+        Object.keys(r).length !== 4
+      )
+        throw new Error(
+          "identity: tv:2 envelope `wraps` must be a list of `{ epoch, to, eph, ct }` strings with no extra keys",
+        );
+      return { epoch: r["epoch"], to: r["to"], eph: r["eph"], ct: r["ct"] };
+    });
+  }
+
+  const sig = checkSigShape(o, 2);
+
+  return {
+    tv: 2,
+    agent: o["agent"],
+    range: o["range"],
+    seq: o["seq"],
+    key: o["key"],
+    ...(grant !== undefined ? { grant } : {}),
+    ...(revoke !== undefined ? { revoke } : {}),
+    ...(mint !== undefined ? { mint } : {}),
+    ...(wraps !== undefined ? { wraps } : {}),
+    epoch: o["epoch"],
+    enc: o["enc"],
+    ...(sig !== undefined ? { sig } : {}),
+  };
+};
+
+export const parseAnyTxn = (json: string): AnyEnvelope => {
   const o = JSON.parse(json) as Record<string, unknown>;
   const tv = o["tv"];
   if (tv === 0) return txnFromJson(json);
-  if (tv !== 1) throw new Error(`identity: unsupported txn format tv ${String(tv)} (this build speaks tv 0 and 1)`);
+  if (tv === 2) return parseV2(o);
+  // The version dispatch fires BEFORE any allowlist, so a build that predates a dialect refuses
+  // the file by version and quarantines it by name (spec §2.5) instead of reporting a field it
+  // has simply never heard of.
+  if (tv !== 1) throw new Error(`identity: unsupported txn format tv ${String(tv)} (this build speaks tv 0, 1 and 2)`);
   for (const k of Object.keys(o))
     if (!TV1_FIELDS.has(k)) throw new Error(`identity: tv:1 envelope has unknown field \`${k}\``);
   if (typeof o["agent"] !== "string") throw new Error("identity: tv:1 envelope missing string `agent`");
@@ -65,39 +274,9 @@ export const parseAnyTxn = (json: string): TxnEnvelope | TxnEnvelopeV1 => {
   if (!Array.isArray(o["ops"])) throw new Error("identity: tv:1 envelope `ops` must be an array");
   if (typeof o["key"] !== "string") throw new Error("identity: tv:1 envelope missing string `key` (the signer's public key)");
 
-  let grant: Grant | undefined;
-  if (o["grant"] !== undefined) {
-    const g = o["grant"] as Record<string, unknown> | null;
-    if (
-      g === null || typeof g !== "object" ||
-      typeof g["seat"] !== "string" ||
-      !Array.isArray(g["keys"]) || !(g["keys"] as unknown[]).every((k) => typeof k === "string")
-    )
-      throw new Error("identity: tv:1 envelope `grant` must be `{ seat: string, keys: string[] }`");
-    grant = { seat: g["seat"], keys: g["keys"] as readonly string[] };
-  }
-
-  let revoke: Revoke | undefined;
-  if (o["revoke"] !== undefined) {
-    const rv = o["revoke"] as Record<string, unknown> | null;
-    if (
-      rv === null || typeof rv !== "object" ||
-      typeof rv["grant"] !== "string" ||
-      typeof rv["frontier"] !== "number" || !Number.isInteger(rv["frontier"]) || rv["frontier"] < 0 ||
-      Object.keys(rv).length !== 2
-    )
-      throw new Error(
-        "identity: tv:1 envelope `revoke` must be `{ grant: string, frontier: number }` with " +
-        "`frontier` a non-negative integer and no extra keys",
-      );
-    revoke = { grant: rv["grant"], frontier: rv["frontier"] };
-  }
-
-  let sig: string | undefined;
-  if (o["sig"] !== undefined) {
-    if (typeof o["sig"] !== "string") throw new Error("identity: tv:1 envelope `sig` must be a string when present");
-    sig = o["sig"];
-  }
+  const grant = checkGrantShape(o, 1);
+  const revoke = checkRevokeShape(o, 1);
+  const sig = checkSigShape(o, 1);
 
   return {
     tv: 1,
@@ -118,34 +297,35 @@ export const parseAnyTxn = (json: string): TxnEnvelope | TxnEnvelopeV1 => {
 // canonical serialization WITH sig ABSENT — and check it under the envelope's own embedded key.
 export const verifySignature = (
   fileJson: string,
-): { ok: true; env: TxnEnvelopeV1 } | { ok: false; reason: string } => {
-  let env: TxnEnvelope | TxnEnvelopeV1;
+): { ok: true; env: SignedEnvelope } | { ok: false; reason: string } => {
+  let env: AnyEnvelope;
   try {
     env = parseAnyTxn(fileJson);
   } catch (e) {
     return { ok: false, reason: `identity: cannot parse envelope (${(e as Error).message})` };
   }
   if (env.tv === 0) return { ok: false, reason: "identity: a tv:0 envelope carries no signature" };
-  const v1 = env;
-  if (v1.sig === undefined) return { ok: false, reason: "identity: envelope has no `sig` to verify" };
+  const signed = env;
+  if (signed.sig === undefined) return { ok: false, reason: "identity: envelope has no `sig` to verify" };
   // ADR 027's fixed point, enforced rather than merely claimed: the stored bytes must BE the
   // canonical signed form, not just re-canonicalize to something a signature would verify over.
   // This runs BEFORE any crypto and catches what a lossy round-trip cannot: reordered keys,
   // incidental whitespace, or (defense in depth alongside parseAnyTxn's strict allowlist above)
   // any other on-disk deviation from the one canonical writer's output.
-  if (txnToJsonV1(v1) !== fileJson)
+  const canonical = signed.tv === 2 ? txnToJsonV2(signed) : txnToJsonV1(signed);
+  if (canonical !== fileJson)
     return { ok: false, reason: "identity: stored bytes are not the canonical signed form" };
-  const payload = txnToJsonV1({ ...v1, sig: undefined });
+  const payload = signed.tv === 2 ? txnToJsonV2({ ...signed, sig: undefined }) : txnToJsonV1({ ...signed, sig: undefined });
   let publicKey: KeyObject;
   try {
-    publicKey = createPublicKey({ key: Buffer.from(v1.key, "base64url"), format: "der", type: "spki" });
+    publicKey = createPublicKey({ key: Buffer.from(signed.key, "base64url"), format: "der", type: "spki" });
   } catch (e) {
     return { ok: false, reason: `identity: envelope's \`key\` is not a valid Ed25519 SPKI key (${(e as Error).message})` };
   }
-  const verified = edVerify(null, Buffer.from(payload, "utf8"), publicKey, Buffer.from(v1.sig, "base64url"));
+  const verified = edVerify(null, Buffer.from(payload, "utf8"), publicKey, Buffer.from(signed.sig, "base64url"));
   if (!verified)
-    return { ok: false, reason: `identity: signature does not verify under the envelope's key for ${v1.agent}.${v1.range}` };
-  return { ok: true, env: v1 };
+    return { ok: false, reason: `identity: signature does not verify under the envelope's key for ${signed.agent}.${signed.range}` };
+  return { ok: true, env: signed };
 };
 
 // signTxnFile upgrades a tv:0 (or tv:1-unsigned) file to a signed tv:1 file: parse, attach the
@@ -157,7 +337,9 @@ export const signTxnFile = (
   opts: { key: string; grant?: Grant; revoke?: Revoke },
   signWith: string,
 ): { name: string; json: string } => {
-  const parsed = parseAnyTxn(file.json);
+  // A sealed transaction is signed by `signSealedTxnFile`, never here: this writer re-emits
+  // `ops` and `meta` in the clear, which is exactly what tv:2 exists not to do.
+  const parsed = clearEnvelopeOf(parseAnyTxn(file.json));
   const unsigned: Omit<TxnEnvelopeV1, "tv" | "sig"> = {
     agent: parsed.agent,
     range: parsed.range,
@@ -171,6 +353,25 @@ export const signTxnFile = (
   const payload = txnToJsonV1(unsigned);
   const sig = b64url(edSign(null, Buffer.from(payload, "utf8"), createPrivateKey(signWith)));
   return { name: file.name, json: txnToJsonV1({ ...unsigned, sig }) };
+};
+
+// signSealedTxnFile is signTxnFile's sealed twin (spec §2.1, §2.2): the caller has already sealed
+// `{meta, ops}` into `enc` under the epoch it names, and this attaches identity — seat, range,
+// seq, signing key, and whatever key material this transaction carries (grant, revoke, mint,
+// wraps) — then signs the canonical form with `sig` absent. The signature covers the CIPHERTEXT,
+// so a relay that holds no key still catches tampering, before any unsealing (spec §2.1).
+export const signSealedTxnFile = (
+  file: { name: string; sealed: { epoch: string; enc: string } },
+  opts: {
+    agent: string; range: string; seq: number; key: string;
+    grant?: GrantV2; revoke?: Revoke; mint?: Mint; wraps?: readonly Wrap[];
+  },
+  signWith: string,
+): { name: string; json: string } => {
+  const unsigned: Omit<TxnEnvelopeV2, "tv" | "sig"> = { ...opts, epoch: file.sealed.epoch, enc: file.sealed.enc };
+  const payload = txnToJsonV2(unsigned);
+  const sig = b64url(edSign(null, Buffer.from(payload, "utf8"), createPrivateKey(signWith)));
+  return { name: file.name, json: txnToJsonV2({ ...unsigned, sig }) };
 };
 
 // THE TRICHOTOMY + THE FOLD (spec §2, §3, §3a). classifyRecord answers ONE question — is this
@@ -199,6 +400,12 @@ export type RecordClass =
       readonly valid: ReadonlySet<string>;
       readonly quarantined: readonly { readonly name: string; readonly reason: string }[];
       readonly revoked: ReadonlyMap<string, RevokeInfo>;
+      // Regime and salt are BIRTH properties, read off the founding transaction (spec §2.5,
+      // §2.3): `sealed` iff that transaction is tv:2, and then `salt` is the record's binding
+      // token, which every seal and every wrap in the record derives from. `null` for a clear
+      // record, which has nothing to bind.
+      readonly regime: Regime;
+      readonly salt: string | null;
     }
   | { readonly kind: "malformed-signed"; readonly reason: string; readonly withheld: readonly string[] };
 
@@ -286,11 +493,18 @@ const REVOKE_VOIDED_REASON = (name: string): string =>
 const expectedTxnName = (env: { readonly agent: string; readonly range: string }): string =>
   `${env.agent}.${env.range}.json`;
 
+// The grantee's box key, or undefined — the one narrowing the sealed-grant rule needs, since only
+// a tv:2 grant has the field at all (spec §3.1).
+const boxOf = (env: SignedEnvelope): string | undefined => (env.tv === 2 ? env.grant?.box : undefined);
+
 const FILENAME_MISMATCH_REASON = (name: string, expected: string): string =>
   `identity: filename ${name} does not match its envelope's ${expected} — a renamed or forged file.`;
 
 const TV1_IN_UNSIGNED_REASON =
   "`tv:1` transaction in an unsigned record — skipped: signing is a birth property";
+
+const TV2_IN_UNSIGNED_REASON =
+  "`tv:2` transaction in an unsigned record — skipped: sealing, like signing, is a birth property";
 
 const PARSE_FAILURE_REASON = (err: string | undefined): string =>
   `identity: cannot parse envelope (${err ?? "unknown error"}).`;
@@ -300,18 +514,31 @@ const fromCounter = (range: string): number => Number(range.split("-")[0]);
 interface Parsed {
   readonly name: string;
   readonly raw: string;
-  readonly env: TxnEnvelope | TxnEnvelopeV1 | null;
+  readonly env: AnyEnvelope | null;
   readonly err?: string;
 }
 
 // The founding self-grant test (§2): the canonically-first txn must itself be a chain-valid
 // self-grant naming its own agent, exactly one key matching its own signing key.
 const isFoundingSelfGrant = (p: Parsed): boolean => {
-  if (p.env === null || p.env.tv !== 1) return false;
+  if (p.env === null || (p.env.tv !== 1 && p.env.tv !== 2)) return false;
   const e = p.env;
   if (e.grant === undefined) return false;
   if (e.grant.seat !== e.agent || e.grant.keys.length !== 1 || e.grant.keys[0] !== e.key) return false;
-  // Ruling 12: the birth file is a tv:1 file like any other -- a renamed founding file must not
+  // A SEALED founding transaction carries three things nothing else can supply (spec §4.2's
+  // founding row, §2.3, §3.1): the founder's box key, so a member exists who can be wrapped; the
+  // record salt, which every derivation in the record binds to; and epoch zero — minted with no
+  // parents, named by this very file, wrapped to the founder. A tv:2 first file missing any of
+  // them founds nothing, and the record reads as case 2 (a tampered or missing birth) rather than
+  // as a sealed record nobody holds a key to.
+  if (e.tv === 2) {
+    if (typeof e.grant?.box !== "string") return false;
+    if (e.mint === undefined || e.mint.parents.length !== 0 || typeof e.mint.salt !== "string") return false;
+    if (e.wraps === undefined || e.wraps.length !== 1) return false;
+    const w = e.wraps[0]!;
+    if (w.epoch !== p.name || w.to !== e.agent) return false;
+  }
+  // Ruling 12: the birth file is a signed file like any other -- a renamed founding file must not
   // found a record either.
   if (p.name !== expectedTxnName(e)) return false;
   return verifySignature(p.raw).ok;
@@ -389,16 +616,19 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     const allJunk = first.env === null;
     const skipped = byPosition(
       parsed
-        .filter((p) => (allJunk ? p.env === null : p !== first && p.env !== null && p.env.tv === 1))
+        .filter((p) => (allJunk ? p.env === null : p !== first && p.env !== null && p.env.tv !== 0))
         .map((p) => ({
           name: p.name,
-          reason: p.env === null ? PARSE_FAILURE_REASON(p.err) : TV1_IN_UNSIGNED_REASON,
+          reason:
+            p.env === null ? PARSE_FAILURE_REASON(p.err)
+            : p.env.tv === 1 ? TV1_IN_UNSIGNED_REASON
+            : TV2_IN_UNSIGNED_REASON,
         })),
     );
     return { kind: "unsigned", skipped };
   }
 
-  // first.env.tv === 1 from here.
+  // first.env.tv === 1 or 2 from here.
   if (!isFoundingSelfGrant(first)) {
     // Case 2: tampered-or-missing-birth denial storm — every transaction withheld, loudly.
     const withheld = byPosition(parsed.map((p) => ({ name: p.name })));
@@ -440,6 +670,13 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
   // a bug, not that the record is malformed.
   const founderSeat = first.env.agent;
   const founderKey = first.env.key;
+  // Spec §2.5: the founding transaction's `tv` fixes the regime for life, and every other file
+  // must speak the same dialect. `regimeTv` is that dialect as a number, so the one comparison
+  // below reads the same in both directions. `isFoundingSelfGrant` has already proved a sealed
+  // birth carries `mint.salt`, so the salt is present exactly when the regime is sealed.
+  const regime: Regime = first.env.tv === 2 ? "sealed" : "clear";
+  const regimeTv = first.env.tv === 2 ? 2 : 1;
+  const recordSalt = first.env.tv === 2 ? first.env.mint?.salt ?? null : null;
 
   interface Candidate { readonly name: string; readonly key: string; readonly position: number }
 
@@ -470,7 +707,7 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     // depend on `authorized` or any other pass state. `excluded` is fed in from the OUTER
     // revocation loop (spec §5) — a file frontier-quarantined or blocked as a re-grant of a
     // revoked seat, pre-decided so it can never re-enter `valid` on a later pass or restart.
-    const pending: (Parsed & { env: TxnEnvelopeV1 })[] = [];
+    const pending: (Parsed & { env: SignedEnvelope })[] = [];
     for (const p of parsed) {
       if (p === first) continue;
       const excludedReason = excluded.get(p.name);
@@ -486,12 +723,23 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
         quarantined.set(p.name, TV0_IN_SIGNED_REASON);
         continue;
       }
+      // REGIME (spec §2.5). One record, one dialect, decided at birth: a clear transaction in a
+      // sealed record (or the mirror) is skipped with a loud receipt, never silently applied and
+      // never fatal. Order-free and pass-independent like its neighbours here, so it is decided
+      // once, identically in every run.
+      if (p.env.tv !== regimeTv) {
+        quarantined.set(
+          p.name,
+          p.env.tv === 1 ? REGIME_CLEAR_IN_SEALED_REASON : REGIME_SEALED_IN_CLEAR_REASON,
+        );
+        continue;
+      }
       const expected = expectedTxnName(p.env);
       if (p.name !== expected) {
         quarantined.set(p.name, FILENAME_MISMATCH_REASON(p.name, expected));
         continue;
       }
-      pending.push(p as Parsed & { env: TxnEnvelopeV1 });
+      pending.push(p as Parsed & { env: SignedEnvelope });
     }
 
     let changed = true;
@@ -503,8 +751,8 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
       // transitive chain actually needs, which is itself a set property (dependency depth), not
       // an artifact of arrival order.
       const snapshot = new Map<string, readonly string[]>([...authorized].map(([k, v]) => [k, [...v]]));
-      const stillPending: (Parsed & { env: TxnEnvelopeV1 })[] = [];
-      const freshCandidates: { p: Parsed & { env: TxnEnvelopeV1 }; grant: Grant }[] = [];
+      const stillPending: (Parsed & { env: SignedEnvelope })[] = [];
+      const freshCandidates: { p: Parsed & { env: SignedEnvelope }; grant: Grant }[] = [];
 
       for (const p of pending) {
         const env = p.env;
@@ -525,6 +773,15 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
           continue;
         }
         const g = env.grant;
+        // Spec §3.1: in a SEALED record a grant must publish the grantee's box key. A member who
+        // cannot be wrapped cannot read, so admitting them would be a lie about what membership
+        // means — checked before the rank and self-grant rules because it is about whether this
+        // is an admission at all, not about who may admit whom.
+        if (regime === "sealed" && typeof boxOf(env) !== "string") {
+          quarantined.set(p.name, GRANT_WITHOUT_BOX_REASON);
+          changed = true;
+          continue;
+        }
         // Rule 3: self-grants exist only at birth.
         if (g.seat === env.agent) {
           quarantined.set(p.name, SELF_GRANT_REASON(env.agent));
@@ -576,7 +833,7 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
         recordCandidate(c.grant.seat, { name: c.p.name, key: c.grant.keys[0]!, position: position.get(c.p.name) ?? 0 });
       }
 
-      const bySeat = new Map<string, { p: Parsed & { env: TxnEnvelopeV1 }; grant: Grant }[]>();
+      const bySeat = new Map<string, { p: Parsed & { env: SignedEnvelope }; grant: Grant }[]>();
       for (const c of freshCandidates) {
         const list = bySeat.get(c.grant.seat) ?? [];
         list.push(c);
@@ -734,8 +991,9 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
   }
 
   // Every revoke-carrying file in the record — the finite universe voiding draws from.
-  const revokeFiles: readonly (Parsed & { env: TxnEnvelopeV1 })[] = parsed.filter(
-    (p): p is Parsed & { env: TxnEnvelopeV1 } => p.env !== null && p.env.tv === 1 && p.env.revoke !== undefined,
+  const revokeFiles: readonly (Parsed & { env: SignedEnvelope })[] = parsed.filter(
+    (p): p is Parsed & { env: SignedEnvelope } =>
+      p.env !== null && p.env.tv !== 0 && p.env.revoke !== undefined,
   );
 
   const serializeRevoked = (m: ReadonlyMap<string, RevokeInfo>): string =>
@@ -770,7 +1028,7 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
         continue;
       }
       const env = p.env;
-      if (env === null || env.tv !== 1) continue; // tv:0/unparseable/mismatch: runClosure's own job
+      if (env === null || env.tv === 0 || env.tv !== regimeTv) continue; // tv:0/unparseable/mismatch/wrong-dialect: runClosure's own job
       if (env.grant === undefined && env.revoke === undefined) continue; // plain writes: leaf pass below
       const info = revokedIn.get(env.agent);
       if (info !== undefined && rangeEnd(env.range) > info.frontier) {
@@ -788,17 +1046,17 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     for (const p of parsed) {
       if (!settled.valid.has(p.name)) continue;
       const env = p.env;
-      if (env === null || env.tv !== 1 || env.revoke === undefined) continue;
+      if (env === null || env.tv === 0 || env.revoke === undefined) continue;
       const grantName = env.revoke.grant;
       const target = byName.get(grantName);
       const targetIsValidGrant =
         target !== undefined && settled.valid.has(grantName) &&
-        target.env !== null && target.env.tv === 1 && target.env.grant !== undefined;
+        target.env !== null && target.env.tv !== 0 && target.env.grant !== undefined;
       if (!targetIsValidGrant) {
         badTargetOrRank.set(p.name, REVOKE_BAD_TARGET_REASON(grantName));
         continue;
       }
-      const revokedSeat = (target!.env as TxnEnvelopeV1).grant!.seat;
+      const revokedSeat = (target!.env as SignedEnvelope).grant!.seat;
       const authorityOk = env.agent === founderSeat || revokedSeat === env.agent || revokedSeat < env.agent;
       if (!authorityOk) {
         badTargetOrRank.set(p.name, REVOKE_RANK_REASON(env.agent, revokedSeat));
@@ -909,7 +1167,7 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
   for (const p of parsed) {
     if (!finalValid.has(p.name)) continue;
     const env = p.env;
-    if (env === null || env.tv !== 1 || env.grant !== undefined || env.revoke !== undefined) continue;
+    if (env === null || env.tv === 0 || env.grant !== undefined || env.revoke !== undefined) continue;
     const info = revoked.get(env.agent);
     if (info !== undefined && rangeEnd(env.range) > info.frontier) {
       finalValid.delete(p.name);
@@ -924,5 +1182,7 @@ export const classifyRecord = (txns: readonly { name: string; json: string }[]):
     valid: finalValid,
     quarantined: byPosition([...finalQuarantined].map(([name, reason]) => ({ name, reason }))),
     revoked,
+    regime,
+    salt: recordSalt,
   };
 };

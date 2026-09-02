@@ -9,7 +9,7 @@ import { textDiffHunks } from "@zettel/text-diff";
 import { docDigest, parseTxnFileName, type TxnFile } from "./doc-dir.ts";
 import { blockedDeletes, blockedDeleteRefusal, lostDeletes, type BlockedDelete } from "./liveness-guard.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
-import { parseAnyTxn } from "./identity.ts";
+import { clearEnvelopeOf, parseAnyTxn } from "./identity.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   buildQuestionRuling, bodyEndOffset,
@@ -662,7 +662,10 @@ export class Client {
   // Decode a txn file into the Store's ExternalEntry: the transaction plus the causal key
   // (seq, agent, from-counter) the Store sorts its replay by.
   private entryOf(f: TxnFile): ExternalEntry {
-    const env = parseAnyTxn(f.json);
+    // `clearEnvelopeOf`: a Client materializes CLEAR ops. A sealed (tv:2) envelope carries
+    // ciphertext, so it refuses by name here rather than arriving as an empty transaction --
+    // unsealing happens above this layer, at the host that holds the key.
+    const env = clearEnvelopeOf(parseAnyTxn(f.json));
     return { txn: { ops: env.ops, meta: env.meta }, order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) };
   }
 
@@ -676,7 +679,7 @@ export class Client {
       if (this.seen.has(f.name)) continue;
       this.seen.add(f.name);
       this.txns.push(f);
-      const env = parseAnyTxn(f.json);
+      const env = clearEnvelopeOf(parseAnyTxn(f.json));
       this.clock = Math.max(this.clock, env.seq);
       newEntries.push({ txn: { ops: env.ops, meta: env.meta }, order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) });
     }

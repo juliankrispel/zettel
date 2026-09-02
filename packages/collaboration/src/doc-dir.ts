@@ -1,6 +1,6 @@
 import { deserialize, serialize, apply, type Doc, type AgentId, type Skip } from "@zettel/model";
 import { txnFromJson, type TxnEnvelope } from "./txn-io.ts";
-import { classifyRecord, parseAnyTxn, type TxnEnvelopeV1 } from "./identity.ts";
+import { classifyRecord, clearEnvelopeOf, parseAnyTxn, type TxnEnvelopeV1 } from "./identity.ts";
 
 // Load a doc directory (base.json + txn files) into a live Doc by CANONICAL-ORDER
 // REPLAY: the txn set is sorted by a deterministic total order — (agent, from-counter) —
@@ -160,7 +160,11 @@ export const loadDoc = (
   ).map((x) => ({ name: x.name, reason: x.reason }));
   const excluded = new Set(preQuarantined.map((x) => x.name));
   const eligible = txns.filter((t) => !excluded.has(t.name));
-  const parse: (json: string) => TxnEnvelope | TxnEnvelopeV1 = classified.kind === "signed" ? parseAnyTxn : txnFromJson;
+  // A sealed record's files reach `replay` as ciphertext: `clearEnvelopeOf` refuses each one by
+  // name, and `replay`'s per-file catch turns that into an ordinary quarantine receipt rather
+  // than a thrown load. Unsealing is the host's job, not this loader's.
+  const parse: (json: string) => TxnEnvelope | TxnEnvelopeV1 =
+    classified.kind === "signed" ? (json) => clearEnvelopeOf(parseAnyTxn(json)) : txnFromJson;
 
   const { doc, quarantined: postQuarantined, skips } = replay(base, eligible, parse);
   const quarantined = [...preQuarantined, ...postQuarantined];

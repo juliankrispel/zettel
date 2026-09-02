@@ -17,13 +17,15 @@ const writeBy = (seat: string, seq: number, range: string) =>
     founder.privateKeyPem,
   );
 
-// A file this build cannot read, shaped the way a tv:2 file will be: the version says 2.
+// A file this build cannot read, shaped the way a later dialect's file will be: the version
+// says 3. (It said 2 until tv:2 shipped; the claim under test is about a version this build does
+// NOT speak, so the fixture moves up with the build, and the test keeps its subject.)
 const unknownVersion = (seat: string, range: string) => {
   const v1 = writeBy(seat, 5, range);
-  return { name: v1.name, json: v1.json.replace('"tv":1', '"tv":2') };
+  return { name: v1.name, json: v1.json.replace('"tv":1', '"tv":3') };
 };
 
-test("a tv:2 file under a tv:1-only build is quarantined BY NAME and the rest still reads", () => {
+test("a tv:3 file under a tv:2-speaking build is quarantined BY NAME and the rest still reads", () => {
   const files = [birthOf("julian"), writeBy("julian", 2, "1"), unknownVersion("julian", "2")];
   const cls = classifyRecord(files);
   expect(cls.kind).toBe("signed");
@@ -31,7 +33,7 @@ test("a tv:2 file under a tv:1-only build is quarantined BY NAME and the rest st
   expect([...cls.valid].sort()).toEqual(["julian.0.json", "julian.1.json"]);
   const q = cls.quarantined.find((x) => x.name === "julian.2.json");
   expect(q).toBeDefined();
-  expect(q!.reason).toMatch(/unsupported txn format tv 2/);
+  expect(q!.reason).toMatch(/unsupported txn format tv 3/);
 
   const seen: string[] = [];
   const doc = loadDoc(base, files, (bad) => seen.push(...bad.map((b) => b.name)));

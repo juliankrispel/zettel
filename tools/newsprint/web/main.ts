@@ -17,7 +17,7 @@ import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "@zettel/collaboration";
 import { lostDeleteNotice, type BlockedDelete } from "@zettel/collaboration";
 import { nextCounterFor } from "@zettel/collaboration";
-import { parseAnyTxn, txnOf, rangeStart } from "@zettel/collaboration";
+import { clearEnvelopeOf, parseAnyTxn, txnOf, rangeStart } from "@zettel/collaboration";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { type PeerRenderBoundary } from "./boundary-render.ts";
 import { createLiveSync } from "./live-sync.ts";
@@ -714,7 +714,7 @@ const workMandateKey = (file: string, seat: string): string => `${file}\0${seat}
 const rememberWorkMandates = (files: readonly { readonly name: string; readonly json: string }[]): void => {
   for (const file of files) {
     try {
-      const txn = txnOf(parseAnyTxn(file.json));
+      const txn = txnOf(clearEnvelopeOf(parseAnyTxn(file.json)));
       for (const seat of mentionedSeats(txn)) {
         const mandate = mandateFromTxn(txn.ops, seat);
         if (mandate !== null) workMandates.set(workMandateKey(file.name, seat), mandate);
@@ -757,7 +757,7 @@ const seedAttentionFromRecord = (files: readonly { readonly name: string; readon
   // history instead of only to the live stream.
   const own: string[] = [];
   for (const f of [...files].sort(compareOrder)) {
-    const env = parseAnyTxn(f.json);
+    const env = clearEnvelopeOf(parseAnyTxn(f.json));
     if (env.agent === AGENT) own.push(f.name);
     const activity = classifyTxnActivity(env.ops);
     const mentionsReader = mentionedSeats(env).includes(AGENT);
@@ -2259,7 +2259,7 @@ const refresh = async (): Promise<void> => {
   // that does not yet hold the user's unflushed keystrokes would discard them.
   client.integrate(fresh);
   rememberWorkMandates(fresh);
-  const arriving = fresh.map((f) => txnOf(parseAnyTxn(f.json)));
+  const arriving = fresh.map((f) => txnOf(clearEnvelopeOf(parseAnyTxn(f.json))));
   passageArrival?.clearIfAffected(footprintOf(client.doc, arriving));
   // `resolveAgainst: client.doc` (C1): `client.integrate` ran on the line above, so the Store's
   // doc already contains every one of these transactions. Resolving island types against IT --
@@ -2293,7 +2293,7 @@ const connect = (): void => {
   // transaction, never per keystroke, and the keypress ADR's O(record) bar is about typing.
   const tryEnvelope = (json: string) => {
     try {
-      return parseAnyTxn(json);
+      return clearEnvelopeOf(parseAnyTxn(json));
     } catch {
       return null; // an undecodable envelope costs a label, never the feed
     }

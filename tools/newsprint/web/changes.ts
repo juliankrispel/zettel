@@ -21,7 +21,7 @@
 import { footprintOf, type OrderedKey } from "@zettel/marginalia";
 import { readingOf, type Doc, type PositionId, type Reading, type Transaction } from "@zettel/model";
 import { textDiffHunks, type TextHunk } from "@zettel/text-diff";
-import { parseAnyTxn, rangeStart } from "@zettel/collaboration";
+import { clearEnvelopeOf, parseAnyTxn, rangeStart } from "@zettel/collaboration";
 import { classifyTxnActivity, type ActivityKind } from "./activity.ts";
 import { agentShaped } from "./attribution.ts";
 
@@ -334,7 +334,7 @@ export const buildChangeActs = (
   for (const ref of arrivalOrder) {
     let env;
     try {
-      env = parseAnyTxn(ref.json);
+      env = clearEnvelopeOf(parseAnyTxn(ref.json));
     } catch {
       continue; // pin (2)
     }
