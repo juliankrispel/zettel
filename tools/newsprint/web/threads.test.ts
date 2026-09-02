@@ -1,9 +1,9 @@
 import { test, expect } from "vitest";
 import { apply, createAllocator, doc, marker, pid, text, serialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { buildComment } from "@zettel/marginalia";
+import { buildComment, buildRecordThread } from "@zettel/marginalia";
 import { Client } from "@zettel/collaboration";
-import { classify, decorationsFor, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
+import { classify, debugSetFallbackSinkForTest, decorationsFor, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
 
 // `resolve()` is a `setResolved` island-change op, dispatched through the global island
 // registry (packages/model/src/island-registry.ts's `getIslandModel`). Unregistered, `apply`
@@ -102,4 +102,30 @@ test("Ruling 4 / Pin 3: two threads anchored to one span render in pidCompare(ha
 
   const rows = classify(afterA).open;
   expect(rows.map((v) => v.thread.handle)).toEqual([handleA, handleZ]);
+});
+
+test("G18: a record thread is open and never orphaned; a real orphan beside it still is", () => {
+  const { c, both } = seeded();
+  const record = c.recordThread("post", 1_785_000_000_010).handle;
+  const r = classify(c.doc);
+  const rec = [...r.open, ...r.group].find((v) => v.thread.handle === record)!;
+  expect(rec.scope).toBe("record");
+  expect(rec.orphaned).toBe(false);
+  expect(rec.open).toBe(true);
+  expect(r.open.map((v) => v.thread.handle)).toContain(record);
+  expect(r.group.find((v) => v.thread.handle === both)!.orphaned).toBe(true);
+  expect(r.counts.orphaned).toBe(1);
+  expect(decorationsFor(c.doc).some((d) => d.className.includes(record.replace(/\W/g, "")))).toBe(false);
+});
+
+test("G18b: a pure prose edit after a record thread exists still translates (no forced full read)", () => {
+  const { c } = seeded();
+  c.recordThread("post", 1_785_000_000_010);
+  classify(c.doc);
+  const seen: string[] = [];
+  const restore = debugSetFallbackSinkForTest((f) => seen.push(f.reason));
+  c.insertText(8, "X", "test", 1_785_000_000_011); // one-character insert inside "Zettel is…", a pure edit
+  classify(c.doc);
+  restore();
+  expect(seen).toEqual([]);
 });

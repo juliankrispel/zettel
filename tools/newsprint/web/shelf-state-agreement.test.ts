@@ -1,7 +1,8 @@
 import { apply, arrayStore, createAllocator, marker, text, type Doc } from "@zettel/model";
-import { buildComment, buildReplyRich, readThreads, type ReplyInputBlock } from "@zettel/marginalia";
+import { buildComment, buildRecordThread, buildReplyRich, readThreads, type ReplyInputBlock } from "@zettel/marginalia";
 import { describe, expect, it } from "vitest";
 import { conversationOf } from "../../zettel-cli/src/shelf-state.ts";
+import { shelfStateFor } from "../../zettel-cli/src/shelf-state-kernel.ts";
 import { summariseThread } from "./threads.ts";
 import { unansweredFor } from "../../zettel-cli/src/unanswered.ts";
 
@@ -31,7 +32,7 @@ const para = (thisText: string): ReplyInputBlock => ({ kind: "paragraph", text: 
  * (unplaced islands anchored over the same seeded span -- the anchor's location is not what
  * these tests are about), then one `buildReplyRich` per turn, threaded through `apply`.
  */
-const fixtureWithAllFourShapes = (): { doc: Doc; viewer: string; handles: { a: string; b: string; c: string; d: string } } => {
+const fixtureWithAllShapes = (): { doc: Doc; viewer: string; handles: { a: string; b: string; c: string; d: string; e: string; f: string } } => {
   const seedAlloc = createAllocator("seed");
   const base: Doc = {
     store: arrayStore([marker(seedAlloc.alloc(1)[0]!, "paragraph"), text(seedAlloc.alloc(4)[0]!, "body")]),
@@ -82,14 +83,21 @@ const fixtureWithAllFourShapes = (): { doc: Doc; viewer: string; handles: { a: s
   doc = apply(doc, buildReplyRich(doc, OTHER, otherAlloc, opD.handle, [para("a question")]));
   doc = apply(doc, buildReplyRich(doc, VIEWER, viewerAlloc, opD.handle, [para("answered, done")]));
 
-  return { doc, viewer: VIEWER, handles: { a: opA.handle, b: opB.handle, c: opC.handle, d: opD.handle } };
+  // (e) a RECORD-scoped thread; the other seat speaks last and MENTIONS the viewer -> owed, yourTurn.
+  const opE = buildRecordThread(doc, "seed", seedAlloc); doc = apply(doc, opE.txn);
+  doc = apply(doc, buildReplyRich(doc, OTHER, otherAlloc, opE.handle, [para("@julian for the whole record")]));
+  // (f) a RECORD-scoped thread; the other seat speaks last and mentions NOBODY -> yourTurn, NOT owed.
+  const opF = buildRecordThread(doc, "seed", seedAlloc); doc = apply(doc, opF.txn);
+  doc = apply(doc, buildReplyRich(doc, OTHER, otherAlloc, opF.handle, [para("a note to the record")]));
+
+  return { doc, viewer: VIEWER, handles: { a: opA.handle, b: opB.handle, c: opC.handle, d: opD.handle, e: opE.handle, f: opF.handle } };
 };
 
 const threadByHandle = (doc: Doc, handle: string) => readThreads(doc).find((t) => t.handle === handle)!;
 
 describe("the shelf and the page agree about whose turn it is", () => {
   it("every thread the shelf calls waiting is one summariseThread calls yourTurn", () => {
-    const { doc, viewer, handles } = fixtureWithAllFourShapes();
+    const { doc, viewer, handles } = fixtureWithAllShapes();
 
     const owed = new Set(unansweredFor(doc, viewer).map((thread) => thread.thread));
     expect(owed.size).toBeGreaterThan(0); // a vacuous subset proves nothing
@@ -112,16 +120,36 @@ describe("the shelf and the page agree about whose turn it is", () => {
   });
 
   it("and the shelf says LESS, which is the whole of ruling 1", () => {
-    const { doc, viewer } = fixtureWithAllFourShapes();
+    const { doc, viewer } = fixtureWithAllShapes();
     const conversation = conversationOf(doc, viewer);
     // Shape (c) is open, is somebody else's turn, and is NOT owed by this viewer.
     expect(conversation.openCount).toBeGreaterThan(conversation.owedCount);
   });
 
   it("the counterpart named is the one who actually spoke last on an owed thread", () => {
-    const { doc, viewer } = fixtureWithAllFourShapes();
+    const { doc, viewer } = fixtureWithAllShapes();
     const conversation = conversationOf(doc, viewer);
     const owed = unansweredFor(doc, viewer);
     expect(conversation.counterpart).toBe(owed.at(-1)!.lastAuthor);
+  });
+
+  it("G15: a record-scoped mention is owed by construction, a record-scoped note to nobody is not, and the BAND agrees", () => {
+    const { doc, viewer, handles } = fixtureWithAllShapes();
+    const owed = new Set(unansweredFor(doc, viewer).map((t) => t.thread));
+    expect(owed.has(handles.e), "(e) mentions the viewer in a record thread -- owed").toBe(true);
+    expect(owed.has(handles.f), "(f) mentions nobody -- scope does not widen involvement").toBe(false);
+    expect(summariseThread(threadByHandle(doc, handles.e), viewer).yourTurn).toBe(true);
+    expect(summariseThread(threadByHandle(doc, handles.f), viewer).yourTurn).toBe(true);
+    expect(unansweredFor(doc, viewer).find((t) => t.thread === handles.e)!.scope).toBe("record");
+
+    // A SECOND record whose ONLY thread is (e): the band lights with no anchored thread anywhere.
+    const seed2 = createAllocator("seed2");
+    let only: Doc = { store: arrayStore([marker(seed2.alloc(1)[0]!, "paragraph"), text(seed2.alloc(4)[0]!, "body")]), markOps: [], unplaced: new Map() };
+    const rec = buildRecordThread(only, "seed2", seed2); only = apply(only, rec.txn);
+    only = apply(only, buildReplyRich(only, OTHER, createAllocator(OTHER, 500), rec.handle, [para("@julian please")]));
+    const conversation = conversationOf(only, viewer);
+    expect(conversation).toEqual({ owedCount: 1, counterpart: OTHER, counterparts: 1, openCount: 1 });
+    expect(shelfStateFor({ conversation, seatsHere: [], now: Date.now() }))
+      .toEqual({ rule: "owed", count: 1, counterpart: OTHER, others: 0 });
   });
 });

@@ -11,6 +11,8 @@ import { agentShaped } from "./attribution.ts";
 // the predicate is `to === from` and never `anchor === null`.
 export interface ThreadView {
   readonly thread: Thread;
+  /** Mirrors `Thread.scope` so a row or pane can branch without reaching into the thread. */
+  readonly scope: Thread["scope"];
   readonly open: boolean;
   readonly orphaned: boolean;
   readonly resolved: boolean;
@@ -128,8 +130,10 @@ export const debugSetFallbackSinkForTest = (sink: FallbackSink): (() => void) =>
 };
 
 const viewOf = (t: Thread): ThreadView => {
-  const orphaned = t.anchor === null || t.anchor.to === t.anchor.from;
-  return { thread: t, orphaned, resolved: t.resolved, open: !t.resolved && !orphaned };
+  // A RECORD-SCOPED thread has no anchor by construction and is never an orphan (spec §4.3):
+  // orphan-ness is a fact about prose that died, and there was never any prose.
+  const orphaned = t.scope === "anchored" && (t.anchor === null || t.anchor.to === t.anchor.from);
+  return { thread: t, scope: t.scope, orphaned, resolved: t.resolved, open: !t.resolved && !orphaned };
 };
 
 // Spec unplaced-islands §1.2/§2: an `island-file` (a new filing) or an `island`-change
@@ -346,7 +350,9 @@ const translateClassification = (
     // A proposal's spans are offsets this arithmetic does not model (spec §4): decline, full read.
     if (view.thread.proposal !== undefined && view.thread.proposal.status === "open") return null;
     const mark = previous.anchorMarksByHandle.get(view.thread.handle);
-    if (!mark || view.thread.deleted) { views.push(view); continue; }
+    // A record-scoped row owns no anchor mark; a forged one valued with its handle must not be
+    // resolved into a cached view (spec §3.3).
+    if (!mark || view.thread.deleted || view.thread.scope === "record") { views.push(view); continue; }
     const anchor = { from: resolveAnchor(d, mark.start), to: resolveAnchor(d, mark.end) };
     const anchorText = patchAnchorText(view.thread.anchor, anchor, view.thread.anchorText, edit);
     if (anchorText === null) return null; // unpatchable thread -- the whole translation is off

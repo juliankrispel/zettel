@@ -1088,3 +1088,22 @@ test("a resolved-but-open proposal still shows its buttons (spec §3.7)", () => 
   act(() => { render(h(PaneThreadActions, { view, opts: { onResolve: () => {}, onReopen: () => {}, onAccept: () => {}, onReject: () => {} } }), host); });
   expect(host.querySelector("[data-proposal-accept]")).not.toBeNull();
 });
+
+test("G20: a record thread's pane has no quote, no locate control, no orphan note; an anchored one keeps all three states", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const record = c.recordThread("post", 1_785_000_000_000).handle;
+  c.replyMarkdown(record, "About the whole thing.", "post", 1_785_000_000_001);
+  const view = classify(c.doc).open.find((v) => v.thread.handle === record)!;
+  const el = paneEl();
+  renderPane({ view, paneEl: el, agent: "julian", onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  expect(el.querySelector(".pane-quote")).toBeNull();
+  expect(el.querySelector(".pane-note")).toBeNull();
+  expect(el.textContent).toContain("About the whole thing.");
+  const acts = actions(view, { onGoToAnchor: () => {} });
+  expect(acts.querySelector(".pane-locate")).toBeNull();
+  expect(acts.querySelector(".pane-action")).not.toBeNull(); // resolve is still there
+  const anchored = c.comment(1, 7, "test", 1_785_000_000_002).handle;
+  const aView = classify(c.doc).open.find((v) => v.thread.handle === anchored)!;
+  expect(actions(aView, { onGoToAnchor: () => {} }).querySelector(".pane-locate")).not.toBeNull();
+});
