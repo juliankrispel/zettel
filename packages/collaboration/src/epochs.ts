@@ -20,8 +20,16 @@ export interface EpochView {
   readonly wrapsFor: (seat: string) => readonly { readonly wrap: Wrap; readonly granter: string }[];
   // Each member seat's X25519 box key, read from the chain-valid grant that admitted it
   // (`grant.box`; the founding self-grant admits the founder) — a controller ruling amending
-  // the brief, exposed from the start because a later task needs it.
+  // the brief, exposed from the start because a later task needs it. MEMBERS ONLY: this is the
+  // map a minter wraps against, and a revoked seat is never wrapped again (spec §7).
   readonly boxOf: ReadonlyMap<string, string>;
+  // The same reading, over EVERY seat the record ever admitted — a revoked seat included.
+  // Who may be WRAPPED and who may UNWRAP are different questions (spec §7: "revocation keeps
+  // history readable to <target> up to epoch(s) <tips>"): a revoked seat is never wrapped again,
+  // and still opens every wrap it was already given, which needs the box its own grant published.
+  // `boxOf` answers the first, `boxOfAll` the second; collapsing them would either wrap a revoked
+  // seat into the future or evict it from its own past.
+  readonly boxOfAll: ReadonlyMap<string, string>;
   readonly tainted: ReadonlySet<string>;
   readonly underCovered: ReadonlySet<string>;
   readonly healOwed: boolean;
@@ -46,6 +54,7 @@ export const epochsOf = (cls: Signed, txns: readonly TxnFile[]): EpochView => {
   const wrapsByRecipient = new Map<string, { readonly wrap: Wrap; readonly granter: string }[]>();
   const coverage = new Map<string, Set<string>>();
   const boxOf = new Map<string, string>();
+  const boxOfAll = new Map<string, string>();
 
   for (const t of txns) {
     if (!cls.valid.has(t.name)) continue; // over chain-valid transactions only (spec §4.3)
@@ -56,7 +65,10 @@ export const epochsOf = (cls: Signed, txns: readonly TxnFile[]): EpochView => {
     // grant is still chain-valid forever (spec §5 — only its future writes/re-grants are
     // blocked), so without this filter a revoked seat's box key would linger here too, even
     // though `members`-scoped coverage/eligible above have already stopped counting it.
-    if (env.grant?.box !== undefined && members.has(env.grant.seat)) boxOf.set(env.grant.seat, env.grant.box);
+    if (env.grant?.box !== undefined) {
+      boxOfAll.set(env.grant.seat, env.grant.box);
+      if (members.has(env.grant.seat)) boxOf.set(env.grant.seat, env.grant.box);
+    }
     for (const w of env.wraps ?? []) {
       const list = wrapsByRecipient.get(w.to) ?? [];
       list.push({ wrap: w, granter: env.agent });
@@ -111,6 +123,7 @@ export const epochsOf = (cls: Signed, txns: readonly TxnFile[]): EpochView => {
     coverage,
     wrapsFor: (seat) => wrapsByRecipient.get(seat) ?? [],
     boxOf,
+    boxOfAll,
     tainted,
     underCovered,
     healOwed: tainted.size > 0 || underCovered.size > 0,

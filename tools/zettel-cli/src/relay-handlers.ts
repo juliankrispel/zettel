@@ -1,4 +1,7 @@
-import { classifyRecord, hashOf, manifestOf, recordIdOf, type RecordClass } from "@zettel/collaboration";
+import {
+  classifyRecord, hashOf, manifestOf, parseAnyTxn, recordIdOf, regimeClearInSealed,
+  regimeSealedInClear, type RecordClass,
+} from "@zettel/collaboration";
 import { ContainmentRefusal, makeRelayStore, type TxnFile } from "./relay-store.ts";
 import type { RelayHandlers } from "../../butler/src/serve.ts";
 
@@ -144,6 +147,25 @@ export const relayHandlers = (stateRoot: string): RelayHandlers => {
 
     const currentTxns = store.readTxns(recordId);
     const postedFile: TxnFile = { name: posted.name, json: posted.json };
+
+    // THE REGIME (E2EE spec §2.5), refused at the gate with the SAME sentence the host's door
+    // uses — "one record, one regime, enforced at door, gate, and fold" (ruling 10). Without it
+    // this gate would still refuse (the fold quarantines a wrong-dialect file by name) but with
+    // the FOLD's reason instead of the spec's sentence, so the two doors would answer one
+    // arrival in two voices. The regime is read off the mailbox as it stands, never off the
+    // posted file: it is a birth property of the record, and the posted file is the suspect.
+    const before = classifyRecord(currentTxns);
+    if (before.kind === "signed") {
+      let postedTv: number | null = null;
+      try { postedTv = parseAnyTxn(posted.json).tv; } catch { postedTv = null; }
+      if (before.regime === "sealed" && postedTv === 1) {
+        return { status: 403, body: { error: `refused: ${regimeClearInSealed(posted.name)}` } };
+      }
+      if (before.regime === "clear" && postedTv === 2) {
+        return { status: 403, body: { error: `refused: ${regimeSealedInClear(posted.name)}` } };
+      }
+    }
+
     const cls = classifyRecord([...currentTxns, postedFile]);
     if (!isSigned(cls)) {
       return { status: 403, body: { error: `refused: ${noChainReason(cls)}` } };

@@ -13,7 +13,7 @@ import { textDiffHunks } from "@zettel/text-diff";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerFigureIsland } from "@zettel/island-figure";
-import { Client } from "@zettel/collaboration";
+import { Client, classifyRecord, noKeyToReadSentence } from "@zettel/collaboration";
 import { type TxnFile } from "@zettel/collaboration";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
@@ -24,6 +24,7 @@ import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { defaultKeysRoot } from "./keystore.ts";
 import { readRecord } from "./read-record.ts";
+import { viewsOf } from "./epoch-keys.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdImage } from "./image.ts";
@@ -84,9 +85,22 @@ registerFigureIsland();
 // ---- doc directory on disk -------------------------------------------------
 // (readDir/writeTxn now live in ./doc-io.ts, imported above)
 
+// A SEALED RECORD IS READ THROUGH VIEWS (E2EE spec §8.1, §8.2). A `Client` materializes CLEAR
+// ops — `entryOf` throws by name on a tv:2 envelope — so on a sealed record it is built over
+// `viewsOf`'s unsealed `tv:1`-shaped bytes, which preserve every file NAME (the allocator ledger)
+// and every clear identity field. That is what makes §8.2's headline true for the terminal's own
+// reading verbs: `read` in all its forms, and `find`.
+//
+// The keystore is `defaultKeysRoot()` because that is what "this terminal" means — the same
+// machine and user the host runs as (spec §8.2). A sealed record no key here can open refuses by
+// name, with the sentence that says which door does work; it never reads ciphertext as content.
 const clientFor = (dir: string, agent: string): Client => {
   const { baseJson, txns } = readDir(dir);
-  return new Client(agent, baseJson, txns);
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed" || cls.regime !== "sealed") return new Client(agent, baseJson, txns);
+  const views = viewsOf(dir, defaultKeysRoot());
+  if (views === null) throw new Error(noKeyToReadSentence(dir));
+  return new Client(agent, views.baseJson, views.txns);
 };
 
 const positionLike = (v: unknown): v is PositionId =>
@@ -224,7 +238,9 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
         throw new Error("read: --handles --json cannot be mixed with comments, markdown, deleted, or scoped output");
       }
       const { baseJson, txns } = readDir(dir);
-      const c = new Client(resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read", baseJson, txns);
+      // `clientFor`, not `new Client`: a sealed record's own bytes are ciphertext to a Client
+      // (spec §8.2). `currentReading` keeps the RAW bytes — it classifies and folds for itself.
+      const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
       const output = renderBodyJson(bodyReadings(c.doc), currentReading(baseJson, txns, c.doc, { dir, keysRoot: defaultKeysRoot() }).token);
       if (output.length > 0) console.log(output);
       return;
@@ -250,8 +266,7 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
         "needs to know who you are. Pass --agent <name> or set ZETTEL_AGENT.",
       );
     }
-    const { baseJson, txns } = readDir(dir);
-    const doc = new Client(seat, baseJson, txns).doc;
+    const doc = clientFor(dir, seat).doc; // views on a sealed record (spec §8.2)
     console.log(renderUnanswered(unansweredFor(doc, seat), seat));
     return;
   }

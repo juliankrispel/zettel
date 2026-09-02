@@ -36,15 +36,16 @@ const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : Strin
 // The fold's "member" — authorized minus revoked, the same rule `epochsOf` computes coverage
 // over (spec §4.3, §4.5). `cls.authorized` keeps a revoked seat's entry forever (its founding
 // grant stays chain-valid; only its future writes are blocked, spec §5), so membership is this
-// subtraction, never `authorized` alone.
-const currentMembers = (cls: Signed): readonly string[] =>
+// subtraction, never `authorized` alone. Exported because the minting doors (identity-door.ts)
+// need the SAME set to decide who a new epoch is wrapped to — one definition, not two.
+export const membersOf = (cls: Signed): readonly string[] =>
   [...cls.authorized.keys()].filter((s) => !cls.revoked.has(s)).sort();
 
 /**
  * Every epoch key `seat` can actually unwrap in this record, from the keystore at `keysRoot`.
  *
  * The grantee box used for the unwrap is the seat's OWN PUBLISHED BOX from the fold
- * (`view.boxOf`), never the keystore's public half. They are normally the same key, and where
+ * (`view.boxOfAll`), never the keystore's public half. They are normally the same key, and where
  * they are NOT — a keystore restored from a different machine, a seat re-granted under a new box,
  * a record that was never this host's — the wrap's AAD binds the published one, so the tag fails
  * and the wrap is skipped by name. Substituting the keystore's own box there would silently
@@ -82,8 +83,14 @@ const heldFrom = (
   const held = new Map<string, Buffer>();
   const wraps = view.wrapsFor(seat);
   if (wraps.length === 0) return held; // nothing addressed here — never touch the keystore for it
-  const granteeBox = view.boxOf.get(seat);
-  if (granteeBox === undefined) return held; // not a current member: no published box to bind
+  // `boxOfAll`, not `boxOf` (spec §7): the box the seat's own grant published, whether or not the
+  // seat is still a member. A revoked seat opens every wrap it was already given — "revocation
+  // keeps history readable to <target> up to epoch(s) <tips>" is the sentence the revoke receipt
+  // prints, and reading through `boxOf` would have made that sentence false at the one moment it
+  // is printed. What revocation closes is the FUTURE: nothing mints a wrap to a revoked seat
+  // again (`boxOf`, the minter's map, is still members-only).
+  const granteeBox = view.boxOfAll.get(seat);
+  if (granteeBox === undefined) return held; // never admitted: no published box to bind
   if (!hasKeyFor(seat, keysRoot)) return held;
   const box = keyFor(seat, keysRoot).box;
   for (const { wrap, granter } of wraps) {
@@ -108,11 +115,16 @@ const heldFrom = (
   return held;
 };
 
-/** The record's current members this keystore holds a signing key for, sorted. The set spec §8.2
- *  refuses on when it is empty: "this terminal holds no key for any of its seats." Read-only —
- *  `hasKeyFor` never mints. */
+/** Every seat this record has EVER admitted that this keystore holds a signing key for, sorted.
+ *  The set spec §8.2 refuses on when it is empty: "this terminal holds no key for any of its
+ *  seats." Read-only — `hasKeyFor` never mints.
+ *
+ *  Ever-admitted, not currently-member: a revoked seat still reads the history it was wrapped
+ *  into (spec §7), and scoping this to `currentMembers` would refuse it the whole record — its
+ *  own past included — one line after the revoke receipt promised the opposite. Every WRITING
+ *  decision (coverage, eligibility, who a mint wraps to) stays members-only, in the fold. */
 export const seatsWithKeys = (cls: Signed, keysRoot: string): readonly string[] =>
-  currentMembers(cls).filter((seat) => hasKeyFor(seat, keysRoot));
+  [...cls.authorized.keys()].sort().filter((seat) => hasKeyFor(seat, keysRoot));
 
 // The memo key `loadDoc` caches unsealed plaintext under (doc-dir.ts's `Unsealer.reader`): the
 // READING IDENTITY, not the record. One process can hold several seats' keys, so a host unsealer

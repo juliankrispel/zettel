@@ -231,3 +231,13 @@ test("wrapsFor names the granter of each wrap; boxOf covers current members only
   expect(v.boxOf.get("ada")).toBe(box.ada.publicKey);
   expect(v.boxOf.has("nik")).toBe(false);
 });
+
+test("boxOf drops a revoked seat; boxOfAll keeps it — who may be wrapped and who may unwrap are different questions (§7)", () => {
+  const g1 = grant("julian", "1", 2, "nik", ["julian.0.json"]);
+  const k1 = revoke("julian", "2", 3, g1.name, 10, ["julian.0.json"], ["julian"]);
+  const files = [birth, g1, k1];
+  const v = epochsOf(signed(files), files);
+  expect(v.boxOf.get("nik")).toBeUndefined(); // never wrapped again: the minter's map has dropped it
+  expect(v.boxOfAll.get("nik")).toBe(box.nik.publicKey); // still opens the wraps it already holds
+  expect(v.boxOfAll.get("julian")).toBe(box.julian.publicKey);
+});

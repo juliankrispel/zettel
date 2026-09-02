@@ -25,6 +25,32 @@ now does what its help already said — visible bug fixes included. When in doub
   own bytes, sealed ones included.
 - `zettel_share` takes no regime flag: it shares whatever the record was born under, and its
   receipt now names that regime.
+- **Every write door seals.** A write, a grant, and a revoke into a sealed record now produce
+  `tv:2` transactions: the operations and the claimed metadata are one ciphertext, and the
+  signature covers it, so a relay that holds no key still catches tampering. Nothing about how a
+  write is asked for changed -- the same tools, the same arguments, the same receipts.
+- **A grant into a sealed record hands over keys.** It publishes the grantee's box key in the
+  clear and carries one wrapped epoch key per epoch the granter can open, so a new member reads
+  the whole history immediately. A granter that can open no epoch refuses by name rather than
+  admitting a member who could never read a word.
+- **A revoke into a sealed record closes the future.** It mints a new epoch, wrapped to every
+  member except the revoked seat, and its receipt names the epoch, how many members were wrapped,
+  whether a heal was folded in, and what eviction actually means: "revocation keeps history
+  readable to <seat> up to epoch(s) <tips> and closes the future: nothing sealed after epoch
+  <name> is readable by that seat." That replaces the clear record's "revocation does not revoke
+  reading", which is still printed -- and still true -- for clear records. The revoke door also
+  rings the doorbell now, so other replicas learn the epoch they will need.
+- **The next write heals.** When a record's epochs fork, the next write by a member who can heal
+  mints the heal first and seals under it -- two files, no verb to remember. A writer who cannot
+  heal and holds no safe epoch is refused before anything is written, with a sentence naming who
+  can. A writer who holds a safe epoch writes normally and its receipt carries the standing debt.
+- **One record, one regime, refused at both doors.** A clear transaction posted into a sealed
+  record -- or a sealed one into a clear record -- is now refused at the host's `POST /txn` door
+  AND at the relay's gate with the identical sentence, before anything is written, instead of
+  landing and quarantining on the next read.
+- `zettel read` (in all its forms) and `zettel find` read sealed records, unsealing through this
+  machine's keystore. A terminal holding no key for any of the record's seats refuses by name and
+  says which door does work.
 - Exporting a sealed record no longer needs a key, **or a live chain**. The copy is proved by byte
   equality of every file plus transaction count, so a host can export a record it holds but cannot
   read — and a record whose founding transaction is tampered or missing exports under that same
