@@ -5,7 +5,7 @@
 // WHY A PROCESS AND NOT AN await -- the same reason links-sweeper-child.ts gives, measured for
 // this question rather than inherited: the shipped route's cold sweep is 13.6s across this
 // repository's own shelf (measured 2026-09-01, 42 records). Of that, 3.31s is CRDT replay proper
-// -- reading every record's threads -- and the rest is `readDir` + `loadDoc` JSON parsing and
+// -- reading every record's threads -- and the rest is `readRecord`'s own JSON parsing and
 // this child's own tsx boot; the difference between 38 and 42 records accounts for well under a
 // second of the gap, not most of it. None of it is waiting: it is arithmetic and I/O on a core,
 // and there is no arrangement of awaits that lets a single-threaded process answer a seat while
@@ -32,8 +32,8 @@
 // link sweeper (a rare verb) this one is spawned by the front door and polled continuously.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { loadDoc } from "@zettel/collaboration";
-import { readDir } from "./doc-io.ts";
+import { defaultKeysRoot } from "./keystore.ts";
+import { readRecord } from "./read-record.ts";
 import { conversationOf, type RecordConversation, type UnreadableRecord } from "./shelf-state.ts";
 
 /** One question: which records, for whom. Paths, because a name is a fact about a shelf. */
@@ -67,6 +67,15 @@ const send = process.send.bind(process);
 // platform's business and none of it is this program's to predict.
 const BORN_UNDER = process.ppid;
 const orphaned = (): boolean => process.ppid !== BORN_UNDER;
+
+// THE KEYSTORE THIS CHILD READS SEALED RECORDS WITH (spec §8.1, §8.2). Derived from THIS
+// process's environment rather than threaded through the request, because it is derived from the
+// environment at every other layer too: the sweeper is spawned by the host with the host's own
+// env inherited, and `defaultKeysRoot` reads exactly the `XDG_DATA_HOME` the host read. A host
+// started with an EXPLICIT `--keys-root` override that differs from its own environment is the
+// one case this does not follow; a sealed record then lands as `{ unknown: <the §8.2 refusal> }`
+// on that shelf row -- an honest "I could not read this", never a wrong reading.
+const KEYS_ROOT = defaultKeysRoot(process.env);
 
 // RECURSIVE, MIRRORING `readDir`'s OWN WALK (doc-io.ts) -- load-bearing, not incidental, and NOT
 // TO BE "SIMPLIFIED" BACK TO A FLAT `readdirSync(...).length`. Every namespaced seat this repo
@@ -111,8 +120,7 @@ const stateOf = (dir: string, viewer: string): RecordConversation | UnreadableRe
   replays++;
   let state: RecordConversation | UnreadableRecord;
   try {
-    const { baseJson, txns } = readDir(dir);
-    state = conversationOf(loadDoc(baseJson, txns), viewer);
+    state = conversationOf(readRecord(dir, { keysRoot: KEYS_ROOT }).doc, viewer);
   } catch (err) {
     // ONE RECORD'S FAILURE, NOT THE SWEEP'S. Reported against its own path so the shelf can say
     // "unknown" about exactly this row and stay truthful about every other one.

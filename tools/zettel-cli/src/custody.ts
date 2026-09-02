@@ -3,9 +3,10 @@ import { basename, dirname, join, resolve as resolvePath, sep } from "node:path"
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
-import { Client, docDigest, loadDoc, signTxnFile } from "@zettel/collaboration";
+import { Client, docDigest, signTxnFile } from "@zettel/collaboration";
 import { isMintableSeat, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
-import { readDir, writeTxn } from "./doc-io.ts";
+import { writeTxn } from "./doc-io.ts";
+import { readRecord } from "./read-record.ts";
 import { recordDirName } from "./shelf.ts";
 import { keyFor } from "./keystore.ts";
 
@@ -139,10 +140,14 @@ export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: s
     cpSync(dir, dest, { recursive: true });
     // PROVE THE COPY, both levels: digest equality (the convergence check, ADR 015)
     // AND txn-count equality (a digest cannot see a file the walk missed).
-    const held = readDir(dir);
-    const copy = readDir(dest);
-    const heldDigest = digestOf(docDigest(loadDoc(held.baseJson, held.txns)));
-    const copyDigest = digestOf(docDigest(loadDoc(copy.baseJson, copy.txns)));
+    // Both halves through the one reader (spec §8.1): a sealed record's copy is proved by
+    // comparing the two READINGS, which means both sides must unseal -- and a host that cannot
+    // unseal the record it holds refuses here by name rather than "proving" a copy by comparing
+    // two ciphertexts it cannot read.
+    const held = readRecord(dir, { keysRoot: opts?.keysRoot });
+    const copy = readRecord(dest, { keysRoot: opts?.keysRoot });
+    const heldDigest = digestOf(docDigest(held.doc));
+    const copyDigest = digestOf(docDigest(copy.doc));
     if (copyDigest !== heldDigest || copy.txns.length !== held.txns.length) {
       // The failed copy is PRESERVED — it is evidence, and records are cheap.
       throw new Error(

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Client, classifyRecord, foundingTxnFile, loadDoc, parseAnyTxn, recordIdOf, txnFromJson,
+  Client, classifyRecord, foundingTxnFile, parseAnyTxn, recordIdOf, txnFromJson,
   type InputBlockSpec, type TxnFile,
 } from "@zettel/collaboration";
 import { questionCardOf, readThreads, seatsInDoc, type ReplyInputBlock } from "@zettel/marginalia";
@@ -14,6 +14,7 @@ import { requireHandle, resolveHandle } from "./handles.ts";
 import { deleteBids, survivorsOf, survivorLines } from "./write-survivors.ts";
 import { grantAtDoor, revokeAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { keyFor } from "./keystore.ts";
+import { readRecord } from "./read-record.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce } from "./sync-engine.ts";
 import { acceptTxn } from "./txn-door.ts";
@@ -68,7 +69,7 @@ const slugify = (seat: string): string => {
 // `readDir` — and `unverified`: on a signed record, the names of any file `classifyRecord`
 // quarantines (task-6 review Finding 1 / controller Ruling 9). The `Client` itself is built ONLY
 // from the fold's `valid` subset when the record is signed, never the raw directory contents —
-// so its replayed doc is, BY CONSTRUCTION, the SAME doc `loadDoc` computes from the same files:
+// so its replayed doc is, BY CONSTRUCTION, the SAME doc `readRecord` computes from the same files:
 // a quarantine-worthy `tv:1` file (tampering, a future unverified sync/relay ingestion path, any
 // bug upstream of a door) can never silently leak into what a write tool reads or mints against.
 // `unverified` is never swallowed — every write tool below folds it into its JSON receipt via
@@ -274,7 +275,7 @@ export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
 };
 
 // Only when the tool is allowlisted AND actually names a resolvable `record` + non-empty `seat`
-// does this even attempt a read -- and it IS only a read (readDir + loadDoc, the SAME machinery
+// does this even attempt a read -- and it IS only a read (`readRecord`, the SAME machinery
 // `read --unanswered` and `owedNotice` already trust), computed AFTER the wrapped tool's own call
 // has already returned (so a write tool's own txn has already landed by the time this reads,
 // never racing it). It writes nothing itself, ever -- so a call that carries a notice writes
@@ -284,7 +285,7 @@ export const EXCLUDED_SEAT_TOOLS: Readonly<Record<string, string>> = {
 // When nothing is owed, `text` passes through completely untouched -- byte-identical to before
 // this wrapper existed, which is the deliberate silence spec §2 draws apart from ADR 021's (that
 // one governs silence ABOUT ACTS; this is the absence of a debt, where a notice would be noise).
-const withOwedNotice = (tool: McpTool): McpTool => {
+const withOwedNotice = (tool: McpTool, keysRoot?: string): McpTool => {
   if (!SEAT_BEARING_TOOLS.has(tool.name)) return tool;
   return {
     ...tool,
@@ -298,7 +299,8 @@ const withOwedNotice = (tool: McpTool): McpTool => {
       // THE RECEIPT ALWAYS SURVIVES (final review Finding 1; controller ruling on the ADR-021
       // posture, recorded here). By this point `tool.call` above has already returned -- if it
       // minted a txn, that txn is already on disk. Everything from here down is a SECOND, later,
-      // unrelated read, and `readDir`/`loadDoc` can throw on it (a missing `base.json`, a
+      // unrelated read, and `readRecord` can throw on it (a missing `base.json`, a sealed record
+      // this host holds no key for, a
       // mid-walk read failure -- the record deleted or made unreadable in the narrow window
       // between the write landing and this read). Left uncaught, that throw would propagate out
       // through `handleMcp` (mcp.ts) as `isError: true` carrying only the exception's message --
@@ -315,8 +317,7 @@ const withOwedNotice = (tool: McpTool): McpTool => {
       // failed check says so, in one fixed line, rather than passing `text` through as though the
       // check had cleanly found nothing owed.
       try {
-        const { baseJson, txns } = readDir(entry.dir);
-        const notice = owedNotice(loadDoc(baseJson, txns), seat, record);
+        const notice = owedNotice(readRecord(entry.dir, { keysRoot }).doc, seat, record);
         return notice === null ? text : `${text}\n${notice}`;
       } catch {
         return `${text}\n⚠ owed-work notice unavailable`;
@@ -393,8 +394,7 @@ export const zettelTools = (
       if (view !== "body" && view !== "comments" && view !== "handles") {
         throw new Error(`view must be "body", "comments", or "handles"`);
       }
-      const { baseJson, txns } = readDir(dir);
-      const doc = loadDoc(baseJson, txns);
+      const doc = readRecord(dir, { keysRoot: identity?.keysRoot }).doc;
       if (view === "comments") return renderThreads(readThreads(doc));
       const body = renderBody(bodyReadings(doc), { handles: true, authors: true });
       if (view === "handles") return body;
@@ -417,8 +417,7 @@ export const zettelTools = (
       // wording (find.ts), so that refusal has exactly one source of truth. Only a missing or
       // non-string query is caught here.
       if (typeof query !== "string") throw new Error("query is required: {\"query\": …}");
-      const { baseJson, txns } = readDir(dir);
-      const doc = loadDoc(baseJson, txns);
+      const doc = readRecord(dir, { keysRoot: identity?.keysRoot }).doc;
       return renderFindText(findReadings(doc, query));
     },
   },
@@ -1310,5 +1309,5 @@ export const zettelTools = (
   ];
   // THE SEAM (Task 2): wrap every tool the SAME way, once, here -- rather than editing any of
   // the ~20 `call` bodies above. See `withOwedNotice`'s own comment for the allowlist and why.
-  return tools.map(withOwedNotice);
+  return tools.map((tool) => withOwedNotice(tool, identity?.keysRoot));
 };

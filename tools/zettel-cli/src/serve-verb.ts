@@ -752,7 +752,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // THE ARRANGEMENT (shelf-as-a-record spec): the real implementation behind
     // `ServeOptions.arrangement`'s type-only injection — the same `arrangementOf` a future CLI
     // verb would call, so the HTTP surface and any offline reader agree on one computation.
-    arrangement: arrangementOf,
+    // Curried over this host's keystore (spec §8.1) so a SEALED shelf record reads here, where
+    // the keys are; the butler's own signature stays `(roots, shelf)` and it never learns of a
+    // keystore, which is what keeps its zero-dependency law intact.
+    arrangement: (roots, shelf) => arrangementOf(roots, shelf, keysRoot),
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one
     // click after the shelf did its job. The per-document seat first, since that is the one this

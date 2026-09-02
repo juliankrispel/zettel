@@ -24,7 +24,7 @@ const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "zettel-links-resolve-")));
  *
  * `base.json` is a real (empty) `serialize(doc())`, not a bare placeholder object: the backlinks
  * route sweeps EVERY record on the shelf, including these, so every fixture in this file must be
- * something `diskIo.loadDoc` can actually parse — `deserialize` throws on anything missing the
+ * something `diskIo.docAt` can actually parse — `deserialize` throws on anything missing the
  * format envelope's `v` field, which a hand-rolled `{blocks: []}` never had.
  */
 const record = (path: string): string => {

@@ -3,22 +3,29 @@ import {
   anchorAt, isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, resolveAnchor, serialize, serializePositionId,
   type Doc, type InsertRef, type PositionId, type Splice,
 } from "@zettel/model";
-import { loadDoc, type TxnFile } from "@zettel/collaboration";
+import { type TxnFile } from "@zettel/collaboration";
 import { textDiffHunks } from "@zettel/text-diff";
 import { txnFromJson, type TxnEnvelope } from "@zettel/collaboration";
+import { replayRecord, type ReadOpts } from "./read-record.ts";
 import { bodyReadings, objectInRecordRange, recordRangeIn, type BlockReading } from "./reading.ts";
 import { requireHandle } from "./handles.ts";
 
 const digest = (doc: Doc): string => createHash("sha256").update(serialize(doc)).digest("hex");
-const replayQuietly = (baseJson: string, txns: readonly TxnFile[]): Doc =>
-  loadDoc(baseJson, txns, () => {}, () => {});
+
+/** What a reading needs to REPLAY a frozen subset of a record: `dir` names the record in a sealed
+ *  record's refusal (spec §8.2), `keysRoot` is what unseals it. Both optional: a clear or unsigned
+ *  record needs neither, and a frozen reading is replayed from bytes the caller already holds. */
+export type ReadingAccess = ReadOpts & { readonly dir?: string };
+
+const replayQuietly = (baseJson: string, txns: readonly TxnFile[], access: ReadingAccess): Doc =>
+  replayRecord(baseJson, txns, access.dir ?? "this record", { ...access, onQuarantine: () => {}, onSkips: () => {} }).doc;
 
 interface ValidTxn {
   readonly file: TxnFile;
   readonly env: TxnEnvelope;
 }
 
-// Exported for `cmdStat` (src/index.ts): `loadDoc` already quarantines an unloadable txn file
+// Exported for `cmdStat` (src/index.ts): `readRecord` already quarantines an unloadable txn file
 // (skip + warn) so a record with one corrupt file stays readable end to end. A second, unguarded
 // parse over the same raw files -- as `stat`'s door tally once did -- throws on exactly the file
 // the quarantine promised to survive, so the one verb someone reaches for when a record is
@@ -27,7 +34,7 @@ export const validTxns = (txns: readonly TxnFile[]): ValidTxn[] => {
   const out: ValidTxn[] = [];
   for (const file of txns) {
     try { out.push({ file, env: txnFromJson(file.json) }); }
-    catch { /* loadDoc owns the visible quarantine; a bad file cannot name a reading. */ }
+    catch { /* the record reader owns the visible quarantine; a bad file cannot name a reading. */ }
   }
   return out;
 };
@@ -38,10 +45,12 @@ export interface ReadingSnapshot {
   readonly doc: Doc;
 }
 
-export const currentReading = (baseJson: string, txns: readonly TxnFile[], doc?: Doc): ReadingSnapshot => {
+export const currentReading = (
+  baseJson: string, txns: readonly TxnFile[], doc?: Doc, access: ReadingAccess = {},
+): ReadingSnapshot => {
   const valid = validTxns(txns);
   const through = valid.reduce((highest, entry) => Math.max(highest, entry.env.seq), 0);
-  const value = doc ?? replayQuietly(baseJson, txns);
+  const value = doc ?? replayQuietly(baseJson, txns, access);
   return { token: `r1:${through}:${digest(value)}`, through, doc: value };
 };
 
@@ -53,7 +62,9 @@ const parseReading = (token: string): { through: number; digest: string } => {
   return { through, digest: match[2]! };
 };
 
-export const resolveReading = (baseJson: string, txns: readonly TxnFile[], token: string): ReadingSnapshot => {
+export const resolveReading = (
+  baseJson: string, txns: readonly TxnFile[], token: string, access: ReadingAccess = {},
+): ReadingSnapshot => {
   const parsed = parseReading(token);
   const valid = validTxns(txns);
   const currentThrough = valid.reduce((highest, entry) => Math.max(highest, entry.env.seq), 0);
@@ -63,7 +74,7 @@ export const resolveReading = (baseJson: string, txns: readonly TxnFile[], token
     );
   }
   const files = valid.filter((entry) => entry.env.seq <= parsed.through).map((entry) => entry.file);
-  const doc = replayQuietly(baseJson, files);
+  const doc = replayQuietly(baseJson, files, access);
   if (digest(doc) !== parsed.digest) {
     throw new Error(
       `zettel revise: reading ${token} no longer reconstructs exactly on this replica. ` +
@@ -187,9 +198,10 @@ export const tokenTarget = (
   txns: readonly TxnFile[],
   token: string,
   expect: string | null,
+  access: ReadingAccess = {},
 ): EditTarget => {
   const payload = parseSpan(token);
-  const reading = resolveReading(baseJson, txns, payload.r);
+  const reading = resolveReading(baseJson, txns, payload.r, access);
   const startId = parsePositionId(payload.s);
   const endId = parsePositionId(payload.e);
   const from = offsetOf(reading.doc, startId);

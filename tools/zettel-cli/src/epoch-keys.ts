@@ -1,0 +1,183 @@
+// THE HOST KEY RING (spec §8.1, §8.2). What this host can actually OPEN, as opposed to what the
+// record says it was WRAPPED for — the two are different facts and the split is deliberate:
+// `epochsOf` (packages/collaboration/src/epochs.ts) folds the record's own clear fields and never
+// touches a key; this module is the only place a private key meets a wrap.
+//
+// Nothing here reads a document. It reads transaction ENVELOPES (clear fields) and the keystore,
+// and answers two questions: which epoch keys does seat X hold, and can this terminal read this
+// record at all. `read-record.ts` is the only caller that turns those answers into a reading.
+import { createHash } from "node:crypto";
+import {
+  classifyRecord, epochsOf, parseSealedBase, parseSealedHalf, unsealBase as unsealBaseContent,
+  unsealContent, unwrapEpochKey,
+  type RecordClass, type TxnEnvelopeV2, type TxnFile, type Unsealer,
+} from "@zettel/collaboration";
+import { hasKeyFor, keyFor } from "./keystore.ts";
+
+type Signed = Extract<RecordClass, { readonly kind: "signed" }>;
+
+/** The line a wrap that will not open produces. Injected (default `console.warn`) so a caller —
+ *  a test, a CLI verb collecting stderr, a host logging per record — can take it somewhere. A
+ *  wrap that fails its tag is SKIPPED, never fatal: the other epochs this seat holds still open,
+ *  and the files sealed under the failed one become named absences (spec §4.6) rather than a
+ *  dead record. But it is never silent (ADR 021): a wrap addressed to a seat this host holds the
+ *  key for, that does not open, is either a keystore/record mismatch or tampering, and both are
+ *  facts a reader deserves. */
+export type Warn = (line: string) => void;
+
+const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+// The fold's "member" — authorized minus revoked, the same rule `epochsOf` computes coverage
+// over (spec §4.3, §4.5). `cls.authorized` keeps a revoked seat's entry forever (its founding
+// grant stays chain-valid; only its future writes are blocked, spec §5), so membership is this
+// subtraction, never `authorized` alone.
+const currentMembers = (cls: Signed): readonly string[] =>
+  [...cls.authorized.keys()].filter((s) => !cls.revoked.has(s)).sort();
+
+/**
+ * Every epoch key `seat` can actually unwrap in this record, from the keystore at `keysRoot`.
+ *
+ * The grantee box used for the unwrap is the seat's OWN PUBLISHED BOX from the fold
+ * (`view.boxOf`), never the keystore's public half. They are normally the same key, and where
+ * they are NOT — a keystore restored from a different machine, a seat re-granted under a new box,
+ * a record that was never this host's — the wrap's AAD binds the published one, so the tag fails
+ * and the wrap is skipped by name. Substituting the keystore's own box there would silently
+ * derive a different shared secret and fail anyway, but with no evidence of WHICH key was wrong.
+ *
+ * Never mints: a seat with no signing key in this keystore answers with an empty map rather than
+ * having `keyFor` create one as a side effect of a question (the `hasKeyFor` guard, mirroring
+ * `serve-verb.ts`'s own use of it). A seat that DOES have a signing key but no box key beside it
+ * gains one lazily from `keyFor` — that is the keystore's documented read-or-mint, and the fresh
+ * box simply will not open anyone's wraps until it is granted.
+ */
+export const heldEpochsFor = (
+  txns: readonly TxnFile[],
+  seat: string,
+  keysRoot: string,
+  warn: Warn = console.warn,
+): ReadonlyMap<string, Buffer> => {
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed" || cls.regime !== "sealed" || cls.salt === null) return new Map();
+  return heldFrom(cls, cls.salt, txns, seat, keysRoot, warn);
+};
+
+// The shared body, over an ALREADY-CLASSIFIED record: `unsealerFor` folds several seats into one
+// ring and must not re-classify (and re-verify every signature) once per seat.
+const heldFrom = (
+  cls: Signed,
+  salt: string,
+  txns: readonly TxnFile[],
+  seat: string,
+  keysRoot: string,
+  warn: Warn,
+): ReadonlyMap<string, Buffer> => {
+  const held = new Map<string, Buffer>();
+  const view = epochsOf(cls, txns);
+  const wraps = view.wrapsFor(seat);
+  if (wraps.length === 0) return held; // nothing addressed here — never touch the keystore for it
+  const granteeBox = view.boxOf.get(seat);
+  if (granteeBox === undefined) return held; // not a current member: no published box to bind
+  if (!hasKeyFor(seat, keysRoot)) return held;
+  const box = keyFor(seat, keysRoot).box;
+  for (const { wrap, granter } of wraps) {
+    if (held.has(wrap.epoch)) continue; // one opened wrap per epoch is the whole answer
+    try {
+      held.set(wrap.epoch, unwrapEpochKey({
+        wrap,
+        recordSalt: salt,
+        epochName: wrap.epoch,
+        granterSeat: granter,
+        granteeSeat: seat,
+        granteeBox,
+        granteeBoxPrivateKeyPem: box.privateKeyPem,
+      }));
+    } catch (e) {
+      warn(
+        `epoch-keys: the wrap of epoch ${wrap.epoch} to ${seat} (carried by ${granter}) did not ` +
+        `open with this host's key for ${seat} (${reasonOf(e)}); skipped`,
+      );
+    }
+  }
+  return held;
+};
+
+/** The record's current members this keystore holds a signing key for, sorted. The set spec §8.2
+ *  refuses on when it is empty: "this terminal holds no key for any of its seats." Read-only —
+ *  `hasKeyFor` never mints. */
+export const seatsWithKeys = (cls: Signed, keysRoot: string): readonly string[] =>
+  currentMembers(cls).filter((seat) => hasKeyFor(seat, keysRoot));
+
+// The memo key `loadDoc` caches unsealed plaintext under (doc-dir.ts's `Unsealer.reader`): the
+// READING IDENTITY, not the record. One process can hold several seats' keys, so a host unsealer
+// that is the union of N seats must fingerprint all N — otherwise two different rings over the
+// same bytes would share a cache entry and one reader would be served the other's plaintext.
+// Seats are already sorted, so the same ring always produces the same key.
+const readerIdOf = (seats: readonly string[], keysRoot: string): string =>
+  seats
+    .map((seat) => `${seat}:${createHash("sha256").update(keyFor(seat, keysRoot).box.publicKey).digest("hex")}`)
+    .join("+");
+
+/**
+ * The host's unsealer for one record: the UNION of every epoch key every member seat this
+ * keystore holds can open (spec §8.1). A host is one machine and one user; a record it holds two
+ * seats in is read with both, because refusing to use a key it demonstrably has would invent an
+ * absence that is not there.
+ *
+ * `null` means REFUSE, and exactly one thing: this keystore holds no key for any current member,
+ * so there is no reading to attempt (spec §8.2's sentence, which `read-record.ts` raises). A
+ * keystore that holds a member's key but opens no wraps is NOT null — that member is simply
+ * sealed to others for now, which is a reading (every file a named absence, spec §4.6), and a
+ * later grant or heal changes it without changing this answer.
+ *
+ * A clear or unsigned record also answers `null`: it needs no unsealer, and building one for it
+ * would be a claim about a record that has no epochs at all.
+ */
+export const unsealerFor = (
+  txns: readonly TxnFile[],
+  keysRoot: string,
+  warn: Warn = console.warn,
+): Unsealer | null => {
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed" || cls.regime !== "sealed" || cls.salt === null) return null;
+  return unsealerFrom(cls, cls.salt, txns, keysRoot, warn);
+};
+
+/** `unsealerFor` over an already-classified sealed record — `read-record.ts` classifies once for
+ *  its own regime check and must not pay for a second fold and a second round of signature
+ *  verification to build the ring. */
+export const unsealerFrom = (
+  cls: Signed,
+  salt: string,
+  txns: readonly TxnFile[],
+  keysRoot: string,
+  warn: Warn = console.warn,
+): Unsealer | null => {
+  const seats = seatsWithKeys(cls, keysRoot);
+  if (seats.length === 0) return null;
+  const held = new Map<string, Buffer>();
+  for (const seat of seats) {
+    for (const [epoch, key] of heldFrom(cls, salt, txns, seat, keysRoot, warn)) {
+      if (!held.has(epoch)) held.set(epoch, key);
+    }
+  }
+  return {
+    reader: readerIdOf(seats, keysRoot),
+    // `null` is the named absence (no wrap for this epoch in the ring); a THROW is a tag failure
+    // and doc-dir turns it into a quarantine. Neither is invented here: both come straight from
+    // whether `held` has the epoch, and from `unsealContent`'s own authentication.
+    unsealTxn: (env: TxnEnvelopeV2, name: string) => {
+      const epochKey = held.get(env.epoch);
+      if (epochKey === undefined) return null;
+      return parseSealedHalf(unsealContent({
+        epochKey, recordSalt: salt, epochName: env.epoch, fileName: name, enc: env.enc,
+      }));
+    },
+    unsealBase: (sealedBaseJson: string) => {
+      const sb = parseSealedBase(sealedBaseJson);
+      if (sb === null) return null; // doc-dir refuses a clear base first; this is belt, not path
+      const epochKey = held.get(sb.epoch);
+      if (epochKey === undefined) return null;
+      return unsealBaseContent({ epochKey, recordSalt: salt, sealedBaseJson });
+    },
+  };
+};

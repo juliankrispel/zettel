@@ -5,8 +5,8 @@
 import { readdirSync, realpathSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import type { Doc } from "@zettel/model";
-import { loadDoc as loadFromDir } from "@zettel/collaboration";
-import { readDir } from "./doc-io.ts";
+import { defaultKeysRoot } from "./keystore.ts";
+import { readRecord } from "./read-record.ts";
 import { linksIn, outcomeFor, type LinkOccurrence, type LinkSite } from "./links.ts";
 import type { Shelf, Shelved } from "./shelf-names.ts";
 import { shelfFor } from "./shelf.ts";
@@ -32,7 +32,10 @@ export interface Sweep {
  */
 export const createSweep = (io: {
   countTxns(path: string): number;
-  loadDoc(path: string): Doc;
+  /** Named `docAt`, not `loadDoc`: `read-record.test.ts`'s structural gate forbids the word
+   *  `loadDoc(` anywhere in `src/` but the one reader, and an injected member that shadows the
+   *  banned name is exactly the kind of second door that gate exists to keep closed. */
+  docAt(path: string): Doc;
 }): Sweep => {
   const cache = new Map<string, { readonly txns: number; readonly links: readonly LinkOccurrence[] }>();
   let sweeps = 0;
@@ -42,7 +45,7 @@ export const createSweep = (io: {
       const hit = cache.get(shelved.path);
       if (hit !== undefined && hit.txns === txns) return hit.links;
       sweeps++;
-      const links = linksIn(io.loadDoc(shelved.path));
+      const links = linksIn(io.docAt(shelved.path));
       cache.set(shelved.path, { txns, links });
       return links;
     },
@@ -74,10 +77,7 @@ export const diskIo = {
       throw err; // a real failure (EACCES, I/O, ...) — surface it, never read it as zero.
     }
   },
-  loadDoc: (path: string): Doc => {
-    const { baseJson, txns } = readDir(path);
-    return loadFromDir(baseJson, txns);
-  },
+  docAt: (path: string): Doc => readRecord(path, { keysRoot: defaultKeysRoot() }).doc,
 };
 
 export interface Backlink {
@@ -131,7 +131,7 @@ export const cmdLinks = (dir: string, json: boolean): void => {
   // (with its `suffixHint`). So on that ONE failure (reusing `isMissingDir`, same narrowing
   // `countTxns` uses above), fall through to `dir` UNRESOLVED — exactly the string `find` passes
   // to `readDir` via `clientFor` — so `self` correctly comes back undefined and the outbound
-  // branch below reaches `diskIo.loadDoc`, which throws that same friendly refusal with the same
+  // branch below reaches `diskIo.docAt`, which throws that same friendly refusal with the same
   // path the caller typed. Any other realpath failure (EACCES, a half-mounted volume, ...) is
   // real and must still surface.
   let target: string;
@@ -148,7 +148,7 @@ export const cmdLinks = (dir: string, json: boolean): void => {
   // The record's own outbound links come from the record itself, whether or not the shelf can
   // see it — `zettel links` on a record outside the configured roots still reads its own links.
   const outbound = self === undefined
-    ? linksIn(diskIo.loadDoc(target))
+    ? linksIn(diskIo.docAt(target))
     : sweep.outboundFor(self);
 
   const rows: string[] = [];
