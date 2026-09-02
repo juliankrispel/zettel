@@ -1,7 +1,8 @@
 # New shell slice 2 — implementation plan
 
-**Status:** for `advisor/claude` review before code. Branch `cc/shell-skeleton`, worktree
-`.worktrees/shell-skeleton`. Do not merge without Julian's explicit word.
+**Status:** approved by `advisor/claude` with the amendments below. Branch
+`cc/shell-skeleton`, worktree `.worktrees/shell-skeleton`. Do not merge without Julian's
+explicit word.
 
 **Sources:** `docs/superpowers/specs/2026-09-03-new-shell-kickoff.md`, the complete ruled
 `2026-09-02-quiet-chrome-audit.md`, and `cc/mount-seam`'s
@@ -23,9 +24,12 @@ export type EditorMount = (
 ) => Editor;
 ```
 
-The shell consumes that type by injection. Until slice 1 merges, production boot passes one
-typed stub which raises the refusal surface and returns `never`; tests pass a fake mount. After
-slice 1 merges, one import replaces the stub. The shell does not grow a second editor assembly.
+That file is not on `main` yet. Do not vendor a copy: code for Tasks 2–6 starts only after the
+one-file, types-only contract commit from `cc/mount-seam` merges to `main`. Once the type exists,
+the shell consumes it by injection; production boot passes one typed stub which raises the
+refusal surface and returns `never`, while tests pass a fake mount. When slice 1's extraction
+implementation merges, one import replaces the stub. The shell does not grow a second contract
+or editor assembly.
 
 ## Cut
 
@@ -135,11 +139,17 @@ legible if the bundle fails. The saved-theme preflight runs before CSS, using th
 `shell.css` lays out one quiet hairline masthead and the document measure. Native `details` owns
 the row-3 and row-12 disclosures. Hidden/empty hosts truly occupy zero pixels. Focus styles,
 accessible names, reduced-motion handling and the visible F6 path land here, not in a later polish
-pass.
+pass. The reused renderers bring structure and text, not legacy styling: the shell never loads
+`newsprint.css`, and `shell.css` gives every loud host its pixels from `tokens.css` — the refusal
+uses the named danger background/ink pair, the birth receipt uses the raised-sheet background,
+the record-link offer and named absences use named paper/ink/action roles, and the receipt and
+theme controls use action green for their affordance and focus states.
 
 **Gate:** mount the static page in jsdom and assert the allowed `data-audit-row` set, row 5/11
 absence, no `contenteditable` before mount, correct landmark/alert/status roles, and that every
-button/link has an accessible name and action-green focus treatment.
+button/link has an accessible name and action-green focus treatment. A CSS contract assertion
+also pins each loud-host selector to those named tokens; importing a bare renderer without its
+shell treatment must fail.
 
 ## Task 5 — boot through `EditorMount`
 
@@ -176,16 +186,24 @@ real seam once slice 1 is merged.
 - Refusals reuse `renderStatusNotice`; no toast queue or second error channel.
 - Birth receipt reads/dismisses the existing `newsprint:birth-receipt:<record>` localStorage
   entry. Dismissal is reader-local and writes no transaction.
-- Sealed-view transactions use the collaboration package's `sealedToOthers(epoch)` sentence;
-  show `sealed to others` and expose the epoch in the title. Do not paraphrase or decrypt.
 - Passage arrival that cannot resolve reuses `RemovedPassageView` (`This passage was removed.`).
   Later suggested-edit cards feed their existing `since removed` reading into the same named-
   absence host; this slice does not derive proposal state again.
+- The named-absence host ships now and stays audit-gated even when empty. Removed-passage feeds it
+  in this slice. Sealed-to-others is unreachable and has no implementation or fixture here; the
+  E2EE slice owns the sentence from its spec §4.6 and will feed the same host when that state exists.
 - Loud hosts remain outside the editor-owned DOM and cannot be hidden by quiet chrome or theme.
+- `shell.css`, not the reused renderers, makes them loud: refusal uses the danger background/ink
+  pair, birth receipt uses the raised-sheet treatment, and their controls plus the theme control
+  use action green.
 
-**Gate:** fixtures cover refusal, persisted birth receipt, sealed-to-others with epoch, and removed
-passage. For each, assert visible text/role and that no editor or record write is minted by showing
-or dismissing it.
+**Gate:** fixtures cover refusal, persisted birth receipt and removed passage. For each, assert
+visible text/role and that no editor or record write is minted by showing or dismissing it. The
+named-absence host itself remains in the audit-fence gate. A browser style gate reads computed
+styles to verify the refusal's danger background/ink token pair and alert role, the receipt's
+raised-sheet treatment and status role, and action-token affordances on receipt/theme controls; it
+resolves the named foreground and background token values and checks their contrast, so unstyled
+body text cannot pass.
 
 ## Verification and handoff
 
