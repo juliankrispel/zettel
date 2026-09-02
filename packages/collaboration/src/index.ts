@@ -11,3 +11,4 @@ export * from "./identity.ts";
 export * from "./sync-manifest.ts";
 export * from "./seal.ts";
 export * from "./sentences.ts";
+export * from "./epochs.ts";
