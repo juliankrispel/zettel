@@ -35,6 +35,27 @@ const displayOf = (node: BlockNode["inline"][number]): string =>
 
 const inlineText = (block: BlockNode): string => block.inline.map(displayOf).join("");
 
+// CRITICMARKUP FOR A PENDING PROPOSAL (spec §4): `rendered` shows the proposal in place; `text`
+// stays the sequence, because it is what `--old` quotes against.
+const criticOf = (node: BlockNode["inline"][number]): string => {
+  if (node.kind !== "text") return displayOf(node);
+  if (typeof node.attrs["suggest-insert"] === "string") return `{++${node.text}++}`;
+  if (typeof node.attrs["suggest-delete"] === "string") return `{--${node.text}--}`;
+  return node.text;
+};
+const criticText = (block: BlockNode): string => block.inline.map(criticOf).join("");
+const proposalsOf = (block: BlockNode): string[] => {
+  const out: string[] = [];
+  for (const n of block.inline) {
+    if (n.kind !== "text") continue;
+    for (const k of ["suggest-insert", "suggest-delete"] as const) {
+      const v = n.attrs[k];
+      if (typeof v === "string" && !out.includes(v)) out.push(v);
+    }
+  }
+  return out;
+};
+
 /**
  * One inline node's extent, in the displayed reading and in the record at once.
  *
@@ -126,6 +147,8 @@ export interface BlockReading {
   readonly text: string;
   /** Task state for a list-item that carries a `checked` mark. Absent on a plain bullet. */
   readonly checked?: boolean;
+  /** Thread handles of proposals painting this block; absent when none. */
+  readonly proposals?: readonly string[];
   /** The existing human reading of this logical block. May contain newlines. */
   readonly rendered: string;
   readonly author: string;
@@ -247,15 +270,18 @@ const computeBodyReadings = (doc: Doc): readonly BlockReading[] => {
           // of the prose it is supposed to annotate.
           const checked = block.blockType === "list-item" ? block.checked : undefined;
           const box = checked === undefined ? "" : checked ? "[x] " : "[ ] ";
+          const shown = criticText(block);
           const rendered = block.blockType === "list-item" && parentType === "ordered-list"
-            ? `  ${ordinal}. ${box}${value}`
-            : (PREFIX[block.blockType] ?? ((text: string) => text))(`${box}${value}`);
+            ? `  ${ordinal}. ${box}${shown}`
+            : (PREFIX[block.blockType] ?? ((text: string) => text))(`${box}${shown}`);
+          const proposals = proposalsOf(block);
           out.push({
             handle,
             markerId: block.id,
             blockType: block.blockType,
             text: value,
             ...(checked === undefined ? {} : { checked }),
+            ...(proposals.length === 0 ? {} : { proposals }),
             rendered,
             // THE ADDRESS IS THE BYLINE (attribution.ts's own first rule): a PositionId's agent
             // is its author, "a field read that cannot drift". A block's address is its marker,
@@ -327,6 +353,7 @@ export const renderBodyJson = (rows: readonly BlockReading[], reading?: string):
     blockType: row.blockType,
     text: row.text,
     ...(row.checked === undefined ? {} : { checked: row.checked }),
+    ...(row.proposals === undefined ? {} : { proposals: row.proposals }),
     author: row.author,
     ...(reading === undefined ? {} : { reading }),
   }))
@@ -403,11 +430,24 @@ const unresolvedSuffix = (reply: Reply): string => {
 // nest with it rather than past it.
 const indentTurn = (s: string): string => s.split("\n").map((line) => `    ${line}`).join("\n");
 
+// A PROPOSAL'S HUNKS, RENDERED AS CRITICMARKUP (spec §4). Sorted by record position so a
+// delete-then-insert pair from the same hunk lands adjacent; the replace regex then joins that
+// adjacent pair with no separator (`{--quick--}{++slow++}`), while separate hunks keep the
+// ` … ` gap this fold otherwise inserts between every pair.
+const critic = (p: NonNullable<Thread["proposal"]>): string =>
+  [...p.deletes.map((s) => ({ at: s.from, s: `{--${s.text}--}` })), ...p.inserts.map((s) => ({ at: s.from, s: `{++${s.text}++}` }))]
+    .sort((a, b) => a.at - b.at).map((x) => x.s).join(" … ").replace(/--\} … \{\+\+/g, "--}{++");
+const proposalLine = (p: NonNullable<Thread["proposal"]>): string => {
+  if (p.status === "open") return `${critic(p)} · open`;
+  return `${p.status} by ${p.decidedBy ?? "?"}${p.survives ? "" : " · text since removed"}`;
+};
+
 export const renderThread = (thread: Thread): string => {
   const state = thread.deleted
     ? threadDeletionTag(thread)
     : thread.resolved ? "[resolved] " : "";
   const head = `● ${state}“${thread.anchorText || "(deleted)"}”  thread=${thread.handle}${reactionChip(thread.reactions)}`;
+  const proposes = thread.proposal === undefined ? "" : `\n  proposes: ${proposalLine(thread.proposal)}`;
 
   // The grouping path only engages when some reply actually carries a reference (B-G1): a
   // referenceless record's every reply is trivially its own root with no turns, and this keeps
@@ -430,7 +470,7 @@ export const renderThread = (thread: Thread): string => {
         .join("\n")
     : thread.replies.map((reply) => renderReply(thread, reply)).join("\n");
 
-  return body ? `${head}\n${body}` : head;
+  return body ? `${head}${proposes}\n${body}` : `${head}${proposes}`;
 };
 
 export const renderThreads = (threads: readonly Thread[]): string =>
