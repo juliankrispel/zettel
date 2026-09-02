@@ -2772,3 +2772,58 @@ test("zettel_suggest / zettel_accept / zettel_reject on a SIGNED record: a grant
   const rowAfterReject = bodyReadings(loadDoc(afterReject.baseJson, afterReject.txns)).find((r) => r.handle === handle)!;
   assert.equal(rowAfterReject.text, "the slow brown pug");
 });
+
+// ── Task 7: zettel_post -- a record-scoped thread over MCP (spec §5.2, §8, G14) ────────────────
+
+test("zettel_post: files a record thread with its first turn; every thread tool reaches it; handle is refused", async () => {
+  const held = tmp("tools-post-");
+  const custody = custodyHandlers(held);
+  const tools = zettelTools(custody);
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "nb", seat: "julian" }, ctx);
+  const dir = join(held, "nb.zettel");
+
+  const posted = JSON.parse(await toolNamed(tools, "zettel_post").call(
+    { record: "nb", text: "to the record: @cc/x please read", seat: "julian" }, ctx)) as { thread: string };
+  const rows = readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.scope, "record");
+  assert.equal(rows[0]!.anchor, null);
+  assert.equal(rows[0]!.handle, posted.thread);
+  assert.match(await toolNamed(tools, "zettel_read").call({ record: "nb", view: "comments" }, ctx), /● \(this record\)  thread=/);
+
+  await toolNamed(tools, "zettel_reply").call({ record: "nb", handle: posted.thread, markdown: "read it", seat: "cc/x" }, ctx);
+  await toolNamed(tools, "zettel_resolve").call({ record: "nb", handle: posted.thread, seat: "julian" }, ctx);
+  await toolNamed(tools, "zettel_reopen").call({ record: "nb", handle: posted.thread, seat: "julian" }, ctx);
+  await toolNamed(tools, "zettel_retract").call({ record: "nb", handle: posted.thread, seat: "julian" }, ctx);
+  assert.equal(readThreads(loadDoc(readDir(dir).baseJson, readDir(dir).txns)).length, 0);
+
+  await assert.rejects(
+    toolNamed(tools, "zettel_post").call({ record: "nb", handle: "anything", text: "x", seat: "julian" }, ctx),
+    /^Error: zettel_post: takes no handle — it posts to the record itself\. To comment on a block, use zettel_comment\.$/,
+  );
+  const before = readDir(dir).txns.length;
+  await assert.rejects(
+    toolNamed(tools, "zettel_post").call({ record: "nb", text: "  ", seat: "julian" }, ctx),
+    /zettel post: empty markdown/,
+  );
+  assert.equal(readDir(dir).txns.length, before, "nothing written on the empty refusal");
+});
+
+test("zettel_post on a SIGNED record: a granted seat lands tv:1, an ungranted seat is refused by name", async () => {
+  const held = tmp("tools-post-signed-");
+  const keysRoot = tmp("tools-post-signed-keys-");
+  const { tools, ctx, dir } = signedRecord(held, keysRoot, "trust", "julian");
+  await toolNamed(tools, "zettel_grant").call({ record: "trust", seat: "julian", grantee: "cc/x" }, ctx);
+  await toolNamed(tools, "zettel_post").call({ record: "trust", text: "hello @julian", seat: "cc/x" }, ctx);
+  const after = readDir(dir);
+  for (const t of after.txns) assert.match(t.json, /"tv":1/);
+  const cls = classifyRecord(after.txns);
+  assert.equal(cls.kind, "signed");
+  if (cls.kind !== "signed") throw new Error("unreachable");
+  assert.equal(cls.quarantined.length, 0);
+  await assert.rejects(
+    toolNamed(tools, "zettel_post").call({ record: "trust", text: "hello", seat: "cc/stranger" }, ctx),
+    /zettel_grant/,
+  );
+});
