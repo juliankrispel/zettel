@@ -174,7 +174,8 @@ eph            = fresh X25519 key pair
 shared         = X25519(eph.private, grantee.box)
 okm            = HKDF-SHA256(ikm = shared, salt = empty,
                    info = "zettel/wrap/v1" ‖ 0x00 ‖ recordSalt ‖ 0x00 ‖ epochName ‖ 0x00
-                          ‖ granterSeat ‖ 0x00 ‖ granteeSeat ‖ 0x00 ‖ eph.publicRaw32,
+                          ‖ granterSeat ‖ 0x00 ‖ granteeSeat ‖ 0x00 ‖ grantee.boxRaw32
+                          ‖ 0x00 ‖ eph.publicRaw32,
                    length = 44)
 wrapKey        = okm[0..32]
 wrapNonce      = okm[32..44]
@@ -187,6 +188,14 @@ wrap           = { epoch: epochName, to: granteeSeat, eph: base64url(eph.publicR
 The nonce is derived, not random, because the ephemeral secret is fresh per wrap and the
 derivation is then unique by construction; this is libsodium's sealed-box shape. Seats are their
 UTF-8 bytes. `0x00` is a single separator byte, which no seat name and no file name contains.
+
+The info binds the grantee's key bytes, not only the seat name, so a wrap is sealed to the exact
+key it was made for rather than to a name a different key could one day answer for. Both ends
+already hold those bytes.
+
+An all-zero shared secret is refused before derivation, on both the wrapping and the unwrapping
+side (RFC 7748's contributory-behaviour check). The chain already stops a non-member injecting a
+low-order public key; this is the one-line belt in the one file where a slip is the whole game.
 
 Unwrapping is the same derivation with `X25519(grantee.boxPrivate, eph.public)`. A wrap that
 fails its tag is reported and skipped; it never poisons the fold.
@@ -251,11 +260,24 @@ All of it is linear in the number of minting transactions, which is a handful pe
 
 ### 4.4 Writer rule
 
-A writer seals under the canonically-first tip that is untainted and for which it holds a wrap.
-If none exists, a heal is owed. If the writer is eligible, it mints the heal in the same breath
-and seals under it: two files, the heal first. If it is not eligible, the write refuses:
+Heal-owed has two causes, and they cost different things, so the writer treats them differently.
+
+**Taint is a confidentiality boundary.** A writer never seals under a tainted tip. It seals under
+the canonically-first untainted tip for which it holds a wrap. If none exists, the heal is owed
+to the writer itself: if eligible, it mints the heal in the same breath and seals under it, two
+files, the heal first. If not eligible, the write refuses:
 `write: this record's epochs forked and a heal is owed; you hold no wrap for epoch <name>, so you
-cannot heal; <seat> can. Nothing was written.`
+cannot heal; <seat> can. Nothing was written.` When no member is eligible, the last clause
+becomes: `no member currently can; history stays split until a grant or heal changes that.
+Nothing was written.`
+
+**Under-coverage is an availability defect.** Sealing under an under-covered untainted tip leaks
+nothing, so the write may proceed, but a writer that is eligible to heal **must** heal in the
+same breath, heal first, and seal under the heal. Only an ineligible writer seals under the
+under-covered tip and leaves the debt standing, and its receipt says so:
+`sealed under epoch <name>, which <n> member(s) cannot read; a heal is owed and <seat> can mint
+it.` Without this arm, the concurrent grant-and-revoke case of §4.5 locks the new member out
+forever while every old member writes happily and the fold reports a debt to nobody.
 
 ### 4.5 The heal
 
@@ -263,7 +285,9 @@ One transaction, one new key, `parents` equal to every current tip, wraps of the
 exactly the merged member set and never to a revoked seat, plus re-wraps of each parent's key to
 any merged member lacking one. Eligibility requires holding every tip precisely so the heal can
 carry history: the concurrent-grant case (A grants W while B mints k₂ without knowing W) leaves W
-without a k₂ wrap until someone holding k₂ re-wraps it.
+without a k₂ wrap until someone holding k₂ re-wraps it. After union, k₂ is the only tip and it is
+untainted, so nothing forces a refusal; it is §4.4's under-coverage arm that makes the next
+eligible writer heal, which is what "the next write heals" (§8.3) rests on.
 
 If no eligible member exists, history stays split: some members cannot read some pre-heal files,
 each of which renders as sealed to others (§4.6). The fold never fails over it, and the reading
@@ -295,9 +319,14 @@ plus the regime check of §2.5. The relay learns nothing new, because `tv:2` kep
 fold reads. The record id stays the hash of the founding transaction's bytes, which now include
 the salt, epoch zero's wrap, and the founder's box key; it is still self-certifying.
 
-The SSE stream announces names only, as today; catch-up is a manifest diff. Mention dispatch (the
-agent hub) happens at a member's host after unsealing, never at the relay, which is already true
-and is now the only possible place.
+The wake channel is untouched. The 2026-08-30 transport ruling replaced SSE with WebSockets on
+both relays and fixed the wake payload as information-poor (the hosted relay's wake carries at
+most `changed`; the Node relay follows the same contract suite); this spec does not reopen that.
+A name in a wake would leak nothing new (§2.4 already grants the relay file names), but the
+information-poor rule was about correctness-trust, not privacy, and this is not the place a name
+sneaks back into a frame. Catch-up is a manifest diff, as today. Mention dispatch (the agent hub)
+happens at a member's host after unsealing, never at the relay, which is already true and is now
+the only possible place.
 
 Join requests gain `box` beside the signing key. They stay in the clear: both keys are public on
 the grant anyway, and the joins box's contents were already claims, not truths. The inviter's
@@ -348,12 +377,16 @@ write a signed record, sealed or not; that refusal is unchanged.
 ### 8.3 MCP
 
 - `zettel_share` gains `clear: true`, an opt-out that names itself in the receipt.
-- `zettel_export_record` gains `clear: true`, which writes an unsealed copy and says
-  `this export is plaintext` in its receipt. Default exports carry sealed bytes.
+- `zettel_export_record` gains `clear: true`, which writes an unsealed copy. Signatures cover the
+  ciphertext, so an unsealed copy's signatures do not verify: **a plaintext export is a reading,
+  not a record.** It cannot be re-shared, re-imported, or presented as the chain. The receipt says
+  exactly that: `this export is plaintext: a reading, not a record; its signatures do not verify
+  and it cannot be re-shared or re-imported.` Default exports carry sealed bytes.
 - `zettel_read` reports the regime, the current tips, and `heal owed: <yes|no>` with the expected
   healer when yes.
 - `zettel_revoke`'s receipt is §7's.
-- No heal verb: the next write heals, and a record nobody writes to has nothing new to seal.
+- No heal verb: the next write by an eligible member heals (§4.4, both arms), and a record nobody
+  writes to has nothing new to seal.
 
 ### 8.4 Newsprint
 
@@ -391,6 +424,8 @@ Red-first, at gate granularity.
 
 **Vectors.** The seal, the subkey, and the wrap each reproduce their frozen fixture exactly.
 Mutation: change one info string; every vector for that construction goes red and nothing else.
+Two more mutations: drop `grantee.boxRaw32` from the wrap info, red; remove the all-zero shared
+secret check and feed a low-order point, red.
 
 **Regime.** A `tv:1` file into a sealed record and a `tv:2` file into a clear one are refused at
 the door with §2.5's sentence, refused at the relay's gate, and skipped by the fold with the
@@ -406,9 +441,11 @@ the next write heals; all three converge, and the revoked seats cannot unseal an
 after the heal, proven by trying with their keys. Mutation: let a writer seal under a tainted
 tip; the eviction assertion goes red.
 
-**Concurrent grant and revoke.** A member granted on one side lacks the other side's epoch; the
-heal re-wraps it; the member reads the whole history afterwards. Mutation: drop the re-wraps;
-red.
+**Concurrent grant and revoke.** A member granted on one side lacks the other side's epoch, which
+is the only tip and untainted; the next write by an eligible member heals (the under-coverage
+arm) and re-wraps it; the member reads the whole history afterwards. Mutation one: drop the
+re-wraps; red. Mutation two: remove the under-coverage arm so the writer seals without healing;
+the member-reads-everything assertion goes red while every old member's write still lands.
 
 **Duplicate heals.** Two eligible members heal concurrently; the fold reports nothing owed; no
 third heal is minted by the next writer. Mutation: make the fold treat two untainted covered tips
