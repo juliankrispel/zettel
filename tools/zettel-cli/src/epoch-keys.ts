@@ -7,11 +7,14 @@
 // and answers two questions: which epoch keys does seat X hold, and can this terminal read this
 // record at all. `read-record.ts` is the only caller that turns those answers into a reading.
 import { createHash } from "node:crypto";
+import { doc as emptyDocOf, serialize, type Op } from "@zettel/model";
 import {
-  classifyRecord, epochsOf, parseSealedBase, parseSealedHalf, unsealBase as unsealBaseContent,
-  unsealContent, unwrapEpochKey,
-  type EpochView, type RecordClass, type TxnEnvelopeV2, type TxnFile, type Unsealer,
+  classifyRecord, epochsOf, parseAnyTxn, parseSealedBase, parseSealedHalf, txnToJsonV1,
+  unsealBase as unsealBaseContent, unsealContent, unwrapEpochKey,
+  type EpochView, type RecordClass, type TxnEnvelopeV2, type TxnFile, type TxnMeta,
+  type Unsealer,
 } from "@zettel/collaboration";
+import { readDir } from "./doc-io.ts";
 import { hasKeyFor, keyFor } from "./keystore.ts";
 
 type Signed = Extract<RecordClass, { readonly kind: "signed" }>;
@@ -118,6 +121,28 @@ const readerIdOf = (seats: readonly string[], keysRoot: string): string =>
     .map((seat) => `${seat}:${createHash("sha256").update(keyFor(seat, keysRoot).box.publicKey).digest("hex")}`)
     .join("+");
 
+// THE RING: the union of every epoch key `seats` can open, over ONE epoch fold. Extracted from
+// `unsealerFrom` because the unsealed VIEWS below need the same union without the `Unsealer`
+// wrapper around it — two rings built from two folds over the same bytes would be the same
+// answer paid for twice, and could drift.
+const ringOver = (
+  seats: readonly string[],
+  cls: Signed,
+  salt: string,
+  txns: readonly TxnFile[],
+  keysRoot: string,
+  warn: Warn,
+): ReadonlyMap<string, Buffer> => {
+  const view = epochsOf(cls, txns); // ONE fold for the whole ring, however many seats it holds
+  const held = new Map<string, Buffer>();
+  for (const seat of seats) {
+    for (const [epoch, key] of heldFrom(view, salt, seat, keysRoot, warn)) {
+      if (!held.has(epoch)) held.set(epoch, key);
+    }
+  }
+  return held;
+};
+
 /**
  * The host's unsealer for one record: the UNION of every epoch key every member seat this
  * keystore holds can open (spec §8.1). A host is one machine and one user; a record it holds two
@@ -155,13 +180,7 @@ export const unsealerFrom = (
 ): Unsealer | null => {
   const seats = seatsWithKeys(cls, keysRoot);
   if (seats.length === 0) return null;
-  const view = epochsOf(cls, txns); // ONE fold for the whole ring, however many seats it holds
-  const held = new Map<string, Buffer>();
-  for (const seat of seats) {
-    for (const [epoch, key] of heldFrom(view, salt, seat, keysRoot, warn)) {
-      if (!held.has(epoch)) held.set(epoch, key);
-    }
-  }
+  const held = ringOver(seats, cls, salt, txns, keysRoot, warn);
   return {
     reader: readerIdOf(seats, keysRoot),
     // `null` is the named absence (no wrap for this epoch in the ring); a THROW is a tag failure
@@ -181,5 +200,100 @@ export const unsealerFrom = (
       if (epochKey === undefined) return null;
       return unsealBaseContent({ epochKey, recordSalt: salt, sealedBaseJson });
     },
+  };
+};
+
+// ---- UNSEALED VIEWS (spec §8.4, §8.3) --------------------------------------------------------
+//
+// A VIEW IS NOT A RECORD. It is the `tv:1`-SHAPED bytes a surface that cannot hold a key reads —
+// the browser, which folds transactions itself (§8.4), and a plaintext export (§8.3). `sig` is
+// OMITTED, deliberately and always: the signature covers the ciphertext, so it could never verify
+// over the plaintext, and a signature that does not verify is worse than none — it invites a
+// reader to check it and conclude the record is tampered. That omission is what makes the
+// sentence in `PLAINTEXT_EXPORT_SENTENCE` true rather than merely printed.
+//
+// The clear identity fields (agent, range, seq, key, grant, revoke) carry through unchanged: they
+// were never sealed, and a reading that dropped them would lose authorship. A `grant` keeps its
+// `box` — tv:1's own parser drops that field on the way back in, so carrying it costs a reader
+// nothing and tells a human looking at the file everything the record said in the clear.
+
+/** One sealed transaction, as the `tv:1`-shaped JSON a keyless surface reads. A file whose epoch
+ *  is not in `ring` becomes the NAMED ABSENCE (spec §4.6): no ops, and a `meta` that says why and
+ *  under which epoch — never ciphertext, never a throw. A wrap this reader holds that does not
+ *  authenticate DOES throw, from `unsealContent`: an absent key and a failed tag are different
+ *  facts and must never collapse into one. */
+export const viewFor = (
+  env: TxnEnvelopeV2,
+  name: string,
+  ring: ReadonlyMap<string, Buffer>,
+  salt: string,
+): string => {
+  const epochKey = ring.get(env.epoch);
+  const half: { readonly meta: TxnMeta; readonly ops: readonly Op[] } = epochKey === undefined
+    ? { meta: { agent: env.agent, origin: "sealed", message: env.epoch }, ops: [] }
+    : parseSealedHalf(unsealContent({
+        epochKey, recordSalt: salt, epochName: env.epoch, fileName: name, enc: env.enc,
+      }));
+  return txnToJsonV1({
+    agent: env.agent, range: env.range, seq: env.seq,
+    meta: half.meta, ops: half.ops, key: env.key,
+    ...(env.grant === undefined ? {} : { grant: env.grant }),
+    ...(env.revoke === undefined ? {} : { revoke: env.revoke }),
+  });
+};
+
+// The base's view. A base this reader cannot open renders as the EMPTY DOCUMENT — the same
+// family as a transaction's `ops: []`, and the same claim: "there is nothing here you can read."
+// It is not a substitution dressed as content: a record sealed at birth by this host has an empty
+// base anyway (spec §6), so for every record born here the two readings are the same bytes; for
+// an imported record with content in its base, the empty document is the honest absence and the
+// per-file markers say which epoch locked it.
+const baseViewOf = (baseJson: string, ring: ReadonlyMap<string, Buffer>, salt: string): string => {
+  const sb = parseSealedBase(baseJson);
+  if (sb === null) return baseJson; // already plaintext: nothing to unseal
+  const epochKey = ring.get(sb.epoch);
+  if (epochKey === undefined) return serialize(emptyDocOf());
+  return unsealBaseContent({ epochKey, recordSalt: salt, sealedBaseJson: baseJson });
+};
+
+export interface RecordViews {
+  readonly baseJson: string;
+  readonly txns: readonly TxnFile[];
+}
+
+/**
+ * Every file of the record at `dir`, as the views above.
+ *
+ * `null` is spec §8.2's refusal and means exactly what `unsealerFor`'s null means: this keystore
+ * holds no key for any current member, so there is no reading to produce. A member who holds a
+ * key but no wrap is NOT null — that reader gets a reading in which every file is a named
+ * absence, which is a true reading and becomes a real one the moment someone wraps them in.
+ *
+ * A CLEAR or UNSIGNED record is handed back VERBATIM, bytes untouched: it has nothing sealed, so
+ * its own files already are the view. That is what lets a caller ask for views unconditionally
+ * instead of branching on regime first.
+ */
+export const viewsOf = (dir: string, keysRoot: string, warn: Warn = console.warn): RecordViews | null => {
+  const { baseJson, txns } = readDir(dir);
+  const cls = classifyRecord(txns);
+  if (cls.kind !== "signed" || cls.regime !== "sealed" || cls.salt === null) return { baseJson, txns };
+  const salt = cls.salt;
+  const seats = seatsWithKeys(cls, keysRoot);
+  if (seats.length === 0) return null;
+  const ring = ringOver(seats, cls, salt, txns, keysRoot, warn);
+  return {
+    baseJson: baseViewOf(baseJson, ring, salt),
+    // A non-tv:2 file inside a sealed record is regime landfill the fold already quarantines
+    // (spec §2.5); it is passed through as it stands rather than reinterpreted here, so the view
+    // shows exactly the file that is on disk and the fold stays the one authority on what counts.
+    txns: txns.map((t) => {
+      let env;
+      try {
+        env = parseAnyTxn(t.json);
+      } catch {
+        return t; // unparseable on disk: shown as it stands, never invented into a shape
+      }
+      return env.tv === 2 ? { name: t.name, json: viewFor(env, t.name, ring, salt) } : t;
+    }),
   };
 };

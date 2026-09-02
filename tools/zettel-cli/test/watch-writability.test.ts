@@ -15,9 +15,12 @@ import { runWatch } from "../src/watch/index.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
 
+// `clear: true` DELIBERATELY: task 9 made birth SEAL by default (spec §0.5), and the write
+// doors do not seal until task 10 — so the fixtures below ask for the tv:1 regime they were
+// written against. Task 10 flips them as it teaches the doors to seal.
 const signedRecord = (held: string, keysRoot: string, name: string, founder: string): string => {
   const custody = custodyHandlers(held, { keysRoot });
-  const receipt = custody.birth(name, founder);
+  const receipt = custody.birth(name, founder, { clear: true });
   assert.ok(receipt.keyPath, "setup: custody.birth with a keysRoot signs by default");
   return join(held, `${name}.zettel`);
 };

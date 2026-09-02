@@ -74,8 +74,10 @@ test("the tracer: born app-held over MCP, edited over MCP, doorbell rings, expor
     port: 0,
   });
   try {
+    // `clear: true`: task 9 made birth SEAL by default (spec §0.5); this tracer's doors do not
+    // seal until task 10, so it stays on the tv:1 regime it was written against.
     // Birth, through the first caller.
-    await tool(origin, "zettel_create_record", { name: "notebook", seat: "cc/tracer" });
+    await tool(origin, "zettel_create_record", { name: "notebook", seat: "cc/tracer", clear: true });
 
     // The doorbell: hold the stream open BEFORE writing, then write, then hear it ring.
     const events = await fetch(`${origin}/notebook/events?as=cc/tracer-ear`);

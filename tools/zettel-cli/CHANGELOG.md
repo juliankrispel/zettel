@@ -10,6 +10,25 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.69.0
+
+- Records born at the host are **sealed**: their transactions and their `base.json` are
+  end-to-end encrypted, readable only by the seats holding a wrap for the epoch. The regime is a
+  birth property and can never be changed afterwards -- sealing an existing record means export
+  and re-create, the same law as signing.
+- `zettel_create_record` gains `clear: true`, the opt-out into a signed-but-readable record, and
+  its receipt now names the regime it produced (`sealed`, `clear` or `unsigned`).
+- `zettel_export_record` gains `clear: true`, which writes an UNSEALED copy: the base as
+  plaintext and each transaction as its readable shape with no signature. Its receipt says what
+  that artifact is -- "this export is plaintext: a reading, not a record; its signatures do not
+  verify and it cannot be re-shared or re-imported." A default export still carries the record's
+  own bytes, sealed ones included.
+- `zettel_share` takes no regime flag: it shares whatever the record was born under, and its
+  receipt now names that regime.
+- Exporting a sealed record no longer needs a key. The copy is proved by byte equality of every
+  file plus transaction count, so a host can export a record it holds but cannot read; a clear or
+  unsigned record is still proved by replaying both sides and comparing document digests.
+
 ## 0.68.0
 
 - The shelf has no header and no search row at rest. "← DOCUMENTS" and "Find a document" are gone:

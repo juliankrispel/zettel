@@ -52,6 +52,17 @@ const found = (ctx: McpCtx, name: unknown): McpRecordEntry => {
   if (hit === null) throw new Error(`no record named ${JSON.stringify(name)} on this shelf`);
   return hit;
 };
+
+/** An optional boolean argument. Absent is `false`; anything that is not a boolean is refused by
+ *  name rather than coerced — a caller who typed `"true"` meant something, and silently reading it
+ *  as truthy (or as false) would seal or unseal a record on a guess. */
+const asFlag = (args: Record<string, unknown>, key: string): boolean => {
+  const v = args[key];
+  if (v === undefined) return false;
+  if (typeof v !== "boolean") throw new Error(`${key} must be a boolean: {"${key}": true|false}`);
+  return v;
+};
+
 const asString = (args: Record<string, unknown>, key: string): string => {
   const v = args[key];
   if (typeof v !== "string" || v === "") throw new Error(`${key} is required: {"${key}": …}`);
@@ -360,18 +371,27 @@ export const zettelTools = (
   },
   {
     name: "zettel_create_record",
-    description: "Birth an app-held record. Refuses a name already on the shelf, either custody.",
+    description:
+      "Birth an app-held record. Records are born SEALED (spec §0.5): their content is " +
+      "end-to-end encrypted, and the regime is fixed at birth forever. `clear: true` opts out " +
+      "into a signed-but-readable record. Refuses a name already on the shelf, either custody. " +
+      "The receipt names the regime.",
     inputSchema: {
       type: "object",
-      properties: { name: { type: "string" }, seat: { type: "string", description: "the seat that owns the birth transaction, e.g. cc/my-session" } },
+      properties: {
+        name: { type: "string" },
+        seat: { type: "string", description: "the seat that owns the birth transaction, e.g. cc/my-session" },
+        clear: { type: "boolean", description: "opt OUT of sealing: born signed but readable. Cannot be changed later." },
+      },
       required: ["name", "seat"],
     },
     call: async (args, ctx) => {
       if (custody === null) throw new Error("this host holds no custody; it was started without a held root");
       const name = asString(args, "name");
       const seat = asString(args, "seat");
+      const clear = asFlag(args, "clear");
       if (ctx.resolveDir(name) !== null) throw new Error(`a record named ${JSON.stringify(name)} is already on this shelf`);
-      return JSON.stringify({ ...custody.birth(name, seat), custody: "held" });
+      return JSON.stringify({ ...custody.birth(name, seat, { clear }), custody: "held" });
     },
   },
   {
@@ -983,17 +1003,26 @@ export const zettelTools = (
   },
   {
     name: "zettel_export_record",
-    description: "Materialize an app-held record as a .zettel directory at dest. The held record stays live; the export is a snapshot.",
+    description:
+      "Materialize an app-held record as a .zettel directory at dest. The held record stays live; " +
+      "the export is a snapshot, carrying the record's own bytes (sealed ones included). " +
+      "`clear: true` writes an UNSEALED copy instead — a reading, not a record: its signatures do " +
+      "not verify and it cannot be re-shared or re-imported (spec §8.3).",
     inputSchema: {
       type: "object",
-      properties: { record: { type: "string" }, dest: { type: "string" } },
+      properties: {
+        record: { type: "string" },
+        dest: { type: "string" },
+        clear: { type: "boolean", description: "write the unsealed reading instead of the record's own bytes" },
+      },
       required: ["record", "dest"],
     },
     call: async (args, ctx) => {
       if (custody === null) throw new Error("this host holds no custody; it was started without a held root");
       const entry = found(ctx, args["record"]);
       if (entry.custody !== "held") throw new Error(`${entry.name} is not app-held; a file-backed record needs no export`);
-      return withLock(entry.dir, () => JSON.stringify(custody.exportTo(entry.dir, asString(args, "dest"))));
+      const clear = asFlag(args, "clear");
+      return withLock(entry.dir, () => JSON.stringify(custody.exportTo(entry.dir, asString(args, "dest"), { clear })));
     },
   },
   {
@@ -1113,7 +1142,7 @@ export const zettelTools = (
         if (cls.kind === "unsigned") throw new Error(unsignedShareRefusal);
         const founding = foundingTxnFile(txns);
         const recordId = recordIdOf(txns);
-        if (founding === null || recordId === null) {
+        if (cls.kind !== "signed" || founding === null || recordId === null) {
           // Case 2 (malformed-signed): a tampered/deleted birth. Unreachable while `cls.kind`
           // stayed "signed" all the way through this read (recordIdOf's founding lookup and
           // classifyRecord's own founding-file test are the identical `isFoundingSelfGrant`
@@ -1152,7 +1181,10 @@ export const zettelTools = (
         }
 
         const report = await syncOnce({ binding, client, keysRoot: identity.keysRoot, syncRoot: sync.syncRoot });
-        return JSON.stringify({ recordId, relay, pushed: report.pushed });
+        // A SHARE CARRIES THE REGIME THE RECORD WAS BORN UNDER (spec §0.5 ruling 5, §8.3): there
+        // is no flag here, because there is no choice here — the founding transaction settled it.
+        // The receipt names it so the caller learns what the relay is now holding.
+        return JSON.stringify({ recordId, relay, regime: cls.regime, pushed: report.pushed });
       });
     },
   },

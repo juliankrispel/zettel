@@ -7,6 +7,7 @@ import net, { type AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import {
   Client, classifyRecord, loadDoc, mintKeypair, rangeEnd, rangeStart, recordIdOf, signTxnFile,
+  PLAINTEXT_EXPORT_SENTENCE,
 } from "@zettel/collaboration";
 import { mentionedSeats, questionCardOf, readThreads } from "@zettel/marginalia";
 import { applyOp, attributesAt, doc as mkDoc, marker, pid, serialize, text } from "@zettel/model";
@@ -616,6 +617,13 @@ test("zettel_export_record: the inside-held-root containment refusal travels the
 // this task's brief names explicitly — every one of them stayed green (verified above this
 // section was added), never touching writeAtDoor's signing branch at all.
 
+// CLEAR, DELIBERATELY, UNTIL THE DOORS SEAL. Task 9 made `birth` seal by DEFAULT (spec §0.5),
+// but the write doors (`writeAtDoor`, `grantAtDoor`, `revokeAtDoor`, `acceptTxn`) do not seal
+// until task 10 — so every signed fixture from here down asks for `clear: true` and keeps
+// exercising exactly the tv:1 chain it was written to exercise. Task 10 flips them to sealed as
+// it teaches the doors; a fixture that silently became sealed here would instead prove that the
+// doors refuse regime-mismatched writes, which is a different test than the one written.
+
 /** A signed record: `custody.birth` (Ruling 1) mints the founding self-grant with `founder`'s
  *  own keystore key. Returns the tools/ctx/dir this section's tests share. */
 const signedRecord = (
@@ -625,8 +633,9 @@ const signedRecord = (
   const tools = zettelTools(custody, { keysRoot });
   const ctx = ctxOver(held);
   const dir = join(held, `${name}.zettel`);
-  const receipt = custody.birth(name, founder);
+  const receipt = custody.birth(name, founder, { clear: true });
   assert.ok(receipt.keyPath, "custody.birth with a keysRoot signs by default (Ruling 1)");
+  assert.equal(receipt.regime, "clear");
   return { tools, ctx, dir };
 };
 
@@ -906,7 +915,7 @@ test("zettel_list_records: signed and unsigned records on the same shelf report 
   const held = tmp("tools-grant-list-");
   const keysRoot = tmp("tools-grant-list-keys-");
   custodyHandlers(held).birth("plain", "cc/mcp");
-  custodyHandlers(held, { keysRoot }).birth("trust6", "julian");
+  custodyHandlers(held, { keysRoot }).birth("trust6", "julian", { clear: true });
 
   const tools = zettelTools(custodyHandlers(held, { keysRoot }), { keysRoot });
   const ctx = ctxOver(held);
@@ -1160,7 +1169,7 @@ test(
     const tools = zettelTools(custody, { keysRoot }, { syncRoot });
     const ctx = ctxOver(held);
 
-    custody.birth("shared", "julian");
+    custody.birth("shared", "julian", { clear: true });
     const dir = join(held, "shared.zettel");
     // Grow the record beyond its founding txn -- the founding itself lands via the relay's own
     // `create`, so this is the one file whose PUSH this test can actually observe.
@@ -1173,11 +1182,15 @@ test(
     const relay = await startRelay("tools-share-relay-");
     try {
       const receipt = JSON.parse(await toolNamed(tools, "zettel_share").call(
-        { record: "shared", relay: relay.origin }, ctx)) as { recordId: string; relay: string; pushed: string[] };
+        { record: "shared", relay: relay.origin }, ctx)) as
+        { recordId: string; relay: string; regime: string; pushed: string[] };
 
       const { txns } = readDir(dir);
       assert.equal(receipt.recordId, recordIdOf(txns));
       assert.equal(receipt.relay, relay.origin);
+      // A SHARE TAKES NO REGIME FLAG (spec §0.5 ruling 5): it carries whatever the record was born
+      // under, and says which. This fixture was born `clear: true`, and the receipt agrees.
+      assert.equal(receipt.regime, "clear");
       assert.deepEqual(receipt.pushed, [appended.name]);
 
       const bindings = listBindings(syncRoot);
@@ -1235,7 +1248,7 @@ test("zettel_share: sharing twice is idempotent -- same recordId, no duplicate b
   const custody = custodyHandlers(held, { keysRoot });
   const tools = zettelTools(custody, { keysRoot }, { syncRoot });
   const ctx = ctxOver(held);
-  custody.birth("dup", "julian");
+  custody.birth("dup", "julian", { clear: true });
 
   const relay = await startRelay("tools-share-dup-relay-");
   try {
@@ -1267,7 +1280,7 @@ test(
     const custody = custodyHandlers(held, { keysRoot });
     const tools = zettelTools(custody, { keysRoot }, { syncRoot });
     const ctx = ctxOver(held);
-    custody.birth("elsewhere", "julian");
+    custody.birth("elsewhere", "julian", { clear: true });
 
     const relayA = await startRelay("tools-share-elsewhere-relay-a-");
     const relayB = await startRelay("tools-share-elsewhere-relay-b-");
@@ -1325,7 +1338,7 @@ test("zettel_share: a dead relay surfaces a named error (operation + origin), ne
   const custody = custodyHandlers(held, { keysRoot });
   const tools = zettelTools(custody, { keysRoot }, { syncRoot });
   const ctx = ctxOver(held);
-  custody.birth("dead", "julian");
+  custody.birth("dead", "julian", { clear: true });
 
   const port = await closedPort();
   const deadOrigin = `http://127.0.0.1:${port}`;
@@ -1417,7 +1430,7 @@ test(
       });
       stop = stopServe;
 
-      const birthReceipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "shared3", seat: "julian" })) as
+      const birthReceipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "shared3", seat: "julian", clear: true })) as
         { name: string; custody: string };
       assert.equal(birthReceipt.custody, "held");
       recordDir = join(heldRoot, "shared3.zettel");
@@ -1468,7 +1481,7 @@ test(
     const tools = zettelTools(custody, { keysRoot }, { syncRoot });
     const ctx = ctxOver(held);
 
-    custody.birth("pushed", "julian");
+    custody.birth("pushed", "julian", { clear: true });
     const dir = join(held, "pushed.zettel");
     await toolNamed(tools, "zettel_grant").call({ record: "pushed", seat: "julian", grantee: "nik" }, ctx);
 
@@ -1576,7 +1589,7 @@ test(
     try {
       hostA = await rootsA.open({});
 
-      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "shared6", seat: "julian" })) as
+      const createReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_create_record", { name: "shared6", seat: "julian", clear: true })) as
         { name: string; custody: string };
       assert.equal(createReceipt.custody, "held");
 
@@ -1773,7 +1786,7 @@ test(
     let hostB: FixWaveHost | null = null;
     try {
       hostA = await openFixWaveHost("tools-c1-a-");
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian" });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "c1rec", seat: "julian", clear: true });
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "c1rec", relay: relay.origin })) as
         { recordId: string };
       const recordId = shareReceipt.recordId;
@@ -1855,7 +1868,7 @@ test(
       hostA = await openFixWaveHost("tools-i1a-a-", {
         onSyncDone: (dir, report) => { if (dir === dirA) { lastPushed = report.pushed; watcher.onSyncDone(); } },
       });
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1arec", seat: "julian" });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1arec", seat: "julian", clear: true });
       dirA = join(hostA.heldRoot, "i1arec.zettel");
       const shareReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_share", { record: "i1arec", relay: relay.origin })) as
         { recordId: string };
@@ -1902,7 +1915,7 @@ test(
       // A SHORT poll -- this is what proves the timer, not the 3s production default, which a
       // test would otherwise just get lucky waiting past.
       hostA = await openFixWaveHost("tools-i1b-a-", { countersignPollMs: 50 });
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1brec", seat: "julian" });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i1brec", seat: "julian", clear: true });
       await mcpTool(hostA.origin, "zettel_share", { record: "i1brec", relay: relay.origin });
       const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i1brec", seat: "nik" })) as
         { blob: string };
@@ -1949,7 +1962,7 @@ test(
     let hostB: FixWaveHost | null = null;
     try {
       hostA = await openFixWaveHost("tools-i3-a-");
-      await mcpTool(hostA.origin, "zettel_create_record", { name: "i3rec", seat: "julian" });
+      await mcpTool(hostA.origin, "zettel_create_record", { name: "i3rec", seat: "julian", clear: true });
       await mcpTool(hostA.origin, "zettel_share", { record: "i3rec", relay: relay.origin });
       const inviteReceipt = JSON.parse(await mcpTool(hostA.origin, "zettel_invite", { record: "i3rec", seat: "nik" })) as
         { blob: string };
@@ -2646,4 +2659,67 @@ test("renudge: SEAT_BEARING_TOOLS is exhaustive -- every real tool declaring a '
   // EXCLUDED_SEAT_TOOLS (matching no real tool name) can't silently launder an unclassified tool
   // past the loop above.
   assert.deepEqual(Object.keys(EXCLUDED_SEAT_TOOLS).sort(), ["zettel_create_record", "zettel_invite"]);
+});
+
+// ── Task 9: the regime is a birth flag, and a plaintext export says what it is (spec §0.5, §8.3) ─
+
+test("zettel_create_record: sealed by default, `clear: true` opts out, and the receipt names the regime", async () => {
+  const held = tmp("tools-regime-");
+  const keysRoot = tmp("tools-regime-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot });
+  const ctx = ctxOver(held);
+
+  const sealed = JSON.parse(await toolNamed(tools, "zettel_create_record").call(
+    { name: "sealed", seat: "julian" }, ctx)) as { regime: string; custody: string };
+  assert.equal(sealed.regime, "sealed");
+  assert.equal(sealed.custody, "held");
+  assert.equal(
+    (JSON.parse(readDir(join(held, "sealed.zettel")).txns[0]!.json) as { tv: unknown }).tv, 2,
+    "the receipt's word matches the bytes on disk",
+  );
+
+  const clear = JSON.parse(await toolNamed(tools, "zettel_create_record").call(
+    { name: "readable", seat: "julian", clear: true }, ctx)) as { regime: string };
+  assert.equal(clear.regime, "clear");
+  assert.equal((JSON.parse(readDir(join(held, "readable.zettel")).txns[0]!.json) as { tv: unknown }).tv, 1);
+
+  // A host with no keystore births unsigned, and says so rather than claiming a regime it has no
+  // key to produce.
+  const plainHeld = tmp("tools-regime-plain-");
+  const plain = JSON.parse(await toolNamed(zettelTools(custodyHandlers(plainHeld)), "zettel_create_record").call(
+    { name: "plain", seat: "cc/mcp" }, ctxOver(plainHeld))) as { regime: string };
+  assert.equal(plain.regime, "unsigned");
+
+  // A regime is forever, so the flag is never guessed at: a non-boolean refuses by name.
+  await assert.rejects(
+    toolNamed(tools, "zettel_create_record").call({ name: "guessed", seat: "julian", clear: "yes" }, ctx),
+    /clear must be a boolean/,
+  );
+  assert.ok(!existsSync(join(held, "guessed.zettel")), "the refused flag birthed nothing");
+});
+
+test("zettel_export_record: `clear: true` writes the reading and says so; the default writes the record", async () => {
+  const held = tmp("tools-export-clear-");
+  const keysRoot = tmp("tools-export-clear-keys-");
+  const custody = custodyHandlers(held, { keysRoot });
+  const tools = zettelTools(custody, { keysRoot });
+  const ctx = ctxOver(held);
+  await toolNamed(tools, "zettel_create_record").call({ name: "thesis", seat: "julian" }, ctx);
+
+  const plainDest = join(tmp("tools-export-clear-dest-"), "thesis.zettel");
+  const reading = JSON.parse(await toolNamed(tools, "zettel_export_record").call(
+    { record: "thesis", dest: plainDest, clear: true }, ctx)) as { plaintext?: true; note?: string };
+  assert.equal(reading.plaintext, true);
+  assert.equal(reading.note, PLAINTEXT_EXPORT_SENTENCE, "the sentence travels the wire, verbatim");
+  const exported = readDir(plainDest);
+  assert.equal((JSON.parse(exported.txns[0]!.json) as { tv: unknown }).tv, 1);
+  assert.notEqual(classifyRecord(exported.txns).kind, "signed", "a reading is not a chain");
+
+  const sealedDest = join(tmp("tools-export-sealed-dest-"), "thesis.zettel");
+  const snapshot = JSON.parse(await toolNamed(tools, "zettel_export_record").call(
+    { record: "thesis", dest: sealedDest }, ctx)) as { plaintext?: true; note?: string };
+  assert.equal(snapshot.plaintext, undefined);
+  assert.equal(snapshot.note, undefined);
+  assert.deepEqual(readDir(sealedDest).txns, readDir(join(held, "thesis.zettel")).txns, "sealed bytes, verbatim");
 });

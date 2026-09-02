@@ -504,7 +504,9 @@ test(
       });
       stopA = stopServeA;
 
-      const birthReceipt = JSON.parse(await tool(originA, "zettel_create_record", { name: "notebook", seat: "julian" })) as
+      // `clear: true`: task 9 made birth SEAL by default (spec §0.5); the write doors seal in
+      // task 10, so this scene stays on the tv:1 regime it was written against until then.
+      const birthReceipt = JSON.parse(await tool(originA, "zettel_create_record", { name: "notebook", seat: "julian", clear: true })) as
         { name: string; custody: string };
       assert.equal(birthReceipt.custody, "held");
       const nbDirA = join(heldRootA, "notebook.zettel");

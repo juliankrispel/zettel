@@ -13,12 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
 import {
-  Client, classifyRecord, mintEpochKey, mintRecordSalt, sealBase, sealContent, sealedHalfOf,
-  signSealedTxnFile, signTxnFile, txnFromJson, wrapEpochKey,
-  type RecordClass, type TxnFile, type Wrap,
+  Client, classifyRecord, mintEpochKey, mintRecordSalt, parseAnyTxn, sealBase, sealContent,
+  sealedHalfOf, signSealedTxnFile, signTxnFile, txnFromJson, wrapEpochKey,
+  type RecordClass, type TxnEnvelopeV2, type TxnFile, type Wrap,
 } from "@zettel/collaboration";
 import { keyFor } from "../src/keystore.ts";
-import { heldEpochsFor, seatsWithKeys, unsealerFor } from "../src/epoch-keys.ts";
+import { heldEpochsFor, seatsWithKeys, unsealerFor, viewFor, viewsOf } from "../src/epoch-keys.ts";
 
 const tmp = (label: string): string => realpathSync(mkdtempSync(join(tmpdir(), label)));
 const BASE = serialize(emptyDocOf());
@@ -80,9 +80,12 @@ const sealedRecord = (opts: { readonly wrapFounderTo?: string } = {}) => {
     sealOne(clear[1]!),
   ];
 
-  const dirOf = (label: string): string => {
+  // `baseJson` is a parameter so one test can seal a NON-EMPTY base: a reader that cannot unseal
+  // the base sees the empty document, and against a base that was empty anyway that rendering is
+  // indistinguishable from a successful unseal.
+  const dirOf = (label: string, baseJson: string = BASE): string => {
     const dir = tmp(label);
-    writeFileSync(join(dir, "base.json"), sealBase({ epochKey, recordSalt: salt, epochName, baseJson: BASE }), "utf8");
+    writeFileSync(join(dir, "base.json"), sealBase({ epochKey, recordSalt: salt, epochName, baseJson }), "utf8");
     mkdirSync(join(dir, "txns"), { recursive: true });
     for (const f of txns) writeFileSync(join(dir, "txns", f.name), f.json, "utf8");
     return dir;
@@ -220,4 +223,97 @@ test("the unsealer's reader id fingerprints the reading identity, not the record
   const two = unsealerFor(r.txns, other);
   assert.notEqual(two, null);
   assert.notEqual(two!.reader, one.reader);
+});
+
+// ---- unsealed views (spec §8.4, task 9 ruling 1) ----------------------------------------------
+//
+// A VIEW IS NOT A RECORD. `viewFor`/`viewsOf` produce the `tv:1`-SHAPED bytes a browser (§8.4) and
+// a plaintext export (§8.3) read: `sig` omitted, because the signature covers the CIPHERTEXT and
+// could never verify over the plaintext. Tasks 10 and 12 consume both; they are gated here.
+
+// A base with actual content, so "the reader could not unseal the base" is distinguishable from
+// "the base unsealed, and it was empty" — against `BASE` those two produce the same bytes.
+const richBase = (): string => {
+  const c = new Client("julian", BASE);
+  c.append("a base with content in it", "test/epoch-keys", 0);
+  return serialize(c.doc);
+};
+
+test("a view is the tv:1 shape without a sig, and its ops are the sealed file's plaintext", () => {
+  const r = sealedRecord();
+  const rich = richBase();
+  const dir = r.dirOf("zettel-views-", rich);
+  const views = viewsOf(dir, r.keysRoot);
+  assert.notEqual(views, null);
+  assert.equal(views!.baseJson, rich, "the base is served as its plaintext");
+  assert.equal(views!.txns.length, r.txns.length);
+
+  const second = views!.txns.find((t) => t.name === r.txns[1]!.name)!;
+  const env = parseAnyTxn(second.json);
+  assert.equal(env.tv, 1, "a view parses as tv:1");
+  if (env.tv !== 1) throw new Error("unreachable");
+  assert.equal(env.sig, undefined, "a view carries no signature — it would not verify");
+  assert.equal(env.key, (JSON.parse(r.txns[1]!.json) as { key: string }).key, "the clear identity fields carry through");
+  const clear = txnFromJson(r.clear[1]!.json);
+  assert.deepEqual(env.ops, clear.ops, "the ops ARE the plaintext");
+  assert.deepEqual(env.meta, clear.meta);
+
+  // The founding view keeps the grant it carried in the clear.
+  const first = parseAnyTxn(views!.txns.find((t) => t.name === r.txns[0]!.name)!.json);
+  if (first.tv !== 1) throw new Error("expected tv:1");
+  assert.equal(first.grant!.seat, r.founder);
+});
+
+test("a file sealed to others views as `ops: []` with `meta.origin: \"sealed\"`, and so does its base", () => {
+  const r = sealedRecord();
+  const readerKeys = tmp("zettel-views-reader-");
+  const grant = r.grantUnwrapped("cc/reader", readerKeys);
+  const rich = richBase();
+  const dir = r.dirOf("zettel-views-others-", rich);
+  writeFileSync(join(dir, "txns", grant.name), grant.json, "utf8");
+
+  // cc/reader is a member, holds its own signing key, and holds no wrap for epoch zero.
+  const views = viewsOf(dir, readerKeys);
+  assert.notEqual(views, null, "a member with a key gets a reading, even when every file is absent");
+  assert.notEqual(views!.baseJson, rich, "the base did NOT unseal");
+  assert.equal(views!.baseJson, BASE, "a base sealed to this reader views as the empty document");
+  assert.equal(views!.txns.length, 3);
+  for (const v of views!.txns) {
+    const env = parseAnyTxn(v.json);
+    if (env.tv !== 1) throw new Error("expected tv:1");
+    assert.deepEqual(env.ops, [], `${v.name} is sealed to this reader`);
+    assert.equal(env.meta.origin, "sealed");
+    assert.equal(env.meta.agent, r.founder);
+    assert.equal(env.meta.message, r.epochName, "the epoch name rides in the marker");
+  }
+});
+
+test("viewsOf refuses (null) with no member key, and hands back a clear record's bytes verbatim", () => {
+  const r = sealedRecord();
+  const dir = r.dirOf("zettel-views-null-");
+  assert.equal(viewsOf(dir, tmp("zettel-views-nokeys-")), null);
+
+  // An UNSIGNED record: nothing to unseal, so the bytes ARE the view.
+  const plain = tmp("zettel-views-clear-");
+  writeFileSync(join(plain, "base.json"), BASE, "utf8");
+  mkdirSync(join(plain, "txns"), { recursive: true });
+  for (const f of r.clear) writeFileSync(join(plain, "txns", f.name), f.json, "utf8");
+  const asIs = viewsOf(plain, r.keysRoot);
+  assert.notEqual(asIs, null);
+  assert.equal(asIs!.baseJson, BASE);
+  assert.deepEqual([...asIs!.txns].sort((a, b) => a.name.localeCompare(b.name)), [...r.clear].sort((a, b) => a.name.localeCompare(b.name)), "verbatim, byte for byte");
+});
+
+test("viewFor is the one-file form: held opens, unheld is the named absence", () => {
+  const r = sealedRecord();
+  const env = JSON.parse(r.txns[1]!.json) as TxnEnvelopeV2;
+  const ring = heldEpochsFor(r.txns, r.founder, r.keysRoot);
+  const opened = parseAnyTxn(viewFor(env, r.txns[1]!.name, ring, r.salt));
+  if (opened.tv !== 1) throw new Error("expected tv:1");
+  assert.deepEqual(opened.ops, txnFromJson(r.clear[1]!.json).ops);
+
+  const absent = parseAnyTxn(viewFor(env, r.txns[1]!.name, new Map(), r.salt));
+  if (absent.tv !== 1) throw new Error("expected tv:1");
+  assert.deepEqual(absent.ops, []);
+  assert.equal(absent.meta.origin, "sealed");
 });

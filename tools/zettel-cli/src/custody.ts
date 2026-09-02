@@ -3,12 +3,17 @@ import { basename, dirname, join, resolve as resolvePath, sep } from "node:path"
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, serialize } from "@zettel/model";
-import { Client, docDigest, signTxnFile } from "@zettel/collaboration";
+import {
+  Client, classifyRecord, clearEnvelopeOf, docDigest, mintEpochKey, mintRecordSalt, noKeyToReadSentence,
+  parseAnyTxn, sealBase, sealContent, sealedHalfOf, signSealedTxnFile, signTxnFile, wrapEpochKey,
+  PLAINTEXT_EXPORT_SENTENCE, type TxnFile,
+} from "@zettel/collaboration";
 import { isMintableSeat, seatRefusal } from "@zettel/collaboration/src/seat-grammar.ts";
-import { writeTxn } from "./doc-io.ts";
+import { readDir, writeTxn } from "./doc-io.ts";
 import { readRecord } from "./read-record.ts";
 import { recordDirName } from "./shelf.ts";
 import { keyFor } from "./keystore.ts";
+import { viewsOf } from "./epoch-keys.ts";
 
 // CUSTODY IS LOCATION-AND-DOOR, NOT FORMAT (spec §3). A held record is the same
 // base.json + txns/ directory every record is — it just lives under the host's
@@ -16,19 +21,40 @@ import { keyFor } from "./keystore.ts";
 // reuses cmdInit's exact kernel path (serialize(doc()), Client.birth, writeTxn),
 // and export is nearly the identity function: copy, then PROVE the copy.
 
+// SEALED IS A BIRTH PROPERTY, AND THE DEFAULT (spec §0.5 ruling 5, §2.5). Three regimes, fixed
+// forever by the founding transaction's `tv`, and named in the receipt because a caller cannot
+// read it back off a record they have not read: `sealed` (tv:2), `clear` (tv:1, signed but in the
+// clear), `unsigned` (tv:0). There is no verb that changes one into another — sealing an existing
+// clear record means export and re-create, the same law as signing.
+export type BirthRegime = "sealed" | "clear" | "unsigned";
+//
 // `keyPath`/`keyNote` are present only for a SIGNED birth (spec §5) — the key-loss sentence,
 // named at birth so a caller can surface it where the user will actually read it: "your key
 // lives at <path>; if you lose it and you're the only member, this record becomes read-only."
 export interface BirthReceipt {
   readonly name: string;
+  readonly regime: BirthRegime;
   readonly keyPath?: string;
   readonly keyNote?: string;
 }
-export interface ExportReceipt { readonly dest: string; readonly txns: number; readonly digest: string }
+// `plaintext`/`note` ride ONLY on an export that actually unsealed something (spec §8.3): the
+// sentence is a warning about what the artifact is, and printing it over a copy of a clear
+// record's own bytes would be a warning about nothing.
+export interface ExportReceipt {
+  readonly dest: string;
+  readonly txns: number;
+  readonly digest: string;
+  readonly plaintext?: true;
+  readonly note?: string;
+}
 export interface CustodyHandlers {
   readonly heldRoot: string;
-  readonly birth: (name: string, seat: string, birthOpts?: { readonly unsigned?: boolean }) => BirthReceipt;
-  readonly exportTo: (dir: string, dest: string) => ExportReceipt;
+  readonly birth: (
+    name: string,
+    seat: string,
+    birthOpts?: { readonly unsigned?: boolean; readonly clear?: boolean },
+  ) => BirthReceipt;
+  readonly exportTo: (dir: string, dest: string, exportOpts?: { readonly clear?: boolean }) => ExportReceipt;
 }
 
 /** `$XDG_DATA_HOME/zettel/held`, else `~/.local/share/zettel/held` — data, not state:
@@ -42,17 +68,48 @@ export const defaultHeldRoot = (env: NodeJS.ProcessEnv = process.env): string =>
 const digestOf = (json: string): string =>
   "sha256:" + createHash("sha256").update(json).digest("hex").slice(0, 16);
 
-// `opts.keysRoot` (spec §5, controller Ruling 1): when present, `birth` signs by default —
-// mint the tv:0 birth exactly as today, then sign it with the seat's keystore key as the
-// founding self-grant, and write the SIGNED form. Every caller that passes no `opts` (every
-// caller as of this commit — serve wiring lands in a later task) births tv:0 byte-identical to
-// today: signing is opt-IN via `keysRoot`, not a default this task flips underneath existing
-// callers. `birthOpts.unsigned` is the escape hatch for a caller that HAS a `keysRoot` but wants
-// today's shape anyway (tests, or a deliberately-unsigned record).
+type Bytes = { readonly baseJson: string; readonly txns: readonly TxnFile[] };
+const byName = (txns: readonly TxnFile[]): readonly TxnFile[] =>
+  [...txns].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+// A REPLICA IDENTITY THAT NEEDS NO KEY: the digest of the bytes themselves, base first, then every
+// transaction as name-then-content in name order. `readDir` walks the directory, and a walk's
+// order is the filesystem's business, so the sort is what makes this a function of the SET.
+const bytesDigest = (r: Bytes): string => {
+  const h = createHash("sha256");
+  h.update(r.baseJson);
+  for (const f of byName(r.txns)) h.update(`\u0000${f.name}\u0000${f.json}`);
+  return "sha256:" + h.digest("hex").slice(0, 16);
+};
+
+/** The first way `copy` differs from `held`, named — or `null` when the bytes are identical. */
+const bytesMismatch = (held: Bytes, copy: Bytes): string | null => {
+  if (held.baseJson !== copy.baseJson) return "base.json differs";
+  if (held.txns.length !== copy.txns.length)
+    return `held txns=${held.txns.length}, copy txns=${copy.txns.length}`;
+  const a = byName(held.txns);
+  const b = byName(copy.txns);
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]!.name !== b[i]!.name) return `${a[i]!.name} is missing from the copy`;
+    if (a[i]!.json !== b[i]!.json) return `${a[i]!.name} differs`;
+  }
+  return null;
+};
+
+// `opts.keysRoot` (spec §5, controller Ruling 1): when present, `birth` signs — and, since this
+// task, SEALS by default (spec §0.5 ruling 5). Signing and sealing are both opt-IN via
+// `keysRoot`: a caller that passes no `opts` still births tv:0, byte-identical to before.
+// The two escape hatches are ordered, and `unsigned` wins: `birthOpts.unsigned` births tv:0 and
+// never touches the keystore at all; `birthOpts.clear` births the tv:1 signed-but-clear record
+// (the shape task 5 shipped) for a caller that wants a chain without ciphertext.
 export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: string }): CustodyHandlers => {
   mkdirSync(heldRoot, { recursive: true });
 
-  const birth = (typed: string, seat: string, birthOpts?: { readonly unsigned?: boolean }): BirthReceipt => {
+  const birth = (
+    typed: string,
+    seat: string,
+    birthOpts?: { readonly unsigned?: boolean; readonly clear?: boolean },
+  ): BirthReceipt => {
     // A held record's name is a single segment: it is a shelf NAME, never a path (ADR 024).
     if (typed.includes("/") || typed.includes("\\")) {
       throw new Error(`a held record's name is a single segment; ${JSON.stringify(typed)} is not`);
@@ -81,36 +138,75 @@ export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: s
       throw new Error(`a held record's name is a single segment inside the held root; ${JSON.stringify(typed)} is not`);
     }
     if (existsSync(dir)) throw new Error(`a held record already lives at ${basename(dir)}`);
+    const regime: BirthRegime = opts?.keysRoot === undefined || birthOpts?.unsigned === true
+      ? "unsigned"
+      : birthOpts?.clear === true ? "clear" : "sealed";
     const base = serialize(emptyDocOf());
+    const name = basename(dir, ".zettel");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "base.json"), base);
+    // MINT BEFORE WRITING ANYTHING. A sealed record's base is sealed under EPOCH ZERO, whose name
+    // is the founding transaction's own file name (spec §4.1) — so the birth must be minted in
+    // memory before `base.json` can be written at all. The ORDER on disk is unchanged and stays
+    // deliberate: base.json first, the founding transaction second, because `writeTxn` reads the
+    // directory it is writing into.
     const client = new Client(seat, base);
     // time=0: birth has no meaningful wall-time claim — same choice cmdInit makes.
     const minted = client.birth("host/records", 0);
-    const signBirth = opts?.keysRoot !== undefined && birthOpts?.unsigned !== true;
-    if (!signBirth) {
+    if (regime === "unsigned") {
+      writeFileSync(join(dir, "base.json"), base);
       writeTxn(dir, minted);
-      return { name: basename(dir, ".zettel") };
+      return { name, regime };
     }
-    // Signed birth (spec §5): the founding self-grant is the seat granting ITSELF its own
-    // keystore key — `isFoundingSelfGrant` (identity.ts) requires exactly this shape.
     const seatKey = keyFor(seat, opts!.keysRoot!);
-    const signed = signTxnFile(
-      minted,
-      { key: seatKey.publicKey, grant: { seat, keys: [seatKey.publicKey] } },
+    const keyNote =
+      `your key lives at ${seatKey.path}; if you lose it and you're the only member, ` +
+      "this record becomes read-only.";
+    if (regime === "clear") {
+      // Signed birth (spec §5): the founding self-grant is the seat granting ITSELF its own
+      // keystore key — `isFoundingSelfGrant` (identity.ts) requires exactly this shape.
+      writeFileSync(join(dir, "base.json"), base);
+      writeTxn(dir, signTxnFile(
+        minted,
+        { key: seatKey.publicKey, grant: { seat, keys: [seatKey.publicKey] } },
+        seatKey.privateKeyPem,
+      ));
+      return { name, regime, keyPath: seatKey.path, keyNote };
+    }
+    // SEALED BIRTH (spec §4.2's founding row). The founding transaction carries everything nothing
+    // else in the record can supply: the founder's box key in the clear (so a member exists who
+    // can be wrapped), the record salt every derivation binds to, and epoch zero — no parents,
+    // named by this very file, wrapped to the founder. `isFoundingSelfGrant` refuses a tv:2 first
+    // file missing any of them, and the record then reads as a tampered birth rather than as a
+    // sealed record nobody holds a key to.
+    const epochName = minted.name;
+    const recordSalt = mintRecordSalt();
+    const epochKey = mintEpochKey();
+    const env = clearEnvelopeOf(parseAnyTxn(minted.json));
+    const enc = sealContent({
+      epochKey, recordSalt, epochName, fileName: minted.name,
+      plaintext: sealedHalfOf({ meta: env.meta, ops: env.ops }),
+    });
+    const wrap = wrapEpochKey({
+      epochKey, recordSalt, epochName,
+      granterSeat: seat, granteeSeat: seat, granteeBox: seatKey.box.publicKey,
+    });
+    // The base is sealed under epoch zero too (spec §6) — one form everywhere, so a host, a relay
+    // and an export all hold the same bytes and no reader special-cases an empty base.
+    writeFileSync(join(dir, "base.json"), sealBase({ epochKey, recordSalt, epochName, baseJson: base }));
+    writeTxn(dir, signSealedTxnFile(
+      { name: minted.name, sealed: { epoch: epochName, enc } },
+      {
+        agent: env.agent, range: env.range, seq: env.seq, key: seatKey.publicKey,
+        grant: { seat, keys: [seatKey.publicKey], box: seatKey.box.publicKey },
+        mint: { parents: [], salt: recordSalt },
+        wraps: [wrap],
+      },
       seatKey.privateKeyPem,
-    );
-    writeTxn(dir, signed);
-    return {
-      name: basename(dir, ".zettel"),
-      keyPath: seatKey.path,
-      keyNote:
-        `your key lives at ${seatKey.path}; if you lose it and you're the only member, ` +
-        "this record becomes read-only.",
-    };
+    ));
+    return { name, regime, keyPath: seatKey.path, keyNote };
   };
 
-  const exportTo = (dir: string, dest: string): ExportReceipt => {
+  const exportTo = (dir: string, dest: string, exportOpts?: { readonly clear?: boolean }): ExportReceipt => {
     // CONTAINMENT, BOTH FORMS (deferred minor from the export review): a dest that resolves
     // inside the held root would misfile the copy as though it were held custody rather than a
     // caller's own snapshot, and a dest inside ANY existing record's directory -- most acutely
@@ -137,26 +233,91 @@ export const custodyHandlers = (heldRoot: string, opts?: { readonly keysRoot?: s
       if (parent === probe) break; // reached the filesystem root
     }
     if (existsSync(dest)) throw new Error(`export: ${dest} already exists; export refuses to overwrite`);
+
+    const held = readDir(dir);
+    const cls = classifyRecord(held.txns);
+    const sealed = cls.kind === "signed" && cls.regime === "sealed";
+
+    // A PLAINTEXT EXPORT IS A READING, NOT A RECORD (spec §8.3). It is written from the unsealed
+    // VIEWS, not copied: base as plaintext, each transaction as its `tv:1` shape with no `sig`.
+    // Signatures cover the ciphertext, so an unsealed copy's signatures cannot verify — and the
+    // receipt says so, in the spec's own words, rather than leaving a reader to discover it.
+    // `clear: true` over a record that was never sealed unseals nothing, so it is just an export:
+    // same bytes, same proof, and NO claim about a reading (there was none to make).
+    if (exportOpts?.clear === true && sealed) {
+      const views = opts?.keysRoot === undefined ? null : viewsOf(dir, opts.keysRoot);
+      if (views === null) throw new Error(noKeyToReadSentence(dir));
+      mkdirSync(dest, { recursive: true });
+      writeFileSync(join(dest, "base.json"), views.baseJson);
+      for (const f of views.txns) {
+        const target = join(dest, "txns", f.name);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, f.json);
+      }
+      // PROVE THE READING. A digest proof is unavailable by construction here — the artifact is
+      // not a record, so there is no chain to replay it through — so the proof is what a reading
+      // can actually promise: every file on disk parses as a transaction, and none went missing.
+      const copy = readDir(dest);
+      for (const f of copy.txns) {
+        try {
+          parseAnyTxn(f.json);
+        } catch (e) {
+          throw new Error(
+            `export: the plaintext copy at ${dest} holds a file that is not a transaction ` +
+            `(${f.name}: ${(e as Error).message}); the copy is preserved for diagnosis`,
+          );
+        }
+      }
+      if (copy.txns.length !== held.txns.length) {
+        throw new Error(
+          `export: the plaintext copy at ${dest} does not match the held record ` +
+          `(held txns=${held.txns.length}, copy txns=${copy.txns.length}); ` +
+          "the copy is preserved for diagnosis",
+        );
+      }
+      return {
+        dest, txns: copy.txns.length, digest: bytesDigest(copy),
+        plaintext: true, note: PLAINTEXT_EXPORT_SENTENCE,
+      };
+    }
+
     cpSync(dir, dest, { recursive: true });
-    // PROVE THE COPY, both levels: digest equality (the convergence check, ADR 015)
-    // AND txn-count equality (a digest cannot see a file the walk missed).
-    // Both halves through the one reader (spec §8.1): a sealed record's copy is proved by
-    // comparing the two READINGS, which means both sides must unseal -- and a host that cannot
-    // unseal the record it holds refuses here by name rather than "proving" a copy by comparing
-    // two ciphertexts it cannot read.
-    const held = readRecord(dir, { keysRoot: opts?.keysRoot });
-    const copy = readRecord(dest, { keysRoot: opts?.keysRoot });
-    const heldDigest = digestOf(docDigest(held.doc));
-    const copyDigest = digestOf(docDigest(copy.doc));
-    if (copyDigest !== heldDigest || copy.txns.length !== held.txns.length) {
-      // The failed copy is PRESERVED — it is evidence, and records are cheap.
+    // PROVE THE COPY, both levels: identity equality AND txn-count equality (an identity cannot
+    // see a file the walk missed).
+    //
+    // WHICH identity depends on what the copy is. For a CLEAR or UNSIGNED record it is the
+    // convergence check (ADR 015): both sides are replayed and their document digests compared,
+    // which catches a copy that lands the same files in a state that reads differently.
+    //
+    // For a SEALED record it is BYTE equality of every file, and that is deliberate: a digest
+    // proof would have to unseal both sides, so a host holding a record it has no key for could
+    // not export it at all — and custody is location, not readership. Byte equality proves
+    // strictly more about a sealed copy anyway (the ciphertext IS the record, ADR 027's fixed
+    // point), and it needs no key to prove it.
+    if (sealed) {
+      const copy = readDir(dest);
+      const mismatch = bytesMismatch(held, copy);
+      if (mismatch !== null) {
+        // The failed copy is PRESERVED — it is evidence, and records are cheap.
+        throw new Error(
+          `export: the copy at ${dest} does not match the held record (${mismatch}); ` +
+          "the copy is preserved for diagnosis",
+        );
+      }
+      return { dest, txns: copy.txns.length, digest: bytesDigest(copy) };
+    }
+    const heldRead = readRecord(dir, { keysRoot: opts?.keysRoot });
+    const copyRead = readRecord(dest, { keysRoot: opts?.keysRoot });
+    const heldDigest = digestOf(docDigest(heldRead.doc));
+    const copyDigest = digestOf(docDigest(copyRead.doc));
+    if (copyDigest !== heldDigest || copyRead.txns.length !== heldRead.txns.length) {
       throw new Error(
         `export: the copy at ${dest} does not match the held record ` +
-        `(held txns=${held.txns.length} ${heldDigest}, copy txns=${copy.txns.length} ${copyDigest}); ` +
+        `(held txns=${heldRead.txns.length} ${heldDigest}, copy txns=${copyRead.txns.length} ${copyDigest}); ` +
         `the copy is preserved for diagnosis`,
       );
     }
-    return { dest, txns: copy.txns.length, digest: copyDigest };
+    return { dest, txns: copyRead.txns.length, digest: copyDigest };
   };
 
   return { heldRoot, birth, exportTo };

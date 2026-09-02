@@ -150,11 +150,13 @@ test(
         onSyncDone: () => { watcher.poke(); },
       });
 
+      // `clear: true`: task 9 made birth SEAL by default (spec §0.5); the write doors seal in
+      // task 10, so this scene stays on the tv:1 regime it was written against until then.
       // BIRTH (signed by default -- `keysRoot` is configured) AND SHARE. Birth itself never
       // rings `onLanded` (`custody.ts`'s `birth` calls `writeTxn` directly, not `writeAtDoor`),
       // and `zettel_share` only pushes what ALREADY landed locally -- neither step should add to
       // `landed` at all, which the assertions below (exact provenance match) would catch if wrong.
-      const birthReceipt = JSON.parse(await mcpTool(host.origin, "zettel_create_record", { name: "dispatch", seat: "julian" })) as
+      const birthReceipt = JSON.parse(await mcpTool(host.origin, "zettel_create_record", { name: "dispatch", seat: "julian", clear: true })) as
         { readonly custody: string };
       assert.equal(birthReceipt.custody, "held");
       const dir = join(heldRoot, "dispatch.zettel");
@@ -347,7 +349,7 @@ const bootDispatchHost = async (
  *  THIS HOST (the default `zettel_grant` key is `keyFor(grantee, keysRoot)`), and returns the
  *  record's directory. */
 const birthAndGrant = async (origin: string, heldRoot: string, grantees: readonly string[]): Promise<string> => {
-  const receipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "dispatch", seat: "julian" })) as
+  const receipt = JSON.parse(await mcpTool(origin, "zettel_create_record", { name: "dispatch", seat: "julian", clear: true })) as
     { readonly custody: string };
   assert.equal(receipt.custody, "held");
   for (const grantee of grantees) {
