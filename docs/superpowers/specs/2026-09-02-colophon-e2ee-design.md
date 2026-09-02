@@ -18,8 +18,11 @@ app is **Colophon**; "Kasten" in earlier specs is the retired name for the same 
 4. **Design both riders, build neither yet.** Packs and newcomer snapshots are specified (§9) and
    their envelope slots reserved; this slice ships sealed base plus full ciphertext replay.
 5. **Sealed is a birth property, and the default.** A record is sealed from its founding
-   transaction or never. New shares seal unless the caller says `clear`. Existing clear-shared
-   records stay clear; sealing one means export and re-share, the same law as signing.
+   transaction or never. Records born at the host seal unless the caller says `clear` at birth
+   (`zettel_create_record`); a share carries whatever regime the record was born under.
+   Existing clear records stay clear; sealing one means export and re-create, the same law as
+   signing. (Corrected 2026-09-02: an earlier draft put the flag on `zettel_share`, which
+   contradicts birth.)
 6. **Approach A, sealed everywhere.** The sealed envelope is the canonical signed form on the
    host's disk, at the relay, and in exports. The host unseals on read. One byte form per
    transaction, so manifests agree and ADR 027's "canonical is stored" law stands.
@@ -396,7 +399,9 @@ write a signed record, sealed or not; that refusal is unchanged.
 
 ### 8.3 MCP
 
-- `zettel_share` gains `clear: true`, an opt-out that names itself in the receipt.
+- `zettel_create_record` gains `clear: true`, an opt-out that names itself in the receipt.
+  `zettel_share` takes no flag: it shares the regime the record was born under, and its receipt
+  names it.
 - `zettel_export_record` gains `clear: true`, which writes an unsealed copy. Signatures cover the
   ciphertext, so an unsealed copy's signatures do not verify: **a plaintext export is a reading,
   not a record.** It cannot be re-shared, re-imported, or presented as the chain. The receipt says
@@ -410,8 +415,17 @@ write a signed record, sealed or not; that refusal is unchanged.
 
 ### 8.4 Newsprint
 
-The wire does not change: Newsprint posts clear operations to its host over loopback and reads a
-projected document back, so the browser never holds a key. The record pill shows the regime.
+Corrected 2026-09-02: Newsprint does not read a projected document. It fetches `base.json` and
+transaction bytes (`GET /doc`, `GET /txns`, the record's SSE frames) and folds them in the
+browser, so a sealed record's bytes would be unreadable there. The host therefore serves
+**unsealed views** over loopback: for a sealed record, each transaction is handed to the browser
+as the `tv:1`-shaped envelope it would have been unsealed, `sig` omitted (the browser verifies
+nothing; its crypto is a throwing stub), and the base as its plaintext. A file sealed to others
+is served with `ops: []` and `meta.origin: "sealed"`, which is the marker the reading renders
+as the named absence. The butler does this through one injected view function, so it stays
+zero-dependency; the loopback is already the trust boundary that signs on the browser's behalf,
+and the record on disk is untouched by any of this. Writes are unchanged: Newsprint posts clear
+operations and the host seals and signs. The browser never holds a key. The record pill shows the regime.
 A file sealed to others renders as a named absence in the reading, joining the family that
 already carries "This passage was removed." and the anchor liveness states (the scrubber is
 retired; there is no second history surface). The sentence is §4.6's: `sealed to others`, with
