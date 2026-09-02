@@ -10,16 +10,16 @@
 // reads NO `doc.markOps` / `store.runs()` directly. Claims come through comments.ts's exported
 // `liveMarkClaims` / `anchorAddOp`; liveness through the model's `isDeleted`.
 import {
-  addMark, anchorAt, apply, emptyDoc, isDeleted, materialize, parsePositionId, positionIdAt, requireIsland, retireMark,
+  addMark, apply, emptyDoc, isDeleted, materialize, parsePositionId, positionIdAt, requireIsland, retireMark,
   resolveAnchor, serializePositionId, spliceAt, text, tx,
   type AgentId, type Allocator, type Doc, type MarkOp, type Op, type PositionId, type Transaction,
 } from "@zettel/model";
 import { textDiffHunks } from "@zettel/text-diff";
 import {
-  commentThreadIsland, expandIdRanges, setProposal, COMMENT_MARK,
+  commentThreadIsland, expandIdRanges, setProposal,
   type CommentProps, type IdRange, type ProposalProps, type ProposalStatus,
 } from "@zettel/island-comment";
-import { anchorAddOp, buildReplyRich, liveMarkClaims } from "./comments.js";
+import { anchorAddOp, buildReplyRich, commentMark, liveMarkClaims } from "./comments.js";
 
 export const SUGGEST_INSERT_MARK = "suggest-insert";
 export const SUGGEST_DELETE_MARK = "suggest-delete";
@@ -99,10 +99,11 @@ export const buildSuggestion = (
   const props: CommentProps = { proposal: { status: "open", removes: idRanges(removes), inserts } };
   const file: Op = { op: "island-file", island: commentThreadIsland(threadId, emptyDoc(), props) }; // body slot: an EMPTY doc, exactly as buildComment files one
 
+  // blockTo > from always: `hunks.length === 0` refused above, so a proposal against an empty
+  // block ([from, to) with from === to) always minted at least one insert, and `[from, blockTo)`
+  // is never empty -- the "anchor on the marker" arm this used to need can't arise.
   const blockTo = to + inserts.reduce((n, r) => n + r.length, 0);
-  const anchorFrom = blockTo > from ? from : from - 1; // an empty block anchors on its marker
-  const anchorTo = blockTo > from ? blockTo : from;
-  const anchor: Op = { op: "mark", markOp: { id: alloc.alloc(1)[0]!, type: COMMENT_MARK, action: "add", start: anchorAt(working, anchorFrom, "before"), end: anchorAt(working, anchorTo, "after"), value: handle } };
+  const anchor: Op = commentMark(working, from, blockTo, alloc.alloc(1)[0]!, handle);
 
   const filed = apply(working, tx(meta("suggest", agent), file, anchor));
   const reply = note === undefined || note.trim() === "" ? [] : buildReplyRich(filed, agent, alloc, handle, [{ text: note, spans: [] }]).ops;
@@ -153,6 +154,15 @@ export const proposalReading = (doc: Doc, full: string, props: ProposalProps, cl
   const inserts = claims.filter((op) => op.type === SUGGEST_INSERT_MARK).map(span).sort((a, b) => a.from - b.from);
   const deletes = claims.filter((op) => op.type === SUGGEST_DELETE_MARK).map(span).sort((a, b) => a.from - b.from);
   const kept = props.status === "accepted" ? props.inserts : props.status === "rejected" ? props.removes : [];
-  const survives = props.status === "open" || expandIdRanges(kept).some((id) => !isDeleted(doc, id));
+  // Lazy over `kept`'s ranges, not `expandIdRanges(kept).some(...)`: the latter materializes
+  // every id in every range before `.some` can short-circuit, even though the answer is usually
+  // yes on the very first live atom.
+  const anyLive = (): boolean => {
+    for (const r of kept) for (let i = 0; i < r.length; i++) {
+      if (!isDeleted(doc, { agent: r.id.agent, counter: r.id.counter + i })) return true;
+    }
+    return false;
+  };
+  const survives = props.status === "open" || anyLive();
   return { status: props.status, decidedBy: props.decidedBy?.agent, inserts, deletes, survives };
 };

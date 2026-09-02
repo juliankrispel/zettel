@@ -115,7 +115,7 @@ const meta = (origin: string, agent: AgentId) => ({ origin, agent });
 // The comment mark is NON-EXPANDING (like `link`): editing at either boundary does not
 // pull the comment over the new text. Built directly (the model's `configFor` treats an
 // unknown type as expanding), so this needs no model change.
-const commentMark = (doc: Doc, from: number, to: number, id: PositionId, handle: string): { op: "mark"; markOp: MarkOp } => ({
+export const commentMark = (doc: Doc, from: number, to: number, id: PositionId, handle: string): { op: "mark"; markOp: MarkOp } => ({
   op: "mark",
   markOp: { id, type: COMMENT_MARK, action: "add", start: anchorAt(doc, from, "before"), end: anchorAt(doc, to, "after"), value: handle },
 });
@@ -1151,7 +1151,9 @@ export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[
     if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
     if ((op.type === SUGGEST_INSERT_MARK || op.type === SUGGEST_DELETE_MARK) && op.action === "add" && isLiveClaim(op, retired)) {
       const k = String(op.value);
-      suggestByHandle.set(k, [...(suggestByHandle.get(k) ?? []), op]);
+      let list = suggestByHandle.get(k);
+      if (list === undefined) { list = []; suggestByHandle.set(k, list); }
+      list.push(op);
     }
   }
   const full = materialize(doc);

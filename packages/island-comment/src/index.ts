@@ -171,7 +171,13 @@ const idsInCommentProps = (props: CommentProps): PositionId[] => {
   for (const e of Object.values(props.reactions ?? {})) ids.push(e.opId, e.target);
   if (props.proposal !== undefined) {
     if (props.proposal.decidedBy !== undefined) ids.push(props.proposal.decidedBy);
-    for (const r of [...props.proposal.removes, ...props.proposal.inserts]) ids.push(r.id);
+    // Both ends of every range: the clock-advance must see the LAST counter a range claims, not
+    // only the first, or a replica that never independently minted that tail counter would never
+    // learn it exists.
+    for (const r of [...props.proposal.removes, ...props.proposal.inserts]) {
+      ids.push(r.id);
+      if (r.length > 1) ids.push({ agent: r.id.agent, counter: r.id.counter + r.length - 1 });
+    }
   }
   return ids;
 };

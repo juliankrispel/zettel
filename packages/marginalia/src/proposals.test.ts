@@ -97,7 +97,7 @@ test("reject: the block reads as before, the agent's words are tombstoned under 
   const slowId = positionIdAt(proposed, materialize(proposed).indexOf("slow"));
   expect(deleterOf(after, slowId)).toBe("julian");
   const thread = readThreads(after).find((t) => t.handle === handle)!;
-  expect(thread.proposal).toMatchObject({ status: "rejected", decidedBy: "julian", survives: true });
+  expect(thread.proposal).toMatchObject({ status: "rejected", decidedBy: "julian", survives: true, inserts: [], deletes: [] });
 });
 
 test("a second decision refuses by name and writes nothing (spec §3.4)", () => {

@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.69.1
+
+- **Fix: the `proposes:` line's CriticMarkup no longer fuses distant hunks.** A pure delete far
+  from an unrelated pure insert (e.g. suggesting `"the quick brown fox"` → `"the brown fox
+  indeed"`) used to print as one joined replacement (`{--quick --}{++ indeed++}`) because the join
+  rule compared stringified text rather than record positions. It now reads `{--quick --} … {++
+  indeed++}`, keeping the ` … ` gap for hunks that are not actually adjacent in the record; an
+  adjacent delete-then-insert pair still joins with no separator.
+
 ## 0.69.0
 
 - **Suggested edits.** Three MCP tools: `zettel_suggest {record, handle, text, note?, seat}` files a

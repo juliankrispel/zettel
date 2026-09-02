@@ -430,13 +430,21 @@ const unresolvedSuffix = (reply: Reply): string => {
 // nest with it rather than past it.
 const indentTurn = (s: string): string => s.split("\n").map((line) => `    ${line}`).join("\n");
 
-// A PROPOSAL'S HUNKS, RENDERED AS CRITICMARKUP (spec §4). Sorted by record position so a
-// delete-then-insert pair from the same hunk lands adjacent; the replace regex then joins that
-// adjacent pair with no separator (`{--quick--}{++slow++}`), while separate hunks keep the
-// ` … ` gap this fold otherwise inserts between every pair.
-const critic = (p: NonNullable<Thread["proposal"]>): string =>
-  [...p.deletes.map((s) => ({ at: s.from, s: `{--${s.text}--}` })), ...p.inserts.map((s) => ({ at: s.from, s: `{++${s.text}++}` }))]
-    .sort((a, b) => a.at - b.at).map((x) => x.s).join(" … ").replace(/--\} … \{\+\+/g, "--}{++");
+// A PROPOSAL'S HUNKS, RENDERED AS CRITICMARKUP (spec §4). Sorted by record position; a
+// delete-then-insert pair from the same hunk is adjacent in the record (the delete's `to` meets
+// the insert's `from`) and joins with no separator (`{--quick--}{++slow++}`), while a genuinely
+// distant pair — e.g. a delete at the front and an unrelated insert at the tail — keeps the
+// ` … ` gap. This is a positional rule on `to`/`from`, not a text-level regex: a regex over the
+// joined string cannot tell "adjacent in the record" from "happens to look adjacent once
+// stringified", so a distant pure-delete followed by a distant pure-insert used to print as one
+// replacement.
+const critic = (p: NonNullable<Thread["proposal"]>): string => {
+  const parts = [
+    ...p.deletes.map((s) => ({ from: s.from, to: s.to, s: `{--${s.text}--}` })),
+    ...p.inserts.map((s) => ({ from: s.from, to: s.to, s: `{++${s.text}++}` })),
+  ].sort((a, b) => a.from - b.from);
+  return parts.map((x, i) => (i > 0 && parts[i - 1]!.to < x.from ? " … " : "") + x.s).join("");
+};
 const proposalLine = (p: NonNullable<Thread["proposal"]>): string => {
   if (p.status === "open") return `${critic(p)} · open`;
   return `${p.status} by ${p.decidedBy ?? "?"}${p.survives ? "" : " · text since removed"}`;

@@ -33,6 +33,18 @@ test("read: a pending proposal renders as CriticMarkup in `rendered`, plain in `
   assert.match(renderThread(decided), /\n  proposes: accepted by julian$/m);
 });
 
+test("read: distant hunks (a pure delete far from a pure insert) keep the ` … ` gap, not the same-hunk join (finding A)", () => {
+  const b = base();
+  const bot = new Client("cc/bot", b);
+  // "the quick brown fox" -> "the brown fox indeed": a pure delete of "quick " at the front and
+  // a pure insert of " indeed" at the tail. The two hunks are NOT adjacent in the record, so the
+  // old text-join rule (joining on the stringified "--} … {++" boundary) wrongly fused them into
+  // one replacement; the positional rule must keep the gap.
+  const s = bot.suggest(1, 20, "the brown fox indeed", undefined, "suggest/mcp");
+  const open = readThreads(bot.doc).find((t) => t.handle === s.handle)!;
+  assert.match(renderThread(open), /\n  proposes: \{--quick --\} … \{\+\+ indeed\+\+\} · open$/m);
+});
+
 test("read: a decision whose text was since removed says so (spec §3.6)", () => {
   const b = base();
   const bot = new Client("cc/bot", b);
