@@ -153,7 +153,7 @@ definition, having just written. A mention of a *different* seat summons
 normally. This skip is load-bearing on the synced arm (§ 6): an agent's own
 reply travels out to the relay and back onto its own host as a sync arrival, so
 without the author-skip a self-mention would loop the agent back onto itself
-through the relay. A mention of a *different* seat summons normally.
+through the relay.
 
 **A host summons only the seats it is the home of (the homed-seat check).** A
 `runners.json` entry registers a *prefix* — a namespace — not a seat, and a
