@@ -76,7 +76,16 @@ const warnSkips = (skips: readonly LoadSkip[]): void => {
 // epoch"), never an error — the fold still sees the file, the projection just doesn't (spec
 // §4.6). A THROW is a real failure (a tag/auth mismatch: the bytes don't decrypt under the key
 // this reader DOES hold) and is the loader's cue to quarantine the file instead.
+//
+// `reader` (fix 1, task-6 review): a fingerprint of the reading seat plus its box public key
+// (e.g. `${seat}:${sha256(boxPublicKey)}`), supplied by whoever builds the `Unsealer` — Task 8's
+// keystore. The per-process memo below is keyed on it: ONE PROCESS CAN HOLD MANY SEATS' KEYS (a
+// host with several seats' keystores, or a tracer running several hosts in one process), so
+// keying the memo on the sealed bytes alone would let a reader with no wrap for a file be served
+// another reader's cached plaintext for the SAME bytes instead of the `SealedAbsence` it should
+// see. `reader` is what keeps the cache from crossing that boundary.
 export interface Unsealer {
+  readonly reader: string;
   readonly unsealTxn: (env: TxnEnvelopeV2, name: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null;
   readonly unsealBase: (sealedBaseJson: string) => string | null;
 }
@@ -88,19 +97,22 @@ export interface SealedAbsence {
   readonly epoch: string;
 }
 
-// Unsealed plaintext is memoized on the sealed bytes' hash, for the process's life, so a second
-// read of the same file never decrypts twice (spec §8.1, §10's cost gate — a COUNT gate, never a
-// duration: `unsealCountForTests` is the instrument the gate reads). Keyed by name **and**
-// content hash (not name alone) so a file that changes bytes under the same name — impossible for
-// an append-only record, but not an assumption this cache should quietly rely on — never serves
-// stale plaintext. Bounded to MEMO_MAX entries (oldest insertion evicted first, a plain FIFO —
-// this is a process-life cache for a read path, not an LRU worth the bookkeeping) so a host that
-// churns through many records never grows this without limit.
+// Unsealed plaintext is memoized on the READER plus the sealed bytes' hash, for the process's
+// life, so a second read of the same file BY THE SAME READER never decrypts twice (spec §8.1,
+// §10's cost gate — a COUNT gate, never a duration: `unsealCountForTests` is the instrument the
+// gate reads). Keyed by `reader` **and** name **and** content hash (fix 1, task-6 review): keying
+// on bytes alone let one reader's successful plaintext be served to a DIFFERENT reader asking
+// about the identical bytes — invisible in a single-seat process, but real wherever one process
+// holds more than one seat's keys (a multi-seat host, or a tracer running several hosts in one
+// process), where it would silently substitute another reader's plaintext for the `SealedAbsence`
+// this reader should see. Bounded to MEMO_MAX entries (oldest insertion evicted first, a plain
+// FIFO — this is a process-life cache for a read path, not an LRU worth the bookkeeping) so a
+// host that churns through many records/readers never grows this without limit.
 //
 // Sealed-to-others (`null`) results are deliberately NOT memoized: a later grant/heal can make a
-// previously-unreadable file readable, and a cached `null` would hide that. A tag failure (the
-// real unsealer throwing) is likewise never memoized — it isn't a value to remember, and the
-// throw already becomes a quarantine at the call site.
+// previously-unreadable file readable to the SAME reader, and a cached `null` would hide that. A
+// tag failure (the real unsealer throwing) is likewise never memoized — it isn't a value to
+// remember, and the throw already becomes a quarantine at the call site.
 type MemoValue =
   | { readonly kind: "txn"; readonly meta: TxnMeta; readonly ops: readonly Op[] }
   | { readonly kind: "base"; readonly text: string };
@@ -108,10 +120,13 @@ const MEMO_MAX = 4096;
 const unsealMemo = new Map<string, MemoValue>();
 let unsealCount = 0;
 /** Test-only instrument for spec §10's cost gate: how many times this process has actually
- * invoked the injected unsealer (memo hits are free and never bump this). */
+ * INVOKED the injected unsealer — every call, not just the ones that return a value (a `null`
+ * "sealed to others" answer is a real invocation too; only a memo HIT, which never calls the
+ * injected unsealer at all, is free and leaves this unchanged). */
 export const unsealCountForTests = (): number => unsealCount;
 
-const memoKey = (name: string, json: string): string => `${name}\n${createHash("sha256").update(json).digest("hex")}`;
+const memoKey = (reader: string, name: string, json: string): string =>
+  `${reader}\n${name}\n${createHash("sha256").update(json).digest("hex")}`;
 
 const memoRemember = (key: string, value: MemoValue): void => {
   if (!unsealMemo.has(key) && unsealMemo.size >= MEMO_MAX) {
@@ -124,31 +139,33 @@ const memoRemember = (key: string, value: MemoValue): void => {
 // The base's cached-or-real unseal. A throw from `real` (the injected `unsealBase`) is not
 // expected — the interface promises `string | null`, never a throw — and is left to propagate:
 // a base that fails to unseal in a way its own type can't express is a defect worth a hard stop,
-// not a quarantine (there is no "quarantine the base" surface).
-const unsealBaseCached = (name: string, json: string, real: () => string | null): string | null => {
-  const key = memoKey(name, json);
+// not a quarantine (there is no "quarantine the base" surface). `unsealCount` bumps on every
+// actual CALL to `real` (memo hits never call it at all), whether it returns text or `null`.
+const unsealBaseCached = (reader: string, name: string, json: string, real: () => string | null): string | null => {
+  const key = memoKey(reader, name, json);
   const cached = unsealMemo.get(key);
   if (cached !== undefined && cached.kind === "base") return cached.text;
+  unsealCount++;
   const text = real();
   if (text === null) return null;
   memoRemember(key, { kind: "base", text });
-  unsealCount++;
   return text;
 };
 
 // A transaction's cached-or-real unseal. `real` may THROW (a tag/auth failure) — that propagates
 // to the caller uncaught, exactly like `real()` returning null propagates a plain `null`; neither
-// path touches the memo or the counter.
+// path touches the memo, but BOTH count as an invocation (the counter bumps before `real` runs,
+// so it is charged even when `real` throws).
 const unsealTxnCached = (
-  name: string, json: string, real: () => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null,
+  reader: string, name: string, json: string, real: () => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null,
 ): { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null => {
-  const key = memoKey(name, json);
+  const key = memoKey(reader, name, json);
   const cached = unsealMemo.get(key);
   if (cached !== undefined && cached.kind === "txn") return { meta: cached.meta, ops: cached.ops };
+  unsealCount++;
   const result = real();
   if (result === null) return null;
   memoRemember(key, { kind: "txn", meta: result.meta, ops: result.ops });
-  unsealCount++;
   return result;
 };
 
@@ -283,15 +300,31 @@ export const loadDoc = (
   // first place, which is not the same fact as "sealed, but not to this reader."
   const absences: SealedAbsence[] = [];
   let base: Doc;
+  // `unsealOf`, filled in below, is what `replay` calls per `tv:2` file. It stays `undefined` for
+  // a non-sealed record (never consulted); for a sealed one it is EITHER the real memoized
+  // unsealer, OR — when the base itself came back unreadable — a synthetic `() => null` that
+  // never touches `seal.unseal.unsealTxn` at all. See the `plaintext === null` branch below for
+  // why (task-6 review, Important 3).
+  let unsealOf: ((env: TxnEnvelopeV2, name: string, json: string) => { readonly meta: TxnMeta; readonly ops: readonly Op[] } | null) | undefined;
   if (sealedRegime && seal !== undefined) {
     const sb = parseSealedBase(baseJson);
     if (sb === null) throw new Error("doc-dir: sealed record has a clear base.json");
-    const plaintext = unsealBaseCached(BASE_FILE_NAME, baseJson, () => seal.unseal.unsealBase(baseJson));
+    const plaintext = unsealBaseCached(seal.unseal.reader, BASE_FILE_NAME, baseJson, () => seal.unseal.unsealBase(baseJson));
     if (plaintext === null) {
       absences.push({ name: BASE_FILE_NAME, epoch: sb.epoch });
       base = emptyDocOf();
+      // Without the true base, this reader has no trustworthy doc to apply ANY txn onto — a
+      // splice's `deleteIds` name positions that only exist relative to the real base, so
+      // attempting one over the empty stand-in risks a false `apply` throw that would read as
+      // corruption rather than what it actually is: a member holding later epochs but not epoch
+      // zero, who reads nothing until re-wrapped. The grant + heal shapes (spec §4.5) make that
+      // transient — so every eligible txn is reported sealed-to-others UNDER ITS OWN EPOCH,
+      // without even attempting to unseal it (never a quarantine either way, task-6 review
+      // Important 3).
+      unsealOf = () => null;
     } else {
       base = deserialize(plaintext);
+      unsealOf = (env, name, json) => unsealTxnCached(seal.unseal.reader, name, json, () => seal.unseal.unsealTxn(env, name));
     }
   } else {
     base = deserialize(baseJson);
@@ -308,9 +341,6 @@ export const loadDoc = (
   // of `parse` and into `replay`'s per-file loop is what lets a sealed record's tv:2 files reach
   // the unsealer instead of being refused by `clearEnvelopeOf` at parse time.
   const parse: (json: string) => AnyEnvelope = classified.kind === "signed" ? parseAnyTxn : txnFromJson;
-  const unsealOf = sealedRegime && seal !== undefined
-    ? (env: TxnEnvelopeV2, name: string, json: string) => unsealTxnCached(name, json, () => seal.unseal.unsealTxn(env, name))
-    : undefined;
 
   const { doc, quarantined: postQuarantined, skips, sealed: postAbsences } = replay(base, eligible, parse, unsealOf);
   const quarantined = [...preQuarantined, ...postQuarantined];

@@ -6,21 +6,29 @@
 //     would be had that file never existed;
 //   - the sealed base (spec §6) unseals the same way, with the same absence shape when this
 //     reader holds no wrap for epoch zero;
-//   - unsealing is memoized per (name, sealed-bytes hash) for the process's life — a second read
-//     of the same file never calls the injected unsealer again (spec §8.1, §10's cost gate).
+//   - unsealing is memoized per (reader, name, sealed-bytes hash) for the process's life — a
+//     second read of the same file BY THE SAME READER never calls the injected unsealer again
+//     (spec §8.1, §10's cost gate);
+//   - a reader who cannot open the BASE reads nothing at all — every eligible txn is reported
+//     sealed-to-others too, none of them applied, none of them quarantined (task-6 review,
+//     Important 3): a member holding later epochs but not epoch zero reads nothing until
+//     re-wrapped, and a false quarantine there would read as corruption.
 //
 // Fixtures are RE-DECLARED here (test files don't import test files) from identity-v2.test.ts's
 // `sealedFile`/`sealedBirth` shapes, generalized to take an arbitrary `{meta, ops}` half instead
 // of a hardcoded `ops: []` — this file needs REAL content to tell "the fold saw this file" apart
 // from "the fold didn't."
 //
-// The memo (spec §8.1) is MODULE-LEVEL and keyed only on `(name, sealed-bytes hash)` — never on
-// which `Unsealer` asked — because in production one process IS one reader's keystore, so a
-// second call in the same process is always the same reader asking again. That means every test
-// below that exercises unsealing must build its OWN record with FRESH keys/salt/content: two
-// tests sharing one record would let the first test's successful unseal silently serve the
-// second test's (deliberately different) unsealer from cache — the exact cross-reader mixing
-// that would never happen in the real one-process-one-keystore world this cache assumes.
+// The memo (spec §8.1) is MODULE-LEVEL and keyed on `(reader, name, sealed-bytes hash)` — fix 1
+// from the task-6 review. It is NOT keyed on the `Unsealer` object identity, only on its `reader`
+// STRING, because in production that string is a fingerprint of the seat + box key, minted by the
+// keystore, not the JS object. Two DIFFERENT logical readers (different `reader` strings) reading
+// the identical bytes therefore never share a cache entry — proven below by a test that reads the
+// SAME record first with a founder unsealer, then with a nik unsealer, and checks nik's call was
+// a real invocation, not a hit on the founder's cached plaintext. Every test below that exercises
+// unsealing still builds its OWN record with FRESH keys/salt/content by default (via
+// `buildRecord()`) to keep tests independent of each other and of run order; the cross-reader test
+// is the one place two DIFFERENT `reader` strings deliberately share one record's bytes on purpose.
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { serialize, doc as emptyDoc, type Op } from "@zettel/model";
@@ -52,7 +60,8 @@ const HEAL = "julian.1.json";
 const C1 = "julian.2.json";
 const C2 = "julian.3.json";
 
-const makeUnsealer = (recordSalt: string, epochKeys: Readonly<Record<string, Buffer>>): Unsealer => ({
+const makeUnsealer = (reader: string, recordSalt: string, epochKeys: Readonly<Record<string, Buffer>>): Unsealer => ({
+  reader,
   unsealTxn: (env: TxnEnvelopeV2, name: string) => {
     const key = epochKeys[env.epoch];
     if (key === undefined) return null;
@@ -136,12 +145,15 @@ const buildRecord = () => {
   });
 
   return {
+    salt, epoch0, epoch1, epoch2,
     sealedBaseJson,
     allFiles: [birth, heal, write1, write2] as readonly TxnFile[],
     digestAfterC1,
     digestAfterBoth,
-    founderUnsealer: makeUnsealer(salt, { [BIRTH]: epoch0, [HEAL]: epoch1, [C2]: epoch2 }),
-    nikUnsealer: makeUnsealer(salt, { [BIRTH]: epoch0, [HEAL]: epoch1 }), // no epoch2 — never wrapped to nik
+    // `reader` fingerprints a seat + box key (Task 8: `${seat}:${sha256(boxPublicKey)}`); these
+    // stand-ins just need to be DISTINCT so the memo never crosses the two members.
+    founderUnsealer: makeUnsealer("founder:" + founderBox.publicKey, salt, { [BIRTH]: epoch0, [HEAL]: epoch1, [C2]: epoch2 }),
+    nikUnsealer: makeUnsealer("nik:" + nikBox.publicKey, salt, { [BIRTH]: epoch0, [HEAL]: epoch1 }), // no epoch2 — never wrapped to nik
   };
 };
 
@@ -163,11 +175,24 @@ test("loadDoc on a sealed record with no unsealer throws — absence refuses", (
   assert.throws(() => loadDoc(sealedBaseJson, allFiles), /doc-dir: a sealed record needs an unsealer/);
 });
 
+// task-6 review, Important 2: this refusal (a sealed record whose base.json isn't even a sealed
+// base — a DEFECT, never an absence) had no test. A real `Unsealer` is passed so the failure can
+// only be the base-shape check, not the "no unsealer" refusal above.
+test("a sealed record with a clear base.json throws — that is a defect, not an absence", () => {
+  const { allFiles, founderUnsealer } = buildRecord();
+  const clearBaseJson = serialize(emptyDoc());
+  assert.throws(
+    () => loadDoc(clearBaseJson, allFiles, noQuarantine, noSkips, { unseal: founderUnsealer }),
+    /doc-dir: sealed record has a clear base\.json/,
+  );
+});
+
 test("the seal argument is never consulted for a clear signed record", () => {
   const c = new Client("julian", serialize(emptyDoc()));
   c.append("plain content", "test");
   const clearFiles = c.files();
   const throwing: Unsealer = {
+    reader: "irrelevant",
     unsealTxn: () => { throw new Error("must not be called"); },
     unsealBase: () => { throw new Error("must not be called"); },
   };
@@ -181,6 +206,7 @@ test("the seal argument is never consulted for an unsigned (tv:0) record", () =>
   c.append("plain content", "test");
   const plainFiles = c.files();
   const throwing: Unsealer = {
+    reader: "irrelevant",
     unsealTxn: () => { throw new Error("must not be called"); },
     unsealBase: () => { throw new Error("must not be called"); },
   };
@@ -210,11 +236,38 @@ test("the other member's unsealer reports the founder-only file as a named absen
   assert.equal(docDigest(nikDoc), digestAfterC1);
 });
 
+// task-6 review, Important 1 (the confirmed risk): the memo must never let one reader's cached
+// plaintext answer a DIFFERENT reader's question about the same bytes. Read with the founder's
+// unsealer FIRST — this is what makes the bug reachable, by memoizing C2's plaintext under bytes
+// that are identical no matter who later asks — then read the SAME record with nik's unsealer and
+// prove nik's own (more restricted) `unsealTxn` was actually invoked for C2, not served from the
+// founder's cache: `unsealCountForTests()` must move, and the result must still be the absence.
+test("the memo is keyed per reader: one reader's plaintext never leaks to a different reader with no wrap", () => {
+  const { sealedBaseJson, allFiles, founderUnsealer, nikUnsealer, digestAfterC1 } = buildRecord();
+
+  const founderAbsences: SealedAbsence[] = [];
+  loadDoc(sealedBaseJson, allFiles, noQuarantine, noSkips, {
+    unseal: founderUnsealer, onSealed: (a) => founderAbsences.push(...a),
+  });
+  assert.deepStrictEqual(founderAbsences, []); // sanity: the founder really did unseal (and cache) C2
+
+  const beforeNik = unsealCountForTests();
+  const nikAbsences: SealedAbsence[] = [];
+  const nikDoc = loadDoc(sealedBaseJson, allFiles, noQuarantine, noSkips, {
+    unseal: nikUnsealer, onSealed: (a) => nikAbsences.push(...a),
+  });
+  const afterNik = unsealCountForTests();
+
+  assert.deepStrictEqual(nikAbsences, [{ name: C2, epoch: C2 }], "nik must see C2 as sealed to others, not the founder's cached content");
+  assert.equal(docDigest(nikDoc), digestAfterC1);
+  assert.ok(afterNik > beforeNik, "nik's own unsealer was actually invoked (a real call, answering null) — not served for free from the founder's cache entry");
+});
+
 // --- (d): a sealed base this reader holds no wrap for -------------------------------------------
 
 test("an unsealer that cannot read the base yields the empty doc and an onSealed entry named base.json", () => {
   const { sealedBaseJson, allFiles } = buildRecord();
-  const nullEverywhere: Unsealer = { unsealTxn: () => null, unsealBase: () => null };
+  const nullEverywhere: Unsealer = { reader: "null-everywhere", unsealTxn: () => null, unsealBase: () => null };
   const absences: SealedAbsence[] = [];
   const result = loadDoc(sealedBaseJson, allFiles, noQuarantine, noSkips, {
     unseal: nullEverywhere, onSealed: (a) => absences.push(...a),
@@ -225,11 +278,63 @@ test("an unsealer that cannot read the base yields the empty doc and an onSealed
   assert.equal(absences.length, 1 + allFiles.length);
 });
 
+// task-6 review, Important 3: the previous test's unsealer could not have opened the txns either,
+// so it never distinguished "the base failure ALSO seals every txn" from "this unsealer just
+// happens to fail everything." This one CAN open every txn (it reuses the founder's real
+// `unsealTxn`) but still cannot open the base — and every txn must still land in `onSealed`,
+// never applied, never quarantined, and (the stronger claim) `unsealTxn` must never even be
+// CALLED for them: without the true base, a splice's `deleteIds` may not resolve, so the correct
+// behavior is to not attempt it at all, not to attempt-and-catch.
+test("an unsealer that can open every txn but not the base still seals every txn, without even attempting them", () => {
+  const { sealedBaseJson, allFiles, founderUnsealer } = buildRecord();
+  let txnCalls = 0;
+  const baseFailsOnly: Unsealer = {
+    reader: founderUnsealer.reader,
+    unsealTxn: (env, name) => { txnCalls++; return founderUnsealer.unsealTxn(env, name); },
+    unsealBase: () => null,
+  };
+  const quarantined: QuarantinedTxn[] = [];
+  const absences: SealedAbsence[] = [];
+  const result = loadDoc(sealedBaseJson, allFiles, (bad) => quarantined.push(...bad), noSkips, {
+    unseal: baseFailsOnly, onSealed: (a) => absences.push(...a),
+  });
+  assert.equal(docDigest(result), docDigest(emptyDoc()));
+  assert.equal(quarantined.length, 0, "a base this reader cannot open must never quarantine a txn it could otherwise have read");
+  assert.equal(absences.length, 1 + allFiles.length);
+  assert.deepStrictEqual(new Set(allFiles.map((f) => f.name)), new Set(absences.filter((a) => a.name !== BASE_FILE_NAME).map((a) => a.name)));
+  assert.equal(txnCalls, 0, "the per-txn unsealer must never even be called once the base has failed");
+});
+
+// task-6 review, reviewer minor (a): a `null` ("sealed to others") result is never memoized, so
+// the SAME reader can succeed later once it holds the key — the mirror of Important 1's test,
+// which proved a DIFFERENT reader never benefits from a cache entry it shouldn't see.
+test("a sealed-to-others result is never memoized: the same reader succeeds once it holds the key", () => {
+  const { sealedBaseJson, allFiles, salt, epoch0, epoch1, epoch2, digestAfterBoth } = buildRecord();
+  const reader = "late-joiner:some-box-key";
+
+  const restricted = makeUnsealer(reader, salt, { [BIRTH]: epoch0, [HEAL]: epoch1 }); // C2 unreadable
+  const restrictedAbsences: SealedAbsence[] = [];
+  loadDoc(sealedBaseJson, allFiles, noQuarantine, noSkips, {
+    unseal: restricted, onSealed: (a) => restrictedAbsences.push(...a),
+  });
+  assert.deepStrictEqual(restrictedAbsences, [{ name: C2, epoch: C2 }]);
+
+  // Same `reader`, wider key set — as if this reader had just been re-wrapped for epoch2.
+  const wide = makeUnsealer(reader, salt, { [BIRTH]: epoch0, [HEAL]: epoch1, [C2]: epoch2 });
+  const wideAbsences: SealedAbsence[] = [];
+  const doc = loadDoc(sealedBaseJson, allFiles, noQuarantine, noSkips, {
+    unseal: wide, onSealed: (a) => wideAbsences.push(...a),
+  });
+  assert.deepStrictEqual(wideAbsences, [], "the earlier null for the same reader must not have been cached");
+  assert.equal(docDigest(doc), digestAfterBoth);
+});
+
 // --- (e): a tag failure is a quarantine, never an absence --------------------------------------
 
 test("a tag/auth failure from the unsealer is quarantined with its message, and never reported as sealed-to-others", () => {
   const { sealedBaseJson, allFiles, founderUnsealer } = buildRecord();
   const tagFail: Unsealer = {
+    reader: founderUnsealer.reader,
     unsealTxn: (env, name) => {
       if (name === C1) throw new Error("seal: unable to authenticate data (tag mismatch)");
       return founderUnsealer.unsealTxn(env, name);
@@ -257,6 +362,23 @@ test("reading the same sealed record twice unseals each file exactly once", () =
   assert.equal(afterFirst - before, allFiles.length + 1, "one real unseal per txn file plus the base, on a cold memo");
   loadDoc(sealedBaseJson, allFiles, noQuarantine, noSkips, { unseal: founderUnsealer });
   assert.equal(unsealCountForTests(), afterFirst, "the second read must not call the unsealer again — everything was memoized");
+});
+
+// task-6 review, reviewer minor (b): `unsealCountForTests()` counts every INVOCATION of the
+// injected unsealer, a `null` ("sealed to others") answer included — not just successful unseals.
+// A `null` is never memoized (a later grant can change the answer), so repeating the SAME null
+// question must keep costing a real invocation each time, unlike a success (proven above).
+test("a sealed-to-others null answer counts as an invocation too, every time — it is just never memoized", () => {
+  const { sealedBaseJson, allFiles, nikUnsealer } = buildRecord(); // nik cannot open C2
+  const before = unsealCountForTests();
+  loadDoc(sealedBaseJson, allFiles, noQuarantine, noSkips, { unseal: nikUnsealer });
+  const afterFirst = unsealCountForTests();
+  assert.ok(afterFirst > before, "the null answer for C2 must itself count as an invocation");
+  loadDoc(sealedBaseJson, allFiles, noQuarantine, noSkips, { unseal: nikUnsealer });
+  const afterSecond = unsealCountForTests();
+  // Every SUCCESS (base, BIRTH, HEAL, write1) is now memoized and costs nothing again; only C2's
+  // unmemoized null repeats — exactly one more invocation, not zero and not a full second cold read.
+  assert.equal(afterSecond - afterFirst, 1, "the unmemoized null for C2 costs one more real invocation; every successful entry is now free");
 });
 
 // The memo bound (spec §8.1: "for the process's life"; the brief's own resolution: bounded to
@@ -301,7 +423,7 @@ test("the unseal memo is bounded to 4096 entries — evicting the oldest lets it
     bigTxns.push(bigSealedFile(`julian.${i}.json`, controlHalf, { agent: "julian", range: String(i), seq: i + 1 }));
   }
   const bigBaseJson = sealBase({ epochKey: bigEpoch, recordSalt: bigSalt, epochName: BIRTH, baseJson: serialize(emptyDoc()) });
-  const bigUnsealer = makeUnsealer(bigSalt, { [BIRTH]: bigEpoch });
+  const bigUnsealer = makeUnsealer("big-reader", bigSalt, { [BIRTH]: bigEpoch });
 
   const before = unsealCountForTests();
   loadDoc(bigBaseJson, bigTxns, noQuarantine, noSkips, { unseal: bigUnsealer });
