@@ -236,7 +236,10 @@ describe("the rows", () => {
     const { host } = paint();
     const foot = host.querySelector(".documents-footnote")?.textContent?.replace(/\s+/g, " ") ?? "";
     expect(foot).toContain("3 documents on this server");
-    expect(foot).toContain("2 folders");
+    // The folder count is gone (spec 2026-09-02 §2.7): the foot says what was KEPT OUT, when
+    // something was, and otherwise only how much is here.
+    expect(foot).not.toContain("folder");
+    expect(foot).not.toContain("fixture");
   });
 
   test("the drawer uses the same back-title header grammar as the rest of Newsprint", () => {
@@ -285,9 +288,9 @@ describe("the rows", () => {
     const current = [...host.querySelectorAll<HTMLElement>(".documents-row.is-current")];
     expect(current, "exactly one row is current").toHaveLength(1);
     expect(current[0]!.querySelector(".documents-row-name")?.textContent).toBe("roadmap");
-    // "reading" occupies the column where every other row says how long ago it moved. It is not
-    // a duration and must not be formatted as one.
-    expect(current[0]!.querySelector(".documents-row-age")?.textContent).toBe("reading");
+    // The word "reading" is gone (spec 2026-09-02 §2.1): the row you are on is told apart by
+    // weight and a rule under the name, not by a word in the age column.
+    expect(current[0]!.querySelector(".documents-row-age")).toBeNull();
     expect(current[0]!.getAttribute("aria-current")).toBe("page");
     // A link to the page you are on is a reload dressed as navigation. The tag is the assertion:
     // `pointer-events: none` in a stylesheet would still leave a followable anchor for the
@@ -405,8 +408,10 @@ describe("the arrangement", () => {
   test("the arrangement renders its groups, in the record's order and not activity's", () => {
     const { host } = paint({ groups: ARRANGED });
     expect(host.querySelector(".documents-arranged-title")?.textContent).toBe("Margins");
-    expect(host.querySelector(".documents-arranged-note")?.textContent)
-      .toBe("Why these belong together.");
+    // THE NOTE IS NOT DRAWN (spec 2026-09-02 §2.4). It stays in the shelf record; the pane is a
+    // list, and a paragraph between a label and its rows was the furniture the ruling removed.
+    expect(host.querySelector(".documents-arranged-note")).toBeNull();
+    expect(host.textContent).not.toContain("Why these belong together.");
   });
 
   // EVERY MEMBER IS RENDERED. A member may change appearance; it may never vanish.
@@ -481,6 +486,10 @@ describe("the arrangement", () => {
   // duplicate can break: a record is unfiled IFF no group names it, and nothing falls out of both.
   test("a record is unfiled exactly when no group names it, and nothing falls out of both", () => {
     const { host } = paint({ groups: ARRANGED });
+    // UNFILED FOLDS (spec 2026-09-02 §2.6): the rows are one click away, the count never is.
+    expect(host.querySelector(".documents-unfiled-count")?.textContent).toBe("2");
+    expect(host.querySelectorAll(".documents-unfiled .documents-row"), "folded: no rows").toHaveLength(0);
+    act(() => { host.querySelector<HTMLButtonElement>(".documents-unfiled .documents-fold")!.click(); });
     const arranged = [...host.querySelectorAll<HTMLElement>(".documents-member[data-outcome='resolved']")]
       .map((m) => m.dataset["record"]);
     const unfiled = [...host.querySelectorAll<HTMLElement>(".documents-unfiled .documents-row")]
@@ -517,10 +526,11 @@ describe("the arrangement", () => {
       .toEqual(["/margin/", "/margin/"]);
 
     // A record that appears twice is still filed, and appears in Unfiled zero times.
+    expect(host.querySelector(".documents-unfiled-count")?.textContent).toBe("1");
+    act(() => { host.querySelector<HTMLButtonElement>(".documents-unfiled .documents-fold")!.click(); });
     const unfiled = [...host.querySelectorAll<HTMLElement>(".documents-unfiled .documents-row")]
       .map((r) => r.dataset["documentName"]);
     expect(unfiled).toEqual(["notes/margin"]);
-    expect(host.querySelector(".documents-unfiled-count")?.textContent).toBe("1");
   });
 
   // RULING R11. Duplicate ROWS are the point; duplicate DOM IDS are a bug, and the fix for finding
@@ -538,6 +548,9 @@ describe("the arrangement", () => {
     const { host } = paint({ groups: TWICE });
     expect(checkedView(host), "TWICE arranges something, so Arrangement is the default")
       .toBe("arrangement");
+    // Unfiled is opened first so the walk below covers the whole shelf; the folded case has its
+    // own gate ("a folded Unfiled keeps its records out of the arrow walk").
+    act(() => { host.querySelector<HTMLButtonElement>(".documents-unfiled .documents-fold")!.click(); });
 
     const idsInDocumentOrder = [...host.querySelectorAll<HTMLElement>("[id]")].map((el) => el.id);
     const seen = new Set(idsInDocumentOrder);
@@ -575,6 +588,27 @@ describe("the arrangement", () => {
     expect(marginRows.map((r) => r.dataset["documentName"])).toEqual(["margin", "margin"]);
     expect(marginRows.filter((r) => r.id !== "").length, "exactly one of them carries the id")
       .toBe(1);
+  });
+
+  // THE ARROW KEYS WALK WHAT IS ON SCREEN. `aria-activedescendant` names a DOM id; a record folded
+  // away under Unfiled has no element to name, so a walk that included it would point the
+  // attribute at nothing -- and Enter would follow a row the reader cannot see.
+  test("a folded Unfiled keeps its records out of the arrow walk, and opening it lets them in", () => {
+    const { host } = paint({ groups: TWICE });
+    const input = host.querySelector<HTMLInputElement>(".documents-query")!;
+    const arrowDown = () => act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    const activeNow = (): string | undefined =>
+      host.querySelector(`#${input.getAttribute("aria-activedescendant")}`)?.querySelector(".documents-row-name")?.textContent ?? undefined;
+    const walk: (string | undefined)[] = [];
+    for (let press = 0; press < 3; press += 1) { walk.push(activeNow()); arrowDown(); }
+    expect(walk, "folded: notes/margin is never the active row").toEqual(["margin", "roadmap", "margin"]);
+
+    act(() => { host.querySelector<HTMLButtonElement>(".documents-unfiled .documents-fold")!.click(); });
+    const open: (string | undefined)[] = [];
+    for (let press = 0; press < 3; press += 1) { open.push(activeNow()); arrowDown(); }
+    expect(open, "open: the walk reaches it").toContain("notes/margin");
   });
 
   // THE ORDERING GUARANTEE, which the spec names and which was previously described rather than
@@ -928,50 +962,34 @@ test("with no query there is nothing to carry, and no stray question mark", () =
 describe("main.ts's arrangement wiring", () => {
   const main = readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8");
 
+  // AMENDED 2026-09-02. The arrangement used to settle in a continuation of its own inside
+  // `openDocuments`; it is now one of the three reads `readShelf` awaits together (spec
+  // 2026-09-02 §3, gated in full by `shelf-open-does-not-blank.test.ts`). The claim here is the
+  // same claim: the refusal reaches the pane, never the console.
   test("the arrangement's refusal is carried into the pane, not into the console", () => {
-    const settle = /void fetchArrangement\([\s\S]*?\n {2}\}\);/.exec(main)?.[0] ?? "";
-    expect(settle, "the fetchArrangement continuation must be findable in main.ts").not.toBe("");
+    const read = /const readShelf = async \(read: number\)[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+    expect(read, "readShelf must be findable in main.ts").not.toBe("");
 
     // The defect, exactly as it read: the reason warned and dropped, leaving the pane empty
     // lists it can only read as "nobody has arranged anything".
-    expect(settle, "a refusal the reader cannot see is a refusal that did not happen")
+    expect(read, "a refusal the reader cannot see is a refusal that did not happen")
       .not.toMatch(/console\.warn/);
-    expect(settle).toMatch(/shelfArrangementError = answer\.error/);
+    expect(read).toMatch(/shelfArrangementError = arrangement\.error/);
     // And it must actually reach the pane's props.
     expect(main).toMatch(/arrangementError: shelfArrangementError/);
   });
 
-  // AMENDED 2026-09-02. This gate used to require that opening the pane EMPTIED `shelfGroups`
-  // and `shelfUnreadable`, on the reasoning that a second open whose fetch fails must not draw
-  // the previous open's arrangement "with nothing on screen saying it is a stale one".
-  //
-  // That clause still holds and is still gated -- but the blanking was the wrong instrument for
-  // it. Emptying on open made every open a staged load: groups cleared flipped `view` back to
-  // activity and reordered the list, the arrangement's arrival reordered it again, and the
-  // state's arrival dropped a band in and grew a second line on every row. Reported from the
-  // live shelf as "three flashes and then everything is there" (Julian, 2026-09-02).
-  //
-  // The clause is now honoured by SAYING SO instead of by going blank: the data survives the
-  // open and is dimmed while its own fetch is out. The failure case the old gate feared is
-  // covered one layer down, and asserted below -- both fetches refuse with EMPTY data AND a
-  // reason, and each settle assigns the pair together, so a failure clears the stale copy at the
-  // moment it reports the failure.
+  // The blanking-on-open that made every open a staged load stays gone; the read replaces the
+  // data wholesale, and the pane dims what it shows meanwhile (`shelfLoading`).
   test("opening the pane clears the sentences but KEEPS what it last knew", () => {
     const open = /const openDocuments = \(\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
     expect(open, "openDocuments must be findable in main.ts").not.toBe("");
-
-    // The sentences must never outlive the read that produced them.
     expect(open).toMatch(/shelfArrangementError = undefined;/);
     expect(open).toMatch(/shelfStateError = undefined;/);
-
-    // ...but the DATA is not blanked. This is the flash.
     expect(open).not.toMatch(/shelfGroups = \[\];/);
     expect(open).not.toMatch(/shelfUnreadable = \[\];/);
     expect(open).not.toMatch(/shelfStates = \[\];/);
-
-    // ...and what is kept is marked as being re-read, which is the old clause, kept.
-    expect(open).toMatch(/shelfArrangementLoading = true;/);
-    expect(open).toMatch(/shelfStateLoading = true;/);
+    expect(open).toMatch(/shelfLoading = true;/);
   });
 });
 
@@ -1049,7 +1067,9 @@ describe("a row's click reaches the page, without the anchor stopping being an a
 describe("the shelf's state", () => {
   // §3 -- THE BAND IS DRAWN ONLY WHEN IT IS NON-EMPTY. A permanent "0 waiting on you" is
   // furniture, and furniture is what people stop reading. Same rule the arrival line follows.
-  test("the band appears when something is owed, and holds only what is owed", () => {
+  // THE BAND IS ONE LINE (spec 2026-09-02 §2.3): a count and a fold, closed by default; opened,
+  // it lists exactly what is owed with the counterpart in the trailing lane.
+  test("the band appears when something is owed, folded to a count, and opens to only what is owed", () => {
     const { host } = paint({
       states: [
         { record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
@@ -1058,8 +1078,18 @@ describe("the shelf's state", () => {
     });
     const band = host.querySelector(".documents-band");
     expect(band).not.toBeNull();
-    expect(band!.textContent).toContain("WAITING ON YOU");
-    expect(band!.querySelectorAll(".documents-row")).toHaveLength(1);
+    const fold = band!.querySelector<HTMLButtonElement>(".documents-band-fold")!;
+    expect(fold.textContent?.replace(/\s+/g, " ")).toContain("1 waiting on you");
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(band!.querySelectorAll(".documents-row"), "folded: no rows").toHaveLength(0);
+
+    act(() => { fold.click(); });
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    const bandRows = [...band!.querySelectorAll<HTMLElement>(".documents-row")];
+    expect(bandRows).toHaveLength(1);
+    expect(bandRows[0]!.dataset["documentName"]).toBe("margin");
+    expect(bandRows[0]!.querySelector(".documents-row-trailing")?.textContent, "the counterpart, where a list row shows an age")
+      .toBe("advisor/claude");
   });
 
   test("the band retires the moment nothing is owed", () => {
@@ -1069,21 +1099,37 @@ describe("the shelf's state", () => {
     expect(host.querySelector(".documents-band")).toBeNull();
   });
 
-  // §4 -- the second line, one sentence, never two.
-  test("a row says why it is where it is", () => {
+  // §4 IS NO LONGER A LINE (spec 2026-09-02 §2.2). What survives of it on the row is a dot when
+  // the record is owed to this reader, and the sentence on the row's `title` -- reachable, not
+  // drawn. The set of dotted rows IS the band's set: one derivation, so the two cannot disagree.
+  test("an owed row carries a dot, every other row an empty lane, and the sentence is in the title", () => {
     const { host } = paint({
-      states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 2, counterpart: "advisor/claude", others: 1 } }],
+      states: [
+        { record: "margin", waiting: true, reason: { rule: "owed", count: 2, counterpart: "advisor/claude", others: 1 } },
+        { record: "roadmap", waiting: false, reason: { rule: "open", count: 4 } },
+      ],
     });
-    const line = host.querySelector(".documents-row-state");
-    expect(line!.textContent).toBe("2 threads waiting on you — advisor/claude +1");
+    expect(host.querySelector(".documents-row-state"), "no second line, anywhere").toBeNull();
+    const row = (name: string) => host.querySelector<HTMLElement>(`#documents-results .documents-row[data-document-name="${name}"]`)!;
+    expect(["margin", "roadmap", "notes/margin"].map((name) => row(name).querySelector(".documents-row-lane")?.textContent))
+      .toEqual(["●", "", ""]);
+    expect(["margin", "roadmap", "notes/margin"].map((name) => row(name).classList.contains("is-owed")))
+      .toEqual([true, false, false]);
+    expect(row("margin").getAttribute("title")).toBe("/Users/j/notes/margin.zettel — 2 threads waiting on you — advisor/claude +1");
+    expect(row("roadmap").getAttribute("title"), "rule 4 is in the title too, and only there")
+      .toBe("/Users/j/projects/roadmap.zettel — 4 threads open, none yours");
+    expect(host.textContent).not.toContain("none yours");
   });
 
-  // Rule 6 -- silence renders NOTHING, not an empty element that still takes a line's height.
-  test("a young quiet record grows no second line", () => {
+  // Rule 6 -- silence renders NOTHING, and the title is the bare path.
+  test("a young quiet record has an empty lane and a plain title", () => {
     const { host } = paint({
       states: [{ record: "margin", waiting: false, reason: { rule: "silent" } }],
     });
     expect(host.querySelector(".documents-row-state")).toBeNull();
+    const row = host.querySelector<HTMLElement>("#documents-results .documents-row[data-document-name='margin']")!;
+    expect(row.querySelector(".documents-row-lane")?.textContent).toBe("");
+    expect(row.getAttribute("title")).toBe("/Users/j/notes/margin.zettel");
   });
 
   // §9 -- PHASE TWO CANNOT BREAK PHASE ONE. With the state endpoint erroring, the list still
@@ -1100,13 +1146,13 @@ describe("the shelf's state", () => {
   });
 
   // A record the sweep could not read must not borrow rule 5's calm.
-  test("an unreadable record says so on its own row", () => {
+  test("an unreadable record says so on its own row's title", () => {
     const { host } = paint({
       states: [{ record: "margin", waiting: false, reason: { rule: "unknown", detail: "base.json is not JSON" } }],
     });
-    const line = host.querySelector(".documents-row-state");
-    expect(line!.textContent).toContain("could not be read");
-    expect(line!.textContent).not.toContain("quiet");
+    const row = host.querySelector<HTMLElement>("#documents-results .documents-row[data-document-name='margin']")!;
+    expect(row.getAttribute("title")).toContain("could not be read");
+    expect(row.getAttribute("title")).not.toContain("quiet");
   });
 
   // A record with no state entry yet -- phase two still in flight -- renders as an ordinary row.
@@ -1129,6 +1175,7 @@ describe("the shelf's state", () => {
     const { host } = paint({
       states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
     });
+    act(() => { host.querySelector<HTMLButtonElement>(".documents-band-fold")!.click(); });
     expect(host.querySelector(".documents-band .documents-row[data-document-name='margin']"))
       .not.toBeNull();
 
@@ -1148,6 +1195,7 @@ describe("the shelf's state", () => {
       current: "margin",
       states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
     });
+    act(() => { host.querySelector<HTMLButtonElement>(".documents-band-fold")!.click(); });
     expect(host.querySelector(".documents-band .documents-row[data-document-name='margin']"))
       .not.toBeNull();
 
@@ -1183,22 +1231,34 @@ describe("the shelf's state", () => {
       let host: HTMLElement | undefined;
       act(() => {
         host = paint({
-          states: [{ record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }],
+          states: [
+            { record: "margin", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
+            { record: "roadmap", waiting: true, reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } },
+          ],
         }).host;
       });
-      expect(host!.querySelector(".documents-band .documents-row[data-document-name='margin']"))
+      // THE BAND FOLDS NOW (spec 2026-09-02 §2.3), so its copies are not in the DOM at mount.
+      // Open it, then MOVE the caret: the effect re-runs with the band's copy of `roadmap`
+      // standing first in document order, which is the exact shape the bug needed.
+      act(() => { host!.querySelector<HTMLButtonElement>(".documents-band-fold")!.click(); });
+      expect(host!.querySelector(".documents-band .documents-row[data-document-name='roadmap']"))
         .not.toBeNull();
+      calls.length = 0;
+      const input = host!.querySelector<HTMLInputElement>(".documents-query")!;
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      });
 
       // SCOPED TO THIS TEST'S OWN HOST, DELIBERATELY. `act` flushes preact's WHOLE pending effect
-      // queue, not just the one scheduled by the `paint` call above -- other tests in this file
-      // mount via `paint()` without an `act` wrapper of their own, so their mount effects can
-      // still be backlogged and get swept up in the same flush, calling the stub on elements that
-      // belong to earlier tests' (possibly detached) trees. `host` is a fresh element this test
-      // alone created, so no other test's effect could ever call `scrollIntoView` on something it
-      // contains -- filtering by containment isolates this test's own call regardless of that
+      // queue, not just the one scheduled by the calls above -- other tests in this file mount
+      // via `paint()` without an `act` wrapper of their own, so their mount effects can still be
+      // backlogged and get swept up in the same flush, calling the stub on elements that belong
+      // to earlier tests' (possibly detached) trees. `host` is a fresh element this test alone
+      // created, so filtering by containment isolates this test's own call regardless of that
       // backlog, without depending on call ORDER or COUNT across the whole file.
       const withinThisMount = calls.filter((el) => host!.contains(el));
-      expect(withinThisMount.length, "this mount's effect must call scrollIntoView exactly once").toBe(1);
+      expect(withinThisMount.length, "the move must call scrollIntoView exactly once").toBe(1);
+      expect(withinThisMount[0]!.dataset["documentName"]).toBe("roadmap");
       const results = host!.querySelector("#documents-results");
       expect(results?.contains(withinThisMount[0]!), "scrollIntoView must be called on the list's row, not the band's")
         .toBe(true);

@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 //
-// THE OPEN MUST NOT BLANK WHAT IT ALREADY KNOWS.
+// THE OPEN MUST NOT BLANK WHAT IT ALREADY KNOWS -- AND MUST PAINT ONCE.
+//
+// Two rulings, one file, because they are two halves of the same complaint. 0.66.2 stopped the
+// pane BLANKING its arrangement and state on open, which cured the warm re-open's three flashes.
+// The cold open still staged: list, then reorder under the arrangement, then a band. Spec
+// 2026-09-02 §3 rules that the three reads land TOGETHER and the pane paints ONCE from them.
 //
 // `main.ts` cannot be imported by a test — it runs fetch/EventSource/location.search at module
 // top level — so this reads its source, the same way `changes-wiring.test.ts` and
@@ -16,17 +21,18 @@ const codeOf = (src: string): string =>
 
 const main = codeOf(readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8"));
 const openBody = /const openDocuments = \(\)[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+const readBody = /const readShelf = async \(read: number\)[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
 
 describe("opening the shelf does not blank what it already knows", () => {
   test("the open body exists and is what we are reading", () => {
     expect(openBody.length).toBeGreaterThan(200);
-    expect(openBody).toMatch(/fetchDocuments\(/);
+    expect(openBody, "the open hands off to the one combined read").toMatch(/readShelf\(\+\+documentsRead\)/);
   });
 
   // THE BUG THIS GATES. Emptying these on open made every open a three-stage load: groups
   // cleared flipped `view` to activity and reordered the list, the arrangement reordered it
   // back, and the state dropped in a band and grew a second line on every row.
-  test.each(["shelfGroups", "shelfUnreadable", "shelfStates"])(
+  test.each(["shelfDocs", "shelfGroups", "shelfUnreadable", "shelfStates"])(
     "%s is NOT emptied when the pane opens — it survives to be replaced wholesale",
     (slot) => {
       expect(openBody).not.toMatch(new RegExp(`${slot}\\s*=\\s*\\[\\s*\\]`));
@@ -34,7 +40,7 @@ describe("opening the shelf does not blank what it already knows", () => {
   );
 
   // ...but the SENTENCES must not outlive the read that produced them.
-  test.each(["shelfArrangementError", "shelfStateError"])(
+  test.each(["shelfError", "shelfArrangementError", "shelfStateError"])(
     "%s IS cleared on open, so last open's refusal cannot sit over this open's data",
     (slot) => {
       expect(openBody).toMatch(new RegExp(`${slot}\\s*=\\s*undefined`));
@@ -44,7 +50,7 @@ describe("opening the shelf does not blank what it already knows", () => {
   // THE OTHER HALF OF THE OLD CLAUSE, gated: what survives must be MARKED, never shown as
   // current. Rendered, not just wired — a flag nobody paints is the blanking's cost with none of
   // its protection.
-  test("a pane still re-reading marks the copy it is showing", async () => {
+  test("a pane still re-reading marks the copy it is showing, and unmarks it on settle", async () => {
     const { documentsPaneHost, renderDocumentsPane } = await import("./documents-pane.tsx");
     const left = document.createElement("div"); left.id = "contents"; document.body.append(left);
     const host = documentsPaneHost(left);
@@ -52,28 +58,82 @@ describe("opening the shelf does not blank what it already knows", () => {
     const states = [{ record: "margin", waiting: true,
       reason: { rule: "owed", count: 1, counterpart: "advisor/claude", others: 0 } }];
 
-    renderDocumentsPane(host, { docs, current: null, loading: false, groups: [], unreadable: [],
-      states, stateLoading: true } as never);
+    renderDocumentsPane(host, { docs, current: null, loading: true, groups: [], unreadable: [], states } as never);
     const pane = host.querySelector(".documents-pane")!;
-    expect(pane.className, "a pane awaiting its state says so").toContain("is-state-rereading");
-    expect(host.querySelector(".documents-band")).not.toBeNull();
+    expect(pane.className, "a pane re-reading what it shows says so").toContain("is-rereading");
+    expect(host.querySelector(".documents-band"), "and the band stays where it was").not.toBeNull();
+    expect(host.querySelector(".documents-band")?.getAttribute("aria-busy")).toBe("true");
 
-    // ...and the mark comes off the moment that fetch lands, without the band going anywhere.
-    renderDocumentsPane(host, { docs, current: null, loading: false, groups: [], unreadable: [],
-      states, stateLoading: false } as never);
-    const settled = host.querySelector(".documents-pane")!;
-    expect(settled.className).not.toContain("is-state-rereading");
+    renderDocumentsPane(host, { docs, current: null, loading: false, groups: [], unreadable: [], states } as never);
+    expect(host.querySelector(".documents-pane")!.className).not.toContain("is-rereading");
     expect(host.querySelector(".documents-band"), "the band must not blink out on settle").not.toBeNull();
   });
 
-  // The invariant that makes the above safe: each settle assigns data and reason TOGETHER, and
-  // both fetches refuse with empty data, so a failure clears the stale data as it reports.
-  test("each settle assigns its data beside its reason", () => {
-    const arrangement = /fetchArrangement\([\s\S]*?\n {2}\}\);/.exec(main)?.[0] ?? "";
-    expect(arrangement).toMatch(/shelfArrangementError = answer\.error/);
-    expect(arrangement).toMatch(/shelfGroups = answer\.groups/);
-    const state = /fetchShelfState\([\s\S]*?\n {2}\}\);/.exec(main)?.[0] ?? "";
-    expect(state).toMatch(/shelfStateError = answer\.error/);
-    expect(state).toMatch(/shelfStates = answer\.states/);
+  // A COLD PANE IS NOT RE-READING. With nothing to show there is nothing to dim; the loading line
+  // says so instead, and the dimming class stays off so the two states cannot be confused.
+  test("a pane with nothing yet says it is reading, and is not dimmed", async () => {
+    const { documentsPaneHost, renderDocumentsPane } = await import("./documents-pane.tsx");
+    const left = document.createElement("div"); left.id = "contents"; document.body.append(left);
+    const host = documentsPaneHost(left);
+    renderDocumentsPane(host, { docs: [], current: null, loading: true, groups: [], unreadable: [] } as never);
+    expect(host.querySelector(".documents-pane")!.className).not.toContain("is-rereading");
+    expect(host.querySelector(".documents-loading")).not.toBeNull();
+  });
+});
+
+describe("the shelf is read once and painted once", () => {
+  test("the combined read exists and is what we are reading", () => {
+    expect(readBody.length, "readShelf must be findable in main.ts").toBeGreaterThan(200);
+  });
+
+  // THE REQUESTS STAY INDEPENDENT: all three are STARTED before any is awaited, so the slowest
+  // (the state sweep) never delays the others' departure -- only their shared arrival.
+  test("all three reads start before any is awaited", () => {
+    const awaitAt = readBody.indexOf("await Promise.all(");
+    expect(awaitAt, "the three settle together, under one await").toBeGreaterThan(-1);
+    for (const call of ["fetchDocuments(", "fetchArrangement(", "fetchShelfState("]) {
+      const at = readBody.indexOf(call);
+      expect(at, `${call} must be called in readShelf`).toBeGreaterThan(-1);
+      expect(at, `${call} must be STARTED before the combined await`).toBeLessThan(awaitAt);
+    }
+    // ...and there is no second `await` that could sequence one behind another.
+    expect(readBody.match(/\bawait\b/g)?.length, "exactly one await in the read").toBe(1);
+  });
+
+  // ONE PAINT, AFTER EVERYTHING. The paint per settlement was the staging. `openDocuments` paints
+  // once to show the pane (dimmed, from what it knew); `readShelf` paints once when all three
+  // have answered; nothing paints in between.
+  test("exactly one paint, and it comes after the await", () => {
+    const paints = [...readBody.matchAll(/paintDocuments\(\);/g)].map((m) => m.index!);
+    expect(paints, "readShelf paints exactly once").toHaveLength(1);
+    expect(paints[0]!).toBeGreaterThan(readBody.indexOf("await Promise.all("));
+    expect(openBody.match(/paintDocuments\(\);/g)?.length, "the open itself paints once, before the read").toBe(1);
+    // and the open does NOT paint per fetch any more -- no continuation of its own
+    expect(openBody).not.toMatch(/\.then\(/);
+  });
+
+  // THE INVARIANT THAT MAKES KEEPING STALE DATA SAFE: every slot is assigned beside its reason,
+  // in one step, after the guard -- so a refusal (empty data AND a sentence) clears the stale copy
+  // at the moment it reports, and a late answer assigns nothing at all.
+  test("the six slots are assigned together, after the late-answer guard", () => {
+    const guardAt = readBody.indexOf("if (read !== documentsRead) return;");
+    expect(guardAt, "a late answer must check it is still the read it was asked for").toBeGreaterThan(-1);
+    for (const assign of [
+      "shelfDocs = documents.docs", "shelfError = documents.error",
+      "shelfGroups = arrangement.groups", "shelfUnreadable = arrangement.unreadable", "shelfArrangementError = arrangement.error",
+      "shelfStates = state.states", "shelfStateError = state.error",
+    ]) {
+      const at = readBody.indexOf(assign);
+      expect(at, `${assign} must be assigned in readShelf`).toBeGreaterThan(-1);
+      expect(at, `${assign} must come after the guard`).toBeGreaterThan(guardAt);
+    }
+    expect(readBody, "a refusal the reader cannot see is a refusal that did not happen").not.toMatch(/console\.warn/);
+  });
+
+  // WARM AT BOOT: the record's own load starts the shelf read, so the first open paints from a
+  // populated cache. Asserted outside `openDocuments`, because that is the point.
+  test("the record's load warms the shelf, so the first open is not cold", () => {
+    const outsideOpen = main.replace(openBody, "").replace(readBody, "");
+    expect(outsideOpen).toMatch(/void readShelf\(\+\+documentsRead\)/);
   });
 });

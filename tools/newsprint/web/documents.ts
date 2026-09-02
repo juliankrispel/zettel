@@ -300,6 +300,21 @@ export const byActivity = (docs: readonly ShelfDocument[]): readonly ShelfDocume
   return [...docs].sort((a, b) => at(b) - at(a) || a.name.localeCompare(b.name));
 };
 
+/**
+ * A test fixture, by convention: any `fixtures` segment in the record's PATH.
+ *
+ * A PATH RULE, NOT A NAME RULE (the-shelf record: "no mark, no config, a path rule"). The name is
+ * the shortest string that tells this record apart on the shelf, so a fixture can be served under
+ * a name with no `fixtures/` in it at all -- `homepage-frozen/homepage` and `mixed-record` on the
+ * 2026-09-02 shelf -- and a real record under `docs/zettel/` can carry a name that looks like one.
+ * Only the path knows where the directory actually lives.
+ *
+ * What this decides: the browse views leave fixtures out and the foot says how many it left out.
+ * Quick Find still ranks the whole shelf, so a fixture that needs reading is one query away.
+ */
+export const isFixture = (doc: ShelfDocument): boolean =>
+  doc.path.split("/").includes("fixtures");
+
 /** One member of a group, with what its name turned out to mean on this shelf. */
 export interface ArrangedMember {
   readonly name: string;

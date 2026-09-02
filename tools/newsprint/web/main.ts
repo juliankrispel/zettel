@@ -387,23 +387,18 @@ let flushLocalEdits: (() => void) | null = null;
 let documentsOpen = false;
 let shelfDocs: readonly ShelfDocument[] = [];
 let shelfError: string | undefined;
+// ONE READ IS IN FLIGHT. The list, the arrangement and the state are read together (`readShelf`
+// below) and land together, so there is one flag, not three. What it buys is the clause the old
+// blanking was really after: the pane may keep showing what it last knew across an open, but it
+// must never show it as though it were current -- the pane dims while this is true.
 let shelfLoading = false;
-// PHASE TWO IS IN FLIGHT, PER FETCH. What these buy is the clause the old blanking was really
-// after: the pane may keep showing what it last knew across an open, but it must never show it
-// as though it were current. Each clears the moment its OWN fetch settles, so the arrangement
-// stops looking stale as soon as it lands even while the slower state read is still out.
-let shelfArrangementLoading = false;
-let shelfStateLoading = false;
-// PHASE TWO. The shelf list above answers `GET /`; these three answer `GET /.shelf/arrangement`,
-// a separate, slower fetch that must never hold the list itself back. Default empty, which
-// `documents-pane.tsx` reads as "nobody has arranged anything" until this resolves -- and
-// `shelfArrangementError` is what keeps that reading honest, because empty lists mean exactly
-// that ONLY when the fetch had no complaint to make.
+// THE ARRANGEMENT. `GET /.shelf/arrangement`. Default empty, which `documents-pane.tsx` reads as
+// "nobody has arranged anything" -- and `shelfArrangementError` is what keeps that reading
+// honest, because empty lists mean exactly that ONLY when the fetch had no complaint to make.
 let shelfGroups: readonly ArrangedGroup[] = [];
 let shelfUnreadable: readonly UnreadableShelf[] = [];
 let shelfArrangementError: string | undefined;
-// PHASE THREE. `GET /.shelf/state`, per-reader (it is keyed on `AGENT`) and independent of both
-// phase two and the list itself -- same "never hold the list back" law, same "an empty list is a
+// THE STATE. `GET /.shelf/state`, per-reader (it is keyed on `AGENT`) -- same "an empty list is a
 // claim, a refusal is a sentence" law as `shelfArrangementError` above.
 let shelfStates: readonly ShelfState[] = [];
 let shelfStateError: string | undefined;
@@ -427,8 +422,6 @@ const paintDocuments = (): void => {
     search: location.search,
     ...(shelfError === undefined ? {} : { error: shelfError }),
     loading: shelfLoading,
-    arrangementLoading: shelfArrangementLoading,
-    stateLoading: shelfStateLoading,
     // A ROW IS STILL AN ANCHOR; this only takes the click it is entitled to. `false` -- here
     // because no navigator exists yet, inside because the click carried a modifier -- means the
     // browser follows the `href`, which is what a cmd/middle/shift click must get.
@@ -462,72 +455,65 @@ const openDocuments = (): void => {
   }
   documentsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   documentsOpen = true;
-  shelfError = undefined;
   // ONLY THE SENTENCES RESET. The DATA survives the open, exactly as `shelfDocs` always has, and
   // for the same reason: what this pane knew a moment ago is a better thing to show while it
-  // re-reads than a blank it will fill in half a second later.
-  //
-  // This block used to empty `shelfGroups`/`shelfUnreadable`/`shelfStates` too, arguing that a
-  // second open whose fetch FAILED would otherwise draw the previous open's data beside a
-  // sentence saying it could not be read. That danger is real and it is already handled one
-  // layer down: `fetchArrangement` and `fetchShelfState` both refuse by returning EMPTY data
-  // AND a reason, and both settle handlers assign the two together -- so a failure clears the
-  // stale data at the moment it reports the failure. Clearing here as well bought nothing and
-  // cost three visible stages on EVERY open: groups emptied flipped `view` back to activity and
-  // reordered the list, the arrangement's arrival reordered it again, and the state's arrival
-  // (the slowest of the three) dropped a band in above the list and grew a second line on every
-  // row. Reported from the live shelf as "three flashes and then everything is there".
-  //
-  // What is left cleared is the pair of SENTENCES, which must never outlive the read that
-  // produced them: showing last open's refusal over this open's data would be the same lie in
-  // the other direction.
+  // re-reads than a blank it will fill in half a second later. The failure case is handled one
+  // layer down: every one of the three fetches refuses by returning EMPTY data AND a reason, and
+  // `readShelf` assigns the pair together -- so a failure clears the stale copy at the moment it
+  // reports the failure. The SENTENCES must not outlive the read that produced them: showing last
+  // open's refusal over this open's data would be the same lie in the other direction.
+  shelfError = undefined;
   shelfArrangementError = undefined;
   shelfStateError = undefined;
   shelfLoading = true;
-  shelfArrangementLoading = true;
-  shelfStateLoading = true;
   paintDocuments();
   const leftEl = document.getElementById("left-pane");
   if (leftEl !== null) focusDocumentsQuery(documentsPaneHost(leftEl));
-  const read = ++documentsRead;
-  void fetchDocuments(location.origin).then((answer) => {
-    if (read !== documentsRead) return;
-    shelfDocs = answer.docs;
-    shelfError = answer.error;
-    shelfLoading = false;
-    paintDocuments();
-  });
-  // PHASE TWO, AND NEITHER FETCH WAITS FOR THE OTHER. Both start in this same tick and either can
-  // settle first -- nothing here sequences them, and the pane is built to be painted in whichever
-  // order they land. What this fetch must never do is hold the list back, or put a spinner where
-  // a list should be.
-  //
-  // ITS REFUSAL IS THE READER'S BUSINESS, NOT THE CONSOLE'S. `fetchArrangement` returns empty
-  // lists AND a reason precisely so the two can be told apart; dropping the reason into
-  // `console.warn` hands the pane empty lists it can only read as "nobody has arranged anything",
-  // which is the one state the whole envelope exists to keep separate. A butler started without
-  // the `arrangement` hook -- `relay-verb`, and the e2e `revive-roots.ts` helper -- answers 503
-  // to every one of these, so this is the ordinary path, not the exotic one.
-  void fetchArrangement(location.origin).then((answer) => {
-    if (read !== documentsRead) return;
-    shelfArrangementError = answer.error;
-    shelfGroups = answer.groups;
-    shelfUnreadable = answer.unreadable;
-    shelfArrangementLoading = false;
-    paintDocuments();
-  });
-  // PHASE THREE, same independence: it starts alongside phase two rather than after it, and its
-  // refusal is the reader's business, not the console's -- `stateError` is what the pane is built
-  // to render, and dropping it into `console.warn` would hand the pane an empty `states` list it
-  // can only read as "nothing is owed", which is the one state this whole design exists to keep
-  // separate from "the state could not be read".
-  void fetchShelfState(location.origin, AGENT).then((answer) => {
-    if (read !== documentsRead) return;
-    shelfStateError = answer.error;
-    shelfStates = answer.states;
-    shelfStateLoading = false;
-    paintDocuments();
-  });
+  void readShelf(++documentsRead);
+};
+
+/**
+ * ONE READ, ONE PAINT (spec 2026-09-02 §3).
+ *
+ * The three requests -- the list, the arrangement, the reader's state -- start in the same tick
+ * and stay independent AS REQUESTS: none waits for another to be sent, and a refusal from one is
+ * carried as its own sentence beside the others' data. But they are awaited TOGETHER, and the six
+ * slots are assigned in one step followed by one paint. The alternative, which shipped first, was
+ * a paint per settlement: on a cold open the list appeared, then the arrangement reordered it,
+ * then the state (the slowest) dropped a band in above it. 0.66.2 stopped the pane BLANKING
+ * between those paints, which cured the warm re-open and left the cold one -- "there is still
+ * staggered loading", 2026-09-02. This is the other half: nothing is painted until everything
+ * has answered.
+ *
+ * REFUSALS ARE THE READER'S BUSINESS, NOT THE CONSOLE'S. Each fetch returns empty data AND a
+ * reason precisely so the two can be told apart; dropping a reason into `console.warn` would
+ * hand the pane empty lists it can only read as "nobody has arranged anything" / "nothing is
+ * owed", the one state each envelope exists to keep separate from "could not ask". A butler
+ * started without the `arrangement` hook answers 503 to that route, so this is the ordinary
+ * path, not the exotic one.
+ *
+ * THE LATE-ANSWER GUARD IS UNCHANGED: a read superseded by a later open assigns nothing.
+ *
+ * CALLED AT BOOT TOO, so the first open of a session is warm: the pane paints from these slots
+ * immediately and re-reads behind a dimming, instead of showing a cold "reading the document
+ * list…" and then everything at once. `paintDocuments` is a no-op while the pane is closed and
+ * unhosted, so the boot read paints nothing.
+ */
+const readShelf = async (read: number): Promise<void> => {
+  const documentsRead$ = fetchDocuments(location.origin);
+  const arrangement$ = fetchArrangement(location.origin);
+  const state$ = fetchShelfState(location.origin, AGENT);
+  const [documents, arrangement, state] = await Promise.all([documentsRead$, arrangement$, state$]);
+  if (read !== documentsRead) return;
+  shelfDocs = documents.docs;
+  shelfError = documents.error;
+  shelfGroups = arrangement.groups;
+  shelfUnreadable = arrangement.unreadable;
+  shelfArrangementError = arrangement.error;
+  shelfStates = state.states;
+  shelfStateError = state.error;
+  shelfLoading = false;
+  paintDocuments();
 };
 
 const toggleDocuments = (): void => {
@@ -2723,6 +2709,12 @@ const openRecord = async (base: string): Promise<void> => {
   if (generation !== recordGeneration) return;
   composerDocDir = shelfEntries?.find((d) => d.name === attentionRecord)?.path ?? null;
   shelf = shelfEntries === null ? null : shelfFromEntries(shelfEntries);
+  // WARM THE SHELF (spec 2026-09-02 §3). The Documents pane's three reads start now, behind the
+  // record's own load, so its first open finds the list, the arrangement and the state already
+  // here and paints once from them. Re-run on every record swap because the state is per-record
+  // and per-reader: which seats are here, and what is owed, changes with the room you are in.
+  // `paintDocuments` paints nothing while the pane is closed, so this is a read, not a flash.
+  void readShelf(++documentsRead);
   renderRecordTools($("record-tools"), { docDir: composerDocDir, butler: base });
   const files = asFiles(body.txns);
   // THE SECOND SUSPENSION. Opened into a local and only then published, so a swap during the

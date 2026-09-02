@@ -25,6 +25,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   byActivity,
+  isFixture,
   matchingDocuments,
   shelfAge,
   type ArrangedGroup,
@@ -42,20 +43,17 @@ export interface DocumentsPaneState {
   readonly current: string | null;
   /** A sentence from `fetchDocuments`. Present means the list could not be READ, not that it is empty. */
   readonly error?: string;
-  /** A poll is in flight. Orthogonal to `docs`: a re-poll keeps the known list on screen. */
-  readonly loading: boolean;
   /**
-   * Phase two is still out, per fetch. The pane KEEPS the last-known arrangement and state across
-   * an open rather than blanking them -- blanking is what made every open a three-stage load --
-   * so these say the visible copy is being re-read. The old contract cleared the data instead,
-   * on the reasoning that stale data must never show "with nothing on screen saying it is a
-   * stale one"; this is that same clause, honoured by SAYING SO rather than by going blank.
+   * ONE read is in flight -- the list, the arrangement and the state are read together and land
+   * together (spec 2026-09-02 §3). Orthogonal to `docs`/`groups`/`states`: a re-read keeps what
+   * the pane last knew on screen, DIMMED, and replaces all of it in one paint when the read
+   * settles. The old per-fetch flags (`arrangementLoading`, `stateLoading`) are gone with the
+   * per-fetch paints they described.
    *
    * Rendered as a dimming, never as an inserted line: a line would reflow the pane, which is the
-   * very flash this whole change exists to remove.
+   * very flash the single paint exists to remove.
    */
-  readonly arrangementLoading?: boolean;
-  readonly stateLoading?: boolean;
+  readonly loading: boolean;
   /** Return to the current document's outline without closing the whole reading context. */
   readonly onBack?: () => void;
   /** Injected so a test can assert a rendered age without racing the clock. */
@@ -148,18 +146,34 @@ export const hrefFor = (name: string, search: string): string => {
   return `${path}${search}`;
 };
 
-const Row = ({ doc, current, search, id, active, filtered, age, stateLine, listed = true, onPoint, onNavigate }: {
+const Row = ({ doc, current, search, id, active, filtered, age, owed, sentence, trailing, listed = true, onPoint, onNavigate }: {
   readonly doc: ShelfDocument;
-  /** Already formatted by the caller, which is where `now` lives. "" when the server said nothing. */
+  /**
+   * Already formatted by the caller, which is where `now` lives. "" when the server said nothing
+   * -- AND "" from every view but Activity (spec 2026-09-02 §2.1): a row is a name, and the age
+   * is drawn only where recency is the ordering and therefore the point.
+   */
   readonly age: string;
   readonly current: boolean;
   /**
-   * §4's sentence, already resolved by the caller (`stateSentence`) -- null when there is nothing
-   * to say, whether because phase two has not answered for this record yet or because the answer
-   * IS silence (rule 6). Either way, no element is drawn: an empty `.documents-row-state` would
-   * still take a line's height, which is the furniture rule 6 exists to forbid.
+   * §3's predicate for this record: something in it is waiting on THIS reader. Drawn as a dot in
+   * the row's fixed lead lane -- the one thing the old state line said that survives on the row.
+   * The lane is drawn whether or not the dot is, so names stay in one column.
    */
-  readonly stateLine: string | null;
+  readonly owed: boolean;
+  /**
+   * §4's sentence, kept on the row's `title` after the path -- reachable, not drawn. Null when
+   * there is nothing to say. What used to be `.documents-row-state`, a second line on nearly
+   * every row, which is the furniture the 2026-09-02 ruling removed.
+   */
+  readonly sentence: string | null;
+  /**
+   * The counterpart's seat on an expanded band row, drawn as a second line under the name (the
+   * age lane is too narrow for a seat, and a seat cut at its namespace says nothing). Undefined
+   * everywhere else -- and the band is the ONE place a row grows a second line, because a reader
+   * opened it to ask exactly this.
+   */
+  readonly trailing?: string;
   /**
    * True for every row inside `#documents-results[role="listbox"]`, the pane's ONE listbox --
    * false for a row drawn inside `.documents-band`, which is a SIBLING section, not a descendant
@@ -212,42 +226,48 @@ const Row = ({ doc, current, search, id, active, filtered, age, stateLine, liste
 }) => {
   // `title` carries the provenance the name deliberately drops. A short name is short because the
   // shelf could tell the documents apart with it, which is not the same as a reader being able to.
+  // It also carries §4's sentence, which the row no longer draws.
+  const title = sentence === null ? doc.path : `${doc.path} — ${sentence}`;
+  // THE LEAD LANE IS ALWAYS DRAWN, the dot only when owed: a lane that came and went would move
+  // the names, and a column of names that jogs is the busyness this slice removes.
+  const lane = <span className="documents-row-lane" aria-hidden="true">{owed ? "●" : ""}</span>;
+  const tail = trailing !== undefined
+    ? <span className="documents-row-age documents-row-trailing">{trailing}</span>
+    : age !== "" ? <span className="documents-row-age">{age}</span> : null;
   if (current) {
     return (
       <span
         id={id}
-        className="documents-row is-current"
+        className={`documents-row is-current${owed ? " is-owed" : ""}`}
         role={listed ? "option" : undefined}
         aria-current="page"
         aria-selected={listed ? "false" : undefined}
-        title={doc.path}
+        title={title}
         data-document-name={doc.name}
       >
+        {lane}
         <span className="documents-row-name">{doc.name}</span>
-        {/* The row you are standing on says so, in the column where every other row says how
-            long ago it moved. "reading" is not a duration and does not pretend to be one. */}
-        <span className="documents-row-age" data-reading="true">reading</span>
+        {tail}
         {filtered && <span className="documents-row-root">{doc.root || "Root metadata unavailable"}</span>}
-        {stateLine !== null && <span className="documents-row-state">{stateLine}</span>}
       </span>
     );
   }
   return (
     <a
       id={id}
-      className={`documents-row${active ? " is-active" : ""}`}
+      className={`documents-row${active ? " is-active" : ""}${owed ? " is-owed" : ""}`}
       href={hrefFor(doc.name, search)}
-      title={doc.path}
+      title={title}
       role={listed ? "option" : undefined}
       aria-selected={listed ? active : undefined}
       data-document-name={doc.name}
       onMouseEnter={onPoint}
       onClick={(event: MouseEvent) => { onNavigate?.(event, doc.name); }}
     >
+      {lane}
       <span className="documents-row-name">{doc.name}</span>
-      {age !== "" && <span className="documents-row-age">{age}</span>}
+      {tail}
       {filtered && <span className="documents-row-root">{doc.root || "Root metadata unavailable"}</span>}
-      {stateLine !== null && <span className="documents-row-state">{stateLine}</span>}
     </a>
   );
 };
@@ -328,16 +348,28 @@ const UnrowedMember = ({ member }: { readonly member: ArrangedMember }) => {
  * there is no placement for a sort to contradict -- and the only useful question left about a
  * record nobody filed is what has moved.
  */
-const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
+/** The records no group names: the arrangement's complement, and Unfiled's contents. */
+export const unfiledOf = (groups: readonly ArrangedGroup[], docs: readonly ShelfDocument[]): readonly ShelfDocument[] => {
+  const named = new Set(
+    groups.flatMap((g) => g.members.flatMap((m) => (m.record === undefined ? [] : [m.record]))),
+  );
+  return docs.filter((doc) => !named.has(doc.name));
+};
+
+const ArrangedView = ({ groups, unreadable, docs, rowFor, unfiledOpen, onToggleUnfiled }: {
   readonly groups: readonly ArrangedGroup[];
   readonly unreadable: readonly UnreadableShelf[];
   readonly docs: readonly ShelfDocument[];
   readonly rowFor: (doc: ShelfDocument, identified?: boolean) => JSX.Element;
+  /**
+   * UNFILED FOLDS (spec 2026-09-02 §2.6), and the fold is the PANE's state, not this view's: the
+   * arrow-key model (`navigable`, in `Pane`) has to know which rows are actually on screen, and a
+   * folded Unfiled has none. Held one level up so the two cannot disagree.
+   */
+  readonly unfiledOpen: boolean;
+  readonly onToggleUnfiled: () => void;
 }) => {
-  const named = new Set(
-    groups.flatMap((g) => g.members.flatMap((m) => (m.record === undefined ? [] : [m.record]))),
-  );
-  const unfiled = docs.filter((doc) => !named.has(doc.name));
+  const unfiled = unfiledOf(groups, docs);
   // ONE ID PER RECORD, AND IT BELONGS TO THE FIRST APPEARANCE (ruling R11). Duplicate rendering is
   // deliberate and gated; duplicate DOM ids are neither. `aria-activedescendant` names an id, and
   // it is populated with NO QUERY TYPED -- `matchingDocuments(docs, "")` returns the whole shelf
@@ -354,18 +386,20 @@ const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
   }));
   return <>
     {groups.map((group, index) => {
-      // THE NESTING IS ANNOUNCED, NOT JUST INDENTED. A document is already a tree -- that is the
-      // whole argument for this feature over a flat `group` attribute -- so a level-2 group has
-      // to reach a reader who cannot see the padding as something under its level-1 parent.
-      // Three separate mechanisms, doing three different jobs; they are not interchangeable:
-      //   * `data-level` drives the CSS indent, and nothing else.
+      // THE NESTING IS ANNOUNCED, NOT INDENTED. A document is already a tree -- that is the whole
+      // argument for this feature over a flat `group` attribute -- so a level-2 group has to
+      // reach a reader as something under its level-1 parent. Two mechanisms, two jobs:
       //   * the `h3`/`h4`/`h5` progression is what conveys CONTAINMENT. These sections are DOM
       //     SIBLINGS -- the groups arrive as a flat array with a `level` field -- so heading
       //     depth is the only structural signal here, and it is a real one: a screen reader's
-      //     document outline nests by heading level.
+      //     document outline nests by heading level. `data-level` carries the same fact for
+      //     anything reading the DOM.
       //   * `role="group"` with `aria-labelledby` NAMES each section; it does not nest it. The
       //     role still earns its place: on a `<section>` it replaces the implicit `region` role,
       //     which would otherwise make every group in the arrangement a page landmark.
+      // The CSS indent by level is GONE (spec 2026-09-02 §2.5): the live shelf record mixes `#`
+      // and `##` by accident, and a pane that draws the difference draws a ragged column for a
+      // distinction nobody made on purpose. A group is a group.
       const Heading = ARRANGED_HEADING_TAGS[group.level];
       const headingId = arrangedHeadingId(group, index);
       return (
@@ -376,8 +410,10 @@ const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
           aria-labelledby={headingId}
           key={`${group.root}:${group.title}:${index}`}
         >
+          {/* THE NOTE IS NOT DRAWN (spec §2.4). It is prose, and it belongs to the shelf record
+              the reader can open; in a 260px list it was a paragraph between a label and its
+              rows, on a pane whose whole job is to be a list. */}
           <Heading id={headingId} className="documents-arranged-title">{group.title}</Heading>
-          {group.note !== "" && <p className="documents-arranged-note">{group.note}</p>}
           {group.members.map((member, memberIndex) => {
             const doc = member.record === undefined
               ? undefined
@@ -394,12 +430,23 @@ const ArrangedView = ({ groups, unreadable, docs, rowFor }: {
       );
     })}
     {/* THE COUNT IS THE POINT. It is the honest measure of what filing costs, and a shelf that
-        hid it would make every later judgement about this feature dishonest. */}
+        hid it would make every later judgement about this feature dishonest. The ROWS fold; the
+        count never does. A `<button>` inside the heading, not a heading made clickable: the
+        heading keeps its place in the outline and the button keeps its role. */}
     <section className="documents-unfiled">
       <h3 className="documents-arranged-title">
-        Unfiled <span className="documents-unfiled-count">{unfiled.length}</span>
+        <button
+          type="button"
+          className="documents-fold"
+          aria-expanded={unfiledOpen}
+          aria-controls="documents-unfiled-rows"
+          onClick={onToggleUnfiled}
+        >
+          <span className="documents-unfiled-count">{unfiled.length}</span> unfiled
+          <span className="documents-fold-chevron" aria-hidden="true">{unfiledOpen ? "▾" : "›"}</span>
+        </button>
       </h3>
-      {byActivity(unfiled).map((doc) => rowFor(doc))}
+      {unfiledOpen && <div id="documents-unfiled-rows">{byActivity(unfiled).map((doc) => rowFor(doc))}</div>}
     </section>
     {/* AN ARRANGEMENT THAT WILL NOT LOAD IS NOT AN ABSENT ONE. Drawn only when non-empty, and
         never as a group -- there is nothing to show, only a root and the reason. */}
@@ -432,27 +479,52 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   const [chosen, setChosen] = useState<ShelfView | null>(null);
   const view: ShelfView = chosen
     ?? (state.groups.length > 0 || state.unreadable.length > 0 ? "arrangement" : "activity");
-  const matches = matchingDocuments(state.docs, query);
-  const navigable = matches.filter((doc) => doc.name !== state.current);
+  const filtered = query.trim() !== "";
+  // FIXTURES ARE KEPT OUT OF THE WAY (spec 2026-09-02 §2.7). `browsable` is what the three views,
+  // the band and the foot's count are built from; Quick Find ranks `state.docs`, the WHOLE shelf,
+  // because a fixture that needs reading is one query away and hiding it from the search would
+  // make it unreachable rather than out of the way.
+  const fixtures = state.docs.filter(isFixture);
+  const browsable = state.docs.filter((doc) => !isFixture(doc));
+  const matches = matchingDocuments(filtered ? state.docs : browsable, query);
+  // THE FOLDS ARE THE PANE'S STATE. Both start closed; the pane is never unmounted, so a choice
+  // survives a repaint and dies with the page, which is the right lifetime for a fold.
+  const [unfiledOpen, setUnfiledOpen] = useState(false);
+  const [bandOpen, setBandOpen] = useState(false);
+  // THE ARROW KEYS WALK WHAT IS ON SCREEN. `aria-activedescendant` names a DOM id, and a row
+  // folded away under Unfiled has no element to name -- so in Arrangement with Unfiled closed,
+  // its records are left out of `navigable`. Every other view draws every match.
+  const folded = new Set(
+    !filtered && view === "arrangement" && !unfiledOpen
+      ? unfiledOf(state.groups, matches).map((doc) => doc.name)
+      : [],
+  );
+  const navigable = matches.filter((doc) => doc.name !== state.current && !folded.has(doc.name));
   const activeName = navigable.some((doc) => doc.name === pointedName)
     ? pointedName
     : navigable[0]?.name ?? null;
-  const filtered = query.trim() !== "";
 
-  // §4's second line and §3's band, both built once per render off the same map -- one derivation,
-  // so a row's sentence and its membership in the band can never disagree about which record they
-  // are describing. `viewer` rides the same `?as=<seat>` query every row's `href` already carries;
+  // §3's band and each row's dot, both built once per render off the same map -- one derivation,
+  // so a row's dot and its membership in the band can never disagree about which record they are
+  // describing. `viewer` rides the same `?as=<seat>` query every row's `href` already carries;
   // `stateSentence` only reads it for rule "here", but it takes the same seat everywhere else on
   // this pane, not a second identity for this one purpose.
   const viewer = new URLSearchParams(state.search ?? "").get("as") ?? "";
-  const reasonByRecord = new Map((state.states ?? []).map((entry) => [entry.record, entry.reason] as const));
-  const waitingNames = new Set((state.states ?? []).filter((entry) => entry.waiting).map((entry) => entry.record));
+  const stateByRecord = new Map((state.states ?? []).map((entry) => [entry.record, entry] as const));
   // §3 -- THE BAND IS DRAWN ONLY WHEN NON-EMPTY (checked at the call site below). Built off the
-  // whole shelf, not `matches`: what you owe does not depend on whether you happen to be filtering.
-  const waiting = state.docs.filter((doc) => waitingNames.has(doc.name));
+  // browsable shelf, not `matches`: what you owe does not depend on whether you happen to be
+  // filtering.
+  const waiting = browsable.filter((doc) => stateByRecord.get(doc.name)?.waiting === true);
 
   useEffect(() => {
-    if (activeName === null) return;
+    // ONLY A MOVED CARET SCROLLS. At rest `activeName` falls back to `navigable[0]`, which is
+    // whatever the server listed first that is on screen -- an arbitrary row, and in Arrangement
+    // often one far down the list. Scrolling to it on mount is what made opening the shelf land
+    // the reader on `assets` with the band and the first four groups hidden under the sticky
+    // header (measured 2026-09-02: `scrollIntoView` on the resting active row, 87px, on every
+    // open with a band). `pointedName` is non-null only after the reader has moved the caret --
+    // by hover or by arrow -- and that is the only caret worth following.
+    if (activeName === null || pointedName === null) return;
     // SCOPED TO `#documents-results`, DELIBERATELY. `.documents-row` also matches the band's
     // rows, which sit as a SIBLING section above the listbox (§3) -- an unscoped query finds
     // whichever copy is first in DOM order, and when the active record is also banded that is
@@ -461,7 +533,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
     const active = [...(root.current?.querySelectorAll<HTMLElement>("#documents-results .documents-row") ?? [])]
       .find((row) => row.dataset["documentName"] === activeName);
     active?.scrollIntoView?.({ block: "nearest" });
-  }, [activeName]);
+  }, [activeName, pointedName]);
 
   // `identified` defaults to TRUE because every ordering except the arrangement draws a record
   // at most once; only a repeat appearance inside a group asks for it to be false. The id is
@@ -479,14 +551,24 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   // `listed` is about whether the row is actually inside `#documents-results[role="listbox"]`
   // (false only for `.documents-band`, a sibling section). A future row that is unidentified but
   // still listed, or vice versa, should not have to fight this signature to say so.
-  const rowFor = (doc: ShelfDocument, identified = true, listed = true) => {
+  //
+  // `showAge` is true from the Activity render and from a filtered (ranked) list, where recency is
+  // worth a column; Arrangement and Folder draw a name and nothing else (spec 2026-09-02 §2.1).
+  const rowFor = (doc: ShelfDocument, identified = true, listed = true, showAge = false) => {
     const index = state.docs.indexOf(doc);
-    const reason = reasonByRecord.get(doc.name);
+    const entry = stateByRecord.get(doc.name);
+    const owed = entry?.waiting === true;
     // `active` AND `current` ARE GATED ON `listed`, same as `id` and the ARIA attributes already
     // are (Row's own `listed ? ... : undefined` branches) -- fix round 2, finding F1. A band row
     // is a SIBLING copy (§3's comment above), not the reader's actual position: letting it claim
     // `is-active`/`aria-current="page"` painted two highlighted rows for one arrow-key position,
     // and gave an owed, open record two elements answering `aria-current="page"`.
+    //
+    // A band row's trailing lane names the counterpart -- the seat whose turn it was last -- which
+    // is the half of the old sentence a reader opening the band came for.
+    const counterpart = !listed && entry?.reason.rule === "owed"
+      ? `${entry.reason.counterpart}${entry.reason.others > 0 ? ` +${entry.reason.others}` : ""}`
+      : undefined;
     return <Row
       key={doc.name}
       doc={doc}
@@ -495,8 +577,10 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
       {...(identified ? { id: `documents-option-${index}` } : {})}
       active={listed && doc.name === activeName}
       filtered={filtered}
-      age={shelfAge(doc.active, state.now)}
-      stateLine={reason === undefined ? null : stateSentence(reason, viewer)}
+      age={showAge ? shelfAge(doc.active, state.now) : ""}
+      owed={owed}
+      sentence={entry === undefined ? null : stateSentence(entry.reason, viewer)}
+      {...(counterpart === undefined ? {} : { trailing: counterpart })}
       listed={listed}
       // POINTING IS PART OF THE LISTBOX'S MODEL, so a row outside it does not point.
       //
@@ -580,13 +664,16 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
   // not looked, and a failed one could not -- both are excluded, because the pane claiming an
   // empty shelf on either is the same lie in two costumes.
   const empty = state.docs.length === 0 && state.error === undefined && !state.loading;
+  // RE-READING, NOT LOADING. A pane that has something to show and is reading again dims what it
+  // shows; a pane with nothing yet says so in a line instead (the `documents-loading` paragraph
+  // below). The marker lives on the root so the styling reaches the band and the list without
+  // threading a prop through both `Row` variants. It dims; it never inserts or removes an
+  // element, because a reflow here is the flash being fixed.
+  const rereading = state.loading && state.docs.length > 0;
   return (
     <div
       ref={root}
-      // THE STALE MARKERS LIVE ON THE ROOT so the styling can reach both the band and every
-      // row's second line without threading a prop through both `Row` variants. They dim; they
-      // never insert or remove an element, because a reflow here is the flash being fixed.
-      className={`documents-pane${state.arrangementLoading === true ? " is-arrangement-rereading" : ""}${state.stateLoading === true ? " is-state-rereading" : ""}`}
+      className={`documents-pane${rereading ? " is-rereading" : ""}`}
       onKeyDown={onPaneKeyDown}
     >
       <div className="documents-top">
@@ -670,12 +757,24 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
             separate, out-of-scope behaviour change, not a role choice. */}
         {waiting.length > 0 && (
           <section
-          className="documents-band"
-          aria-label="Waiting on you"
-          {...(state.stateLoading === true ? { "aria-busy": "true" } : {})}
-        >
-            <h3 className="documents-band-heading">WAITING ON YOU</h3>
-            {waiting.map((docu) => rowFor(docu, false, false))}
+            className="documents-band"
+            aria-label="Waiting on you"
+            {...(rereading ? { "aria-busy": "true" } : {})}
+          >
+            <h3 className="documents-band-heading">
+              <button
+                type="button"
+                className="documents-fold documents-band-fold"
+                aria-expanded={bandOpen}
+                aria-controls="documents-band-rows"
+                onClick={() => setBandOpen((open) => !open)}
+              >
+                <span className="documents-row-lane" aria-hidden="true">●</span>
+                {waiting.length} waiting on you
+                <span className="documents-fold-chevron" aria-hidden="true">{bandOpen ? "▾" : "›"}</span>
+              </button>
+            </h3>
+            {bandOpen && <div id="documents-band-rows">{waiting.map((docu) => rowFor(docu, false, false))}</div>}
           </section>
         )}
         {/* NOT SHOWN WHILE FILTERING. A query is its own ordering -- best match first -- and a
@@ -703,7 +802,7 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
         )}
         <div id="documents-results" role="listbox" aria-label="matching documents">
           {filtered
-            ? matches.map((doc) => rowFor(doc))
+            ? matches.map((doc) => rowFor(doc, true, true, true))
             : view === "folder"
               ? groupsFor(matches).map((group) => (
                 <section className="documents-group" role="group" key={group.root || "other"}>
@@ -714,17 +813,24 @@ const Pane = ({ state }: { readonly state: DocumentsPaneState }) => {
                 </section>
               ))
               : view === "arrangement"
-                ? <ArrangedView groups={state.groups} unreadable={state.unreadable} docs={matches} rowFor={rowFor} />
-                : byActivity(matches).map((doc) => rowFor(doc))}
+                ? <ArrangedView
+                  groups={state.groups}
+                  unreadable={state.unreadable}
+                  docs={matches}
+                  rowFor={rowFor}
+                  unfiledOpen={unfiledOpen}
+                  onToggleUnfiled={() => setUnfiledOpen((open) => !open)}
+                />
+                : byActivity(matches).map((doc) => rowFor(doc, true, true, true))}
         </div>
         {/* The scale of the shelf, at its foot. Counted off the WHOLE list rather than the
-            matches, because it is answering "how much is here", not "how much did you find". */}
+            matches, because it is answering "how much is here", not "how much did you find" --
+            and HIDDEN MUST BE SAYABLE: when fixtures were kept out of the views above, the foot
+            says how many, so an absent row is never mistaken for an absent record. */}
         {state.docs.length > 0 && (
           <p className="documents-footnote">
-            {state.docs.length} {state.docs.length === 1 ? "document" : "documents"} on this server,
-            {" in "}
-            {new Set(state.docs.map((doc) => doc.root)).size}
-            {new Set(state.docs.map((doc) => doc.root)).size === 1 ? " folder" : " folders"}
+            {state.docs.length} {state.docs.length === 1 ? "document" : "documents"} on this server
+            {fixtures.length > 0 && `, ${fixtures.length} ${fixtures.length === 1 ? "fixture" : "fixtures"} kept out of the way`}
           </p>
         )}
       </nav>

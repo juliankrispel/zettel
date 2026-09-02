@@ -26,6 +26,9 @@ describe("the band must not drive the list's scroll", () => {
     } as DocumentsPaneState;
     renderDocumentsPane(host, state);
     await new Promise((r) => setTimeout(r, 50)); // let the mount effect fully settle
+    // THE BAND FOLDS (spec 2026-09-02 §2.3): its rows are drawn only once the fold is opened.
+    host.querySelector<HTMLButtonElement>(".documents-band-fold")!.click();
+    await new Promise((r) => setTimeout(r, 50));
     scrolled.length = 0;
 
     const bandRow = host.querySelector<HTMLElement>('.documents-band .documents-row[data-document-name="rec-12"]');

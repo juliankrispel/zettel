@@ -10,6 +10,27 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.67.0
+
+- The shelf says less. A row is a name: the age column is drawn in Activity only, the word
+  "reading" is gone (the current row is bold with a rule under it), and the second line every row
+  had grown ("28 threads open, none yours", "quiet since 13 August") is gone. What survives of it
+  is a dot beside a record that is waiting on you, and the sentence on the row's tooltip.
+- The WAITING ON YOU band is one line, "N waiting on you", folded by default; open it for the
+  owed records with the counterpart named beside each.
+- Group notes are not drawn in the pane (they stay in the shelf record), and groups are no longer
+  indented by heading level.
+- Unfiled folds to one line with its count; open it for the rows.
+- Test fixtures -- any record whose path has a `fixtures` segment -- are also kept out of the
+  three browse views and the unfiled count by the pane itself (0.66.4 stopped the server shelving
+  them; this is the pane's own copy of the rule, for a server that still does). Quick Find still
+  reaches them, and the foot says how many were kept out.
+- The view switcher speaks in the same small-caps address face as the group labels.
+- One paint per open. The list, the arrangement and the state are read together and painted
+  once when all three have answered, so a cold open no longer shows the list, then reorders it,
+  then drops a band in. The read also starts with the record's own load, so the first open of a
+  session is warm.
+
 ## 0.66.4
 
 - The shelf no longer lists test fixtures. A record under any `fixtures/` directory below a root
