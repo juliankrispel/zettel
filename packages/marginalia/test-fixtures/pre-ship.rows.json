@@ -1,6 +1,7 @@
 [
   {
     "handle": "64.anVsaWFu",
+    "scope": "anchored",
     "resolved": true,
     "deleted": false,
     "removedWithText": false,
@@ -15,6 +16,7 @@
   },
   {
     "handle": "68.anVsaWFu",
+    "scope": "anchored",
     "resolved": false,
     "deleted": false,
     "removedWithText": false,
