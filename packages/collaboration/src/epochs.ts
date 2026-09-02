@@ -52,7 +52,11 @@ export const epochsOf = (cls: Signed, txns: readonly TxnFile[]): EpochView => {
     const env = parseAnyTxn(t.json);
     if (env.tv !== 2) continue; // this fold reads only the sealed dialect's clear fields
     if (env.mint !== undefined) nodes.set(t.name, { name: t.name, parents: env.mint.parents, minter: env.agent });
-    if (env.grant?.box !== undefined) boxOf.set(env.grant.seat, env.grant.box);
+    // boxOf is restricted to CURRENT members (fix round 1, Important 3.iii): a revoked seat's
+    // grant is still chain-valid forever (spec §5 — only its future writes/re-grants are
+    // blocked), so without this filter a revoked seat's box key would linger here too, even
+    // though `members`-scoped coverage/eligible above have already stopped counting it.
+    if (env.grant?.box !== undefined && members.has(env.grant.seat)) boxOf.set(env.grant.seat, env.grant.box);
     for (const w of env.wraps ?? []) {
       const list = wrapsByRecipient.get(w.to) ?? [];
       list.push({ wrap: w, granter: env.agent });
@@ -66,9 +70,17 @@ export const epochsOf = (cls: Signed, txns: readonly TxnFile[]): EpochView => {
     }
   }
 
-  // Tips: epochs with no child (spec §4.3).
+  // Tips: epochs with no child (spec §4.3). A `parents` entry that names no known mint, or names
+  // the mint itself, is not an edge (fix round 1, Important 2): an unrecognized name can never
+  // exclude a real tip (harmless either way, since `hasChild` membership only matters for actual
+  // node keys), but a SELF-parent would otherwise make that very mint its own child and vanish
+  // from `tips` — on a record whose only mint self-parents, that would leave `tips` empty even
+  // though the record plainly has an epoch, which is exactly the state `decideForWriter` must
+  // never be asked to reason about silently (see its guard below).
   const hasChild = new Set<string>();
-  for (const n of nodes.values()) for (const p of n.parents) hasChild.add(p);
+  for (const n of nodes.values())
+    for (const p of n.parents)
+      if (p !== n.name && nodes.has(p)) hasChild.add(p);
   const tips = [...nodes.keys()].filter((n) => !hasChild.has(n)).sort(strCmp);
 
   // Tainted tip: its coverage intersects the merged fold's revoked set (spec §4.3) — read over
@@ -125,6 +137,16 @@ export type WriterDecision =
  * under-coverage (an availability defect: proceed under the safe tip, leave a debt receipt).
  */
 export const decideForWriter = (view: EpochView, cls: Signed, seat: string, held: ReadonlySet<string>): WriterDecision => {
+  // A view with no tips means this record has never minted an epoch — a clear (unsealed) signed
+  // record, or (once the self/unknown-parent fix above is in place) a genuinely tip-less DAG,
+  // which should not arise from real construction. Either way there is no epoch to seal under,
+  // so this function is not for that record (fix round 1, Important 2: the previous `?? view.tips[0]!`
+  // fallback silently manufactured `epoch: undefined` here instead of refusing by name).
+  if (view.tips.length === 0)
+    throw new Error("epochs: no epochs to seal under — decideForWriter is for sealed records only");
+  // Safe to read view.tips[0] as a definite string from here on: the guard above has just proven
+  // the array non-empty, so this single, justified cast replaces the old bare `!`.
+  const firstTip = view.tips[0] as string;
   const members = [...currentMembers(cls)].sort(strCmp);
   const canHeal = view.eligible.includes(seat) && view.tips.every((t) => held.has(t));
   if (view.healOwed && canHeal) {
@@ -136,7 +158,7 @@ export const decideForWriter = (view: EpochView, cls: Signed, seat: string, held
   }
   const safe = view.tips.filter((t) => !view.tainted.has(t) && held.has(t));
   if (safe.length === 0) {
-    const first = view.tips.find((t) => !held.has(t)) ?? view.tips[0]!;
+    const first = view.tips.find((t) => !held.has(t)) ?? firstTip;
     return { kind: "refuse", epoch: first, healer: view.expectedHealer };
   }
   const epoch = safe[0]!;
