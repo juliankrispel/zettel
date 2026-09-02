@@ -10,15 +10,6 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.69.1
-
-- **Fix: the `proposes:` line's CriticMarkup no longer fuses distant hunks.** A pure delete far
-  from an unrelated pure insert (e.g. suggesting `"the quick brown fox"` → `"the brown fox
-  indeed"`) used to print as one joined replacement (`{--quick --}{++ indeed++}`) because the join
-  rule compared stringified text rather than record positions. It now reads `{--quick --} … {++
-  indeed++}`, keeping the ` … ` gap for hunks that are not actually adjacent in the record; an
-  adjacent delete-then-insert pair still joins with no separator.
-
 ## 0.69.0
 
 - **Suggested edits.** Three MCP tools: `zettel_suggest {record, handle, text, note?, seat}` files a
@@ -30,7 +21,10 @@ now does what its help already said — visible bug fixes included. When in doub
 - **`read` shows a pending proposal in place** as CriticMarkup — `{++proposed++}` and
   `{--to remove--}` — while `--json` block `text` stays the sequence and gains
   `proposals: [<thread handle>]`. `--comments` prints a `proposes:` line with the diff and its
-  status, and says `text since removed` when a decision's text is gone.
+  status, and says `text since removed` when a decision's text is gone. The `proposes:` line joins
+  an adjacent delete-then-insert pair with no separator (`{--quick--}{++slow++}`) and keeps a ` … `
+  gap between hunks that are not actually adjacent in the record — by record position, not by
+  what the stringified output happens to look like.
 - **Markdown export is the current text, never the proposed one:** pending insertions are dropped
   and reported through the skip sink.
 - **`zettel_revise`'s liveness refusal now names `zettel_suggest`** as the way through.
