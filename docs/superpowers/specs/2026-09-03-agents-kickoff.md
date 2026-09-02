@@ -41,9 +41,11 @@ philosophy; this kickoff carries the build.*
    landed mention of a runner-backed seat → spawn with envelope {recordId, seat, thread}. The
    session reads brief → notebook → thread through the MCP door; writes its handoff to the
    notebook before exit.
-4. **Temperatures.** Cold (fresh), resumed (`--resume`, continuing recent work), warm (process
-   held during an active exchange, idle-killed; a landed reply in a bound thread nudges stdin
-   with "go look" and nothing else). Warm degradation = cold behavior, same shape, slower.
+4. **Temperatures — amended by the B1 probe (2026-09-03, adopted by the advisor).** Two, not
+   three: cold (fresh) and resumed (`--resume` when the seat has a recent session for this
+   thread). THE WARM HOLD IS NOT BUILT — measured medians (7.0s/8.6s cold, 4.5s/5.2s resumed to
+   a landed write) fit the promise with no held process; a landed reply resumes or spawns.
+   Revisit only if use rejects the resumed tail. The stdin-nudge machinery is struck with it.
 5. **The two ledgers, kept apart**: record access is grants (in-model, per record); machine
    access (repos, egress) is the runner entry. The staff surface renders both, stores neither.
    Standing rule: an internet-reaching agent is not granted into sealed records except by
