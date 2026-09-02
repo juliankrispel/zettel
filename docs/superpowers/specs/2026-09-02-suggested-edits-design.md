@@ -9,6 +9,12 @@ anchored marginal island family), `docs/devx-api-brief.md` § 5 (ghost text reje
 `docs/revise-verb-brief.md` (append-a-copy is attribution corruption), `AGENTS.md` § "Deleting
 Someone Else's Text".*
 
+*The alternative considered and dropped: a proposal held **beside** the record as an unapplied
+transaction, replayed by the decider on accept. It lost for the reason ruling 1 gives: the replay
+would be authored by the decider, so accepted words would lose their author, and anchors on the
+original text would not follow; the price of putting proposals **in** the record is tombstones on
+rejection, which the record already pays for every deletion. Do not re-propose it.*
+
 ## 1. The gap
 
 A delete is a bid, and in this repository every agent seat loses the bid against `julian`. So an
@@ -102,9 +108,11 @@ names the handle.
 
 The mirror, door `reject/mcp` or `editor/reject`, origin `reject`: splice-delete the still-live
 positions under every `suggest-insert` claim, retire both mark types, set
-`{ status: "rejected", decidedBy }`. The agent's own words are the only thing deleted, so a
-rejecting human always wins the bid and an agent rejecting its own proposal falls through to the
-counter and wins too.
+`{ status: "rejected", decidedBy }`. A rejecting human always wins the bid. An agent rejecting its
+own proposal wins too, **unless a human has since typed inside the insert span** (§ 3.5): those
+characters are the human's, the agent's reject would have to delete them, and it is refused by
+name like any losing bid. The remedy is the human's: reject, or accept what is now a co-authored
+span.
 
 ### 3.4 Refusals shared by accept and reject
 
@@ -116,10 +124,11 @@ any op is minted:
 - the status is not `open` (a second accept, or a reject after an accept, names the decider and
   the standing decision).
 
-Accept additionally inherits `blockedDeletes`' refusal from `Client.commit`, which names the holder
-and the remedy. This is the honest answer when a lower-sorting seat tries to accept a proposal
-against higher-sorting text, and it is deliberately not softened: narrowing accept to "retire the
-marks and leave the text" would report success on a proposal that did not land.
+Both verbs delete, so both inherit `blockedDeletes`' refusal from `Client.commit`, which names the
+holder and the remedy: accept when a lower-sorting seat decides against higher-sorting text, reject
+when the insert span has since gained a higher-sorting seat's characters (§ 3.3). It is deliberately
+not softened: narrowing either verb to "retire the marks and leave the text" would report success
+on a decision that did not land.
 
 ### 3.5 Text that moved before the decision
 
@@ -128,15 +137,49 @@ The marks ride the positions, so a decision is always about what is live now:
 - Julian deletes some marked text by hand before accepting: accept deletes what is still live and
   succeeds. If nothing under `suggest-delete` is live, accept still lands the retirements and the
   status.
-- Julian edits inside a `suggest-insert` span: his words are his (authored by his seat), sit inside
+- Julian types inside a `suggest-insert` span: his words are his (authored by his seat), sit inside
   the span, and are kept on accept and deleted on reject along with the agent's. The card's diff
-  shows the span as it currently reads.
+  shows the span as it currently reads. (And an agent can no longer reject it, § 3.3.)
+- Julian types inside a `suggest-delete` span: the decision is about the live span, so **accept
+  deletes his word with the rest**, under his own seat, and **reject leaves it**, because reject
+  touches only insert spans. Stated so an implementer does not narrow accept to the agent's
+  original range.
 - Two proposals on one block coexist as ranges. Two proposals that mark the same characters
   `suggest-delete` are the LWW tie every mark type already has, per offset by `pidCompare`; the
   losing proposal's card shows the shorter span it still holds. Accepting either deletes the shared
   text; the other's accept then finds it already dead and lands. This is documented, not solved.
 
-### 3.6 Island facets
+### 3.6 Two decisions
+
+Two hosts, one open proposal, sync lag: Julian accepts on one, Nik rejects on the other. Accept
+deletes the old words, reject deletes the new words, deletes commute, and both land. This cannot be
+prevented; it is the CRDT. So the converged state is stated exactly, and the reading tells the
+truth about it:
+
+- both spans are dead, each delete attributed to the seat that made it (`deleterOf`);
+- every claim of both mark types is retired (retirement is grow-only and order-free);
+- `proposal.status` is the LWW winner between the two `setProposal` changes by `pidCompare`, the
+  same tie every island prop change already resolves;
+- the block reads as **neither** text.
+
+The status alone would then say "accepted by julian" over a block whose accepted words are
+tombstones. The reading therefore also reports whether the decision's text **survives** (§ 4), and
+the card renders the vanished case honestly (§ 5). The remedy is an ordinary edit, with the whole
+story in the changes pane.
+
+### 3.7 Retract and resolve on a proposal
+
+- **Retract is refused while the proposal is open.** Retracting the thread would tombstone the
+  island and leave painted spans valued with a handle that no card answers, forever. The refusal
+  (`ProposalRefusedError`) points at reject: the proposing agent can always reject its own open
+  proposal, except in the § 3.3 case, which the sentence names. A decided proposal has no live
+  claims and retracts like any thread.
+- **Resolve does not decide.** Resolve and the decision are two state machines and stay two. A
+  resolved proposal that is still open keeps painting its spans, and its card, in the resolved
+  list or after reopen, still shows Accept and Reject. Deciding a resolved proposal does not reopen
+  it.
+
+### 3.8 Island facets
 
 `CommentProps` gains `proposal?: { status: "open" | "accepted" | "rejected"; decidedBy?: PositionId }`.
 `CommentChange` gains `{ kind: "setProposal", id, status, decidedBy }`. `applyComment`,
@@ -153,11 +196,16 @@ readonly proposal?: {
   readonly decidedBy?: AgentId;
   readonly inserts: readonly { from: number; to: number; text: string }[]; // live suggest-insert spans
   readonly deletes: readonly { from: number; to: number; text: string }[]; // live suggest-delete spans
+  readonly survives: boolean; // decided only: is any of the text the decision kept still live?
 };
 ```
 
 Spans are the live claims of each mark type valued with this handle, resolved to doc offsets and
 folded through `retiredSet` like every other claim reader; a decided proposal has empty arrays.
+`survives` is derived from the **retired** claims, whose anchors still resolve: for an accepted
+proposal, whether any position under a retired `suggest-insert` claim is live; for a rejected one,
+whether any position under a retired `suggest-delete` claim is live. It is `true` for an open
+proposal, and it is what separates a landed decision from § 3.6's vanished one.
 
 Three readers that materialize text fold the two marks. Nothing else does in this slice.
 
@@ -165,7 +213,8 @@ Three readers that materialize text fold the two marks. Nothing else does in thi
   `{++text++}` and a live `suggest-delete` span as `{--text--}` (CriticMarkup). An agent that reads
   the block sees the proposal in place. `--comments` lists a proposal thread with a `proposes:`
   line showing the same markup for its spans and its status (`open`, `accepted by julian`,
-  `rejected by julian`). A decided proposal has no live spans and renders as plain text.
+  `rejected by julian`, and when `survives` is false, `accepted by julian · text since removed`).
+  A decided proposal has no live spans and renders as plain text.
 - **`--handles --json`.** Block `text` is unchanged (it is what `--old` quotes against and must
   match the sequence). A block carrying live claims gains `proposals: [{ handle, status }]`.
 - **Markdown export** (`fromDoc` in `@zettel/markdown`, which `zettel_export_record` and the CLI
@@ -186,7 +235,10 @@ agent why a quote spans proposed words.
   short before-and-after (deletes struck, inserts underlined, built from the reading's spans), and
   while `status === "open"` an **Accept** and a **Reject** button in the `PaneThreadActions` slot.
   Once decided, the header shows one line, "accepted by julian" or "rejected by julian", and no
-  buttons. Replies, reactions, resolve and reopen are the ordinary card.
+  buttons. When `survives` is false the line says so: "accepted by julian, but the accepted text
+  was since removed" (or "rejected by nik, but the kept text was since removed"). The status must
+  not pretend the text is there. Replies, reactions, resolve and reopen are the ordinary card, and
+  the buttons follow § 3.7: shown while open, resolved or not.
 - **Writes.** `Writer.accept(handle)` and `Writer.reject(handle)` follow `Writer.rule` exactly:
   `ensureFlushed`, then `client.acceptProposal` / `client.rejectProposal` (the shared builders,
   wrapped in `Client` like `rule`), then `postAndApply`. A `ProposalRefusedError` or a liveness
@@ -212,6 +264,12 @@ signed-record frontier check apply as to any write. All three name an acting sea
 `zettel_revise`'s liveness refusal gains one sentence pointing at `zettel_suggest`, so the agent
 that meets the bar is told the verb that clears it.
 
+Ruling 5 says humans decide in Newsprint, and this door ships `zettel_accept` and `zettel_reject`
+to any seat. That is not a contradiction: **the door is bid-guarded, not role-guarded.** Any seat
+may call it; the liveness bar decides who can land the delete. An agent can decide proposals
+against its own prose, and against Julian's it gets `blockedDeletes` by name. Do not add a role
+check here, and do not remove the tools to match the ruling.
+
 ## 7. Versioning
 
 The CLI ships this as a **minor** bump: `read` output has something new to learn (CriticMarkup,
@@ -234,7 +292,18 @@ Red first, every gate; mutation-checked where a gate could be decorative.
     `ProposalRefusedError` with the documented sentence;
   - accept from a lower-sorting seat against higher-sorting text is refused by `Client.commit`
     with `blockedDeleteRefusal`, and the record is byte-identical afterwards;
-  - the § 3.5 cases: hand-deleted marked text, a human word typed inside an insert span;
+  - the § 3.5 cases: hand-deleted marked text; a human word typed inside an insert span is kept by
+    accept and deleted by reject; a human word typed inside a delete span is deleted by accept and
+    kept by reject;
+  - the § 3.3 case: after a human word lands inside the insert span, the agent's own reject is
+    refused by `blockedDeleteRefusal` naming the human seat, and the human's reject lands;
+  - **two decisions (§ 3.6)**: two replicas from one record, accept on one and reject on the
+    other, both arrival orders, asserting the exact converged state: both spans dead, `deleterOf`
+    naming each decider, no live claim of either type, `status` the `pidCompare` winner, and
+    `survives === false`; plus a control where one replica decides alone and `survives === true`;
+  - § 3.7: retract on an open proposal throws `ProposalRefusedError` pointing at reject and writes
+    nothing; retract after a decision lands; resolve then reading still reports the spans and
+    `status: "open"`, and accept on a resolved proposal lands without reopening it;
   - `readThreads` reports `proposal` spans and status, and empties the spans after a decision.
 - **`tools/zettel-cli`**: MCP handler tests drive suggest then accept, and suggest then reject,
   through `zettel_suggest` / `zettel_accept` / `zettel_reject` on an unsigned and a signed record;
