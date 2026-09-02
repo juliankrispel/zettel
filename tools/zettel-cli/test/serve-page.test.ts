@@ -95,34 +95,43 @@ const referencesIn = (html: string): string[] => {
   return [...found];
 };
 
-test("in a tree with NO prior build, every asset the served page asks for answers 200", async (t: TestContext) => {
+test("in a tree with NO prior build, every asset both served pages ask for answers 200", async (t: TestContext) => {
   // The fresh-checkout state, made real rather than assumed: the built surface is deleted, and the
   // only thing that can put it back is `zettel serve` itself.
-  const dist = join(newsprintPackageDir(), "web", "dist");
-  rmSync(dist, { recursive: true, force: true });
-  assert.equal(existsSync(dist), false, "the fixture must actually start from an unbuilt tree");
+  const distDirs = [
+    join(newsprintPackageDir(), "web", "dist"),
+    join(newsprintPackageDir(), "web", ".shell", "dist"),
+  ];
+  for (const dist of distDirs) rmSync(dist, { recursive: true, force: true });
+  assert.equal(
+    distDirs.some(existsSync), false,
+    "the fixture must actually start with both static entries unbuilt",
+  );
 
   const opts = sandbox();
   rootWith(opts, "margin");
   const handle = await cmdServe(opts);
   t.after(() => handle.stop());
 
-  const page = await fetch(`${handle.origin}/margin/`);
-  assert.equal(page.status, 200, "the editor page itself must be served");
-  const html = await page.text();
-
-  const refs = referencesIn(html);
-  // A CLOSURE OF ZERO IS VACUOUS. Without this, deleting the page's script tag would make the
-  // whole gate pass — the strongest possible version of the defect it exists to catch.
-  assert.ok(refs.length >= 2, `the page must ask for its own assets; found ${JSON.stringify(refs)}`);
-
   const failures: string[] = [];
-  for (const ref of refs) {
-    const url = new URL(ref, `${handle.origin}/margin/`);
-    const res = await fetch(url);
-    const body = await res.text();
-    if (res.status !== 200) failures.push(`${ref} -> HTTP ${res.status} at ${url.pathname}`);
-    else if (body.length === 0) failures.push(`${ref} -> 200 with an empty body at ${url.pathname}`);
+  for (const path of ["/margin/", "/margin/.shell/"]) {
+    const pageUrl = `${handle.origin}${path}`;
+    const page = await fetch(pageUrl);
+    if (page.status !== 200) {
+      failures.push(`${path} -> HTTP ${page.status}`);
+      continue;
+    }
+    const refs = referencesIn(await page.text());
+    // A CLOSURE OF ZERO IS VACUOUS. Without this, deleting the page's script tag would make the
+    // whole gate pass — the strongest possible version of the defect it exists to catch.
+    assert.ok(refs.length >= 2, `${path} must ask for its own assets; found ${JSON.stringify(refs)}`);
+    for (const ref of refs) {
+      const url = new URL(ref, pageUrl);
+      const res = await fetch(url);
+      const body = await res.text();
+      if (res.status !== 200) failures.push(`${ref} -> HTTP ${res.status} at ${url.pathname}`);
+      else if (body.length === 0) failures.push(`${ref} -> 200 with an empty body at ${url.pathname}`);
+    }
   }
   assert.deepEqual(
     failures, [],

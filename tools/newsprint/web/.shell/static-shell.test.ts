@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { beforeEach, expect, test } from "vitest";
+
+const dir = resolve(process.cwd(), "tools/newsprint/web/.shell");
+const html = readFileSync(resolve(dir, "index.html"), "utf8");
+const css = readFileSync(resolve(dir, "shell.css"), "utf8");
+const boot = readFileSync(resolve(dir, "boot.ts"), "utf8");
+const ALLOWED_ROWS = new Set([1, 2, 3, 6, 10, 12, 13, 14, 15, 21, 28]);
+
+beforeEach(() => {
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  document.documentElement.replaceWith(document.importNode(parsed.documentElement, true));
+});
+
+test("the static shell is fenced to the ruled rows", () => {
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-audit-row]")]
+    .map((element) => Number(element.dataset["auditRow"]));
+  expect(new Set(rows)).toEqual(ALLOWED_ROWS);
+  expect(rows.every((row) => ALLOWED_ROWS.has(row))).toBe(true);
+  expect(document.querySelector('[data-audit-row="5"], [data-audit-row="11"], #invite-agent, #new-document')).toBeNull();
+  expect(document.body.textContent).not.toMatch(/invite agent|new document/i);
+
+  for (const id of ["presence-host", "changes-host", "comments-host", "obligations-host"]) {
+    const host = document.getElementById(id)!;
+    expect(host.hidden, id).toBe(true);
+    expect(host.childElementCount, id).toBe(0);
+  }
+  expect(document.querySelector("[contenteditable]")).toBeNull();
+  expect(`${html}\n${boot}`).not.toMatch(/\bsealed\b/i);
+});
+
+test("landmarks, loud hosts and essential doors work before the bundle", () => {
+  expect(document.querySelector("header a[data-audit-row='1'][href='/']")).not.toBeNull();
+  expect(document.querySelector("main[data-audit-row='21']#document-region")).not.toBeNull();
+  expect(document.querySelector("#refusal[role='alert'][data-audit-row='15']")).not.toBeNull();
+  expect(document.querySelector("#birth-receipt[role='status'][data-audit-row='15']")).not.toBeNull();
+  expect(document.querySelector("#record-link-offer[role='status'][data-audit-row='15']")).not.toBeNull();
+  expect(document.querySelector("#named-absences[data-audit-row='28']")).not.toBeNull();
+  expect(document.querySelector("#loud-chrome[tabindex='-1']")).not.toBeNull();
+  expect(document.querySelector("#boot-status[role='status']")?.textContent).toMatch(/opening/i);
+
+  for (const control of document.querySelectorAll<HTMLElement>("button, a, summary")) {
+    expect(
+      control.getAttribute("aria-label") ?? control.textContent?.trim(),
+      control.outerHTML,
+    ).toBeTruthy();
+  }
+  expect(css).toMatch(/a:focus-visible[^{]*,[^{]*button:focus-visible[^{]*,[^{]*summary:focus-visible\s*\{[^}]*var\(--action\)/s);
+  expect(css).toMatch(/#region-skip\s*\{[^}]*position:\s*fixed;/s);
+  expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+});
+
+test("saved theme selection precedes both stylesheets", () => {
+  const preflight = html.indexOf('localStorage.getItem("newsprint:theme")');
+  expect(preflight).toBeGreaterThan(-1);
+  expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./tokens.css">'));
+  expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./shell.css">'));
+});

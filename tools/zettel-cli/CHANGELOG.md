@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.71.0
+
+- **New shell preview.** Every served record now has a second, temporary surface at
+  `/<record>/.shell/`. It keeps the existing editor and collaboration path while introducing the
+  ruled quiet masthead, design tokens, loud refusal/birth/removed-passage notices, and exact-seat
+  attribution. The existing `/<record>/` surface is unchanged.
+
 ## 0.70.0
 
 - **Record-scoped threads.** `zettel post <dir> <text>` opens a thread scoped to the whole record —
