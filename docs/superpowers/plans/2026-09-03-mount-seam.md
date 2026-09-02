@@ -33,6 +33,32 @@ invent a second editor assembly. The legacy and new-shell boots each consume the
 type, while their host adapter supplies record-session state that is deliberately outside it.
 The returned `Editor` remains the one command/read handle used by chrome.
 
+### Advisor pin — the adapter is importable
+
+The bound adapter lives in `tools/newsprint/web/editor-mount.ts`, never inside `main.ts`. It
+exports:
+
+```ts
+type EditorMountSession = Omit<
+  Parameters<typeof mountConversation>[0],
+  "doc" | "editorHost" | "shelf"
+> & { readonly shelf: () => Shelf | null };
+
+function createEditorMount(session: EditorMountSession): EditorMount;
+```
+
+`createEditorMount` returns the closure that calls the existing `mountConversation` with the
+call-time `record` and `element`, the host-bound session state, and the exact three callbacks.
+The shelf is a getter so a page-lifetime adapter follows record swaps rather than pinning the
+first record's answer.
+
+Importing `editor-mount.ts` may perform only the existing comment/figure island registrations;
+it performs no DOM lookup, fetch, listener registration, mount or other legacy-page side effect.
+It imports `mountConversation` from `boot.ts`, whose module-level island registrations therefore
+run before either boot can first evaluate `client.doc`. Neither `main.ts` nor the new shell may
+duplicate those registrations. `main.ts` constructs and consumes this exported adapter exactly
+as the new-shell boot will; it is not the adapter's home.
+
 ## Complete wire ledger for `tools/newsprint/web/main.ts`
 
 “Keep in contract” means one of the three arguments, the return value, or one of the three named
@@ -70,7 +96,7 @@ owning the wire; it is not copied into the shared contract.
 
 | Current wire | Disposition | Extraction rule |
 |---|---|---|
-| top-level comment and figure island registration | **STAYS IN CHROME ADAPTER** | Preserve import-before-first-`client.doc` ordering exactly; moving registration below a lazy replay can silently drop island ops. |
+| top-level comment and figure island registration | **STAYS IN IMPORTABLE ADAPTER MODULE** | `editor-mount.ts` imports the one registration-owning `boot.ts` module before either boot can read `client.doc`; neither boot duplicates registration. |
 | `createEditor` with agent/doc/alloc/onSkip | **STAYS IN CHROME ADAPTER** | This remains the one underlying editor construction. `EditorMount` names its host boundary; it does not replace the tested assembly. |
 | `showBlock: isBodyBlock` | **STAYS IN CHROME ADAPTER** | Preserve hidden comment-region blocks and identical model offsets. |
 | `decorationsFor`, `recordLinkDecorations`, remote decorations | **STAYS IN CHROME ADAPTER** | Preserve concatenation order and the exact current provider. No derivation is copied. |
@@ -115,9 +141,11 @@ owning the wire; it is not copied into the shared contract.
 1. Add a characterization gate before moving behavior: mount a fixed document through the
    current `mountConversation` path and freeze raw `#editor.innerHTML` plus its attributes at
    initial mount, after one local edit and after one `setDoc` peer repaint.
-2. Normalize the legacy call site to a host-bound `EditorMount`. Pass only `client.doc`, the
-   existing `#editor`, and the three callbacks; keep every **STAYS IN CHROME** wire in its current
-   owner. Do not alter `index.html`, CSS, routes or visible wording.
+2. Add safe-to-import `editor-mount.ts` with the exported `EditorMountSession` and
+   `createEditorMount` factory above. Normalize the legacy call site to consume that host-bound
+   adapter. Pass only `client.doc`, the existing `#editor`, and the three callbacks at mount time;
+   keep every **STAYS IN CHROME** wire in its current owner. Do not alter `index.html`, CSS,
+   routes or visible wording.
 3. Move no derivation. Continue calling `mountConversation`, `createLiveSync`, `createWriter`,
    `createPassageArrivalController`, `reportRefusal` and all existing helpers. The extraction is
    wiring only.
