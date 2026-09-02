@@ -1,6 +1,7 @@
 # Record-scoped threads
 
-*Design, 2026-09-02, for advisor review — no plan, no code until this comes back. Track M item 1
+*Design, 2026-09-02. **APPROVED 2026-09-02 by advisor ruling (§13)** — verb ruled `post`, two
+sentences folded in; proceed to plan. Track M item 1
 of the agents kickoff (`2026-09-03-agents-kickoff.md`), which owns every model change the new
 shell's margin will need: "a thread whose scope is the record: same island type, a new honest
 anchor scope — never a fake anchor to block one." Builds on the unplaced-islands inversion
