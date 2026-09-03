@@ -55,7 +55,23 @@ test("landmarks, loud hosts and essential doors work before the bundle", () => {
   expect(document.querySelector('#settings[data-audit-row="12"] > #theme-control-host')).not.toBeNull();
   expect(document.getElementById("documents")?.nextElementSibling?.id).toBe("go-back");
   expect(document.getElementById("go-back")?.hasAttribute("hidden")).toBe(true);
+  const documentsIcon = document.querySelector("#documents > svg")!;
+  expect([documentsIcon.getAttribute("width"), documentsIcon.getAttribute("height"), documentsIcon.getAttribute("viewBox")])
+    .toEqual(["18", "18", "0 0 20 20"]);
+  expect(documentsIcon.querySelector("path")?.getAttribute("d")).toBe("M3 5h14M3 10h14M3 15h9");
+  expect(documentsIcon.querySelector("path")?.getAttribute("stroke")).toBe("var(--ink-soft)");
   expect(document.querySelectorAll("#settings:not([open]) > summary svg circle")).toHaveLength(3);
+  const settingsIcon = document.querySelector("#settings > summary > svg")!;
+  expect([settingsIcon.getAttribute("width"), settingsIcon.getAttribute("height"), settingsIcon.getAttribute("viewBox")])
+    .toEqual(["17", "17", "0 0 20 20"]);
+  expect([...settingsIcon.querySelectorAll("circle")].map((circle) => [
+    circle.getAttribute("cx"), circle.getAttribute("cy"), circle.getAttribute("r"),
+    circle.getAttribute("fill"), circle.getAttribute("stroke"), circle.getAttribute("stroke-width"),
+  ])).toEqual([
+    ["4.5", "10", "1.1", "none", "var(--ink-muted)", "1.6"],
+    ["10", "10", "1.1", "none", "var(--ink-muted)", "1.6"],
+    ["15.5", "10", "1.1", "none", "var(--ink-muted)", "1.6"],
+  ]);
   expect(document.querySelector("#settings > summary")?.textContent).not.toMatch(/[☀☼]/);
   expect([...document.querySelector(".masthead-controls")!.children].map((element) => element.id))
     .toEqual(["seat", "comments-host", "settings"]);
