@@ -80,20 +80,29 @@
 
 #editor details[data-z] {
   margin: 1rem 0;
-  padding: 0.25rem 0.75rem 0.5rem;
-  border-left: 2px solid color-mix(in srgb, var(--action) 28%, transparent);
+  padding: 0;
+  border: 0;
 }
 
 #editor details[data-z] > summary {
   position: sticky;
   z-index: 1;
   top: var(--masthead-h);
-  padding-left: 1.35rem;
+  display: flex;
+  height: 24px;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  padding-left: 16px;
   border: 0;
+  border-left: 2px solid color-mix(in srgb, var(--ink) 20%, transparent);
   border-radius: var(--radius-paper);
   background: var(--paper);
+  color: var(--ink);
   font-family: var(--font-document);
-  font-weight: 650;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 24px;
   list-style: none;
 }
 
@@ -102,24 +111,28 @@
 }
 
 #editor .z-details-toggle {
-  position: absolute;
-  inset: 0 auto auto 0;
-  width: 1.1rem;
-  height: 1.8em;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
   padding: 0;
   border: 0;
   border-radius: var(--radius-paper);
   background: transparent;
-  color: var(--action);
-  font: inherit;
+  color: var(--ink);
 }
 
 #editor .z-details-toggle::before {
-  content: "▸";
+  display: block;
+  width: 10px;
+  height: 10px;
+  background: var(--ink);
+  clip-path: path("M2 1l6 4-6 4z");
+  content: "";
+  transform-origin: center;
 }
 
 #editor details[open] > summary > .z-details-toggle::before {
-  content: "▾";
+  transform: rotate(90deg);
 }
 
 #editor table[data-z-island] {
