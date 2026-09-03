@@ -19,7 +19,8 @@ now does what its help already said — visible bug fixes included. When in doub
   timeout and optional `resumeWithinMs` (30 minutes by default), plus declared
   `machine.repos`/`machine.egress` policy. The argv executable or sandbox wrapper—not that JSON
   label—is the enforcement boundary. Namespace prefixes, webhook URLs, `POST /wake`, and the
-  separate `zettel runner` daemon are retired.
+  separate `zettel runner` daemon are retired. Write variadic flags in closed `--flag=value` form
+  before `{prompt}`, or the target program may consume the prompt as another flag value.
 - Runs have only two starts: `cold` and `--resume`. A recent same-thread session id may resume;
   other threads and every butler restart start cold. stdout/stderr stay in private per-run files and
   completed runs append to the machine-local `agent-runs.jsonl` ledger.
