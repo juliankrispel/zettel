@@ -19,6 +19,8 @@ import { unansweredFor } from "../../../zettel-cli/src/unanswered.ts";
 import type { Editor } from "@zettel/editor";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
+import { agentShaped } from "../attribution.ts";
+import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
 import { decorateActiveAnchor } from "../thread-class.ts";
 import { ORPHAN_SENTENCE } from "../threads.ts";
 
@@ -37,8 +39,10 @@ interface MarginState {
   showAll: boolean;
   composeOpen: boolean;
   composeDraft: string;
+  composeMentions: readonly PickedMention[];
   replyingTo: string | null;
   readonly replyDrafts: Map<string, string>;
+  readonly replyMentions: Map<string, readonly PickedMention[]>;
 }
 
 interface MarginRow {
@@ -50,6 +54,12 @@ interface TurnRow {
   readonly reply: Reply | null;
   readonly depth: 0 | 1;
   readonly retractedBy?: string;
+}
+
+interface PickedMention {
+  readonly from: number;
+  readonly to: number;
+  readonly seat: string;
 }
 
 const ROW_BUDGET = 5;
@@ -162,8 +172,93 @@ const renderTurn = (
 
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
-const plainBlock = (text: string, doc: Doc): readonly ReplyInputBlock[] =>
-  parseMentions([{ kind: "paragraph", text, spans: [] }], seatsInDoc(doc));
+const runnerSeatsFromStaff = async (): Promise<readonly string[]> => {
+  try {
+    const response = await fetch("/.well-known/zettel/staff", { method: "GET" });
+    if (!response.ok) return [];
+    const body: unknown = await response.json();
+    if (body === null || typeof body !== "object" || !Array.isArray((body as { runners?: unknown }).runners)) return [];
+    const runners = (body as { runners: unknown[] }).runners;
+    if (!runners.every((row) => row !== null && typeof row === "object"
+      && typeof (row as { seat?: unknown }).seat === "string" && (row as { seat: string }).seat.length > 0)) return [];
+    return runners.map((row) => (row as { seat: string }).seat);
+  } catch {
+    return [];
+  }
+};
+
+const mentionOptions = (doc: Doc, runners: readonly string[], self: string): readonly MentionableSeat[] => {
+  const backed = new Set(runners);
+  // A runner-less agent-shaped seat may still be typed and parsed through seatsInDoc, then wake on
+  // another machine after sync. Omission here refuses only a promise this machine cannot keep.
+  return [...new Set([...runners, ...seatsInDoc(doc)])]
+    .filter((seat) => seat !== self && (backed.has(seat) || !agentShaped(seat)))
+    .map((seat) => ({ seat, present: backed.has(seat) }));
+};
+
+const activeMention = (input: HTMLTextAreaElement): { readonly from: number; readonly to: number; readonly query: string } | null => {
+  const caret = input.selectionStart;
+  if (caret !== input.selectionEnd) return null;
+  const head = input.value.slice(0, caret);
+  const from = head.lastIndexOf("@");
+  if (from < 0) return null;
+  const query = head.slice(from + 1);
+  const previous = from === 0 ? undefined : head[from - 1];
+  if (/\s/u.test(query) || (previous !== undefined && /[\p{L}\p{N}]/u.test(previous))) return null;
+  return { from, to: caret, query };
+};
+
+const shiftedMentions = (
+  before: string,
+  after: string,
+  mentions: readonly PickedMention[],
+): readonly PickedMention[] => {
+  let from = 0;
+  while (from < before.length && from < after.length && before[from] === after[from]) from++;
+  let beforeTo = before.length;
+  let afterTo = after.length;
+  while (beforeTo > from && afterTo > from && before[beforeTo - 1] === after[afterTo - 1]) {
+    beforeTo--;
+    afterTo--;
+  }
+  const shift = afterTo - beforeTo;
+  return mentions.flatMap((mention) => {
+    if (beforeTo <= mention.from) return [{ ...mention, from: mention.from + shift, to: mention.to + shift }];
+    if (from >= mention.to) return [mention];
+    return [];
+  });
+};
+
+const plainBlock = (
+  raw: string,
+  doc: Doc,
+  mentions: readonly PickedMention[] = [],
+): readonly ReplyInputBlock[] => {
+  const start = raw.length - raw.trimStart().length;
+  const end = raw.trimEnd().length;
+  const source = raw.slice(start, end);
+  const chosen = mentions
+    .map((mention) => ({ ...mention, from: mention.from - start, to: mention.to - start }))
+    .filter((mention) => mention.from >= 0 && mention.to <= source.length
+      && source.slice(mention.from, mention.to) === `@${mention.seat}`)
+    .sort((a, b) => a.from - b.from);
+  let text = "";
+  let cursor = 0;
+  const objects: { offset: number; seat: string }[] = [];
+  for (const mention of chosen) {
+    if (mention.from < cursor) continue;
+    text += source.slice(cursor, mention.from);
+    objects.push({ offset: text.length + objects.length, seat: mention.seat });
+    cursor = mention.to;
+  }
+  text += source.slice(cursor);
+  return parseMentions([{
+    kind: "paragraph",
+    text,
+    spans: [],
+    ...(objects.length === 0 ? {} : { objects }),
+  }], seatsInDoc(doc));
+};
 
 const mountMargin = (
   editor: Editor,
@@ -179,8 +274,10 @@ const mountMargin = (
     showAll: false,
     composeOpen: false,
     composeDraft: "",
+    composeMentions: [],
     replyingTo: null,
     replyDrafts: new Map(),
+    replyMentions: new Map(),
   };
   let nextFocus: "host" | "compose" | "reply" | "thread" | null = null;
   let alive = true;
@@ -198,14 +295,150 @@ const mountMargin = (
 
   const dispatch = (ops: readonly Op[]): void => editor.dispatchRoot(ops);
 
+  const attachMentionMenu = (
+    form: HTMLFormElement,
+    input: HTMLTextAreaElement,
+    initialMentions: readonly PickedMention[],
+    save: (value: string, mentions: readonly PickedMention[]) => void,
+  ): void => {
+    const menuId = input.classList.contains("margin-compose-input")
+      ? "margin-compose-mention-menu" : "margin-reply-mention-menu";
+    let active = 0;
+    let open = false;
+    let request = 0;
+    let runners: readonly string[] = [];
+    let visible: readonly MentionableSeat[] = [];
+    let mentions = [...initialMentions];
+    let previous = input.value;
+    let menu: HTMLElement | null = null;
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-haspopup", "listbox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+
+    const close = (): void => {
+      open = false;
+      request++;
+      menu?.remove();
+      menu = null;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-controls");
+      input.removeAttribute("aria-activedescendant");
+    };
+
+    const render = (): void => {
+      const found = activeMention(input);
+      if (found === null) { close(); return; }
+      const options = mentionOptions(editor.doc, runners, editor.agent);
+      const matches = matchingMentionSeats(options, found.query);
+      visible = matches;
+      menu?.remove();
+      menu = null;
+      if (matches.length === 0) {
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-controls");
+        input.removeAttribute("aria-activedescendant");
+        return;
+      }
+      if (active >= matches.length) active = 0;
+      menu = make(doc, "div", "margin-mention-menu");
+      menu.id = menuId;
+      menu.setAttribute("role", "listbox");
+      menu.setAttribute("aria-label", "Mention a seat");
+      matches.forEach((match, index) => {
+        const promise = match.present ? "answers in minutes" : "sees it next time they read";
+        const option = button(doc, "margin-mention-option", "");
+        option.id = `${menuId}-option-${index}`;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", String(index === active));
+        option.setAttribute("aria-label", `${match.seat} — ${promise}`);
+        const seat = make(doc, "span", "margin-mention-seat");
+        seat.textContent = match.seat;
+        const words = make(doc, "span", "margin-mention-promise");
+        words.textContent = promise;
+        option.append(seat, words);
+        option.addEventListener("mousedown", (event) => event.preventDefault());
+        option.addEventListener("click", () => choose(match.seat));
+        menu!.append(option);
+      });
+      form.append(menu);
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-controls", menuId);
+      input.setAttribute("aria-activedescendant", `${menuId}-option-${active}`);
+
+      const field = input.getBoundingClientRect();
+      const frame = form.getBoundingClientRect();
+      const box = menu.getBoundingClientRect();
+      const viewportHeight = doc.defaultView?.innerHeight ?? 0;
+      const below = menuPlacement(field.top, field.bottom, box.height, viewportHeight) === "below";
+      menu.classList.toggle("is-below", below);
+      menu.style.left = `${Math.max(0, field.left - frame.left)}px`;
+      menu.style.width = `${field.width}px`;
+      menu.style.maxHeight = `${Math.max(0, Math.min(viewportHeight * 0.4, below
+        ? viewportHeight - field.bottom - 4 : field.top - 4))}px`;
+      menu.style.top = below ? `${field.bottom - frame.top + 4}px` : "auto";
+      menu.style.bottom = below ? "auto" : `${frame.bottom - field.top + 4}px`;
+    };
+
+    const choose = (seat: string): void => {
+      const found = activeMention(input);
+      if (found === null) return;
+      const token = `@${seat}`;
+      input.setRangeText(`${token} `, found.from, found.to, "end");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      mentions = [...mentions, { from: found.from, to: found.from + token.length, seat }];
+      save(input.value, mentions);
+      input.focus();
+    };
+
+    const refresh = (): void => {
+      if (activeMention(input) === null) { close(); return; }
+      active = 0;
+      if (!open) {
+        open = true;
+        runners = [];
+        const ticket = ++request;
+        void runnerSeatsFromStaff().then((seats) => {
+          if (!open || ticket !== request || !input.isConnected) return;
+          runners = seats;
+          render();
+        });
+      }
+      render();
+    };
+
+    input.addEventListener("input", () => {
+      mentions = [...shiftedMentions(previous, input.value, mentions)];
+      previous = input.value;
+      save(input.value, mentions);
+      refresh();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (!open) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+      } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && visible.length > 0) {
+        event.preventDefault();
+        active = (active + (event.key === "ArrowDown" ? 1 : visible.length - 1)) % visible.length;
+        render();
+      } else if ((event.key === "Enter" || event.key === "Tab") && visible[active] !== undefined) {
+        event.preventDefault();
+        choose(visible[active]!.seat);
+      }
+    });
+    input.addEventListener("blur", () => doc.defaultView?.setTimeout(close));
+  };
+
   const submitReply = (thread: Thread): void => {
     const draft = state.replyDrafts.get(thread.handle) ?? "";
-    const text = draft.trim();
-    if (text === "") return;
+    if (draft.trim() === "") return;
     if (!write(() => dispatch(buildReplyRich(
-      editor.doc, editor.agent, alloc, thread.handle, plainBlock(text, editor.doc),
+      editor.doc, editor.agent, alloc, thread.handle,
+      plainBlock(draft, editor.doc, state.replyMentions.get(thread.handle)),
     ).ops))) return;
     state.replyDrafts.delete(thread.handle);
+    state.replyMentions.delete(thread.handle);
     state.replyingTo = null;
     paint();
   };
@@ -216,7 +449,10 @@ const mountMargin = (
     input.rows = 3;
     input.setAttribute("aria-label", "Reply to thread");
     input.value = state.replyDrafts.get(thread.handle) ?? "";
-    input.addEventListener("input", () => state.replyDrafts.set(thread.handle, input.value));
+    attachMentionMenu(form, input, state.replyMentions.get(thread.handle) ?? [], (value, mentions) => {
+      state.replyDrafts.set(thread.handle, value);
+      state.replyMentions.set(thread.handle, mentions);
+    });
     const actions = make(doc, "div", "margin-form-actions");
     const send = button(doc, "margin-send", "Send reply");
     send.type = "submit";
@@ -381,7 +617,10 @@ const mountMargin = (
     input.setAttribute("aria-label", "Write to this document");
     input.placeholder = "Write to this document — @ a seat";
     input.value = state.composeDraft;
-    input.addEventListener("input", () => { state.composeDraft = input.value; });
+    attachMentionMenu(form, input, state.composeMentions, (value, mentions) => {
+      state.composeDraft = value;
+      state.composeMentions = mentions;
+    });
     const actions = make(doc, "div", "margin-form-actions");
     const send = button(doc, "margin-send", "Send");
     send.type = "submit";
@@ -394,17 +633,20 @@ const mountMargin = (
     form.append(input, actions);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      const text = state.composeDraft.trim();
-      if (text === "") return;
+      if (state.composeDraft.trim() === "") return;
       let handle = "";
       if (!write(() => {
         const opened = buildRecordThread(editor.doc, editor.agent, alloc);
         const withThread = apply(editor.doc, opened.txn);
-        const first = buildReplyRich(withThread, editor.agent, alloc, opened.handle, plainBlock(text, withThread));
+        const first = buildReplyRich(
+          withThread, editor.agent, alloc, opened.handle,
+          plainBlock(state.composeDraft, withThread, state.composeMentions),
+        );
         handle = opened.handle;
         dispatch([...opened.txn.ops, ...first.ops]);
       })) return;
       state.composeDraft = "";
+      state.composeMentions = [];
       state.composeOpen = false;
       state.openThread = handle;
       nextFocus = "thread";

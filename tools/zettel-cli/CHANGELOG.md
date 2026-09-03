@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.76.0
+
+- Typing `@` in the shell margin's Compose or Reply textarea now opens an accessible, transient
+  promise ledger. It joins in-document people with this machine's exact Staff runners, says only
+  `answers in minutes` or `sees it next time they read`, and lets a chosen runner-only seat become
+  a structural mention while the same manually typed text keeps its existing record vocabulary.
+
 ## 0.75.0
 
 - The shell now offers a read-only Staff register from the shelf overflow. It rereads declared

@@ -8,7 +8,7 @@ import {
   type Allocator, type Doc, type Op, type Transaction,
 } from "@zettel/model";
 import {
-  buildComment, buildRecordThread, buildReplyRich, readThreads,
+  buildComment, buildRecordThread, buildReplyRich, mentionedSeats, readThreads,
   type ReplyInputBlock,
 } from "@zettel/marginalia";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -20,6 +20,7 @@ import { withShellToolbar } from "./toolbar.ts";
 
 const source = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.ts"), "utf8");
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.css"), "utf8");
+const mentionSource = source.slice(source.indexOf("const runnerSeatsFromStaff"), source.indexOf("const submitReply"));
 const paragraph = (value: string): ReplyInputBlock => ({ kind: "paragraph", text: value, spans: [] });
 const BASE = doc(
   marker(pid("seed", 0), "paragraph"),
@@ -103,6 +104,7 @@ const scene = (initial: Doc = BASE, toolbar = false) => {
 
 const input = (element: HTMLTextAreaElement, value: string): void => {
   element.value = value;
+  element.setSelectionRange(value.length, value.length);
   element.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
@@ -113,7 +115,175 @@ const submit = (form: HTMLFormElement): void => {
 afterEach(() => {
   document.body.replaceChildren();
   resetSurfaceRegistry();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+test("the @ menu joins fresh staff runners to in-document humans by seat and promises only what it knows", async () => {
+  let current = addThread(BASE, createAllocator("zoe", 100), "record", [paragraph("human testimony")]).doc;
+  current = addThread(current, createAllocator("agent/ghost", 200), "record", [paragraph("old agent testimony")]).doc;
+  current = addThread(current, createAllocator("runner/overlap", 300), "record", [paragraph("runner testimony")]).doc;
+  const fetcher = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({
+      runners: [
+        { seat: "runner/only", machine: { repos: [], egress: "none" }, hasResumeArgv: false },
+        { seat: "runner/overlap", machine: { repos: [], egress: "none" }, hasResumeArgv: true },
+      ],
+      running: [], runs: [], records: [],
+    }),
+  } as Response));
+  vi.stubGlobal("fetch", fetcher);
+
+  const mounted = scene(current);
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  const compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(compose, "@");
+
+  await vi.waitFor(() => expect([...mounted.margin.querySelectorAll(".margin-mention-option")]
+    .some((option) => option.textContent?.includes("runner/only"))).toBe(true));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher).toHaveBeenCalledWith("/.well-known/zettel/staff", { method: "GET" });
+  const options = [...mounted.margin.querySelectorAll<HTMLElement>(".margin-mention-option")];
+  const rows = new Map(options.map((option) => [
+    option.querySelector(".margin-mention-seat")?.textContent,
+    option.querySelector(".margin-mention-promise")?.textContent,
+  ]));
+  expect(rows.get("runner/only")).toBe("answers in minutes");
+  expect(rows.get("runner/overlap")).toBe("answers in minutes");
+  expect(rows.get("zoe")).toBe("sees it next time they read");
+  expect(rows.has("agent/ghost")).toBe(false);
+  expect(options.find((option) => option.textContent?.includes("runner/only"))?.getAttribute("aria-label"))
+    .toBe("runner/only — answers in minutes");
+  expect(options.every((option) => option.getAttribute("role") === "option")).toBe(true);
+  expect(mounted.margin.querySelector(".margin-mention-menu")?.getAttribute("role")).toBe("listbox");
+
+  input(compose, "@over");
+  expect(mounted.margin.querySelectorAll(".margin-mention-option")).toHaveLength(1);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(mounted.margin.querySelector(".margin-mention-menu")).toBeNull();
+  expect(compose.value).toBe("@over");
+  expect(mounted.fake.commits).toHaveLength(0);
+  mounted.fake.editor.dispatchRoot(buildRecordThread(
+    mounted.fake.editor.doc, "peer", createAllocator("peer", 900),
+  ).txn.ops);
+  expect(mounted.fake.commits).toHaveLength(1);
+  expect(mounted.margin.querySelector(".margin-mention-menu")).toBeNull();
+  mounted.mounted.destroy();
+});
+
+test("each menu opening starts without stale runners and a malformed staff reading never promises one", async () => {
+  const current = addThread(BASE, createAllocator("zoe", 100), "record", [paragraph("human testimony")]).doc;
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ runners: [{ seat: "runner/fresh" }] }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ runners: [{ machine: {} }] }) } as Response)
+    .mockRejectedValueOnce(new Error("staff unavailable"));
+  vi.stubGlobal("fetch", fetcher);
+  const mounted = scene(current);
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  const compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(compose, "@");
+  await vi.waitFor(() => expect(mounted.margin.textContent).toContain("runner/fresh"));
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+
+  input(compose, "@");
+  expect(mounted.margin.textContent).not.toContain("runner/fresh");
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  expect([...mounted.margin.querySelectorAll(".margin-mention-promise")].map((row) => row.textContent))
+    .toEqual(["sees it next time they read", "sees it next time they read"]);
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  input(compose, "@");
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  expect(mounted.margin.textContent).not.toContain("runner/fresh");
+  expect(mounted.fake.commits).toHaveLength(0);
+  mounted.mounted.destroy();
+});
+
+test("the native textarea menu chooses by keyboard or pointer and dismisses without changing text", async () => {
+  const seeded = addThread(BASE, createAllocator("zoe", 100), "record", [paragraph("hello")]);
+  vi.stubGlobal("fetch", vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ runners: [{ seat: "runner/alpha" }, { seat: "runner/beta" }] }),
+  } as Response)));
+  const mounted = scene(seeded.doc);
+
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  const compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  const replace = vi.spyOn(compose, "setRangeText");
+  input(compose, "Ask @runner/");
+  await vi.waitFor(() => expect(mounted.margin.querySelectorAll(".margin-mention-option")).toHaveLength(2));
+  expect(compose.getAttribute("role")).toBe("combobox");
+  expect(compose.getAttribute("aria-haspopup")).toBe("listbox");
+  expect(compose.getAttribute("aria-controls")).toBe("margin-compose-mention-menu");
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+  expect(mounted.margin.querySelector("[role='option'][aria-selected='true']")?.textContent).toContain("runner/beta");
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  expect(replace).toHaveBeenCalledWith("@runner/beta ", 4, 12, "end");
+  expect(compose.value).toBe("Ask @runner/beta ");
+  expect(mounted.margin.querySelector(".margin-mention-menu")).toBeNull();
+
+  openMarginThreads([seeded.handle]);
+  (mounted.margin.querySelector(".margin-reply") as HTMLButtonElement).click();
+  const reply = mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
+  input(reply, "@alpha");
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
+  const option = mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement;
+  expect(option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
+  option.click();
+  expect(reply.value).toBe("@runner/alpha ");
+  expect(document.activeElement).toBe(reply);
+
+  input(reply, "leave @beta");
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-menu")).not.toBeNull());
+  reply.dispatchEvent(new FocusEvent("blur"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(mounted.margin.querySelector(".margin-mention-menu")).toBeNull();
+  expect(reply.value).toBe("leave @beta");
+  mounted.mounted.destroy();
+});
+
+test("only an intact menu-chosen range bootstraps a runner mention and it survives a refused write", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ runners: [{ seat: "runner/fresh" }] }),
+  } as Response)));
+  const mounted = scene();
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  let compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(compose, "@fresh");
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  input(compose, `${compose.value}and manually @runner/fresh`);
+
+  mounted.fake.failDispatch = true;
+  submit(mounted.margin.querySelector(".margin-compose-form")!);
+  expect(mounted.fake.commits).toHaveLength(0);
+  mounted.fake.failDispatch = false;
+  submit(mounted.margin.querySelector(".margin-compose-form")!);
+  expect(mentionedSeats(mounted.fake.commits[0])).toEqual(["runner/fresh"]);
+  const first = readThreads(mounted.fake.editor.doc)[0]!.replies[0]!;
+  expect(first.text).toBe("@runner/fresh and manually @runner/fresh");
+  expect(first.blocks[0]?.objects).toEqual([{ offset: 0, seat: "runner/fresh" }]);
+
+  (mounted.margin.querySelector(".margin-reply") as HTMLButtonElement).click();
+  const reply = mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
+  input(reply, "@fresh");
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
+  (mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement).click();
+  submit(mounted.margin.querySelector(".margin-reply-form")!);
+  expect(mentionedSeats(mounted.fake.commits[1])).toEqual(["runner/fresh"]);
+
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(compose, "@fresh");
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  input(compose, "@runner/fresx ");
+  submit(mounted.margin.querySelector(".margin-compose-form")!);
+  expect(mentionedSeats(mounted.fake.commits[2])).toEqual([]);
+  expect(readThreads(mounted.fake.editor.doc)[1]!.replies[0]!.text).toBe("@runner/fresx");
+  mounted.mounted.destroy();
 });
 
 test("one fresh derivation paints record threads first, exact-range clusters, the budget, and canonical obligation copy", () => {
@@ -139,9 +309,14 @@ test("one fresh derivation paints record threads first, exact-range clusters, th
   expect(mounted.margin.textContent).not.toMatch(/your turn|needs you|awaits/i);
   expect((source.match(/readThreads\(editor\.doc\)/g) ?? [])).toHaveLength(1);
   expect((source.match(/unansweredFor\(editor\.doc/g) ?? [])).toHaveLength(1);
-  expect(source).not.toContain("agentShaped");
   expect(css).toMatch(/\.margin-seat,[^}]*color:\s*var\(--identity\)/s);
   expect(css).not.toMatch(/\.margin-seat[^}]*var\(--action\)/s);
+  expect(css).toMatch(/\.margin-compose-form,[\s\S]*?\.margin-reply-form\s*\{[^}]*position:\s*relative/s);
+  expect(css).toMatch(/\.margin-mention-menu\s*\{[^}]*position:\s*absolute/s);
+  expect(css).toMatch(/\.margin-mention-seat\s*\{[^}]*font-family:\s*var\(--font-address\)/s);
+  expect(css).toMatch(/\.margin-mention-promise\s*\{[^}]*font-family:\s*var\(--font-talk\)/s);
+  expect(mentionSource).not.toMatch(/here now|fresh mind|\baway\b|\blater\b|\bonline\b|waiting on you/iu);
+  expect(mentionSource).not.toMatch(/\broster\b|\bworking\b|\bpresence\b/iu);
 
   const before = mounted.fake.commits.length;
   expect(openMarginThreads([recordOne.handle])).toBe(true);

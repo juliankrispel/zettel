@@ -123,9 +123,60 @@
 
 .margin-compose-form,
 .margin-reply-form {
+  position: relative;
   display: grid;
   gap: 0.55rem;
   margin: 0 0 0.8rem;
+}
+
+.margin-mention-menu {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  background: var(--paper-raised);
+}
+
+.margin-mention-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--paper-raised);
+  text-align: left;
+}
+
+.margin-mention-option:last-child {
+  border-bottom: 0;
+}
+
+.margin-mention-option[aria-selected="true"],
+.margin-mention-option:hover {
+  background: var(--paper-soft);
+  box-shadow: inset 3px 0 0 var(--action);
+}
+
+.margin-mention-seat {
+  overflow: hidden;
+  color: var(--identity);
+  font-family: var(--font-address);
+  font-size: var(--size-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.margin-mention-promise {
+  color: var(--ink-muted);
+  font-family: var(--font-talk);
+  font-size: var(--size-meta);
+  white-space: nowrap;
 }
 
 .margin-compose-input,
