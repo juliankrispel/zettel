@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.76.1
+
+- Margin mentions now render as plain inline addresses, anchored passages carry their quiet or
+  owed dotted mark and transient open-thread wash, and tall conversations remain reachable through
+  the page's single scrollbar.
+
 ## 0.76.0
 
 - Typing `@` in the shell margin's Compose or Reply textarea now opens an accessible, transient
