@@ -86,7 +86,7 @@ test("cold spawn uses argv only, logs locally, then same-thread work resumes", (
   supervisor.summon(runner(), wake({ file: "julian.2.json", seq: 2 }));
   assert.deepEqual(sp.calls[1]!.args.slice(-3, -1), ["--resume", "session-1"]);
   sp.calls[1]!.child.close();
-  assert.equal(ledger(stateDir)[1]!.temperature, "--resume");
+  assert.equal(ledger(stateDir)[1]!.temperature, "resume");
   supervisor.stop();
 });
 

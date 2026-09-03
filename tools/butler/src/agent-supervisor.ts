@@ -53,7 +53,7 @@ interface Active {
   readonly child: ChildLike;
   readonly runId: string;
   readonly started: number;
-  readonly temperature: "cold" | "--resume";
+  readonly temperature: "cold" | "resume";
   readonly stdoutFd: number;
   readonly stderrFd: number;
   timer: NodeJS.Timeout;
@@ -176,7 +176,7 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
       const thrown = error instanceof Error ? error : new Error(String(error));
       appendFileSync(ledgerPath, `${JSON.stringify({
         id: runId, seat: job.runner.seat, record: job.wake.record, thread: job.wake.thread,
-        temperature: resume === null ? "cold" : "--resume", pid: null,
+        temperature: resume === null ? "cold" : "resume", pid: null,
         started: new Date(started).toISOString(), exited: new Date(now()).toISOString(), code: null,
         signal: null, durationMs: now() - started, timedOut: false, logDir: runDir, error: thrown.message,
       })}\n`, { mode: 0o600 });
@@ -186,7 +186,7 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
     }
 
     const active: Active = {
-      job, child, runId, started, temperature: resume === null ? "cold" : "--resume",
+      job, child, runId, started, temperature: resume === null ? "cold" : "resume",
       stdoutFd, stderrFd, sessionId: undefined, stdoutTail: "", timedOut: false, finished: false,
       timer: undefined as unknown as NodeJS.Timeout,
     };
