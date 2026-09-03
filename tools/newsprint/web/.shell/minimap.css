@@ -43,18 +43,27 @@ html.has-minimap body::-webkit-scrollbar {
 }
 
 .minimap-viewport {
+  z-index: 1;
+  left: -6px;
   right: auto;
-  width: 40px;
-  border: 1px solid var(--hairline);
+  width: 56px;
   border-radius: var(--radius-sheet);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   cursor: grab;
   pointer-events: auto;
   touch-action: none;
+  transition: background 120ms ease;
 }
 
 .minimap-viewport:active {
   cursor: grabbing;
+}
+
+.minimap-rail:hover .minimap-viewport,
+#minimap:focus .minimap-viewport,
+#minimap.is-scrolling .minimap-viewport,
+.minimap-rail:active .minimap-viewport {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
 .minimap-mark {
@@ -82,7 +91,7 @@ html.has-minimap body::-webkit-scrollbar {
 }
 
 .minimap-heading[data-level="3"] {
-  width: 10px;
+  width: 18px;
   height: 2px;
   background: var(--ink-muted);
 }
@@ -101,6 +110,27 @@ html.has-minimap body::-webkit-scrollbar {
   border-radius: var(--radius-control);
 }
 
+.minimap-thread.is-spread {
+  left: 12px;
+  display: flex;
+  width: 20px;
+  height: 6px;
+  justify-content: space-between;
+  border-radius: var(--radius-paper);
+  background: transparent;
+}
+
+.minimap-thread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-soft);
+}
+
+.minimap-thread-dot.is-yours {
+  background: var(--obligation);
+}
+
 .minimap-thread.is-yours {
   background: var(--obligation);
 }
@@ -109,7 +139,7 @@ html.has-minimap body::-webkit-scrollbar {
   right: 0;
   left: auto;
   width: 3px;
-  height: calc(10px + var(--minimap-tick-depth) * 2px);
+  height: calc(12px + var(--minimap-tick-depth) * 2px);
   background: var(--obligation);
 }
 
@@ -123,6 +153,16 @@ html.has-minimap body::-webkit-scrollbar {
 .minimap-thread.is-yours:hover,
 .minimap-thread.is-yours:focus-visible {
   background: var(--obligation);
+}
+
+.minimap-thread.is-spread:hover,
+.minimap-thread.is-spread:focus-visible {
+  background: transparent;
+}
+
+.minimap-thread.is-spread:hover .minimap-thread-dot:not(.is-yours),
+.minimap-thread.is-spread:focus-visible .minimap-thread-dot:not(.is-yours) {
+  background: var(--ink-strong);
 }
 
 .minimap-panel {
@@ -189,7 +229,8 @@ body.is-minimap-hover #editor {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  body #editor {
+  body #editor,
+  .minimap-viewport {
     transition: none;
   }
 }
