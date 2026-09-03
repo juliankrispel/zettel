@@ -30,7 +30,9 @@ test("the static shell is fenced to the ruled rows", () => {
   expect(document.querySelector("[contenteditable]")).toBeNull();
   expect(`${html}\n${boot}`).not.toMatch(/\bsealed\b/i);
   expect(html).toContain('<link rel="stylesheet" href="./document.css">');
+  expect(html).toContain('<link rel="stylesheet" href="./toolbar.css">');
   expect(html).not.toMatch(/newsprint\.css/);
+  expect(document.querySelector(".floating-toolbar, .floating-toolbar-shell")).toBeNull();
 });
 
 test("landmarks, loud hosts and essential doors work before the bundle", () => {
@@ -83,10 +85,11 @@ test("landmarks, loud hosts and essential doors work before the bundle", () => {
   expect(css).toMatch(/#record-path-disclosure\s*>\s*summary\s*\{[^}]*text-decoration:\s*none/s);
 });
 
-test("saved theme selection precedes both stylesheets", () => {
+test("saved theme selection precedes every stylesheet", () => {
   const preflight = html.indexOf('localStorage.getItem("newsprint:theme")');
   expect(preflight).toBeGreaterThan(-1);
   expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./tokens.css">'));
   expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./shell.css">'));
   expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./document.css">'));
+  expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./toolbar.css">'));
 });

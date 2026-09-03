@@ -8,7 +8,9 @@ const tokens = readFileSync(resolve(dir, "tokens.css"), "utf8");
 const shell = readFileSync(resolve(dir, "shell.css"), "utf8");
 const documentPath = resolve(dir, "document.css");
 const documentCss = existsSync(documentPath) ? readFileSync(documentPath, "utf8") : "";
-const ruledCss = `${shell}\n${documentCss}`;
+const toolbarPath = resolve(dir, "toolbar.css");
+const toolbarCss = existsSync(toolbarPath) ? readFileSync(toolbarPath, "utf8") : "";
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 
 const CONTRACT = {
@@ -82,6 +84,7 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
       .replace(/<link rel="stylesheet" href="\.\/shell\.css">/, `<style>${shell}</style>`)
       .replace(/<link rel="stylesheet" href="\.\/document\.css">/, `<style>${documentCss}</style>`)
+      .replace(/<link rel="stylesheet" href="\.\/toolbar\.css">/, `<style>${toolbarCss}</style>`)
       .replace(/<script type="module"[^>]*><\/script>/, ""));
     const resolved = await page.evaluate((names) => {
       const root = getComputedStyle(document.documentElement);
@@ -322,6 +325,7 @@ test("rendered shell hosts resolve the Paper contract", async () => {
 
 test("the shell styles can consume ruled roles but cannot mint a hue, radius or face", () => {
   expect(documentCss, "document.css must be a separate shipped stylesheet").not.toBe("");
+  expect(toolbarCss, "toolbar.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);

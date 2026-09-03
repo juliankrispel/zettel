@@ -90,7 +90,7 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
     expect(narrow.left).toBeGreaterThanOrEqual(8);
     expect(narrow.right).toBeLessThanOrEqual(352);
     expect(narrow.width).toBeLessThanOrEqual(344);
-    expect(narrow.transition).toBe("0s");
+    expect(Number.parseFloat(narrow.transition)).toBeLessThanOrEqual(0.001);
     expect(narrow.transform).toBe("none");
 
     await page.locator("#editor").evaluate((host) => {

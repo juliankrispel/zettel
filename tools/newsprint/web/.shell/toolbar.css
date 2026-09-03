@@ -1,10 +1,13 @@
 .floating-toolbar-shell {
   z-index: 40;
+  width: fit-content;
+  max-width: calc(100vw - 1rem);
   pointer-events: none;
 }
 
 .floating-toolbar {
   display: flex;
+  width: max-content;
   max-width: calc(100vw - 1rem);
   align-items: center;
   gap: 3px;
@@ -36,6 +39,7 @@
 .floating-toolbar-btn,
 .floating-link-input,
 .ui-tooltip {
+  box-sizing: border-box;
   border-radius: var(--radius-control);
 }
 
@@ -49,7 +53,7 @@
 }
 
 .floating-toolbar-buttons {
-  max-width: calc(100vw - 1.5rem);
+  max-width: 100%;
   flex-wrap: wrap;
 }
 
@@ -228,6 +232,7 @@ a.floating-link-target:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .floating-toolbar-shell,
   .floating-toolbar,
   .ui-tooltip {
     transition: none;
