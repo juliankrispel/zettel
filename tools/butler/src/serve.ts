@@ -11,6 +11,7 @@ import {
 import type { RootsRead } from "../../zettel-cli/src/roots.ts";
 import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { createStateSweeper, type StateSweeper } from "../../zettel-cli/src/state-sweeper.ts";
+import type { RecordTitle } from "../../zettel-cli/src/shelf-state.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, frontDoorPage } from "./front-door.ts";
 import type { CustodyHandlers } from "../../zettel-cli/src/custody.ts";
@@ -350,6 +351,7 @@ const RELAY_SSE_HEARTBEAT_MS = 15_000;
 interface ShelfEntry {
   readonly name: string; readonly path: string; readonly root: string;
   readonly seat: string | null; readonly active: string | null;
+  readonly title?: string;
 }
 
 /**
@@ -590,20 +592,24 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return made;
   };
 
-  const shelfJson = (shelf: Shelf): string => {
+  const shelfJson = (shelf: Shelf, titles: ReadonlyMap<string, RecordTitle> = new Map()): string => {
     // Longest first makes nested configured roots honest: a document beneath `/notes/work` is
     // grouped there, not under an earlier `/notes` prefix. `cachedRoots` and this shelf come from
     // the same shelf consultation at the call site.
     const roots = [...cachedRoots].sort((a, b) => b.length - a.length);
     const rootFor = (path: string): string => roots.find((root) =>
       path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)) ?? "";
-    const entries: ShelfEntry[] = shelf.docs.map((doc) => ({
-      name: doc.name,
-      path: doc.path,
-      root: rootFor(doc.path),
-      seat: seatFor === undefined ? null : seatFor(doc.path),
-      active: newestActivity(doc.path),
-    }));
+    const entries: ShelfEntry[] = shelf.docs.map((doc) => {
+      const title = titles.get(doc.path);
+      return {
+        name: doc.name,
+        ...(typeof title === "string" && title !== "" ? { title } : {}),
+        path: doc.path,
+        root: rootFor(doc.path),
+        seat: seatFor === undefined ? null : seatFor(doc.path),
+        active: newestActivity(doc.path),
+      };
+    });
     return JSON.stringify(entries);
   };
 
@@ -1169,7 +1175,11 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // root again on that same boot only delays `/doc`; the Documents pane and ordinary API
       // callers omit this flag and still receive a fresh disk listing.
       const shelf = url.searchParams.get("cached") === "1" ? currentShelf() : refreshed();
-      return sendJson(res, 200, shelfJson(shelf));
+      void stateSweeper.titlesFor(shelf.docs.map((doc) => doc.path)).then(
+        (titles) => sendJson(res, 200, shelfJson(shelf, titles)),
+        () => sendJson(res, 200, shelfJson(shelf)),
+      ).catch(() => {});
+      return;
     }
 
     const hit = split(pathname);

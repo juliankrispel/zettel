@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.72.0
+
+- The new shell's Documents door now opens the quiet shelf: document titles, grouped and quick
+  navigation, the exact waiting-on-you band, and the existing New document flow. The JSON `GET /`
+  shelf index adds an optional `title` field derived from each record's first level-one heading;
+  every existing field and the HTML front door remain unchanged.
+
 ## 0.71.2
 
 - The new shell now matches Paper's authoritative 38-token contract at resolved runtime values.

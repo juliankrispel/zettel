@@ -1,9 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { shelfStateFor, conversationOf, QUIET_AFTER_MS, type RecordConversation } from "../src/shelf-state.ts";
+import { doc, marker, pid, text } from "@zettel/model";
+import { shelfStateFor, titleOf, QUIET_AFTER_MS, type RecordConversation } from "../src/shelf-state.ts";
 
 const NOW = Date.parse("2026-09-01T12:00:00Z");
 const quiet: RecordConversation = { owedCount: 0, counterpart: null, counterparts: 0, openCount: 0 };
+
+test("the first level-one heading is the document title", () => {
+  const reading = doc(
+    marker(pid("julian", 0), "heading-2"), text(pid("julian", 1), "Not the title"),
+    marker(pid("julian", 2), "heading"), text(pid("julian", 3), "  The quiet shelf  "),
+    marker(pid("julian", 4), "heading"), text(pid("julian", 5), "Not this one"),
+  );
+  assert.equal(titleOf(reading), "The quiet shelf");
+  assert.equal(titleOf(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "No heading"))), null);
+});
 
 // §4 rule 1 — presence beats everything, including being owed a turn.
 test("rule 1: seats connected now outrank every other rule", () => {

@@ -6,8 +6,8 @@
 // "nothing is owed" and "I could not look" are different answers.
 import { spawn, type ChildProcess } from "node:child_process";
 import { stateSweeperEntry, spawnArgsFor } from "./paths.ts";
-import type { StateReply, StateRequest } from "./state-sweeper-child.ts";
-import type { RecordConversation, UnreadableRecord } from "./shelf-state.ts";
+import type { StateRequest, SweeperReply } from "./state-sweeper-child.ts";
+import type { RecordConversation, RecordTitle, UnreadableRecord } from "./shelf-state.ts";
 
 export type RecordState = RecordConversation | UnreadableRecord;
 
@@ -20,6 +20,8 @@ export interface StateSweeper {
    * back as its own `unknown` entry: the shelf can still render every other row.
    */
   conversationsFor(paths: readonly string[], viewer: string): Promise<ReadonlyMap<string, RecordState>>;
+  /** Document titles, derived afresh in the child. An unreadable record fails only its own row. */
+  titlesFor(paths: readonly string[]): Promise<ReadonlyMap<string, RecordTitle>>;
   /**
    * The pid currently sweeping, or null if nothing has been asked yet.
    *
@@ -47,11 +49,17 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
   let closed = false;
   let nextId = 0;
   let replayed = 0;
-  const pending = new Map<number, {
+  type Pending = {
     paths: readonly string[];
-    resolve: (states: ReadonlyMap<string, RecordState>) => void;
     reject: (err: Error) => void;
-  }>();
+  } & ({
+    kind: "states";
+    resolve: (states: ReadonlyMap<string, RecordState>) => void;
+  } | {
+    kind: "titles";
+    resolve: (titles: ReadonlyMap<string, RecordTitle>) => void;
+  });
+  const pending = new Map<number, Pending>();
 
   /**
    * AN OUTSTANDING QUESTION IS A REASON TO STAY ALIVE; AN IDLE SWEEPER IS NOT. The IPC channel is
@@ -81,19 +89,22 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
     if (child !== null) return child;
     const started = start();
     started.on("message", (raw: unknown) => {
-      const reply = raw as StateReply;
+      const reply = raw as SweeperReply;
       const waiting = pending.get(reply.id);
       if (waiting === undefined) return; // an answer to a question already abandoned
       forget(reply.id);
+      const values = waiting.kind === "titles"
+        ? ("titles" in reply ? reply.titles : [])
+        : ("states" in reply ? reply.states : []);
       // A REPLY WHOSE LENGTH DOESN'T MATCH THE QUESTION IS REFUSED, NOT PATCHED OVER. The
       // `StateReply` contract above promises "never short, never reordered" -- a promise nothing
       // enforced until this check existed. Looping with `reply.states[at] !== undefined` would
       // silently build a map missing whole records (a short reply) or silently drop extras (a
       // long one), which is the `?? ""` substitution shape this house rejects: absence must
       // refuse, never stand in for an answer.
-      if (reply.states.length !== waiting.paths.length) {
+      if (values.length !== waiting.paths.length) {
         waiting.reject(new Error(
-          `the state sweeper answered ${reply.states.length} record(s) for a question about ${waiting.paths.length}`,
+          `the state sweeper answered ${values.length} record(s) for a question about ${waiting.paths.length}`,
         ));
         return;
       }
@@ -104,10 +115,15 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
       // THE CHILD ANSWERS IN THE ORDER IT WAS ASKED, so the map is built here rather than crossing
       // the channel: a Map does not survive JSON, and rebuilding it from the caller's own path
       // list is what keeps "every path asked about comes back" checkable.
-      const out = new Map<string, RecordState>();
-      // Non-null: the length check above already proved `reply.states` has one entry per path.
-      waiting.paths.forEach((path, at) => out.set(path, reply.states[at]!));
-      waiting.resolve(out);
+      if (waiting.kind === "titles") {
+        const out = new Map<string, RecordTitle>();
+        waiting.paths.forEach((path, at) => out.set(path, values[at] as RecordTitle));
+        waiting.resolve(out);
+      } else {
+        const out = new Map<string, RecordState>();
+        waiting.paths.forEach((path, at) => out.set(path, values[at] as RecordState));
+        waiting.resolve(out);
+      }
     });
     started.on("error", (err: Error) => drop(`the state sweeper could not be started: ${err.message}`, started));
     started.on("exit", (code, signal) => drop(`the state sweeper stopped (code ${code}, signal ${signal})`, started));
@@ -126,11 +142,25 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
         if (closed) return void reject(new Error("this state sweeper is closed"));
         const id = nextId++;
         const request: StateRequest = { id, paths, viewer };
-        pending.set(id, { paths, resolve, reject });
+        pending.set(id, { kind: "states", paths, resolve, reject });
         const sweeper = living();
         tune();
         // `send` is asynchronous and its callback is the only place a write failure surfaces --
         // an unchecked send on a broken channel loses the question in silence.
+        sweeper.send(request, (err) => {
+          if (err === null || !pending.has(id)) return;
+          forget(id);
+          reject(new Error(`the state sweeper could not be reached: ${err.message}`));
+        });
+      }),
+    titlesFor: (paths) =>
+      new Promise((resolve, reject) => {
+        if (closed) return void reject(new Error("this state sweeper is closed"));
+        const id = nextId++;
+        const request: StateRequest = { id, paths, titles: true };
+        pending.set(id, { kind: "titles", paths, resolve, reject });
+        const sweeper = living();
+        tune();
         sweeper.send(request, (err) => {
           if (err === null || !pending.has(id)) return;
           forget(id);

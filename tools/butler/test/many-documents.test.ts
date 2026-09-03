@@ -134,6 +134,31 @@ test("GET / is the shelf: every document in the roots, worked out from disk", as
   } finally { await stop(); }
 });
 
+test("GET / adds a derived title without dropping old fields or losing unreadable neighbours", async () => {
+  const root = bootRoot("titled", "untitled", "unreadable");
+  writeFileSync(join(root, "titled.zettel", "base.json"), JSON.stringify({
+    markOps: [],
+    runs: [
+      { attrs: {}, id: { agent: "julian", counter: 0 }, kind: "marker", markerType: "heading" },
+      { attrs: {}, kind: "text", startId: { agent: "julian", counter: 1 }, text: "A readable title" },
+    ],
+    v: 1,
+  }));
+  writeFileSync(join(root, "unreadable.zettel", "base.json"), "{ not json");
+  const { base, stop } = await serving(root);
+  try {
+    const shelf = (await (await fetch(`${base}/`)).json()) as {
+      name: string; title?: string; path: string; root: string; seat: string | null; active: string | null;
+    }[];
+    assert.equal(shelf.find((doc) => doc.name === "titled")?.title, "A readable title");
+    assert.equal(shelf.find((doc) => doc.name === "untitled")?.title, undefined);
+    assert.equal(shelf.find((doc) => doc.name === "unreadable")?.title, undefined);
+    assert.ok(shelf.every((doc) =>
+      "name" in doc && "path" in doc && "root" in doc && "seat" in doc && "active" in doc,
+    ));
+  } finally { await stop(); }
+});
+
 test("GET / preserves configured ownership when the shelf spans more than one root", async () => {
   const notes = bootRoot("margin", "ideas");
   const projects = bootRoot("roadmap");
