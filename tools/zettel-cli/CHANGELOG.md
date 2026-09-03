@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.73.2
+
+- The new shell now reports an interrupted live stream as a reconnecting condition and names a
+  duplicate browser tab as the likely cause when it persists, instead of claiming the butler is
+  not answering.
+
 ## 0.73.1
 
 - The new shell now carries its 400px conversation margin beside the 660px document: record-scoped

@@ -145,6 +145,25 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
   expect(JSON.parse(posts[0]!.body)).toMatchObject({ agent: "cc/shell", meta: { door: "editor/dispatch" } });
 });
 
+test("a stream interruption says it will retry and names the persistent seat-collision remedy", async () => {
+  const stream = new FakeEvents();
+  await bootShell(() => () => fakeEditor(), {
+    document,
+    url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
+    fetch: network(),
+    openEventSource: () => stream,
+  });
+
+  stream.emit("error");
+  expect(document.getElementById("refusal")?.textContent).toContain("Live updates interrupted");
+  expect(document.getElementById("refusal")?.textContent).toContain("Reconnecting automatically");
+  expect(document.getElementById("refusal")?.textContent).toContain("another tab");
+
+  stream.emit("open");
+  expect(document.getElementById("refusal")?.hidden).toBe(true);
+  expect(document.getElementById("connection")?.dataset["state"]).toBe("connected");
+});
+
 test("integrates peer refresh immediately but defers repaint until composition ends", async () => {
   const remote = new Client("peer", base).insertText(2, "!", "test/peer");
   const stream = new FakeEvents();

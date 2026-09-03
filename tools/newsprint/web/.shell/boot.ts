@@ -354,7 +354,12 @@ export const bootShell = async (
         noticeOwner = null;
       }
     });
-    stream.addEventListener("error", () => { refuse("The live record stream is not answering.", "Live updates stopped"); });
+    stream.addEventListener("error", () => {
+      refuse(
+        "Reconnecting automatically. If this persists, another tab may already be using this seat; close it and reload.",
+        "Live updates interrupted",
+      );
+    });
     const onArrival: EventListener = () => { void refresh(); };
     stream.addEventListener("txn", onArrival);
     stream.addEventListener("mention", onArrival);
