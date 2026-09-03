@@ -11,6 +11,7 @@ registerCommentIsland();
 const runner: RunnerEntry = {
   seat: "cc/foo",
   argv: ["/usr/local/bin/claude", "-p", "{prompt}"],
+  sessionIdField: "session_id",
   timeoutMs: 120_000,
   resumeWithinMs: 1_800_000,
   machine: { repos: ["/workspace/zettel"], egress: "none" },

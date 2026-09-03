@@ -6,6 +6,8 @@ import type { Readable } from "node:stream";
 export interface SupervisorRunner {
   readonly seat: string;
   readonly argv: readonly string[];
+  readonly sessionIdField: string;
+  readonly resumeArgv?: readonly string[];
   readonly timeoutMs: number;
   readonly resumeWithinMs: number;
 }
@@ -74,12 +76,9 @@ const promptFor = (wake: AgentWake): string =>
   `The durable record is the answer channel. Before exiting, write a notebook handoff for the next session.`;
 
 const argvFor = (runner: SupervisorRunner, wake: AgentWake, resume: string | null): readonly string[] => {
-  const at = runner.argv.indexOf("{prompt}");
-  const args = runner.argv.slice(1);
-  const promptAt = at - 1;
-  args[promptAt] = promptFor(wake);
-  if (resume !== null) args.splice(promptAt, 0, "--resume", resume);
-  return args;
+  const template = resume === null ? runner.argv : runner.resumeArgv!;
+  const prompt = promptFor(wake);
+  return template.map((arg) => arg === "{prompt}" ? prompt : arg === "{session}" ? resume! : arg);
 };
 
 const captureSession = (active: Active, chunk: Buffer | string): void => {
@@ -88,8 +87,9 @@ const captureSession = (active: Active, chunk: Buffer | string): void => {
   active.stdoutTail = lines.pop() ?? "";
   for (const line of lines) {
     try {
-      const value = JSON.parse(line) as { session_id?: unknown };
-      if (typeof value.session_id === "string" && value.session_id !== "") active.sessionId = value.session_id;
+      const value = JSON.parse(line) as Record<string, unknown>;
+      const sessionId = value[active.job.runner.sessionIdField];
+      if (typeof sessionId === "string" && sessionId !== "") active.sessionId = sessionId;
     } catch { /* stdout is a log first; non-JSON lines are valid diagnostics */ }
   }
 };
@@ -153,11 +153,13 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
     const stdoutFd = openSync(join(runDir, "stdout.log"), "wx", 0o600);
     const stderrFd = openSync(join(runDir, "stderr.log"), "wx", 0o600);
     const cached = sessions.get(sessionKey(job.wake));
-    const resume = cached !== undefined && now() - cached.at <= job.runner.resumeWithinMs ? cached.id : null;
+    const resume = job.runner.resumeArgv !== undefined && cached !== undefined && now() - cached.at <= job.runner.resumeWithinMs
+      ? cached.id : null;
+    const argv = argvFor(job.runner, job.wake, resume);
     const started = now();
     let child: ChildLike;
     try {
-      child = spawn(job.runner.argv[0]!, argvFor(job.runner, job.wake, resume), {
+      child = spawn(argv[0]!, argv.slice(1), {
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],
         env: {

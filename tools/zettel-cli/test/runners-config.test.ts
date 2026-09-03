@@ -25,9 +25,21 @@ test("readRunnersChecked: exact-seat argv entry parses with the 30-minute resume
   const r = readRunnersChecked({ configDir: write([entry()]) });
   assert.equal(r.kind, "ok");
   if (r.kind !== "ok") return;
-  assert.deepEqual(r.entries[0], { ...entry(), resumeWithinMs: DEFAULT_RESUME_WITHIN_MS });
+  assert.deepEqual(r.entries[0], {
+    ...entry(), sessionIdField: "session_id", resumeWithinMs: DEFAULT_RESUME_WITHIN_MS,
+  });
+  assert.equal("resumeArgv" in r.entries[0]!, false, "omitting resumeArgv declares cold-only starts");
   assert.equal(matchRunner("cc/foo", r.entries)?.seat, "cc/foo");
   assert.equal(matchRunner("cc/foo/subseat", r.entries), null, "a runner backs one exact seat, never a prefix");
+});
+
+test("readRunnersChecked: declared session field and full resume argv are retained", () => {
+  const resumeArgv = ["/usr/local/bin/codex", "exec", "resume", "--json", "{session}", "{prompt}"];
+  const r = readRunnersChecked({ configDir: write([entry({ sessionIdField: "thread_id", resumeArgv })]) });
+  assert.equal(r.kind, "ok");
+  if (r.kind !== "ok") return;
+  assert.equal(r.entries[0]!.sessionIdField, "thread_id");
+  assert.deepEqual(r.entries[0]!.resumeArgv, resumeArgv);
 });
 
 test("readRunnersChecked: explicit resume window is retained", () => {
@@ -48,6 +60,18 @@ for (const [name, bad] of [
   ["embedded prompt", entry({ argv: ["/usr/local/bin/claude", "answer {prompt}"] })],
   ["configured resume", entry({ argv: ["/usr/local/bin/claude", "--resume", "old", "{prompt}"] })],
   ["shell executable", entry({ argv: ["/bin/sh", "-c", "{prompt}"] })],
+  ["empty session id field", entry({ sessionIdField: "" })],
+  ["non-string session id field", entry({ sessionIdField: 1 })],
+  ["empty resume argv", entry({ resumeArgv: [] })],
+  ["relative resume executable", entry({ resumeArgv: ["codex", "{session}", "{prompt}"] })],
+  ["shell resume executable", entry({ resumeArgv: ["/bin/sh", "{session}", "{prompt}"] })],
+  ["missing resume session", entry({ resumeArgv: ["/usr/local/bin/claude", "{prompt}"] })],
+  ["two resume sessions", entry({ resumeArgv: ["/usr/local/bin/claude", "{session}", "{session}", "{prompt}"] })],
+  ["missing resume prompt", entry({ resumeArgv: ["/usr/local/bin/claude", "{session}"] })],
+  ["two resume prompts", entry({ resumeArgv: ["/usr/local/bin/claude", "{session}", "{prompt}", "{prompt}"] })],
+  ["embedded resume token", entry({ resumeArgv: ["/usr/local/bin/claude", "id={session}", "{prompt}"] })],
+  ["empty resume argument", entry({ resumeArgv: ["/usr/local/bin/claude", "", "{session}", "{prompt}"] })],
+  ["NUL resume argument", entry({ resumeArgv: ["/usr/local/bin/claude", "\0", "{session}", "{prompt}"] })],
   ["zero timeout", entry({ timeoutMs: 0 })],
   ["bad resume window", entry({ resumeWithinMs: 1.5 })],
   ["relative repo", entry({ machine: { repos: ["relative/repo"], egress: "none" } })],

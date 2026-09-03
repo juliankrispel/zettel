@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.74.0
+
+- **Migration: existing Claude runner entries must add a full `resumeArgv` to keep resuming;
+  without it every start is cold.** Resume is now a per-runner declaration rather than an implicit
+  supervisor-inserted `--resume`: optional `sessionIdField` names the top-level JSONL stdout field
+  to cache (default `"session_id"`), and optional `resumeArgv` is the complete resumed-start
+  template with one whole `{session}` and one whole `{prompt}` token. Cache scope, the `cold` and
+  `resume` ledger temperatures, and cooling on server restart are unchanged.
+
 ## 0.73.2
 
 - The new shell now reports an interrupted live stream as a reconnecting condition and names a

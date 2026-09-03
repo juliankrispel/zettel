@@ -25,6 +25,8 @@ class FakeChild extends EventEmitter {
 const runner = (over: Partial<SupervisorRunner> = {}): SupervisorRunner => ({
   seat: "cc/foo",
   argv: ["/usr/local/bin/claude", "-p", "{prompt}"],
+  sessionIdField: "session_id",
+  resumeArgv: ["/usr/local/bin/claude", "-p", "--resume", "{session}", "{prompt}"],
   timeoutMs: 60_000,
   resumeWithinMs: 1_800_000,
   ...over,
@@ -90,6 +92,54 @@ test("cold spawn uses argv only, logs locally, then same-thread work resumes", (
   supervisor.stop();
 });
 
+test("a Codex-shaped declaration extracts thread_id and resumes through its subcommand", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-codex-"));
+  const sp = recorder();
+  let ids = 0;
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
+  // Verified against the installed `codex exec resume --help`; the fake binary keeps this a
+  // provider-shape gate without starting a live Codex session.
+  const codex = runner({
+    argv: ["/fake/codex", "exec", "--json", "{prompt}"],
+    sessionIdField: "thread_id",
+    resumeArgv: ["/fake/codex", "exec", "resume", "--json", "{session}", "{prompt}"],
+  });
+
+  supervisor.summon(codex, wake());
+  sp.calls[0]!.child.stdout.write('{"session_id":"wrong-provider-field"}\n');
+  sp.calls[0]!.child.stdout.write('{"type":"thread.started","thread_id":"codex-thread"}\n');
+  sp.calls[0]!.child.close();
+  assert.equal(ledger(stateDir)[0]!.sessionId, "codex-thread");
+
+  supervisor.summon(codex, wake({ file: "julian.2.json" }));
+  assert.equal(sp.calls[1]!.cmd, "/fake/codex");
+  assert.deepEqual(sp.calls[1]!.args.slice(0, 4), ["exec", "resume", "--json", "codex-thread"]);
+  assert.match(sp.calls[1]!.args[4]!, /zettel post/);
+  sp.calls[1]!.child.close();
+  assert.equal(ledger(stateDir)[1]!.temperature, "resume");
+  supervisor.stop();
+});
+
+test("a runner without resumeArgv caches its declared id but every start stays cold", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-declared-cold-"));
+  const sp = recorder();
+  let ids = 0;
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
+  const { resumeArgv: _resumeArgv, ...coldOnly } = runner();
+
+  supervisor.summon(coldOnly, wake());
+  sp.calls[0]!.child.stdout.write('{"session_id":"recorded-but-unused"}\n');
+  sp.calls[0]!.child.close();
+  assert.equal(ledger(stateDir)[0]!.sessionId, "recorded-but-unused");
+
+  supervisor.summon(coldOnly, wake({ file: "julian.2.json" }));
+  assert.equal(sp.calls[1]!.cmd, coldOnly.argv[0]);
+  assert.equal(sp.calls[1]!.args.includes("--resume"), false);
+  sp.calls[1]!.child.close();
+  assert.equal(ledger(stateDir)[1]!.temperature, "cold");
+  supervisor.stop();
+});
+
 test("other-thread, expired, and missing session ids stay cold", () => {
   const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-cold-"));
   const sp = recorder();
@@ -108,6 +158,25 @@ test("other-thread, expired, and missing session ids stay cold", () => {
   supervisor.summon(short, wake({ file: "julian.3.json" }));
   assert.equal(sp.calls[2]!.args.includes("--resume"), false);
   sp.calls[2]!.child.close();
+  supervisor.stop();
+});
+
+test("absent, malformed, empty, non-string, and unterminated session ids stay cold", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-bad-session-"));
+  const sp = recorder();
+  let ids = 0;
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
+
+  supervisor.summon(runner(), wake());
+  sp.calls[0]!.child.stdout.write('diagnostic\n{}\n{"session_id":""}\n{"session_id":12}\n');
+  sp.calls[0]!.child.stdout.write('{"session_id":"unterminated"}');
+  sp.calls[0]!.child.close();
+  assert.equal("sessionId" in ledger(stateDir)[0]!, false);
+
+  supervisor.summon(runner(), wake({ file: "julian.2.json" }));
+  assert.equal(sp.calls[1]!.args.includes("--resume"), false);
+  sp.calls[1]!.child.close();
+  assert.equal(ledger(stateDir)[1]!.temperature, "cold");
   supervisor.stop();
 });
 
@@ -170,4 +239,28 @@ test("spawn error releases the seat honestly; stop signals children and drops pe
   assert.deepEqual(sp.calls[1]!.child.kills, ["SIGTERM"]);
   sp.calls[1]!.child.close();
   assert.equal(sp.calls.length, 2, "shutdown must not drain pending work");
+});
+
+test("a resumed-template spawn error keeps the resume temperature", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-resume-error-"));
+  const sp = recorder();
+  let ids = 0;
+  const spawn: SpawnFn = (cmd, args, opts) => {
+    if (cmd === "/missing/resume-wrapper") throw new Error("resume executable missing");
+    return sp.spawn(cmd, args, opts);
+  };
+  const supervisor = createAgentSupervisor({ stateDir, spawn, id: () => `run-${++ids}` });
+  const configured = runner({
+    resumeArgv: ["/missing/resume-wrapper", "{session}", "{prompt}"],
+  });
+
+  supervisor.summon(configured, wake());
+  sp.calls[0]!.child.stdout.write('{"session_id":"session-1"}\n');
+  sp.calls[0]!.child.close();
+  supervisor.summon(configured, wake({ file: "julian.2.json" }));
+
+  assert.equal(ledger(stateDir)[1]!.temperature, "resume");
+  assert.equal(ledger(stateDir)[1]!.error, "resume executable missing");
+  assert.deepEqual(supervisor.running(), []);
+  supervisor.stop();
 });

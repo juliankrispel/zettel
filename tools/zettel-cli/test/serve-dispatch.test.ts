@@ -264,6 +264,7 @@ const processRecorder = () => {
 const runner = (seat = "cc/foo", label = "configured", timeoutMs = 60_000): RunnerEntry => ({
   seat,
   argv: ["/usr/bin/false", label, "{prompt}"],
+  sessionIdField: "session_id",
   timeoutMs,
   resumeWithinMs: 1_800_000,
   machine: { repos: ["/tmp/scratch-only"], egress: "none" },

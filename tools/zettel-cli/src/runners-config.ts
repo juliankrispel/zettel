@@ -8,6 +8,8 @@ export const DEFAULT_RESUME_WITHIN_MS = 30 * 60_000;
 export interface RunnerEntry {
   readonly seat: string;
   readonly argv: readonly string[];
+  readonly sessionIdField: string;
+  readonly resumeArgv?: readonly string[];
   readonly timeoutMs: number;
   readonly resumeWithinMs: number;
   /**
@@ -28,25 +30,37 @@ export type RunnersRead =
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe"]);
 const positiveSafeInt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+const parseArgv = (value: unknown, tokens: readonly string[]): readonly string[] | null => {
+  if (!Array.isArray(value) || value.length === 0 || !value.every((a) => typeof a === "string" && a.length > 0 && !a.includes("\0"))) return null;
+  const args = value as string[];
+  if (!isAbsolute(args[0]!) || SHELLS.has(basename(args[0]!).toLowerCase())) return null;
+  if (tokens.some((token) => args.filter((arg) => arg === token).length !== 1)) return null;
+  if (args.some((arg) => !tokens.includes(arg) && (arg.includes("{") || arg.includes("}")))) return null;
+  return args;
+};
 
 const parseEntry = (item: unknown): RunnerEntry | null => {
   if (item === null || typeof item !== "object" || Array.isArray(item)) return null;
   const row = item as Record<string, unknown>;
-  const { seat, argv, timeoutMs, resumeWithinMs = DEFAULT_RESUME_WITHIN_MS, machine } = row;
+  const {
+    seat, argv, sessionIdField = "session_id", resumeArgv,
+    timeoutMs, resumeWithinMs = DEFAULT_RESUME_WITHIN_MS, machine,
+  } = row;
   if (typeof seat !== "string" || !isMintableSeat(seat)) return null;
-  if (!Array.isArray(argv) || argv.length === 0 || !argv.every((a) => typeof a === "string" && a.length > 0 && !a.includes("\0"))) return null;
-  const args = argv as string[];
-  if (!isAbsolute(args[0]!) || SHELLS.has(basename(args[0]!).toLowerCase())) return null;
-  if (args.filter((a) => a === "{prompt}").length !== 1) return null;
-  if (args.some((a) => a !== "{prompt}" && (a.includes("{") || a.includes("}")))) return null;
+  const args = parseArgv(argv, ["{prompt}"]);
+  if (args === null) return null;
   if (args.some((a) => a === "--resume" || a.startsWith("--resume="))) return null;
+  if (typeof sessionIdField !== "string" || sessionIdField.length === 0) return null;
+  const resumeArgs = resumeArgv === undefined ? undefined : parseArgv(resumeArgv, ["{session}", "{prompt}"]);
+  if (resumeArgs === null) return null;
   if (!positiveSafeInt(timeoutMs) || !positiveSafeInt(resumeWithinMs)) return null;
   if (machine === null || typeof machine !== "object" || Array.isArray(machine)) return null;
   const policy = machine as Record<string, unknown>;
   if (!Array.isArray(policy.repos) || !policy.repos.every((p) => typeof p === "string" && isAbsolute(p))) return null;
   if (policy.egress !== "none" && policy.egress !== "internet") return null;
   return {
-    seat, argv: args, timeoutMs, resumeWithinMs,
+    seat, argv: args, sessionIdField, ...(resumeArgs === undefined ? {} : { resumeArgv: resumeArgs }),
+    timeoutMs, resumeWithinMs,
     machine: { repos: policy.repos as string[], egress: policy.egress },
   };
 };

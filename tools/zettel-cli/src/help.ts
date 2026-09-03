@@ -533,9 +533,15 @@ export const VERBS: Record<string, VerbHelp> = {
       "An exact seat in runners.json may be supervised here when a landed thread\n" +
       "reply mentions it. Each entry supplies an absolute argv array containing one\n" +
       "whole {prompt} token, timeoutMs, optional resumeWithinMs (default 30 minutes),\n" +
-      "and declared machine.repos/egress policy. No shell is involved. One process\n" +
-      "runs per seat; later thread work queues. A same-thread session may restart with\n" +
-      "--resume inside that window; every server restart starts cold. Run logs and the\n" +
+      "optional sessionIdField (default session_id), and declared machine.repos/egress\n" +
+      "policy. An optional full resumeArgv contains exactly one whole {session} and\n" +
+      "{prompt}; without it every start is cold. No shell is involved. Claude example:\n" +
+      "resumeArgv [\"/absolute/claude\",\"-p\",\"--resume\",\"{session}\",\"{prompt}\"].\n" +
+      "Codex example: argv [\"/absolute/codex\",\"exec\",\"--json\",\"{prompt}\"],\n" +
+      "sessionIdField \"thread_id\", resumeArgv [\"/absolute/codex\",\"exec\",\"resume\",\n" +
+      "\"--json\",\"{session}\",\"{prompt}\"]. One process runs per seat; later thread\n" +
+      "work queues. A recent same-thread id uses that declared resume template; every\n" +
+      "server restart starts cold. Run logs and the\n" +
       "append-only run ledger live in the machine state directory, never the record.\n" +
       "Ctrl-C stops it and takes the note with it.\n" +
       "'zettel serve install' writes a macOS login item (launchd): the server\n" +
