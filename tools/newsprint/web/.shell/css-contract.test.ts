@@ -87,7 +87,26 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       const root = getComputedStyle(document.documentElement);
       const masthead = getComputedStyle(document.getElementById("masthead")!);
       const title = getComputedStyle(document.getElementById("record-name")!);
-      const documentRegion = getComputedStyle(document.getElementById("document-region")!);
+      const documentRegionElement = document.getElementById("document-region")!;
+      const editorElement = document.getElementById("editor")!;
+      const documentRegion = getComputedStyle(documentRegionElement);
+      const editor = getComputedStyle(editorElement);
+      const connectionElement = document.getElementById("connection")!;
+      const connectionSummary = connectionElement.querySelector("summary")!;
+      const seat = getComputedStyle(document.getElementById("seat")!);
+      const resolveColor = (name: string): string => {
+        const probe = document.createElement("span");
+        probe.style.color = `var(${name})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      };
+      connectionElement.dataset["state"] = "connecting";
+      const connecting = getComputedStyle(connectionSummary).color;
+      connectionElement.dataset["state"] = "degraded";
+      const degraded = getComputedStyle(connectionSummary).color;
+      connectionElement.dataset["state"] = "connected";
       return {
         tokens: Object.fromEntries(names.map((name) => [name, root.getPropertyValue(name).trim()])),
         masthead: {
@@ -101,7 +120,25 @@ test("rendered shell hosts resolve the Paper contract", async () => {
           weight: title.fontWeight,
           underline: title.textDecorationLine,
         },
-        documentWidth: documentRegion.width,
+        connection: {
+          connecting,
+          warning: resolveColor("--warning"),
+          degraded,
+          danger: resolveColor("--danger"),
+          healthyDisplay: getComputedStyle(connectionElement).display,
+        },
+        seat: {
+          width: seat.width,
+          height: seat.height,
+          ring: seat.borderTopColor,
+          identity: resolveColor("--identity"),
+        },
+        document: {
+          width: documentRegion.width,
+          left: documentRegionElement.getBoundingClientRect().left,
+          editorWidth: editor.width,
+          editorLeft: editorElement.getBoundingClientRect().left,
+        },
       };
     }, Object.keys(CONTRACT));
     expect(resolved.tokens).toEqual(CONTRACT);
@@ -116,7 +153,25 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       weight: "600",
       underline: "none",
     });
-    expect(resolved.documentWidth).toBe("660px");
+    expect(resolved.connection).toEqual({
+      connecting: resolved.connection.warning,
+      warning: "rgb(138, 84, 36)",
+      degraded: resolved.connection.danger,
+      danger: "rgb(138, 51, 36)",
+      healthyDisplay: "none",
+    });
+    expect(resolved.seat).toEqual({
+      width: "26px",
+      height: "26px",
+      ring: resolved.seat.identity,
+      identity: "rgb(122, 74, 31)",
+    });
+    expect(resolved.document).toEqual({
+      width: "1100px",
+      left: 170,
+      editorWidth: "660px",
+      editorLeft: 170,
+    });
   } finally {
     await browser.close();
   }
@@ -127,14 +182,14 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);
-  expect(rule('.seat-marker[data-seat-kind="human"]')).toContain("var(--identity)");
-  expect(rule('.seat-marker[data-seat-kind="agent"]')).toContain("var(--action)");
+  expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger-deep\).*color:\s*var\(--action-ink\)/s);
 });
 
 test("document.css owns the Paper measure and editor interaction states", () => {
-  expect(rule("#document-region", documentCss)).toMatch(/width:\s*min\([^;]*var\(--measure-doc\)\).*margin:\s*0 auto/s);
+  expect(rule("#document-region", documentCss)).toMatch(/width:\s*min\([^;]*var\(--measure-doc\)[^;]*var\(--gap-columns\)[^;]*var\(--measure-margin\)\).*margin:\s*0 auto/s);
+  expect(rule("#editor", documentCss)).toMatch(/width:\s*min\(100%,\s*var\(--measure-doc\)\)/);
   expect(rule("#editor:focus", documentCss)).toContain("outline: none");
   expect(documentCss).toMatch(/#editor\s+(?:a|button|summary|input)[^}]*:focus-visible[^}]*\{[^}]*outline:\s*2px solid var\(--action\)/s);
   expect(rule("#editor ::selection", documentCss)).toContain("var(--action)");

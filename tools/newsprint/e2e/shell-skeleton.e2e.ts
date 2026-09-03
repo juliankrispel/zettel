@@ -1,5 +1,6 @@
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { startSession, txnNames } from "./harness.ts";
+import { startSession, txnNames, zettel } from "./harness.ts";
 
 const contrast = (foreground: string, background: string): number => {
   const channel = (value: number): number => {
@@ -17,6 +18,9 @@ const contrast = (foreground: string, background: string): number => {
 test("the shell types through the real mount and keeps loud chrome on its ruled tokens", async ({ page }) => {
   const session = await startSession({ prefix: "shell-skeleton-e2e-", seat: "agent" });
   try {
+    const nextRecord = join(session.home, "meki.zettel");
+    const born = zettel(["init", nextRecord, "--agent", session.seat], session.home);
+    expect(born.status, born.stderr || born.stdout).toBe(0);
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.addInitScript(() => {
       localStorage.setItem("newsprint:birth-receipt:r", "Your key lives at /tmp/key; keep it safe.");
@@ -58,29 +62,50 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     expect(await page.locator("#go-back").evaluate((element) => ({
       hidden: (element as HTMLButtonElement).hidden,
       historyLength: history.length,
-    }))).toEqual({ hidden: false, historyLength: 2 });
+    }))).toEqual({ hidden: true, historyLength: 2 });
     await expect(page.locator("#documents + #go-back")).toHaveCount(1);
     await expect(page.locator("#settings")).not.toHaveAttribute("open", "");
     await expect(page.locator("#settings > summary svg circle")).toHaveCount(3);
-    await page.locator("#connection > summary").click();
-    await expect(page.locator("#connection-text")).toBeVisible();
-    await expect(page.locator("#connection-text")).toContainText("record");
+    await expect(page.locator("#connection")).toBeHidden();
+    await expect(page.locator(".masthead-controls > #seat + #comments-host + #settings")).toHaveCount(1);
 
     const dress = await page.locator("#document-region").evaluate((element) => {
       const box = element.getBoundingClientRect();
-      const editor = getComputedStyle(document.getElementById("editor")!);
+      const editorElement = document.getElementById("editor")!;
+      const editorBox = editorElement.getBoundingClientRect();
+      const editor = getComputedStyle(editorElement);
       return {
         width: box.width,
         left: box.left,
         right: innerWidth - box.right,
+        editorWidth: editorBox.width,
+        editorLeft: editorBox.left,
         editorOutline: editor.outlineStyle,
         editorWhiteSpace: editor.whiteSpace,
       };
     });
-    expect(dress.width).toBeCloseTo(660, 0);
+    expect(dress.width).toBeCloseTo(1100, 0);
     expect(Math.abs(dress.left - dress.right)).toBeLessThan(1);
+    expect(dress.editorWidth).toBeCloseTo(660, 0);
+    expect(dress.editorLeft).toBeCloseTo(dress.left, 0);
     expect(dress.editorOutline).toBe("none");
     expect(dress.editorWhiteSpace).toBe("pre-wrap");
+
+    await page.evaluate((href) => {
+      const link = document.createElement("a");
+      link.id = "record-hop";
+      link.href = href;
+      link.textContent = "Meki";
+      document.body.append(link);
+    }, `${session.origin}/meki/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.locator("#record-hop").click();
+    await expect(page).toHaveURL(/\/meki\/\.shell\//);
+    await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator("#record-name")).toHaveText("Meki");
+    await expect(page.locator("#go-back")).toBeVisible();
+    await page.locator("#go-back").click();
+    await expect(page).toHaveURL(/\/r\/\.shell\//);
+    await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
 
     const receipt = page.locator("#birth-receipt[role='status']");
     await expect(receipt).toBeVisible();
@@ -120,6 +145,11 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     const refusal = page.locator("#refusal[role='alert']");
     await expect(refusal).toBeVisible();
     await expect(refusal).toContainText("seat");
+    await expect(page.locator("#connection")).toBeVisible();
+    await expect(page.locator("#connection")).toHaveAttribute("data-state", "degraded");
+    await page.locator("#connection > summary").click();
+    await expect(page.locator("#connection-text")).toBeVisible();
+    await expect(page.locator("#connection-text")).toContainText("seat");
     const refusalStyle = await refusal.evaluate((element) => {
       const resolve = (token: string): string => {
         const probe = document.createElement("span");

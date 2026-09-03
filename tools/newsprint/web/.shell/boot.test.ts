@@ -60,8 +60,10 @@ const network = (opts: {
   if (url === "https://example.test/") {
     return json([{ name: "notes/demo", path: "/tmp/notes/demo.zettel", root: "/tmp" }]);
   }
-  if (url === "https://example.test/notes/demo/doc") return json({ base: JSON.parse(base), txns: [] });
-  if (url === "https://example.test/notes/demo/txns") return json({ txns: opts.txns ?? [] });
+  if (/https:\/\/example\.test\/notes\/(?:demo|next)\/doc/.test(url)) {
+    return json({ base: JSON.parse(base), txns: [] });
+  }
+  if (/https:\/\/example\.test\/notes\/(?:demo|next)\/txns/.test(url)) return json({ txns: opts.txns ?? [] });
   return new Response("missing", { status: 404 });
 }) as typeof fetch;
 
@@ -124,11 +126,14 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
     onPassageArrival: expect.any(Function),
     onRefusal: expect.any(Function),
   });
-  expect(document.getElementById("record-name")?.textContent).toBe("Rendered title");
+  expect(document.getElementById("record-name")?.textContent).toBe("Demo");
   expect(document.getElementById("record-path")?.textContent).toBe("/tmp/notes/demo.zettel");
-  expect(document.getElementById("seat-value")?.textContent).toBe("cc/shell");
-  expect(document.querySelector(".seat-marker")?.getAttribute("data-seat-kind")).toBe("agent");
+  expect(document.getElementById("seat-value")?.textContent).toBe("C");
+  expect(document.getElementById("seat")?.getAttribute("aria-label")).toBe("Seat: cc/shell");
   expect(document.getElementById("boot-status")?.hidden).toBe(true);
+
+  stream.emit("open");
+  expect(document.getElementById("connection")?.dataset["state"]).toBe("connected");
 
   const id = session!.alloc!.alloc(1)[0]!;
   mounted.callbacks!.onCommit(
@@ -188,30 +193,65 @@ test("a failed mount leaves the document non-editable and raises the refusal", a
   expect(document.getElementById("boot-status")?.hidden).toBe(false);
 });
 
-test("Back is absent without prior history and calls the injected history when available", async () => {
-  const emptyHistory = { length: 1, back: vi.fn() };
-  const first = await bootShell(() => () => fakeEditor(), {
+test("Back ignores browser history and appears only after an in-shell record hop", async () => {
+  const entries = new Map<string, string>();
+  const sessionStorage = {
+    getItem: (key: string): string | null => entries.get(key) ?? null,
+    setItem: (key: string, value: string): void => { entries.set(key, value); },
+    removeItem: (key: string): void => { entries.delete(key); },
+  };
+  const browserHistory = { length: 99, back: vi.fn() };
+  const cold = await bootShell(() => () => fakeEditor(), {
     document,
     url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
     fetch: network(),
     openEventSource: () => new FakeEvents(),
-    history: emptyHistory,
+    history: browserHistory,
+    sessionStorage,
   });
   expect((document.getElementById("go-back") as HTMLButtonElement).hidden).toBe(true);
-  first?.destroy();
+  cold?.destroy();
 
   setup();
-  const availableHistory = { length: 2, back: vi.fn() };
-  const second = await bootShell(() => () => fakeEditor(), {
+  const from = await bootShell(() => () => fakeEditor(), {
     document,
     url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
     fetch: network(),
     openEventSource: () => new FakeEvents(),
-    history: availableHistory,
+    history: browserHistory,
+    sessionStorage,
+  });
+  const link = document.createElement("a");
+  link.href = "https://example.test/notes/next/.shell/?as=julian";
+  link.addEventListener("click", (event) => { event.preventDefault(); });
+  document.body.append(link);
+  link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+  from?.destroy();
+
+  setup();
+  const to = await bootShell(() => () => fakeEditor(), {
+    document,
+    url: new URL("https://example.test/notes/next/.shell/?as=julian"),
+    fetch: network(),
+    openEventSource: () => new FakeEvents(),
+    history: browserHistory,
+    sessionStorage,
   });
   const back = document.getElementById("go-back") as HTMLButtonElement;
   expect(back.hidden).toBe(false);
   back.click();
-  expect(availableHistory.back).toHaveBeenCalledOnce();
-  second?.destroy();
+  expect(browserHistory.back).toHaveBeenCalledOnce();
+  to?.destroy();
+
+  setup();
+  const reload = await bootShell(() => () => fakeEditor(), {
+    document,
+    url: new URL("https://example.test/notes/next/.shell/?as=julian"),
+    fetch: network(),
+    openEventSource: () => new FakeEvents(),
+    history: browserHistory,
+    sessionStorage,
+  });
+  expect((document.getElementById("go-back") as HTMLButtonElement).hidden).toBe(true);
+  reload?.destroy();
 });
