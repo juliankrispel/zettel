@@ -72,6 +72,7 @@ const ENV = {
 // stays byte-for-byte what the help prints.
 mkdirSync(join(ROOT, "config", "zettel"), { recursive: true });
 writeFileSync(join(ROOT, "config", "zettel", "serve.json"), JSON.stringify({ port: 0 }));
+writeFileSync(join(ROOT, "config", "zettel", "runners.json"), "[]");
 
 const zettel = (args: string[]): string =>
   execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
@@ -489,11 +490,8 @@ test("example: zettel serve comes up on loopback serving the shelf, and SIGINT t
 });
 
 // The four above own their verbs; everything else is run to completion and must exit 0. `relay`
-// never exits on its own (same shape as `serve`) and its own spawn coverage lives in
-// tools/zettel-cli/test/relay.test.ts, so it is excluded here rather than duplicated. `runner` is
-// the same shape again -- a never-exiting HTTP daemon -- and its own spawn coverage lives in
-// tools/zettel-cli/test/runner-verb.test.ts.
-const LONG_RUNNING = new Set(["attend", "watch", "serve", "relay", "runner"]);
+// never exits on its own (same shape as `serve`) and its own coverage lives in relay.test.ts.
+const LONG_RUNNING = new Set(["attend", "watch", "serve", "relay"]);
 
 for (const [verb, v] of Object.entries(VERBS)) {
   if (LONG_RUNNING.has(verb)) continue;

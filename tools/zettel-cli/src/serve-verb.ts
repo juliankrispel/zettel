@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { basename, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
@@ -8,18 +8,20 @@ import { openInBrowser } from "./browser.ts";
 import { readGlobalSeat, readStoredSeat } from "./seat.ts";
 import { custodyHandlers, defaultHeldRoot } from "./custody.ts";
 import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
-import { checkGrantRules, grantAtDoor, type OnLanded } from "./identity-door.ts";
+import { checkGrantRules, grantAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
 import { arrangementOf } from "./arrangement-io.ts";
-import { classifyRecord, recordIdOf } from "@zettel/collaboration";
+import { Client, classifyRecord, loadDoc, recordIdOf } from "@zettel/collaboration";
+import { seatsInDoc } from "@zettel/marginalia";
 import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
+import { createAgentSupervisor, type AgentWake, type SpawnFn } from "../../butler/src/agent-supervisor.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 import { handshake, mismatchMessage, type ServerFacts } from "./handshake.ts";
 import {
-  claimServer, originOfRecord, readServer, releaseServer, replaceServer,
+  claimServer, defaultStateDir, originOfRecord, readServer, releaseServer, replaceServer,
   type DiscoveryOpts, type ServerRecord,
 } from "./discovery.ts";
 import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
@@ -31,8 +33,8 @@ import { syncOnce, type SyncReport } from "./sync-engine.ts";
 import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
-import { postWake } from "./wake-post.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
+import { wakeContextFromFile } from "./wake-context.ts";
 import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
 
 // ONE SERVER PER PERSON, STARTED ON PURPOSE -- by a hand at a terminal, or by
@@ -109,7 +111,13 @@ export interface ServeVerbOpts extends DiscoveryOpts, RootsOpts {
    *  provenance gate exists — decoupled from whatever the relay's own manifest diff would or
    *  would not have re-sent, which stays a no-op for a just-fetched file regardless of the gate. */
   readonly onPushObserved?: (dir: string) => void;
+  /** Process injection for tests. Production uses node:child_process.spawn with shell:false. */
+  readonly agentSpawn?: SpawnFn;
+  readonly agentNow?: () => number;
+  readonly agentRunId?: () => string;
 }
+
+export const AGENT_TIMEOUT_RECEIPT = "this run reached its configured timeout and was sent SIGTERM";
 
 /** A running server, and the one way to stop it. */
 export interface ServeHandle {
@@ -485,33 +493,57 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     const found = shelve(scan([...roots, heldRootReal]).docs).docs.find((d) => resolvePath(d.path) === target);
     return found?.name ?? basename(dir).replace(/\.zettel$/u, "");
   };
+  const postTimeout = (wake: AgentWake): void => {
+    const { baseJson, txns } = readDir(wake.dir);
+    const cls = classifyRecord(txns);
+    const eligible = cls.kind === "signed" ? txns.filter((txn) => cls.valid.has(txn.name)) : txns;
+    const client = new Client(wake.seat, baseJson, eligible);
+    if (cls.kind === "signed") client.reserveCounters(txns.filter((txn) => !cls.valid.has(txn.name)));
+    const reply = client.replyMarkdown(
+      wake.thread, AGENT_TIMEOUT_RECEIPT, "supervisor/timeout", Date.now(), seatsInDoc(client.doc),
+    );
+    writeAtDoor(wake.dir, reply, wake.seat, txns, { keysRoot }, { syncRoot, onLanded });
+  };
+  const supervisor = createAgentSupervisor({
+    stateDir: opts.stateDir ?? defaultStateDir(env),
+    ...(opts.agentSpawn === undefined ? {} : { spawn: opts.agentSpawn }),
+    ...(opts.agentNow === undefined ? {} : { now: opts.agentNow }),
+    ...(opts.agentRunId === undefined ? {} : { id: opts.agentRunId }),
+    onTimeout: async (wake) => postTimeout(wake),
+    log,
+  });
+
   // THE DISPATCH CONSUMER (task 7, spec §4/§6). Wired into `onLanded` below for BOTH arms -- a
   // mention summons its runner whether it arrived through this host's own door or through a
   // synced fetch; the provenance gate a few lines down is for the OUTBOUND PUSH alone, never for
   // dispatch. `runnersNow()` re-reads `runners.json` live (defined at boot, above) so a table
-  // edited after this process started takes effect on the very next landing, no restart. Every
-  // POST is `void`-ed (`postWake` itself never throws) -- a hung or hostile runner endpoint must
-  // never block, delay, or fail the write that is summoning it, which already succeeded locally
-  // before this consumer ever runs. This function NEVER spawns a process: it only builds an HTTP
-  // POST body and hands it to `fetch` inside `postWake` -- the host summons, it does not run.
+  // edited after this process started takes effect on the very next landing, no restart. A spawn
+  // failure never rolls back the write that summoned it: this consumer runs only after landing.
   const dispatchLanded = (dir: string, files: readonly string[]): void => {
     const runners = runnersNow();
     if (runners.length === 0) return; // no runners configured -- nothing could ever match
     const binding = bindingForDir(dir);
-    const { txns } = readDir(dir);
+    const { baseJson, txns } = readDir(dir);
     const recordId = binding?.recordId ?? recordIdOf(txns); // null on an unsigned record
     const record = recordNameFor(dir);
-    const signed = classifyRecord(txns).kind !== "unsigned";
-    const homed = (seat: string): boolean => hasKeyFor(seat, keysRoot);
+    const cls = classifyRecord(txns);
+    const doc = loadDoc(baseJson, txns);
     for (const name of files) {
+      const source = txns.find((txn) => txn.name === name);
+      if (source === undefined) continue;
       let env0: unknown;
-      try {
-        env0 = JSON.parse(readFileSync(join(dir, "txns", name), "utf8"));
-      } catch {
-        continue; // an unreadable/malformed txn file names nothing to dispatch about
+      try { env0 = JSON.parse(source.json); }
+      catch { continue; }
+      const { thread } = wakeContextFromFile(dir, name, doc);
+      const ctx = {
+        recordId, record, file: name, thread,
+        signed: cls.kind !== "unsigned",
+        granted: (seat: string): boolean => cls.kind === "signed" && (cls.authorized.get(seat)?.length ?? 0) > 0,
+        runners,
+      };
+      for (const dispatch of decideDispatch(env0, ctx)) {
+        supervisor.summon(dispatch.runner, { ...dispatch.wake, dir, thread: dispatch.thread });
       }
-      const ctx = { recordId, record, file: name, signed, homed, runners };
-      for (const { url, wake } of decideDispatch(env0, ctx)) void postWake(url, wake, { log });
     }
   };
   // THE ONE BELL, TWO PRODUCERS, PROVENANCE-GATED CONSUMERS (task 6, spec §6). Before this it was
@@ -592,6 +624,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     facts: ServerFacts,
     o: { readonly heal: boolean; readonly boundListener: boolean },
   ): Promise<ServeHandle> => {
+    supervisor.stop();
     clearInterval(countersignTimer);
     for (const c of sseAborts) c.abort();
     if (o.boundListener) await shutDown(server);
@@ -774,6 +807,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   try {
     await listen(server, askPort);
   } catch (err) {
+    supervisor.stop();
     if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
     // THE PORT ITSELF IS ASKED, not only the note: the note may be gone (a wiped state dir)
     // while the host lives. Only a completed handshake turns "something is on 9388" into
@@ -861,6 +895,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     stopped = true;
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    supervisor.stop();
     clearInterval(countersignTimer);
     for (const c of sseAborts) c.abort();
     // Ours only: `releaseServer` compares pid AND epoch, so a successor that already took the name

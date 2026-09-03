@@ -1,0 +1,173 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import {
+  createAgentSupervisor, type AgentWake, type SpawnFn, type SupervisorRunner,
+} from "../src/agent-supervisor.ts";
+
+class FakeChild extends EventEmitter {
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly kills: NodeJS.Signals[] = [];
+  readonly pid: number;
+  constructor(pid: number) { super(); this.pid = pid; }
+  kill(signal: NodeJS.Signals): boolean { this.kills.push(signal); return true; }
+  close(code: number | null = 0, signal: NodeJS.Signals | null = null): void {
+    this.stdout.end(); this.stderr.end(); this.emit("close", code, signal);
+  }
+}
+
+const runner = (over: Partial<SupervisorRunner> = {}): SupervisorRunner => ({
+  seat: "cc/foo",
+  argv: ["/usr/local/bin/claude", "-p", "{prompt}"],
+  timeoutMs: 60_000,
+  resumeWithinMs: 1_800_000,
+  ...over,
+});
+const wake = (over: Partial<AgentWake> = {}): AgentWake => ({
+  recordId: "record-id", record: "scratch", dir: "/records/scratch.zettel",
+  seat: "cc/foo", file: "julian.1.json", seq: 1, thread: "1.anVsaWFu", ...over,
+});
+const recorder = () => {
+  const calls: { cmd: string; args: readonly string[]; opts: Parameters<SpawnFn>[2]; child: FakeChild }[] = [];
+  const spawn: SpawnFn = (cmd, args, opts) => {
+    const child = new FakeChild(1000 + calls.length);
+    calls.push({ cmd, args, opts, child });
+    return child;
+  };
+  return { calls, spawn };
+};
+const ledger = (stateDir: string): readonly Record<string, unknown>[] => {
+  const path = join(stateDir, "agent-runs.jsonl");
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+};
+
+test("cold spawn uses argv only, logs locally, then same-thread work resumes", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-"));
+  const sp = recorder();
+  let now = Date.parse("2026-09-03T12:00:00.000Z");
+  let ids = 0;
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, now: () => now, id: () => `run-${++ids}` });
+
+  supervisor.summon(runner(), wake());
+  assert.equal(sp.calls.length, 1);
+  assert.equal(sp.calls[0]!.cmd, "/usr/local/bin/claude");
+  assert.equal(sp.calls[0]!.opts.shell, false);
+  assert.equal(sp.calls[0]!.args.includes("--resume"), false);
+  assert.match(sp.calls[0]!.args.at(-1)!, /zettel post/);
+  assert.equal(sp.calls[0]!.opts.env.ZETTEL_RECORDID, "record-id");
+  assert.equal(sp.calls[0]!.opts.env.ZETTEL_RECORD, "scratch");
+  assert.equal(sp.calls[0]!.opts.env.ZETTEL_SEAT, "cc/foo");
+  assert.equal(sp.calls[0]!.opts.env.ZETTEL_THREAD, "1.anVsaWFu");
+  assert.deepEqual(supervisor.running(), [{ seat: "cc/foo", pid: 1000 }]);
+
+  sp.calls[0]!.child.stdout.write('{"type":"system","session_id":"session-1"}\n');
+  sp.calls[0]!.child.stderr.write("diagnostic\n");
+  now += 500;
+  sp.calls[0]!.child.close(0);
+  assert.deepEqual(supervisor.running(), []);
+  const first = ledger(stateDir)[0]!;
+  assert.equal(first.temperature, "cold");
+  assert.equal(first.code, 0);
+  assert.equal(first.durationMs, 500);
+  assert.equal(first.sessionId, "session-1");
+  assert.equal(readFileSync(join(stateDir, "agent-runs", "run-1", "stdout.log"), "utf8").includes("session-1"), true);
+  assert.equal(readFileSync(join(stateDir, "agent-runs", "run-1", "stderr.log"), "utf8"), "diagnostic\n");
+  assert.equal(statSync(join(stateDir, "agent-runs", "run-1")).mode & 0o777, 0o700);
+  assert.equal(statSync(join(stateDir, "agent-runs", "run-1", "stdout.log")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(stateDir, "agent-runs.jsonl")).mode & 0o777, 0o600);
+
+  supervisor.summon(runner(), wake({ file: "julian.2.json", seq: 2 }));
+  assert.deepEqual(sp.calls[1]!.args.slice(-3, -1), ["--resume", "session-1"]);
+  sp.calls[1]!.child.close();
+  assert.equal(ledger(stateDir)[1]!.temperature, "resume");
+  supervisor.stop();
+});
+
+test("other-thread, expired, and missing session ids stay cold", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-cold-"));
+  const sp = recorder();
+  let now = 1_000;
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, now: () => now, id: () => `run-${sp.calls.length + 1}` });
+  const short = runner({ resumeWithinMs: 100 });
+
+  supervisor.summon(short, wake());
+  sp.calls[0]!.child.stdout.write('{"session_id":"session-1"}\n');
+  sp.calls[0]!.child.close();
+  supervisor.summon(short, wake({ file: "julian.2.json", thread: "other" }));
+  assert.equal(sp.calls[1]!.args.includes("--resume"), false);
+  sp.calls[1]!.child.close();
+
+  now += 101;
+  supervisor.summon(short, wake({ file: "julian.3.json" }));
+  assert.equal(sp.calls[2]!.args.includes("--resume"), false);
+  sp.calls[2]!.child.close();
+  supervisor.stop();
+});
+
+test("one process per seat queues latest work per thread and drains threads in order", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-queue-"));
+  const sp = recorder();
+  let ids = 0;
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
+
+  supervisor.summon(runner(), wake());
+  supervisor.summon(runner(), wake()); // duplicate file: no-op
+  supervisor.summon(runner(), wake({ file: "julian.2.json" }));
+  supervisor.summon(runner(), wake({ file: "julian.3.json" })); // replaces pending same-thread work
+  supervisor.summon(runner(), wake({ file: "julian.4.json", thread: "other" }));
+  assert.equal(sp.calls.length, 1);
+
+  sp.calls[0]!.child.close();
+  assert.equal(sp.calls.length, 2);
+  assert.equal(sp.calls[1]!.opts.env.ZETTEL_FILE, "julian.3.json");
+  sp.calls[1]!.child.close();
+  assert.equal(sp.calls.length, 3);
+  assert.equal(sp.calls[2]!.opts.env.ZETTEL_FILE, "julian.4.json");
+  sp.calls[2]!.child.close();
+  supervisor.stop();
+});
+
+test("timeout sends one SIGTERM and writes no ledger row until the child really closes", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-timeout-"));
+  const sp = recorder();
+  const timedOut: AgentWake[] = [];
+  const supervisor = createAgentSupervisor({
+    stateDir, spawn: sp.spawn, id: () => "run-timeout",
+    onTimeout: (w) => { timedOut.push(w); },
+  });
+  supervisor.summon(runner({ timeoutMs: 10 }), wake());
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(sp.calls[0]!.child.kills, ["SIGTERM"]);
+  assert.equal(timedOut.length, 1);
+  assert.deepEqual(supervisor.running(), [{ seat: "cc/foo", pid: 1000 }]);
+  assert.deepEqual(ledger(stateDir), [], "a SIGTERM-ignoring child has not exited, so it has no ledger row");
+  sp.calls[0]!.child.close(null, "SIGTERM");
+  assert.equal(ledger(stateDir)[0]!.timedOut, true);
+  supervisor.stop();
+});
+
+test("spawn error releases the seat honestly; stop signals children and drops pending work", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-error-"));
+  const sp = recorder();
+  let ids = 0;
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
+  supervisor.summon(runner(), wake());
+  sp.calls[0]!.child.emit("error", new Error("ENOENT"));
+  assert.deepEqual(supervisor.running(), []);
+  assert.equal(ledger(stateDir)[0]!.code, null);
+  assert.equal(ledger(stateDir)[0]!.error, "ENOENT");
+
+  supervisor.summon(runner(), wake({ file: "julian.2.json" }));
+  supervisor.summon(runner(), wake({ file: "julian.3.json", thread: "other" }));
+  supervisor.stop();
+  assert.deepEqual(sp.calls[1]!.child.kills, ["SIGTERM"]);
+  sp.calls[1]!.child.close();
+  assert.equal(sp.calls.length, 2, "shutdown must not drain pending work");
+});
