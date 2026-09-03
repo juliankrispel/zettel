@@ -1,0 +1,229 @@
+import { spawn as nodeSpawn } from "node:child_process";
+import { appendFileSync, closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
+
+export interface SupervisorRunner {
+  readonly seat: string;
+  readonly argv: readonly string[];
+  readonly timeoutMs: number;
+  readonly resumeWithinMs: number;
+}
+
+export interface AgentWake {
+  readonly recordId: string | null;
+  readonly record: string;
+  readonly dir: string;
+  readonly seat: string;
+  readonly file: string;
+  readonly seq: number | null;
+  readonly thread: string;
+}
+
+interface ChildLike {
+  readonly pid?: number;
+  readonly stdout: Readable;
+  readonly stderr: Readable;
+  kill(signal: NodeJS.Signals): boolean;
+  once(event: "error", listener: (error: Error) => void): this;
+  once(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
+}
+
+interface SpawnOptions {
+  readonly env: NodeJS.ProcessEnv;
+  readonly shell: false;
+  readonly stdio: ["ignore", "pipe", "pipe"];
+}
+
+export type SpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildLike;
+
+interface SupervisorOptions {
+  readonly stateDir: string;
+  readonly spawn?: SpawnFn;
+  readonly now?: () => number;
+  readonly id?: () => string;
+  readonly onTimeout?: (wake: AgentWake) => void | Promise<void>;
+  readonly log?: (message: string) => void;
+}
+
+interface Job { readonly runner: SupervisorRunner; readonly wake: AgentWake }
+interface Session { readonly id: string; readonly at: number }
+interface Active {
+  readonly job: Job;
+  readonly child: ChildLike;
+  readonly runId: string;
+  readonly started: number;
+  readonly temperature: "cold" | "--resume";
+  readonly stdoutFd: number;
+  readonly stderrFd: number;
+  timer: NodeJS.Timeout;
+  sessionId?: string;
+  stdoutTail: string;
+  timedOut: boolean;
+  finished: boolean;
+}
+
+const defaultSpawn: SpawnFn = (command, args, options) =>
+  nodeSpawn(command, [...args], options) as unknown as ChildLike;
+const sessionKey = (wake: AgentWake): string => JSON.stringify([wake.recordId ?? wake.record, wake.seat, wake.thread]);
+const conversationKey = (wake: AgentWake): string => JSON.stringify([wake.recordId ?? wake.record, wake.thread]);
+
+const promptFor = (wake: AgentWake): string =>
+  `You are ${wake.seat}, summoned for thread ${wake.thread} in ${wake.dir} by transaction ${wake.file}. ` +
+  `Read the addressed record work, do it, and write your result back with zettel post. ` +
+  `The durable record is the answer channel. Before exiting, write a notebook handoff for the next session.`;
+
+const argvFor = (runner: SupervisorRunner, wake: AgentWake, resume: string | null): readonly string[] => {
+  const at = runner.argv.indexOf("{prompt}");
+  const args = runner.argv.slice(1);
+  const promptAt = at - 1;
+  args[promptAt] = promptFor(wake);
+  if (resume !== null) args.splice(promptAt, 0, "--resume", resume);
+  return args;
+};
+
+const captureSession = (active: Active, chunk: Buffer | string): void => {
+  const text = active.stdoutTail + chunk.toString();
+  const lines = text.split("\n");
+  active.stdoutTail = lines.pop() ?? "";
+  for (const line of lines) {
+    try {
+      const value = JSON.parse(line) as { session_id?: unknown };
+      if (typeof value.session_id === "string" && value.session_id !== "") active.sessionId = value.session_id;
+    } catch { /* stdout is a log first; non-JSON lines are valid diagnostics */ }
+  }
+};
+
+export const createAgentSupervisor = (options: SupervisorOptions) => {
+  const spawn = options.spawn ?? defaultSpawn;
+  const now = options.now ?? Date.now;
+  const id = options.id ?? (() => `${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 10)}`);
+  const runsDir = join(options.stateDir, "agent-runs");
+  const ledgerPath = join(options.stateDir, "agent-runs.jsonl");
+  const activeBySeat = new Map<string, Active>();
+  const pendingBySeat = new Map<string, Map<string, Job>>();
+  const sessions = new Map<string, Session>();
+  let stopping = false;
+
+  mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+
+  const drain = (seat: string): void => {
+    if (stopping) return;
+    const pending = pendingBySeat.get(seat);
+    const next = pending?.entries().next().value as [string, Job] | undefined;
+    if (next === undefined) return;
+    pending!.delete(next[0]);
+    if (pending!.size === 0) pendingBySeat.delete(seat);
+    start(next[1]);
+  };
+
+  const finish = (active: Active, code: number | null, signal: NodeJS.Signals | null, error?: Error): void => {
+    if (active.finished) return;
+    active.finished = true;
+    clearTimeout(active.timer);
+    closeSync(active.stdoutFd);
+    closeSync(active.stderrFd);
+    const exited = now();
+    if (active.sessionId !== undefined) sessions.set(sessionKey(active.job.wake), { id: active.sessionId, at: exited });
+    appendFileSync(ledgerPath, `${JSON.stringify({
+      id: active.runId,
+      seat: active.job.runner.seat,
+      record: active.job.wake.record,
+      thread: active.job.wake.thread,
+      temperature: active.temperature,
+      pid: active.child.pid ?? null,
+      started: new Date(active.started).toISOString(),
+      exited: new Date(exited).toISOString(),
+      code,
+      signal,
+      durationMs: exited - active.started,
+      timedOut: active.timedOut,
+      ...(active.sessionId === undefined ? {} : { sessionId: active.sessionId }),
+      logDir: join(runsDir, active.runId),
+      ...(error === undefined ? {} : { error: error.message }),
+    })}\n`, { mode: 0o600 });
+    activeBySeat.delete(active.job.runner.seat);
+    drain(active.job.runner.seat);
+  };
+
+  const start = (job: Job): void => {
+    const runId = id();
+    const runDir = join(runsDir, runId);
+    mkdirSync(runDir, { recursive: false, mode: 0o700 });
+    const stdoutFd = openSync(join(runDir, "stdout.log"), "wx", 0o600);
+    const stderrFd = openSync(join(runDir, "stderr.log"), "wx", 0o600);
+    const cached = sessions.get(sessionKey(job.wake));
+    const resume = cached !== undefined && now() - cached.at <= job.runner.resumeWithinMs ? cached.id : null;
+    const started = now();
+    let child: ChildLike;
+    try {
+      child = spawn(job.runner.argv[0]!, argvFor(job.runner, job.wake, resume), {
+        shell: false,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          ZETTEL_RECORDID: job.wake.recordId ?? "",
+          ZETTEL_RECORD: job.wake.record,
+          ZETTEL_SEAT: job.runner.seat,
+          ZETTEL_FILE: job.wake.file,
+          ZETTEL_SEQ: job.wake.seq === null ? "" : String(job.wake.seq),
+          ZETTEL_THREAD: job.wake.thread,
+        },
+      });
+    } catch (error) {
+      closeSync(stdoutFd);
+      closeSync(stderrFd);
+      const thrown = error instanceof Error ? error : new Error(String(error));
+      appendFileSync(ledgerPath, `${JSON.stringify({
+        id: runId, seat: job.runner.seat, record: job.wake.record, thread: job.wake.thread,
+        temperature: resume === null ? "cold" : "--resume", pid: null,
+        started: new Date(started).toISOString(), exited: new Date(now()).toISOString(), code: null,
+        signal: null, durationMs: now() - started, timedOut: false, logDir: runDir, error: thrown.message,
+      })}\n`, { mode: 0o600 });
+      options.log?.(`agent ${job.runner.seat}: spawn failed: ${thrown.message}`);
+      drain(job.runner.seat);
+      return;
+    }
+
+    const active: Active = {
+      job, child, runId, started, temperature: resume === null ? "cold" : "--resume",
+      stdoutFd, stderrFd, sessionId: undefined, stdoutTail: "", timedOut: false, finished: false,
+      timer: undefined as unknown as NodeJS.Timeout,
+    };
+    active.timer = setTimeout(() => {
+      if (active.finished || active.timedOut) return;
+      active.timedOut = true;
+      active.child.kill("SIGTERM");
+      void Promise.resolve(options.onTimeout?.(active.job.wake)).catch((error: unknown) =>
+        options.log?.(`agent ${active.job.runner.seat}: timeout receipt failed: ${String(error)}`));
+      // A child that survives SIGTERM holds its seat until it closes or the butler stops — pending
+      // wakes queue and no ledger row appears. Designed behavior; no SIGKILL without a ruling.
+    }, job.runner.timeoutMs);
+    active.timer.unref();
+    activeBySeat.set(job.runner.seat, active);
+    child.stdout.on("data", (chunk: Buffer | string) => { writeSync(stdoutFd, Buffer.from(chunk)); captureSession(active, chunk); });
+    child.stderr.on("data", (chunk: Buffer | string) => { writeSync(stderrFd, Buffer.from(chunk)); });
+    child.once("error", (error) => finish(active, null, null, error));
+    child.once("close", (code, signal) => finish(active, code, signal));
+  };
+
+  return {
+    summon(runner: SupervisorRunner, wake: AgentWake): void {
+      if (stopping) return;
+      const active = activeBySeat.get(runner.seat);
+      if (active === undefined) { start({ runner, wake }); return; }
+      if (active.job.wake.file === wake.file) return;
+      let pending = pendingBySeat.get(runner.seat);
+      if (pending === undefined) { pending = new Map(); pendingBySeat.set(runner.seat, pending); }
+      pending.set(conversationKey(wake), { runner, wake });
+    },
+    running(): readonly { seat: string; pid: number | null }[] {
+      return [...activeBySeat.values()].map(({ job, child }) => ({ seat: job.runner.seat, pid: child.pid ?? null }));
+    },
+    stop(): void {
+      stopping = true;
+      pendingBySeat.clear();
+      for (const active of activeBySeat.values()) active.child.kill("SIGTERM");
+    },
+  };
+};

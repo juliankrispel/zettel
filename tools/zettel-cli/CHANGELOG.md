@@ -10,6 +10,30 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.72.0
+
+- **The butler now supervises agents and summons them on mention.** Both locally landed and synced
+  thread replies pass through the same dispatch consumer; outbound sync remains door-only. One
+  process may hold each seat, with later work queued per thread, and agent answers use `zettel post`.
+- `runners.json` now registers exact seats with an absolute argv array, one whole `{prompt}` token,
+  timeout and optional `resumeWithinMs` (30 minutes by default), plus declared
+  `machine.repos`/`machine.egress` policy. The argv executable or sandbox wrapper—not that JSON
+  label—is the enforcement boundary. Namespace prefixes, webhook URLs, `POST /wake`, and the
+  separate `zettel runner` daemon are retired.
+- Runs have only two starts: `cold` and `--resume`. A recent same-thread session id may resume;
+  other threads and every butler restart start cold. stdout/stderr stay in private per-run files and
+  completed runs append to the machine-local `agent-runs.jsonl` ledger.
+- A timed-out run receives one `SIGTERM`; the supervisor replies about it with exactly
+  `this run reached its configured timeout and was sent SIGTERM`. A child that survives SIGTERM
+  holds its seat until it closes or the butler stops—pending wakes queue and no ledger row appears.
+  This is designed behavior; there is no SIGKILL escalation without a new ruling.
+- Record grants and machine/egress registration remain separate ledgers. Presence is never written
+  to a record. Internet-reaching agents are barred from sealed records by default; sealing remains
+  spec-only today.
+- **Known limit:** runner configuration is per machine. Nothing yet prevents two butlers on two
+  machines from backing the same seat, so a synced mention can spawn and answer twice. Until a
+  claim mechanism exists, preventing that is operator discipline.
+
 ## 0.71.1
 
 - The new shell now gives the mounted document its ruled 660px reading measure and full editor

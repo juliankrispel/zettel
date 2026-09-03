@@ -530,6 +530,13 @@ export const VERBS: Record<string, VerbHelp> = {
       "not an error. A note pointing at nothing alive is taken over rather than\n" +
       "believed, and the process it named is never signalled: a note can be\n" +
       "stale, and its number may belong to something else entirely by now.\n" +
+      "An exact seat in runners.json may be supervised here when a landed thread\n" +
+      "reply mentions it. Each entry supplies an absolute argv array containing one\n" +
+      "whole {prompt} token, timeoutMs, optional resumeWithinMs (default 30 minutes),\n" +
+      "and declared machine.repos/egress policy. No shell is involved. One process\n" +
+      "runs per seat; later thread work queues. A same-thread session may restart with\n" +
+      "--resume inside that window; every server restart starts cold. Run logs and the\n" +
+      "append-only run ledger live in the machine state directory, never the record.\n" +
       "Ctrl-C stops it and takes the note with it.\n" +
       "'zettel serve install' writes a macOS login item (launchd): the server\n" +
       "starts at login, restarts on crash, and re-checks itself every five\n" +
@@ -561,30 +568,6 @@ export const VERBS: Record<string, VerbHelp> = {
       "one directory per record id, retained forever -- store-and-forward, no\n" +
       "expiry. --port picks a fixed port; omitted, the operating system chooses\n" +
       "and this command prints where it landed. Ctrl-C stops it.",
-  },
-  runner: {
-    usage: "zettel runner [--port <port>] [--config-dir <dir>]",
-    example: "zettel runner",
-    prose:
-      "Runs a stock agent-hub runner: a small, opt-in HTTP daemon that receives a\n" +
-      "wake (POST /wake with a JSON envelope of recordId/record/seat/file/seq) and\n" +
-      "spawns an agent to answer it. This is the second half of the RCE defense\n" +
-      "started at the wake's grammar gate -- a wake that fails validation spawns\n" +
-      "NOTHING, and every accepted wake is exec'd as an argv array (never a shell\n" +
-      "string, never 'sh -c'), so no field can inject shell syntax.\n" +
-      "The exec template lives under --config-dir (default: your Zettel config\n" +
-      "directory, ~/.config/zettel/, the same directory 'zettel seat' reads and\n" +
-      "writes) as a small config file: { \"exec\": [\"claude\", \"-p\", \"{seat}\"] }. Each\n" +
-      "{recordId}/{record}/{seat}/{file}/{seq} token becomes exactly one argv\n" +
-      "element; the same fields are also exported as env vars on the spawned\n" +
-      "process: recordId/record/seat/file/seq, each prefixed 'ZETTEL_' and\n" +
-      "upper-cased. Default exec is [\"claude\", \"-p\"] when no config file is\n" +
-      "present.\n" +
-      "Dedupes identical (recordId, seat, file) wakes and coalesces concurrent\n" +
-      "wakes for the same (recordId, seat) into the one already in flight, so a\n" +
-      "host may fire on every event without tracking spawns itself.\n" +
-      "--port picks a fixed port; omitted, the operating system chooses. Ctrl-C\n" +
-      "stops it.",
   },
   seat: {
     usage: "zettel seat [--global] <dir-or-name> [name]",
@@ -659,7 +642,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "is the one that can actually write to it. An empty registry prints 'no sessions\n" +
       "registered.' A row this machine cannot parse is skipped with a warning on\n" +
       "stderr, and every other row still prints -- one bad row must not blank the whole\n" +
-      "registry, same posture as 'runner's exec-template quarantine. A registry nobody\n" +
+      "registry, the same tolerant posture as a live runners.json reload. A registry nobody\n" +
       "can inspect is a registry nobody trusts.",
   },
   stat: {

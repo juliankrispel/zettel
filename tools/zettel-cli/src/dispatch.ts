@@ -8,28 +8,36 @@ export interface Wake {
   readonly file: string;
   readonly seq: number | null;
 }
+
 export interface DispatchCtx {
   readonly recordId: string | null;
   readonly record: string;
   readonly file: string;
+  readonly thread: string | null;
   readonly signed: boolean;
-  readonly homed: (seat: string) => boolean;
+  readonly granted: (seat: string) => boolean;
   readonly runners: readonly RunnerEntry[];
 }
-export interface Posting { readonly url: string; readonly wake: Wake; }
 
-export const decideDispatch = (env: unknown, ctx: DispatchCtx): readonly Posting[] => {
+export interface Dispatch {
+  readonly runner: RunnerEntry;
+  readonly thread: string;
+  readonly wake: Wake;
+}
+
+export const decideDispatch = (env: unknown, ctx: DispatchCtx): readonly Dispatch[] => {
+  if (ctx.thread === null) return [];
   const author = (env as { agent?: unknown } | null)?.agent;
   const rawSeq = (env as { seq?: unknown } | null)?.seq;
   const seq = typeof rawSeq === "number" && Number.isFinite(rawSeq) ? rawSeq : null;
-  const out: Posting[] = [];
+  const out: Dispatch[] = [];
   for (const seat of mentionedSeats(env)) {
-    if (seat === author) continue;                       // author-skip (§4)
-    if (ctx.signed && !ctx.homed(seat)) continue;        // homed-seat check (§4/§6)
-    const runner = matchRunner(seat, ctx.runners);       // whole-segment, longest wins (§3)
-    if (runner === null) continue;
+    if (seat === author) continue;
+    const runner = matchRunner(seat, ctx.runners);
+    if (runner === null || (ctx.signed && !ctx.granted(seat))) continue;
     out.push({
-      url: runner.url,
+      runner,
+      thread: ctx.thread,
       wake: { recordId: ctx.recordId, record: ctx.record, seat, file: ctx.file, seq },
     });
   }
