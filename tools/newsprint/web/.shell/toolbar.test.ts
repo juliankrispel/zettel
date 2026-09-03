@@ -90,6 +90,8 @@ test("toolbar.css consumes the ruled tokens and pins the Paper button treatments
     .toEqual(["var(--radius-control)", "var(--radius-control)", "var(--radius-control)"]);
   expect([...css.matchAll(/font-family:\s*([^;]+);/g)].every((match) => match[1]!.trim().startsWith("var(")))
     .toBe(true);
+  expect([...css.matchAll(/font-size:\s*([^;]+);/g)].map((match) => match[1]!.trim()))
+    .toEqual(["var(--size-kicker)", "var(--size-kicker)", "var(--size-kicker)"]);
   expect(css).toMatch(/\[data-toolbar-treatment="accept"\][^{]*\{[^}]*border-color:\s*var\(--action\);[^}]*background:\s*var\(--action\);[^}]*color:\s*var\(--action-ink\);/s);
   expect(css).toMatch(/\[data-toolbar-treatment="reject"\][^{]*\{[^}]*border-color:\s*var\(--action\);[^}]*border-radius:\s*var\(--radius-control\);[^}]*background:\s*transparent;[^}]*color:\s*var\(--action\);/s);
   expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[^{]*\{[^}]*\.floating-toolbar[^}]*transition:\s*none;[^}]*transform:\s*none;/s);

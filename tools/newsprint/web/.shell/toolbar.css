@@ -107,7 +107,7 @@
   padding: 0 0.45rem;
   color: var(--ink-soft);
   font-family: var(--font-address);
-  font-size: 0.62rem;
+  font-size: var(--size-kicker);
   line-height: 28px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -133,7 +133,7 @@ a.floating-link-target:hover {
   background: var(--paper-raised);
   color: var(--ink);
   font-family: var(--font-address);
-  font-size: 0.62rem;
+  font-size: var(--size-kicker);
 }
 
 .floating-link-input:focus-visible {
@@ -159,7 +159,7 @@ a.floating-link-target:hover {
   color: var(--ink-soft);
   box-shadow: 0 0.3rem 0.9rem color-mix(in srgb, var(--ink) 10%, transparent);
   font-family: var(--font-address);
-  font-size: 0.58rem;
+  font-size: var(--size-kicker);
   line-height: 1.35;
   white-space: pre-wrap;
   opacity: 0;
