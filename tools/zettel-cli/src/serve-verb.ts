@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
@@ -339,6 +339,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // `onShared` hook — task 5 — can be wired straight to `subscribeSse` below: a record shared
   // MID-RUN gains its live receive subscription immediately, not only on the next boot.
   const syncRoot = opts.syncRoot ?? syncRootDefault;
+  const agentStateDir = opts.stateDir ?? defaultStateDir(env);
 
   // THE COUNTERSIGN LOOP (spec §6): "the inviter's host, on seeing the join-request (SSE while
   // online, catch-up poll otherwise), verifies the posted proof against its own stored secret,
@@ -505,7 +506,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     writeAtDoor(wake.dir, reply, wake.seat, txns, { keysRoot }, { syncRoot, onLanded });
   };
   const supervisor = createAgentSupervisor({
-    stateDir: opts.stateDir ?? defaultStateDir(env),
+    stateDir: agentStateDir,
     ...(opts.agentSpawn === undefined ? {} : { spawn: opts.agentSpawn }),
     ...(opts.agentNow === undefined ? {} : { now: opts.agentNow }),
     ...(opts.agentRunId === undefined ? {} : { id: opts.agentRunId }),
@@ -786,6 +787,39 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // `ServeOptions.arrangement`'s type-only injection — the same `arrangementOf` a future CLI
     // verb would call, so the HTTP surface and any offline reader agree on one computation.
     arrangement: arrangementOf,
+    staff: (shelf) => {
+      const freshRunners = readRunnersChecked({ configDir: opts.configDir }, env);
+      if (freshRunners.kind === "unreadable") throw new Error(freshRunners.reason);
+
+      let ledger = "";
+      try { ledger = readFileSync(join(agentStateDir, "agent-runs.jsonl"), "utf8"); }
+      catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      }
+      const runs = ledger.split("\n").filter((line) => line.trim() !== "").slice(-100).map((line) => {
+        let row: unknown;
+        try { row = JSON.parse(line); }
+        catch { throw new Error("agent-runs.jsonl contains malformed JSON"); }
+        if (row === null || typeof row !== "object" || Array.isArray(row)) {
+          throw new Error("agent-runs.jsonl contains a non-object row");
+        }
+        return row;
+      });
+
+      return {
+        runners: freshRunners.entries.map(({ seat, machine, resumeArgv }) => ({
+          seat, machine, hasResumeArgv: resumeArgv !== undefined,
+        })),
+        running: supervisor.running(),
+        runs,
+        records: shelf.docs.map(({ name, path }) => {
+          const cls = classifyRecord(readDir(path).txns);
+          if (cls.kind === "unsigned") return { name, signed: false as const };
+          if (cls.kind === "malformed-signed") return { name, signed: true as const, error: cls.reason };
+          return { name, signed: true as const, granted: [...cls.authorized.keys()].sort() };
+        }),
+      };
+    },
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name
     // the seat it is writing as -- so an unseated link from the shelf would be an error page one
     // click after the shelf did its job. The per-document seat first, since that is the one this

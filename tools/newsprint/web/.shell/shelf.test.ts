@@ -103,6 +103,7 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   expect(owedMeta?.textContent).toBe("2 waiting on you");
   expect(getComputedStyle(owedMeta!).justifySelf).toBe("end");
   expect(getComputedStyle(dialog).width).toBe("480px");
+  expect(dialog.querySelector<HTMLAnchorElement>('.shelf-more a')?.getAttribute("href")).toBe("./staff.html?as=cc%2Fshelf");
 
   const find = dialog.querySelector<HTMLInputElement>("#shelf-find")!;
   find.value = "waiting work";

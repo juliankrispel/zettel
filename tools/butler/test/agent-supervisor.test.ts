@@ -67,7 +67,9 @@ test("cold spawn uses argv only, logs locally, then same-thread work resumes", (
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_RECORD, "scratch");
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_SEAT, "cc/foo");
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_THREAD, "1.anVsaWFu");
-  assert.deepEqual(supervisor.running(), [{ seat: "cc/foo", pid: 1000 }]);
+  assert.deepEqual(supervisor.running(), [{
+    seat: "cc/foo", pid: 1000, record: "scratch", started: "2026-09-03T12:00:00.000Z",
+  }]);
 
   sp.calls[0]!.child.stdout.write('{"type":"system","session_id":"session-1"}\n');
   sp.calls[0]!.child.stderr.write("diagnostic\n");
@@ -207,15 +209,18 @@ test("timeout sends one SIGTERM and writes no ledger row until the child really 
   const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-timeout-"));
   const sp = recorder();
   const timedOut: AgentWake[] = [];
+  const now = Date.parse("2026-09-03T13:00:00.000Z");
   const supervisor = createAgentSupervisor({
-    stateDir, spawn: sp.spawn, id: () => "run-timeout",
+    stateDir, spawn: sp.spawn, now: () => now, id: () => "run-timeout",
     onTimeout: (w) => { timedOut.push(w); },
   });
   supervisor.summon(runner({ timeoutMs: 10 }), wake());
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.deepEqual(sp.calls[0]!.child.kills, ["SIGTERM"]);
   assert.equal(timedOut.length, 1);
-  assert.deepEqual(supervisor.running(), [{ seat: "cc/foo", pid: 1000 }]);
+  assert.deepEqual(supervisor.running(), [{
+    seat: "cc/foo", pid: 1000, record: "scratch", started: "2026-09-03T13:00:00.000Z",
+  }]);
   assert.deepEqual(ledger(stateDir), [], "a SIGTERM-ignoring child has not exited, so it has no ledger row");
   sp.calls[0]!.child.close(null, "SIGTERM");
   assert.equal(ledger(stateDir)[0]!.timedOut, true);

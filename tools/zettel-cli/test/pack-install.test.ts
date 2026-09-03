@@ -131,9 +131,9 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // (it did) while the page asked for `dist/bundle.js` (it did not).
   const staticDir = join(install, "node_modules", "zettel", "dist", "newsprint-static");
   const htmlPaths = (readdirSync(staticDir, { recursive: true }) as string[])
-    .filter((path) => path.endsWith("index.html"))
+    .filter((path) => path.endsWith(".html"))
     .sort();
-  assert.equal(htmlPaths.length, 2, `the tarball must ship both static entries, got: ${htmlPaths.join(", ")}`);
+  assert.equal(htmlPaths.length, 3, `the tarball must ship all three static pages, got: ${htmlPaths.join(", ")}`);
   for (const htmlPath of htmlPaths) {
     const packagedHtml = readFileSync(join(staticDir, htmlPath), "utf8");
     const refs = relativeRefs(packagedHtml);
@@ -206,7 +206,7 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // asset added tomorrow is covered the day it is added -- and resolved against the page's own URL,
   // which is what makes `/<name>/` versus `/<name>` a thing this can still catch.
   for (const htmlPath of htmlPaths) {
-    const pageUrl = htmlPath === "index.html" ? url : new URL(htmlPath.slice(0, -"index.html".length), url);
+    const pageUrl = new URL(htmlPath.endsWith("index.html") ? htmlPath.slice(0, -"index.html".length) : htmlPath, url);
     const index = await fetch(pageUrl);
     assert.equal(index.status, 200, `${pageUrl.href} answered ${index.status}`);
     const html = await index.text();

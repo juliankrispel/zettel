@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-staff-page="true">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Zettel — staff</title>
+    <link rel="stylesheet" href="./tokens.css">
+    <link rel="stylesheet" href="./staff.css">
+  </head>
+  <body>
+    <header class="staff-masthead">
+      <a id="staff-back" href="./">Colophon</a>
+      <span aria-hidden="true">/</span>
+      <strong>Staff</strong>
+      <span id="staff-viewer" class="staff-viewer"></span>
+    </header>
+    <main class="staff-page">
+      <header class="staff-heading">
+        <div>
+          <p class="staff-kicker">The people behind the records</p>
+          <h1>The staff</h1>
+        </div>
+        <p id="staff-count" role="status" aria-live="polite">Reading the staff…</p>
+      </header>
+      <p id="staff-refusal" class="staff-refusal" role="alert" hidden></p>
+      <section id="staff-list" class="staff-list" aria-label="Configured staff"></section>
+    </main>
+    <script type="module" src="./staff.js"></script>
+  </body>
+</html>

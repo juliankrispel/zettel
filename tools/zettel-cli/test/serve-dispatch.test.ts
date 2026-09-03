@@ -291,6 +291,8 @@ const bootDispatchHost = async (
   readonly base: string;
   readonly host: Awaited<ReturnType<typeof cmdServe>>;
   readonly configDir: string;
+  readonly stateDir: string;
+  readonly root: string;
   readonly keysRoot: string;
   readonly heldRoot: string;
 }> => {
@@ -302,14 +304,15 @@ const bootDispatchHost = async (
   writeRunners(configDir, runners);
   const heldRoot = join(base, "held");
   const keysRoot = join(base, "keys");
+  const stateDir = join(base, "state");
   const staticDir = join(base, "static");
   mkdirSync(staticDir, { recursive: true });
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>newsprint</title>");
   const host = await cmdServe({
-    configDir, stateDir: join(base, "state"), staticDir, heldRoot, keysRoot,
+    configDir, stateDir, staticDir, heldRoot, keysRoot,
     syncRoot: join(base, "sync"), noBrowser: true, log: () => {}, port: 0, ...overrides,
   });
-  return { base, host, configDir, keysRoot, heldRoot };
+  return { base, host, configDir, stateDir, root, keysRoot, heldRoot };
 };
 
 const birthAndGrant = async (origin: string, heldRoot: string, grantees: readonly string[]): Promise<string> => {
@@ -484,6 +487,73 @@ test("dispatch: live runner edits take effect and malformed edits retain the las
     await waitFor(() => processes.calls.length === 2, 2_000, "last-good runner was not retained");
     assert.equal(processes.calls[1]!.args[0], "B");
     assert.ok(logs.some((line) => line.includes("runners.json")));
+  } finally {
+    processes.closeAll();
+    await host.stop();
+  }
+});
+
+test("staff: fresh config, live process, ledger rows, and record grants share one read-only snapshot", { timeout: 30_000 }, async () => {
+  const processes = processRecorder();
+  const resumable: RunnerEntry = {
+    ...runner("cc/foo", "private argv"),
+    resumeArgv: ["/usr/bin/false", "{session}", "{prompt}"],
+  };
+  const { host, configDir, stateDir, root, heldRoot } = await bootDispatchHost("staff-snapshot-", [resumable], {
+    agentSpawn: processes.spawn,
+    agentNow: () => Date.parse("2026-09-03T12:00:00.000Z"),
+    agentRunId: () => "staff-run",
+  });
+  try {
+    const unsigned = join(root, "scratch.zettel");
+    mkdirSync(join(unsigned, "txns"), { recursive: true });
+    writeFileSync(join(unsigned, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+
+    const dir = await birthAndGrant(host.origin, heldRoot, ["cc/foo"]);
+    const thread = await openThread(host.origin);
+    assert.equal((await postDoorTxn(host.origin, mentionFile(dir, "julian", thread, "cc/foo"))).status, 201);
+    await waitFor(() => processes.calls.length === 1, 2_000, "mention did not spawn");
+
+    const active = await fetch(`${host.origin}/.well-known/zettel/staff`);
+    assert.equal(active.status, 200);
+    const snapshot = await active.json() as Record<string, unknown>;
+    assert.deepEqual(snapshot.runners, [{
+      seat: "cc/foo",
+      machine: { repos: ["/tmp/scratch-only"], egress: "none" },
+      hasResumeArgv: true,
+    }]);
+    assert.deepEqual(snapshot.running, [{
+      seat: "cc/foo", pid: 2000, record: "dispatch", started: "2026-09-03T12:00:00.000Z",
+    }]);
+    assert.equal(JSON.stringify(snapshot).includes("private argv"), false, "argv never crosses the wire");
+    assert.deepEqual((snapshot.records as { name: string; signed: boolean; granted?: string[] }[])
+      .find((record) => record.name === "scratch"), { name: "scratch", signed: false });
+    assert.deepEqual((snapshot.records as { name: string; signed: boolean; granted?: string[] }[])
+      .find((record) => record.name === "dispatch"), { name: "dispatch", signed: true, granted: ["cc/foo", "julian"] });
+
+    processes.calls[0]!.child.close(7, "SIGTERM");
+    const completed = await fetch(`${host.origin}/.well-known/zettel/staff`);
+    const after = await completed.json() as { running: unknown[]; runs: Record<string, unknown>[] };
+    assert.deepEqual(after.running, []);
+    assert.deepEqual(after.runs.map(({ temperature, durationMs, code, signal, timedOut, logDir }) =>
+      ({ temperature, durationMs, code, signal, timedOut, logDir })), [{
+      temperature: "cold", durationMs: 0, code: 7, signal: "SIGTERM", timedOut: false,
+      logDir: join(stateDir, "agent-runs", "staff-run"),
+    }]);
+
+    writeFileSync(join(stateDir, "agent-runs.jsonl"), Array.from({ length: 101 }, (_, id) => JSON.stringify({
+      id, seat: "cc/foo", temperature: "cold", durationMs: id, code: 0, signal: null,
+      timedOut: false, logDir: join(stateDir, "agent-runs", String(id)),
+    })).join("\n") + "\n");
+    const windowed = await (await fetch(`${host.origin}/.well-known/zettel/staff`)).json() as { runs: { id: number }[] };
+    assert.equal(windowed.runs.length, 100);
+    assert.deepEqual([windowed.runs[0]!.id, windowed.runs.at(-1)!.id], [1, 100]);
+
+    writeFileSync(runnersPath({ configDir }), "{not json");
+    assert.equal((await fetch(`${host.origin}/.well-known/zettel/staff`)).status, 503, "bad config must not become empty staff");
+    writeRunners(configDir, [resumable]);
+    writeFileSync(join(stateDir, "agent-runs.jsonl"), "{not json\n");
+    assert.equal((await fetch(`${host.origin}/.well-known/zettel/staff`)).status, 503, "bad ledger must not become empty history");
   } finally {
     processes.closeAll();
     await host.stop();

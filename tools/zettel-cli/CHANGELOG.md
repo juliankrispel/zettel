@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.75.0
+
+- The shell now offers a read-only Staff register from the shelf overflow. It rereads declared
+  runners, live supervisor state, record grants, and the recent run ledger; each seat can Summon
+  into the existing record margin, while runner argv, editing, stopping, and roster ownership stay
+  absent. `GET /.well-known/zettel/staff` supplies the same atomic reading and refuses unreadable
+  configuration or ledger state instead of presenting an empty staff.
+
 ## 0.74.0
 
 - **Migration: existing Claude runner entries must add a full `resumeArgv` to keep resuming;

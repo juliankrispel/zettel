@@ -111,6 +111,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
             <div>
               <button type="button" data-shelf-view="arrangement">Arrangement</button>
               <button type="button" data-shelf-view="activity">Activity</button>
+              <a href="./staff.html?as=${encodeURIComponent(viewer)}">Staff</a>
               <button type="button" data-shelf-view="folder">Folder</button>
               <p>Arrangement follows each root's shelf.zettel.</p>
             </div>

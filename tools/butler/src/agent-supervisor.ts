@@ -219,8 +219,11 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
       if (pending === undefined) { pending = new Map(); pendingBySeat.set(runner.seat, pending); }
       pending.set(conversationKey(wake), { runner, wake });
     },
-    running(): readonly { seat: string; pid: number | null }[] {
-      return [...activeBySeat.values()].map(({ job, child }) => ({ seat: job.runner.seat, pid: child.pid ?? null }));
+    running(): readonly { seat: string; pid: number | null; record: string; started: string }[] {
+      return [...activeBySeat.values()].map(({ job, child, started }) => ({
+        seat: job.runner.seat, pid: child.pid ?? null, record: job.wake.record,
+        started: new Date(started).toISOString(),
+      }));
     },
     stop(): void {
       stopping = true;

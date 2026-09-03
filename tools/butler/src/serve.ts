@@ -181,6 +181,9 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    * would be substituting for absence.
    */
   readonly arrangement?: (roots: readonly string[], shelf: Shelf) => Arrangement;
+  /** The read-only staff snapshot. Injected because runner config, process state, and ledgers
+   * belong to the CLI host; this router only owns the GET boundary and current shelf. */
+  readonly staff?: (shelf: Shelf) => unknown;
   /**
    * The relay's mailboxes (spec §3, the Kasten sync design) — injected exactly like
    * `custody`/`mcp`/`grantAtDoor`, and for the same law: gating a posted transaction against a
@@ -313,6 +316,9 @@ const STOP = `${WELL_KNOWN}/stop`;
 /** Where a client asks the lifecycle to birth or list records. Under the handshake, same reason. */
 const RECORDS = `${WELL_KNOWN}/records`;
 
+/** One atomic, read-only view of the configured and recently active staff. */
+const STAFF = `${WELL_KNOWN}/staff`;
+
 /** Where a client asks the lifecycle to admit a second seat's key (spec §3a, §7). Nested under
  *  RECORDS -- "records" is unconstructible as a document name (shelf.ts prunes dot-prefixed
  *  directories), and a further path segment under an unconstructible prefix is unconstructible
@@ -438,7 +444,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // Renamed on the way out: `build` (below) is already the name of this closure's own root
     // walker (see the `const build = (roots) => ...` a few lines down) -- a second `const build`
     // in the same scope would be a duplicate declaration, not a shadow.
-    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, build: buildStamp,
+    heldRoot: _heldRoot, custody: _custody, mcp: _mcp, grantAtDoor: _grantAtDoor, staff: _staff, build: buildStamp,
     startedAt, ...recordOpts
   } = opts;
   // See RecordOptions: ONE value, decided once here, and handed to every record this process
@@ -781,6 +787,21 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         }
       }).catch((err: Error) => refuseBody(req, res, err));
       return;
+    }
+
+    if (pathname === STAFF) {
+      if (req.method !== "GET") {
+        return sendJson(res, 405, JSON.stringify({ error: `staff is a GET at ${STAFF}; ${req.method} is not answered here` }));
+      }
+      if (opts.staff === undefined) {
+        return sendJson(res, 503, JSON.stringify({ error: "this server was started without a staff reader" }));
+      }
+      try {
+        return sendJson(res, 200, JSON.stringify(opts.staff(refreshed())));
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        return sendJson(res, 503, JSON.stringify({ error: `staff could not be read: ${reason}` }));
+      }
     }
 
     // THE GRANT ROUTE (spec §3a, §7): "two doors, one law" — the SAME `grantAtDoor(ctx,

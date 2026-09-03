@@ -14,7 +14,9 @@ const minimapPath = resolve(dir, "minimap.css");
 const minimapCss = existsSync(minimapPath) ? readFileSync(minimapPath, "utf8") : "";
 const marginPath = resolve(dir, "margin.css");
 const marginCss = existsSync(marginPath) ? readFileSync(marginPath, "utf8") : "";
-const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}`;
+const staffPath = resolve(dir, "staff.css");
+const staffCss = existsSync(staffPath) ? readFileSync(staffPath, "utf8") : "";
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${staffCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 
 const CONTRACT = {
@@ -346,6 +348,7 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(toolbarCss, "toolbar.css must be a separate shipped stylesheet").not.toBe("");
   expect(minimapCss, "minimap.css must be a separate shipped stylesheet").not.toBe("");
   expect(marginCss, "margin.css must be a separate shipped stylesheet").not.toBe("");
+  expect(staffCss, "staff.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);
