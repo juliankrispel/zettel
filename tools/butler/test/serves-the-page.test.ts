@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -35,12 +35,69 @@ const bootRoot = (...names: readonly string[]): string => {
   return root;
 };
 
-const serving = async (root: string): Promise<{ base: string; stop: () => Promise<void> }> => {
-  const server = serveRoots(() => ({ kind: "ok", roots: [root] }), { staticDir: STATIC });
+const bootStatic = (): string => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "shell-static-")));
+  mkdirSync(join(root, ".shell", "dist"), { recursive: true });
+  writeFileSync(join(root, "index.html"), "<!doctype html><main id=\"editor\">legacy</main>");
+  writeFileSync(join(root, "doc"), "static must not win");
+  writeFileSync(join(root, ".shell", "index.html"), `<!doctype html>
+    <link rel="stylesheet" href="./tokens.css">
+    <link rel="stylesheet" href="./shell.css">
+    <script type="module" src="./dist/bundle.js"></script>`);
+  writeFileSync(join(root, ".shell", "tokens.css"), ":root { color: black; }");
+  writeFileSync(join(root, ".shell", "shell.css"), "main { display: block; }");
+  writeFileSync(join(root, ".shell", "dist", "bundle.js"), "export {};");
+  return root;
+};
+
+const serving = async (root: string, staticDir = STATIC): Promise<{ base: string; stop: () => Promise<void> }> => {
+  const server = serveRoots(() => ({ kind: "ok", roots: [root] }), { staticDir });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
 };
+
+test("GET /<name>/.shell redirects to the shell page without losing the seat", async () => {
+  const { base, stop } = await serving(bootRoot("margin"), bootStatic());
+  try {
+    const res = await fetch(`${base}/margin/.shell?as=cc/probe`, { redirect: "manual" });
+    assert.ok(res.status === 301 || res.status === 302, `expected a redirect, got ${res.status}`);
+    const to = new URL(res.headers.get("location")!, base);
+    assert.equal(to.pathname, "/margin/.shell/");
+    assert.equal(to.searchParams.get("as"), "cc/probe");
+  } finally { await stop(); }
+});
+
+test("the shell page and every relative reference it declares are served with browser MIME types", async () => {
+  const { base, stop } = await serving(bootRoot("margin"), bootStatic());
+  try {
+    const pageUrl = `${base}/margin/.shell/`;
+    const page = await fetch(pageUrl);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type") ?? "", /text\/html/);
+    const html = await page.text();
+    const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]!);
+    assert.deepEqual(refs, ["./tokens.css", "./shell.css", "./dist/bundle.js"]);
+    for (const ref of refs) {
+      const res = await fetch(new URL(ref, pageUrl));
+      assert.equal(res.status, 200, `${ref} did not load`);
+      assert.match(res.headers.get("content-type") ?? "", ref.endsWith(".css") ? /text\/css/ : /javascript/);
+    }
+  } finally { await stop(); }
+});
+
+test("the shell route works for nested record names without shadowing legacy or record routes", async () => {
+  const staticDir = bootStatic();
+  const { base, stop } = await serving(bootRoot("notes/margin"), staticDir);
+  try {
+    assert.equal((await fetch(`${base}/notes/margin/.shell/`)).status, 200);
+    assert.equal(await (await fetch(`${base}/notes/margin/`)).text(), readFileSync(join(staticDir, "index.html"), "utf8"));
+    const doc = await fetch(`${base}/notes/margin/doc`);
+    assert.equal(doc.status, 200);
+    assert.match(doc.headers.get("content-type") ?? "", /application\/json/);
+    assert.notEqual(await doc.text(), "static must not win");
+  } finally { await stop(); }
+});
 
 test("GET /<name>/ serves the editor page", async () => {
   const { base, stop } = await serving(bootRoot("margin"));

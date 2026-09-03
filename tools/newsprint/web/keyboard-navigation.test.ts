@@ -83,6 +83,31 @@ test("closed, hidden, and actionless regions are absent rather than focus traps"
   expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
 });
 
+test("the loud notice region joins F6 only while one of its notices is visible", () => {
+  const s = scene();
+  s.toolbar.classList.remove("is-open");
+  s.pane.classList.remove("is-open");
+  const loud = document.createElement("section");
+  loud.id = "loud-chrome";
+  loud.tabIndex = -1;
+  const notice = document.createElement("p");
+  notice.textContent = "This passage was removed.";
+  loud.append(notice);
+  document.body.append(loud);
+
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "loud-chrome", "editor"]);
+  const detach = installKeyboardNavigation();
+  s.chrome.focus();
+  key("F6");
+  expect(document.activeElement).toBe(loud);
+  key("F6");
+  expect(document.activeElement).toBe(s.editor);
+  detach();
+
+  notice.hidden = true;
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
+});
+
 test("visible block-menu and table controls join the F6 cycle without entering the editor's Tab order", () => {
   const s = scene();
   const insert = document.createElement("div");

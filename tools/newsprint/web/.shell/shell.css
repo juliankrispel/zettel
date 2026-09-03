@@ -1,0 +1,248 @@
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+  background: var(--paper);
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: var(--font-document);
+  line-height: 1.6;
+}
+
+button,
+a,
+summary {
+  color: inherit;
+  font-family: var(--font-talk);
+}
+
+button,
+summary {
+  border: 1px solid var(--action);
+  border-radius: var(--radius-control);
+  background: transparent;
+  cursor: pointer;
+}
+
+a {
+  text-decoration-color: var(--action);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 3px;
+}
+
+svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+[hidden],
+.integration-host:empty {
+  display: none !important;
+}
+
+#masthead {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  min-height: 3rem;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.45rem max(1rem, calc((100vw - 70rem) / 2));
+  border-bottom: 1px solid var(--action);
+  background: var(--paper-chrome);
+  font-family: var(--font-talk);
+}
+
+#documents,
+#go-back,
+#settings > summary,
+#connection > summary {
+  display: inline-grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+}
+
+.record-identity {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+#record-path-disclosure > summary {
+  border: 0;
+  border-bottom: 1px solid var(--action);
+  border-radius: var(--radius-paper);
+  list-style: none;
+}
+
+#record-path-disclosure > summary::-webkit-details-marker,
+#connection > summary::-webkit-details-marker,
+#settings > summary::-webkit-details-marker {
+  display: none;
+}
+
+#record-name {
+  display: block;
+  overflow: hidden;
+  max-width: min(58vw, 38rem);
+  font-size: 1rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#record-path,
+#connection p,
+#settings > :not(summary) {
+  position: absolute;
+  margin: 0.35rem 0 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--action);
+  border-radius: var(--radius-sheet);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-family: var(--font-address);
+  font-size: 0.75rem;
+}
+
+#connection > summary {
+  border: 0;
+  color: var(--action);
+}
+
+#connection[data-state="failed"] > summary {
+  color: var(--danger);
+}
+
+.masthead-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+#region-skip {
+  position: fixed;
+  z-index: 4;
+  top: 0.35rem;
+  left: 50%;
+  padding: 0.4rem 0.7rem;
+  border-color: var(--action);
+  background: var(--paper-raised);
+  transform: translate(-50%, -200%);
+}
+
+#region-skip:focus-visible {
+  transform: translate(-50%, 0);
+}
+
+[data-seat] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--font-address);
+  font-size: 0.72rem;
+}
+
+.seat-marker {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-pill);
+}
+
+.seat-marker[data-seat-kind="human"] {
+  background: var(--identity-human);
+}
+
+.seat-marker[data-seat-kind="agent"] {
+  background: var(--action);
+}
+
+.obligation {
+  color: var(--obligation);
+}
+
+#loud-chrome {
+  position: sticky;
+  z-index: 1;
+  top: 3rem;
+  width: min(100% - 2rem, 70rem);
+  margin: 0 auto;
+  font-family: var(--font-talk);
+}
+
+.refusal {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-sheet);
+  background: var(--danger);
+  color: var(--danger-ink);
+}
+
+.birth-receipt {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--action);
+  border-radius: var(--radius-sheet);
+  background: var(--paper-raised);
+  color: var(--ink);
+}
+
+.record-link-offer,
+.named-absences {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--action);
+  border-radius: var(--radius-sheet);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+#birth-receipt button,
+#theme-toggle {
+  border-color: var(--action);
+}
+
+#boot-status {
+  margin: 0;
+  padding: 0.8rem 0;
+  color: var(--ink-soft);
+}
+
+#document-region {
+  width: min(100% - 2rem, 70rem);
+  min-height: calc(100vh - 3rem);
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 4rem) clamp(0rem, 5vw, 6rem);
+}
+
+#editor {
+  min-height: 60vh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

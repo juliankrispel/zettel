@@ -1245,6 +1245,13 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // than serving a page whose own links cannot load. The query rides along, or `?as=<seat>` is
     // lost on the way and the editor opens with no seat.
     if (staticRoot !== null) {
+      if (hit.rest === "/.shell" && !pathname.endsWith("/")) {
+        res.writeHead(302, { location: `${pathname}/${url.search}` });
+        return void res.end();
+      }
+      if (hit.rest === "/.shell" && pathname.endsWith("/")) {
+        return void sendFile(res, staticRoot, ".shell/index.html");
+      }
       if (hit.rest === "/" && !pathname.endsWith("/")) {
         res.writeHead(302, { location: `${pathname}/${url.search}` });
         return void res.end();
