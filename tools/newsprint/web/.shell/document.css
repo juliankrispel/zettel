@@ -25,7 +25,6 @@
 
 #editor a:focus-visible,
 #editor button:focus-visible,
-#editor summary:focus-visible,
 #editor input:focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 2px;
@@ -108,6 +107,7 @@
   font-weight: 600;
   line-height: 24px;
   list-style: none;
+  outline: none;
 }
 
 #editor details[data-z] > summary::-webkit-details-marker {
@@ -123,6 +123,7 @@
 }
 
 #editor .z-details-toggle {
+  position: relative;
   width: 10px;
   height: 10px;
   flex: 0 0 auto;
@@ -131,6 +132,12 @@
   border-radius: var(--radius-paper);
   background: transparent;
   color: var(--ink);
+}
+
+#editor .z-details-toggle::after {
+  position: absolute;
+  inset: -7px;
+  content: "";
 }
 
 #editor .z-details-toggle::before {

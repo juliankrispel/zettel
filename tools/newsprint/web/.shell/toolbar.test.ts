@@ -94,5 +94,6 @@ test("toolbar.css consumes the ruled tokens and pins the Paper button treatments
     .toEqual(["var(--size-kicker)", "var(--size-kicker)", "var(--size-kicker)"]);
   expect(css).toMatch(/\[data-toolbar-treatment="accept"\][^{]*\{[^}]*border-color:\s*var\(--action\);[^}]*background:\s*var\(--action\);[^}]*color:\s*var\(--action-ink\);/s);
   expect(css).toMatch(/\[data-toolbar-treatment="reject"\][^{]*\{[^}]*border-color:\s*var\(--action\);[^}]*border-radius:\s*var\(--radius-control\);[^}]*background:\s*transparent;[^}]*color:\s*var\(--action\);/s);
+  expect(css).toMatch(/\.floating-toolbar-btn\[aria-pressed="true"\][^{]*\{[^}]*border-color:\s*var\(--action\);[^}]*background:\s*color-mix\(in srgb, var\(--action\) 18%, var\(--paper-raised\)\);[^}]*color:\s*var\(--action\);[^}]*box-shadow:\s*inset 0 -2px 0 var\(--action\);/s);
   expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[^{]*\{[^}]*\.floating-toolbar[^}]*transition:\s*none;[^}]*transform:\s*none;/s);
 });

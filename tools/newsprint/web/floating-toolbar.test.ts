@@ -187,6 +187,33 @@ test("formatting buttons run editor commands against the preserved selection", (
   expect(editor.code).toHaveBeenCalledOnce();
 });
 
+test("formatting buttons expose and refresh the current selection state", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const editor = createEditor({ agent: "julian" }).mount(root);
+  editor.type("Security");
+  editor.selectAll();
+
+  const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
+    host: root,
+    editor: () => editor,
+    getSelection: () => editor.selectionOffsets(),
+    onComment: () => {},
+  });
+  root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+
+  const codeButton = () => document.querySelector<HTMLButtonElement>("[aria-label='Inline code']")!;
+  expect(codeButton().getAttribute("aria-pressed")).toBe("false");
+  codeButton().click();
+  await Promise.resolve();
+  expect(codeButton().getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector("[aria-label='Comment on selection']")?.hasAttribute("aria-pressed")).toBe(false);
+
+  detach();
+  editor.destroy();
+});
+
 test("formatting tooltips show the keyboard gesture beside the action", () => {
   const { toolbar } = setup();
   const tooltipFor = (label: string): string | null => {
