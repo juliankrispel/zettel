@@ -1,0 +1,491 @@
+#document-region {
+  width: min(calc(100% - 2rem), 660px);
+  min-height: calc(100vh - 3rem);
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 4rem) 0 12vh;
+}
+
+#editor {
+  min-height: 60vh;
+  outline: none;
+  font-variant-numeric: oldstyle-nums;
+  font-feature-settings: "onum" 1;
+  white-space: pre-wrap;
+}
+
+#editor:focus {
+  outline: none;
+}
+
+#editor a:focus-visible,
+#editor button:focus-visible,
+#editor summary:focus-visible,
+#editor input:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+#editor h1 {
+  margin: 2rem 0 0.4rem;
+  font-size: clamp(1.8rem, 2.6vw, 2.3rem);
+  font-weight: 600;
+  letter-spacing: 0.004em;
+  line-height: 1.2;
+}
+
+#editor h2 {
+  margin: 1.6rem 0 0.9rem;
+  font-size: 1.32rem;
+  font-weight: 600;
+  letter-spacing: 0.004em;
+  line-height: 1.35;
+}
+
+#editor h3 {
+  margin: 1.25rem 0 0.65rem;
+  font-size: 1.12rem;
+  font-weight: 600;
+  letter-spacing: 0.004em;
+  line-height: 1.4;
+}
+
+#editor h1,
+#editor h2,
+#editor h3 {
+  scroll-margin-top: 3rem;
+}
+
+#editor h1:first-child,
+#editor h2:first-child,
+#editor h3:first-child {
+  margin-top: 0;
+}
+
+#editor p {
+  max-width: 100%;
+  margin: 0;
+  font-size: 1.04rem;
+  line-height: 1.8;
+}
+
+#editor p + p {
+  margin-top: 0.72rem;
+}
+
+#editor details[data-z] {
+  margin: 1rem 0;
+  padding: 0.25rem 0.75rem 0.5rem;
+  border-left: 2px solid color-mix(in srgb, var(--action) 28%, transparent);
+}
+
+#editor details[data-z] > summary {
+  position: sticky;
+  z-index: 1;
+  top: 3rem;
+  padding-left: 1.35rem;
+  border: 0;
+  border-radius: var(--radius-paper);
+  background: var(--paper);
+  font-family: var(--font-document);
+  font-weight: 650;
+  list-style: none;
+}
+
+#editor details[data-z] > summary::-webkit-details-marker {
+  display: none;
+}
+
+#editor .z-details-toggle {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1.1rem;
+  height: 1.8em;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-paper);
+  background: transparent;
+  color: var(--action);
+  font: inherit;
+}
+
+#editor .z-details-toggle::before {
+  content: "▸";
+}
+
+#editor details[open] > summary > .z-details-toggle::before {
+  content: "▾";
+}
+
+#editor table[data-z-island] {
+  width: 100%;
+  max-width: 100%;
+  margin: 1.25rem 0;
+  border-collapse: collapse;
+  table-layout: auto;
+  color: var(--ink);
+  font-size: 0.94rem;
+  line-height: 1.55;
+  white-space: normal;
+}
+
+#editor table[data-z-island] td {
+  min-width: 5rem;
+  min-height: 2.2rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--ink-soft) 24%, transparent);
+  background: color-mix(in srgb, var(--paper-raised) 28%, transparent);
+  outline: none;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+#editor table[data-z-island] td:hover {
+  background: color-mix(in srgb, var(--paper-raised) 58%, transparent);
+}
+
+#editor table[data-z-island] td:focus,
+#editor table[data-z-island] td:focus-within {
+  position: relative;
+  z-index: 1;
+  background: var(--paper-raised);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--action) 42%, transparent);
+}
+
+#editor table[data-z-island] td > p,
+#editor table[data-z-island] .z-table-merged-slot > p {
+  min-height: 1.45em;
+  max-width: none;
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  text-indent: 0;
+}
+
+#editor table[data-z-island] .z-table-merged-slot {
+  min-height: 1.45em;
+  outline: none;
+}
+
+#editor table[data-z-island] td.is-cell-selected {
+  background: color-mix(in srgb, var(--action) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 34%, transparent);
+  caret-color: transparent;
+}
+
+#editor table[data-z-island] td.is-cell-selected [contenteditable] {
+  caret-color: transparent;
+}
+
+#editor table[data-z-island] td.is-cell-active {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--action) 58%, transparent);
+}
+
+#editor table[data-z-island].is-table-selected {
+  outline: 2px solid var(--action);
+  outline-offset: 3px;
+  caret-color: transparent;
+  user-select: none;
+}
+
+#editor table[data-z-island].is-table-selected * {
+  caret-color: transparent;
+}
+
+#editor ul,
+#editor ol {
+  max-width: 100%;
+  margin: 0.5rem 0;
+  padding-left: 1.35em;
+  font-size: 1.04rem;
+  line-height: 1.8;
+}
+
+#editor li {
+  margin: 0.15rem 0;
+}
+
+#editor li::marker {
+  color: var(--ink-muted);
+}
+
+#editor ol { list-style-type: decimal; }
+#editor ol ol { list-style-type: lower-alpha; }
+#editor ol ol ol { list-style-type: lower-roman; }
+#editor ol ol ol ol { list-style-type: decimal; }
+#editor ul { list-style: disc; }
+
+#editor li > ul,
+#editor li > ol {
+  margin: 0.15rem 0;
+}
+
+#editor li.z-task-list-item {
+  position: relative;
+  list-style: none;
+}
+
+#editor li.z-task-list-item > .z-task-checkbox {
+  position: absolute;
+  top: 0.48rem;
+  left: -1rem;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin: 0;
+  accent-color: var(--action);
+  cursor: pointer;
+  user-select: none;
+}
+
+#editor li.z-task-list-item > .z-task-checkbox:hover,
+#editor li.z-task-list-item > .z-task-checkbox:checked {
+  accent-color: var(--action);
+}
+
+#editor li.z-task-list-item > .z-task-checkbox:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+#editor li.z-question-card {
+  display: grid;
+  gap: 0.52rem;
+  margin: 1.05rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--action) 28%, transparent);
+  border-left: 3px solid color-mix(in srgb, var(--action) 58%, transparent);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--paper-raised) 58%, transparent);
+  list-style: none;
+  line-height: 1.48;
+}
+
+#editor li.z-question-card::marker,
+#editor li.z-question-card > ul::marker,
+#editor li.z-question-card > ol::marker {
+  content: "";
+}
+
+#editor li.z-question-card > [data-z-question-asked],
+#editor li.z-question-card > [data-z-question-ruled] {
+  display: block;
+  color: var(--ink-muted);
+  font-family: var(--font-address);
+  font-size: 0.66rem;
+  line-height: 1.25;
+  letter-spacing: 0.025em;
+}
+
+#editor li.z-question-card > [data-z-question-ruled] {
+  color: var(--action);
+}
+
+#editor li.z-question-card[data-z-question-contested] > [data-z-question-ruled] {
+  color: var(--warning);
+}
+
+#editor li.z-question-card > ul,
+#editor li.z-question-card > ol {
+  display: grid;
+  gap: 0.38rem;
+  margin: 0.15rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#editor li.z-question-card [data-z-option="true"] {
+  display: flex;
+  min-height: 2.15rem;
+  align-items: center;
+  gap: 0.48rem;
+  margin: 0;
+  padding: 0.38rem 0.45rem 0.38rem 0.62rem;
+  border: 1px solid color-mix(in srgb, var(--ink-soft) 18%, transparent);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--paper) 54%, transparent);
+  list-style: none;
+}
+
+#editor li.z-question-card [data-z-option="true"]:focus-within {
+  border-color: var(--action);
+}
+
+#editor li.z-question-card[data-z-question="decided"] [data-z-option="true"]:not([data-z-chosen]) {
+  color: var(--ink-muted);
+  background: color-mix(in srgb, var(--paper) 34%, transparent);
+}
+
+#editor li.z-question-card [data-z-chosen="true"] {
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 7%, transparent);
+}
+
+#editor .z-option-recommended-label {
+  flex: 0 0 auto;
+  padding: 0.12rem 0.28rem;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--action) 10%, transparent);
+  color: var(--action);
+  font-family: var(--font-address);
+  font-size: 0.58rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+#editor .z-option-tap,
+#editor .z-question-other,
+#editor .z-question-other-slot {
+  display: none;
+}
+
+#editor li p,
+#editor blockquote p + p {
+  text-indent: 0;
+}
+
+#editor blockquote {
+  max-width: 100%;
+  margin: 1rem 0 1rem 0.1rem;
+  padding-left: 0.9rem;
+  border-left: 2px solid color-mix(in srgb, var(--action) 30%, transparent);
+  color: var(--ink-soft);
+}
+
+#editor pre {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-sheet);
+  background: color-mix(in srgb, var(--action) 6%, transparent);
+  font-family: var(--font-address);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  tab-size: 2;
+  white-space: pre;
+}
+
+#editor pre .zcode-keyword { color: var(--ink-strong); font-weight: 600; }
+#editor pre .zcode-string { color: var(--ink); }
+#editor pre .zcode-number { color: var(--ink-soft); }
+#editor pre .zcode-comment { color: var(--ink-muted); font-style: italic; }
+#editor pre .zcode-punctuation { color: var(--ink-soft); }
+
+#editor code {
+  font-family: var(--font-address);
+  font-size: 0.88em;
+  font-variant-numeric: lining-nums;
+  font-feature-settings: "onum" 0;
+}
+
+#editor :not(pre) > code {
+  padding: 0.08em 0.3em;
+  border-radius: var(--radius-sheet);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+#editor figure {
+  position: relative;
+  margin: 1.5rem 0;
+}
+
+#editor figure:focus,
+#editor figure:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 0.35rem;
+}
+
+#editor .fig-media {
+  cursor: default;
+}
+
+#editor .fig-media img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+#editor figure figcaption {
+  position: relative;
+  min-height: 1.5rem;
+  margin-top: 0.35rem;
+  color: var(--ink-muted);
+  font-family: var(--font-address);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+#editor figure figcaption > p {
+  min-height: 1.05rem;
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+}
+
+#editor figure figcaption:has(> p:only-child > br:only-child) {
+  display: none;
+}
+
+#editor figure.is-caption-intent > figcaption:has(> p:only-child > br:only-child) {
+  display: block;
+}
+
+#editor figure figcaption:has(> p:only-child > br:only-child)::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  inset: 0 auto auto 0;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+#editor figure figcaption:focus-within {
+  outline: 1px solid var(--action);
+  outline-offset: 0.2rem;
+}
+
+#editor ::selection {
+  background: color-mix(in srgb, var(--action) 18%, transparent);
+}
+
+.record-link,
+.record-link-dangling,
+.record-link-ambiguous {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+}
+
+.record-link {
+  color: var(--ink);
+  text-decoration-color: var(--action);
+  cursor: pointer;
+}
+
+.record-link:hover {
+  color: var(--action);
+}
+
+.record-link:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.record-link-dangling {
+  color: var(--ink);
+  text-decoration-color: var(--ink-soft);
+  text-decoration-style: dotted;
+  cursor: pointer;
+}
+
+.record-link-dangling:hover,
+.record-link-dangling:focus-visible {
+  text-decoration-color: var(--action);
+}
+
+.record-link-ambiguous {
+  color: var(--ink-muted);
+  text-decoration-color: var(--ink-muted);
+  text-decoration-style: dashed;
+  cursor: default;
+}
