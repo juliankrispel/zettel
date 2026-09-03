@@ -17,6 +17,12 @@ now does what its help already said — visible bug fixes included. When in doub
   shelf index adds an optional `title` field derived from each record's first level-one heading;
   every existing field and the HTML front door remain unchanged.
 
+## 0.72.2
+
+- The floating shell toolbar now reports and clearly draws the active block and inline formats.
+  Collapsible headings keep their compact triangle while gaining a 24px pointer target, and focus
+  no longer outlines the whole editable heading instead of its toggle.
+
 ## 0.72.1
 
 - The new shell now replaces its native scrollbar with a proportional minimap for documents with

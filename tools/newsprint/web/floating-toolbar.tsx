@@ -136,6 +136,7 @@ export const placeToolbar = (anchor: DOMRect, toolbar: DOMRect, viewport: {
 interface IconButtonProps {
   readonly label: string;
   readonly children: ComponentChildren;
+  readonly pressed?: boolean;
   /**
    * The registered shortcut this button performs, when one exists.
    *
@@ -151,13 +152,14 @@ interface IconButtonProps {
   onClick(): void;
 }
 
-const IconButton = ({ label, children, shortcut, hint, onClick }: IconButtonProps) => {
+const IconButton = ({ label, children, pressed, shortcut, hint, onClick }: IconButtonProps) => {
   const registered = shortcut === undefined ? null : shortcutFor(shortcut);
   const keys = registered?.keys ?? hint;
   return (
     <Button
       className="floating-toolbar-btn"
       aria-label={label}
+      aria-pressed={pressed}
       aria-keyshortcuts={registered?.ariaKeyShortcuts}
       data-shortcut-home={shortcut}
       tooltip={keys === undefined ? label : `${label}\n${keys}`}
@@ -171,6 +173,7 @@ const IconButton = ({ label, children, shortcut, hint, onClick }: IconButtonProp
 
 interface ToolbarProps extends ToolbarState {
   readonly features: SurfaceFeatures;
+  readonly active: ReturnType<Editor["activeMarks"]>;
   onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code" | "blockquote"): void;
   onTodoList(): void;
   onList(): void;
@@ -230,31 +233,31 @@ const FloatingToolbar = (props: ToolbarProps) => {
           {/* Paragraph is not gated on a feature of its own: it is the ground state, and how a
               block gets turned BACK into prose. Offered wherever ANY block feature is. */}
           {props.features.blocks.size > 0 ? (
-            <IconButton label="Paragraph" shortcut="paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
+            <IconButton label="Paragraph" pressed={props.active.blockType === undefined} shortcut="paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading") ? (
-            <IconButton label="Heading 1" shortcut="heading-1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
+            <IconButton label="Heading 1" pressed={props.active.blockType === "heading"} shortcut="heading-1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading-2") ? (
-            <IconButton label="Heading 2" shortcut="heading-2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
+            <IconButton label="Heading 2" pressed={props.active.blockType === "heading-2"} shortcut="heading-2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading-3") ? (
-            <IconButton label="Heading 3" shortcut="heading-3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
+            <IconButton label="Heading 3" pressed={props.active.blockType === "heading-3"} shortcut="heading-3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("code-block") ? (
-            <IconButton label="Code block" hint="``` + Enter" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
+            <IconButton label="Code block" pressed={props.active.blockType === "code"} hint="``` + Enter" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("list") ? (
-            <IconButton label="Bulleted list" hint="- + Space" onClick={props.onList}><List {...iconProps} /></IconButton>
+            <IconButton label="Bulleted list" pressed={props.active.blockType === "list-item"} hint="- + Space" onClick={props.onList}><List {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("todo-list") ? (
-            <IconButton label="Todo list" hint="[ ] + Space" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
+            <IconButton label="Todo list" pressed={props.active.blockType === "task-list-item"} hint="[ ] + Space" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("blockquote") ? (
-            <IconButton label="Blockquote" hint="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
+            <IconButton label="Blockquote" pressed={props.active.blockType === "blockquote"} hint="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("details") ? (
-            <IconButton label="Collapse selection" onClick={props.onDetails}><ListCollapse {...iconProps} /></IconButton>
+            <IconButton label="Collapse selection" pressed={props.active.blockType === "details"} onClick={props.onDetails}><ListCollapse {...iconProps} /></IconButton>
           ) : null}
           {/* BOLD AND ITALIC HAD NO CONTROL AT ALL until GATE 8 went looking for one. Cmd/Ctrl+B
               and Cmd/Ctrl+I have worked since the editor could hold a mark; this toolbar offered
@@ -264,23 +267,23 @@ const FloatingToolbar = (props: ToolbarProps) => {
               the order every other editor puts them in and an unfamiliar toolbar is read by
               shape. */}
           {props.features.marks.has("bold") ? (
-            <IconButton label="Bold" shortcut="bold" onClick={props.onBold}><BoldIcon {...iconProps} /></IconButton>
+            <IconButton label="Bold" pressed={props.active.bold === true} shortcut="bold" onClick={props.onBold}><BoldIcon {...iconProps} /></IconButton>
           ) : null}
           {props.features.marks.has("italic") ? (
-            <IconButton label="Italic" shortcut="italic" onClick={props.onItalic}><ItalicIcon {...iconProps} /></IconButton>
+            <IconButton label="Italic" pressed={props.active.italic === true} shortcut="italic" onClick={props.onItalic}><ItalicIcon {...iconProps} /></IconButton>
           ) : null}
           {props.features.marks.has("underline") ? (
-            <IconButton label="Underline" shortcut="underline" onClick={props.onUnderline}><UnderlineIcon {...iconProps} /></IconButton>
+            <IconButton label="Underline" pressed={props.active.underline === true} shortcut="underline" onClick={props.onUnderline}><UnderlineIcon {...iconProps} /></IconButton>
           ) : null}
           {props.features.marks.has("strikethrough") ? (
-            <IconButton label="Strikethrough" shortcut="strikethrough" onClick={props.onStrikethrough}><StrikethroughIcon {...iconProps} /></IconButton>
+            <IconButton label="Strikethrough" pressed={props.active.strikethrough === true} shortcut="strikethrough" onClick={props.onStrikethrough}><StrikethroughIcon {...iconProps} /></IconButton>
           ) : null}
           {props.features.marks.has("code") ? (
-            <IconButton label="Inline code" shortcut="inline-code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
+            <IconButton label="Inline code" pressed={props.active.code === true} shortcut="inline-code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
           ) : null}
           <span className="floating-toolbar-separator" aria-hidden="true" />
           {props.features.marks.has("link") ? (
-            <IconButton label="Edit link" shortcut="link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
+            <IconButton label="Edit link" pressed={typeof props.active.link === "string"} shortcut="link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
           ) : null}
           {props.features.comment ? (
             <IconButton
@@ -394,6 +397,10 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     render(
       <FloatingToolbar
         {...state}
+        active={(() => {
+          try { return opts.editor()?.activeMarks() ?? {}; }
+          catch { return {}; }
+        })()}
         features={features}
         onFormat={(type) => {
           runEditorCommand((editor) => editor.setBlockType(type));

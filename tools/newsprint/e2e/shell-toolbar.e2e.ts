@@ -58,6 +58,14 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
     await expect(page.locator("#editor strong")).toContainText(words);
 
     await selectText(page, words);
+    const codeButton = page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Inline code" });
+    await expect(codeButton).toHaveAttribute("aria-pressed", "false");
+    await codeButton.click();
+    await expect(page.locator("#editor code")).toContainText(words);
+    await expect(page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Inline code" }))
+      .toHaveAttribute("aria-pressed", "true");
+
+    await selectText(page, words);
     await page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Edit link" }).click();
     await page.getByRole("textbox", { name: "Link URL" }).fill("https://example.test/");
     await page.getByRole("button", { name: "Apply link" }).click();
@@ -104,6 +112,19 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
     });
     await expect(page.locator(".floating-toolbar")).toBeHidden();
     await expect(page.locator(".floating-toolbar")).toHaveCSS("pointer-events", "none");
+
+    await selectText(page, words);
+    await page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Collapse selection" }).click();
+    const disclosure = page.locator("#editor details");
+    const toggle = disclosure.getByRole("button", { name: "Expand details" });
+    const toggleBox = await toggle.boundingBox();
+    expect(toggleBox).not.toBeNull();
+    await page.mouse.click(toggleBox!.x - 5, toggleBox!.y + toggleBox!.height / 2);
+    await expect(disclosure).toHaveJSProperty("open", true);
+
+    const summary = disclosure.locator(":scope > summary");
+    await summary.evaluate((element) => (element as HTMLElement).focus());
+    await expect(summary).toHaveCSS("outline-style", "none");
   } finally {
     await session.stop();
   }

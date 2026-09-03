@@ -77,6 +77,13 @@
   color: var(--action);
 }
 
+.floating-toolbar-btn[aria-pressed="true"] {
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 18%, var(--paper-raised));
+  color: var(--action);
+  box-shadow: inset 0 -2px 0 var(--action);
+}
+
 .floating-toolbar-btn:focus-visible,
 .floating-link-input:focus-visible,
 .floating-link-target:focus-visible {

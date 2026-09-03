@@ -356,8 +356,11 @@ test("document.css owns the Paper measure and editor interaction states", () => 
   expect(rule("#editor details[data-z]", documentCss)).toMatch(/padding-left:\s*16px;.*border-left:\s*2px solid color-mix\(in srgb, var\(--ink\) 20%, transparent\)/s);
   expect(rule("#editor details[data-z][open]", documentCss)).toContain("padding-bottom: 14px");
   expect(rule("#editor details[data-z] > summary", documentCss)).toMatch(/display:\s*flex;.*height:\s*24px;.*gap:\s*12px/s);
+  expect(rule("#editor details[data-z] > summary", documentCss)).toContain("outline: none");
   expect(rule("#editor details[data-z] > summary ~ *", documentCss)).toContain("padding-left: 22px");
   expect(rule("#editor details[data-z] > summary + *", documentCss)).toContain("margin-top: 10px");
+  expect(rule("#editor .z-details-toggle", documentCss)).toContain("position: relative");
+  expect(rule("#editor .z-details-toggle::after", documentCss)).toMatch(/position:\s*absolute;.*inset:\s*-7px/s);
   expect(rule("#editor .z-details-toggle::before", documentCss)).toMatch(/width:\s*10px;.*height:\s*10px;.*background:\s*var\(--ink\);.*clip-path:\s*path\("M2 1l6 4-6 4z"\)/s);
   expect(rule("#editor:focus", documentCss)).toContain("outline: none");
   expect(documentCss).toMatch(/#editor\s+(?:a|button|summary|input)[^}]*:focus-visible[^}]*\{[^}]*outline:\s*2px solid var\(--action\)/s);
