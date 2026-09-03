@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.71.3
+
+- The new shell now opens its formatting and link toolbar only for a live text selection, with no
+  resting chrome. This partially fulfills audit row 23; Comment remains pending until the margin
+  slice supplies its working selection path.
+
 ## 0.71.2
 
 - The new shell now matches Paper's authoritative 38-token contract at resolved runtime values.
