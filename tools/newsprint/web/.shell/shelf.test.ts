@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mountShelf, type ShelfMount } from "./shelf.ts";
+
+const dir = resolve(process.cwd(), "tools/newsprint/web/.shell");
+const html = readFileSync(resolve(dir, "index.html"), "utf8");
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), {
+  status,
+  headers: { "content-type": "application/json" },
+});
+
+let mounted: ShelfMount | null = null;
+
+beforeEach(() => {
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  document.documentElement.replaceWith(document.importNode(parsed.documentElement, true));
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); },
+    close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    },
+  });
+});
+
+afterEach(() => {
+  mounted?.destroy();
+  mounted = null;
+});
+
+const network = (posts: { url: string; body: string }[] = []): typeof fetch => vi.fn(async (input, init) => {
+  const url = new URL(String(input));
+  if (init?.method === "POST") {
+    posts.push({ url: url.pathname, body: String(init.body) });
+    return json({ name: "notes/new page", keyNote: "Keep this birth key." }, 201);
+  }
+  if (url.pathname === "/") return json([
+    { name: "notes/current", title: "Current title", path: "/tmp/notes/current.zettel", root: "/tmp/notes", seat: null, active: null },
+    { name: "notes/owed", title: "waiting work", path: "/tmp/notes/owed.zettel", root: "/tmp/notes", seat: null, active: "2026-09-03T08:00:00Z" },
+    { name: "notes/fallback", path: "/tmp/notes/fallback.zettel", root: "/tmp/notes", seat: null, active: null },
+    { name: "notes/empty", title: "", path: "/tmp/notes/empty.zettel", root: "/tmp/notes", seat: null, active: null },
+  ]);
+  if (url.pathname === "/.shelf/arrangement") return json({
+    groups: [{
+      title: "Working set", level: 1, note: "", root: "/tmp/notes",
+      members: [
+        { name: "notes/current", outcome: "resolved", record: "notes/current" },
+        { name: "notes/owed", outcome: "resolved", record: "notes/owed" },
+      ],
+    }],
+    unreadable: [],
+  });
+  if (url.pathname === "/.shelf/state") return json({ states: [
+    { record: "notes/current", waiting: false, reason: { rule: "here", seats: ["cc/shelf"] } },
+    { record: "notes/owed", waiting: true, reason: { rule: "owed", count: 2, counterpart: "advisor/one", others: 0 } },
+    { record: "notes/fallback", waiting: false, reason: { rule: "silent" } },
+    { record: "notes/empty", waiting: false, reason: { rule: "silent" } },
+  ] });
+  return json({ error: "missing" }, 404);
+}) as typeof fetch;
+
+const open = async (doFetch: typeof fetch = network()): Promise<HTMLDialogElement> => {
+  mounted = mountShelf({
+    document,
+    url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"),
+    fetch: doFetch,
+  });
+  document.getElementById("documents")!.click();
+  await vi.waitFor(() => expect(document.querySelectorAll(".shelf-record").length).toBeGreaterThan(0));
+  return document.getElementById("shelf") as HTMLDialogElement;
+};
+
+test("the menu opens one native shelf, titles win, and waiting copy has one phrase", async () => {
+  const trigger = document.getElementById("documents") as HTMLAnchorElement;
+  const dialog = await open();
+
+  expect(trigger.getAttribute("href")).toBe("/");
+  expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(dialog.open).toBe(true);
+  expect(document.querySelectorAll("dialog#shelf")).toHaveLength(1);
+  expect(dialog.querySelector(".shelf-waiting")?.textContent).toContain("1 waiting on you");
+  expect(dialog.querySelector('[data-record="notes/owed"]')?.textContent).toContain("2 waiting on you");
+  expect(dialog.querySelector('[data-record="notes/owed"]')?.getAttribute("aria-label")).toContain("2 waiting on you");
+  expect(dialog.querySelector('[data-record="notes/owed"]')?.getAttribute("title")).toContain("2 waiting on you");
+  expect(dialog.querySelector('[data-record="notes/owed"]')?.textContent).toContain("waiting work");
+  expect(dialog.querySelector('[data-record="notes/fallback"]')?.textContent).toContain("notes/fallback");
+  expect(dialog.querySelector('[data-record="notes/empty"]')?.textContent).toContain("notes/empty");
+  expect(dialog.textContent).not.toMatch(/needs you|awaits you/i);
+
+  const owed = dialog.querySelector<HTMLAnchorElement>('a[data-record="notes/owed"]')!;
+  expect(owed.getAttribute("href")).toBe("/notes/owed/.shell/?as=cc%2Fshelf");
+  expect(dialog.querySelector('[data-record="notes/current"]')?.tagName).toBe("SPAN");
+  expect(dialog.querySelector('[data-record="notes/current"]')?.textContent).toContain("open now");
+
+  const find = dialog.querySelector<HTMLInputElement>("#shelf-find")!;
+  find.value = "waiting work";
+  find.dispatchEvent(new Event("input"));
+  expect(owed.hidden).toBe(false);
+  expect((dialog.querySelector('[data-record="notes/fallback"]') as HTMLElement).hidden).toBe(true);
+  expect(owed.getAttribute("href")).toBe("/notes/owed/.shell/?as=cc%2Fshelf");
+
+  trigger.click();
+  expect(dialog.open).toBe(false);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(trigger);
+});
+
+test("backdrop closes the shelf and restores focus", async () => {
+  const dialog = await open();
+  dialog.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(dialog.open).toBe(false);
+  expect(document.activeElement).toBe(document.getElementById("documents"));
+});
+
+test("the Paper-approved Command/Control-P chord opens and focuses Quick Find", async () => {
+  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"), fetch: network() });
+  const event = new KeyboardEvent("keydown", { key: "p", metaKey: true, bubbles: true, cancelable: true });
+  document.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect((document.getElementById("shelf") as HTMLDialogElement).open).toBe(true);
+  expect(document.activeElement).toBe(document.getElementById("shelf-find"));
+});
+
+test.each([
+  ["/", "document list"],
+  ["/.shelf/arrangement", "arrangement"],
+  ["/.shelf/state", "shelf's state"],
+])("a failed %s read is spoken in place", async (failed, words) => {
+  const doFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname === failed) return json({ error: "no" }, 503);
+    return network()(input);
+  }) as typeof fetch;
+  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"), fetch: doFetch });
+  document.getElementById("documents")!.click();
+  await vi.waitFor(() => expect(document.querySelector(".shelf-refusals")?.textContent).toMatch(new RegExp(words, "i")));
+  expect(document.querySelector(".shelf-results")?.textContent).not.toBe("No documents.");
+});
+
+test("all three reads start together and a late closed read cannot replace a newer shelf", async () => {
+  const first = new Map<string, (response: Response) => void>();
+  const calls = new Map<string, number>();
+  const reply = (path: string, title: string): Response => {
+    if (path === "/") return json([
+      { name: "notes/current", title, path: "/tmp/current.zettel", root: "/tmp", seat: null, active: null },
+    ]);
+    if (path === "/.shelf/arrangement") return json({ groups: [], unreadable: [] });
+    return json({ states: [{ record: "notes/current", waiting: false, reason: { rule: "silent" } }] });
+  };
+  const doFetch = vi.fn((input: RequestInfo | URL) => {
+    const path = new URL(String(input)).pathname;
+    const count = calls.get(path) ?? 0;
+    calls.set(path, count + 1);
+    if (count > 0) return Promise.resolve(reply(path, "Newer title"));
+    return new Promise<Response>((resolve) => first.set(path, resolve));
+  }) as typeof fetch;
+  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"), fetch: doFetch });
+  const trigger = document.getElementById("documents")!;
+  trigger.click();
+  expect([...first.keys()].sort()).toEqual(["/", "/.shelf/arrangement", "/.shelf/state"].sort());
+  trigger.click();
+  trigger.click();
+  await vi.waitFor(() => expect(document.querySelector(".shelf-record-title")?.textContent).toBe("Newer title"));
+  for (const [path, resolve] of first) resolve(reply(path, "Stale title"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.querySelector(".shelf-record-title")?.textContent).toBe("Newer title");
+});
+
+test("New document uses the existing endpoint, keeps the receipt, and follows a shell URL", async () => {
+  const posts: { url: string; body: string }[] = [];
+  const navigate = vi.fn();
+  const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() };
+  mounted = mountShelf({
+    document,
+    url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"),
+    fetch: network(posts),
+    navigate,
+    storage,
+  });
+  document.getElementById("documents")!.click();
+  (document.getElementById("shelf-new-toggle") as HTMLButtonElement).click();
+  const input = document.getElementById("shelf-new-name") as HTMLInputElement;
+  input.value = "Draft";
+  (document.getElementById("shelf-new-form") as HTMLFormElement).requestSubmit();
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  expect(posts).toEqual([{
+    url: "/.well-known/zettel/records",
+    body: JSON.stringify({ name: "Draft", seat: "cc/shelf" }),
+  }]);
+  expect(storage.setItem).toHaveBeenCalledWith("newsprint:birth-receipt:notes/new page", "Keep this birth key.");
+  expect(navigate).toHaveBeenCalledWith("/notes/new%20page/.shell/?as=cc%2Fshelf");
+});
+
+test("a refused birth stays in the form and re-enables Create", async () => {
+  const fallback = network();
+  const doFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === "POST" ? Promise.resolve(json({ error: "That name is taken." }, 409)) : fallback(input, init),
+  ) as typeof fetch;
+  const navigate = vi.fn();
+  mounted = mountShelf({
+    document,
+    url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"),
+    fetch: doFetch,
+    navigate,
+  });
+  document.getElementById("documents")!.click();
+  (document.getElementById("shelf-new-toggle") as HTMLButtonElement).click();
+  (document.getElementById("shelf-new-name") as HTMLInputElement).value = "Taken";
+  (document.getElementById("shelf-new-form") as HTMLFormElement).requestSubmit();
+  await vi.waitFor(() => expect(document.getElementById("shelf-new-status")?.textContent).toBe("That name is taken."));
+  expect((document.querySelector('#shelf-new-form button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test("the shelf stylesheet uses only the existing semantic tokens", () => {
+  const css = readFileSync(resolve(dir, "shelf.css"), "utf8");
+  const source = readFileSync(resolve(dir, "shelf.ts"), "utf8");
+  const main = readFileSync(resolve(dir, "main.ts"), "utf8");
+  expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+  expect([...css.matchAll(/border-radius:\s*([^;]+);/g)].every((m) => m[1]!.trim().startsWith("var("))).toBe(true);
+  expect([...css.matchAll(/font-family:\s*([^;]+);/g)].every((m) => m[1]!.trim().startsWith("var("))).toBe(true);
+  expect(css).toMatch(/\.shelf-waiting[^}]*var\(--obligation\)/s);
+  expect(css).toMatch(/\.shelf-record-title[^}]*var\(--font-document\)/s);
+  expect(source).toContain('import "./shelf.css"');
+  expect(source).not.toMatch(/needs you|awaits you/i);
+  expect(main.match(/mountShelf\(\)/g)).toHaveLength(1);
+});
