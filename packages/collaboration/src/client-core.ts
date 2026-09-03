@@ -1,7 +1,7 @@
 import {
   doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId, parsePositionId,
   blockTypeAt,
-  indent, attributesAt, pidEquals, docAtPath, getIslandModel,
+  indent, attributesAt, pidEquals, findIslandAt, getIslandModel,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId, type MarkOp,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
@@ -578,11 +578,8 @@ const ownIdsOf = (doc: Doc, op: Op, agent: string, out: number[]): void => {
   } else if (op.op === "mark") {
     if (op.markOp.id.agent === agent) out.push(op.markOp.id.counter);
   } else if (op.op === "island") {
-    const target = docAtPath(doc, op.path ?? []);
-    const run = target.store.runsFrom(op.islandId)[Symbol.iterator]().next().value;
-    const facet = run !== undefined && run.kind === "island" && pidEquals(run.id, op.islandId)
-      ? getIslandModel(run.islandType)
-      : undefined;
+    const run = findIslandAt(doc, op.path, op.islandId)?.island;
+    const facet = run === undefined ? undefined : getIslandModel(run.islandType);
     for (const id of facet?.mintedIdsInChange?.(op.change) ?? []) {
       if (id.agent === agent) out.push(id.counter);
     }
