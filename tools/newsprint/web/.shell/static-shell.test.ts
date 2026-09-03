@@ -53,6 +53,11 @@ test("landmarks, loud hosts and essential doors work before the bundle", () => {
   expect(css).toMatch(/#region-skip\s*\{[^}]*position:\s*fixed;/s);
   expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   expect(document.querySelector('#settings[data-audit-row="12"] > #theme-control-host')).not.toBeNull();
+  expect(document.getElementById("documents")?.nextElementSibling?.id).toBe("go-back");
+  expect(document.getElementById("go-back")?.hasAttribute("hidden")).toBe(true);
+  expect(document.querySelectorAll("#settings:not([open]) > summary svg circle")).toHaveLength(3);
+  expect(document.querySelector("#settings > summary")?.textContent).not.toMatch(/[☀☼]/);
+  expect(document.querySelector("#connection > #connection-text")?.textContent).toMatch(/record/i);
   expect(css).not.toMatch(/#record-path-disclosure\s*>\s*summary\s*\{[^}]*border-bottom/s);
   expect(css).toMatch(/#record-path-disclosure\s*>\s*summary\s*\{[^}]*text-decoration:\s*none/s);
 });

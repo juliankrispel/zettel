@@ -13,7 +13,8 @@ body {
   color: var(--ink);
   background: var(--paper);
   font-family: var(--font-document);
-  line-height: 1.6;
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
 }
 
 button,
@@ -21,6 +22,8 @@ a,
 summary {
   color: inherit;
   font-family: var(--font-talk);
+  font-size: var(--size-ui);
+  line-height: var(--leading-ui);
 }
 
 button,
@@ -59,11 +62,12 @@ svg {
   z-index: 2;
   top: 0;
   display: flex;
-  min-height: 3rem;
+  height: var(--masthead-h);
+  min-height: var(--masthead-h);
   align-items: center;
-  gap: 0.65rem;
-  padding: 0.45rem max(1rem, calc((100vw - 70rem) / 2));
-  border-bottom: 1px solid var(--action);
+  gap: 1rem;
+  padding: 0 1.5rem;
+  border-bottom: 1px solid var(--hairline);
   background: var(--paper-chrome);
   font-family: var(--font-talk);
 }
@@ -76,6 +80,8 @@ svg {
   width: 2rem;
   height: 2rem;
   place-items: center;
+  border: 0;
+  border-radius: var(--radius-paper);
 }
 
 .record-identity {
@@ -93,6 +99,12 @@ svg {
   text-decoration: none;
 }
 
+#record-path-disclosure,
+#connection,
+#settings {
+  position: relative;
+}
+
 #record-path-disclosure > summary::-webkit-details-marker,
 #connection > summary::-webkit-details-marker,
 #settings > summary::-webkit-details-marker {
@@ -103,8 +115,11 @@ svg {
   display: block;
   overflow: hidden;
   max-width: min(58vw, 38rem);
-  font-size: 1rem;
+  font-family: var(--font-document);
+  font-size: var(--size-masthead);
   font-weight: 600;
+  line-height: 18px;
+  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -115,16 +130,32 @@ svg {
   position: absolute;
   margin: 0.35rem 0 0;
   padding: 0.5rem 0.7rem;
-  border: 1px solid var(--action);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-sheet);
   background: var(--paper-raised);
   color: var(--ink);
   font-family: var(--font-address);
-  font-size: 0.75rem;
+  font-size: var(--size-meta);
+  line-height: var(--leading-ui);
+}
+
+#record-path,
+#connection p {
+  top: 100%;
+  left: 0;
+}
+
+#settings > :not(summary) {
+  top: 100%;
+  right: 0;
 }
 
 #connection > summary {
-  border: 0;
+  color: var(--action);
+}
+
+#connection[open] > summary,
+#settings[open] > summary {
   color: var(--action);
 }
 
@@ -168,7 +199,7 @@ svg {
 }
 
 .seat-marker[data-seat-kind="human"] {
-  background: var(--identity-human);
+  background: var(--identity);
 }
 
 .seat-marker[data-seat-kind="agent"] {
@@ -182,7 +213,7 @@ svg {
 #loud-chrome {
   position: sticky;
   z-index: 1;
-  top: 3rem;
+  top: var(--masthead-h);
   width: min(100% - 2rem, 70rem);
   margin: 0 auto;
   font-family: var(--font-talk);
@@ -192,8 +223,8 @@ svg {
   margin-top: 0.75rem;
   padding: 0.75rem 1rem;
   border-radius: var(--radius-sheet);
-  background: var(--danger);
-  color: var(--danger-ink);
+  background: var(--danger-deep);
+  color: var(--action-ink);
 }
 
 .birth-receipt {
@@ -218,6 +249,11 @@ svg {
 #birth-receipt button,
 #theme-toggle {
   border-color: var(--action);
+}
+
+#theme-toggle {
+  min-width: 7rem;
+  padding: 0.35rem 0.55rem;
 }
 
 #boot-status {

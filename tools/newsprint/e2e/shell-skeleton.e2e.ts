@@ -25,6 +25,47 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
 
+    const chrome = await page.locator("#masthead").evaluate((element) => {
+      const token = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      const masthead = getComputedStyle(element);
+      const title = getComputedStyle(document.getElementById("record-name")!);
+      return {
+        background: masthead.backgroundColor,
+        paperChrome: token("--paper-chrome"),
+        border: masthead.borderBottomColor,
+        hairline: token("--hairline"),
+        height: masthead.height,
+        mastheadHeight: token("--masthead-h"),
+        title: {
+          family: title.fontFamily,
+          size: title.fontSize,
+          weight: title.fontWeight,
+          underline: title.textDecorationLine,
+        },
+      };
+    });
+    expect(chrome.background).toBe("rgb(244, 240, 230)");
+    expect(chrome.paperChrome).toBe("#F4F0E6");
+    expect(chrome.border).toBe("rgba(26, 23, 18, 0.16)");
+    expect(chrome.hairline).toBe("rgb(26 23 18 / 16%)");
+    expect(chrome.height).toBe(chrome.mastheadHeight);
+    expect(chrome.title).toEqual({
+      family: 'Literata, "Iowan Old Style", Charter, Georgia, serif',
+      size: "14.5px",
+      weight: "600",
+      underline: "none",
+    });
+    expect(await page.locator("#go-back").evaluate((element) => ({
+      hidden: (element as HTMLButtonElement).hidden,
+      historyLength: history.length,
+    }))).toEqual({ hidden: false, historyLength: 2 });
+    await expect(page.locator("#documents + #go-back")).toHaveCount(1);
+    await expect(page.locator("#settings")).not.toHaveAttribute("open", "");
+    await expect(page.locator("#settings > summary svg circle")).toHaveCount(3);
+    await page.locator("#connection > summary").click();
+    await expect(page.locator("#connection-text")).toBeVisible();
+    await expect(page.locator("#connection-text")).toContainText("record");
+
     const dress = await page.locator("#document-region").evaluate((element) => {
       const box = element.getBoundingClientRect();
       const editor = getComputedStyle(document.getElementById("editor")!);
@@ -92,8 +133,8 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
       return {
         background: style.backgroundColor,
         foreground: style.color,
-        danger: resolve("--danger"),
-        dangerInk: resolve("--danger-ink"),
+        danger: resolve("--danger-deep"),
+        dangerInk: resolve("--action-ink"),
       };
     });
     expect(refusalStyle.background).toBe(refusalStyle.danger);
