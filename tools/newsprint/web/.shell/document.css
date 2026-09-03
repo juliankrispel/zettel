@@ -1,6 +1,6 @@
 #document-region {
-  width: min(calc(100% - 2rem), 660px);
-  min-height: calc(100vh - 3rem);
+  width: min(calc(100% - 2rem), var(--measure-doc));
+  min-height: calc(100vh - var(--masthead-h));
   margin: 0 auto;
   padding: clamp(1.5rem, 5vw, 4rem) 0 12vh;
 }
@@ -10,6 +10,8 @@
   outline: none;
   font-variant-numeric: oldstyle-nums;
   font-feature-settings: "onum" 1;
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
   white-space: pre-wrap;
 }
 
@@ -27,16 +29,16 @@
 
 #editor h1 {
   margin: 2rem 0 0.4rem;
-  font-size: clamp(1.8rem, 2.6vw, 2.3rem);
-  font-weight: 600;
+  font-size: var(--size-title);
+  font-weight: 700;
   letter-spacing: 0.004em;
-  line-height: 1.2;
+  line-height: 1.12;
 }
 
 #editor h2 {
   margin: 1.6rem 0 0.9rem;
-  font-size: 1.32rem;
-  font-weight: 600;
+  font-size: var(--size-h2);
+  font-weight: 700;
   letter-spacing: 0.004em;
   line-height: 1.35;
 }
@@ -52,7 +54,7 @@
 #editor h1,
 #editor h2,
 #editor h3 {
-  scroll-margin-top: 3rem;
+  scroll-margin-top: var(--masthead-h);
 }
 
 #editor h1:first-child,
@@ -64,8 +66,8 @@
 #editor p {
   max-width: 100%;
   margin: 0;
-  font-size: 1.04rem;
-  line-height: 1.8;
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
 }
 
 #editor p + p {
@@ -81,7 +83,7 @@
 #editor details[data-z] > summary {
   position: sticky;
   z-index: 1;
-  top: 3rem;
+  top: var(--masthead-h);
   padding-left: 1.35rem;
   border: 0;
   border-radius: var(--radius-paper);
@@ -196,8 +198,8 @@
   max-width: 100%;
   margin: 0.5rem 0;
   padding-left: 1.35em;
-  font-size: 1.04rem;
-  line-height: 1.8;
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
 }
 
 #editor li {

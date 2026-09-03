@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.71.2
+
+- The new shell now matches Paper's authoritative 38-token contract at resolved runtime values.
+  Its masthead uses quiet chrome and document typography, Back stays beside Documents and hides
+  without history, and the Theme and connection words live inside their ruled disclosures.
+
 ## 0.71.1
 
 - The new shell now gives the mounted document its ruled 660px reading measure and full editor

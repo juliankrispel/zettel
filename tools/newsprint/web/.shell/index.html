@@ -29,6 +29,13 @@
         </svg>
       </a>
 
+      <button id="go-back" type="button" data-audit-row="10" hidden
+        aria-label="Back to the previous record">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M10 2 4 8l6 6" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        </svg>
+      </button>
+
       <button id="region-skip" type="button" data-audit-row="13"
         aria-label="Move to the next region" aria-keyshortcuts="F6 Shift+F6">
         Move to the next region
@@ -53,17 +60,12 @@
       <div id="obligations-host" class="integration-host" hidden></div>
 
       <div class="masthead-controls">
-        <button id="go-back" type="button" data-audit-row="10" hidden
-          aria-label="Back to the previous record">
-          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <path d="M10 2 4 8l6 6" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          </svg>
-        </button>
         <details id="settings" data-audit-row="12">
           <summary aria-label="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor"/>
-              <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" stroke="currentColor"/>
+              <circle cx="5" cy="12" r="1" fill="currentColor"/>
+              <circle cx="12" cy="12" r="1" fill="currentColor"/>
+              <circle cx="19" cy="12" r="1" fill="currentColor"/>
             </svg>
           </summary>
           <span id="theme-control-host"></span>
