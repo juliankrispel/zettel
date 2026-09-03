@@ -65,7 +65,7 @@ svg {
   height: var(--masthead-h);
   min-height: var(--masthead-h);
   align-items: center;
-  gap: 1rem;
+  gap: 9px;
   padding: 0 1.5rem;
   border-bottom: 1px solid var(--hairline);
   background: var(--paper-chrome);
@@ -73,15 +73,32 @@ svg {
 }
 
 #documents,
-#go-back,
-#settings > summary,
-#connection > summary {
+#go-back {
   display: inline-grid;
   width: 2rem;
   height: 2rem;
   place-items: center;
   border: 0;
   border-radius: var(--radius-paper);
+}
+
+#documents > svg {
+  width: 18px;
+  height: 18px;
+}
+
+#settings > summary {
+  display: inline-grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-paper);
+}
+
+#settings > summary > svg {
+  width: 17px;
+  height: 17px;
 }
 
 .record-identity {
@@ -150,23 +167,34 @@ svg {
   right: 0;
 }
 
-#connection > summary {
-  color: var(--action);
-}
-
-#connection[open] > summary,
 #settings[open] > summary {
   color: var(--action);
 }
 
-#connection[data-state="failed"] > summary {
+#connection[data-state="connected"] {
+  display: none;
+}
+
+#connection > summary {
+  padding: 0.2rem 0.35rem;
+  border: 0;
+  border-radius: var(--radius-paper);
+  font-family: var(--font-address);
+  font-size: var(--size-meta);
+}
+
+#connection[data-state="connecting"] > summary {
+  color: var(--warning);
+}
+
+#connection[data-state="degraded"] > summary {
   color: var(--danger);
 }
 
 .masthead-controls {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 1rem;
 }
 
 #region-skip {
@@ -185,25 +213,16 @@ svg {
 }
 
 [data-seat] {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-family: var(--font-address);
-  font-size: 0.72rem;
-}
-
-.seat-marker {
-  width: 0.5rem;
-  height: 0.5rem;
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--identity) 50%, transparent);
   border-radius: var(--radius-pill);
-}
-
-.seat-marker[data-seat-kind="human"] {
-  background: var(--identity);
-}
-
-.seat-marker[data-seat-kind="agent"] {
-  background: var(--action);
+  color: var(--identity);
+  font-family: var(--font-address);
+  font-size: var(--size-meta);
+  line-height: 14px;
 }
 
 .obligation {

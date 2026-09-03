@@ -3,53 +3,78 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { matchRunner, readRunnersChecked, runnersPath, type RunnerEntry } from "../src/runners-config.ts";
-
-const E = (prefix: string, url: string): RunnerEntry => ({ prefix, url });
-
-test("matchRunner: whole-segment match only — cc/ does not match ccleaner/bot", () => {
-  const rs = [E("cc/", "http://a"), E("agent/x", "http://b")];
-  assert.equal(matchRunner("cc/foo", rs)?.url, "http://a");
-  assert.equal(matchRunner("ccleaner/bot", rs), null);   // NOT a prefix at a segment boundary
-  assert.equal(matchRunner("agent/xyz", rs), null);      // agent/x must not match agent/xyz
-  assert.equal(matchRunner("agent/x", rs)?.url, "http://b");
-});
-
-test("matchRunner: bare 'cc' and 'cc/' mean the same namespace; longest wins", () => {
-  assert.equal(matchRunner("cc/foo", [E("cc", "http://bare")])?.url, "http://bare");
-  const rs = [E("cc/", "http://short"), E("cc/team/", "http://long")];
-  assert.equal(matchRunner("cc/team/bot", rs)?.url, "http://long");   // longest matching prefix
-  assert.equal(matchRunner("cc/solo", rs)?.url, "http://short");
-});
-
-test("matchRunner: no match returns null", () => {
-  assert.equal(matchRunner("nik/agent", [E("cc/", "http://a")]), null);
-});
+import {
+  DEFAULT_RESUME_WITHIN_MS, matchRunner, readRunnersChecked, runnersPath, type RunnerEntry,
+} from "../src/runners-config.ts";
 
 const tmpCfg = (): string => mkdtempSync(join(tmpdir(), "runners-cfg-"));
+const entry = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  seat: "cc/foo",
+  argv: ["/usr/local/bin/claude", "-p", "{prompt}"],
+  timeoutMs: 120_000,
+  machine: { repos: ["/workspace/zettel"], egress: "none" },
+  ...over,
+});
+const write = (rows: readonly unknown[]): string => {
+  const dir = tmpCfg();
+  writeFileSync(runnersPath({ configDir: dir }), JSON.stringify(rows));
+  return dir;
+};
+
+test("readRunnersChecked: exact-seat argv entry parses with the 30-minute resume default", () => {
+  const r = readRunnersChecked({ configDir: write([entry()]) });
+  assert.equal(r.kind, "ok");
+  if (r.kind !== "ok") return;
+  assert.deepEqual(r.entries[0], { ...entry(), resumeWithinMs: DEFAULT_RESUME_WITHIN_MS });
+  assert.equal(matchRunner("cc/foo", r.entries)?.seat, "cc/foo");
+  assert.equal(matchRunner("cc/foo/subseat", r.entries), null, "a runner backs one exact seat, never a prefix");
+});
+
+test("readRunnersChecked: explicit resume window is retained", () => {
+  const r = readRunnersChecked({ configDir: write([entry({ resumeWithinMs: 60_000 })]) });
+  assert.equal(r.kind, "ok");
+  if (r.kind === "ok") assert.equal(r.entries[0]!.resumeWithinMs, 60_000);
+});
+
+test("readRunnersChecked: duplicate seats refuse the whole file", () => {
+  assert.equal(readRunnersChecked({ configDir: write([entry(), entry()]) }).kind, "unreadable");
+});
+
+for (const [name, bad] of [
+  ["unmintable seat", entry({ seat: "CC/Foo" })],
+  ["relative executable", entry({ argv: ["claude", "-p", "{prompt}"] })],
+  ["missing prompt", entry({ argv: ["/usr/local/bin/claude", "-p"] })],
+  ["two prompts", entry({ argv: ["/usr/local/bin/claude", "{prompt}", "{prompt}"] })],
+  ["embedded prompt", entry({ argv: ["/usr/local/bin/claude", "answer {prompt}"] })],
+  ["configured resume", entry({ argv: ["/usr/local/bin/claude", "--resume", "old", "{prompt}"] })],
+  ["shell executable", entry({ argv: ["/bin/sh", "-c", "{prompt}"] })],
+  ["zero timeout", entry({ timeoutMs: 0 })],
+  ["bad resume window", entry({ resumeWithinMs: 1.5 })],
+  ["relative repo", entry({ machine: { repos: ["relative/repo"], egress: "none" } })],
+  ["unknown egress", entry({ machine: { repos: [], egress: "sometimes" } })],
+] as const) {
+  test(`readRunnersChecked: ${name} refuses the whole file`, () => {
+    assert.equal(readRunnersChecked({ configDir: write([bad]) }).kind, "unreadable");
+  });
+}
 
 test("readRunnersChecked: absent file is ok with no entries", () => {
-  const r = readRunnersChecked({ configDir: tmpCfg() });
-  assert.deepEqual(r, { kind: "ok", entries: [] });
+  assert.deepEqual(readRunnersChecked({ configDir: tmpCfg() }), { kind: "ok", entries: [] });
 });
 
-test("readRunnersChecked: malformed JSON is unreadable (names the path)", () => {
+test("readRunnersChecked: malformed JSON is unreadable", () => {
   const dir = tmpCfg();
   writeFileSync(runnersPath({ configDir: dir }), "{not json");
-  const r = readRunnersChecked({ configDir: dir });
-  assert.equal(r.kind, "unreadable");
-});
-
-test("readRunnersChecked: a bad entry is unreadable", () => {
-  const dir = tmpCfg();
-  writeFileSync(runnersPath({ configDir: dir }), JSON.stringify([{ prefix: "cc/" }]));
   assert.equal(readRunnersChecked({ configDir: dir }).kind, "unreadable");
 });
 
-test("readRunnersChecked: a non-ENOENT read error (runners.json is a directory) fails loudly, not silently ok", () => {
+test("readRunnersChecked: a non-ENOENT read error is unreadable", () => {
   const dir = tmpCfg();
-  // EISDIR is a portable way to trigger a non-ENOENT readFileSync error without chmod.
   mkdirSync(runnersPath({ configDir: dir }));
-  const r = readRunnersChecked({ configDir: dir });
-  assert.equal(r.kind, "unreadable");
+  assert.equal(readRunnersChecked({ configDir: dir }).kind, "unreadable");
+});
+
+test("matchRunner: no exact match returns null", () => {
+  const runner = entry() as unknown as RunnerEntry;
+  assert.equal(matchRunner("nik/bot", [runner]), null);
 });

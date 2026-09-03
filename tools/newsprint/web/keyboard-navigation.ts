@@ -60,6 +60,8 @@ export const keyboardRegions = (doc: Document): readonly KeyboardRegion[] => {
   if (notices !== null && [...notices.children].some((child) => child instanceof HTMLElement && isRendered(child))) {
     add(notices, notices);
   }
+  const minimap = doc.getElementById("minimap");
+  add(minimap, minimap);
   const editor = doc.getElementById("editor");
   add(editor);
   if (editor !== null) {

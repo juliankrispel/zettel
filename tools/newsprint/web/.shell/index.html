@@ -20,12 +20,14 @@
     <link rel="stylesheet" href="./tokens.css">
     <link rel="stylesheet" href="./shell.css">
     <link rel="stylesheet" href="./document.css">
+    <link rel="stylesheet" href="./toolbar.css">
+    <link rel="stylesheet" href="./minimap.css">
   </head>
   <body>
     <header id="masthead" aria-label="Record controls">
       <a id="documents" href="/" data-audit-row="1" aria-label="Documents">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+          <path d="M3 5h14M3 10h14M3 15h9" fill="none" stroke="var(--ink-soft)" stroke-width="1.5"/>
         </svg>
       </a>
 
@@ -48,32 +50,31 @@
           </summary>
           <p id="record-path">Path unavailable.</p>
         </details>
-        <details id="connection" data-audit-row="6">
-          <summary aria-label="Connection status"><span aria-hidden="true">●</span></summary>
+        <details id="connection" data-state="connecting" data-audit-row="6">
+          <summary aria-label="Connecting to the record"><span id="connection-state">Connecting</span></summary>
           <p id="connection-text">Connecting to the record.</p>
         </details>
       </div>
 
       <div id="presence-host" class="integration-host" hidden></div>
       <div id="changes-host" class="integration-host" hidden></div>
-      <div id="comments-host" class="integration-host" hidden></div>
       <div id="obligations-host" class="integration-host" hidden></div>
 
       <div class="masthead-controls">
+        <span id="seat" data-seat data-audit-row="14" aria-label="Seat required" title="Seat required">
+          <span id="seat-value" aria-hidden="true">?</span>
+        </span>
+        <div id="comments-host" class="integration-host" hidden></div>
         <details id="settings" data-audit-row="12">
           <summary aria-label="Settings">
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <circle cx="5" cy="12" r="1" fill="currentColor"/>
-              <circle cx="12" cy="12" r="1" fill="currentColor"/>
-              <circle cx="19" cy="12" r="1" fill="currentColor"/>
+            <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <circle cx="4.5" cy="10" r="1.1" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"/>
+              <circle cx="10" cy="10" r="1.1" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"/>
+              <circle cx="15.5" cy="10" r="1.1" fill="none" stroke="var(--ink-muted)" stroke-width="1.6"/>
             </svg>
           </summary>
           <span id="theme-control-host"></span>
         </details>
-        <span id="seat" data-seat data-audit-row="14">
-          <span class="seat-marker" aria-hidden="true"></span>
-          <span id="seat-value">Seat required</span>
-        </span>
       </div>
     </header>
 
@@ -95,6 +96,9 @@
     <main id="document-region" data-audit-row="21" tabindex="-1">
       <div id="editor"></div>
     </main>
+    <aside id="minimap" data-audit-row="22" role="scrollbar" aria-label="Document minimap"
+      aria-orientation="vertical" aria-controls="document-region" aria-valuemin="0"
+      aria-valuemax="0" aria-valuenow="0" tabindex="0" hidden></aside>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

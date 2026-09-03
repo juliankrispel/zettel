@@ -8,7 +8,11 @@ const tokens = readFileSync(resolve(dir, "tokens.css"), "utf8");
 const shell = readFileSync(resolve(dir, "shell.css"), "utf8");
 const documentPath = resolve(dir, "document.css");
 const documentCss = existsSync(documentPath) ? readFileSync(documentPath, "utf8") : "";
-const ruledCss = `${shell}\n${documentCss}`;
+const toolbarPath = resolve(dir, "toolbar.css");
+const toolbarCss = existsSync(toolbarPath) ? readFileSync(toolbarPath, "utf8") : "";
+const minimapPath = resolve(dir, "minimap.css");
+const minimapCss = existsSync(minimapPath) ? readFileSync(minimapPath, "utf8") : "";
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 
 const CONTRACT = {
@@ -82,12 +86,71 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
       .replace(/<link rel="stylesheet" href="\.\/shell\.css">/, `<style>${shell}</style>`)
       .replace(/<link rel="stylesheet" href="\.\/document\.css">/, `<style>${documentCss}</style>`)
+      .replace(/<link rel="stylesheet" href="\.\/toolbar\.css">/, `<style>${toolbarCss}</style>`)
+      .replace(/<link rel="stylesheet" href="\.\/minimap\.css">/, `<style>${minimapCss}</style>`)
       .replace(/<script type="module"[^>]*><\/script>/, ""));
     const resolved = await page.evaluate((names) => {
       const root = getComputedStyle(document.documentElement);
       const masthead = getComputedStyle(document.getElementById("masthead")!);
       const title = getComputedStyle(document.getElementById("record-name")!);
-      const documentRegion = getComputedStyle(document.getElementById("document-region")!);
+      const documentRegionElement = document.getElementById("document-region")!;
+      const editorElement = document.getElementById("editor")!;
+      const documentRegion = getComputedStyle(documentRegionElement);
+      const editor = getComputedStyle(editorElement);
+      const connectionElement = document.getElementById("connection")!;
+      const connectionSummary = connectionElement.querySelector("summary")!;
+      const seat = getComputedStyle(document.getElementById("seat")!);
+      const seatElement = document.getElementById("seat")!;
+      const resolveColor = (name: string): string => {
+        const probe = document.createElement("span");
+        probe.style.color = `var(${name})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      };
+      connectionElement.dataset["state"] = "connecting";
+      const connecting = getComputedStyle(connectionSummary).color;
+      connectionElement.dataset["state"] = "degraded";
+      const degraded = getComputedStyle(connectionSummary).color;
+      connectionElement.dataset["state"] = "connected";
+      const documentsIcon = document.querySelector<SVGElement>("#documents > svg")!;
+      const settingsIcon = document.querySelector<SVGElement>("#settings > summary > svg")!;
+      editorElement.innerHTML = '<details data-z="details"><summary><button class="z-details-toggle" type="button"></button>Next step</summary><p>First content line</p></details>';
+      const details = editorElement.querySelector("details")!;
+      const detailsSummary = details.querySelector("summary")!;
+      const detailsBody = details.querySelector("p")!;
+      const toggle = detailsSummary.querySelector("button")!;
+      const summaryStyle = getComputedStyle(detailsSummary);
+      const triangleClosed = getComputedStyle(toggle, "::before");
+      const triangleClosedTransform = triangleClosed.transform;
+      const closedDetailsStyle = getComputedStyle(details);
+      const closedDetails = {
+        borderWidth: closedDetailsStyle.borderLeftWidth,
+        borderColor: closedDetailsStyle.borderLeftColor,
+        paddingLeft: closedDetailsStyle.paddingLeft,
+        paddingBottom: closedDetailsStyle.paddingBottom,
+        summaryBorderWidth: summaryStyle.borderLeftWidth,
+      };
+      const ink20 = document.createElement("span");
+      ink20.style.color = "color-mix(in srgb, var(--ink) 20%, transparent)";
+      document.body.append(ink20);
+      const ink20Color = getComputedStyle(ink20).color;
+      ink20.remove();
+      const identityHalf = document.createElement("span");
+      identityHalf.style.color = "color-mix(in srgb, var(--identity) 50%, transparent)";
+      document.body.append(identityHalf);
+      const identityHalfColor = getComputedStyle(identityHalf).color;
+      identityHalf.remove();
+      details.open = true;
+      const triangleOpenTransform = getComputedStyle(toggle, "::before").transform;
+      const openDetailsStyle = getComputedStyle(details);
+      const bodyStyle = getComputedStyle(detailsBody);
+      const textRange = document.createRange();
+      textRange.selectNodeContents(detailsBody);
+      const detailsRect = details.getBoundingClientRect();
+      const summaryRect = detailsSummary.getBoundingClientRect();
+      const bodyRect = detailsBody.getBoundingClientRect();
       return {
         tokens: Object.fromEntries(names.map((name) => [name, root.getPropertyValue(name).trim()])),
         masthead: {
@@ -101,7 +164,78 @@ test("rendered shell hosts resolve the Paper contract", async () => {
           weight: title.fontWeight,
           underline: title.textDecorationLine,
         },
-        documentWidth: documentRegion.width,
+        connection: {
+          connecting,
+          warning: resolveColor("--warning"),
+          degraded,
+          danger: resolveColor("--danger"),
+          healthyDisplay: getComputedStyle(connectionElement).display,
+        },
+        seat: {
+          width: seat.width,
+          height: seat.height,
+          ring: seat.borderTopColor,
+          identity: resolveColor("--identity"),
+          identityHalf: identityHalfColor,
+          family: seat.fontFamily,
+          size: seat.fontSize,
+          leading: seat.lineHeight,
+        },
+        mastheadRhythm: {
+          documentsGlyph: {
+            width: documentsIcon.getBoundingClientRect().width,
+            height: documentsIcon.getBoundingClientRect().height,
+          },
+          leftGap: document.getElementById("record-name")!.getBoundingClientRect().left
+            - documentsIcon.getBoundingClientRect().right,
+          settingsGlyph: {
+            width: settingsIcon.getBoundingClientRect().width,
+            height: settingsIcon.getBoundingClientRect().height,
+          },
+          rightGap: settingsIcon.getBoundingClientRect().left - seatElement.getBoundingClientRect().right,
+        },
+        disclosure: {
+          display: summaryStyle.display,
+          align: summaryStyle.alignItems,
+          height: summaryStyle.height,
+          paddingLeft: summaryStyle.paddingLeft,
+          gap: summaryStyle.columnGap,
+          borderWidth: summaryStyle.borderLeftWidth,
+          ink20: ink20Color,
+          family: summaryStyle.fontFamily,
+          size: summaryStyle.fontSize,
+          leading: summaryStyle.lineHeight,
+          weight: summaryStyle.fontWeight,
+          color: summaryStyle.color,
+          ink: resolveColor("--ink"),
+          triangle: {
+            width: triangleClosed.width,
+            height: triangleClosed.height,
+            fill: triangleClosed.backgroundColor,
+            clipPath: triangleClosed.clipPath,
+            closedTransform: triangleClosedTransform,
+            openTransform: triangleOpenTransform,
+          },
+          closed: closedDetails,
+          open: {
+            borderWidth: openDetailsStyle.borderLeftWidth,
+            borderColor: openDetailsStyle.borderLeftColor,
+            paddingLeft: openDetailsStyle.paddingLeft,
+            paddingBottom: openDetailsStyle.paddingBottom,
+            contentPaddingLeft: bodyStyle.paddingLeft,
+            contentOffset: textRange.getBoundingClientRect().left - detailsRect.left
+              - Number.parseFloat(openDetailsStyle.borderLeftWidth),
+            contentGap: bodyRect.top - summaryRect.bottom,
+            bodySize: bodyStyle.fontSize,
+            bodyLeading: bodyStyle.lineHeight,
+          },
+        },
+        document: {
+          width: documentRegion.width,
+          left: documentRegionElement.getBoundingClientRect().left,
+          editorWidth: editor.width,
+          editorLeft: editorElement.getBoundingClientRect().left,
+        },
       };
     }, Object.keys(CONTRACT));
     expect(resolved.tokens).toEqual(CONTRACT);
@@ -116,7 +250,77 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       weight: "600",
       underline: "none",
     });
-    expect(resolved.documentWidth).toBe("660px");
+    expect(resolved.connection).toEqual({
+      connecting: resolved.connection.warning,
+      warning: "rgb(138, 84, 36)",
+      degraded: resolved.connection.danger,
+      danger: "rgb(138, 51, 36)",
+      healthyDisplay: "none",
+    });
+    expect(resolved.seat).toEqual({
+      width: "26px",
+      height: "26px",
+      ring: resolved.seat.identityHalf,
+      identity: "rgb(122, 74, 31)",
+      identityHalf: resolved.seat.identityHalf,
+      family: '"IBM Plex Mono", "SF Mono", Menlo, monospace',
+      size: "11px",
+      leading: "14px",
+    });
+    expect(resolved.seat.identityHalf).not.toBe(resolved.seat.identity);
+    expect(resolved.mastheadRhythm).toEqual({
+      documentsGlyph: { width: 18, height: 18 },
+      leftGap: 16,
+      settingsGlyph: { width: 17, height: 17 },
+      rightGap: 16,
+    });
+    expect(resolved.disclosure).toEqual({
+      display: "flex",
+      align: "center",
+      height: "24px",
+      paddingLeft: "0px",
+      gap: "12px",
+      borderWidth: "0px",
+      ink20: resolved.disclosure.ink20,
+      family: 'Literata, "Iowan Old Style", Charter, Georgia, serif',
+      size: "19px",
+      leading: "24px",
+      weight: "600",
+      color: resolved.disclosure.ink,
+      ink: "rgb(26, 23, 18)",
+      triangle: {
+        width: "10px",
+        height: "10px",
+        fill: resolved.disclosure.ink,
+        clipPath: expect.stringContaining("M 2 1 L 8 5 L 2 9 Z"),
+        closedTransform: "none",
+        openTransform: "matrix(0, 1, -1, 0, 0, 0)",
+      },
+      closed: {
+        borderWidth: "2px",
+        borderColor: resolved.disclosure.ink20,
+        paddingLeft: "16px",
+        paddingBottom: "0px",
+        summaryBorderWidth: "0px",
+      },
+      open: {
+        borderWidth: "2px",
+        borderColor: resolved.disclosure.ink20,
+        paddingLeft: "16px",
+        paddingBottom: "14px",
+        contentPaddingLeft: "22px",
+        contentOffset: 38,
+        contentGap: 10,
+        bodySize: "17px",
+        bodyLeading: "27.54px",
+      },
+    });
+    expect(resolved.document).toEqual({
+      width: "1100px",
+      left: 170,
+      editorWidth: "660px",
+      editorLeft: 170,
+    });
   } finally {
     await browser.close();
   }
@@ -124,17 +328,37 @@ test("rendered shell hosts resolve the Paper contract", async () => {
 
 test("the shell styles can consume ruled roles but cannot mint a hue, radius or face", () => {
   expect(documentCss, "document.css must be a separate shipped stylesheet").not.toBe("");
+  expect(toolbarCss, "toolbar.css must be a separate shipped stylesheet").not.toBe("");
+  expect(minimapCss, "minimap.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);
-  expect(rule('.seat-marker[data-seat-kind="human"]')).toContain("var(--identity)");
-  expect(rule('.seat-marker[data-seat-kind="agent"]')).toContain("var(--action)");
+  expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger-deep\).*color:\s*var\(--action-ink\)/s);
 });
 
+test("minimap.css owns three token-only ink layers and conditional scrollbar replacement", () => {
+  expect(minimapCss).toMatch(/html\.has-minimap[^}]*scrollbar-width:\s*none/s);
+  expect(minimapCss).not.toMatch(/html(?:::-webkit-scrollbar|\s*\{)[^{]*\{[^}]*scrollbar-width:\s*none/s);
+  expect(minimapCss).toMatch(/\.minimap-headings/);
+  expect(minimapCss).toMatch(/\.minimap-threads/);
+  expect(minimapCss).toMatch(/\.minimap-ink/);
+  expect(rule(".minimap-heading", minimapCss)).toContain("width: 26px");
+  expect(rule('.minimap-heading[data-level="2"]', minimapCss)).toContain("width: 18px");
+  expect(rule('.minimap-heading[data-level="3"]', minimapCss)).toContain("width: 10px");
+  expect(minimapCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+});
+
 test("document.css owns the Paper measure and editor interaction states", () => {
-  expect(rule("#document-region", documentCss)).toMatch(/width:\s*min\([^;]*var\(--measure-doc\)\).*margin:\s*0 auto/s);
+  expect(rule("#document-region", documentCss)).toMatch(/width:\s*min\([^;]*var\(--measure-doc\)[^;]*var\(--gap-columns\)[^;]*var\(--measure-margin\)\).*margin:\s*0 auto/s);
+  expect(rule("#editor", documentCss)).toMatch(/width:\s*min\(100%,\s*var\(--measure-doc\)\)/);
+  expect(rule("#editor details[data-z]", documentCss)).toMatch(/padding-left:\s*16px;.*border-left:\s*2px solid color-mix\(in srgb, var\(--ink\) 20%, transparent\)/s);
+  expect(rule("#editor details[data-z][open]", documentCss)).toContain("padding-bottom: 14px");
+  expect(rule("#editor details[data-z] > summary", documentCss)).toMatch(/display:\s*flex;.*height:\s*24px;.*gap:\s*12px/s);
+  expect(rule("#editor details[data-z] > summary ~ *", documentCss)).toContain("padding-left: 22px");
+  expect(rule("#editor details[data-z] > summary + *", documentCss)).toContain("margin-top: 10px");
+  expect(rule("#editor .z-details-toggle::before", documentCss)).toMatch(/width:\s*10px;.*height:\s*10px;.*background:\s*var\(--ink\);.*clip-path:\s*path\("M2 1l6 4-6 4z"\)/s);
   expect(rule("#editor:focus", documentCss)).toContain("outline: none");
   expect(documentCss).toMatch(/#editor\s+(?:a|button|summary|input)[^}]*:focus-visible[^}]*\{[^}]*outline:\s*2px solid var\(--action\)/s);
   expect(rule("#editor ::selection", documentCss)).toContain("var(--action)");
