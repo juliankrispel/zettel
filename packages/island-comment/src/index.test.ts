@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll } from "vitest";
-import { doc, marker, text, pid, getIslandModel } from "@zettel/model";
+import { doc, marker, text, pid, getIslandModel, serialize, tx } from "@zettel/model";
 import type { IslandRun } from "@zettel/model";
 import { project, getIslandProjection } from "@zettel/projection";
 import type { ProjTree, BlockNode, IslandNode } from "@zettel/projection";
@@ -68,6 +68,19 @@ describe("comment-thread island — model facet (resolved is LWW)", () => {
       setProposal: ["proposal"],
       react: ["reactions"],
     });
+  });
+
+  test("commitLocal accepts a pure setResolved change without changing its canonical wire shape", async () => {
+    const { Client } = await import(["../../collaboration/src/client-core.ts"].join(""));
+    const thread = pid("thread", 0);
+    const client = new Client("reader", serialize(doc(commentThreadIsland(thread, doc()))));
+    const file = client.commitLocal(
+      tx({ origin: "resolve", agent: "reader" }, setResolved(thread, pid("reader", 1), true)),
+      "editor/dispatch",
+      17,
+    );
+
+    expect(file.json).toBe('{"agent":"reader","meta":{"agent":"reader","door":"editor/dispatch","origin":"resolve","time":17},"ops":[{"change":{"id":{"agent":"reader","counter":1},"kind":"setResolved","value":true},"islandId":{"agent":"thread","counter":0},"op":"island"}],"range":"1","seq":1,"tv":0}');
   });
 });
 
