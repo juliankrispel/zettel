@@ -32,6 +32,7 @@ interface ChildLike {
 }
 
 interface SpawnOptions {
+  readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
   readonly shell: false;
   readonly stdio: ["ignore", "pipe", "pipe"];
@@ -160,6 +161,7 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
     let child: ChildLike;
     try {
       child = spawn(argv[0]!, argv.slice(1), {
+        cwd: job.wake.dir,
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],
         env: {

@@ -61,6 +61,7 @@ test("cold spawn uses argv only, logs locally, then same-thread work resumes", (
   assert.equal(sp.calls.length, 1);
   assert.equal(sp.calls[0]!.cmd, "/usr/local/bin/claude");
   assert.equal(sp.calls[0]!.opts.shell, false);
+  assert.equal(sp.calls[0]!.opts.cwd, "/records/scratch.zettel");
   assert.equal(sp.calls[0]!.args.includes("--resume"), false);
   assert.match(sp.calls[0]!.args.at(-1)!, /zettel post/);
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_RECORDID, "record-id");
@@ -192,7 +193,10 @@ test("one process per seat queues latest work per thread and drains threads in o
   supervisor.summon(runner(), wake()); // duplicate file: no-op
   supervisor.summon(runner(), wake({ file: "julian.2.json" }));
   supervisor.summon(runner(), wake({ file: "julian.3.json" })); // replaces pending same-thread work
-  supervisor.summon(runner(), wake({ file: "julian.4.json", thread: "other" }));
+  supervisor.summon(runner(), wake({
+    recordId: "other-id", record: "other", dir: "/records/other.zettel",
+    file: "julian.4.json", thread: "other",
+  }));
   assert.equal(sp.calls.length, 1);
 
   sp.calls[0]!.child.close();
@@ -201,6 +205,7 @@ test("one process per seat queues latest work per thread and drains threads in o
   sp.calls[1]!.child.close();
   assert.equal(sp.calls.length, 3);
   assert.equal(sp.calls[2]!.opts.env.ZETTEL_FILE, "julian.4.json");
+  assert.equal(sp.calls[2]!.opts.cwd, "/records/other.zettel");
   sp.calls[2]!.child.close();
   supervisor.stop();
 });

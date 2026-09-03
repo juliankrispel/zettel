@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.77.1
+
+- Summoned agents now start in the addressed record directory instead of inheriting the server's
+  working directory, preventing launchd-hosted runners from accidentally probing protected files.
+
 ## 0.77.0
 
 - `zettel serve` now prints one dispatch decision line for every landed transaction file, naming
