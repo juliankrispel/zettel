@@ -5,6 +5,7 @@ import { formatClaimedTime } from "../attribution.ts";
 import { createChangesLedger, createChangesView, type ChangeAct, type ChangesView } from "../changes.ts";
 import { contentsEntries } from "../table-of-contents.ts";
 import { handleFromClassList } from "../thread-class.ts";
+import { openMarginThreads } from "./margin.ts";
 
 type Target = {
   readonly element: HTMLElement;
@@ -187,9 +188,13 @@ export const mountMinimap = async (
     button.style.top = `${top}px`;
     marks.set(button, targets);
     button.addEventListener("click", () => {
+      const threads = targets.flatMap(({ element, kind }) => {
+        const handle = kind === "thread" ? handleFromClassList(element.classList) : null;
+        return handle === null ? [] : [handle];
+      });
+      if (threads.length === targets.length && openMarginThreads(threads)) return;
       if (targets.length === 1) navigate(targets[0]!);
       else {
-        // Slice 3c replaces this transient list with the margin's filtered-pane door.
         showPanel(marks.get(button) ?? targets, top);
       }
     });

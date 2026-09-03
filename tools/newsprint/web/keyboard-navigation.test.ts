@@ -58,15 +58,19 @@ const scene = () => {
   return { chrome, minimap, editor, toolbar, tool, pane, paneAction, separator };
 };
 
-test("the visible minimap is the F6 stop immediately before the document", () => {
+test("the minimap and margin are F6 stops immediately before the document", () => {
   const s = scene();
   s.toolbar.classList.remove("is-open");
   s.pane.classList.remove("is-open");
+  const margin = document.createElement("aside");
+  margin.id = "margin";
+  margin.tabIndex = 0;
+  document.body.insertBefore(margin, s.editor);
   s.minimap.hidden = false;
 
-  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "minimap", "editor"]);
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "minimap", "margin", "editor"]);
   s.minimap.hidden = true;
-  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "margin", "editor"]);
 });
 
 test("F6 and Shift+F6 cycle every available major region while Tab remains the editor's", () => {

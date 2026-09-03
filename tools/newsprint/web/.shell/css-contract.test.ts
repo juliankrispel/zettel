@@ -12,7 +12,9 @@ const toolbarPath = resolve(dir, "toolbar.css");
 const toolbarCss = existsSync(toolbarPath) ? readFileSync(toolbarPath, "utf8") : "";
 const minimapPath = resolve(dir, "minimap.css");
 const minimapCss = existsSync(minimapPath) ? readFileSync(minimapPath, "utf8") : "";
-const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}`;
+const marginPath = resolve(dir, "margin.css");
+const marginCss = existsSync(marginPath) ? readFileSync(marginPath, "utf8") : "";
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 
 const CONTRACT = {
@@ -88,6 +90,7 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       .replace(/<link rel="stylesheet" href="\.\/document\.css">/, `<style>${documentCss}</style>`)
       .replace(/<link rel="stylesheet" href="\.\/toolbar\.css">/, `<style>${toolbarCss}</style>`)
       .replace(/<link rel="stylesheet" href="\.\/minimap\.css">/, `<style>${minimapCss}</style>`)
+      .replace(/<link rel="stylesheet" href="\.\/margin\.css">/, `<style>${marginCss}</style>`)
       .replace(/<script type="module"[^>]*><\/script>/, ""));
     const resolved = await page.evaluate((names) => {
       const root = getComputedStyle(document.documentElement);
@@ -97,6 +100,8 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       const editorElement = document.getElementById("editor")!;
       const documentRegion = getComputedStyle(documentRegionElement);
       const editor = getComputedStyle(editorElement);
+      const marginElement = document.getElementById("margin")!;
+      const margin = getComputedStyle(marginElement);
       const connectionElement = document.getElementById("connection")!;
       const connectionSummary = connectionElement.querySelector("summary")!;
       const seat = getComputedStyle(document.getElementById("seat")!);
@@ -235,6 +240,11 @@ test("rendered shell hosts resolve the Paper contract", async () => {
           left: documentRegionElement.getBoundingClientRect().left,
           editorWidth: editor.width,
           editorLeft: editorElement.getBoundingClientRect().left,
+          columns: documentRegion.gridTemplateColumns,
+          gap: documentRegion.columnGap,
+          marginWidth: margin.width,
+          marginLeft: marginElement.getBoundingClientRect().left,
+          marginFamily: margin.fontFamily,
         },
       };
     }, Object.keys(CONTRACT));
@@ -320,6 +330,11 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       left: 170,
       editorWidth: "660px",
       editorLeft: 170,
+      columns: "660px 400px",
+      gap: "40px",
+      marginWidth: "400px",
+      marginLeft: 870,
+      marginFamily: 'Inter, system-ui, sans-serif',
     });
   } finally {
     await browser.close();
@@ -330,12 +345,24 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(documentCss, "document.css must be a separate shipped stylesheet").not.toBe("");
   expect(toolbarCss, "toolbar.css must be a separate shipped stylesheet").not.toBe("");
   expect(minimapCss, "minimap.css must be a separate shipped stylesheet").not.toBe("");
+  expect(marginCss, "margin.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);
   expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger-deep\).*color:\s*var\(--action-ink\)/s);
+});
+
+test("margin.css owns the two-column measure and one-meaning color roles", () => {
+  expect(rule("#document-region", marginCss)).toMatch(/grid-template-columns:\s*minmax\(0, var\(--measure-doc\)\) minmax\(0, var\(--measure-margin\)\);.*column-gap:\s*var\(--gap-columns\)/s);
+  expect(rule("#margin", marginCss)).toMatch(/width:\s*var\(--measure-margin\).*font-family:\s*var\(--font-talk\)/s);
+  expect(rule(".margin-card", marginCss)).toMatch(/padding:\s*var\(--pad-card\).*border:\s*1px solid var\(--hairline\).*border-radius:\s*var\(--radius-sheet\).*background:\s*var\(--paper-raised\)/s);
+  expect(rule(".margin-seat,\n#margin .mention", marginCss)).toMatch(/color:\s*var\(--identity\).*font-family:\s*var\(--font-address\)/s);
+  expect(rule(".margin-waiting", marginCss)).toContain("color: var(--obligation)");
+  expect(rule(".margin-send,\n.margin-reply", marginCss)).toMatch(/background:\s*var\(--action\).*color:\s*var\(--action-ink\)/s);
+  expect(marginCss).not.toMatch(/overflow:\s*(?:auto|scroll)/);
+  expect(marginCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
 });
 
 test("minimap.css owns three token-only ink layers and conditional scrollbar replacement", () => {

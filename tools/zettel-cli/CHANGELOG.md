@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.73.1
+
+- The new shell now carries its 400px conversation margin beside the 660px document: record-scoped
+  threads render before anchored threads, open cards can Reply or Resolve, the plain compose door
+  posts to the document, and minimap dots and clusters open the matching filtered margin reading.
+- Comment on selection is present only when the mounted margin can receive it, and posts through
+  that callback when available. This closes quiet-chrome audit row 23.
+- Editor-dispatched resolves now persist for both placed and unplaced record-scoped threads. The
+  legacy Resolve path was unaffected because it already used `Client.resolve`; `zettel post`
+  already used `Client.commit`, whose Store allocator supplied ownership directly.
+
 ## 0.73.0
 
 - The new shell's Documents door now opens the quiet shelf: document titles, grouped and quick

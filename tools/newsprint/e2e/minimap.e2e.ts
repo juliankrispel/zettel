@@ -59,6 +59,11 @@ test("the shell minimap is the proportional scrollbar and keeps its three kinds 
     await page.locator("#documents").focus();
     await page.keyboard.press("F6");
     await expect(minimap).toBeFocused();
+    await page.keyboard.press("F6");
+    await expect(page.locator("#margin")).toBeFocused();
+    await page.keyboard.press("F6");
+    await expect(page.locator("#editor")).toBeFocused();
+    await page.locator("#minimap").focus();
     await page.keyboard.press("End");
     await expect.poll(async () => Number(await minimap.getAttribute("aria-valuenow")))
       .toBe(await minimap.evaluate((element) => Number(element.getAttribute("aria-valuemax"))));
@@ -103,6 +108,8 @@ test("the shell minimap is the proportional scrollbar and keeps its three kinds 
     await expect(minimap).toBeHidden();
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarWidth)).not.toBe("none");
     await page.locator("#documents").focus();
+    await page.keyboard.press("F6");
+    await expect(page.locator("#margin")).toBeFocused();
     await page.keyboard.press("F6");
     await expect(page.locator("#editor")).toBeFocused();
 
