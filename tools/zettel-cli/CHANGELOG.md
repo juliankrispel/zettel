@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.72.1
+
+- The new shell now replaces its native scrollbar with a proportional minimap for documents with
+  at least four headings: heading strokes, clustered conversation dots and browser-local new-ink
+  ticks share one rail and a transient hover panel. Short documents keep the native scrollbar.
+
 ## 0.72.0
 
 - **The butler now supervises agents and summons them on mention.** Both locally landed and synced

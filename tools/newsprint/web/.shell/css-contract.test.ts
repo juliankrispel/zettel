@@ -10,7 +10,9 @@ const documentPath = resolve(dir, "document.css");
 const documentCss = existsSync(documentPath) ? readFileSync(documentPath, "utf8") : "";
 const toolbarPath = resolve(dir, "toolbar.css");
 const toolbarCss = existsSync(toolbarPath) ? readFileSync(toolbarPath, "utf8") : "";
-const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}`;
+const minimapPath = resolve(dir, "minimap.css");
+const minimapCss = existsSync(minimapPath) ? readFileSync(minimapPath, "utf8") : "";
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 
 const CONTRACT = {
@@ -85,6 +87,7 @@ test("rendered shell hosts resolve the Paper contract", async () => {
       .replace(/<link rel="stylesheet" href="\.\/shell\.css">/, `<style>${shell}</style>`)
       .replace(/<link rel="stylesheet" href="\.\/document\.css">/, `<style>${documentCss}</style>`)
       .replace(/<link rel="stylesheet" href="\.\/toolbar\.css">/, `<style>${toolbarCss}</style>`)
+      .replace(/<link rel="stylesheet" href="\.\/minimap\.css">/, `<style>${minimapCss}</style>`)
       .replace(/<script type="module"[^>]*><\/script>/, ""));
     const resolved = await page.evaluate((names) => {
       const root = getComputedStyle(document.documentElement);
@@ -326,12 +329,25 @@ test("rendered shell hosts resolve the Paper contract", async () => {
 test("the shell styles can consume ruled roles but cannot mint a hue, radius or face", () => {
   expect(documentCss, "document.css must be a separate shipped stylesheet").not.toBe("");
   expect(toolbarCss, "toolbar.css must be a separate shipped stylesheet").not.toBe("");
+  expect(minimapCss, "minimap.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);
   expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger-deep\).*color:\s*var\(--action-ink\)/s);
+});
+
+test("minimap.css owns three token-only ink layers and conditional scrollbar replacement", () => {
+  expect(minimapCss).toMatch(/html\.has-minimap[^}]*scrollbar-width:\s*none/s);
+  expect(minimapCss).not.toMatch(/html(?:::-webkit-scrollbar|\s*\{)[^{]*\{[^}]*scrollbar-width:\s*none/s);
+  expect(minimapCss).toMatch(/\.minimap-headings/);
+  expect(minimapCss).toMatch(/\.minimap-threads/);
+  expect(minimapCss).toMatch(/\.minimap-ink/);
+  expect(rule(".minimap-heading", minimapCss)).toContain("width: 26px");
+  expect(rule('.minimap-heading[data-level="2"]', minimapCss)).toContain("width: 18px");
+  expect(rule('.minimap-heading[data-level="3"]', minimapCss)).toContain("width: 10px");
+  expect(minimapCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
 });
 
 test("document.css owns the Paper measure and editor interaction states", () => {

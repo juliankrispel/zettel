@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="./shell.css">
     <link rel="stylesheet" href="./document.css">
     <link rel="stylesheet" href="./toolbar.css">
+    <link rel="stylesheet" href="./minimap.css">
   </head>
   <body>
     <header id="masthead" aria-label="Record controls">
@@ -95,6 +96,9 @@
     <main id="document-region" data-audit-row="21" tabindex="-1">
       <div id="editor"></div>
     </main>
+    <aside id="minimap" data-audit-row="22" role="scrollbar" aria-label="Document minimap"
+      aria-orientation="vertical" aria-controls="document-region" aria-valuemin="0"
+      aria-valuemax="0" aria-valuenow="0" tabindex="0" hidden></aside>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

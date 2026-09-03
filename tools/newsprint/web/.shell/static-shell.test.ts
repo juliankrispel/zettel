@@ -7,7 +7,7 @@ const dir = resolve(process.cwd(), "tools/newsprint/web/.shell");
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 const css = readFileSync(resolve(dir, "shell.css"), "utf8");
 const boot = readFileSync(resolve(dir, "boot.ts"), "utf8");
-const ALLOWED_ROWS = new Set([1, 2, 3, 6, 10, 12, 13, 14, 15, 21, 28]);
+const ALLOWED_ROWS = new Set([1, 2, 3, 6, 10, 12, 13, 14, 15, 21, 22, 28]);
 
 beforeEach(() => {
   const parsed = new DOMParser().parseFromString(html, "text/html");
@@ -31,6 +31,7 @@ test("the static shell is fenced to the ruled rows", () => {
   expect(`${html}\n${boot}`).not.toMatch(/\bsealed\b/i);
   expect(html).toContain('<link rel="stylesheet" href="./document.css">');
   expect(html).toContain('<link rel="stylesheet" href="./toolbar.css">');
+  expect(html).toContain('<link rel="stylesheet" href="./minimap.css">');
   expect(html).not.toMatch(/newsprint\.css/);
   expect(document.querySelector(".floating-toolbar, .floating-toolbar-shell")).toBeNull();
 });
@@ -38,6 +39,8 @@ test("the static shell is fenced to the ruled rows", () => {
 test("landmarks, loud hosts and essential doors work before the bundle", () => {
   expect(document.querySelector("header a[data-audit-row='1'][href='/']")).not.toBeNull();
   expect(document.querySelector("main[data-audit-row='21']#document-region")).not.toBeNull();
+  expect(document.querySelector("#minimap[data-audit-row='22'][role='scrollbar'][hidden]")).not.toBeNull();
+  expect(document.querySelector("#minimap[aria-controls='document-region'][aria-orientation='vertical'][aria-valuenow='0']")).not.toBeNull();
   expect(document.querySelector("#refusal[role='alert'][data-audit-row='15']")).not.toBeNull();
   expect(document.querySelector("#birth-receipt[role='status'][data-audit-row='15']")).not.toBeNull();
   expect(document.querySelector("#record-link-offer[role='status'][data-audit-row='15']")).not.toBeNull();
@@ -92,4 +95,5 @@ test("saved theme selection precedes every stylesheet", () => {
   expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./shell.css">'));
   expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./document.css">'));
   expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./toolbar.css">'));
+  expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./minimap.css">'));
 });

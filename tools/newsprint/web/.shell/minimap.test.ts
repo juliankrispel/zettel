@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+import { Client } from "@zettel/collaboration";
+import { doc, marker, pid, serialize, serializePositionId, text } from "@zettel/model";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { clusterDots, mountMinimap } from "./minimap.ts";
+
+const base = serialize(doc(
+  marker(pid("seed", 0), "heading"), text(pid("seed", 1), "One"),
+  marker(pid("seed", 4), "heading-2"), text(pid("seed", 5), "Two"),
+  marker(pid("seed", 8), "heading-2"), text(pid("seed", 9), "Three"),
+  marker(pid("seed", 14), "heading-2"), text(pid("seed", 15), "Four"),
+));
+
+let scrollY = 0;
+let restoreClientHeight: (() => void) | undefined;
+let restoreRect: (() => void) | undefined;
+
+const rect = (top: number, height = 20, width = 100): DOMRect => ({
+  x: 0, y: top, top, right: width, bottom: top + height, left: 0, width, height,
+  toJSON: () => ({}),
+});
+
+const setup = (): void => {
+  document.documentElement.innerHTML = `
+    <body>
+      <main id="document-region"><div id="editor"></div></main>
+      <aside id="minimap" hidden></aside>
+    </body>`;
+  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 1_000 });
+  Object.defineProperty(document.body, "scrollHeight", { configurable: true, value: 1_000 });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 200 });
+  Object.defineProperty(window, "scrollY", { configurable: true, get: () => scrollY });
+  Object.defineProperty(window, "requestAnimationFrame", { configurable: true, value: vi.fn(() => 1) });
+  Object.defineProperty(window, "cancelAnimationFrame", { configurable: true, value: vi.fn() });
+  Object.defineProperty(window, "scrollTo", {
+    configurable: true,
+    value: vi.fn((options: ScrollToOptions) => { scrollY = Number(options.top ?? 0); }),
+  });
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get() { return (this as HTMLElement).classList.contains("minimap-rail") ? 600 : 0; },
+  });
+  restoreClientHeight = () => {
+    if (clientHeight === undefined) delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    else Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight);
+  };
+  const getRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains("minimap-rail")) return rect(0, 600, 44);
+    if (this.classList.contains("minimap-viewport")) return rect(0, Number.parseFloat(this.style.height) || 120, 40);
+    return rect(Number((this as HTMLElement).dataset["top"] ?? 0));
+  };
+  restoreRect = () => { HTMLElement.prototype.getBoundingClientRect = getRect; };
+  scrollY = 0;
+};
+
+const addDocument = (threadTops: readonly number[] = []): void => {
+  const editor = document.getElementById("editor")!;
+  const rows = [
+    ["h1", "seed:0", "One", 100, serializePositionId(pid("seed", 0))],
+    ["h2", "seed:4", "Two", 300, serializePositionId(pid("seed", 4))],
+    ["h2", "seed:8", "Three", 500, serializePositionId(pid("seed", 8))],
+    ["h2", "seed:14", "Four", 700, serializePositionId(pid("seed", 14))],
+  ] as const;
+  for (const [tag, key, label, top, id] of rows) {
+    const heading = document.createElement(tag);
+    heading.dataset["z"] = key;
+    heading.dataset["top"] = String(top);
+    heading.id = id;
+    heading.tabIndex = -1;
+    heading.textContent = label;
+    editor.append(heading);
+  }
+  threadTops.forEach((top, index) => {
+    const anchor = document.createElement("span");
+    anchor.className = `zthread zthread-${index + 1}.anVsaWFu`;
+    anchor.dataset["threadCount"] = "1";
+    anchor.dataset["threadTurn"] = index === 0 ? "yours" : "theirs";
+    anchor.dataset["top"] = String(top);
+    anchor.tabIndex = -1;
+    editor.append(anchor);
+  });
+};
+
+beforeEach(setup);
+afterEach(() => {
+  restoreClientHeight?.();
+  restoreRect?.();
+  document.documentElement.className = "";
+  document.body.className = "";
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+test("clusterDots transitively merges overlapping conversation glyphs", () => {
+  expect(clusterDots([{ top: 0 }, { top: 7 }, { top: 14 }])).toEqual([
+    { top: 7, items: [{ top: 0 }, { top: 7 }, { top: 14 }] },
+  ]);
+  expect(clusterDots([{ top: 0 }, { top: 9 }])).toHaveLength(2);
+});
+
+test("four headings replace the native scrollbar with one proportional, keyboard-operable rail", async () => {
+  addDocument([305, 312]);
+  const mounted = await mountMinimap({ client: new Client("reader", base) }, {
+    document,
+    indexedDB: null,
+    record: "/r",
+    observe: () => () => {},
+  });
+
+  const host = document.getElementById("minimap")!;
+  const rail = host;
+  expect(host.hidden).toBe(false);
+  expect(document.documentElement.classList.contains("has-minimap")).toBe(true);
+  expect(host.querySelectorAll(".minimap-layer")).toHaveLength(3);
+  expect([...host.querySelectorAll<HTMLElement>(".minimap-heading")].map((el) => el.style.top))
+    .toEqual(["60px", "180px", "300px", "420px"]);
+  expect(host.querySelector<HTMLElement>(".minimap-viewport")!.style.height).toBe("120px");
+  expect(rail.getAttribute("aria-valuemax")).toBe("800");
+
+  rail.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  expect(scrollY).toBe(800);
+  rail.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+  expect(scrollY).toBe(0);
+
+  const cluster = host.querySelector<HTMLElement>(".minimap-thread.is-cluster")!;
+  cluster.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  expect(host.querySelector(".minimap-panel")?.hasAttribute("hidden")).toBe(false);
+  expect(host.querySelectorAll(".minimap-panel-target")).toHaveLength(2);
+  const panelCopy = [
+    host.querySelector(".minimap-panel")?.textContent,
+    ...[...host.querySelectorAll("[aria-label]")].map((element) => element.getAttribute("aria-label")),
+  ].join(" ");
+  expect(panelCopy).toMatch(/Conversation on “[^”]+” — waiting on you/);
+  expect(panelCopy).not.toMatch(/your turn|needs you|awaits/i);
+  expect(document.body.classList.contains("is-minimap-hover")).toBe(true);
+  host.dispatchEvent(new Event("pointerleave"));
+  expect(document.body.classList.contains("is-minimap-hover")).toBe(false);
+
+  document.querySelector("h2[data-z='seed:14']")!.remove();
+  mounted!.refresh();
+  expect(host.hidden).toBe(true);
+  expect(document.documentElement.classList.contains("has-minimap")).toBe(false);
+  mounted!.destroy();
+});
+
+test("peer ink shares the changes read-set, while the reader's own arrival stays quiet", async () => {
+  addDocument();
+  let visibility: ((visible: boolean) => void) | undefined;
+  const client = new Client("reader", base);
+  const mounted = await mountMinimap({ client }, {
+    document,
+    indexedDB: null,
+    record: "/r",
+    dwellMs: 10,
+    observe: (_element, callback) => { visibility = callback; return () => {}; },
+    now: () => 1_000,
+  });
+
+  const peer = new Client("peer", base);
+  const peerFile = peer.insertText(2, "x", "test/peer", 900);
+  const fourth = document.querySelector<HTMLElement>("h2[data-z='seed:14']")!;
+  fourth.remove();
+  client.integrate([peerFile]);
+  mounted!.refresh();
+  expect(document.getElementById("minimap")!.hidden).toBe(true);
+  expect(mounted!.changes().since.acts, "the shared changes state does not depend on rail visibility").toBe(1);
+
+  document.getElementById("editor")!.append(fourth);
+  mounted!.refresh();
+  expect(document.querySelectorAll(".minimap-tick")).toHaveLength(1);
+  expect(mounted!.changes().since.acts).toBe(1);
+
+  client.insertText(2, "y", "test/self", 950);
+  mounted!.refresh();
+  expect(document.querySelectorAll(".minimap-tick"), "own ink does not add another unread mark").toHaveLength(1);
+  expect(mounted!.changes().since.acts).toBe(1);
+
+  visibility?.(true);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  expect(mounted!.readFiles.has(peerFile.name)).toBe(true);
+  expect(document.querySelectorAll(".minimap-tick")).toHaveLength(0);
+  mounted!.destroy();
+});
