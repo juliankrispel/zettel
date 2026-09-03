@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { Editor } from "@zettel/editor";
+import { doc } from "@zettel/model";
+import { afterEach, expect, test, vi } from "vitest";
+import type { EditorMount } from "../editor-mount-contract.ts";
+import type { EditorMountSession } from "../editor-mount.ts";
+import { registeredSurfaceCount, resetSurfaceRegistry } from "../surfaces.ts";
+import { withShellToolbar } from "./toolbar.ts";
+
+const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/toolbar.css"), "utf8");
+
+const rect = (left: number, top: number, width: number, height: number): DOMRect => ({
+  left, top, width, height,
+  right: left + width,
+  bottom: top + height,
+  x: left,
+  y: top,
+  toJSON: () => ({}),
+} as DOMRect);
+
+const selectText = (host: HTMLElement): void => {
+  host.textContent = "Selected words";
+  const range = document.createRange();
+  range.setStart(host.firstChild!, 0);
+  range.setEnd(host.firstChild!, 8);
+  Object.defineProperty(range, "getBoundingClientRect", { value: () => rect(200, 100, 80, 16) });
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+};
+
+afterEach(() => {
+  window.getSelection()?.removeAllRanges();
+  document.body.replaceChildren();
+  resetSurfaceRegistry();
+});
+
+test("the shell adapter mounts the existing format/link toolbar and tears it down with the editor", () => {
+  let selection: { from: number; to: number } | null = { from: 0, to: 8 };
+  const destroy = vi.fn();
+  const editor = {
+    selectionOffsets: () => selection,
+    bold: vi.fn(),
+    destroy,
+  } as unknown as Editor;
+  const mount = vi.fn<EditorMount>(() => editor);
+  const createMount = vi.fn((_session: EditorMountSession): EditorMount => mount);
+  const wrapped = withShellToolbar(createMount);
+  const host = document.createElement("div");
+  document.body.append(host);
+
+  const mounted = wrapped({ agent: "agent/toolbar-test", shelf: () => null })(doc(), host, {
+    onCommit: vi.fn(),
+    onPassageArrival: vi.fn(),
+    onRefusal: vi.fn(),
+  });
+
+  expect(createMount).toHaveBeenCalledOnce();
+  expect(mount).toHaveBeenCalledOnce();
+  expect(registeredSurfaceCount()).toBe(1);
+  expect(document.querySelector(".floating-toolbar-shell")?.parentElement).toBe(document.body);
+
+  selectText(host);
+  host.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  const toolbar = document.querySelector<HTMLElement>(".floating-toolbar")!;
+  expect(toolbar.classList.contains("is-open")).toBe(true);
+  expect(toolbar.querySelector("[aria-label='Bold']")).not.toBeNull();
+  expect(toolbar.querySelector("[aria-label='Edit link']")).not.toBeNull();
+  expect(toolbar.querySelector("[aria-label='Comment on selection']")).toBeNull();
+
+  toolbar.querySelector<HTMLButtonElement>("[aria-label='Bold']")!.click();
+  expect(editor.bold).toHaveBeenCalledOnce();
+
+  selection = { from: 4, to: 4 };
+  window.getSelection()!.collapse(host.firstChild, 4);
+  host.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  expect(toolbar.classList.contains("is-open")).toBe(false);
+
+  mounted.destroy();
+  expect(destroy).toHaveBeenCalledOnce();
+  expect(document.querySelector(".floating-toolbar-shell")).toBeNull();
+  expect(registeredSurfaceCount()).toBe(0);
+});
+
+test("toolbar.css consumes the ruled tokens and pins the Paper button treatments", () => {
+  expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+  expect([...css.matchAll(/border-radius:\s*([^;]+);/g)].map((match) => match[1]!.trim()))
+    .toEqual(["var(--radius-control)", "var(--radius-control)", "var(--radius-control)"]);
+  expect([...css.matchAll(/font-family:\s*([^;]+);/g)].every((match) => match[1]!.trim().startsWith("var(")))
+    .toBe(true);
+  expect(css).toMatch(/\[data-toolbar-treatment="accept"\][^{]*\{[^}]*border-color:\s*var\(--action\);[^}]*background:\s*var\(--action\);[^}]*color:\s*var\(--action-ink\);/s);
+  expect(css).toMatch(/\[data-toolbar-treatment="reject"\][^{]*\{[^}]*border-color:\s*var\(--action\);[^}]*border-radius:\s*var\(--radius-control\);[^}]*background:\s*transparent;[^}]*color:\s*var\(--action\);/s);
+  expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[^{]*\{[^}]*\.floating-toolbar[^}]*transition:\s*none;[^}]*transform:\s*none;/s);
+});
