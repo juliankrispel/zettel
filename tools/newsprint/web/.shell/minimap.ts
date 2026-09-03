@@ -133,6 +133,7 @@ export const mountMinimap = async (
   let currentChanges = changesView(changesLedger(arrivals, client.files(), client), ledger.readFiles, null);
   let frame = 0;
   let scrollFrame = 0;
+  let settleTimer = 0;
 
   const closePanel = (): void => {
     panel.hidden = true;
@@ -220,10 +221,15 @@ export const mountMinimap = async (
     const height = documentHeight(doc, win);
     const railHeight = rail.clientHeight || rail.getBoundingClientRect().height;
     const max = Math.max(0, height - win.innerHeight);
-    const bandHeight = railHeight * win.innerHeight / height;
-    const top = max === 0 ? 0 : win.scrollY / max * Math.max(0, railHeight - bandHeight);
-    band.style.height = `${bandHeight}px`;
-    band.style.top = `${top}px`;
+    band.hidden = max === 0;
+    if (max === 0) {
+      band.style.removeProperty("height");
+      band.style.removeProperty("top");
+    } else {
+      const bandHeight = railHeight * win.innerHeight / height;
+      band.style.height = `${bandHeight}px`;
+      band.style.top = `${win.scrollY / max * (railHeight - bandHeight)}px`;
+    }
     host.setAttribute("aria-valuemin", "0");
     host.setAttribute("aria-valuemax", String(Math.round(max)));
     host.setAttribute("aria-valuenow", String(Math.round(Math.max(0, Math.min(max, win.scrollY)))));
@@ -295,12 +301,17 @@ export const mountMinimap = async (
     }
     for (const cluster of clusterDots(threadTargets.map((target) => ({ ...target, top: scale(target.top) })))) {
       const yours = cluster.items.some(({ element }) => element.dataset["threadTurn"] === "yours");
+      const spread = cluster.items.length === 3;
       const button = buttonFor(
-        `minimap-mark minimap-thread${cluster.items.length > 1 ? " is-cluster" : ""}${yours ? " is-yours" : ""}`,
+        `minimap-mark minimap-thread${cluster.items.length > 1 ? " is-cluster" : ""}${spread ? " is-spread" : ""}${yours ? " is-yours" : ""}`,
         cluster.top,
         cluster.items.length > 1 ? `${cluster.items.length} conversations` : cluster.items[0]!.label,
         cluster.items,
       );
+      if (spread) for (const item of cluster.items) {
+        const dot = make(doc, "span", `minimap-thread-dot${item.element.dataset["threadTurn"] === "yours" ? " is-yours" : ""}`);
+        button.append(dot);
+      }
       threadLayer.append(button);
     }
 
@@ -331,7 +342,7 @@ export const mountMinimap = async (
       };
       register(target);
       const button = buttonFor("minimap-mark minimap-tick", scale(top), label, [target]);
-      button.style.setProperty("--minimap-tick-depth", String(Math.min(3, item.acts.length)));
+      button.style.setProperty("--minimap-tick-depth", String(Math.min(4, item.acts.length)));
       inkLayer.append(button);
       readTracker.watch(item.element, item.files);
     }
@@ -351,6 +362,12 @@ export const mountMinimap = async (
     frame = win.requestAnimationFrame(() => { frame = 0; paint(); });
   };
   const scheduleScroll = (): void => {
+    host.classList.add("is-scrolling");
+    if (settleTimer !== 0) win.clearTimeout(settleTimer);
+    settleTimer = win.setTimeout(() => {
+      settleTimer = 0;
+      host.classList.remove("is-scrolling");
+    }, 160);
     if (scrollFrame !== 0) return;
     scrollFrame = win.requestAnimationFrame(() => { scrollFrame = 0; updateScrollbar(); });
   };
@@ -367,22 +384,27 @@ export const mountMinimap = async (
     event.preventDefault();
     scheduleScroll();
   };
+  let dragging = false;
   let dragY = 0;
   let dragScroll = 0;
   const onPointerDown = (event: PointerEvent): void => {
+    const rect = band.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return;
+    dragging = true;
     dragY = event.clientY;
     dragScroll = win.scrollY;
-    band.setPointerCapture?.(event.pointerId);
     event.preventDefault();
   };
   const onPointerMove = (event: PointerEvent): void => {
-    if (!band.hasPointerCapture?.(event.pointerId)) return;
+    if (!dragging) return;
     const railHeight = rail.clientHeight || rail.getBoundingClientRect().height;
     const max = Math.max(0, documentHeight(doc, win) - win.innerHeight);
     const travel = Math.max(1, railHeight - band.getBoundingClientRect().height);
     win.scrollTo({ top: dragScroll + (event.clientY - dragY) / travel * max });
   };
-  const onPointerUp = (event: PointerEvent): void => band.releasePointerCapture?.(event.pointerId);
+  const onPointerUp = (): void => {
+    dragging = false;
+  };
   const showFromEvent = (event: Event): void => {
     const button = (event.target as Element | null)?.closest<HTMLElement>("[data-minimap-mark]");
     if (button === null || !host.contains(button)) return;
@@ -394,13 +416,13 @@ export const mountMinimap = async (
   });
 
   host.addEventListener("keydown", onKey);
-  band.addEventListener("pointerdown", onPointerDown);
-  band.addEventListener("pointermove", onPointerMove);
-  band.addEventListener("pointerup", onPointerUp);
+  rail.addEventListener("pointerdown", onPointerDown);
   host.addEventListener("pointerover", showFromEvent);
   host.addEventListener("pointerleave", closePanel);
   host.addEventListener("focusin", showFromEvent);
   host.addEventListener("focusout", onFocusOut);
+  win.addEventListener("pointermove", onPointerMove);
+  win.addEventListener("pointerup", onPointerUp);
   win.addEventListener("scroll", scheduleScroll, { passive: true });
   win.addEventListener("resize", schedule);
   const mutation = new MutationObserver(schedule);
@@ -416,8 +438,11 @@ export const mountMinimap = async (
     destroy() {
       if (frame !== 0) win.cancelAnimationFrame(frame);
       if (scrollFrame !== 0) win.cancelAnimationFrame(scrollFrame);
+      if (settleTimer !== 0) win.clearTimeout(settleTimer);
       mutation.disconnect();
       resize?.disconnect();
+      win.removeEventListener("pointermove", onPointerMove);
+      win.removeEventListener("pointerup", onPointerUp);
       win.removeEventListener("scroll", scheduleScroll);
       win.removeEventListener("resize", schedule);
       doc.documentElement.classList.remove("has-minimap");

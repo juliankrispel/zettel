@@ -346,7 +346,7 @@ test("minimap.css owns three token-only ink layers and conditional scrollbar rep
   expect(minimapCss).toMatch(/\.minimap-ink/);
   expect(rule(".minimap-heading", minimapCss)).toContain("width: 26px");
   expect(rule('.minimap-heading[data-level="2"]', minimapCss)).toContain("width: 18px");
-  expect(rule('.minimap-heading[data-level="3"]', minimapCss)).toContain("width: 10px");
+  expect(rule('.minimap-heading[data-level="3"]', minimapCss)).toContain("width: 18px");
   expect(minimapCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
 });
 

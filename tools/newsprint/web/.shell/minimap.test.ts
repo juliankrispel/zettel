@@ -49,7 +49,7 @@ const setup = (): void => {
   const getRect = HTMLElement.prototype.getBoundingClientRect;
   HTMLElement.prototype.getBoundingClientRect = function () {
     if (this.classList.contains("minimap-rail")) return rect(0, 600, 44);
-    if (this.classList.contains("minimap-viewport")) return rect(0, Number.parseFloat(this.style.height) || 120, 40);
+    if (this.classList.contains("minimap-viewport")) return rect(0, Number.parseFloat(this.style.height) || 120, 56);
     return rect(Number((this as HTMLElement).dataset["top"] ?? 0));
   };
   restoreRect = () => { HTMLElement.prototype.getBoundingClientRect = getRect; };
@@ -103,6 +103,8 @@ test("clusterDots transitively merges overlapping conversation glyphs", () => {
 
 test("four headings replace the native scrollbar with one proportional, keyboard-operable rail", async () => {
   addDocument([305, 312]);
+  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 200 });
+  Object.defineProperty(document.body, "scrollHeight", { configurable: true, value: 200 });
   const mounted = await mountMinimap({ client: new Client("reader", base) }, {
     document,
     indexedDB: null,
@@ -116,12 +118,24 @@ test("four headings replace the native scrollbar with one proportional, keyboard
   expect(document.documentElement.classList.contains("has-minimap")).toBe(true);
   expect(host.querySelectorAll(".minimap-layer")).toHaveLength(3);
   expect([...host.querySelectorAll<HTMLElement>(".minimap-heading")].map((el) => el.style.top))
+    .toEqual(["300px", "600px", "600px", "600px"]);
+  expect(host.querySelector<HTMLElement>(".minimap-viewport")!.hidden).toBe(true);
+  expect(rail.getAttribute("aria-valuetext")).toBe("Entire document visible");
+
+  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 1_000 });
+  Object.defineProperty(document.body, "scrollHeight", { configurable: true, value: 1_000 });
+  mounted!.refresh();
+  expect([...host.querySelectorAll<HTMLElement>(".minimap-heading")].map((el) => el.style.top))
     .toEqual(["60px", "180px", "300px", "420px"]);
+  expect(host.querySelector<HTMLElement>(".minimap-viewport")!.hidden).toBe(false);
   expect(host.querySelector<HTMLElement>(".minimap-viewport")!.style.height).toBe("120px");
   expect(rail.getAttribute("aria-valuemax")).toBe("800");
 
   rail.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
   expect(scrollY).toBe(800);
+  expect(host.classList.contains("is-scrolling")).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 170));
+  expect(host.classList.contains("is-scrolling")).toBe(false);
   rail.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
   expect(scrollY).toBe(0);
 
@@ -143,6 +157,20 @@ test("four headings replace the native scrollbar with one proportional, keyboard
   mounted!.refresh();
   expect(host.hidden).toBe(true);
   expect(document.documentElement.classList.contains("has-minimap")).toBe(false);
+  mounted!.destroy();
+});
+
+test("three crowded conversations retain the anatomy's individual-dot spread", async () => {
+  addDocument([305, 306, 307]);
+  const mounted = await mountMinimap({ client: new Client("reader", base) }, {
+    document,
+    indexedDB: null,
+    record: "/r",
+    observe: () => () => {},
+  });
+
+  const spread = document.querySelector(".minimap-thread.is-cluster.is-spread")!;
+  expect(spread.querySelectorAll(".minimap-thread-dot")).toHaveLength(3);
   mounted!.destroy();
 });
 
