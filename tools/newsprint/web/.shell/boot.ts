@@ -19,7 +19,6 @@ import { createReliablePoster } from "../reliable-post.ts";
 import { shelfFromEntries } from "../record-links.ts";
 import { createRemovedPassagePresenter } from "../removed-passage.ts";
 import { renderStatusNotice } from "../status-notice.tsx";
-import { contentsEntries } from "../table-of-contents.ts";
 import { installThemeControl } from "../theme.ts";
 
 export interface ShellEventSource {
@@ -32,8 +31,11 @@ export interface ShellBootOptions {
   readonly url?: URL;
   readonly fetch?: typeof fetch;
   readonly openEventSource?: (url: string) => ShellEventSource;
-  readonly history?: Pick<History, "length" | "back">;
+  readonly history?: Pick<History, "back">;
+  readonly sessionStorage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 }
+
+const BACK_KEY = "newsprint:shell-record-hop";
 
 const asFiles = (txns: readonly { readonly name: string; readonly content: unknown }[]): TxnFile[] =>
   txns.map(({ name, content }) => ({ name, json: JSON.stringify(content) }));
@@ -84,13 +86,20 @@ export const bootShell = async (
   const doFetch = opts.fetch ?? fetch;
   const refusal = page.getElementById("refusal")!;
   const connection = page.getElementById("connection")!;
+  const connectionState = page.getElementById("connection-state")!;
   const connectionText = page.getElementById("connection-text")!;
   const editorHost = page.getElementById("editor")!;
   const bootStatus = page.getElementById("boot-status")!;
   let noticeOwner: "connection" | "write" | "action" | null = null;
 
-  const setConnection = (state: "connecting" | "connected" | "failed", words: string): void => {
+  const setConnection = (state: "connecting" | "connected" | "degraded", words: string): void => {
     connection.dataset["state"] = state;
+    connectionState.textContent = state === "connecting" ? "Connecting" : state === "degraded" ? "Degraded" : "";
+    connection.querySelector("summary")!.setAttribute(
+      "aria-label",
+      state === "connecting" ? "Connecting to the record"
+        : state === "degraded" ? "Record connection degraded" : "Record connected",
+    );
     connectionText.textContent = words;
   };
   const showNotice = (
@@ -103,7 +112,7 @@ export const bootShell = async (
   };
   const refuse = (reason: string, label = "Could not open record"): void => {
     showNotice(reason, label, "connection");
-    setConnection("failed", reason);
+    setConnection("degraded", reason);
   };
 
   const seat = url.searchParams.get("as");
@@ -126,16 +135,25 @@ export const bootShell = async (
     return null;
   }
   const recordBase = recordUrl.toString();
+  const leaf = routedName.split("/").filter(Boolean).at(-1) ?? routedName;
+  const bareName = leaf.replace(/\.zettel$/i, "");
+  const displayName = bareName.length === 0 ? routedName
+    : `${bareName[0]!.toLocaleUpperCase()}${bareName.slice(1)}`;
 
-  page.getElementById("seat-value")!.textContent = seat;
-  page.querySelector<HTMLElement>(".seat-marker")!.dataset["seatKind"] = seat.includes("/") ? "agent" : "human";
-  page.getElementById("record-name")!.textContent = routedName;
+  page.getElementById("seat-value")!.textContent = Array.from(seat.trim())[0]?.toLocaleUpperCase() ?? "?";
+  page.getElementById("seat")!.setAttribute("aria-label", `Seat: ${seat}`);
+  page.getElementById("seat")!.setAttribute("title", seat);
+  page.getElementById("record-name")!.textContent = displayName;
   page.querySelector<HTMLElement>("#record-path-disclosure > summary")!
-    .setAttribute("aria-label", `Show path for ${routedName}`);
+    .setAttribute("aria-label", `Show path for ${displayName}`);
   setConnection("connecting", "Connecting to the record.");
 
   const win = page.defaultView;
   const shellHistory = opts.history ?? win?.history;
+  let shellStorage = opts.sessionStorage;
+  if (shellStorage === undefined) {
+    try { shellStorage = win?.sessionStorage; } catch {}
+  }
   const receipt = page.getElementById("birth-receipt")!;
   const receiptKey = `newsprint:birth-receipt:${routedName}`;
   try {
@@ -198,7 +216,7 @@ export const bootShell = async (
         "Not saving",
         "write",
       );
-      setConnection("failed", reason);
+      setConnection("degraded", reason);
     },
     onHealthy: () => {
       if (!writeFailure) return;
@@ -230,18 +248,11 @@ export const bootShell = async (
       return typeof editorHost.scrollIntoView === "function" ? editorHost : null;
     },
   });
-  const repaintName = (): void => {
-    const title = contentsEntries(editorHost).find((entry) => entry.level === 1)?.title ?? routedName;
-    page.getElementById("record-name")!.textContent = title;
-    page.querySelector<HTMLElement>("#record-path-disclosure > summary")!
-      .setAttribute("aria-label", `Show path for ${title}`);
-  };
   const mount = createMount({
     agent: seat,
     alloc: seatAllocator(seat, files.map((file) => file.name)),
     shelf: () => documents.error === undefined ? shelfFromEntries(documents.docs) : null,
     onSkip: skips.sink,
-    onRepaint: repaintName,
   });
   try {
     editor = mount(client.doc, editorHost, {
@@ -271,8 +282,6 @@ export const bootShell = async (
     theme?.destroy();
     return null;
   }
-  repaintName();
-
   const live = createLiveSync({ editor, client, scheduler });
   const onCompositionStart = (): void => { scheduler.setComposing(true); };
   const onCompositionEnd = (): void => {
@@ -287,9 +296,32 @@ export const bootShell = async (
   regionSkip.addEventListener("click", onRegionSkip);
 
   const back = page.getElementById("go-back") as HTMLButtonElement;
-  back.hidden = (shellHistory?.length ?? 1) <= 1;
+  let arrivedFromRecord = false;
+  try {
+    const raw = shellStorage?.getItem(BACK_KEY);
+    shellStorage?.removeItem(BACK_KEY);
+    if (raw !== null && raw !== undefined) {
+      const hop = JSON.parse(raw) as { from?: unknown; to?: unknown };
+      const here = `${url.origin}${url.pathname}`;
+      arrivedFromRecord = typeof hop.from === "string" && hop.from !== here && hop.to === here;
+    }
+  } catch {}
+  back.hidden = !arrivedFromRecord;
   const onBack = (): void => { shellHistory?.back(); };
   back.addEventListener("click", onBack);
+  const onRecordHop = (event: Event): void => {
+    const click = event as MouseEvent;
+    if (click.button !== 0 || click.altKey || click.ctrlKey || click.metaKey || click.shiftKey) return;
+    const target = event.target as Element | null;
+    const anchor = target?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (anchor === null || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self")) return;
+    const destination = new URL(anchor.href, url);
+    const from = `${url.origin}${url.pathname}`;
+    const to = `${destination.origin}${destination.pathname}`;
+    if (destination.origin !== url.origin || !destination.pathname.endsWith("/.shell/") || from === to) return;
+    try { shellStorage?.setItem(BACK_KEY, JSON.stringify({ from, to })); } catch {}
+  };
+  page.addEventListener("click", onRecordHop, true);
 
   const refresh = async (): Promise<void> => {
     try {
@@ -349,6 +381,7 @@ export const bootShell = async (
       editorHost.removeEventListener("compositionend", onCompositionEnd);
       regionSkip.removeEventListener("click", onRegionSkip);
       back.removeEventListener("click", onBack);
+      page.removeEventListener("click", onRecordHop, true);
       page.getElementById("birth-receipt-dismiss")!.removeEventListener("click", dismissReceipt);
       removeKeyboardNavigation();
       removedPassage.destroy();

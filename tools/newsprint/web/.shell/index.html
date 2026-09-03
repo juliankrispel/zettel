@@ -48,18 +48,21 @@
           </summary>
           <p id="record-path">Path unavailable.</p>
         </details>
-        <details id="connection" data-audit-row="6">
-          <summary aria-label="Connection status"><span aria-hidden="true">●</span></summary>
+        <details id="connection" data-state="connecting" data-audit-row="6">
+          <summary aria-label="Connecting to the record"><span id="connection-state">Connecting</span></summary>
           <p id="connection-text">Connecting to the record.</p>
         </details>
       </div>
 
       <div id="presence-host" class="integration-host" hidden></div>
       <div id="changes-host" class="integration-host" hidden></div>
-      <div id="comments-host" class="integration-host" hidden></div>
       <div id="obligations-host" class="integration-host" hidden></div>
 
       <div class="masthead-controls">
+        <span id="seat" data-seat data-audit-row="14" aria-label="Seat required" title="Seat required">
+          <span id="seat-value" aria-hidden="true">?</span>
+        </span>
+        <div id="comments-host" class="integration-host" hidden></div>
         <details id="settings" data-audit-row="12">
           <summary aria-label="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -70,10 +73,6 @@
           </summary>
           <span id="theme-control-host"></span>
         </details>
-        <span id="seat" data-seat data-audit-row="14">
-          <span class="seat-marker" aria-hidden="true"></span>
-          <span id="seat-value">Seat required</span>
-        </span>
       </div>
     </header>
 

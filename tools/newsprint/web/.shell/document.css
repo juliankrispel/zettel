@@ -1,11 +1,15 @@
 #document-region {
-  width: min(calc(100% - 2rem), var(--measure-doc));
+  width: min(
+    calc(100% - 2rem),
+    calc(var(--measure-doc) + var(--gap-columns) + var(--measure-margin))
+  );
   min-height: calc(100vh - var(--masthead-h));
   margin: 0 auto;
   padding: clamp(1.5rem, 5vw, 4rem) 0 12vh;
 }
 
 #editor {
+  width: min(100%, var(--measure-doc));
   min-height: 60vh;
   outline: none;
   font-variant-numeric: oldstyle-nums;
