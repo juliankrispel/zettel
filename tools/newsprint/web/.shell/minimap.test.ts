@@ -111,7 +111,7 @@ test("four headings replace the native scrollbar with one proportional, keyboard
   });
 
   const host = document.getElementById("minimap")!;
-  const rail = host.querySelector<HTMLElement>('[role="scrollbar"]')!;
+  const rail = host;
   expect(host.hidden).toBe(false);
   expect(document.documentElement.classList.contains("has-minimap")).toBe(true);
   expect(host.querySelectorAll(".minimap-layer")).toHaveLength(3);
@@ -129,6 +129,12 @@ test("four headings replace the native scrollbar with one proportional, keyboard
   cluster.dispatchEvent(new Event("pointerover", { bubbles: true }));
   expect(host.querySelector(".minimap-panel")?.hasAttribute("hidden")).toBe(false);
   expect(host.querySelectorAll(".minimap-panel-target")).toHaveLength(2);
+  const panelCopy = [
+    host.querySelector(".minimap-panel")?.textContent,
+    ...[...host.querySelectorAll("[aria-label]")].map((element) => element.getAttribute("aria-label")),
+  ].join(" ");
+  expect(panelCopy).toMatch(/Conversation on “[^”]+” — waiting on you/);
+  expect(panelCopy).not.toMatch(/your turn|needs you|awaits/i);
   expect(document.body.classList.contains("is-minimap-hover")).toBe(true);
   host.dispatchEvent(new Event("pointerleave"));
   expect(document.body.classList.contains("is-minimap-hover")).toBe(false);
@@ -155,7 +161,14 @@ test("peer ink shares the changes read-set, while the reader's own arrival stays
 
   const peer = new Client("peer", base);
   const peerFile = peer.insertText(2, "x", "test/peer", 900);
+  const fourth = document.querySelector<HTMLElement>("h2[data-z='seed:14']")!;
+  fourth.remove();
   client.integrate([peerFile]);
+  mounted!.refresh();
+  expect(document.getElementById("minimap")!.hidden).toBe(true);
+  expect(mounted!.changes().since.acts, "the shared changes state does not depend on rail visibility").toBe(1);
+
+  document.getElementById("editor")!.append(fourth);
   mounted!.refresh();
   expect(document.querySelectorAll(".minimap-tick")).toHaveLength(1);
   expect(mounted!.changes().since.acts).toBe(1);

@@ -13,10 +13,11 @@ html.has-minimap body::-webkit-scrollbar {
   z-index: 3;
   top: calc(var(--masthead-h) + 1.5rem);
   bottom: 1.5rem;
-  left: 50%;
-  width: min(calc(100% - 1rem), calc(var(--measure-doc) + 8rem));
+  left: max(0px, calc(
+    50% - (var(--measure-doc) + var(--gap-columns) + var(--measure-margin)) / 2 - 4rem
+  ));
+  width: min(344px, 100%);
   pointer-events: none;
-  transform: translateX(-50%);
 }
 
 .minimap-rail {
@@ -27,12 +28,14 @@ html.has-minimap body::-webkit-scrollbar {
   pointer-events: auto;
 }
 
-.minimap-rail:focus-visible {
+#minimap:focus-visible .minimap-rail {
   outline: 1px solid var(--action);
   outline-offset: 3px;
 }
 
-.minimap-layer,
+.minimap-headings,
+.minimap-threads,
+.minimap-ink,
 .minimap-viewport {
   position: absolute;
   inset: 0;
@@ -79,7 +82,7 @@ html.has-minimap body::-webkit-scrollbar {
 }
 
 .minimap-heading[data-level="3"] {
-  width: 12px;
+  width: 10px;
   height: 2px;
   background: var(--ink-muted);
 }
@@ -107,7 +110,7 @@ html.has-minimap body::-webkit-scrollbar {
   left: auto;
   width: 3px;
   height: calc(10px + var(--minimap-tick-depth) * 2px);
-  background: var(--action);
+  background: var(--obligation);
 }
 
 .minimap-mark:hover,
@@ -173,7 +176,7 @@ html.has-minimap body::-webkit-scrollbar {
 }
 
 .minimap-panel-ink::before {
-  color: var(--action);
+  color: var(--obligation);
   content: "│ ";
 }
 

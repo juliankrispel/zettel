@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.71.4
+
+- The new shell now replaces its native scrollbar with a proportional minimap for documents with
+  at least four headings: heading strokes, clustered conversation dots and browser-local new-ink
+  ticks share one rail and a transient hover panel. Short documents keep the native scrollbar.
+
 ## 0.71.3
 
 - The new shell now opens its formatting and link toolbar only for a live text selection, with no

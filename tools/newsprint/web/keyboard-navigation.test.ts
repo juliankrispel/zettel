@@ -31,6 +31,11 @@ const scene = () => {
   // jsdom does not implement contenteditable's native tabIndex/focusability; Chromium does.
   editor.tabIndex = 0;
 
+  const minimap = document.createElement("aside");
+  minimap.id = "minimap";
+  minimap.tabIndex = 0;
+  minimap.hidden = true;
+
   const toolbar = document.createElement("div");
   toolbar.className = "floating-toolbar is-open";
   const tool = document.createElement("button");
@@ -49,9 +54,20 @@ const scene = () => {
   separator.tabIndex = 0;
   separator.setAttribute("role", "separator");
 
-  document.body.append(masthead, editor, toolbar, pane, separator);
-  return { chrome, editor, toolbar, tool, pane, paneAction, separator };
+  document.body.append(masthead, minimap, editor, toolbar, pane, separator);
+  return { chrome, minimap, editor, toolbar, tool, pane, paneAction, separator };
 };
+
+test("the visible minimap is the F6 stop immediately before the document", () => {
+  const s = scene();
+  s.toolbar.classList.remove("is-open");
+  s.pane.classList.remove("is-open");
+  s.minimap.hidden = false;
+
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "minimap", "editor"]);
+  s.minimap.hidden = true;
+  expect(keyboardRegions(document).map(({ root }) => root.id)).toEqual(["masthead", "editor"]);
+});
 
 test("F6 and Shift+F6 cycle every available major region while Tab remains the editor's", () => {
   const s = scene();

@@ -101,11 +101,11 @@ export const mountMinimap = async (
 
   host.replaceChildren();
   const rail = make(doc, "div", "minimap-rail");
-  rail.setAttribute("role", "scrollbar");
-  rail.setAttribute("aria-orientation", "vertical");
-  rail.setAttribute("aria-controls", "document-region");
-  rail.setAttribute("aria-label", "Document minimap");
-  rail.tabIndex = 0;
+  host.setAttribute("role", "scrollbar");
+  host.setAttribute("aria-orientation", "vertical");
+  host.setAttribute("aria-controls", "document-region");
+  host.setAttribute("aria-label", "Document minimap");
+  host.tabIndex = 0;
   const headingLayer = make(doc, "div", "minimap-layer minimap-headings");
   const threadLayer = make(doc, "div", "minimap-layer minimap-threads");
   const inkLayer = make(doc, "div", "minimap-layer minimap-ink");
@@ -132,6 +132,7 @@ export const mountMinimap = async (
   const marks = new Map<HTMLElement, readonly Target[]>();
   let currentChanges = changesView(changesLedger(arrivals, client.files(), client), ledger.readFiles, null);
   let frame = 0;
+  let scrollFrame = 0;
 
   const closePanel = (): void => {
     panel.hidden = true;
@@ -141,23 +142,33 @@ export const mountMinimap = async (
   const navigate = (target: Target): void => {
     target.element.scrollIntoView({ block: "center" });
     if (target.kind === "thread") target.element.click();
+    if (target.kind === "heading") target.element.tabIndex = -1;
     target.element.focus({ preventScroll: true });
   };
 
   const showPanel = (targets: readonly Target[], at: number): void => {
-    const section = targets[0]?.section;
-    if (section === undefined) return;
-    const title = make(doc, "h2", "minimap-panel-title");
-    title.textContent = section;
-    const list = make(doc, "div", "minimap-panel-list");
+    if (targets.length === 0) return;
+    const groups = new Map<string, Target[]>();
     for (const target of targets) {
-      const button = make(doc, "button", `minimap-panel-target minimap-panel-${target.kind}`);
-      button.type = "button";
-      button.textContent = target.label;
-      button.addEventListener("click", () => navigate(target));
-      list.append(button);
+      const group = groups.get(target.section) ?? [];
+      group.push(target);
+      groups.set(target.section, group);
     }
-    panel.replaceChildren(title, list);
+    const contents: HTMLElement[] = [];
+    for (const [section, group] of groups) {
+      const title = make(doc, "h2", "minimap-panel-title");
+      title.textContent = section;
+      const list = make(doc, "div", "minimap-panel-list");
+      for (const target of group) {
+        const button = make(doc, "button", `minimap-panel-target minimap-panel-${target.kind}`);
+        button.type = "button";
+        button.textContent = target.label;
+        button.addEventListener("click", () => navigate(target));
+        list.append(button);
+      }
+      contents.push(title, list);
+    }
+    panel.replaceChildren(...contents);
     panel.hidden = false;
     panel.style.setProperty("--minimap-panel-top", `${Math.max(0, Math.min(at, rail.clientHeight - panel.offsetHeight))}px`);
     doc.body.classList.add("is-minimap-hover");
@@ -179,7 +190,7 @@ export const mountMinimap = async (
       if (targets.length === 1) navigate(targets[0]!);
       else {
         // Slice 3c replaces this transient list with the margin's filtered-pane door.
-        showPanel(targets, top);
+        showPanel(marks.get(button) ?? targets, top);
       }
     });
     return button;
@@ -204,8 +215,24 @@ export const mountMinimap = async (
     }
   };
 
+  const updateScrollbar = (): void => {
+    if (host.hidden) return;
+    const height = documentHeight(doc, win);
+    const railHeight = rail.clientHeight || rail.getBoundingClientRect().height;
+    const max = Math.max(0, height - win.innerHeight);
+    const bandHeight = railHeight * win.innerHeight / height;
+    const top = max === 0 ? 0 : win.scrollY / max * Math.max(0, railHeight - bandHeight);
+    band.style.height = `${bandHeight}px`;
+    band.style.top = `${top}px`;
+    host.setAttribute("aria-valuemin", "0");
+    host.setAttribute("aria-valuemax", String(Math.round(max)));
+    host.setAttribute("aria-valuenow", String(Math.round(Math.max(0, Math.min(max, win.scrollY)))));
+    host.setAttribute("aria-valuetext", max === 0 ? "Entire document visible" : `${Math.round(win.scrollY / max * 100)}% through document`);
+  };
+
   const paint = (): void => {
     syncArrivals();
+    currentChanges = changesView(changesLedger(arrivals, client.files(), client), ledger.readFiles, null);
     marks.clear();
     headingLayer.replaceChildren();
     threadLayer.replaceChildren();
@@ -254,9 +281,11 @@ export const mountMinimap = async (
       if (handle === null || threadHandles.has(handle) || !visible(element)) continue;
       threadHandles.add(handle);
       const top = docTop(element, win);
+      const passage = element.textContent?.replace(/\s+/g, " ").trim().slice(0, 60) || handle;
+      const yours = element.dataset["threadTurn"] === "yours";
       const target: Target = {
         element,
-        label: element.dataset["threadTurn"] === "yours" ? "Conversation · your turn" : "Conversation",
+        label: `Conversation on “${passage}”${yours ? " — waiting on you" : ""}`,
         section: nearestSection(top, headingTargets),
         kind: "thread",
         top,
@@ -275,7 +304,6 @@ export const mountMinimap = async (
       threadLayer.append(button);
     }
 
-    currentChanges = changesView(changesLedger(arrivals, client.files(), client), ledger.readFiles, null);
     const ink = new Map<string, { element: HTMLElement; files: string[]; acts: ChangeAct[] }>();
     for (const act of currentChanges.acts) {
       if (ledger.readFiles.has(act.file)) continue;
@@ -309,24 +337,22 @@ export const mountMinimap = async (
     }
 
     for (const [button, targets] of marks) {
-      if (!button.matches(".minimap-heading")) continue;
-      const heading = targets[0]!;
-      marks.set(button, sectionTargets.get(heading.section) ?? targets);
+      if (!button.matches(".minimap-heading, .minimap-thread.is-cluster")) continue;
+      const sections = new Set(targets.map(({ section }) => section));
+      const sectionMarks = [...sections].flatMap((section) => sectionTargets.get(section) ?? []);
+      marks.set(button, sectionMarks.length === 0 ? targets : sectionMarks);
     }
 
-    const max = Math.max(0, height - win.innerHeight);
-    const top = max === 0 ? 0 : win.scrollY / max * Math.max(0, railHeight - railHeight * win.innerHeight / height);
-    band.style.height = `${railHeight * win.innerHeight / height}px`;
-    band.style.top = `${top}px`;
-    rail.setAttribute("aria-valuemin", "0");
-    rail.setAttribute("aria-valuemax", String(Math.round(max)));
-    rail.setAttribute("aria-valuenow", String(Math.round(Math.max(0, Math.min(max, win.scrollY)))));
-    rail.setAttribute("aria-valuetext", max === 0 ? "Entire document visible" : `${Math.round(win.scrollY / max * 100)}% through document`);
+    updateScrollbar();
   };
 
   const schedule = (): void => {
     if (frame !== 0) return;
     frame = win.requestAnimationFrame(() => { frame = 0; paint(); });
+  };
+  const scheduleScroll = (): void => {
+    if (scrollFrame !== 0) return;
+    scrollFrame = win.requestAnimationFrame(() => { scrollFrame = 0; updateScrollbar(); });
   };
   const scrollBy = (amount: number): void => win.scrollTo({ top: Math.max(0, win.scrollY + amount) });
   const onKey = (event: KeyboardEvent): void => {
@@ -339,7 +365,7 @@ export const mountMinimap = async (
     else if (event.key === "End") win.scrollTo({ top: Math.max(0, documentHeight(doc, win) - win.innerHeight) });
     else return;
     event.preventDefault();
-    schedule();
+    scheduleScroll();
   };
   let dragY = 0;
   let dragScroll = 0;
@@ -363,9 +389,11 @@ export const mountMinimap = async (
     const targets = marks.get(button);
     if (targets !== undefined) showPanel(targets, Number.parseFloat(button.style.top));
   };
-  const onFocusOut = (): void => win.setTimeout(() => { if (!host.contains(doc.activeElement)) closePanel(); });
+  const onFocusOut = (): void => win.setTimeout(() => {
+    if (!host.contains(doc.activeElement) && !host.matches(":hover")) closePanel();
+  });
 
-  rail.addEventListener("keydown", onKey);
+  host.addEventListener("keydown", onKey);
   band.addEventListener("pointerdown", onPointerDown);
   band.addEventListener("pointermove", onPointerMove);
   band.addEventListener("pointerup", onPointerUp);
@@ -373,7 +401,7 @@ export const mountMinimap = async (
   host.addEventListener("pointerleave", closePanel);
   host.addEventListener("focusin", showFromEvent);
   host.addEventListener("focusout", onFocusOut);
-  win.addEventListener("scroll", schedule, { passive: true });
+  win.addEventListener("scroll", scheduleScroll, { passive: true });
   win.addEventListener("resize", schedule);
   const mutation = new MutationObserver(schedule);
   mutation.observe(editor, { childList: true, subtree: true, attributes: true });
@@ -387,9 +415,10 @@ export const mountMinimap = async (
     refresh: paint,
     destroy() {
       if (frame !== 0) win.cancelAnimationFrame(frame);
+      if (scrollFrame !== 0) win.cancelAnimationFrame(scrollFrame);
       mutation.disconnect();
       resize?.disconnect();
-      win.removeEventListener("scroll", schedule);
+      win.removeEventListener("scroll", scheduleScroll);
       win.removeEventListener("resize", schedule);
       doc.documentElement.classList.remove("has-minimap");
       doc.body.classList.remove("is-minimap-hover");
