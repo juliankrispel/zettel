@@ -74,6 +74,9 @@ const open = async (doFetch: typeof fetch = network()): Promise<HTMLDialogElemen
 
 test("the menu opens one native shelf, titles win, and waiting copy has one phrase", async () => {
   const trigger = document.getElementById("documents") as HTMLAnchorElement;
+  const style = document.createElement("style");
+  style.textContent = readFileSync(resolve(dir, "shelf.css"), "utf8");
+  document.head.append(style);
   const dialog = await open();
 
   expect(trigger.getAttribute("href")).toBe("/");
@@ -93,7 +96,13 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   const owed = dialog.querySelector<HTMLAnchorElement>('a[data-record="notes/owed"]')!;
   expect(owed.getAttribute("href")).toBe("/notes/owed/.shell/?as=cc%2Fshelf");
   expect(dialog.querySelector('[data-record="notes/current"]')?.tagName).toBe("SPAN");
-  expect(dialog.querySelector('[data-record="notes/current"]')?.textContent).toContain("open now");
+  const currentMeta = dialog.querySelector<HTMLElement>('.shelf-results [data-record="notes/current"] .shelf-record-current');
+  expect(currentMeta?.textContent).toBe("open now");
+  expect(getComputedStyle(currentMeta!).justifySelf).toBe("end");
+  const owedMeta = dialog.querySelector<HTMLElement>('.shelf-results [data-record="notes/owed"] .shelf-record-waiting');
+  expect(owedMeta?.textContent).toBe("2 waiting on you");
+  expect(getComputedStyle(owedMeta!).justifySelf).toBe("end");
+  expect(getComputedStyle(dialog).width).toBe("480px");
 
   const find = dialog.querySelector<HTMLInputElement>("#shelf-find")!;
   find.value = "waiting work";
