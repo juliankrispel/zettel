@@ -18,6 +18,15 @@ const mentionedIn = (record: string, names: readonly string[]): string[] =>
     mentionedSeats(JSON.parse(readFileSync(join(record, "txns", name), "utf8")))))]
     .sort();
 
+const runLedger = (home: string): { readonly seat: string; readonly thread: string }[] => {
+  try {
+    return readFileSync(join(home, "state", "zettel", "agent-runs.jsonl"), "utf8")
+      .trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+};
+
 test("the shell mention menu is a real staff-backed promise ledger for Compose and Reply", async ({ page }) => {
   const session = await startSession({ prefix: "shell-mention-menu-e2e-", seat: "agent" });
   try {
@@ -100,6 +109,9 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     await margin.locator(".margin-compose-form .margin-send").click();
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeChosen.size);
     expect(mentionedIn(session.rec, addedTxns(session.rec, beforeChosen))).toEqual(["runner/zulu"]);
+    await expect.poll(() => runLedger(session.home)).toEqual([
+      expect.objectContaining({ seat: "runner/zulu" }),
+    ]);
 
     await page.reload();
     await waitUntilReady(page);
@@ -112,6 +124,7 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     await margin.locator(".margin-compose-form .margin-send").click();
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeManual.size);
     expect(mentionedIn(session.rec, addedTxns(session.rec, beforeManual))).toEqual([]);
+    expect(runLedger(session.home)).toHaveLength(1);
 
     await page.reload();
     await waitUntilReady(page);
@@ -127,6 +140,10 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     await margin.locator(".margin-reply-form .margin-send").click();
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeReply.size);
     expect(mentionedIn(session.rec, addedTxns(session.rec, beforeReply))).toEqual(["runner/zulu"]);
+    await expect.poll(() => runLedger(session.home)).toEqual([
+      expect.objectContaining({ seat: "runner/zulu" }),
+      expect.objectContaining({ seat: "runner/zulu", thread: humanThread }),
+    ]);
   } finally {
     await session.stop();
   }

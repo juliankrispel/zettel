@@ -224,7 +224,8 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // config that goes bad mid-run must not crash the doorbell, only keep serving the last table
   // that parsed. `readRunnersChecked({ configDir: opts.configDir }, env)` treats an ABSENT file as
   // `{kind:"ok", entries:[]}` (runners-config.ts) -- a host with no runners configured boots fine
-  // and simply never dispatches, which `dispatchLanded` below short-circuits on cheaply.
+  // and simply never dispatches. `dispatchLanded` still reads each mention so its no-runner
+  // decision is visible in the terminal rather than indistinguishable from a dead consumer.
   const bootRunners = readRunnersChecked({ configDir: opts.configDir }, env);
   if (bootRunners.kind === "unreadable") {
     throw new Error(`serve: ${bootRunners.reason} Nothing was started.`);
@@ -522,19 +523,34 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   // failure never rolls back the write that summoned it: this consumer runs only after landing.
   const dispatchLanded = (dir: string, files: readonly string[]): void => {
     const runners = runnersNow();
-    if (runners.length === 0) return; // no runners configured -- nothing could ever match
     const binding = bindingForDir(dir);
     const { baseJson, txns } = readDir(dir);
     const recordId = binding?.recordId ?? recordIdOf(txns); // null on an unsigned record
     const record = recordNameFor(dir);
     const cls = classifyRecord(txns);
     const doc = loadDoc(baseJson, txns);
+    const report = (
+      name: string,
+      mentioned: readonly string[],
+      dispatches: readonly string[],
+      refusals: readonly { readonly seat: string; readonly reason: string }[],
+      error?: string,
+    ): void => log(
+      `dispatch: ${name} mentioned=${JSON.stringify(mentioned)} dispatches=${JSON.stringify(dispatches)} ` +
+      `refusals=${JSON.stringify(refusals)}${error === undefined ? "" : ` error=${JSON.stringify(error)}`}`,
+    );
     for (const name of files) {
       const source = txns.find((txn) => txn.name === name);
-      if (source === undefined) continue;
+      if (source === undefined) {
+        report(name, [], [], [], "landed file not found");
+        continue;
+      }
       let env0: unknown;
       try { env0 = JSON.parse(source.json); }
-      catch { continue; }
+      catch {
+        report(name, [], [], [], "malformed transaction");
+        continue;
+      }
       const { thread } = wakeContextFromFile(dir, name, doc);
       const ctx = {
         recordId, record, file: name, thread,
@@ -542,7 +558,14 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         granted: (seat: string): boolean => cls.kind === "signed" && (cls.authorized.get(seat)?.length ?? 0) > 0,
         runners,
       };
-      for (const dispatch of decideDispatch(env0, ctx)) {
+      const decision = decideDispatch(env0, ctx);
+      report(
+        name,
+        decision.mentioned,
+        decision.dispatches.map(({ wake }) => wake.seat),
+        decision.refusals,
+      );
+      for (const dispatch of decision.dispatches) {
         supervisor.summon(dispatch.runner, { ...dispatch.wake, dir, thread: dispatch.thread });
       }
     }

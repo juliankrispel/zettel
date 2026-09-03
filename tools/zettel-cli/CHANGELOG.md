@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.77.0
+
+- `zettel serve` now prints one dispatch decision line for every landed transaction file, naming
+  structural mentions, dispatches, and exact refusal reasons (`no thread`, `author-skip`,
+  `no runner`, or `no grant`); malformed landed files are visible too instead of disappearing.
+
 ## 0.76.1
 
 - Margin mentions now render as plain inline addresses, anchored passages carry their quiet or

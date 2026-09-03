@@ -25,21 +25,37 @@ export interface Dispatch {
   readonly wake: Wake;
 }
 
-export const decideDispatch = (env: unknown, ctx: DispatchCtx): readonly Dispatch[] => {
-  if (ctx.thread === null) return [];
+export interface DispatchRefusal {
+  readonly seat: string;
+  readonly reason: "no thread" | "author-skip" | "no runner" | "no grant";
+}
+
+export interface DispatchDecision {
+  readonly mentioned: readonly string[];
+  readonly dispatches: readonly Dispatch[];
+  readonly refusals: readonly DispatchRefusal[];
+}
+
+export const decideDispatch = (env: unknown, ctx: DispatchCtx): DispatchDecision => {
+  const mentioned = mentionedSeats(env);
+  const dispatches: Dispatch[] = [];
+  const refusals: DispatchRefusal[] = [];
+  if (ctx.thread === null) {
+    return { mentioned, dispatches, refusals: mentioned.map((seat) => ({ seat, reason: "no thread" })) };
+  }
   const author = (env as { agent?: unknown } | null)?.agent;
   const rawSeq = (env as { seq?: unknown } | null)?.seq;
   const seq = typeof rawSeq === "number" && Number.isFinite(rawSeq) ? rawSeq : null;
-  const out: Dispatch[] = [];
-  for (const seat of mentionedSeats(env)) {
-    if (seat === author) continue;
+  for (const seat of mentioned) {
+    if (seat === author) { refusals.push({ seat, reason: "author-skip" }); continue; }
     const runner = matchRunner(seat, ctx.runners);
-    if (runner === null || (ctx.signed && !ctx.granted(seat))) continue;
-    out.push({
+    if (runner === null) { refusals.push({ seat, reason: "no runner" }); continue; }
+    if (ctx.signed && !ctx.granted(seat)) { refusals.push({ seat, reason: "no grant" }); continue; }
+    dispatches.push({
       runner,
       thread: ctx.thread,
       wake: { recordId: ctx.recordId, record: ctx.record, seat, file: ctx.file, seq },
     });
   }
-  return out;
+  return { mentioned, dispatches, refusals };
 };

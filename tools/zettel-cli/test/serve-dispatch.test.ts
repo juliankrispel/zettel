@@ -368,8 +368,11 @@ test("dispatch: a granted exact-seat mention spawns argv-only after the door wri
 
 test("dispatch: record grant is separate from runner registration and spawn failure cannot roll back", { timeout: 30_000 }, async () => {
   let attempts = 0;
+  const logs: string[] = [];
   const failing: SpawnFn = () => { attempts++; throw new Error("fake spawn failure"); };
-  const { host, heldRoot } = await bootDispatchHost("dispatch-grant-", [runner()], { agentSpawn: failing });
+  const { host, heldRoot } = await bootDispatchHost("dispatch-grant-", [runner()], {
+    agentSpawn: failing, log: (line) => { logs.push(line); },
+  });
   try {
     const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x"]);
     const thread = await openThread(host.origin);
@@ -377,6 +380,9 @@ test("dispatch: record grant is separate from runner registration and spawn fail
     assert.equal((await postDoorTxn(host.origin, ungranted)).status, 201);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(attempts, 0, "machine registration is not a record grant");
+    assert.deepEqual(logs.filter((line) => line.startsWith(`dispatch: ${ungranted.name} `)), [
+      `dispatch: ${ungranted.name} mentioned=["cc/foo"] dispatches=[] refusals=[{"seat":"cc/foo","reason":"no grant"}]`,
+    ]);
 
     await mcpTool(host.origin, "zettel_grant", { record: "dispatch", seat: "julian", grantee: "cc/foo" });
     const granted = mentionFile(dir, "nik/x", thread, "cc/foo");
@@ -385,6 +391,42 @@ test("dispatch: record grant is separate from runner registration and spawn fail
     assert.ok(existsSync(join(dir, "txns", granted.name)), "spawn failure must not roll back the landed write");
   } finally {
     await host.stop();
+  }
+});
+
+test("dispatch: a malformed landed file still prints its one honest decision line", { timeout: 30_000 }, async () => {
+  const relay = await startRelay("dispatch-malformed-relay-");
+  const processes = processRecorder();
+  const logs: string[] = [];
+  let corruptSyncedFile = false;
+  const { host, keysRoot, heldRoot } = await bootDispatchHost("dispatch-malformed-", [runner()], {
+    agentSpawn: processes.spawn,
+    log: (line) => { logs.push(line); },
+    onLandedObserved: (dir, files, provenance) => {
+      if (corruptSyncedFile && provenance === "sync") {
+        for (const file of files) writeFileSync(join(dir, "txns", file), "{not json");
+      }
+    },
+  });
+  try {
+    const dir = await birthAndGrant(host.origin, heldRoot, ["nik/x", "cc/foo"]);
+    const thread = await openThread(host.origin);
+    const { recordId } = JSON.parse(await mcpTool(host.origin, "zettel_share", { record: "dispatch", relay: relay.origin })) as
+      { readonly recordId: string };
+    const unsigned = mentionFile(dir, "nik/x", thread, "cc/foo");
+    const kp = keyFor("nik/x", keysRoot);
+    const external = signTxnFile(unsigned, { key: kp.publicKey }, kp.privateKeyPem);
+    corruptSyncedFile = true;
+    assert.equal((await relayClient(relay.origin).postTxn(recordId, external)).status, 201);
+    await waitFor(
+      () => logs.includes(`dispatch: ${external.name} mentioned=[] dispatches=[] refusals=[] error="malformed transaction"`),
+      2_000, "malformed landed file stayed silent",
+    );
+    assert.equal(processes.calls.length, 0);
+  } finally {
+    processes.closeAll();
+    await host.stop();
+    await relay.stop();
   }
 });
 

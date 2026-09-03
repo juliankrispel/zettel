@@ -26,37 +26,49 @@ const ctx = (over: Partial<DispatchCtx> = {}): DispatchCtx => ({
 });
 
 test("decideDispatch: an exact runner and independent record grant dispatch the mention", () => {
-  assert.deepEqual(decideDispatch(envMentioning("nik/x", "cc/foo"), ctx()), [{
-    runner,
-    thread: "thread-1",
-    wake: { recordId: "rid", record: "margin", seat: "cc/foo", file: "nik/x.1-1.json", seq: 5 },
-  }]);
+  assert.deepEqual(decideDispatch(envMentioning("nik/x", "cc/foo"), ctx()), {
+    mentioned: ["cc/foo"],
+    dispatches: [{
+      runner,
+      thread: "thread-1",
+      wake: { recordId: "rid", record: "margin", seat: "cc/foo", file: "nik/x.1-1.json", seq: 5 },
+    }],
+    refusals: [],
+  });
 });
 
 test("decideDispatch: author-skip — a transaction never summons its own author", () => {
-  assert.deepEqual(decideDispatch(envMentioning("cc/foo", "cc/foo"), ctx()), []);
+  assert.deepEqual(decideDispatch(envMentioning("cc/foo", "cc/foo"), ctx()), {
+    mentioned: ["cc/foo"], dispatches: [], refusals: [{ seat: "cc/foo", reason: "author-skip" }],
+  });
 });
 
 test("decideDispatch: a signed record grant is checked independently of runner lookup", () => {
-  assert.deepEqual(decideDispatch(envMentioning("nik/x", "cc/foo"), ctx({ granted: () => false })), []);
+  assert.deepEqual(decideDispatch(envMentioning("nik/x", "cc/foo"), ctx({ granted: () => false })), {
+    mentioned: ["cc/foo"], dispatches: [], refusals: [{ seat: "cc/foo", reason: "no grant" }],
+  });
 });
 
 test("decideDispatch: an unsigned record has no grant ledger", () => {
-  assert.equal(decideDispatch(envMentioning("nik/x", "cc/foo"), ctx({ signed: false, granted: () => false })).length, 1);
+  assert.equal(decideDispatch(envMentioning("nik/x", "cc/foo"), ctx({ signed: false, granted: () => false })).dispatches.length, 1);
 });
 
 test("decideDispatch: an unsigned local record carries null ids and coerces an unusable seq to null", () => {
-  const found = decideDispatch(envMentioning("nik/x", "cc/foo", Number.NaN), ctx({ recordId: null, signed: false }));
+  const found = decideDispatch(envMentioning("nik/x", "cc/foo", Number.NaN), ctx({ recordId: null, signed: false })).dispatches;
   assert.equal(found[0]!.wake.recordId, null);
   assert.equal(found[0]!.wake.seq, null);
 });
 
 test("decideDispatch: exact seat only — a configured seat is not a namespace", () => {
-  assert.deepEqual(decideDispatch(envMentioning("nik/x", "cc/foo/subseat"), ctx()), []);
+  assert.deepEqual(decideDispatch(envMentioning("nik/x", "cc/foo/subseat"), ctx()), {
+    mentioned: ["cc/foo/subseat"], dispatches: [], refusals: [{ seat: "cc/foo/subseat", reason: "no runner" }],
+  });
 });
 
 test("decideDispatch: a mention outside a thread is not spawnable", () => {
-  assert.deepEqual(decideDispatch(envMentioning("nik/x", "cc/foo"), ctx({ thread: null })), []);
+  assert.deepEqual(decideDispatch(envMentioning("nik/x", "cc/foo"), ctx({ thread: null })), {
+    mentioned: ["cc/foo"], dispatches: [], refusals: [{ seat: "cc/foo", reason: "no thread" }],
+  });
 });
 
 test("G17: a real reply in a record thread dispatches exactly like an anchored thread", () => {
@@ -67,7 +79,7 @@ test("G17: a real reply in a record thread dispatches exactly like an anchored t
   const inRecord = c.replyMarkdown(record, "@cc/foo look", "post", undefined, ["cc/foo"]);
   const inAnchored = c.replyMarkdown(anchored, "@cc/foo look", "reply", undefined, ["cc/foo"]);
   const dispatch = (file: { json: string }, thread: string) =>
-    decideDispatch(JSON.parse(file.json), ctx({ thread }));
+    decideDispatch(JSON.parse(file.json), ctx({ thread })).dispatches;
   const a = dispatch(inRecord, record), b = dispatch(inAnchored, anchored);
   assert.equal(a.length, 1);
   assert.equal(b.length, 1);
