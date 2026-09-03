@@ -173,6 +173,9 @@ const idsInCommentChange = (c: CommentChange): PositionId[] => {
   return ids;
 };
 
+// The change's own register-write id is the only id minted here; reaction targets are references.
+const mintedIdsInCommentChange = (c: CommentChange): PositionId[] => [c.id];
+
 const idsInCommentProps = (props: CommentProps): PositionId[] => {
   const ids: PositionId[] = [];
   if (props.resolvedBy !== undefined) ids.push(props.resolvedBy);
@@ -344,6 +347,7 @@ export const registerCommentIsland = (): void => {
     fieldTouches: { setResolved: ["resolved", "resolvedBy"], setProposal: ["proposal"], react: ["reactions"] },
     invertChange: (island, c, alloc) => invertCommentChange(island, c as CommentChange, alloc),
     idsInChange: (c) => idsInCommentChange(c as CommentChange),
+    mintedIdsInChange: (c) => mintedIdsInCommentChange(c as CommentChange),
     idsInProps: (props) => idsInCommentProps(props as CommentProps),
     reMint: (doc, island, alloc) => reMintComment(doc, island, alloc),
   });

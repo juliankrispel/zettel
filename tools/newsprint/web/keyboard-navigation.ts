@@ -62,6 +62,8 @@ export const keyboardRegions = (doc: Document): readonly KeyboardRegion[] => {
   }
   const minimap = doc.getElementById("minimap");
   add(minimap, minimap);
+  const margin = doc.getElementById("margin");
+  add(margin, margin);
   const editor = doc.getElementById("editor");
   add(editor);
   if (editor !== null) {

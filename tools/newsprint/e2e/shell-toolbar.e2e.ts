@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { startSession } from "./harness.ts";
+import { startSession, txnNames } from "./harness.ts";
 
 const selectText = async (page: import("@playwright/test").Page, words: string): Promise<void> => {
   await page.locator("#editor").evaluate((host, selected) => {
@@ -40,7 +40,7 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
 
     const toolbar = page.locator(".floating-toolbar.is-open");
     await expect(toolbar).toBeVisible();
-    await expect(toolbar.getByRole("button", { name: "Comment on selection" })).toHaveCount(0);
+    await expect(toolbar.getByRole("button", { name: "Comment on selection" })).toBeVisible();
     const placement = await toolbar.evaluate((element) => {
       const selection = getSelection()!.getRangeAt(0).getBoundingClientRect();
       const box = element.getBoundingClientRect();
@@ -125,6 +125,32 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
     const summary = disclosure.locator(":scope > summary");
     await summary.evaluate((element) => (element as HTMLElement).focus());
     await expect(summary).toHaveCSS("outline-style", "none");
+
+    const beforeComment = txnNames(session.rec).length;
+    await selectText(page, words);
+    await page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Comment on selection" }).click();
+    await expect(page.locator("#margin .margin-card")).toBeVisible();
+    await expect(page.locator("#margin .margin-reply-input")).toBeFocused();
+    await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeComment);
+  } finally {
+    await session.stop();
+  }
+});
+
+test("the shell toolbar keeps Comment absent when no margin is mounted", async ({ page }) => {
+  const session = await startSession({ prefix: "shell-toolbar-no-margin-e2e-", seat: "agent" });
+  try {
+    await page.addInitScript(() => {
+      const removeMargin = (): void => { document.getElementById("margin")?.remove(); };
+      new MutationObserver(removeMargin).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+    await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    await page.locator("#editor").click();
+    await page.keyboard.type("no margin target");
+    await selectText(page, "margin target");
+    await expect(page.locator(".floating-toolbar.is-open").getByRole("button", { name: "Comment on selection" })).toHaveCount(0);
   } finally {
     await session.stop();
   }
