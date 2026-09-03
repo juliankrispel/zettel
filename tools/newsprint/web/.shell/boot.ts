@@ -32,6 +32,7 @@ export interface ShellBootOptions {
   readonly url?: URL;
   readonly fetch?: typeof fetch;
   readonly openEventSource?: (url: string) => ShellEventSource;
+  readonly history?: Pick<History, "length" | "back">;
 }
 
 const asFiles = (txns: readonly { readonly name: string; readonly content: unknown }[]): TxnFile[] =>
@@ -134,6 +135,7 @@ export const bootShell = async (
   setConnection("connecting", "Connecting to the record.");
 
   const win = page.defaultView;
+  const shellHistory = opts.history ?? win?.history;
   const receipt = page.getElementById("birth-receipt")!;
   const receiptKey = `newsprint:birth-receipt:${routedName}`;
   try {
@@ -285,8 +287,8 @@ export const bootShell = async (
   regionSkip.addEventListener("click", onRegionSkip);
 
   const back = page.getElementById("go-back") as HTMLButtonElement;
-  back.hidden = (win?.history.length ?? 1) <= 1;
-  const onBack = (): void => { win?.history.back(); };
+  back.hidden = (shellHistory?.length ?? 1) <= 1;
+  const onBack = (): void => { shellHistory?.back(); };
   back.addEventListener("click", onBack);
 
   const refresh = async (): Promise<void> => {

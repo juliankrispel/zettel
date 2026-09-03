@@ -1,15 +1,18 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 
 const dir = resolve(process.cwd(), "tools/newsprint/web/.shell");
 const tokens = readFileSync(resolve(dir, "tokens.css"), "utf8");
 const shell = readFileSync(resolve(dir, "shell.css"), "utf8");
+const documentPath = resolve(dir, "document.css");
+const documentCss = existsSync(documentPath) ? readFileSync(documentPath, "utf8") : "";
+const ruledCss = `${shell}\n${documentCss}`;
 
-const rule = (selector: string): string =>
-  new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "s").exec(shell)?.[1] ?? "";
-const valuesOf = (property: string): string[] =>
-  [...shell.matchAll(new RegExp(`${property}:\\s*([^;]+);`, "g"))].map((match) => match[1]!.trim());
+const rule = (selector: string, css = ruledCss): string =>
+  new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "s").exec(css)?.[1] ?? "";
+const valuesOf = (property: string, css = ruledCss): string[] =>
+  [...css.matchAll(new RegExp(`${property}:\\s*([^;]+);`, "g"))].map((match) => match[1]!.trim());
 
 test("tokens.css is the shell's closed palette, radius scale and type system", () => {
   for (const declaration of [
@@ -34,14 +37,26 @@ test("tokens.css is the shell's closed palette, radius scale and type system", (
   expect(tokens).toContain('--font-address: "IBM Plex Mono"');
 });
 
-test("shell.css can consume ruled roles but cannot mint a hue, radius or face", () => {
-  expect(shell).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+test("the shell styles can consume ruled roles but cannot mint a hue, radius or face", () => {
+  expect(documentCss, "document.css must be a separate shipped stylesheet").not.toBe("");
+  expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);
   expect(rule('.seat-marker[data-seat-kind="human"]')).toContain("var(--identity-human)");
   expect(rule('.seat-marker[data-seat-kind="agent"]')).toContain("var(--action)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger\).*color:\s*var\(--danger-ink\)/s);
+});
+
+test("document.css owns the Paper measure and editor interaction states", () => {
+  expect(rule("#document-region", documentCss)).toMatch(/width:\s*min\([^;]*660px\).*margin:\s*0 auto/s);
+  expect(rule("#editor:focus", documentCss)).toContain("outline: none");
+  expect(documentCss).toMatch(/#editor\s+(?:a|button|summary|input)[^}]*:focus-visible[^}]*\{[^}]*outline:\s*2px solid var\(--action\)/s);
+  expect(rule("#editor ::selection", documentCss)).toContain("var(--action)");
+  expect(rule("#editor .fig-media img", documentCss)).toMatch(/max-width:\s*100%.*height:\s*auto/s);
+  expect(rule(".record-link:focus-visible", documentCss)).toContain("var(--action)");
+  expect(documentCss).toMatch(/#editor \.z-option-tap,\s*#editor \.z-question-other,\s*#editor \.z-question-other-slot\s*\{[^}]*display:\s*none/s);
+  expect(documentCss).not.toMatch(/var\(--(?:identity-human|obligation|danger(?:-deep|-ink)?)\)/);
 });
 
 test("every loud host has its ruled shell treatment", () => {

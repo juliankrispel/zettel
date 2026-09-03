@@ -29,6 +29,8 @@ test("the static shell is fenced to the ruled rows", () => {
   }
   expect(document.querySelector("[contenteditable]")).toBeNull();
   expect(`${html}\n${boot}`).not.toMatch(/\bsealed\b/i);
+  expect(html).toContain('<link rel="stylesheet" href="./document.css">');
+  expect(html).not.toMatch(/newsprint\.css/);
 });
 
 test("landmarks, loud hosts and essential doors work before the bundle", () => {
@@ -50,6 +52,9 @@ test("landmarks, loud hosts and essential doors work before the bundle", () => {
   expect(css).toMatch(/a:focus-visible[^{]*,[^{]*button:focus-visible[^{]*,[^{]*summary:focus-visible\s*\{[^}]*var\(--action\)/s);
   expect(css).toMatch(/#region-skip\s*\{[^}]*position:\s*fixed;/s);
   expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  expect(document.querySelector('#settings[data-audit-row="12"] > #theme-control-host')).not.toBeNull();
+  expect(css).not.toMatch(/#record-path-disclosure\s*>\s*summary\s*\{[^}]*border-bottom/s);
+  expect(css).toMatch(/#record-path-disclosure\s*>\s*summary\s*\{[^}]*text-decoration:\s*none/s);
 });
 
 test("saved theme selection precedes both stylesheets", () => {
@@ -57,4 +62,5 @@ test("saved theme selection precedes both stylesheets", () => {
   expect(preflight).toBeGreaterThan(-1);
   expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./tokens.css">'));
   expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./shell.css">'));
+  expect(preflight).toBeLessThan(html.indexOf('<link rel="stylesheet" href="./document.css">'));
 });

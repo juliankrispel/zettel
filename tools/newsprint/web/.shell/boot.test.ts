@@ -187,3 +187,31 @@ test("a failed mount leaves the document non-editable and raises the refusal", a
   expect(document.querySelector("#refusal")?.textContent).toMatch(/mount broke/i);
   expect(document.getElementById("boot-status")?.hidden).toBe(false);
 });
+
+test("Back is absent without prior history and calls the injected history when available", async () => {
+  const emptyHistory = { length: 1, back: vi.fn() };
+  const first = await bootShell(() => () => fakeEditor(), {
+    document,
+    url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
+    fetch: network(),
+    openEventSource: () => new FakeEvents(),
+    history: emptyHistory,
+  });
+  expect((document.getElementById("go-back") as HTMLButtonElement).hidden).toBe(true);
+  first?.destroy();
+
+  setup();
+  const availableHistory = { length: 2, back: vi.fn() };
+  const second = await bootShell(() => () => fakeEditor(), {
+    document,
+    url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
+    fetch: network(),
+    openEventSource: () => new FakeEvents(),
+    history: availableHistory,
+  });
+  const back = document.getElementById("go-back") as HTMLButtonElement;
+  expect(back.hidden).toBe(false);
+  back.click();
+  expect(availableHistory.back).toHaveBeenCalledOnce();
+  second?.destroy();
+});

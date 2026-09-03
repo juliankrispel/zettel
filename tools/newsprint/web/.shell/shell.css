@@ -88,9 +88,9 @@ svg {
 
 #record-path-disclosure > summary {
   border: 0;
-  border-bottom: 1px solid var(--action);
   border-radius: var(--radius-paper);
   list-style: none;
+  text-decoration: none;
 }
 
 #record-path-disclosure > summary::-webkit-details-marker,
@@ -224,17 +224,6 @@ svg {
   margin: 0;
   padding: 0.8rem 0;
   color: var(--ink-soft);
-}
-
-#document-region {
-  width: min(100% - 2rem, 70rem);
-  min-height: calc(100vh - 3rem);
-  margin: 0 auto;
-  padding: clamp(1.5rem, 5vw, 4rem) clamp(0rem, 5vw, 6rem);
-}
-
-#editor {
-  min-height: 60vh;
 }
 
 @media (prefers-reduced-motion: reduce) {

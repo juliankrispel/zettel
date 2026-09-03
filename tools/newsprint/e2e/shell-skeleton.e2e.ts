@@ -17,12 +17,29 @@ const contrast = (foreground: string, background: string): number => {
 test("the shell types through the real mount and keeps loud chrome on its ruled tokens", async ({ page }) => {
   const session = await startSession({ prefix: "shell-skeleton-e2e-", seat: "agent" });
   try {
+    await page.setViewportSize({ width: 1200, height: 900 });
     await page.addInitScript(() => {
       localStorage.setItem("newsprint:birth-receipt:r", "Your key lives at /tmp/key; keep it safe.");
     });
     await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+
+    const dress = await page.locator("#document-region").evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const editor = getComputedStyle(document.getElementById("editor")!);
+      return {
+        width: box.width,
+        left: box.left,
+        right: innerWidth - box.right,
+        editorOutline: editor.outlineStyle,
+        editorWhiteSpace: editor.whiteSpace,
+      };
+    });
+    expect(dress.width).toBeCloseTo(660, 0);
+    expect(Math.abs(dress.left - dress.right)).toBeLessThan(1);
+    expect(dress.editorOutline).toBe("none");
+    expect(dress.editorWhiteSpace).toBe("pre-wrap");
 
     const receipt = page.locator("#birth-receipt[role='status']");
     await expect(receipt).toBeVisible();
