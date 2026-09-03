@@ -417,6 +417,23 @@
   font-feature-settings: "onum" 0;
 }
 
+#editor .zthread {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: color-mix(in srgb, var(--ink) 40%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+#editor .zthread[data-margin-owed] {
+  text-decoration-color: color-mix(in srgb, var(--obligation) 70%, transparent);
+}
+
+#editor .zthread.zthread-active,
+#editor .zthread.is-margin-associated {
+  background: var(--highlight);
+}
+
 #editor :not(pre) > code {
   padding: 0.08em 0.3em;
   border-radius: var(--radius-sheet);

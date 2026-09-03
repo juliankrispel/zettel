@@ -21,7 +21,7 @@ import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { agentShaped } from "../attribution.ts";
 import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
-import { decorateActiveAnchor } from "../thread-class.ts";
+import { decorateActiveAnchor, handleFromClassList, selectorFor } from "../thread-class.ts";
 import { ORPHAN_SENTENCE } from "../threads.ts";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
@@ -63,6 +63,8 @@ interface PickedMention {
 }
 
 const ROW_BUDGET = 5;
+const ASSOCIATED_ANCHOR = "is-margin-associated";
+const ASSOCIATED_CARD = "is-anchor-associated";
 let liveMargin: LiveMargin | null = null;
 
 export const marginCommentCallback = (): CommentCallback | undefined =>
@@ -282,6 +284,49 @@ const mountMargin = (
   let nextFocus: "host" | "compose" | "reply" | "thread" | null = null;
   let alive = true;
 
+  const anchorsFor = (handle: string): NodeListOf<HTMLElement> =>
+    editorHost.querySelectorAll<HTMLElement>(selectorFor(handle));
+
+  const setAnchorAssociation = (handle: string, associated: boolean): void => {
+    for (const anchor of anchorsFor(handle)) anchor.classList.toggle(ASSOCIATED_ANCHOR, associated);
+  };
+
+  const clearAnchorStates = (): void => {
+    for (const anchor of editorHost.querySelectorAll<HTMLElement>(".zthread")) {
+      delete anchor.dataset["marginOwed"];
+      anchor.classList.remove(ASSOCIATED_ANCHOR);
+      if (anchor.dataset["marginFocusable"] === undefined) continue;
+      delete anchor.dataset["marginFocusable"];
+      anchor.removeAttribute("tabindex");
+    }
+  };
+
+  const setCardAssociation = (handle: string, associated: boolean): void => {
+    for (const card of marginHost.querySelectorAll<HTMLElement>(".margin-card")) {
+      if (card.dataset["thread"] === handle) card.classList.toggle(ASSOCIATED_CARD, associated);
+    }
+  };
+
+  const anchorHandle = (target: EventTarget | null): string | null => {
+    const start = target instanceof Element
+      ? target : target instanceof Node ? target.parentElement : null;
+    const anchor = start?.closest<HTMLElement>(".zthread");
+    return anchor !== null && editorHost.contains(anchor) ? handleFromClassList(anchor.classList) : null;
+  };
+
+  const enterAnchor = (event: MouseEvent | FocusEvent): void => {
+    const handle = anchorHandle(event.target);
+    if (handle !== null && handle !== anchorHandle(event.relatedTarget)) setCardAssociation(handle, true);
+  };
+  const leaveAnchor = (event: MouseEvent | FocusEvent): void => {
+    const handle = anchorHandle(event.target);
+    if (handle !== null && handle !== anchorHandle(event.relatedTarget)) setCardAssociation(handle, false);
+  };
+  editorHost.addEventListener("mouseover", enterAnchor);
+  editorHost.addEventListener("mouseout", leaveAnchor);
+  editorHost.addEventListener("focusin", enterAnchor);
+  editorHost.addEventListener("focusout", leaveAnchor);
+
   const write = (act: () => void): boolean => {
     try {
       act();
@@ -475,6 +520,16 @@ const mountMargin = (
     card.dataset["thread"] = thread.handle;
     card.dataset["auditRow"] = "32";
     card.tabIndex = -1;
+    let hovered = false;
+    let focused = false;
+    const syncAnchor = (): void => setAnchorAssociation(thread.handle, hovered || focused);
+    card.addEventListener("mouseenter", () => { hovered = true; syncAnchor(); });
+    card.addEventListener("mouseleave", () => { hovered = false; syncAnchor(); });
+    card.addEventListener("focusin", () => { focused = true; syncAnchor(); });
+    card.addEventListener("focusout", (event) => {
+      focused = event.relatedTarget instanceof Node && card.contains(event.relatedTarget);
+      syncAnchor();
+    });
     const replies = liveReplies(thread);
     const latest = replies.at(-1);
     const head = make(doc, "header", "margin-card-head");
@@ -696,6 +751,16 @@ const mountMargin = (
       state.replyingTo = null;
     }
     decorateActiveAnchor(editorHost, state.openThread);
+    clearAnchorStates();
+    for (const handle of owedHandles) {
+      for (const anchor of anchorsFor(handle)) anchor.dataset["marginOwed"] = "";
+    }
+    if (state.openThread !== null) {
+      for (const anchor of anchorsFor(state.openThread)) {
+        anchor.dataset["marginFocusable"] = "";
+        anchor.tabIndex = 0;
+      }
+    }
 
     const recordRows = rowsFor(open.filter((thread) => thread.scope === "record"), "record");
     const anchoredRows = rowsFor(open.filter((thread) => thread.scope === "anchored"), "anchored");
@@ -792,6 +857,11 @@ const mountMargin = (
       unsubscribe();
       if (liveMargin === api) liveMargin = null;
       decorateActiveAnchor(editorHost, null);
+      editorHost.removeEventListener("mouseover", enterAnchor);
+      editorHost.removeEventListener("mouseout", leaveAnchor);
+      editorHost.removeEventListener("focusin", enterAnchor);
+      editorHost.removeEventListener("focusout", leaveAnchor);
+      clearAnchorStates();
       marginHost.replaceChildren();
     },
   };

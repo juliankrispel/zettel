@@ -5,8 +5,6 @@
 }
 
 #margin {
-  position: sticky;
-  top: calc(var(--masthead-h) + 2rem);
   width: var(--measure-margin);
   align-self: start;
   color: var(--ink);
@@ -87,6 +85,16 @@
   font-family: var(--font-address);
   font-size: var(--size-meta);
   line-height: var(--leading-ui);
+}
+
+#margin .mention {
+  display: inline;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: var(--radius-paper);
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 .margin-waiting {
@@ -244,7 +252,9 @@
   outline: none;
 }
 
-.margin-card:focus-visible {
+.margin-card:hover,
+.margin-card:focus-visible,
+.margin-card.is-anchor-associated {
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }
@@ -392,7 +402,6 @@
   }
 
   #margin {
-    position: static;
     width: min(100%, var(--measure-margin));
   }
 }

@@ -18,6 +18,14 @@ const staffPath = resolve(dir, "staff.css");
 const staffCss = existsSync(staffPath) ? readFileSync(staffPath, "utf8") : "";
 const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${staffCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
+const styledHtml = (): string => html
+  .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
+  .replace(/<link rel="stylesheet" href="\.\/shell\.css">/, `<style>${shell}</style>`)
+  .replace(/<link rel="stylesheet" href="\.\/document\.css">/, `<style>${documentCss}</style>`)
+  .replace(/<link rel="stylesheet" href="\.\/toolbar\.css">/, `<style>${toolbarCss}</style>`)
+  .replace(/<link rel="stylesheet" href="\.\/minimap\.css">/, `<style>${minimapCss}</style>`)
+  .replace(/<link rel="stylesheet" href="\.\/margin\.css">/, `<style>${marginCss}</style>`)
+  .replace(/<script type="module"[^>]*><\/script>/, "");
 
 const CONTRACT = {
   "--ink": "#1A1712",
@@ -86,14 +94,7 @@ test("rendered shell hosts resolve the Paper contract", async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.setContent(html
-      .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
-      .replace(/<link rel="stylesheet" href="\.\/shell\.css">/, `<style>${shell}</style>`)
-      .replace(/<link rel="stylesheet" href="\.\/document\.css">/, `<style>${documentCss}</style>`)
-      .replace(/<link rel="stylesheet" href="\.\/toolbar\.css">/, `<style>${toolbarCss}</style>`)
-      .replace(/<link rel="stylesheet" href="\.\/minimap\.css">/, `<style>${minimapCss}</style>`)
-      .replace(/<link rel="stylesheet" href="\.\/margin\.css">/, `<style>${marginCss}</style>`)
-      .replace(/<script type="module"[^>]*><\/script>/, ""));
+    await page.setContent(styledHtml());
     const resolved = await page.evaluate((names) => {
       const root = getComputedStyle(document.documentElement);
       const masthead = getComputedStyle(document.getElementById("masthead")!);
@@ -343,6 +344,153 @@ test("rendered shell hosts resolve the Paper contract", async () => {
   }
 });
 
+test("a rendered margin mention is one plain inline address without colliding with its prose", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent(styledHtml());
+    const result = await page.locator("#margin").evaluate((margin) => {
+      margin.innerHTML = `<article class="margin-turn"><div class="margin-turn-body"><p>`
+        + `<span>Ask this deliberately long address: </span>`
+        + `<span class="mention" data-seat="advisor/claude-with-a-deliberately-long-seat">@advisor/claude-with-a-deliberately-long-seat</span>`
+        + `<span class="after-mention"> then continue reading.</span></p></div></article>`;
+      const mention = margin.querySelector<HTMLElement>(".mention")!;
+      const after = margin.querySelector<HTMLElement>(".after-mention")!;
+      const style = getComputedStyle(mention);
+      const mentionRects = [...mention.getClientRects()].map((rect) => ({
+        left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+      }));
+      const afterRects = [...after.getClientRects()].map((rect) => ({
+        left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+      }));
+      const overlaps = mentionRects.some((a) => afterRects.some((b) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top));
+      return {
+        display: style.display,
+        color: style.color,
+        family: style.fontFamily,
+        background: style.backgroundColor,
+        border: style.borderTopWidth,
+        radius: style.borderRadius,
+        width: style.width,
+        minWidth: style.minWidth,
+        maxWidth: style.maxWidth,
+        whiteSpace: style.whiteSpace,
+        overflowWrap: style.overflowWrap,
+        fragments: mentionRects.length,
+        overlaps,
+      };
+    });
+    expect(result).toEqual({
+      display: "inline",
+      color: "rgb(122, 74, 31)",
+      family: '"IBM Plex Mono", "SF Mono", Menlo, monospace',
+      background: "rgba(0, 0, 0, 0)",
+      border: "0px",
+      radius: "0px",
+      width: "auto",
+      minWidth: "0px",
+      maxWidth: "none",
+      whiteSpace: "nowrap",
+      overflowWrap: "normal",
+      fragments: 1,
+      overlaps: false,
+    });
+  } finally {
+    await browser.close();
+  }
+});
+
+test("the page is the only scroller when an open margin card is taller than the viewport", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 500 } });
+    await page.setContent(styledHtml());
+    const before = await page.locator("#margin").evaluate((margin) => {
+      margin.innerHTML = `<article class="margin-card">${"<p>A full turn in the thread.</p>".repeat(45)}`
+        + `<div class="margin-card-actions"><button>Reply</button><button class="margin-resolve">Resolve</button></div></article>`;
+      const style = getComputedStyle(margin);
+      return {
+        position: style.position,
+        overflowY: style.overflowY,
+        maxHeight: style.maxHeight,
+        cardTallerThanViewport: margin.getBoundingClientRect().height > innerHeight,
+      };
+    });
+    await page.locator(".margin-resolve").scrollIntoViewIfNeeded();
+    const after = await page.locator("#margin").evaluate((margin) => {
+      const control = margin.querySelector(".margin-resolve")!.getBoundingClientRect();
+      return {
+        pageScroll: scrollY,
+        marginScroll: margin.scrollTop,
+        controlReachable: control.top >= 0 && control.bottom <= innerHeight,
+      };
+    });
+    expect(before).toEqual({
+      position: "static",
+      overflowY: "visible",
+      maxHeight: "none",
+      cardTallerThanViewport: true,
+    });
+    expect(after.pageScroll).toBeGreaterThan(0);
+    expect(after.marginScroll).toBe(0);
+    expect(after.controlReachable).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("anchored text resolves to the ruled rest, owed, and live-association states", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent(styledHtml());
+    const states = await page.locator("#editor").evaluate((editor) => {
+      editor.innerHTML = `<p><span class="zthread">rest</span> `
+        + `<span class="zthread" data-margin-owed>owed</span> `
+        + `<span class="zthread zthread-active">open</span> `
+        + `<span class="zthread is-margin-associated">associated</span></p>`;
+      const expected = (color: string): string => {
+        const probe = document.createElement("span");
+        probe.style.color = color;
+        document.body.append(probe);
+        const resolved = getComputedStyle(probe).color;
+        probe.remove();
+        return resolved;
+      };
+      const read = (selector: string) => {
+        const style = getComputedStyle(editor.querySelector(selector)!);
+        return {
+          line: style.textDecorationLine,
+          style: style.textDecorationStyle,
+          thickness: style.textDecorationThickness,
+          offset: style.textUnderlineOffset,
+          color: style.textDecorationColor,
+          background: style.backgroundColor,
+        };
+      };
+      return {
+        rest: read(".zthread"),
+        owed: read("[data-margin-owed]"),
+        open: read(".zthread-active"),
+        associated: read(".is-margin-associated"),
+        restColor: expected("color-mix(in srgb, var(--ink) 40%, transparent)"),
+        owedColor: expected("color-mix(in srgb, var(--obligation) 70%, transparent)"),
+        highlight: expected("var(--highlight)"),
+      };
+    });
+    expect(states.rest).toEqual({
+      line: "underline", style: "dotted", thickness: "1px", offset: "3px",
+      color: states.restColor, background: "rgba(0, 0, 0, 0)",
+    });
+    expect(states.owed).toEqual({ ...states.rest, color: states.owedColor });
+    expect(states.open).toEqual({ ...states.rest, background: states.highlight });
+    expect(states.associated).toEqual({ ...states.rest, background: states.highlight });
+  } finally {
+    await browser.close();
+  }
+});
+
 test("the shell styles can consume ruled roles but cannot mint a hue, radius or face", () => {
   expect(documentCss, "document.css must be a separate shipped stylesheet").not.toBe("");
   expect(toolbarCss, "toolbar.css must be a separate shipped stylesheet").not.toBe("");
@@ -398,7 +546,7 @@ test("document.css owns the Paper measure and editor interaction states", () => 
   expect(rule("#editor .fig-media img", documentCss)).toMatch(/max-width:\s*100%.*height:\s*auto/s);
   expect(rule(".record-link:focus-visible", documentCss)).toContain("var(--action)");
   expect(documentCss).toMatch(/#editor \.z-option-tap,\s*#editor \.z-question-other,\s*#editor \.z-question-other-slot\s*\{[^}]*display:\s*none/s);
-  expect(documentCss).not.toMatch(/var\(--(?:identity|obligation|danger(?:-deep)?)\)/);
+  expect(documentCss).not.toMatch(/var\(--(?:identity|danger(?:-deep)?)\)/);
 });
 
 test("every loud host has its ruled shell treatment", () => {

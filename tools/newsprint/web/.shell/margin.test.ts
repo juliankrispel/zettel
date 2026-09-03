@@ -15,6 +15,7 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { resetSurfaceRegistry } from "../surfaces.ts";
+import { classFor } from "../thread-class.ts";
 import { marginCommentCallback, openMarginThreads, withShellMargin } from "./margin.ts";
 import { withShellToolbar } from "./toolbar.ts";
 
@@ -323,6 +324,53 @@ test("one fresh derivation paints record threads first, exact-range clusters, th
   expect(mounted.margin.querySelector(`.margin-card[data-thread="${recordOne.handle}"]`)).not.toBeNull();
   expect(mounted.fake.commits).toHaveLength(before);
   mounted.mounted.destroy();
+});
+
+test("an open anchored card and its passage share owed, pointer, and keyboard association", () => {
+  const anchored = addThread(BASE, createAllocator("cc/asker", 100), "anchored", [{
+    kind: "paragraph",
+    text: "please answer",
+    spans: [],
+    objects: [{ offset: 0, seat: "reader" }],
+  }], 1, 6);
+  const record = addThread(anchored.doc, createAllocator("cc/poster", 200), "record", [paragraph("record note")]);
+  const mounted = scene(record.doc);
+  const anchor = document.createElement("span");
+  anchor.className = classFor(anchored.handle);
+  anchor.textContent = "Alpha";
+  mounted.editorHost.append(anchor);
+
+  openMarginThreads([anchored.handle]);
+  const card = mounted.margin.querySelector<HTMLElement>(`.margin-card[data-thread="${anchored.handle}"]`)!;
+  card.blur();
+  expect(anchor.classList).toContain("zthread-active");
+  expect(anchor.dataset["marginOwed"]).toBe("");
+  expect(anchor.tabIndex).toBe(0);
+
+  card.dispatchEvent(new MouseEvent("mouseenter"));
+  expect(anchor.classList).toContain("is-margin-associated");
+  card.dispatchEvent(new MouseEvent("mouseleave"));
+  expect(anchor.classList).not.toContain("is-margin-associated");
+  card.focus();
+  expect(anchor.classList).toContain("is-margin-associated");
+  card.blur();
+  expect(anchor.classList).not.toContain("is-margin-associated");
+
+  anchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  expect(card.classList).toContain("is-anchor-associated");
+  anchor.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+  expect(card.classList).not.toContain("is-anchor-associated");
+  anchor.focus();
+  expect(card.classList).toContain("is-anchor-associated");
+  anchor.blur();
+  expect(card.classList).not.toContain("is-anchor-associated");
+
+  openMarginThreads([record.handle]);
+  expect(mounted.editorHost.querySelectorAll(".zthread-active")).toHaveLength(0);
+  expect(mounted.margin.querySelector(`.margin-card[data-thread="${record.handle}"]`)).not.toBeNull();
+  mounted.mounted.destroy();
+  expect(anchor.hasAttribute("data-margin-owed")).toBe(false);
+  expect(anchor.hasAttribute("tabindex")).toBe(false);
 });
 
 test("open cards fold long branches and render existing questions without a Choose door", () => {
