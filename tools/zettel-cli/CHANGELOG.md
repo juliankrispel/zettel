@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.77.2
+## 0.78.0
 
 - The briefing handed to a summoned agent now tells it to **reply into the thread it was summoned
   to** — naming that thread's handle, the record, its seat, and `zettel_reply` — instead of saying
@@ -30,7 +30,9 @@ now does what its help already said — visible bug fixes included. When in doub
   flag** before `{prompt}` (put `--output-format stream-json --verbose` after the tool list). The
   failure is not subtle but it is misattributed easily: the agent dies instantly with
   `Error: Input must be provided either through stdin or as a prompt argument when using --print`,
-  which reads like a harness bug rather than an argv-order bug.
+  which reads like a harness bug rather than an argv-order bug. **`zettel serve --help` now warns
+  about this where the hand hovers**, in the runner-entry section — which is what makes this
+  release a minor rather than a patch: a reader of the help text has something new to learn.
 
 ## 0.77.1
 

@@ -535,7 +535,13 @@ export const VERBS: Record<string, VerbHelp> = {
       "whole {prompt} token, timeoutMs, optional resumeWithinMs (default 30 minutes),\n" +
       "optional sessionIdField (default session_id), and declared machine.repos/egress\n" +
       "policy. An optional full resumeArgv contains exactly one whole {session} and\n" +
-      "{prompt}; without it every start is cold. No shell is involved. Claude example:\n" +
+      "{prompt}; without it every start is cold. No shell is involved. Put {prompt}\n" +
+      "LAST, and never straight after one of the runner binary's own variable-length\n" +
+      "options: such an option swallows every token up to the next option, {prompt}\n" +
+      "included, so the runner starts with no prompt at all and dies saying one was\n" +
+      "never given. Either write it closed, as option=value, or follow it with another\n" +
+      "option. In Claude's argv, add-dir and allowedTools are both like this.\n" +
+      "Claude example:\n" +
       "resumeArgv [\"/absolute/claude\",\"-p\",\"--resume\",\"{session}\",\"{prompt}\"].\n" +
       "Codex example: argv [\"/absolute/codex\",\"exec\",\"--json\",\"{prompt}\"],\n" +
       "sessionIdField \"thread_id\", resumeArgv [\"/absolute/codex\",\"exec\",\"resume\",\n" +
