@@ -14,9 +14,11 @@ const minimapPath = resolve(dir, "minimap.css");
 const minimapCss = existsSync(minimapPath) ? readFileSync(minimapPath, "utf8") : "";
 const marginPath = resolve(dir, "margin.css");
 const marginCss = existsSync(marginPath) ? readFileSync(marginPath, "utf8") : "";
+const changesPath = resolve(dir, "changes.css");
+const changesCss = existsSync(changesPath) ? readFileSync(changesPath, "utf8") : "";
 const staffPath = resolve(dir, "staff.css");
 const staffCss = existsSync(staffPath) ? readFileSync(staffPath, "utf8") : "";
-const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${staffCss}`;
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${changesCss}\n${staffCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 const styledHtml = (): string => html
   .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
@@ -25,6 +27,7 @@ const styledHtml = (): string => html
   .replace(/<link rel="stylesheet" href="\.\/toolbar\.css">/, `<style>${toolbarCss}</style>`)
   .replace(/<link rel="stylesheet" href="\.\/minimap\.css">/, `<style>${minimapCss}</style>`)
   .replace(/<link rel="stylesheet" href="\.\/margin\.css">/, `<style>${marginCss}</style>`)
+  .replace("</head>", `<style>${changesCss}</style></head>`)
   .replace(/<script type="module"[^>]*><\/script>/, "");
 
 const CONTRACT = {
@@ -496,6 +499,7 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(toolbarCss, "toolbar.css must be a separate shipped stylesheet").not.toBe("");
   expect(minimapCss, "minimap.css must be a separate shipped stylesheet").not.toBe("");
   expect(marginCss, "margin.css must be a separate shipped stylesheet").not.toBe("");
+  expect(changesCss, "changes.css must be a separate shipped stylesheet").not.toBe("");
   expect(staffCss, "staff.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
@@ -503,6 +507,15 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger-deep\).*color:\s*var\(--action-ink\)/s);
+});
+
+test("changes.css keeps the byline, arrival reading and card inside the ruled meanings", () => {
+  expect(rule(".changes-byline", changesCss)).toMatch(/grid-area:\s*byline.*border-bottom:\s*1px solid var\(--hairline\).*font-family:\s*var\(--font-address\).*font-size:\s*var\(--size-kicker\)/s);
+  expect(rule(".changes-seat", changesCss)).toMatch(/color:\s*var\(--identity\).*font-family:\s*var\(--font-address\)/s);
+  expect(rule(".changes-card", changesCss)).toMatch(/width:\s*min\(624px,.*border:\s*1px solid var\(--hairline\).*border-radius:\s*var\(--radius-sheet\).*background:\s*var\(--paper-raised\)/s);
+  expect(rule(".changes-arrival-passage", changesCss)).toContain("border-left: 3px solid var(--ink-soft)");
+  expect(changesCss).not.toMatch(/\.changes-seat[^}]*var\(--action\)/s);
+  expect(changesCss).not.toMatch(/--obligation|waiting on you/i);
 });
 
 test("margin.css owns the two-column measure and one-meaning color roles", () => {

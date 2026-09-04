@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.79.1
+
+- The new shell now shows a peer-only Changes card, a document byline, and a quiet arrival reading
+  for unseen work from other hands. All three consume the minimap's existing browser-local read
+  state; only readable-visibility dwell retires the ink, and reading writes no record receipt.
+- The document-scoped dwell tracker now runs on short documents even while the minimap rail stays
+  hidden, fixing stale unseen ink that could surface when a three-heading document gained a fourth.
+
 ## 0.79.0
 
 - Signed-record mention menus now offer `not yet granted on this document` only when the viewer

@@ -7,6 +7,8 @@ const dir = resolve(process.cwd(), "tools/newsprint/web/.shell");
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 const css = readFileSync(resolve(dir, "shell.css"), "utf8");
 const boot = readFileSync(resolve(dir, "boot.ts"), "utf8");
+const changes = readFileSync(resolve(dir, "changes.ts"), "utf8");
+const main = readFileSync(resolve(dir, "main.ts"), "utf8");
 const ALLOWED_ROWS = new Set([1, 2, 3, 6, 10, 12, 13, 14, 15, 21, 22, 28, 32]);
 
 beforeEach(() => {
@@ -33,6 +35,9 @@ test("the static shell is fenced to the ruled rows", () => {
   expect(html).toContain('<link rel="stylesheet" href="./toolbar.css">');
   expect(html).toContain('<link rel="stylesheet" href="./minimap.css">');
   expect(html).toContain('<link rel="stylesheet" href="./margin.css">');
+  expect(html).not.toContain('<link rel="stylesheet" href="./changes.css">');
+  expect(changes).toMatch(/link\.href\s*=\s*"\.\/changes\.css"/);
+  expect(main).toMatch(/mountChanges\(shell, await mountMinimap\(shell\)\)/);
   expect(html).not.toMatch(/newsprint\.css/);
   expect(document.querySelector(".floating-toolbar, .floating-toolbar-shell")).toBeNull();
 });

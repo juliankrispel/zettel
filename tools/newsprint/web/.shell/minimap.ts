@@ -1,5 +1,11 @@
 import { parseAnyTxn, type Client } from "@zettel/collaboration";
-import { createVisibleReadTracker, markOwnArrivalRead, observeReadableVisibility, type ObserveVisibility } from "../attention-read.ts";
+import {
+  createVisibleReadTracker,
+  markOwnArrivalRead,
+  observeReadableVisibility,
+  type ObserveVisibility,
+  type VisibleReadTracker,
+} from "../attention-read.ts";
 import { openAttentionReadLedger } from "../attention-persistence.ts";
 import { formatClaimedTime } from "../attribution.ts";
 import { createChangesLedger, createChangesView, type ChangeAct, type ChangesView } from "../changes.ts";
@@ -40,6 +46,8 @@ export const clusterDots = <T extends { readonly top: number }>(
 export interface MinimapMount {
   /** Shared browser-local acknowledgement state; slice 3e consumes this, never another ledger. */
   readonly readFiles: ReadonlySet<string>;
+  /** the dwell tracker is document-scoped; minimap and changes are both consumers. */
+  readonly watchPassage: VisibleReadTracker["watch"];
   changes(): ChangesView;
   refresh(): void;
   destroy(): void;
@@ -260,6 +268,21 @@ export const mountMinimap = async (
       if (element === undefined) return [];
       return [{ element, label: entry.title, section: entry.title, kind: "heading", top: docTop(element, win) }];
     });
+
+    const ink = new Map<string, { element: HTMLElement; files: string[]; acts: ChangeAct[] }>();
+    for (const act of currentChanges.acts) {
+      if (ledger.readFiles.has(act.file)) continue;
+      for (const block of act.blocks) {
+        const element = doc.getElementById(block.handle);
+        if (!(element instanceof HTMLElement) || !editor.contains(element) || !visible(element)) continue;
+        const existing = ink.get(block.key) ?? { element, files: [], acts: [] };
+        existing.files.push(act.file);
+        existing.acts.push(act);
+        ink.set(block.key, existing);
+      }
+    }
+    for (const item of ink.values()) readTracker.watch(item.element, item.files);
+
     if (headingTargets.length < 4) {
       host.hidden = true;
       doc.documentElement.classList.remove("has-minimap");
@@ -320,18 +343,6 @@ export const mountMinimap = async (
       threadLayer.append(button);
     }
 
-    const ink = new Map<string, { element: HTMLElement; files: string[]; acts: ChangeAct[] }>();
-    for (const act of currentChanges.acts) {
-      if (ledger.readFiles.has(act.file)) continue;
-      for (const block of act.blocks) {
-        const element = doc.getElementById(block.handle);
-        if (!(element instanceof HTMLElement) || !editor.contains(element) || !visible(element)) continue;
-        const existing = ink.get(block.key) ?? { element, files: [], acts: [] };
-        existing.files.push(act.file);
-        existing.acts.push(act);
-        ink.set(block.key, existing);
-      }
-    }
     for (const item of ink.values()) {
       const top = docTop(item.element, win);
       const act = item.acts[0]!;
@@ -349,7 +360,6 @@ export const mountMinimap = async (
       const button = buttonFor("minimap-mark minimap-tick", scale(top), label, [target]);
       button.style.setProperty("--minimap-tick-depth", String(Math.min(4, item.acts.length)));
       inkLayer.append(button);
-      readTracker.watch(item.element, item.files);
     }
 
     for (const [button, targets] of marks) {
@@ -438,6 +448,7 @@ export const mountMinimap = async (
 
   return {
     readFiles: ledger.readFiles,
+    watchPassage: readTracker.watch,
     changes: () => currentChanges,
     refresh: paint,
     destroy() {
