@@ -38,6 +38,18 @@
   gap: 0.55rem;
 }
 
+.margin-anchored-field.is-positioned {
+  position: relative;
+  display: block;
+}
+
+.margin-anchored-field.is-positioned > .margin-row-holder {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  transition: top 120ms ease;
+}
+
 .margin-row-holder,
 .margin-passage-threads {
   display: grid;
@@ -45,7 +57,8 @@
 }
 
 .margin-row,
-.margin-passage-summary {
+.margin-passage-summary,
+.margin-cluster {
   display: flex;
   width: 100%;
   min-width: 0;
@@ -63,8 +76,29 @@
 .margin-row:hover,
 .margin-row:focus-visible,
 .margin-passage-summary:hover,
-.margin-passage-summary:focus-visible {
+.margin-passage-summary:focus-visible,
+.margin-cluster:hover,
+.margin-cluster:focus-visible {
   color: var(--ink-strong);
+}
+
+.margin-row.is-resolved {
+  color: var(--ink-muted);
+}
+
+.margin-cluster {
+  display: grid;
+  justify-content: stretch;
+}
+
+.margin-cluster-title,
+.margin-cluster-action {
+  display: block;
+}
+
+.margin-cluster-action {
+  color: var(--ink-muted);
+  font-size: var(--size-meta);
 }
 
 .margin-row-copy {
@@ -403,5 +437,11 @@
 
   #margin {
     width: min(100%, var(--measure-margin));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .margin-anchored-field.is-positioned > .margin-row-holder {
+    transition: none;
   }
 }

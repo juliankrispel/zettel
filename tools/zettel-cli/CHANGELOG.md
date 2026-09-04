@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.81.2
+
+- Colophon now places anchored conversations beside their passages instead of spending a shared
+  five-row budget. Open cards push later rows without adding an inner scrollbar, resolved threads
+  retain a quiet block-aligned row, and crowded passages collapse into a truthful cluster that
+  opens the existing filtered register. The minimap's one geometry pass supplies both surfaces,
+  including folded-details visibility, without rebuilding compose or grant-confirm drafts.
+
 ## 0.81.1
 
 - In-shell navigation now keeps the one page-lifetime reliable write queue its transport contract
