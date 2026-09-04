@@ -92,8 +92,19 @@ test("the new shell margin is the two-register reading and its explicit writes u
     const questionThread = comment(session.rec, session.home, sameBlock, "First note on this exact passage");
     comment(session.rec, session.home, sameBlock, "Second note on this exact passage");
     comment(session.rec, session.home, handleFor(session.rec, session.home, "Section 1 passage 4"), "Early note");
-    comment(session.rec, session.home, handleFor(session.rec, session.home, "Section 2 passage 13"), "Nearby note");
-    comment(session.rec, session.home, handleFor(session.rec, session.home, "Section 4 passage 20"), "Late note");
+    comment(session.rec, session.home, handleFor(session.rec, session.home, "Section 2 passage 13"), "Crowded note");
+    const pushThread = comment(
+      session.rec,
+      session.home,
+      handleFor(session.rec, session.home, "Section 2 passage 15"),
+      "Long review context ".repeat(80),
+    );
+    const afterPushThread = comment(
+      session.rec, session.home, handleFor(session.rec, session.home, "Section 2 passage 18"), "After the long card",
+    );
+    const lateThread = comment(
+      session.rec, session.home, handleFor(session.rec, session.home, "Section 4 passage 20"), "Late note",
+    );
     seedQuestion(session.rec, session.home, questionThread);
 
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -120,10 +131,10 @@ test("the new shell margin is the two-register reading and its explicit writes u
     expect(geometry.centered).toBeLessThan(1);
 
     const margin = page.locator("#margin");
-    await expect(margin.locator(".margin-register-title")).toHaveText(["TO THIS DOCUMENT", "IN THE TEXT · 5"]);
+    await expect(margin.locator(".margin-register-title")).toHaveText(["TO THIS DOCUMENT", "IN THE TEXT · 7"]);
     await expect(margin.locator(".margin-register-record .margin-row")).toHaveCount(2);
-    await expect(margin.locator(".margin-passage-group")).toContainText("2 threads");
-    await expect(margin.locator(".margin-show-all")).toHaveText("Show all 6");
+    await expect(margin.locator(".margin-cluster").filter({ hasText: "threads here" })).toContainText("3 threads");
+    await expect(margin.locator(".margin-show-all")).toHaveText("Show all 8");
     await expect(margin.locator(".margin-waiting")).toHaveText("waiting on you");
     expect(await margin.textContent()).not.toMatch(/your turn|needs you|awaits/i);
     const seatColors = await margin.locator(".margin-seat").evaluateAll((seats) => ({
@@ -133,17 +144,52 @@ test("the new shell margin is the two-register reading and its explicit writes u
     expect(new Set(seatColors.actual)).toEqual(new Set(["rgb(122, 74, 31)"]));
     expect(seatColors.identity).toBe("#7A4A1F");
 
+    await expect.poll(() => page.evaluate((handle) => {
+      const row = document.querySelector<HTMLElement>(`#margin .margin-row[data-thread="${handle}"]`);
+      const anchor = [...document.querySelectorAll<HTMLElement>("#editor .zthread")]
+        .find((element) => element.classList.contains(`zthread-${handle}`));
+      return row === null || anchor === undefined ? Infinity
+        : Math.abs(row.getBoundingClientRect().top - anchor.getBoundingClientRect().top);
+    }, lateThread)).toBeLessThanOrEqual(12);
+
+    const beforeOpen = await page.evaluate((handles) => ({
+      recordTop: document.querySelector(".margin-register-record")!.getBoundingClientRect().top + scrollY,
+      nextTop: document.querySelector<HTMLElement>(`.margin-row[data-thread="${handles.after}"]`)!
+        .getBoundingClientRect().top + scrollY,
+    }), { push: pushThread, after: afterPushThread });
+    await margin.locator(`.margin-row[data-thread="${pushThread}"]`).click();
+    await expect(margin.locator(`.margin-card[data-thread="${pushThread}"]`)).toBeVisible();
+    await expect.poll(() => margin.locator(`.margin-row[data-thread="${afterPushThread}"]`)
+      .evaluate((row) => row.getBoundingClientRect().top + scrollY)).toBeGreaterThan(beforeOpen.nextTop + 100);
+    const openGeometry = await margin.evaluate((host) => ({
+      recordTop: host.querySelector(".margin-register-record")!.getBoundingClientRect().top + scrollY,
+      overflowY: getComputedStyle(host).overflowY,
+      pageHeight: document.documentElement.scrollHeight,
+      cardBottom: host.querySelector(".margin-card")!.getBoundingClientRect().bottom + scrollY,
+    }));
+    expect(openGeometry.recordTop).toBeCloseTo(beforeOpen.recordTop, 0);
+    expect(openGeometry.overflowY).not.toMatch(/auto|scroll/);
+    expect(openGeometry.pageHeight).toBeGreaterThan(900);
+    expect(openGeometry.pageHeight).toBeGreaterThanOrEqual(openGeometry.cardBottom);
+    await margin.locator(`.margin-row[data-thread="${pushThread}"]`).click();
+    await expect(margin.locator(`.margin-card[data-thread="${pushThread}"]`)).toHaveCount(0);
+    await expect.poll(() => margin.locator(`.margin-row[data-thread="${afterPushThread}"]`)
+      .evaluate((row) => row.getBoundingClientRect().top + scrollY)).toBeCloseTo(beforeOpen.nextTop, 0);
+
     const readOnlyBefore = txnNames(session.rec).length;
+    await page.evaluate(() => scrollTo({ top: 0 }));
     await page.locator(".minimap-thread.is-cluster").click();
     await expect(margin.locator(".margin-filter-head")).toBeVisible();
     await expect(margin.locator(".margin-filter-count")).toHaveText("2 threads");
     await margin.locator(".margin-filter-clear").click();
+    await margin.locator(".margin-cluster").filter({ hasText: "threads here" }).click();
     await margin.locator(".margin-passage-summary").click();
     await margin.locator(`.margin-row[data-thread="${questionThread}"]`).click();
     await expect(margin).toContainText("Ship this margin?");
     await expect(margin.locator(".margin-option")).toHaveCount(2);
     await expect(margin.locator("[data-margin-option-tap], .margin-option-tap")).toHaveCount(0);
     expect(txnNames(session.rec)).toHaveLength(readOnlyBefore);
+    await margin.locator(".margin-filter-clear").click();
 
     await margin.locator(`.margin-row[data-thread="${owedThread}"]`).click();
     await margin.locator(".margin-reply").click();

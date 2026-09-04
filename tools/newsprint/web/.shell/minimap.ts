@@ -11,7 +11,7 @@ import { formatClaimedTime } from "../attribution.ts";
 import { createChangesLedger, createChangesView, type ChangeAct, type ChangesView } from "../changes.ts";
 import { contentsEntries } from "../table-of-contents.ts";
 import { handleFromClassList } from "../thread-class.ts";
-import { openMarginThreads } from "./margin.ts";
+import { openMarginThreads, positionMarginAnchors, type MarginAnchorFrame } from "./margin.ts";
 
 type Target = {
   readonly element: HTMLElement;
@@ -60,13 +60,14 @@ export interface MinimapOptions {
   readonly observe?: ObserveVisibility;
   readonly dwellMs?: number;
   readonly now?: () => number;
+  readonly publishMargin?: (frame: MarginAnchorFrame) => unknown;
 }
 
-const visible = (element: HTMLElement): boolean => {
+const visibleTop = (element: HTMLElement, win: Window): number | null => {
   const folded = element.closest("details:not([open])");
-  if (folded !== null && !element.matches("summary, summary *")) return false;
+  if (folded !== null && !element.matches("summary, summary *")) return null;
   const rect = element.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  return rect.width > 0 && rect.height > 0 ? rect.top + win.scrollY : null;
 };
 
 const make = <K extends keyof HTMLElementTagNameMap>(
@@ -78,9 +79,6 @@ const make = <K extends keyof HTMLElementTagNameMap>(
   element.className = className;
   return element;
 };
-
-const docTop = (element: HTMLElement, win: Window): number =>
-  element.getBoundingClientRect().top + win.scrollY;
 
 const documentHeight = (doc: Document, win: Window): number =>
   Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight, win.innerHeight);
@@ -258,15 +256,21 @@ export const mountMinimap = async (
     inkLayer.replaceChildren();
     closePanel();
 
+    const measurements = new Map<HTMLElement, number | null>();
+    const topOf = (element: HTMLElement): number | null => {
+      if (!measurements.has(element)) measurements.set(element, visibleTop(element, win));
+      return measurements.get(element)!;
+    };
+
     const entries = contentsEntries(editor);
     const headingByKey = new Map<string, HTMLElement>();
     for (const heading of editor.querySelectorAll<HTMLElement>("h1[data-z], h2[data-z], h3[data-z]")) {
-      if (visible(heading)) headingByKey.set(heading.dataset["z"]!, heading);
+      if (topOf(heading) !== null) headingByKey.set(heading.dataset["z"]!, heading);
     }
     const headingTargets = entries.flatMap((entry): Target[] => {
       const element = headingByKey.get(entry.key);
       if (element === undefined) return [];
-      return [{ element, label: entry.title, section: entry.title, kind: "heading", top: docTop(element, win) }];
+      return [{ element, label: entry.title, section: entry.title, kind: "heading", top: topOf(element)! }];
     });
 
     const ink = new Map<string, { element: HTMLElement; files: string[]; acts: ChangeAct[] }>();
@@ -274,7 +278,7 @@ export const mountMinimap = async (
       if (ledger.readFiles.has(act.file)) continue;
       for (const block of act.blocks) {
         const element = doc.getElementById(block.handle);
-        if (!(element instanceof HTMLElement) || !editor.contains(element) || !visible(element)) continue;
+        if (!(element instanceof HTMLElement) || !editor.contains(element) || topOf(element) === null) continue;
         const existing = ink.get(block.key) ?? { element, files: [], acts: [] };
         existing.files.push(act.file);
         existing.acts.push(act);
@@ -282,6 +286,31 @@ export const mountMinimap = async (
       }
     }
     for (const item of ink.values()) readTracker.watch(item.element, item.files);
+
+    const threadTargets: Target[] = [];
+    const threadHandles = new Set<string>();
+    for (const element of editor.querySelectorAll<HTMLElement>("[data-thread-count]")) {
+      const handle = handleFromClassList(element.classList);
+      const top = topOf(element);
+      if (handle === null || threadHandles.has(handle) || top === null) continue;
+      threadHandles.add(handle);
+      const passage = element.textContent?.replace(/\s+/g, " ").trim().slice(0, 60) || handle;
+      const yours = element.dataset["threadTurn"] === "yours";
+      threadTargets.push({
+        element,
+        label: `Conversation on “${passage}”${yours ? " — waiting on you" : ""}`,
+        section: nearestSection(top, headingTargets),
+        kind: "thread",
+        top,
+      });
+    }
+    (opts.publishMargin ?? positionMarginAnchors)({
+      threads: threadTargets.map(({ element, top }) => ({ handle: handleFromClassList(element.classList)!, top })),
+      blocks: [...editor.querySelectorAll<HTMLElement>("[data-z][id]")].flatMap((element) => {
+        const top = topOf(element);
+        return top === null ? [] : [{ handle: element.id, top }];
+      }),
+    });
 
     if (headingTargets.length < 4) {
       host.hidden = true;
@@ -308,25 +337,7 @@ export const mountMinimap = async (
       headingLayer.append(button);
     }
 
-    const threadTargets: Target[] = [];
-    const threadHandles = new Set<string>();
-    for (const element of editor.querySelectorAll<HTMLElement>("[data-thread-count]")) {
-      const handle = handleFromClassList(element.classList);
-      if (handle === null || threadHandles.has(handle) || !visible(element)) continue;
-      threadHandles.add(handle);
-      const top = docTop(element, win);
-      const passage = element.textContent?.replace(/\s+/g, " ").trim().slice(0, 60) || handle;
-      const yours = element.dataset["threadTurn"] === "yours";
-      const target: Target = {
-        element,
-        label: `Conversation on “${passage}”${yours ? " — waiting on you" : ""}`,
-        section: nearestSection(top, headingTargets),
-        kind: "thread",
-        top,
-      };
-      threadTargets.push(target);
-      register(target);
-    }
+    for (const target of threadTargets) register(target);
     for (const cluster of clusterDots(threadTargets.map((target) => ({ ...target, top: scale(target.top) })))) {
       const yours = cluster.items.some(({ element }) => element.dataset["threadTurn"] === "yours");
       const spread = cluster.items.length === 3;
@@ -344,7 +355,7 @@ export const mountMinimap = async (
     }
 
     for (const item of ink.values()) {
-      const top = docTop(item.element, win);
+      const top = topOf(item.element)!;
       const act = item.acts[0]!;
       const extra = item.acts.length > 1 ? ` +${item.acts.length - 1}` : "";
       const label = `New ink · ${act.seat}${extra} · ${formatClaimedTime(act.claimedTime, now(), "proportional").text}`;
@@ -444,6 +455,8 @@ export const mountMinimap = async (
   mutation.observe(editor, { childList: true, subtree: true, attributes: true });
   const resize = "ResizeObserver" in win ? new ResizeObserver(schedule) : null;
   resize?.observe(editor);
+  const margin = doc.getElementById("margin");
+  if (margin instanceof HTMLElement) resize?.observe(margin);
   paint();
 
   return {
