@@ -16,9 +16,11 @@ const marginPath = resolve(dir, "margin.css");
 const marginCss = existsSync(marginPath) ? readFileSync(marginPath, "utf8") : "";
 const changesPath = resolve(dir, "changes.css");
 const changesCss = existsSync(changesPath) ? readFileSync(changesPath, "utf8") : "";
+const suggestionsPath = resolve(dir, "suggestions.css");
+const suggestionsCss = existsSync(suggestionsPath) ? readFileSync(suggestionsPath, "utf8") : "";
 const staffPath = resolve(dir, "staff.css");
 const staffCss = existsSync(staffPath) ? readFileSync(staffPath, "utf8") : "";
-const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${changesCss}\n${staffCss}`;
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${changesCss}\n${suggestionsCss}\n${staffCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 const styledHtml = (): string => html
   .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
@@ -28,6 +30,7 @@ const styledHtml = (): string => html
   .replace(/<link rel="stylesheet" href="\.\/minimap\.css">/, `<style>${minimapCss}</style>`)
   .replace(/<link rel="stylesheet" href="\.\/margin\.css">/, `<style>${marginCss}</style>`)
   .replace("</head>", `<style>${changesCss}</style></head>`)
+  .replace("</head>", `<style>${suggestionsCss}</style></head>`)
   .replace(/<script type="module"[^>]*><\/script>/, "");
 
 const CONTRACT = {
@@ -500,6 +503,7 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(minimapCss, "minimap.css must be a separate shipped stylesheet").not.toBe("");
   expect(marginCss, "margin.css must be a separate shipped stylesheet").not.toBe("");
   expect(changesCss, "changes.css must be a separate shipped stylesheet").not.toBe("");
+  expect(suggestionsCss, "suggestions.css must be a separate shipped stylesheet").not.toBe("");
   expect(staffCss, "staff.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
@@ -507,6 +511,52 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger-deep\).*color:\s*var\(--action-ink\)/s);
+});
+
+test("suggestions.css keeps identity, alternate readings and vanished decisions inside the ruled meanings", async () => {
+  expect(rule(".suggestion-card", suggestionsCss)).toMatch(/border:\s*1px solid var\(--hairline\).*border-radius:\s*var\(--radius-sheet\).*background:\s*var\(--paper-raised\).*font-family:\s*var\(--font-talk\)/s);
+  expect(rule(".suggestion-seat", suggestionsCss)).toMatch(/color:\s*var\(--identity\).*font-family:\s*var\(--font-address\)/s);
+  expect(rule(".suggestion-decision.is-vanished", suggestionsCss)).toContain("color: var(--warning)");
+  expect(rule("#editor .zsuggest.is-suggestion-hidden", suggestionsCss)).toContain("display: none");
+  expect(suggestionsCss).not.toMatch(/--obligation|waiting on you/i);
+  expect(suggestionsCss).not.toMatch(/\[data-toolbar-treatment=[^\]]+\]\s*\{/);
+
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(styledHtml());
+    const styles = await page.evaluate(() => {
+      const read = (treatment: "accept" | "reject") => {
+        const button = document.createElement("button");
+        button.className = "suggestion-action";
+        button.dataset["toolbarTreatment"] = treatment;
+        document.body.append(button);
+        const style = getComputedStyle(button);
+        return { border: style.borderColor, background: style.backgroundColor, color: style.color };
+      };
+      const root = getComputedStyle(document.documentElement);
+      const token = (name: string) => root.getPropertyValue(name).trim();
+      const probe = (value: string) => {
+        const element = document.createElement("span");
+        element.style.color = value;
+        document.body.append(element);
+        const color = getComputedStyle(element).color;
+        element.remove();
+        return color;
+      };
+      return {
+        accept: read("accept"),
+        reject: read("reject"),
+        action: probe(token("--action")),
+        actionInk: probe(token("--action-ink")),
+        transparent: "rgba(0, 0, 0, 0)",
+      };
+    });
+    expect(styles.accept).toEqual({ border: styles.action, background: styles.action, color: styles.actionInk });
+    expect(styles.reject).toEqual({ border: styles.action, background: styles.transparent, color: styles.action });
+  } finally {
+    await browser.close();
+  }
 });
 
 test("changes.css keeps the byline, arrival reading and card inside the ruled meanings", () => {

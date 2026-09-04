@@ -125,6 +125,7 @@ const wrapSuggest = (core: Node, attrs: Attrs): Node => {
     if (typeof attrs[attr] === "string") {
       const w = document.createElement(tag);
       w.className = "zsuggest";
+      w.setAttribute("data-z-suggestion", attrs[attr]);
       w.appendChild(node);
       node = w;
     }

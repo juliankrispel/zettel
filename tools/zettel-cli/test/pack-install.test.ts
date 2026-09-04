@@ -134,6 +134,10 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const sourceChangesCss = join(dirname(PKG), "newsprint", "web", ".shell", "changes.css");
   assert.ok(existsSync(packagedChangesCss), "the tarball ships no .shell/changes.css for the mounted Changes link");
   assert.equal(readFileSync(packagedChangesCss, "utf8"), readFileSync(sourceChangesCss, "utf8"));
+  const packagedSuggestionsCss = join(staticDir, ".shell", "suggestions.css");
+  const sourceSuggestionsCss = join(dirname(PKG), "newsprint", "web", ".shell", "suggestions.css");
+  assert.ok(existsSync(packagedSuggestionsCss), "the tarball ships no .shell/suggestions.css for the mounted Suggestions link");
+  assert.equal(readFileSync(packagedSuggestionsCss, "utf8"), readFileSync(sourceSuggestionsCss, "utf8"));
   const htmlPaths = (readdirSync(staticDir, { recursive: true }) as string[])
     .filter((path) => path.endsWith(".html"))
     .sort();
@@ -228,6 +232,9 @@ test("the packed tarball installs into a bare directory and works end to end", a
       const mountedCss = await fetch(new URL("./changes.css", pageUrl));
       assert.equal(mountedCss.status, 200, "the stylesheet injected by the Changes mount is served");
       assert.ok((await mountedCss.text()).length > 0, "the mounted Changes stylesheet is served empty");
+      const suggestionsCss = await fetch(new URL("./suggestions.css", pageUrl));
+      assert.equal(suggestionsCss.status, 200, "the stylesheet injected by the Suggestions mount is served");
+      assert.ok((await suggestionsCss.text()).length > 0, "the mounted Suggestions stylesheet is served empty");
     }
 
     // ...and the script among them is a real browser bundle, not an empty file with the right name
