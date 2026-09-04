@@ -125,6 +125,28 @@ test("backdrop closes the shelf and restores focus", async () => {
   expect(document.activeElement).toBe(document.getElementById("documents"));
 });
 
+test("only a plain record-row click is handed to the in-page navigator and closes the shelf", async () => {
+  const navigate = vi.fn((event: MouseEvent) => {
+    if (event.metaKey || event.button !== 0) return false;
+    event.preventDefault();
+    return true;
+  });
+  mounted = mountShelf({
+    document,
+    url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"),
+    fetch: network(),
+    onRecordClick: navigate,
+  });
+  document.getElementById("documents")!.click();
+  await vi.waitFor(() => expect(document.querySelector('a[data-record="notes/owed"]')).not.toBeNull());
+  const row = document.querySelector<HTMLAnchorElement>('a[data-record="notes/owed"]')!;
+  const plain = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+  row.dispatchEvent(plain);
+  expect(plain.defaultPrevented).toBe(true);
+  expect(navigate).toHaveBeenLastCalledWith(plain, "notes/owed");
+  expect((document.getElementById("shelf") as HTMLDialogElement).open).toBe(false);
+});
+
 test("the Paper-approved Command/Control-P chord opens and focuses Quick Find", async () => {
   mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"), fetch: network() });
   const event = new KeyboardEvent("keydown", { key: "p", metaKey: true, bubbles: true, cancelable: true });
@@ -150,33 +172,48 @@ test.each([
   expect(document.querySelector(".shelf-results")?.textContent).not.toBe("No documents.");
 });
 
-test("all three reads start together and a late closed read cannot replace a newer shelf", async () => {
-  const first = new Map<string, (response: Response) => void>();
+test("one page-lifetime read survives close, paints before revalidation, and shares its conditional request", async () => {
+  const pending = new Map<string, (response: Response) => void>();
   const calls = new Map<string, number>();
   const reply = (path: string, title: string): Response => {
-    if (path === "/") return json([
+    if (path === "/") return new Response(JSON.stringify([
       { name: "notes/current", title, path: "/tmp/current.zettel", root: "/tmp", seat: null, active: null },
-    ]);
+    ]), { status: 200, headers: { "content-type": "application/json", etag: '"shelf"' } });
     if (path === "/.shelf/arrangement") return json({ groups: [], unreadable: [] });
     return json({ states: [{ record: "notes/current", waiting: false, reason: { rule: "silent" } }] });
   };
-  const doFetch = vi.fn((input: RequestInfo | URL) => {
+  const doFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     const count = calls.get(path) ?? 0;
     calls.set(path, count + 1);
-    if (count > 0) return Promise.resolve(reply(path, "Newer title"));
-    return new Promise<Response>((resolve) => first.set(path, resolve));
+    if (path === "/" && count === 1) {
+      expect(init?.headers).toEqual({ "If-None-Match": '"shelf"' });
+    }
+    return new Promise<Response>((resolve) => pending.set(`${path}:${count}`, resolve));
   }) as typeof fetch;
   mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"), fetch: doFetch });
   const trigger = document.getElementById("documents")!;
   trigger.click();
-  expect([...first.keys()].sort()).toEqual(["/", "/.shelf/arrangement", "/.shelf/state"].sort());
+  expect(document.querySelector(".shelf-results")?.textContent).toBe("Reading the shelf…");
+  expect([...pending.keys()].sort()).toEqual(["/:0", "/.shelf/arrangement:0", "/.shelf/state:0"].sort());
+  const first = mounted.refresh();
+  expect(mounted.refresh()).toBe(first);
+  expect([...calls.values()]).toEqual([1, 1, 1]);
   trigger.click();
+  pending.get("/:0")!(reply("/", "Remembered title"));
+  pending.get("/.shelf/arrangement:0")!(reply("/.shelf/arrangement", ""));
+  pending.get("/.shelf/state:0")!(reply("/.shelf/state", ""));
+  await first;
+  expect(document.querySelector(".shelf-record-title")).toBeNull();
+
   trigger.click();
-  await vi.waitFor(() => expect(document.querySelector(".shelf-record-title")?.textContent).toBe("Newer title"));
-  for (const [path, resolve] of first) resolve(reply(path, "Stale title"));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(document.querySelector(".shelf-record-title")?.textContent).toBe("Newer title");
+  const remembered = document.querySelector(".shelf-record-title");
+  expect(remembered?.textContent).toBe("Remembered title");
+  pending.get("/:1")!(new Response(null, { status: 304, headers: { etag: '"shelf"' } }));
+  pending.get("/.shelf/arrangement:1")!(reply("/.shelf/arrangement", ""));
+  pending.get("/.shelf/state:1")!(reply("/.shelf/state", ""));
+  await mounted.refresh();
+  expect(document.querySelector(".shelf-record-title")).toBe(remembered);
 });
 
 test("New document uses the existing endpoint, keeps the receipt, and follows a shell URL", async () => {

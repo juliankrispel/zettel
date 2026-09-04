@@ -37,7 +37,7 @@ test("the static shell is fenced to the ruled rows", () => {
   expect(html).toContain('<link rel="stylesheet" href="./margin.css">');
   expect(html).not.toContain('<link rel="stylesheet" href="./changes.css">');
   expect(changes).toMatch(/link\.href\s*=\s*"\.\/changes\.css"/);
-  expect(main).toMatch(/mountChanges\(shell, await mountMinimap\(shell\)\)/);
+  expect(main).toMatch(/changes = mountChanges\(\{ client \}, mounted\)/);
   expect(html).not.toMatch(/newsprint\.css/);
   expect(document.querySelector(".floating-toolbar, .floating-toolbar-shell")).toBeNull();
 });

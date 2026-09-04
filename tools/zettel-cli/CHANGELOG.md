@@ -10,6 +10,40 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.80.0
+
+- Colophon's quiet shell now paints the route's record name before any read and reaches an editable
+  record after `/doc` alone. Shelf and staff readings live for the page, revalidate conditionally,
+  and keep their last honest snapshot; opening or filtering an `@` menu starts no request. JSON
+  `GET /` now carries an ETag and answers an unchanged conditional read with an empty `304` before
+  title work begins.
+- A plain shelf-row choice now replaces the record session inside the existing page, preserving
+  the seat and browser history while destroying the old editor and live stream. Modified clicks
+  remain native links, Back remounts the prior record and restores its passage once, and failed or
+  overtaken target reads leave no stale editable record behind.
+- Performance receipt from the same live 41-record shelf as the 0.78.1 work, at 1440×1000. These
+  are one cold-server and one process-warm fresh-browser trace, not thresholds. Interaction timing
+  starts at the gesture and ends when the named row or editable record is present. The first cold
+  shelf read remains real work, but it no longer withholds the editor; a retained reopen paints
+  before its background revalidation.
+
+  | Quiet-shell interaction | Before cold | Before warm | After cold | After warm |
+  |---|---:|---:|---:|---:|
+  | Navigation to editable | 5.923 s | 0.894 s | **0.464 s** | **0.355 s** |
+  | First shelf rows | 5.829 s | 1.817 s | 11.346 s | 2.309 s |
+  | Retained shelf repaint | — | — | **27.4 ms** | **26.4 ms** |
+  | First `@` menu row | 1.205 s | 0.567 s | **8.5 ms** | **5.4 ms** |
+  | Shelf record change to editable | 2.108 s | 2.172 s | **1.548 s** | **1.489 s** |
+
+  | Exact work gate | Before | After |
+  |---|---:|---:|
+  | JSON index requests before editable | 1 | **0** |
+  | Record `/doc` reads before editable | 1 | 1 |
+  | Staff requests caused by typing `@` | 1 | **0** |
+  | Shelf requests before a retained repaint | 3 | **0** |
+  | New document navigations on a plain shelf record change | 1 | **0** |
+  | Title-sweeper trips on an unchanged conditional JSON index read | — | **0** |
+
 ## 0.79.1
 
 - The new shell now shows a peer-only Changes card, a document byline, and a quiet arrival reading

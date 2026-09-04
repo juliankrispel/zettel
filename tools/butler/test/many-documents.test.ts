@@ -159,6 +159,27 @@ test("GET / adds a derived title without dropping old fields or losing unreadabl
   } finally { await stop(); }
 });
 
+test("GET / carries a body validator, answers an unchanged conditional read with no body, and changes it with the shelf", async () => {
+  const root = bootRoot("margin");
+  const { base, stop } = await serving(root);
+  try {
+    const first = await fetch(`${base}/`);
+    const etag = first.headers.get("etag");
+    assert.ok(etag);
+    await first.arrayBuffer();
+
+    const unchanged = await fetch(`${base}/`, { headers: { "if-none-match": etag } });
+    assert.equal(unchanged.status, 304);
+    assert.equal(await unchanged.text(), "");
+
+    mkdirSync(join(root, "late.zettel", "txns"), { recursive: true });
+    writeFileSync(join(root, "late.zettel", "base.json"), JSON.stringify({ blocks: [] }));
+    const changed = await fetch(`${base}/`, { headers: { "if-none-match": etag } });
+    assert.equal(changed.status, 200);
+    assert.notEqual(changed.headers.get("etag"), etag);
+  } finally { await stop(); }
+});
+
 test("GET / preserves configured ownership when the shelf spans more than one root", async () => {
   const notes = bootRoot("margin", "ideas");
   const projects = bootRoot("roadmap");

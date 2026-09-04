@@ -8,6 +8,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { bootShell, type ShellEventSource } from "./boot.ts";
+import type { IndexAnswer, ShelfMount } from "./shelf.ts";
 
 const html = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/index.html"), "utf8");
 const base = serialize(doc(
@@ -39,6 +40,7 @@ const fakeEditor = (overrides: Partial<Editor> = {}): Editor => ({
   isComposing: () => false,
   observeIds: () => {},
   setDoc: () => {},
+  refresh: () => {},
   destroy: () => {},
   ...overrides,
 } as Editor);
@@ -109,10 +111,11 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
     return mount;
   });
 
+  const doFetch = network({ posts });
   const shell = await bootShell(createMount, {
     document,
     url: new URL("https://example.test/notes/demo/.shell/?as=cc%2Fshell"),
-    fetch: network({ posts }),
+    fetch: doFetch,
     openEventSource: () => stream,
   });
 
@@ -127,10 +130,12 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
     onRefusal: expect.any(Function),
   });
   expect(document.getElementById("record-name")?.textContent).toBe("Demo");
-  expect(document.getElementById("record-path")?.textContent).toBe("/tmp/notes/demo.zettel");
+  expect(document.getElementById("record-path")?.textContent).toBe("Path unavailable.");
   expect(document.getElementById("seat-value")?.textContent).toBe("C");
   expect(document.getElementById("seat")?.getAttribute("aria-label")).toBe("Seat: cc/shell");
   expect(document.getElementById("boot-status")?.hidden).toBe(true);
+  expect(doFetch).toHaveBeenCalledTimes(1);
+  expect(String(vi.mocked(doFetch).mock.calls[0]?.[0])).toBe("https://example.test/notes/demo/doc");
 
   stream.emit("open");
   expect(document.getElementById("connection")?.dataset["state"]).toBe("connected");
@@ -143,6 +148,61 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
   await vi.waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]!.url).toMatch(/^https:\/\/example\.test\/notes\/demo\/txn\?name=cc%2Fshell\./);
   expect(JSON.parse(posts[0]!.body)).toMatchObject({ agent: "cc/shell", meta: { door: "editor/dispatch" } });
+});
+
+test("cold boot paints the route's record name while its only blocking read is still pending", async () => {
+  let answer: ((response: Response) => void) | undefined;
+  const doFetch = vi.fn((input: RequestInfo | URL) => {
+    expect(String(input)).toBe("https://example.test/notes/demo/doc");
+    return new Promise<Response>((resolve) => { answer = resolve; });
+  }) as typeof fetch;
+  const boot = bootShell(() => () => fakeEditor(), {
+    document,
+    url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
+    fetch: doFetch,
+    openEventSource: () => new FakeEvents(),
+  });
+
+  expect(document.getElementById("record-name")?.textContent).toBe("Demo");
+  expect(document.getElementById("record-path")?.textContent).toBe("Path unavailable.");
+  expect(doFetch).toHaveBeenCalledOnce();
+  answer!(json({ base: JSON.parse(base), txns: [] }));
+  await boot;
+});
+
+test("a later shelf reading supplies path and decorations, while arrivals invalidate that same reading", async () => {
+  let publish: ((index: IndexAnswer) => void) | undefined;
+  const invalidate = vi.fn();
+  const shelf: ShelfMount = {
+    currentIndex: () => null,
+    onIndex: (listener) => { publish = listener; return () => {}; },
+    refresh: async () => {},
+    invalidate,
+    setCurrent: vi.fn(),
+    setRecordClick: vi.fn(),
+    close: vi.fn(),
+    destroy: vi.fn(),
+  };
+  const stream = new FakeEvents();
+  const refresh = vi.fn();
+  const shell = await bootShell(() => () => fakeEditor({ refresh }), {
+    document,
+    url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
+    fetch: network(),
+    openEventSource: () => stream,
+    shelf,
+  });
+
+  expect(document.getElementById("record-path")?.textContent).toBe("Path unavailable.");
+  publish!({ docs: [{
+    name: "notes/demo", path: "/tmp/notes/demo.zettel", root: "/tmp", seat: null, active: null,
+  }] });
+  expect(document.getElementById("record-path")?.textContent).toBe("/tmp/notes/demo.zettel");
+  expect(refresh).toHaveBeenCalledOnce();
+
+  stream.emit("mention");
+  await vi.waitFor(() => expect(invalidate).toHaveBeenCalledOnce());
+  shell?.destroy();
 });
 
 test("a stream interruption says it will retry and names the persistent seat-collision remedy", async () => {
@@ -212,65 +272,87 @@ test("a failed mount leaves the document non-editable and raises the refusal", a
   expect(document.getElementById("boot-status")?.hidden).toBe(false);
 });
 
-test("Back ignores browser history and appears only after an in-shell record hop", async () => {
-  const entries = new Map<string, string>();
-  const sessionStorage = {
-    getItem: (key: string): string | null => entries.get(key) ?? null,
-    setItem: (key: string, value: string): void => { entries.set(key, value); },
-    removeItem: (key: string): void => { entries.delete(key); },
-  };
-  const browserHistory = { length: 99, back: vi.fn() };
-  const cold = await bootShell(() => () => fakeEditor(), {
+test("a failed target stays recoverable and a late superseded document mounts nothing", async () => {
+  let slow: ((response: Response) => void) | undefined;
+  const doFetch = vi.fn((input: RequestInfo | URL) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/missing/doc")) return Promise.resolve(json({ error: "gone" }, 404));
+    if (path.endsWith("/slow/doc")) return new Promise<Response>((resolve) => { slow = resolve; });
+    if (path.endsWith("/doc")) return Promise.resolve(json({ base: JSON.parse(base), txns: [] }));
+    if (path.endsWith("/txns")) return Promise.resolve(json({ txns: [] }));
+    return Promise.resolve(new Response("missing", { status: 404 }));
+  }) as typeof fetch;
+  const mount = vi.fn((_record: unknown, host: HTMLElement) => {
+    host.contentEditable = "true";
+    host.textContent = "mounted";
+    return fakeEditor();
+  });
+  const shell = await bootShell(() => mount, {
     document,
     url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
-    fetch: network(),
+    fetch: doFetch,
     openEventSource: () => new FakeEvents(),
-    history: browserHistory,
-    sessionStorage,
   });
-  expect((document.getElementById("go-back") as HTMLButtonElement).hidden).toBe(true);
-  cold?.destroy();
 
-  setup();
-  const from = await bootShell(() => () => fakeEditor(), {
+  shell!.navigate(new MouseEvent("click", { cancelable: true, button: 0 }), "notes/missing");
+  await vi.waitFor(() => expect(document.getElementById("refusal")?.textContent).toContain("answered 404"));
+  expect(document.getElementById("documents")).not.toBeNull();
+  expect(document.querySelector("[contenteditable]")).toBeNull();
+  expect(document.getElementById("editor")?.childNodes).toHaveLength(0);
+
+  shell!.navigate(new MouseEvent("click", { cancelable: true, button: 0 }), "notes/slow");
+  shell!.navigate(new MouseEvent("click", { cancelable: true, button: 0 }), "notes/final");
+  await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(2));
+  expect(document.getElementById("record-name")?.textContent).toBe("Final");
+  slow!(json({ base: JSON.parse(base), txns: [] }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(mount).toHaveBeenCalledTimes(2);
+  expect(document.getElementById("record-name")?.textContent).toBe("Final");
+  shell!.destroy();
+});
+
+test("a plain record hop swaps one session in-page, preserves the seat, and Back swaps it home", async () => {
+  window.history.replaceState(null, "", "/notes/demo/.shell/?as=julian");
+  const editors = [fakeEditor({ destroy: vi.fn() }), fakeEditor({ destroy: vi.fn() }), fakeEditor({ destroy: vi.fn() })];
+  const streams: FakeEvents[] = [];
+  const callbacks: Parameters<EditorMount>[2][] = [];
+  const posts: { url: string; body: string }[] = [];
+  const mount = vi.fn((_record: unknown, _host: HTMLElement, bound: Parameters<EditorMount>[2]) => {
+    callbacks.push(bound);
+    return editors[mount.mock.calls.length - 1]!;
+  });
+  const shell = await bootShell(() => mount, {
     document,
     url: new URL("https://example.test/notes/demo/.shell/?as=julian"),
-    fetch: network(),
-    openEventSource: () => new FakeEvents(),
-    history: browserHistory,
-    sessionStorage,
-  });
-  const link = document.createElement("a");
-  link.href = "https://example.test/notes/next/.shell/?as=julian";
-  link.addEventListener("click", (event) => { event.preventDefault(); });
-  document.body.append(link);
-  link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
-  from?.destroy();
-
-  setup();
-  const to = await bootShell(() => () => fakeEditor(), {
-    document,
-    url: new URL("https://example.test/notes/next/.shell/?as=julian"),
-    fetch: network(),
-    openEventSource: () => new FakeEvents(),
-    history: browserHistory,
-    sessionStorage,
-  });
-  const back = document.getElementById("go-back") as HTMLButtonElement;
-  expect(back.hidden).toBe(false);
-  back.click();
-  expect(browserHistory.back).toHaveBeenCalledOnce();
-  to?.destroy();
-
-  setup();
-  const reload = await bootShell(() => () => fakeEditor(), {
-    document,
-    url: new URL("https://example.test/notes/next/.shell/?as=julian"),
-    fetch: network(),
-    openEventSource: () => new FakeEvents(),
-    history: browserHistory,
-    sessionStorage,
+    fetch: network({ posts }),
+    openEventSource: () => { const stream = new FakeEvents(); streams.push(stream); return stream; },
   });
   expect((document.getElementById("go-back") as HTMLButtonElement).hidden).toBe(true);
-  reload?.destroy();
+
+  const modified = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, metaKey: true });
+  expect(shell?.navigate(modified, "notes/next")).toBe(false);
+  expect(modified.defaultPrevented).toBe(false);
+
+  callbacks[0]!.onCommit(
+    tx({ agent: "julian", origin: "test" }, spliceAt(shell!.client.doc, 0, 0, [text(pid("julian", 1), "x")])),
+    { origin: "edit" },
+  );
+  expect(posts).toHaveLength(0);
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+  expect(shell?.navigate(click, "notes/next")).toBe(true);
+  expect(click.defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect(document.getElementById("record-name")?.textContent).toBe("Next"));
+  expect(window.location.pathname).toBe("/notes/next/.shell/");
+  expect(window.location.search).toBe("?as=julian");
+  expect(editors[0]!.destroy).toHaveBeenCalledOnce();
+  expect(streams[0]!.closed).toBe(true);
+  await vi.waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]!.url).toMatch(/\/notes\/demo\/txn\?/);
+  expect((document.getElementById("go-back") as HTMLButtonElement).hidden).toBe(false);
+
+  (document.getElementById("go-back") as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(window.location.pathname).toBe("/notes/demo/.shell/"));
+  await vi.waitFor(() => expect(document.getElementById("record-name")?.textContent).toBe("Demo"));
+  expect(mount).toHaveBeenCalledTimes(3);
+  shell?.destroy();
 });
