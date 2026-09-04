@@ -20,6 +20,16 @@ export interface AgentWake {
   readonly file: string;
   readonly seq: number | null;
   readonly thread: string;
+  /**
+   * Is this record signed (`tv:1`)? Decided by the caller, which has already loaded and classified
+   * the record — the butler stays dependency-free and never opens one itself.
+   *
+   * The briefing needs it because the two record kinds have DIFFERENT open doors, and naming the
+   * wrong one costs a guest its whole budget. A dispatched wake always has SOME writable door:
+   * `decideDispatch` refuses a signed record's mention outright when the seat holds no grant
+   * ("no grant"), so `signed` here means signed AND granted.
+   */
+  readonly signed: boolean;
 }
 
 interface ChildLike {
@@ -71,9 +81,25 @@ const defaultSpawn: SpawnFn = (command, args, options) =>
 const sessionKey = (wake: AgentWake): string => JSON.stringify([wake.recordId ?? wake.record, wake.seat, wake.thread]);
 const conversationKey = (wake: AgentWake): string => JSON.stringify([wake.recordId ?? wake.record, wake.thread]);
 
+// WHAT A GUEST UNDER A TIMER IS OWED: the thread, the verb, and the door — concretely.
+//
+// This text used to say "write your result back with zettel post", and every clause of that was a
+// trap. `post` opens a NEW record-scoped thread, so even a guest that succeeded answered beside
+// the question rather than into it. `zettel` is a CLI the guest usually cannot reach: the butler
+// runs under launchd's minimal PATH, and on a signed record no CLI verb can write at all. The
+// runner config mounts the MCP tools deliberately, so the briefing names them — surface-agnostic
+// wording is for specs; this is instructions to a stranger with three minutes.
 const promptFor = (wake: AgentWake): string =>
-  `You are ${wake.seat}, summoned for thread ${wake.thread} in ${wake.dir} by transaction ${wake.file}. ` +
-  `Read the addressed record work, do it, and write your result back with zettel post. ` +
+  `You are ${wake.seat}, summoned for thread ${wake.thread} of record "${wake.record}" ` +
+  `(${wake.dir}) by transaction ${wake.file}. ` +
+  `Read it with zettel_read, do the work it asks for, then answer by replying INTO that same ` +
+  `thread: zettel_reply with handle ${wake.thread}, record "${wake.record}", seat ${wake.seat}. ` +
+  `Never open a new thread — an answer that lands beside the question is the wrong act even when ` +
+  `it succeeds. ` +
+  (wake.signed
+    ? `This record is signed, so no zettel CLI verb can write to it; the zettel_* MCP tools are ` +
+      `your only door, and your seat is already granted at it. `
+    : `This record is unsigned; use the zettel_* MCP tools, which are mounted for you. `) +
   `The durable record is the answer channel. Before exiting, write a notebook handoff for the next session.`;
 
 const argvFor = (runner: SupervisorRunner, wake: AgentWake, resume: string | null): readonly string[] => {

@@ -359,7 +359,17 @@ test("dispatch: a granted exact-seat mention spawns argv-only after the door wri
     assert.equal(processes.calls[0]!.cmd, "/usr/bin/false");
     assert.equal(processes.calls[0]!.opts.shell, false);
     assert.equal(processes.calls[0]!.opts.env.ZETTEL_THREAD, thread);
-    assert.match(processes.calls[0]!.args.at(-1)!, /zettel post/);
+    // End-to-end, the briefing must carry the thread it was summoned to and the door that record
+    // actually has — this is the seam where a `signed` computed in `ctx` reaches the guest's text.
+    const brief = processes.calls[0]!.args.at(-1)!;
+    assert.match(brief, /zettel_reply/, "briefs the reply tool, not a CLI the guest may not have");
+    assert.match(brief, new RegExp(thread.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "names its thread");
+    assert.doesNotMatch(brief, /\bposts?\b/i, "never sends a summoned guest to open a new thread");
+    // This scene's record IS signed and cc/foo IS granted (that is what "granted exact-seat" means
+    // in the title), so the briefing must say so — on a signed record the CLI is not a door at all,
+    // and a guest told otherwise spends its budget walking into a refusal.
+    assert.match(brief, /This record is signed/, "names the door this record actually has");
+    assert.doesNotMatch(brief, /unsigned/, "does not describe a signed record as unsigned");
   } finally {
     processes.closeAll();
     await host.stop();

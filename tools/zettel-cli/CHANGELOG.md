@@ -10,6 +10,28 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.77.2
+
+- The briefing handed to a summoned agent now tells it to **reply into the thread it was summoned
+  to** — naming that thread's handle, the record, its seat, and `zettel_reply` — instead of saying
+  "write your result back with zettel post". Every clause of the old sentence was a trap: `post`
+  opens a *new* record-scoped thread, so a guest that succeeded still answered beside the question;
+  `zettel` is a CLI the guest often cannot reach, because the butler runs under launchd's minimal
+  `PATH`; and on a signed record no CLI verb can write at all. The briefing now also states which
+  door that particular record has, signed or unsigned, so a guest under a timer spends its budget
+  answering rather than discovering. Observed cost of the old text: `archivist/claude` was summoned
+  twice into a signed record on 2026-09-03, searched for a door for the full 180s each time, and
+  was SIGTERMed without answering either mention.
+- **Writing a `runners.json` argv: a variadic flag will eat `{prompt}`.** Recorded here in one
+  place because it has now bitten twice. `claude`'s `--add-dir` and `--allowedTools` both take
+  *variable-length* values, so they swallow every following token up to the next flag — including
+  the `{prompt}` the runner substitutes last. `--add-dir` was fixed once by using the closed
+  `--add-dir=<path>` form; `--allowedTools` takes no `=` form, so it must be **followed by another
+  flag** before `{prompt}` (put `--output-format stream-json --verbose` after the tool list). The
+  failure is not subtle but it is misattributed easily: the agent dies instantly with
+  `Error: Input must be provided either through stdin or as a prompt argument when using --print`,
+  which reads like a harness bug rather than an argv-order bug.
+
 ## 0.77.1
 
 - Summoned agents now start in the addressed record directory instead of inheriting the server's

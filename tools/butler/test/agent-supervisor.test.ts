@@ -33,7 +33,7 @@ const runner = (over: Partial<SupervisorRunner> = {}): SupervisorRunner => ({
 });
 const wake = (over: Partial<AgentWake> = {}): AgentWake => ({
   recordId: "record-id", record: "scratch", dir: "/records/scratch.zettel",
-  seat: "cc/foo", file: "julian.1.json", seq: 1, thread: "1.anVsaWFu", ...over,
+  seat: "cc/foo", file: "julian.1.json", seq: 1, thread: "1.anVsaWFu", signed: false, ...over,
 });
 const recorder = () => {
   const calls: { cmd: string; args: readonly string[]; opts: Parameters<SpawnFn>[2]; child: FakeChild }[] = [];
@@ -63,7 +63,7 @@ test("cold spawn uses argv only, logs locally, then same-thread work resumes", (
   assert.equal(sp.calls[0]!.opts.shell, false);
   assert.equal(sp.calls[0]!.opts.cwd, "/records/scratch.zettel");
   assert.equal(sp.calls[0]!.args.includes("--resume"), false);
-  assert.match(sp.calls[0]!.args.at(-1)!, /zettel post/);
+  assert.match(sp.calls[0]!.args.at(-1)!, /zettel_reply/);
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_RECORDID, "record-id");
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_RECORD, "scratch");
   assert.equal(sp.calls[0]!.opts.env.ZETTEL_SEAT, "cc/foo");
@@ -117,7 +117,7 @@ test("a Codex-shaped declaration extracts thread_id and resumes through its subc
   supervisor.summon(codex, wake({ file: "julian.2.json" }));
   assert.equal(sp.calls[1]!.cmd, "/fake/codex");
   assert.deepEqual(sp.calls[1]!.args.slice(0, 4), ["exec", "resume", "--json", "codex-thread"]);
-  assert.match(sp.calls[1]!.args[4]!, /zettel post/);
+  assert.match(sp.calls[1]!.args[4]!, /zettel_reply/);
   sp.calls[1]!.child.close();
   assert.equal(ledger(stateDir)[1]!.temperature, "resume");
   supervisor.stop();
@@ -272,5 +272,46 @@ test("a resumed-template spawn error keeps the resume temperature", () => {
   assert.equal(ledger(stateDir)[1]!.temperature, "resume");
   assert.equal(ledger(stateDir)[1]!.error, "resume executable missing");
   assert.deepEqual(supervisor.running(), []);
+  supervisor.stop();
+});
+
+// THE BRIEFING IS THE GUEST'S WHOLE WORLD, so it is gated as text rather than left to drift.
+//
+// On 2026-09-03 `archivist/claude` was summoned twice into a signed record and answered neither
+// time. The run log shows why: the briefing said "write your result back with zettel post", and
+// that sentence was wrong three ways at once. The CLI it named was not on the guest's PATH (the
+// butler runs under launchd's `/usr/bin:/bin:/usr/sbin:/sbin`); the CLI cannot write a signed
+// record at all, whatever the PATH; and `post` opens a NEW record-scoped thread, which is the
+// wrong act even when it lands, because a summon is an answer owed to an existing conversation.
+// The guest spent its entire 180s budget hunting for a door and was SIGTERMed mid-search.
+//
+// So: name the thread, name the reply verb, name the door the runner actually mounted, and never
+// say `post`. A guest under a timer must not spend it discovering what it was given.
+test("the briefing names the thread, the reply verb, and the open door — never `post`", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "agent-supervisor-briefing-"));
+  const sp = recorder();
+  let ids = 0;
+  const supervisor = createAgentSupervisor({ stateDir, spawn: sp.spawn, id: () => `run-${++ids}` });
+
+  supervisor.summon(runner(), wake({ signed: true }));
+  const brief = sp.calls[0]!.args.at(-1)!;
+
+  assert.match(brief, /cc\/foo/, "names the seat it is answering as");
+  assert.match(brief, /1\.anVsaWFu/, "names the thread handle it was summoned to");
+  assert.match(brief, /zettel_reply/, "names the reply tool by name");
+  assert.match(brief, /zettel_read/, "names the read tool by name");
+  assert.match(brief, /scratch/, "names the record, which zettel_reply takes as an argument");
+  // The whole defect in one assertion: `post` must not appear as a verb the guest could reach for.
+  assert.doesNotMatch(brief, /\bposts?\b/i, "never directs the guest to open a new thread");
+  // Signed: the CLI is not a door here, and saying otherwise sends the guest at a refusal.
+  assert.match(brief, /signed/, "states that this record is signed");
+  assert.doesNotMatch(brief, /zettel reply\b/, "does not offer the CLI verb on a signed record");
+
+  sp.calls[0]!.child.close(0); // one process per seat: the next summon spawns only once this ends
+  supervisor.summon(runner(), wake({ file: "julian.2.json", thread: "9.anVsaWFu", signed: false }));
+  const unsigned = sp.calls[1]!.args.at(-1)!;
+  assert.match(unsigned, /9\.anVsaWFu/, "carries the second thread's own handle");
+  assert.match(unsigned, /zettel_reply/, "still leads with the MCP door");
+  assert.doesNotMatch(unsigned, /\bposts?\b/i, "never directs the guest to open a new thread");
   supervisor.stop();
 });

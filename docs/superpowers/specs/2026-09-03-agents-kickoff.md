@@ -37,6 +37,15 @@ philosophy; this kickoff carries the build.*
    `sh -c`); pid table; timeouts per entry; one session per seat at a time; stdout/stderr to a
    machine-local run log, never a record; a run-ledger line per run (started, exited, code,
    duration). Kill path (SIGTERM) leaves an honest receipt in the thread.
+   **Carried forward to the hire form (2026-09-03): the grammar owes a variadic check.** A flag
+   that takes a variable-length value swallows every following token up to the next flag —
+   including the `{prompt}` substituted last — so the runner starts with no prompt at all and dies
+   on `Error: Input must be provided either through stdin or as a prompt argument`. This has now
+   bitten twice on the same config (`--add-dir`, then `--allowedTools`), which makes it a pattern
+   rather than an accident. Whatever surface writes a runner entry must mechanically require a
+   known-variadic flag to be either closed (`--flag=value`) or followed by another flag before
+   `{prompt}`. `parseArgv` cannot know which flags are variadic for an arbitrary binary, so this
+   belongs to the hire form, which knows the runner it is hiring.
 3. **Spawn on mention.** The `onLanded` seam (both producers: door and sync engine) matches a
    landed mention of a runner-backed seat → spawn with envelope {recordId, seat, thread}. The
    session reads brief → notebook → thread through the MCP door; writes its handoff to the

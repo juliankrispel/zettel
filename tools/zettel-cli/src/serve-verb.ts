@@ -566,7 +566,11 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         decision.refusals,
       );
       for (const dispatch of decision.dispatches) {
-        supervisor.summon(dispatch.runner, { ...dispatch.wake, dir, thread: dispatch.thread });
+        // `ctx.signed` rather than a second classify: the briefing must describe the SAME record
+        // this decision was made against, and re-deriving it here is how those two drift apart.
+        supervisor.summon(dispatch.runner, {
+          ...dispatch.wake, dir, thread: dispatch.thread, signed: ctx.signed,
+        });
       }
     }
   };
