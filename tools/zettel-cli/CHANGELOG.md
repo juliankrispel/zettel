@@ -10,6 +10,37 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.80.1
+
+- In-shell navigation now keeps the one page-lifetime reliable write queue its transport contract
+  requires. An edit still pending when its record is replaced remains addressed to that record,
+  and page hide or teardown can flush it instead of seeing only the new record's queue.
+- A shelf validator is now keyed by each record's append-only landed state rather than mtime alone,
+  so a same-timestamp title landing cannot receive a stale `304`. One response computes activity
+  once, a failed background check keeps the last honest rows, and an unchanged retained shelf
+  revalidates with exactly one conditional index request instead of also replaying arrangement and
+  state.
+- Corrective serve-snappy receipt omitted from 0.80.0: the same live 41-record shelf now held 5,919
+  base/transaction files. These are one process-cold trace and medians of three process-warm reads;
+  CI still gates work counts, never elapsed time. Work counts remain the 0.78.1 ruled-memoization
+  outcomes, rerun by the focused gates with the current landed-state key.
+
+  | Stage 1 operation | 0.77.1 cold / warm | 0.80.1 cold / warm |
+  |---|---:|---:|
+  | JSON `GET /` | 5.947 s / 4.919 s | **5.320 s / 0.494 s** |
+  | `GET /.well-known/zettel/staff` | 1.098 s / 1.023 s | **1.001 s / 0.463 s** |
+  | Conditional unchanged staff | — | **0.452 s / `304`** |
+  | `/margin/` + `/margin/doc` transport | 28.0 ms / 9.6 ms | **27.7 ms / 9.6 ms** |
+  | Browser `/margin/.shell/` open until editable | 5.161 s / 5.089 s | **0.376 s / 0.353 s** |
+
+  | Request work (materializations / folds / files / sweeper trips) | 0.80.1 cold | 0.80.1 warm |
+  |---|---:|---:|
+  | JSON `GET /` | 41 / 41 / 5,919 / 1 | **0 / 0 / 0 / 0** |
+  | Staff | 0 / 41 / 5,919 / 0 | **0 / 0 / 0 / 0** |
+  | Unchanged conditional staff | — | **0 / 0 / 0 / 0**, `304` |
+  | Isolated record transport | 0 / 0 / 455 / 0 | 0 / 0 / 455 / 0 |
+  | Browser open, blocking work | **0 / 0 / 455 / 0** | **0 / 0 / 455 / 0** |
+
 ## 0.80.0
 
 - Colophon's quiet shell now paints the route's record name before any read and reaches an editable

@@ -232,39 +232,41 @@ export const bootShell = async (
     new URL(shellPathFor(name).replace(/\/\.shell\/$/, ""), url.origin).toString();
   const openEventSource = opts.openEventSource
     ?? ((href: string): ShellEventSource => new EventSource(href));
+  let activeRecordBase = recordBaseFor(firstName);
+  let writeFailure = false;
+  const poster = createReliablePoster({
+    butler: () => activeRecordBase,
+    fetch: doFetch,
+    ...(win.navigator.sendBeacon === undefined
+      ? {}
+      : { sendBeacon: win.navigator.sendBeacon.bind(win.navigator) }),
+    onFailing: (reason, pending) => {
+      writeFailure = true;
+      showNotice(
+        `${reason}. ${pending} edit${pending === 1 ? " is" : "s are"} not in the record.`,
+        "Not saving",
+        "write",
+      );
+      setConnection("degraded", reason);
+    },
+    onHealthy: () => {
+      if (!writeFailure) return;
+      writeFailure = false;
+      if (noticeOwner === "write") {
+        renderStatusNotice(refusal, null);
+        noticeOwner = null;
+      }
+      setConnection("connected", "Connected to the record.");
+    },
+  });
 
   const openRecord = async (name: string, mine: number): Promise<RecordSession | null> => {
     const recordBase = recordBaseFor(name);
     const record = await readRecord(recordBase, doFetch);
     if (mine !== generation) return null;
+    activeRecordBase = recordBase;
     const files = asFiles(record.txns);
     const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
-    let writeFailure = false;
-    const poster = createReliablePoster({
-      butler: () => recordBase,
-      fetch: doFetch,
-      ...(win.navigator.sendBeacon === undefined
-        ? {}
-        : { sendBeacon: win.navigator.sendBeacon.bind(win.navigator) }),
-      onFailing: (reason, pending) => {
-        writeFailure = true;
-        showNotice(
-          `${reason}. ${pending} edit${pending === 1 ? " is" : "s are"} not in the record.`,
-          "Not saving",
-          "write",
-        );
-        setConnection("degraded", reason);
-      },
-      onHealthy: () => {
-        if (!writeFailure) return;
-        writeFailure = false;
-        if (noticeOwner === "write") {
-          renderStatusNotice(refusal, null);
-          noticeOwner = null;
-        }
-        setConnection("connected", "Connected to the record.");
-      },
-    });
     const scheduler = createCommitScheduler({
       commitLocal: (txn, door) => client.commitLocal(txn, door),
       post: poster.post,
@@ -360,7 +362,6 @@ export const bootShell = async (
       editor,
       flush() {
         scheduler.flush();
-        poster.flushForUnload();
       },
       close() {
         if (closed) return;
@@ -428,6 +429,7 @@ export const bootShell = async (
   opts.shelf?.setRecordClick((event, name) => recordNavigator.clicked(event, name));
   const flush = (): void => {
     session?.flush();
+    poster.flushForUnload();
   };
   win.addEventListener("pagehide", flush);
   win.addEventListener("beforeunload", flush);
@@ -448,6 +450,7 @@ export const bootShell = async (
       generation++;
       opts.shelf?.setRecordClick(null);
       closeRecord();
+      poster.flushForUnload();
       win.removeEventListener("pagehide", flush);
       win.removeEventListener("beforeunload", flush);
       back.removeEventListener("click", onBack);

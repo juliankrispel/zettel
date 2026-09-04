@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -177,6 +177,51 @@ test("GET / carries a body validator, answers an unchanged conditional read with
     const changed = await fetch(`${base}/`, { headers: { "if-none-match": etag } });
     assert.equal(changed.status, 200);
     assert.notEqual(changed.headers.get("etag"), etag);
+  } finally { await stop(); }
+});
+
+test("GET / does not answer 304 when a title-changing landing shares the previous mtime", async () => {
+  const root = bootRoot("margin");
+  const record = join(root, "margin.zettel");
+  const baseFile = join(record, "base.json");
+  const landedAt = new Date("2026-09-04T12:00:00.000Z");
+  writeFileSync(baseFile, JSON.stringify({
+    markOps: [],
+    runs: [
+      { attrs: {}, id: { agent: "julian", counter: 0 }, kind: "marker", markerType: "heading" },
+      { attrs: {}, kind: "text", startId: { agent: "julian", counter: 1 }, text: "Old title" },
+    ],
+    v: 1,
+  }));
+  utimesSync(baseFile, landedAt, landedAt);
+  const { base, stop } = await serving(root);
+  try {
+    const first = await fetch(`${base}/`);
+    const etag = first.headers.get("etag");
+    assert.ok(etag);
+    assert.equal(((await first.json()) as { title?: string }[])[0]?.title, "Old title");
+
+    const txnFile = join(record, "txns", "julian.10-13.json");
+    writeFileSync(txnFile, JSON.stringify({
+      agent: "julian",
+      meta: { agent: "julian", door: "test", origin: "test", time: 0 },
+      ops: [{
+        deleteIds: [],
+        insert: {
+          after: { agent: "julian", counter: 0 },
+          content: [{ attrs: {}, kind: "text", startId: { agent: "julian", counter: 10 }, text: "New " }],
+        },
+        op: "splice",
+      }],
+      range: "10-13",
+      seq: 1,
+      tv: 0,
+    }));
+    utimesSync(txnFile, landedAt, landedAt);
+
+    const changed = await fetch(`${base}/`, { headers: { "if-none-match": etag } });
+    assert.equal(changed.status, 200);
+    assert.equal(((await changed.json()) as { title?: string }[])[0]?.title, "New Old title");
   } finally { await stop(); }
 });
 

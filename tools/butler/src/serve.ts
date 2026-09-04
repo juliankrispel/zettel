@@ -11,6 +11,7 @@ import {
 import type { RootsRead } from "../../zettel-cli/src/roots.ts";
 import { createLinkSweeper } from "../../zettel-cli/src/links-sweeper.ts";
 import { createStateSweeper, type StateSweeper } from "../../zettel-cli/src/state-sweeper.ts";
+import { landedStateOf } from "../../zettel-cli/src/landed-state.ts";
 import type { RecordTitle } from "../../zettel-cli/src/shelf-state.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { prefersHtml, frontDoorPage } from "./front-door.ts";
@@ -598,28 +599,47 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     return made;
   };
 
-  const shelfJson = (shelf: Shelf, titles: ReadonlyMap<string, RecordTitle> = new Map()): string => {
+  const shelfReading = (shelf: Shelf): {
+    readonly signature: string;
+    json(titles?: ReadonlyMap<string, RecordTitle>): string;
+  } => {
     // Longest first makes nested configured roots honest: a document beneath `/notes/work` is
     // grouped there, not under an earlier `/notes` prefix. `cachedRoots` and this shelf come from
     // the same shelf consultation at the call site.
     const roots = [...cachedRoots].sort((a, b) => b.length - a.length);
     const rootFor = (path: string): string => roots.find((root) =>
       path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)) ?? "";
-    const entries: ShelfEntry[] = shelf.docs.map((doc) => {
-      const title = titles.get(doc.path);
+    const entries = shelf.docs.map((doc) => {
+      let landed: number | null = null;
+      try { landed = landedStateOf(doc.path); } catch {}
       return {
         name: doc.name,
-        ...(typeof title === "string" && title !== "" ? { title } : {}),
         path: doc.path,
         root: rootFor(doc.path),
         seat: seatFor === undefined ? null : seatFor(doc.path),
-        active: newestActivity(doc.path),
+        landed,
       };
     });
-    return JSON.stringify(entries);
+    return {
+      signature: JSON.stringify(entries),
+      json(titles = new Map()) {
+        return JSON.stringify(entries.map((entry): ShelfEntry => {
+          const title = titles.get(entry.path);
+          return {
+            name: entry.name,
+            ...(typeof title === "string" && title !== "" ? { title } : {}),
+            path: entry.path,
+            root: entry.root,
+            seat: entry.seat,
+            active: newestActivity(entry.path),
+          };
+        }));
+      },
+    };
   };
-  // The signature omits the expensive title fold; `active` changes with every record write, while
-  // the ETag remains a hash of the full body actually served.
+  // The signature omits the expensive title fold AND activity stat walk. Every legitimate
+  // activity change is an append-only landing, so the landed state invalidates both even when a
+  // filesystem gives two writes the same mtime; the ETag still hashes the full body served.
   let shelfResponse: { readonly signature: string; readonly etag: string } | null = null;
 
   /**
@@ -1206,7 +1226,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // root again on that same boot only delays `/doc`; the Documents pane and ordinary API
       // callers omit this flag and still receive a fresh disk listing.
       const shelf = url.searchParams.get("cached") === "1" ? currentShelf() : refreshed();
-      const signature = shelfJson(shelf);
+      const reading = shelfReading(shelf);
+      const signature = reading.signature;
       const validators = req.headers["if-none-match"]?.split(",").map((tag) => tag.trim()) ?? [];
       if (shelfResponse?.signature === signature
         && (validators.includes("*") || validators.includes(shelfResponse.etag))) {
@@ -1219,8 +1240,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         sendJson(res, 200, body, { etag });
       };
       void stateSweeper.titlesFor(shelf.docs.map((doc) => doc.path)).then(
-        (titles) => answer(shelfJson(shelf, titles)),
-        () => answer(signature, false),
+        (titles) => answer(reading.json(titles)),
+        () => answer(reading.json(), false),
       ).catch(() => {});
       return;
     }
