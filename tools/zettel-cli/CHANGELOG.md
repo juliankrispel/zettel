@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.82.2
+
+- Clicking an anchored passage or pressing Enter with the caret inside it now opens its margin
+  conversation and highlight without moving the caret, scrolling, or writing. Overlapping anchors
+  open the filtered thread pane, and decorated prose adds no Tab stops.
+
 ## 0.82.1
 
 - Colophon once again applies the existing Markdown input rules and heading shortcuts, restoring
