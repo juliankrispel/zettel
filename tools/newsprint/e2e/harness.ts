@@ -143,7 +143,7 @@ export interface Session {
   // whose stdin never is. Exposed here rather than by exporting `SEAT` so there is exactly one
   // name for it — every session-scoped CLI write in the suite passes `s.seat`, never a literal.
   readonly seat: string;
-  /** The page, seated: `<origin>/r/?as=<seat>`. `?as=` is the only parameter the page reads. */
+  /** The legacy page, seated. Default-shell scenes address `/<record>/` directly. */
   readonly url: string;
   /** The SERVER's origin, with no document on it — what `--server` wants, and only that. */
   readonly origin: string;
@@ -379,7 +379,7 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
   return {
     rec, home, seat, origin, port, server, output: say,
     butlerUrl: `${origin}/${DOC_NAME}`,
-    url: `${origin}/${DOC_NAME}/?as=${encodeURIComponent(seat)}`,
+    url: `${origin}/${DOC_NAME}/legacy/?as=${encodeURIComponent(seat)}`,
     stop: async () => {
       // SIGKILL AND VERIFY, in that order, and only on what this harness spawned. A `stop()` that
       // signals and returns is how a green run leaks: the suite that measured this whole migration

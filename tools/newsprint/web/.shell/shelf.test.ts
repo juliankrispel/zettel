@@ -64,7 +64,7 @@ const network = (posts: { url: string; body: string }[] = []): typeof fetch => v
 const open = async (doFetch: typeof fetch = network()): Promise<HTMLDialogElement> => {
   mounted = mountShelf({
     document,
-    url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"),
+    url: new URL("https://example.test/notes/current/?as=cc%2Fshelf"),
     fetch: doFetch,
   });
   document.getElementById("documents")!.click();
@@ -94,7 +94,7 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   expect(dialog.textContent).not.toMatch(/needs you|awaits you/i);
 
   const owed = dialog.querySelector<HTMLAnchorElement>('a[data-record="notes/owed"]')!;
-  expect(owed.getAttribute("href")).toBe("/notes/owed/.shell/?as=cc%2Fshelf");
+  expect(owed.getAttribute("href")).toBe("/notes/owed/?as=cc%2Fshelf");
   expect(dialog.querySelector('[data-record="notes/current"]')?.tagName).toBe("SPAN");
   const currentMeta = dialog.querySelector<HTMLElement>('.shelf-results [data-record="notes/current"] .shelf-record-current');
   expect(currentMeta?.textContent).toBe("open now");
@@ -110,7 +110,7 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   find.dispatchEvent(new Event("input"));
   expect(owed.hidden).toBe(false);
   expect((dialog.querySelector('[data-record="notes/fallback"]') as HTMLElement).hidden).toBe(true);
-  expect(owed.getAttribute("href")).toBe("/notes/owed/.shell/?as=cc%2Fshelf");
+  expect(owed.getAttribute("href")).toBe("/notes/owed/?as=cc%2Fshelf");
 
   trigger.click();
   expect(dialog.open).toBe(false);
@@ -133,7 +133,7 @@ test("only a plain record-row click is handed to the in-page navigator and close
   });
   mounted = mountShelf({
     document,
-    url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"),
+    url: new URL("https://example.test/notes/current/?as=cc%2Fshelf"),
     fetch: network(),
     onRecordClick: navigate,
   });
@@ -148,7 +148,7 @@ test("only a plain record-row click is handed to the in-page navigator and close
 });
 
 test("the Paper-approved Command/Control-P chord opens and focuses Quick Find", async () => {
-  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"), fetch: network() });
+  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/?as=cc%2Fshelf"), fetch: network() });
   const event = new KeyboardEvent("keydown", { key: "p", metaKey: true, bubbles: true, cancelable: true });
   document.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(true);
@@ -166,7 +166,7 @@ test.each([
     if (url.pathname === failed) return json({ error: "no" }, 503);
     return network()(input);
   }) as typeof fetch;
-  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"), fetch: doFetch });
+  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/?as=cc%2Fshelf"), fetch: doFetch });
   document.getElementById("documents")!.click();
   await vi.waitFor(() => expect(document.querySelector(".shelf-refusals")?.textContent).toMatch(new RegExp(words, "i")));
   expect(document.querySelector(".shelf-results")?.textContent).not.toBe("No documents.");
@@ -191,7 +191,7 @@ test("one page-lifetime read survives close, paints before revalidation, and sha
     }
     return new Promise<Response>((resolve) => pending.set(`${path}:${count}`, resolve));
   }) as typeof fetch;
-  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"), fetch: doFetch });
+  mounted = mountShelf({ document, url: new URL("https://example.test/notes/current/?as=cc%2Fshelf"), fetch: doFetch });
   const trigger = document.getElementById("documents")!;
   trigger.click();
   expect(document.querySelector(".shelf-results")?.textContent).toBe("Reading the shelf…");
@@ -222,7 +222,7 @@ test("New document uses the existing endpoint, keeps the receipt, and follows a 
   const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() };
   mounted = mountShelf({
     document,
-    url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"),
+    url: new URL("https://example.test/notes/current/?as=cc%2Fshelf"),
     fetch: network(posts),
     navigate,
     storage,
@@ -238,7 +238,7 @@ test("New document uses the existing endpoint, keeps the receipt, and follows a 
     body: JSON.stringify({ name: "Draft", seat: "cc/shelf" }),
   }]);
   expect(storage.setItem).toHaveBeenCalledWith("newsprint:birth-receipt:notes/new page", "Keep this birth key.");
-  expect(navigate).toHaveBeenCalledWith("/notes/new%20page/.shell/?as=cc%2Fshelf");
+  expect(navigate).toHaveBeenCalledWith("/notes/new%20page/?as=cc%2Fshelf");
 });
 
 test("a refused birth stays in the form and re-enables Create", async () => {
@@ -249,7 +249,7 @@ test("a refused birth stays in the form and re-enables Create", async () => {
   const navigate = vi.fn();
   mounted = mountShelf({
     document,
-    url: new URL("https://example.test/notes/current/.shell/?as=cc%2Fshelf"),
+    url: new URL("https://example.test/notes/current/?as=cc%2Fshelf"),
     fetch: doFetch,
     navigate,
   });

@@ -1236,6 +1236,11 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return sendJson(res, 409, JSON.stringify({ error: refusalFor(hit.found) }));
     }
     const doc = hit.found.doc;
+    const legacy = hit.rest.startsWith("/legacy/")
+      || (hit.rest === "/legacy" && pathname.endsWith("/"));
+    const rest = legacy
+      ? hit.rest === "/legacy" ? "/" : hit.rest.slice("/legacy".length)
+      : hit.rest;
 
     // BACKLINKS ARE A READING, SERVED WHERE THE FILESYSTEM IS. The browser resolves names
     // itself (shelf-names.ts bundles), but "what links here" needs every record on the shelf,
@@ -1253,7 +1258,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // is what re-reads the roots and re-walks, so `built.shelf` is already current -- and it is the
     // very shelf `doc` was resolved from. Calling `currentShelf()` again would buy nothing but a
     // second roots read, and could hand the sweeper a shelf that no longer contains `doc`.
-    if (req.method === "GET" && hit.rest === "/backlinks") {
+    if (req.method === "GET" && rest === "/backlinks") {
       void linkSweeper.backlinksTo(built.shelf, doc).then(
         (all) => sendJson(res, 200, JSON.stringify({
           backlinks: all
@@ -1270,7 +1275,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // EXPORT: materialize a held record at a caller-chosen path (spec §5). Router-level like
     // /backlinks — it needs the custody boundary, which only this process knows. A file-backed
     // record refuses: it is already the caller's file.
-    if (req.method === "POST" && hit.rest === "/export") {
+    if (req.method === "POST" && rest === "/export") {
       const custody = opts.custody;
       if (custody === undefined || custodyOf(doc.path) !== "held") {
         return sendJson(res, 409, JSON.stringify({ error: `${doc.name} is not app-held; a file-backed record needs no export` }));
@@ -1291,36 +1296,40 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       return;
     }
 
-    // THE PAGE, AND WHY THE TRAILING SLASH IS LOAD-BEARING. `index.html` references its stylesheet
-    // and bundle RELATIVELY (`./newsprint.css`). A browser resolves those against the directory of
-    // the current URL: at `/margin/` that is `/margin/newsprint.css`, and at `/margin` it is
-    // `/newsprint.css` — no document, 404, a blank editor. So the slashless form redirects rather
-    // than serving a page whose own links cannot load. The query rides along, or `?as=<seat>` is
-    // lost on the way and the editor opens with no seat.
+    // ONE RECORD, TWO STATIC TREES. The default page and files come from `.shell`; `/legacy/`
+    // strips that one prefix and feeds the same record/static handlers the old page always used.
+    // Nothing is copied and no endpoint list can drift. Trailing slashes remain load-bearing for
+    // both pages because their own references are relative; every redirect keeps the seat query.
     if (staticRoot !== null) {
-      if (hit.rest === "/.shell" && !pathname.endsWith("/")) {
-        res.writeHead(302, { location: `${pathname}/${url.search}` });
+      if (hit.rest === "/.shell" || hit.rest.startsWith("/.shell/")) {
+        const marker = pathname.lastIndexOf("/.shell");
+        const recordPath = pathname.slice(0, marker);
+        const suffix = pathname.slice(marker + "/.shell".length) || "/";
+        res.writeHead(308, { location: `${recordPath}${suffix}${url.search}` });
         return void res.end();
       }
-      if (hit.rest === "/.shell" && pathname.endsWith("/")) {
-        return void sendFile(res, staticRoot, ".shell/index.html");
+      if (hit.rest === "/legacy" && !pathname.endsWith("/")) {
+        res.writeHead(302, { location: `${pathname}/${url.search}` });
+        return void res.end();
       }
       if (hit.rest === "/" && !pathname.endsWith("/")) {
         res.writeHead(302, { location: `${pathname}/${url.search}` });
         return void res.end();
       }
-      if (hit.rest === "/") return void sendFile(res, staticRoot, "index.html");
+      if (rest === "/") return void sendFile(res, staticRoot, legacy ? "index.html" : ".shell/index.html");
       // A record's own assets live under the record, not the chrome, and each record's are reached
       // only through its own name.
-      if (hit.rest.startsWith("/assets/")) {
-        return void sendFile(res, resolvePath(join(doc.path, "assets")), hit.rest.slice("/assets/".length));
+      if (rest.startsWith("/assets/")) {
+        return void sendFile(res, resolvePath(join(doc.path, "assets")), rest.slice("/assets/".length));
       }
     }
 
-    if (recordFor(doc.path).handle(req, res, hit.rest, url)) return;
+    if (recordFor(doc.path).handle(req, res, rest, url)) return;
     // Not a record route. It may still be a file the page asked for -- the chrome is tried AFTER
     // the record, so a static file can never shadow an endpoint.
-    if (staticRoot !== null && req.method === "GET") return void sendFile(res, staticRoot, hit.rest.slice(1));
+    if (staticRoot !== null && req.method === "GET") {
+      return void sendFile(res, legacy ? staticRoot : resolvePath(join(staticRoot, ".shell")), rest.slice(1));
+    }
     sendJson(res, 404, JSON.stringify({ error: `no route for ${req.method} ${hit.rest}` }));
   };
 

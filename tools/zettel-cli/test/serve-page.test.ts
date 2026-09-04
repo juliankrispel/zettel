@@ -114,7 +114,7 @@ test("in a tree with NO prior build, every asset both served pages ask for answe
   t.after(() => handle.stop());
 
   const failures: string[] = [];
-  for (const path of ["/margin/", "/margin/.shell/"]) {
+  for (const path of ["/margin/", "/margin/legacy/"]) {
     const pageUrl = `${handle.origin}${path}`;
     const page = await fetch(pageUrl);
     if (page.status !== 200) {

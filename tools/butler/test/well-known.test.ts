@@ -107,6 +107,8 @@ test("the well-known route answers even when the server is also serving the edit
   const root = bootRoot("margin");
   const staticDir = realpathSync(mkdtempSync(join(tmpdir(), "well-known-chrome-")));
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>editor</title>");
+  mkdirSync(join(staticDir, ".shell"));
+  writeFileSync(join(staticDir, ".shell", "index.html"), "<!doctype html><title>editor</title>");
   const { base, stop } = await serving(root, { staticDir });
   try {
     const res = await fetch(`${base}/.well-known/zettel`);

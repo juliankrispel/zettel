@@ -47,7 +47,7 @@ test("renders sourced staff facts safely and refreshes with GET", async () => {
   const cancel = vi.fn();
   const dispose = mountStaff({
     doc: document,
-    location: { href: "http://127.0.0.1/notes/.shell/staff.html?as=julian" },
+    location: { href: "http://127.0.0.1/notes/staff.html?as=julian" },
     fetcher,
     every: (callback: () => Promise<void>, delay: number) => { expect(delay).toBe(5_000); refresh = callback; return 7; },
     cancel,
@@ -106,7 +106,7 @@ test("signed record rows use the ruled three-line fold and give revoked its own 
   };
   mountStaff({
     doc: document,
-    location: { href: "http://127.0.0.1/r/.shell/staff.html?as=nik" },
+    location: { href: "http://127.0.0.1/r/staff.html?as=nik" },
     fetcher: () => response(reading),
     every: () => 1,
   });
@@ -139,7 +139,7 @@ test("staff grant and revoke use one MCP confirm door, exact irreversible copy, 
   });
   mountStaff({
     doc: document,
-    location: { href: "http://127.0.0.1/r/.shell/staff.html?as=julian" },
+    location: { href: "http://127.0.0.1/r/staff.html?as=julian" },
     fetcher,
     every: () => 1,
   });
@@ -197,7 +197,7 @@ test("staff polling sends no hidden requests and refreshes once visible", async 
     .mockResolvedValue(new Response(null, { status: 304, headers: { etag: '"staff"' } }));
   const dispose = mountStaff({
     doc: document,
-    location: { href: "http://127.0.0.1/notes/.shell/staff.html?as=julian" },
+    location: { href: "http://127.0.0.1/notes/staff.html?as=julian" },
     fetcher,
     every: (callback: () => void) => { tick = callback; return 7; },
   });
@@ -225,7 +225,7 @@ test("a missing seat refuses before any read", () => {
   const fetcher = vi.fn();
   mountStaff({
     doc: document,
-    location: { href: "http://127.0.0.1/notes/.shell/staff.html" },
+    location: { href: "http://127.0.0.1/notes/staff.html" },
     fetcher,
     every: vi.fn(),
   });
@@ -237,7 +237,7 @@ test("a missing seat refuses before any read", () => {
 test("an invalid row refuses the whole reading instead of rendering a partial roster", async () => {
   mountStaff({
     doc: document,
-    location: { href: "http://127.0.0.1/notes/.shell/staff.html?as=julian" },
+    location: { href: "http://127.0.0.1/notes/staff.html?as=julian" },
     fetcher: () => response({ ...snapshot, runs: [{ seat: "cc/x" }] }),
     every: () => 1,
   });

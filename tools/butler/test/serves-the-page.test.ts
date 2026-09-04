@@ -21,7 +21,8 @@ const STATIC = realpathSync(join(import.meta.dirname, "..", "..", "newsprint", "
 // point of the relative-reference gate is that the page's OWN files load, and "the file happened
 // not to exist" is indistinguishable from "the URL resolved to the wrong place" if the gate is
 // allowed to shrug. A skip here would rot into a gate that never runs.
-if (!existsSync(join(STATIC, "dist", "bundle.js"))) {
+if (!existsSync(join(STATIC, "dist", "bundle.js"))
+  || !existsSync(join(STATIC, ".shell", "dist", "bundle.js"))) {
   execFileSync("node", ["web/build.mjs"], { cwd: join(STATIC, ".."), stdio: "inherit" });
 }
 
@@ -57,21 +58,27 @@ const serving = async (root: string, staticDir = STATIC): Promise<{ base: string
   return { base: `http://127.0.0.1:${port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
 };
 
-test("GET /<name>/.shell redirects to the shell page without losing the seat", async () => {
+test("old shell URLs redirect permanently without losing their suffix or seat", async () => {
   const { base, stop } = await serving(bootRoot("margin"), bootStatic());
   try {
-    const res = await fetch(`${base}/margin/.shell?as=cc/probe`, { redirect: "manual" });
-    assert.ok(res.status === 301 || res.status === 302, `expected a redirect, got ${res.status}`);
-    const to = new URL(res.headers.get("location")!, base);
-    assert.equal(to.pathname, "/margin/.shell/");
-    assert.equal(to.searchParams.get("as"), "cc/probe");
+    for (const [from, pathname] of [
+      ["/margin/.shell", "/margin/"],
+      ["/margin/.shell/", "/margin/"],
+      ["/margin/.shell/tokens.css", "/margin/tokens.css"],
+    ] as const) {
+      const res = await fetch(`${base}${from}?as=cc/probe`, { redirect: "manual" });
+      assert.equal(res.status, 308, `${from} is a permanent redirect`);
+      const to = new URL(res.headers.get("location")!, base);
+      assert.equal(to.pathname, pathname);
+      assert.equal(to.searchParams.get("as"), "cc/probe");
+    }
   } finally { await stop(); }
 });
 
 test("the shell page and every relative reference it declares are served with browser MIME types", async () => {
   const { base, stop } = await serving(bootRoot("margin"), bootStatic());
   try {
-    const pageUrl = `${base}/margin/.shell/`;
+    const pageUrl = `${base}/margin/`;
     const page = await fetch(pageUrl);
     assert.equal(page.status, 200);
     assert.match(page.headers.get("content-type") ?? "", /text\/html/);
@@ -86,16 +93,26 @@ test("the shell page and every relative reference it declares are served with br
   } finally { await stop(); }
 });
 
-test("the shell route works for nested record names without shadowing legacy or record routes", async () => {
+test("default and legacy routes work for nested names without shadowing record routes", async () => {
   const staticDir = bootStatic();
   const { base, stop } = await serving(bootRoot("notes/margin"), staticDir);
   try {
-    assert.equal((await fetch(`${base}/notes/margin/.shell/`)).status, 200);
-    assert.equal(await (await fetch(`${base}/notes/margin/`)).text(), readFileSync(join(staticDir, "index.html"), "utf8"));
+    assert.equal(
+      await (await fetch(`${base}/notes/margin/`)).text(),
+      readFileSync(join(staticDir, ".shell", "index.html"), "utf8"),
+    );
+    assert.equal(
+      await (await fetch(`${base}/notes/margin/legacy/`)).text(),
+      readFileSync(join(staticDir, "index.html"), "utf8"),
+    );
     const doc = await fetch(`${base}/notes/margin/doc`);
     assert.equal(doc.status, 200);
     assert.match(doc.headers.get("content-type") ?? "", /application\/json/);
     assert.notEqual(await doc.text(), "static must not win");
+    assert.deepEqual(
+      await (await fetch(`${base}/notes/margin/legacy/doc`)).json(),
+      await (await fetch(`${base}/notes/margin/doc`)).json(),
+    );
   } finally { await stop(); }
 });
 
@@ -145,14 +162,43 @@ test("GET /<name> without the slash redirects to the form the page's own links n
   } finally { await stop(); }
 });
 
-test("two documents get the same page, and each resolves its own copy of it", async () => {
+test("two documents get the same shell page, and each resolves its own copy of it", async () => {
   const { base, stop } = await serving(bootRoot("margin", "roadmap"));
   try {
     const a = await (await fetch(`${base}/margin/`)).text();
     const b = await (await fetch(`${base}/roadmap/`)).text();
     assert.equal(a, b, "one page, doc-agnostic, served for every document");
-    assert.equal((await fetch(`${base}/margin/newsprint.css`)).status, 200);
-    assert.equal((await fetch(`${base}/roadmap/newsprint.css`)).status, 200);
+    assert.equal((await fetch(`${base}/margin/tokens.css`)).status, 200);
+    assert.equal((await fetch(`${base}/roadmap/tokens.css`)).status, 200);
+  } finally { await stop(); }
+});
+
+test("the legacy prefix preserves the page and every relative record or static path", async () => {
+  const root = bootRoot("margin");
+  mkdirSync(join(root, "margin.zettel", "assets"), { recursive: true });
+  writeFileSync(join(root, "margin.zettel", "assets", "same.txt"), "record asset");
+  const { base, stop } = await serving(root);
+  try {
+    const redirect = await fetch(`${base}/margin/legacy?as=cc/probe`, { redirect: "manual" });
+    assert.equal(redirect.status, 302);
+    assert.equal(new URL(redirect.headers.get("location")!, base).href, `${base}/margin/legacy/?as=cc/probe`);
+
+    const pageUrl = `${base}/margin/legacy/`;
+    const html = await (await fetch(pageUrl)).text();
+    assert.equal(html, readFileSync(join(STATIC, "index.html"), "utf8"));
+    const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)]
+      .map((match) => match[1]!)
+      .filter((ref) => !/^(https?:)?\/\//.test(ref) && !ref.startsWith("data:") && !ref.startsWith("#"));
+    assert.ok(refs.length >= 2);
+    for (const ref of refs) {
+      const res = await fetch(new URL(ref, pageUrl));
+      assert.equal(res.status, 200, `${ref} did not survive the legacy prefix`);
+    }
+    assert.deepEqual(
+      await (await fetch(`${base}/margin/legacy/doc`)).json(),
+      await (await fetch(`${base}/margin/doc`)).json(),
+    );
+    assert.equal(await (await fetch(`${base}/margin/legacy/assets/same.txt`)).text(), "record asset");
   } finally { await stop(); }
 });
 
@@ -192,8 +238,9 @@ test("every kind of file the page can ask for arrives with the content type a br
   try {
     const cases: readonly [string, RegExp][] = [
       ["/margin/", /text\/html/],
-      ["/margin/newsprint.css", /text\/css/],
+      ["/margin/tokens.css", /text\/css/],
       ["/margin/dist/bundle.js", /javascript/],
+      ["/margin/legacy/newsprint.css", /text\/css/],
       ["/margin/assets/diagram.png", /image\/png/],
     ];
     for (const [path, type] of cases) {

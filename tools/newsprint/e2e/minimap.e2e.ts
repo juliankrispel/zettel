@@ -33,7 +33,7 @@ test("the shell minimap is the proportional scrollbar and keeps its three kinds 
     }
 
     await page.setViewportSize({ width: 1200, height: 900 });
-    await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
 
