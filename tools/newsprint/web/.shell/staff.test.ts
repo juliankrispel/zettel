@@ -18,7 +18,10 @@ const snapshot = {
     { seat: '<img src=x onerror="alert(1)">', temperature: "resume", durationMs: 1250, code: null, signal: "SIGTERM", timedOut: true, logDir: "/state/runs/two" },
   ],
   records: [
-    { name: "signed-notes", signed: true, granted: ['<img src=x onerror="alert(1)">'] },
+    {
+      name: "signed-notes", signed: true, founder: "julian",
+      granted: ['<img src=x onerror="alert(1)">', "julian"], revoked: [],
+    },
     { name: "scratch", signed: false },
   ],
 };
@@ -89,6 +92,102 @@ test("renders sourced staff facts safely and refreshes with GET", async () => {
   });
   dispose();
   expect(cancel).toHaveBeenCalledWith(7);
+});
+
+test("signed record rows use the ruled three-line fold and give revoked its own dead-end word", async () => {
+  const runner = (seat: string) => ({ seat, machine: { repos: [], egress: "none" }, hasResumeArgv: true });
+  const reading = {
+    runners: [runner("cc/new"), runner("cc/live"), runner("cc/revoked"), runner("zz/blocked")],
+    running: [], runs: [],
+    records: [{
+      name: "signed", signed: true, founder: "julian",
+      granted: ["nik", "cc/live", "cc/revoked"], revoked: ["cc/revoked"],
+    }],
+  };
+  mountStaff({
+    doc: document,
+    location: { href: "http://127.0.0.1/r/.shell/staff.html?as=nik" },
+    fetcher: () => response(reading),
+    every: () => 1,
+  });
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-card")).toHaveLength(4));
+  const card = (seat: string) => [...document.querySelectorAll<HTMLElement>(".staff-card")]
+    .find((node) => node.querySelector("h2")?.textContent === seat)!;
+  expect(card("cc/new").querySelector(".staff-record-action")?.textContent).toBe("not granted");
+  expect(card("cc/live").querySelector(".staff-records")?.textContent).toBe("Records signed — granted · Revoke");
+  expect(card("cc/revoked").querySelector(".staff-record-state")?.textContent).toBe("revoked");
+  expect(card("cc/revoked").querySelector("button")).toBeNull();
+  expect(card("zz/blocked").querySelector(".staff-record-list")?.textContent).toBe("no grants in this reading");
+});
+
+test("staff grant and revoke use one MCP confirm door, exact irreversible copy, and retryable refusal", async () => {
+  const runner = { seat: "cc/fresh", machine: { repos: [], egress: "none" }, hasResumeArgv: true };
+  const record = (granted: readonly string[]) => ({
+    runners: [runner], running: [], runs: [],
+    records: [{ name: "signed", signed: true, founder: "julian", granted, revoked: [] }],
+  });
+  const refusalSentence = "revoke: the record changed before confirmation";
+  let reading = record(["julian"]);
+  const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "GET") return response(reading);
+    const call = JSON.parse(init?.body as string);
+    if (call.params.name === "zettel_grant") {
+      reading = record(["julian", "cc/fresh"]);
+      return response({ result: { isError: false, content: [{ type: "text", text: "{}" }] } });
+    }
+    return response({ result: { isError: true, content: [{ type: "text", text: refusalSentence }] } });
+  });
+  mountStaff({
+    doc: document,
+    location: { href: "http://127.0.0.1/r/.shell/staff.html?as=julian" },
+    fetcher,
+    every: () => 1,
+  });
+  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")?.textContent).toBe("not granted"));
+  let trigger = document.querySelector(".staff-record-action") as HTMLButtonElement;
+  trigger.click();
+  expect(document.querySelector(".staff-confirm-title")?.textContent).toBe("Grant cc/fresh on this document?");
+  expect(document.querySelector(".staff-confirm")?.getAttribute("role")).toBe("dialog");
+  expect(document.querySelector(".staff-confirm-body")?.textContent).toBe(
+    "The grant is a signed act in this record, written under your seat. cc/fresh can then read this document and answer here. You can revoke it later from the staff page.",
+  );
+  expect(document.activeElement?.textContent).toBe("Grant");
+  (document.querySelector(".staff-confirm-cancel") as HTMLButtonElement).click();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(trigger);
+
+  trigger.click();
+  (document.querySelector(".staff-confirm-action") as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")?.textContent).toBe("Revoke"));
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  let rpc = JSON.parse(fetcher.mock.calls[1]![1]!.body as string);
+  expect(rpc).toMatchObject({
+    jsonrpc: "2.0", method: "tools/call",
+    params: { name: "zettel_grant", arguments: { record: "signed", seat: "julian", grantee: "cc/fresh" } },
+  });
+
+  trigger = document.querySelector(".staff-record-action") as HTMLButtonElement;
+  trigger.click();
+  expect(document.querySelector(".staff-confirm-title")?.textContent).toBe("Revoke cc/fresh on this document?");
+  expect(document.querySelector(".staff-confirm-body")?.textContent).toBe(
+    "The revocation is a signed act in this record, written under your seat. cc/fresh can no longer answer here. Reading is not revoked — and this seat name can never be granted on this document again.",
+  );
+  expect([...document.querySelectorAll(".staff-confirm-actions button")].map((node) => node.textContent))
+    .toEqual(["Cancel", "Revoke"]);
+  (document.querySelector(".staff-confirm-action") as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(document.getElementById("staff-refusal")?.textContent).toBe(refusalSentence));
+  expect(document.querySelector(".staff-confirm")).not.toBeNull();
+  expect((document.querySelector(".staff-confirm-action") as HTMLButtonElement).disabled).toBe(false);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  rpc = JSON.parse(fetcher.mock.calls[3]![1]!.body as string);
+  expect(rpc).toMatchObject({
+    jsonrpc: "2.0", method: "tools/call",
+    params: { name: "zettel_revoke", arguments: { record: "signed", seat: "julian", target: "cc/fresh" } },
+  });
+
+  const css = readFileSync(resolve(shell, "staff.css"), "utf8");
+  expect(css).toMatch(/\.staff-confirm-cancel\s*\{[^}]*color:\s*var\(--action\);[^}]*background:\s*transparent/s);
+  expect(css).toMatch(/\.staff-confirm-action\.is-revoke\s*\{[^}]*border-color:\s*var\(--danger\);[^}]*color:\s*var\(--action-ink\);[^}]*background:\s*var\(--danger\)/s);
 });
 
 test("staff polling sends no hidden requests and refreshes once visible", async () => {

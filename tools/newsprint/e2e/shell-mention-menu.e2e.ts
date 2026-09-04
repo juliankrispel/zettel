@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseAnyTxn, rangeStart } from "@zettel/collaboration";
 import { mentionedSeats } from "@zettel/marginalia";
-import { startSession, txnNames, waitUntilReady, zettel } from "./harness.ts";
+import { heldRootOf, startSession, txnNames, waitUntilReady, zettel } from "./harness.ts";
 
 const threadFrom = (stdout: string): string => {
   const handle = /thread (\S+)/.exec(stdout)?.[1];
@@ -26,6 +27,24 @@ const runLedger = (home: string): { readonly seat: string; readonly thread: stri
     return [];
   }
 };
+
+const mcpTool = async (origin: string, name: string, args: Record<string, string>) => {
+  const response = await fetch(`${origin}/.well-known/zettel/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const body = await response.json() as { result?: { isError?: boolean; content?: { text?: string }[] }; error?: { message?: string } };
+  expect(response.status, JSON.stringify(body)).toBe(200);
+  expect(body.error, body.error?.message).toBeUndefined();
+  return body.result!;
+};
+
+const canonicalAdded = (record: string, before: ReadonlySet<string>) => addedTxns(record, before)
+  .map((name) => ({ name, env: parseAnyTxn(readFileSync(join(record, "txns", name), "utf8")) }))
+  .sort((a, b) => a.env.seq - b.env.seq
+    || (a.env.agent < b.env.agent ? -1 : a.env.agent > b.env.agent ? 1 : 0)
+    || rangeStart(a.env.range) - rangeStart(b.env.range));
 
 test("the shell mention menu is a real staff-backed promise ledger for Compose and Reply", async ({ page }) => {
   const session = await startSession({ prefix: "shell-mention-menu-e2e-", seat: "agent" });
@@ -144,6 +163,99 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
       expect.objectContaining({ seat: "runner/zulu" }),
       expect.objectContaining({ seat: "runner/zulu", thread: humanThread }),
     ]);
+  } finally {
+    await session.stop();
+  }
+});
+
+test("an ungranted signed runner row grants before it mints, while refusal preserves the draft", async ({ page }) => {
+  const session = await startSession({ prefix: "shell-grant-door-e2e-", seat: "agent" });
+  try {
+    for (const name of ["grant-door", "grant-race"]) {
+      const birth = await fetch(`${session.origin}/.well-known/zettel/records`, {
+        method: "POST",
+        body: JSON.stringify({ name, seat: session.seat }),
+      });
+      expect(birth.status, await birth.text()).toBe(201);
+    }
+    const runners = ["cc/grant-runner", "cc/race"];
+    writeFileSync(join(session.home, "xdg", "zettel", "runners.json"), JSON.stringify(runners.map((seat) => ({
+      seat,
+      argv: ["/usr/bin/false", "{prompt}"],
+      sessionIdField: "session_id",
+      timeoutMs: 60_000,
+      resumeWithinMs: 1_800_000,
+      machine: { repos: [], egress: "none" },
+    }))));
+
+    const record = join(heldRootOf(session.home), "grant-door.zettel");
+    await page.goto(`${session.origin}/grant-door/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await waitUntilReady(page);
+    const margin = page.locator("#margin");
+    await margin.locator(".margin-compose-door").click();
+    const compose = margin.locator(".margin-compose-input");
+    const beforeRead = new Set(txnNames(record));
+    await compose.fill("Draft @grant-runner");
+    const option = margin.getByRole("option", {
+      name: "cc/grant-runner — not yet granted on this document",
+    });
+    await expect(option).toBeVisible();
+    await option.click();
+    await expect(compose).toHaveValue("Draft @grant-runner");
+    await expect(margin.locator(".margin-grant-title")).toHaveText("Grant cc/grant-runner on this document?");
+    await expect(margin.locator(".margin-grant-body")).toHaveText(
+      "The grant is a signed act in this record, written under your seat. cc/grant-runner can then read this document and answer here. You can revoke it later from the staff page.",
+    );
+    await margin.locator(".margin-grant-confirm .margin-cancel").click();
+    await expect(compose).toHaveValue("Draft @grant-runner");
+    expect(txnNames(record)).toEqual([...beforeRead]);
+
+    await compose.fill("Please @grant-runner");
+    await expect(option).toBeVisible();
+    await option.click();
+    await margin.getByRole("button", { name: "Grant and summon" }).click();
+    await expect.poll(() => txnNames(record).length).toBe(beforeRead.size + 2);
+    const ordered = canonicalAdded(record, beforeRead);
+    expect(ordered).toHaveLength(2);
+    expect("grant" in ordered[0]!.env ? ordered[0]!.env.grant?.seat : undefined).toBe("cc/grant-runner");
+    expect(mentionedSeats(ordered[1]!.env)).toEqual(["cc/grant-runner"]);
+
+    await page.reload();
+    await waitUntilReady(page);
+    await margin.locator(".margin-row", { hasText: "Please @cc/grant-runner" }).click();
+    await expect(margin.locator(".margin-turn .mention").filter({ hasText: "@cc/grant-runner" })).toHaveCount(1);
+
+    const raced = join(heldRootOf(session.home), "grant-race.zettel");
+    await page.goto(`${session.origin}/grant-race/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await waitUntilReady(page);
+    await margin.locator(".margin-compose-door").click();
+    const raceDraft = margin.locator(".margin-compose-input");
+    await raceDraft.fill("Keep @race exactly");
+    await raceDraft.evaluate((node) => {
+      const input = node as HTMLTextAreaElement;
+      input.setSelectionRange("Keep @race".length, "Keep @race".length);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const raceOption = margin.getByRole("option", { name: "cc/race — not yet granted on this document" });
+    await expect(raceOption).toBeVisible();
+    await raceOption.click();
+    const beforeRace = new Set(txnNames(raced));
+    await page.route("**/.well-known/zettel/mcp", async (route) => {
+      const request = route.request();
+      const body = request.postDataJSON() as { params?: { name?: string; arguments?: { grantee?: string } } };
+      if (body.params?.name === "zettel_grant" && body.params.arguments?.grantee === "cc/race") {
+        const racedGrant = await mcpTool(session.origin, "zettel_grant", {
+          record: "grant-race", seat: session.seat, grantee: "cc/race", key: "raced-key",
+        });
+        expect(racedGrant.isError).toBe(false);
+      }
+      await route.continue();
+    });
+    await margin.getByRole("button", { name: "Grant and summon" }).click();
+    await expect(page.locator("#refusal")).toContainText("one seat, one key");
+    await expect(raceDraft).toHaveValue("Keep @race exactly");
+    await expect.poll(() => txnNames(raced).length).toBe(beforeRace.size + 1);
+    expect(mentionedIn(raced, addedTxns(raced, beforeRace))).toEqual([]);
   } finally {
     await session.stop();
   }

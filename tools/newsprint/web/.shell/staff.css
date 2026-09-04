@@ -10,7 +10,7 @@ body {
 }
 
 a { color: var(--action); }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
 
 .staff-masthead {
   position: sticky;
@@ -50,6 +50,10 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--action); outli
 .staff-fact { min-width: 0; margin: 0; color: var(--ink-soft); }
 .staff-label { margin-right: 8px; color: var(--ink-muted); font-family: var(--font-address); font-size: var(--size-kicker); text-transform: uppercase; letter-spacing: .08em; }
 .staff-records { flex: 1.25 1 0; }
+.staff-record-list { display: inline-grid; gap: 3px; vertical-align: top; }
+.staff-record { display: block; }
+.staff-record-state.is-revoked { color: var(--ink-muted); }
+.staff-record-action { padding: 0; border: 0; color: var(--action); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .staff-machine { flex: 1.1 1 0; }
 .staff-last-run { flex: .7 1 0; }
 .staff-log-dir { margin: 0; padding: 0 20px 11px; color: var(--ink-muted); font-family: var(--font-address); font-size: var(--size-meta); overflow-wrap: anywhere; }
@@ -59,6 +63,16 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--action); outli
 .staff-history li + li { margin-top: 10px; }
 .staff-history-run { margin: 0; color: var(--ink-soft); }
 .staff-history .staff-log-dir { padding: 2px 0 0; }
+
+.staff-confirm { display: grid; gap: 10px; margin: 0 20px 16px; padding: var(--pad-card); border: 1px solid var(--hairline); border-radius: var(--radius-sheet); background: var(--paper-soft); }
+.staff-confirm-title { margin: 0; color: var(--ink-strong); font-family: var(--font-document); font-size: var(--size-h2); line-height: var(--leading-ui); font-weight: 600; }
+.staff-confirm-body { margin: 0; color: var(--ink-soft); }
+.staff-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.staff-confirm-cancel,
+.staff-confirm-action { padding: 6px 10px; border: 1px solid var(--action); border-radius: var(--radius-control); font: inherit; }
+.staff-confirm-cancel { color: var(--action); background: transparent; }
+.staff-confirm-action.is-grant { color: var(--action-ink); background: var(--action); }
+.staff-confirm-action.is-revoke { border-color: var(--danger); color: var(--action-ink); background: var(--danger); }
 
 @media (max-width: 900px) {
   .staff-row { align-items: flex-start; flex-wrap: wrap; }

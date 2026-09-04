@@ -578,10 +578,12 @@ test("staff: fresh config, live process, ledger rows, and record grants share on
       seat: "cc/foo", pid: 2000, record: "dispatch", started: "2026-09-03T12:00:00.000Z",
     }]);
     assert.equal(JSON.stringify(snapshot).includes("private argv"), false, "argv never crosses the wire");
-    assert.deepEqual((snapshot.records as { name: string; signed: boolean; granted?: string[] }[])
+    assert.deepEqual((snapshot.records as { name: string; signed: boolean; founder?: string; granted?: string[]; revoked?: string[] }[])
       .find((record) => record.name === "scratch"), { name: "scratch", signed: false });
-    assert.deepEqual((snapshot.records as { name: string; signed: boolean; granted?: string[] }[])
-      .find((record) => record.name === "dispatch"), { name: "dispatch", signed: true, granted: ["cc/foo", "julian"] });
+    assert.deepEqual((snapshot.records as { name: string; signed: boolean; founder?: string; granted?: string[]; revoked?: string[] }[])
+      .find((record) => record.name === "dispatch"), {
+        name: "dispatch", signed: true, founder: "julian", granted: ["cc/foo", "julian"], revoked: [],
+      });
 
     processes.calls[0]!.child.close(7, "SIGTERM");
     const completed = await fetch(`${host.origin}/.well-known/zettel/staff`);

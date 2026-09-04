@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.79.0
+
+- Signed-record mention menus now offer `not yet granted on this document` only when the viewer
+  can grant that runner, then confirm and write the grant before minting the mention. The staff
+  page exposes the same grant door, adds confirmed revocation, and renders retired seats as
+  `revoked` without an action.
+- Signed rows in the staff JSON reading now include `founder` and sorted `revoked` seat names;
+  `granted` keeps its historical-authorized meaning.
+
 ## 0.78.1
 
 - Colophon record pages now paint from their own transport without waiting for the shelf, one

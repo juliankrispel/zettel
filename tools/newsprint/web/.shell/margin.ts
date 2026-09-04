@@ -1,4 +1,5 @@
 import { apply, type Allocator, type Doc, type Op } from "@zettel/model";
+import { nextCounterFor } from "@zettel/collaboration";
 import {
   blocksToHtml,
   buildComment,
@@ -20,6 +21,7 @@ import type { Editor } from "@zettel/editor";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { agentShaped } from "../attribution.ts";
+import { currentDocumentName } from "../documents.ts";
 import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
 import { decorateActiveAnchor, handleFromClassList, selectorFor } from "../thread-class.ts";
 import { ORPHAN_SENTENCE } from "../threads.ts";
@@ -174,28 +176,136 @@ const renderTurn = (
 
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
-const runnerSeatsFromStaff = async (): Promise<readonly string[]> => {
+interface SignedMentionRecord {
+  readonly name: string;
+  readonly signed: true;
+  readonly founder: string;
+  readonly granted: readonly string[];
+  readonly revoked: readonly string[];
+}
+
+interface MentionStaff {
+  readonly runners: readonly string[];
+  readonly record: { readonly name: string; readonly signed: false } | SignedMentionRecord | null;
+}
+
+const emptyMentionStaff = (): MentionStaff => ({ runners: [], record: null });
+
+const mentionStaffReading = async (recordName: string | null): Promise<MentionStaff> => {
   try {
     const response = await fetch("/.well-known/zettel/staff", { method: "GET" });
-    if (!response.ok) return [];
+    if (!response.ok) return emptyMentionStaff();
     const body: unknown = await response.json();
-    if (body === null || typeof body !== "object" || !Array.isArray((body as { runners?: unknown }).runners)) return [];
+    if (body === null || typeof body !== "object" || !Array.isArray((body as { runners?: unknown }).runners)
+      || !Array.isArray((body as { records?: unknown }).records)) return emptyMentionStaff();
     const runners = (body as { runners: unknown[] }).runners;
     if (!runners.every((row) => row !== null && typeof row === "object"
-      && typeof (row as { seat?: unknown }).seat === "string" && (row as { seat: string }).seat.length > 0)) return [];
-    return runners.map((row) => (row as { seat: string }).seat);
+      && typeof (row as { seat?: unknown }).seat === "string" && (row as { seat: string }).seat.length > 0)) {
+      return emptyMentionStaff();
+    }
+    const record = (body as { records: unknown[] }).records.find((row) => row !== null && typeof row === "object"
+      && (row as { name?: unknown }).name === recordName);
+    if (record === undefined || typeof (record as { signed?: unknown }).signed !== "boolean") {
+      return emptyMentionStaff();
+    }
+    if ((record as { signed: boolean }).signed === false) {
+      return { runners: runners.map((row) => (row as { seat: string }).seat), record: record as MentionStaff["record"] };
+    }
+    const signed = record as Record<string, unknown>;
+    if (typeof signed["founder"] !== "string" || !Array.isArray(signed["granted"])
+      || !(signed["granted"] as unknown[]).every((seat) => typeof seat === "string")
+      || !Array.isArray(signed["revoked"])
+      || !(signed["revoked"] as unknown[]).every((seat) => typeof seat === "string")) {
+      return emptyMentionStaff();
+    }
+    return {
+      runners: runners.map((row) => (row as { seat: string }).seat),
+      record: signed as unknown as SignedMentionRecord,
+    };
   } catch {
-    return [];
+    return emptyMentionStaff();
   }
 };
 
-const mentionOptions = (doc: Doc, runners: readonly string[], self: string): readonly MentionableSeat[] => {
-  const backed = new Set(runners);
+const mentionOptions = (
+  doc: Doc,
+  staff: MentionStaff,
+  self: string,
+): { readonly seats: readonly MentionableSeat[]; readonly grantNeeded: ReadonlySet<string> } => {
+  const backed = new Set(staff.runners);
+  const grantNeeded = new Set<string>();
+  const availableRunners = new Set<string>();
+  if (staff.record?.signed === false) {
+    for (const seat of backed) availableRunners.add(seat);
+  } else if (staff.record?.signed === true) {
+    const granted = new Set(staff.record.granted);
+    const revoked = new Set(staff.record.revoked);
+    const viewerLive = granted.has(self) && !revoked.has(self);
+    for (const seat of backed) {
+      const targetLive = granted.has(seat) && !revoked.has(seat);
+      const mayAct = viewerLive && (self === staff.record.founder || seat < self);
+      if (revoked.has(seat)) continue;
+      if (targetLive) availableRunners.add(seat);
+      else if (mayAct) {
+        availableRunners.add(seat);
+        grantNeeded.add(seat);
+      }
+    }
+  }
   // A runner-less agent-shaped seat may still be typed and parsed through seatsInDoc, then wake on
   // another machine after sync. Omission here refuses only a promise this machine cannot keep.
-  return [...new Set([...runners, ...seatsInDoc(doc)])]
-    .filter((seat) => seat !== self && (backed.has(seat) || !agentShaped(seat)))
-    .map((seat) => ({ seat, present: backed.has(seat) }));
+  const seats = [...new Set([...staff.runners, ...seatsInDoc(doc)])]
+    .filter((seat) => seat !== self && (availableRunners.has(seat) || (!backed.has(seat) && !agentShaped(seat))))
+    .map((seat) => ({ seat, present: availableRunners.has(seat) }));
+  return { seats, grantNeeded };
+};
+
+let nextMcpId = 0;
+const callMcpTool = async (name: "zettel_grant", args: Record<string, string>): Promise<void> => {
+  const response = await fetch("/.well-known/zettel/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ++nextMcpId,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  if (!response.ok) throw new Error(`signed write door answered ${response.status}`);
+  const body: unknown = await response.json();
+  if (body === null || typeof body !== "object") throw new Error("signed write door returned an unreadable reply");
+  const rpcError = (body as { error?: unknown }).error;
+  if (rpcError !== undefined) {
+    const message = rpcError !== null && typeof rpcError === "object"
+      && typeof (rpcError as { message?: unknown }).message === "string"
+      ? (rpcError as { message: string }).message : "signed write door refused the call";
+    throw new Error(message);
+  }
+  const result = (body as { result?: unknown }).result;
+  if (result === null || typeof result !== "object" || typeof (result as { isError?: unknown }).isError !== "boolean") {
+    throw new Error("signed write door returned an unreadable result");
+  }
+  if ((result as { isError: boolean }).isError) {
+    const content = (result as { content?: unknown }).content;
+    const sentence = Array.isArray(content) && content[0] !== null && typeof content[0] === "object"
+      && typeof (content[0] as { text?: unknown }).text === "string"
+      ? (content[0] as { text: string }).text : "signed write door refused the call";
+    throw new Error(sentence);
+  }
+};
+
+const observeRecordCounters = async (recordPath: string, agent: string, alloc: Allocator): Promise<void> => {
+  const response = await fetch(`${recordPath}/txns`, { method: "GET" });
+  if (!response.ok) throw new Error(`${recordPath}/txns answered ${response.status}`);
+  const body: unknown = await response.json();
+  const txns = body !== null && typeof body === "object" ? (body as { txns?: unknown }).txns : undefined;
+  if (!Array.isArray(txns) || !txns.every((txn) => txn !== null && typeof txn === "object"
+    && typeof (txn as { name?: unknown }).name === "string")) {
+    throw new Error(`${recordPath}/txns did not return transactions`);
+  }
+  const next = nextCounterFor(txns.map((txn) => (txn as { name: string }).name), agent);
+  if (next > 0) alloc.observe({ agent, counter: next - 1 });
 };
 
 const activeMention = (input: HTMLTextAreaElement): { readonly from: number; readonly to: number; readonly query: string } | null => {
@@ -283,6 +393,9 @@ const mountMargin = (
   };
   let nextFocus: "host" | "compose" | "reply" | "thread" | null = null;
   let alive = true;
+  const route = doc.defaultView?.location.pathname ?? "";
+  const recordPath = route.endsWith("/.shell/") ? route.slice(0, -"/.shell/".length) : "";
+  const recordName = recordPath === "" ? null : currentDocumentName(recordPath);
 
   const anchorsFor = (handle: string): NodeListOf<HTMLElement> =>
     editorHost.querySelectorAll<HTMLElement>(selectorFor(handle));
@@ -351,8 +464,9 @@ const mountMargin = (
     let active = 0;
     let open = false;
     let request = 0;
-    let runners: readonly string[] = [];
+    let staff = emptyMentionStaff();
     let visible: readonly MentionableSeat[] = [];
+    let grantNeeded: ReadonlySet<string> = new Set();
     let mentions = [...initialMentions];
     let previous = input.value;
     let menu: HTMLElement | null = null;
@@ -374,8 +488,9 @@ const mountMargin = (
     const render = (): void => {
       const found = activeMention(input);
       if (found === null) { close(); return; }
-      const options = mentionOptions(editor.doc, runners, editor.agent);
-      const matches = matchingMentionSeats(options, found.query);
+      const options = mentionOptions(editor.doc, staff, editor.agent);
+      grantNeeded = options.grantNeeded;
+      const matches = matchingMentionSeats(options.seats, found.query);
       visible = matches;
       menu?.remove();
       menu = null;
@@ -391,7 +506,8 @@ const mountMargin = (
       menu.setAttribute("role", "listbox");
       menu.setAttribute("aria-label", "Mention a seat");
       matches.forEach((match, index) => {
-        const promise = match.present ? "answers in minutes" : "sees it next time they read";
+        const promise = grantNeeded.has(match.seat) ? "not yet granted on this document"
+          : match.present ? "answers in minutes" : "sees it next time they read";
         const option = button(doc, "margin-mention-option", "");
         option.id = `${menuId}-option-${index}`;
         option.setAttribute("role", "option");
@@ -425,9 +541,10 @@ const mountMargin = (
       menu.style.bottom = below ? "auto" : `${frame.bottom - field.top + 4}px`;
     };
 
-    const choose = (seat: string): void => {
-      const found = activeMention(input);
-      if (found === null) return;
+    const insertMention = (
+      seat: string,
+      found: { readonly from: number; readonly to: number },
+    ): void => {
       const token = `@${seat}`;
       input.setRangeText(`${token} `, found.from, found.to, "end");
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -436,16 +553,81 @@ const mountMargin = (
       input.focus();
     };
 
+    const confirmGrant = (
+      seat: string,
+      found: { readonly from: number; readonly to: number },
+    ): void => {
+      if (recordName === null || recordPath === "") return;
+      const snapshot = {
+        value: input.value,
+        start: input.selectionStart,
+        end: input.selectionEnd,
+        mentions: [...mentions],
+      };
+      close();
+      const card = make(doc, "section", "margin-card margin-grant-confirm");
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-modal", "false");
+      const title = make(doc, "h2", "margin-grant-title");
+      title.id = `${menuId}-grant-title`;
+      title.textContent = `Grant ${seat} on this document?`;
+      card.setAttribute("aria-labelledby", title.id);
+      const body = make(doc, "p", "margin-grant-body");
+      body.textContent = `The grant is a signed act in this record, written under your seat. ${seat} can then read this document and answer here. You can revoke it later from the staff page.`;
+      const actions = make(doc, "div", "margin-form-actions");
+      const cancel = button(doc, "margin-cancel", "Cancel");
+      const confirm = button(doc, "margin-send", "Grant and summon");
+      const restore = (): void => {
+        card.remove();
+        input.value = snapshot.value;
+        input.setSelectionRange(snapshot.start, snapshot.end);
+        previous = snapshot.value;
+        mentions = [...snapshot.mentions];
+        save(snapshot.value, mentions);
+        input.focus();
+      };
+      cancel.addEventListener("click", restore);
+      confirm.addEventListener("click", async () => {
+        confirm.disabled = true;
+        try {
+          await callMcpTool("zettel_grant", { record: recordName, seat: editor.agent, grantee: seat });
+          await observeRecordCounters(recordPath, editor.agent, alloc);
+          card.remove();
+          input.value = snapshot.value;
+          previous = snapshot.value;
+          mentions = [...snapshot.mentions];
+          insertMention(seat, found);
+          form.requestSubmit();
+        } catch (error) {
+          restore();
+          callbacks.onRefusal(messageOf(error));
+        } finally {
+          confirm.disabled = false;
+        }
+      });
+      actions.append(cancel, confirm);
+      card.append(title, body, actions);
+      form.append(card);
+      confirm.focus();
+    };
+
+    const choose = (seat: string): void => {
+      const found = activeMention(input);
+      if (found === null) return;
+      if (grantNeeded.has(seat)) confirmGrant(seat, found);
+      else insertMention(seat, found);
+    };
+
     const refresh = (): void => {
       if (activeMention(input) === null) { close(); return; }
       active = 0;
       if (!open) {
         open = true;
-        runners = [];
+        staff = emptyMentionStaff();
         const ticket = ++request;
-        void runnerSeatsFromStaff().then((seats) => {
+        void mentionStaffReading(recordName).then((reading) => {
           if (!open || ticket !== request || !input.isConnected) return;
-          runners = seats;
+          staff = reading;
           render();
         });
       }
