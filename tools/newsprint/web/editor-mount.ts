@@ -18,7 +18,7 @@ export const createEditorMount = (session: EditorMountSession): EditorMount => {
       ...options,
       doc: record,
       editorHost: element,
-      shelf: shelf(),
+      shelf,
     });
     editor.onCommit(callbacks.onCommit);
     return editor;

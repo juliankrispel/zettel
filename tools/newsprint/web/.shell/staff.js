@@ -161,11 +161,18 @@ export const mountStaff = ({
   }
 
   let reading = false;
+  let etag = null;
   const read = async () => {
-    if (reading) return;
+    if (reading || doc.hidden) return;
     reading = true;
     try {
-      const response = await fetcher("/.well-known/zettel/staff", { method: "GET" });
+      const response = await fetcher("/.well-known/zettel/staff", {
+        method: "GET",
+        ...(etag === null ? {} : { headers: { "If-None-Match": etag } }),
+      });
+      const nextEtag = response.headers.get("etag");
+      if (nextEtag !== null) etag = nextEtag;
+      if (response.status === 304) return;
       if (!response.ok) throw new Error(`staff reader answered ${response.status}`);
       const snapshot = snapshotOf(await response.json());
       list.replaceChildren(...snapshot.runners.map((runner) => renderRunner(doc, runner, snapshot, viewer, now())));
@@ -178,9 +185,14 @@ export const mountStaff = ({
       refusal.hidden = false;
     } finally { reading = false; }
   };
+  const onVisibility = () => { if (!doc.hidden) void read(); };
+  doc.addEventListener("visibilitychange", onVisibility);
   void read();
   const timer = every(read, 5_000);
-  return () => cancel(timer);
+  return () => {
+    cancel(timer);
+    doc.removeEventListener("visibilitychange", onVisibility);
+  };
 };
 
 if (typeof document !== "undefined" && document.documentElement.dataset.staffPage === "true") mountStaff();

@@ -74,9 +74,6 @@ const UNRELEASED: Readonly<Record<string, string>> = {
     "the NAME of the same record, assigned on the line below `recordBase` and out of the same " +
     "string. It is replaced, never released, for exactly the reason `recordBase` is: a null " +
     "record name is not a page between records, it is a page that cannot name what it is showing.",
-  shelf:
-    "the server-wide roster from `GET /` -- the same answer for every record on this shelf, so " +
-    "there is nothing record-specific in it to release. `openRecord` refreshes it.",
   tableOfContents:
     "replaced wholesale by the next `openRecord`. It installs no listener on `#editor` and " +
     "inserts no node outside the `#contents` host it renders into, so a dropped one leaves " +

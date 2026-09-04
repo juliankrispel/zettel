@@ -10,6 +10,47 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## Next
+
+- Colophon record pages now paint from their own transport without waiting for the shelf, one
+  page boot shares one index request, and process-local title and staff-identity memos replay only
+  records whose landed state changed. Staff polling uses ETag/304 and pauses in hidden tabs. The
+  margin's duplicate pane-button path is gone: one document change now makes one chrome/button
+  paint and one classification pass. This closes the doubled thread chrome defect; the exonerated
+  minimap remains untouched.
+- Performance receipt from the same live 41-record, 5,909-file shelf used for Stage 1. “Warm” is
+  the median of three reads except browser open, which is the second fresh-browser run. Timings
+  were collected without work probes; CI gates the exact work counts below, never elapsed time.
+
+  | Operation | Before cold | Before warm | After cold | After warm |
+  |---|---:|---:|---:|---:|
+  | JSON `GET /` | 5.947 s | 4.919 s | 5.550 s | 0.590 s |
+  | `GET /.well-known/zettel/staff` | 1.098 s | 1.023 s | 1.169 s | 0.522 s |
+  | Conditional unchanged staff | — | — | — | 0.480 s / `304` |
+  | `/margin/` + `/margin/doc` transport | 28.0 ms | 9.6 ms | 28.6 ms | 10.5 ms |
+  | Browser `/margin/` open until editable | 5.161 s | 5.089 s | 0.521 s | 0.505 s |
+
+  | Request work (materializations / folds / files / sweeper trips) | Before cold | Before warm | After cold | After warm |
+  |---|---:|---:|---:|---:|
+  | JSON `GET /` | 41 / 41 / 5,909 / 1 | 41 / 41 / 5,909 / 1 | 41 / 41 / 5,909 / 1 | **0 / 0 / 0 / 0** |
+  | Staff | 0 / 41 / 5,909 / 0 | 0 / 41 / 5,909 / 0 | 0 / 41 / 5,909 / 0 | **0 / 0 / 0 / 0** |
+  | Unchanged conditional staff | — | — | — | **0 / 0 / 0 / 0**, `304` |
+  | Isolated record transport | 0 / 0 / 455 / 0 | 0 / 0 / 455 / 0 | 0 / 0 / 455 / 0 | 0 / 0 / 455 / 0 |
+  | Browser open, blocking work | 41 / 41 / 6,364 / 1 | 41 / 41 / 6,364 / 1 | **0 / 0 / 455 / 0** | **0 / 0 / 455 / 0** |
+  | Full first-boot fan-out | 165 / 165 / 24,132 / 4 | — | **124 / 124 / 18,223 / 3** | — |
+
+  | Client work | Open before | Open after | Keystroke before | Keystroke after |
+  |---|---:|---:|---:|---:|
+  | Editor mounts | 1 | 1 | 0 | 0 |
+  | Full thread derivations | 1 | 1 | 0 | 0 |
+  | Decoration derivations | 1 | 1 | 1 | 1 |
+  | Summary derivations | 3 | 1 | 5 | **1** |
+  | Classification calls | 6 | 2 | 10 | **1** |
+  | Conversation paints | 1 | 1 | 1 | **1** |
+  | Pane-chrome paints | 4 | 4 | 1 | **1** |
+  | Pane-button paints | 7 | 6 | 2 | **1** |
+  | `offsetHeight` / other geometry reads | 2 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+
 ## 0.77.1
 
 - Summoned agents now start in the addressed record directory instead of inheriting the server's

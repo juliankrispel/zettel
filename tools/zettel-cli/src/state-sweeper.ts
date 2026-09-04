@@ -8,6 +8,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { stateSweeperEntry, spawnArgsFor } from "./paths.ts";
 import type { StateRequest, SweeperReply } from "./state-sweeper-child.ts";
 import type { RecordConversation, RecordTitle, UnreadableRecord } from "./shelf-state.ts";
+import { landedStateOf } from "./landed-state.ts";
 
 export type RecordState = RecordConversation | UnreadableRecord;
 
@@ -20,7 +21,7 @@ export interface StateSweeper {
    * back as its own `unknown` entry: the shelf can still render every other row.
    */
   conversationsFor(paths: readonly string[], viewer: string): Promise<ReadonlyMap<string, RecordState>>;
-  /** Document titles, derived afresh in the child. An unreadable record fails only its own row. */
+  /** Document titles, re-derived in the child only when that record's landed state changes. */
   titlesFor(paths: readonly string[]): Promise<ReadonlyMap<string, RecordTitle>>;
   /**
    * The pid currently sweeping, or null if nothing has been asked yet.
@@ -31,6 +32,8 @@ export interface StateSweeper {
   pid(): number | null;
   /** How many records have actually been replayed, cumulative. The cache gate reads this. */
   replays(): number;
+  /** How many questions crossed into the child, cumulative. Cache hits do not. */
+  roundTrips(): number;
   /** Stop sweeping and let the process go. Idempotent; a later question refuses rather than respawns. */
   close(): void;
 }
@@ -49,6 +52,8 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
   let closed = false;
   let nextId = 0;
   let replayed = 0;
+  let trips = 0;
+  const titles = new Map<string, { readonly landed: number; readonly title: RecordTitle }>();
   type Pending = {
     paths: readonly string[];
     reject: (err: Error) => void;
@@ -145,6 +150,7 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
         pending.set(id, { kind: "states", paths, resolve, reject });
         const sweeper = living();
         tune();
+        trips++;
         // `send` is asynchronous and its callback is the only place a write failure surfaces --
         // an unchecked send on a broken channel loses the question in silence.
         sweeper.send(request, (err) => {
@@ -153,22 +159,53 @@ export const createStateSweeper = (start: SpawnSweeper = spawnSweeper): StateSwe
           reject(new Error(`the state sweeper could not be reached: ${err.message}`));
         });
       }),
-    titlesFor: (paths) =>
-      new Promise((resolve, reject) => {
-        if (closed) return void reject(new Error("this state sweeper is closed"));
-        const id = nextId++;
-        const request: StateRequest = { id, paths, titles: true };
-        pending.set(id, { kind: "titles", paths, resolve, reject });
-        const sweeper = living();
-        tune();
-        sweeper.send(request, (err) => {
-          if (err === null || !pending.has(id)) return;
-          forget(id);
-          reject(new Error(`the state sweeper could not be reached: ${err.message}`));
+    titlesFor: async (paths) => {
+      if (closed) throw new Error("this state sweeper is closed");
+      const states = new Map<string, number | null>();
+      const changed: string[] = [];
+      let freshTitles: ReadonlyMap<string, RecordTitle> = new Map();
+      for (const path of paths) {
+        let landed: number | null = null;
+        try { landed = landedStateOf(path); }
+        catch { /* unreadable state is never cached */ }
+        states.set(path, landed);
+        const hit = titles.get(path);
+        if (landed === null || hit === undefined || hit.landed !== landed) changed.push(path);
+      }
+
+      if (changed.length > 0) {
+        freshTitles = await new Promise<ReadonlyMap<string, RecordTitle>>((resolve, reject) => {
+          const id = nextId++;
+          const request: StateRequest = { id, paths: changed, titles: true };
+          pending.set(id, { kind: "titles", paths: changed, resolve, reject });
+          const sweeper = living();
+          tune();
+          trips++;
+          sweeper.send(request, (err) => {
+            if (err === null || !pending.has(id)) return;
+            forget(id);
+            reject(new Error(`the state sweeper could not be reached: ${err.message}`));
+          });
         });
-      }),
+        for (const path of changed) {
+          const landed = states.get(path);
+          const title = freshTitles.get(path);
+          if (landed !== null && landed !== undefined && title !== undefined) titles.set(path, { landed, title });
+        }
+      }
+
+      const onShelf = new Set(paths);
+      for (const path of titles.keys()) if (!onShelf.has(path)) titles.delete(path);
+      const answer = new Map<string, RecordTitle>();
+      for (const path of paths) {
+        const title = titles.get(path)?.title ?? freshTitles.get(path);
+        if (title !== undefined) answer.set(path, title);
+      }
+      return answer;
+    },
     pid: () => child?.pid ?? null,
     replays: () => replayed,
+    roundTrips: () => trips,
     close: () => {
       closed = true;
       const dead = child;

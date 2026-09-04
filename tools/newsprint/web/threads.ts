@@ -431,8 +431,8 @@ export const classify = (d: Doc): ThreadClassification => {
 export const groupLine = (counts: { resolved: number; orphaned: number }): string =>
   `${counts.resolved} resolved · ${counts.orphaned} orphaned`;
 
-export const decorationsFor = (d: Doc): Decoration[] =>
-  classify(d).open.flatMap((v) => {
+export const decorationsFor = (d: Doc, classified = classify(d)): Decoration[] => {
+  return classified.open.flatMap((v) => {
     const anchor = v.thread.anchor;
     if (!anchor || anchor.to <= anchor.from) return [];
     const firstBlock = d.store.blockAt(anchor.from);
@@ -450,6 +450,7 @@ export const decorationsFor = (d: Doc): Decoration[] =>
     // block. Keep the established absolute form until that representation exists.
     return [{ from: anchor.from, to: anchor.to, className: classFor(v.thread.handle) }];
   });
+};
 
 // ---- the anchor's own summary (Colophon stage 1) -----------------------------------------
 //
@@ -532,9 +533,10 @@ export const summariseThread = (thread: Thread, viewer: string): AnchorSummary =
 export const anchorSummaries = (
   d: Doc,
   viewer: string,
+  classified = classify(d),
 ): ReadonlyMap<string, AnchorSummary> => {
   const out = new Map<string, AnchorSummary>();
-  for (const v of classify(d).open) {
+  for (const v of classified.open) {
     out.set(v.thread.handle, summariseThread(v.thread, viewer));
   }
   return out;
