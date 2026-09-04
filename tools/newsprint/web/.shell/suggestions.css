@@ -1,0 +1,170 @@
+#editor .zsuggest {
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.18em;
+}
+
+#editor ins.zsuggest {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  text-decoration-line: underline;
+  text-decoration-color: var(--ink-soft);
+}
+
+#editor del.zsuggest {
+  background: color-mix(in srgb, var(--ink-muted) 8%, transparent);
+  color: var(--ink-muted);
+  text-decoration-color: var(--ink-muted);
+  text-decoration-line: line-through;
+}
+
+#editor .zsuggest.is-suggestion-hidden {
+  display: none;
+}
+
+#editor .zsuggest.is-suggestion-plain {
+  background: transparent;
+  color: inherit;
+  text-decoration: none;
+}
+
+.suggestion-card {
+  display: grid;
+  width: min(100%, 38rem);
+  gap: 0.6rem;
+  margin: 0.8rem 0 1rem;
+  padding: var(--pad-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-family: var(--font-talk);
+  font-size: var(--size-ui);
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: var(--leading-ui);
+  text-align: left;
+  white-space: normal;
+}
+
+.suggestion-head,
+.suggestion-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.suggestion-head {
+  justify-content: space-between;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.suggestion-kicker,
+.suggestion-position {
+  color: var(--ink-muted);
+  font-family: var(--font-address);
+  font-size: var(--size-kicker);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+
+.suggestion-meta,
+.suggestion-diff,
+.suggestion-decision {
+  display: block;
+}
+
+.suggestion-meta {
+  color: var(--ink-soft);
+  font-size: var(--size-meta);
+}
+
+.suggestion-seat {
+  color: var(--identity);
+  font-family: var(--font-address);
+  font-size: var(--size-meta);
+}
+
+.suggestion-view-toggle {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-paper);
+  color: var(--action);
+  font-size: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.suggestion-diff {
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-document);
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
+  text-overflow: ellipsis;
+}
+
+.suggestion-diff del {
+  color: var(--ink-muted);
+  text-decoration-color: var(--ink-muted);
+}
+
+.suggestion-diff ins {
+  text-decoration-color: var(--ink-soft);
+  text-underline-offset: 0.18em;
+}
+
+.suggestion-decision {
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.suggestion-decision.is-vanished {
+  color: var(--warning);
+}
+
+.suggestion-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding-top: 0.15rem;
+}
+
+.suggestion-action,
+.suggestion-previous,
+.suggestion-next,
+.suggestion-skip {
+  min-height: 30px;
+  padding: 0.25rem 0.7rem;
+  font-family: var(--font-talk);
+  font-size: var(--size-ui);
+}
+
+.suggestion-previous,
+.suggestion-next,
+.suggestion-skip {
+  border-color: var(--hairline);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+.suggestion-previous:hover,
+.suggestion-next:hover,
+.suggestion-skip:hover,
+.suggestion-previous:focus-visible,
+.suggestion-next:focus-visible,
+.suggestion-skip:focus-visible {
+  border-color: var(--action);
+  color: var(--action);
+}
+
+@media (max-width: 760px) {
+  .suggestion-card {
+    width: 100%;
+  }
+
+  .suggestion-actions {
+    justify-content: flex-start;
+  }
+}

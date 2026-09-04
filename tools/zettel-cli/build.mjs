@@ -148,7 +148,7 @@ export const build = async () => {
   for (const f of ["index.html", "newsprint.css"]) {
     await cp(join(TOOLS, "newsprint/web", f), join(DIST, "newsprint-static", f));
   }
-  for (const f of ["index.html", "tokens.css", "shell.css", "document.css", "toolbar.css", "minimap.css", "margin.css", "changes.css", "staff.html", "staff.js", "staff.css"]) {
+  for (const f of ["index.html", "tokens.css", "shell.css", "document.css", "toolbar.css", "minimap.css", "margin.css", "changes.css", "suggestions.css", "staff.html", "staff.js", "staff.css"]) {
     await cp(join(TOOLS, "newsprint/web/.shell", f), join(DIST, "newsprint-static/.shell", f));
   }
 

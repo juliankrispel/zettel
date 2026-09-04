@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.82.0
+
+- Colophon now renders text suggestions in place and gives readers explicit Accept and Reject
+  actions through the existing editor dispatch. Large paragraph rewrites use one alternate reading,
+  decisions refuse before writing when current liveness forbids them, and concurrent decisions show
+  the vanished outcome without turning a read or queue navigation into a decision.
+
 ## 0.81.2
 
 - Colophon now places anchored conversations beside their passages instead of spending a shared
