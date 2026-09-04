@@ -11,9 +11,8 @@ import {
   footprintOf,
   RulingRefusedError,
 } from "@zettel/marginalia";
-import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { h } from "preact";
-import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
+import { handleMarkdownKeydown } from "./input-rules-wiring.ts";
 import { explainDecisionRefusal } from "./decision-refusal.ts";
 import { Client } from "@zettel/collaboration";
 import { lostDeleteNotice, type BlockedDelete } from "@zettel/collaboration";
@@ -3436,13 +3435,7 @@ const load = async (): Promise<void> => {
       }
       return;
     }
-    const b = matchHeadingBinding(e, surface.features.blocks);
-    if (b) {
-      e.preventDefault();
-      current.setBlockType(b.type);
-      return;
-    }
-    handleVocabularyKeydown(e, {
+    handleMarkdownKeydown(e, {
       editor: () => current,
       alloc,
       // The one authority (mount's composition gate), reached through Editor.isComposing --

@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.82.1
+
+- Colophon once again applies the existing Markdown input rules and heading shortcuts, restoring
+  typed headings, lists, tasks, blockquotes, code fences, inline code, and heading key chords.
+
 ## 0.82.0
 
 - Colophon now renders text suggestions in place and gives readers explicit Accept and Reject

@@ -2,8 +2,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Editor } from "@zettel/editor";
-import { doc } from "@zettel/model";
+import { createAllocator, doc, marker, pid, text } from "@zettel/model";
 import { afterEach, expect, test, vi } from "vitest";
+import { createEditorMount } from "../editor-mount.ts";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { registeredSurfaceCount, resetSurfaceRegistry } from "../surfaces.ts";
@@ -26,6 +27,16 @@ const selectText = (host: HTMLElement): void => {
   range.setStart(host.firstChild!, 0);
   range.setEnd(host.firstChild!, 8);
   Object.defineProperty(range, "getBoundingClientRect", { value: () => rect(200, 100, 80, 16) });
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+};
+
+const placeCaretAtEnd = (host: HTMLElement): void => {
+  const text = host.querySelector("p")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(text, text.textContent!.length);
+  range.collapse(true);
   const selection = window.getSelection()!;
   selection.removeAllRanges();
   selection.addRange(range);
@@ -82,6 +93,43 @@ test("the shell adapter mounts the existing format/link toolbar and tears it dow
   expect(destroy).toHaveBeenCalledOnce();
   expect(document.querySelector(".floating-toolbar-shell")).toBeNull();
   expect(registeredSurfaceCount()).toBe(0);
+});
+
+test("the shell adapter routes Markdown input rules and heading shortcuts to the mounted editor", () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const alloc = createAllocator("agent/shortcut-test", 100);
+  const editor = withShellToolbar(createEditorMount)({
+    agent: "agent/shortcut-test",
+    alloc,
+    shelf: () => null,
+  })(
+    doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "-")),
+    host,
+    { onCommit: vi.fn(), onPassageArrival: vi.fn(), onRefusal: vi.fn() },
+  );
+
+  placeCaretAtEnd(host);
+  const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+  host.dispatchEvent(space);
+  expect(space.defaultPrevented).toBe(true);
+  expect(host.querySelector("ul > li")).not.toBeNull();
+
+  editor.setDoc(doc(marker(pid("next", 0), "paragraph"), text(pid("next", 1), "Title")));
+  placeCaretAtEnd(host);
+  const heading = new KeyboardEvent("keydown", {
+    key: "1", metaKey: true, altKey: true, bubbles: true, cancelable: true,
+  });
+  host.dispatchEvent(heading);
+  expect(heading.defaultPrevented).toBe(true);
+  expect(host.querySelector("h1")?.textContent).toBe("Title");
+
+  editor.destroy();
+  const afterDestroy = new KeyboardEvent("keydown", {
+    key: "1", metaKey: true, altKey: true, bubbles: true, cancelable: true,
+  });
+  host.dispatchEvent(afterDestroy);
+  expect(afterDestroy.defaultPrevented).toBe(false);
 });
 
 test("toolbar.css consumes the ruled tokens and pins the Paper button treatments", () => {
