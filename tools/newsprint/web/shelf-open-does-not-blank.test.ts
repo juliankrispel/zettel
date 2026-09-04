@@ -22,6 +22,7 @@ const codeOf = (src: string): string =>
 const main = codeOf(readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8"));
 const openBody = /const openDocuments = \(find = false\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
 const readBody = /const readShelf = async \(read: number\)[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+const recordOpenBody = /const openRecord = async \(base: string\): Promise<void> => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
 
 describe("opening the shelf does not blank what it already knows", () => {
   test("the open body exists and is what we are reading", () => {
@@ -91,7 +92,7 @@ describe("the shelf is read once and painted once", () => {
   test("all three reads start before any is awaited", () => {
     const awaitAt = readBody.indexOf("await Promise.all(");
     expect(awaitAt, "the three settle together, under one await").toBeGreaterThan(-1);
-    for (const call of ["fetchDocuments(", "fetchArrangement(", "fetchShelfState("]) {
+    for (const call of ["fetchShelfIndex(", "fetchArrangement(", "fetchShelfState("]) {
       const at = readBody.indexOf(call);
       expect(at, `${call} must be called in readShelf`).toBeGreaterThan(-1);
       expect(at, `${call} must be STARTED before the combined await`).toBeLessThan(awaitAt);
@@ -133,10 +134,18 @@ describe("the shelf is read once and painted once", () => {
     expect(readBody, "a refusal the reader cannot see is a refusal that did not happen").not.toMatch(/console\.warn/);
   });
 
-  // WARM AT BOOT: the record's own load starts the shelf read, so the first open paints from a
-  // populated cache. Asserted outside `openDocuments`, because that is the point.
-  test("the record's load warms the shelf, so the first open is not cold", () => {
+  test("the record mounts from its own transport without awaiting the shelf", () => {
+    expect(recordOpenBody, "openRecord must be findable in main.ts").not.toBe("");
+    const beforeMount = recordOpenBody.slice(0, recordOpenBody.indexOf("editor = mountEditor"));
+    expect(beforeMount).toMatch(/fetch\(`\$\{base\}\/doc`\)/);
+    expect(beforeMount).not.toMatch(/fetchShelfIndex\(|fetchDocuments\(|readShelf\(/);
+  });
+
+  test("boot schedules the shelf after paint and every consumer shares one index promise", () => {
     const outsideOpen = main.replace(openBody, "").replace(readBody, "");
-    expect(outsideOpen).toMatch(/void readShelf\(\+\+documentsRead\)/);
+    expect(recordOpenBody).toMatch(/requestAnimationFrame\([\s\S]*?readShelf\(/);
+    expect(outsideOpen.match(/fetchDocuments\(location\.origin\)/g), "one index fetch site per boot")
+      .toHaveLength(1);
+    expect(outsideOpen).toMatch(/shelfIndexRead\s*\?\?=/);
   });
 });

@@ -24,13 +24,19 @@ const snapshot = {
 };
 
 beforeEach(() => {
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
   document.documentElement.removeAttribute("data-staff-page");
   document.body.innerHTML = `
     <a id="staff-back"></a><span id="staff-viewer"></span><p id="staff-count"></p>
     <p id="staff-refusal" hidden></p><section id="staff-list"></section>`;
 });
 
-const response = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response);
+const response = (body: unknown) => Promise.resolve({
+  ok: true,
+  status: 200,
+  headers: new Headers({ etag: '"staff"' }),
+  json: () => Promise.resolve(body),
+} as Response);
 
 test("renders sourced staff facts safely and refreshes with GET", async () => {
   const fetcher = vi.fn(() => response(snapshot));
@@ -77,8 +83,43 @@ test("renders sourced staff facts safely and refreshes with GET", async () => {
 
   await refresh?.();
   expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenLastCalledWith("/.well-known/zettel/staff", {
+    method: "GET",
+    headers: { "If-None-Match": '"staff"' },
+  });
   dispose();
   expect(cancel).toHaveBeenCalledWith(7);
+});
+
+test("staff polling sends no hidden requests and refreshes once visible", async () => {
+  let tick = (): void => {};
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify(snapshot), { status: 200, headers: { etag: '"staff"' } }))
+    .mockResolvedValue(new Response(null, { status: 304, headers: { etag: '"staff"' } }));
+  const dispose = mountStaff({
+    doc: document,
+    location: { href: "http://127.0.0.1/notes/.shell/staff.html?as=julian" },
+    fetcher,
+    every: (callback: () => void) => { tick = callback; return 7; },
+  });
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(document.querySelectorAll(".staff-card")).toHaveLength(2));
+
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+  tick();
+  tick();
+  await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledOnce();
+
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  expect(fetcher).toHaveBeenLastCalledWith("/.well-known/zettel/staff", {
+    method: "GET",
+    headers: { "If-None-Match": '"staff"' },
+  });
+  dispose();
 });
 
 test("a missing seat refuses before any read", () => {

@@ -77,14 +77,33 @@ test("title reads stay off-thread and one unreadable record degrades only itself
   }
 });
 
-test("title reads are derived afresh instead of cached", async () => {
+test("two unchanged title reads replay once and make one sweeper round-trip", async () => {
   const root = scratch();
   const dir = recordWith(join(root, "a.zettel"), {});
   const sweeper = createStateSweeper();
   try {
     await sweeper.titlesFor([dir]);
     await sweeper.titlesFor([dir]);
-    assert.equal(sweeper.replays(), 2);
+    assert.equal(sweeper.replays(), 1, "the unchanged record was materialized once");
+    assert.equal(sweeper.roundTrips(), 1, "the cache hit never crossed into the child");
+  } finally {
+    sweeper.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a title landing invalidates that record alone, including a namespaced landing", async () => {
+  const root = scratch();
+  const changed = recordWith(join(root, "changed.zettel"), {});
+  const untouched = recordWith(join(root, "untouched.zettel"), {});
+  const sweeper = createStateSweeper();
+  try {
+    await sweeper.titlesFor([changed, untouched]);
+    mkdirSync(join(changed, "txns", "cc"), { recursive: true });
+    writeFileSync(join(changed, "txns", "cc", "serve-snappy.0.json"), "{}");
+    await sweeper.titlesFor([changed, untouched]);
+    assert.equal(sweeper.replays(), 3, "two cold records plus changed, never untouched twice");
+    assert.equal(sweeper.roundTrips(), 2, "the changed subset crossed once");
   } finally {
     sweeper.close();
     rmSync(root, { recursive: true, force: true });

@@ -26,7 +26,7 @@ import { skipCollector } from "./boot.ts";
 import { createEditorMount } from "./editor-mount.ts";
 import { shelfFromEntries } from "./record-links.ts";
 import type { Shelf } from "../../zettel-cli/src/shelf-names.ts";
-import { classify, type ThreadView, anchorSummaries } from "./threads.ts";
+import { classify, type ThreadClassification, type ThreadView, summariseThread } from "./threads.ts";
 import { anchorPreviewHost, attachAnchorPreview, type AnchorPreviewState } from "./anchor-preview.tsx";
 import { documentsPaneHost, focusDocumentsQuery, hrefFor, renderDocumentsPane } from "./documents-pane.tsx";
 import { installRecordLinks } from "./record-links-adapter.ts";
@@ -229,29 +229,12 @@ let attentionRecord = requireDocumentName(location.pathname);
 // address in the query is a second thing that can be wrong: it can name a different record than
 // the path does, and nothing on screen would say which one the buttons are talking about.
 //
-// The shelf at `/` is the server's own answer, keyed by the same name this page is served under,
-// so the two cannot drift -- and a bookmarked URL works exactly as well as one `zettel edit`
-// printed, which `?doc=` never managed.
-//
-// This is the SAME `GET /` record-links.ts's `shelfFromEntries` wants (Task 8): one request,
-// two derived answers (`composerDocDir` below, and the `Shelf` record links resolve names
-// against), never two fetches of the same roster.
-//
-// Absence here is a REFUSAL, not a substitution: `null` is the value `recordCommands` already
-// treats as "record path unavailable", disabling the commands and saying so in the tooltip, and
-// it is the same value `recordLinkDecorations` treats as UNCONSTRUCTIBLE rather than "no links"
-// (record-links.ts's own doc comment). Neither ever falls back to a guess.
-const fetchShelfEntries = async (): Promise<readonly { name: string; path: string }[] | null> => {
-  try {
-    // This page was just resolved from the server's shelf, so boot can reuse it. The Documents
-    // pane's ordinary GET / remains the explicit fresh filesystem read.
-    const res = await fetch(new URL("/?cached=1", location.origin));
-    if (!res.ok) return null;
-    return (await res.json()) as readonly { name: string; path: string }[];
-  } catch {
-    return null;
-  }
-};
+// ONE INDEX FETCH PER PAGE BOOT. The record does not await it; the first post-paint warmer or a
+// reader opening Documents starts it, and every consumer receives the same promise. A rejected
+// read stays an explicit `DocumentsAnswer.error`, never an invented empty shelf.
+let shelfIndexRead: ReturnType<typeof fetchDocuments> | null = null;
+const fetchShelfIndex = (): ReturnType<typeof fetchDocuments> =>
+  shelfIndexRead ??= fetchDocuments(location.origin);
 
 /**
  * "Referenced by": every other record on this shelf that cites this one (Task 6's route).
@@ -510,13 +493,12 @@ const openDocuments = (find = false): void => {
  *
  * THE LATE-ANSWER GUARD IS UNCHANGED: a read superseded by a later open assigns nothing.
  *
- * CALLED AT BOOT TOO, so the first open of a session is warm: the pane paints from these slots
- * immediately and re-reads behind a dimming, instead of showing a cold "reading the document
- * list…" and then everything at once. `paintDocuments` is a no-op while the pane is closed and
- * unhosted, so the boot read paints nothing.
+ * STARTED AFTER BOOT'S FIRST PAINT, so the shelf can warm without standing between the record
+ * transport and the editor. If Documents opens first, that gesture owns this same shared read.
+ * `paintDocuments` is a no-op while the pane is closed and unhosted.
  */
 const readShelf = async (read: number): Promise<void> => {
-  const documentsRead$ = fetchDocuments(location.origin);
+  const documentsRead$ = fetchShelfIndex();
   const arrangement$ = fetchArrangement(location.origin);
   const state$ = fetchShelfState(location.origin, AGENT);
   const [documents, arrangement, state] = await Promise.all([documentsRead$, arrangement$, state$]);
@@ -528,6 +510,11 @@ const readShelf = async (read: number): Promise<void> => {
   shelfArrangementError = arrangement.error;
   shelfStates = state.states;
   shelfStateError = state.error;
+  const entries = documents.error === undefined ? documents.docs : null;
+  shelf = entries === null ? null : shelfFromEntries(entries);
+  composerDocDir = entries?.find((doc) => doc.name === attentionRecord)?.path ?? null;
+  renderRecordTools($("record-tools"), { docDir: composerDocDir, butler: recordBase });
+  editor?.refresh();
   shelfLoading = false;
   paintDocuments();
 };
@@ -1189,7 +1176,7 @@ const paneRootState = (): PaneRootState | undefined => {
  *
  * A tree cannot forget. What is not rendered is unmounted, by the renderer, every paint.
  */
-const paintPaneChrome = (): void => {
+const paintPaneChrome = (classified?: ThreadClassification): void => {
   const paneEl = document.getElementById("pane");
   if (paneEl === null) return;
   // WHAT FRAME IS ON TOP, for the sheet. `#pane-body` and the reply composer belong to a THREAD,
@@ -1215,25 +1202,27 @@ const paintPaneChrome = (): void => {
     comments: commentsHandlers,
     notifications: notificationsHandlers,
   });
-  paintPaneButtons();
+  paintPaneButtons(classified);
 };
 
-const paintPaneButtons = (): void => {
+const paintPaneButtons = (classified?: ThreadClassification): void => {
   const host = document.getElementById("pane-buttons");
   if (host === null) return;
   const doc = editor?.doc ?? null;
+  const threads = doc === null ? null : classified ?? classify(doc);
+  const waitingOnYou = threads === null
+    ? 0
+    : threads.open.filter((view) => summariseThread(view.thread, AGENT).yourTurn).length;
   renderPaneButtons(host, {
     root: rootOf(paneStack),
     // GATE 4's input. A document with no thread at all offers no Comments button; the moment the
     // first one arrives this recomputes and the button appears, with no reload.
-    hasComments: doc === null ? false : classify(doc).open.length + classify(doc).group.length > 0,
+    hasComments: threads === null ? false : threads.open.length + threads.group.length > 0,
     unreadMentions: attentionModel().unreadMentions,
     unseenChanges: changesViewNow().unseen,
     // The same summary the prose anchors and the outline are drawn from, counted for this reader:
     // one derivation of "whose turn", so the masthead cannot disagree with the page under it.
-    waitingOnYou: doc === null
-      ? 0
-      : [...anchorSummaries(doc, AGENT).values()].filter((s) => s.yourTurn).length,
+    waitingOnYou,
   }, {
     onOpenRoot: (root: PaneRoot) => setPaneStack(openRoot(paneStack, root)),
   });
@@ -1244,7 +1233,7 @@ const paintPaneButtons = (): void => {
   if (status !== null) {
     renderArrival(
       status,
-      doc === null ? 0 : [...anchorSummaries(doc, AGENT).values()].filter((s) => s.yourTurn).length,
+      waitingOnYou,
       () => setPaneStack(openRoot(paneStack, "comments")),
     );
   }
@@ -1543,16 +1532,14 @@ const installMastheadMeasure = (): void => {
 // door (`writer.replyBlocks`) -- `writer` is null until `load()` finishes booting, which is the same
 // window every other write callback below guards for; a Send clicked before that has nothing to
 // send through yet.
-// The record's own directory, once the surface knows it. Null until `fetchShelfEntries()`
-// resolves (or refuses -- see that function's own doc comment).
+// The record's own directory, once the shared shelf-index read resolves. Null before then, or
+// after a refusal.
 let composerDocDir: string | null = null;
 // THE SHELF RECORD LINKS RESOLVE NAMES AGAINST. Built from the same `GET /` roster as
 // `composerDocDir`, immediately above -- one fetch, two derived answers. Threaded into
-// `mountConversation` below so `[[name]]` decorates from the first mount onward; `null` here
-// (fetch failed, or hasn't resolved yet) reaches `recordLinkDecorations` as the shelf-less arm,
-// which yields no decorations rather than guessing. `load()` awaits the fetch BEFORE the first
-// mount (Task 8), so in practice this is populated (or definitively null) by the time
-// `mountEditor()` first runs -- it is not a value that changes out from under a live mount.
+// `mountConversation` below as a getter. `null` here (not resolved yet, or failed) reaches
+// `recordLinkDecorations` as the shelf-less arm, which yields no decorations rather than guessing;
+// the editor refreshes once the lazy index read supplies a real shelf.
 let shelf: Shelf | null = null;
 
 const composer = createComposer({
@@ -2052,11 +2039,10 @@ $("pane").addEventListener("click", (event) => {
 // paths only — send-time mention minting uses the envelope index above, not a replay. Full
 // attribution repaint is also off this synchronous input seam: it walks the live record, so it
 // is scheduled and coalesced after reconciliation rather than charged to the keypress task.
-const paintSurface = (): void => {
+const paintSurface = (threads?: ThreadClassification): void => {
   paintPane();
   scheduleAttribution();
-  paintPaneButtons();
-  paintPaneChrome();
+  paintPaneChrome(threads);
   // Derived navigation is deliberately off the synchronous editor repaint seam: refresh()
   // only queues a frame-coalesced DOM derivation, so a keypress never walks the record here.
   tableOfContents?.refresh();
@@ -2771,22 +2757,12 @@ const openRecord = async (base: string): Promise<void> => {
   // WHICH RECORD IS ASKING. Captured before the first await, and compared again by every answer
   // that arrives late enough for the record to have changed underneath it.
   const generation = recordGeneration;
-  // THE SHELF FETCH AND THE RECORD FETCH RUN CONCURRENTLY, and BOTH are awaited before the
-  // first mount (Task 8, closing Task 7's gap). `fetchShelfEntries()` is the same `GET /`
-  // roster `composerDocDir` has always needed -- previously fired fire-and-forget
-  // (`void fetchDocDir().then(...)`) so the chrome could paint before it resolved. It is now
-  // ALSO awaited, so `shelf` (module scope, above) is resolved -- or definitively `null` on
-  // failure, never guessed -- before `mountEditor()` below ever runs. Racing it against `/doc`
-  // rather than sequencing after it is what keeps this from costing a second round trip on top
-  // of the first: the wait here is bounded by whichever of the two is slower, same as before
-  // this task when only `/doc` was awaited. What a reader sees in the gap: nothing -- a link is
-  // never painted plain and then repainted styled. The only visible cost is a `GET /` failure,
-  // which leaves `shelf` (and `composerDocDir`) `null`, exactly the no-decorations behaviour
-  // this surface already had before this task existed.
-  const [shelfEntries, body] = await Promise.all([
-    fetchShelfEntries(),
-    fetch(`${base}/doc`).then((res) => res.json()) as Promise<{ base: unknown; txns: { name: string; content: unknown }[] }>,
-  ]);
+  // THE RECORD'S OWN TRANSPORT IS ITS ONLY BLOCKER. The shelf index measured 4.9s warm against
+  // this repository's real shelf while this `/doc` took 9.6ms; waiting for both hid the document
+  // behind unrelated navigation chrome. The shelf is started after this record paints below.
+  const body = await fetch(`${base}/doc`).then((res) => res.json()) as {
+    base: unknown; txns: { name: string; content: unknown }[];
+  };
   // THE RECORD MAY HAVE LEFT WHILE THIS WAS IN FLIGHT, and from here on every line acquires
   // something. `closeRecord` bumps the generation as its last act, so a swap during either of
   // this function's two suspensions lands here -- and without this check the stale call goes on
@@ -2794,14 +2770,9 @@ const openRecord = async (base: string): Promise<void> => {
   // screen, silently replacing the mount that IS. Nothing has been acquired yet at this point,
   // so returning releases everything there is to release.
   if (generation !== recordGeneration) return;
-  composerDocDir = shelfEntries?.find((d) => d.name === attentionRecord)?.path ?? null;
-  shelf = shelfEntries === null ? null : shelfFromEntries(shelfEntries);
-  // WARM THE SHELF (spec 2026-09-02 §3). The Documents pane's three reads start now, behind the
-  // record's own load, so its first open finds the list, the arrangement and the state already
-  // here and paints once from them. Re-run on every record swap because the state is per-record
-  // and per-reader: which seats are here, and what is owed, changes with the room you are in.
-  // `paintDocuments` paints nothing while the pane is closed, so this is a read, not a flash.
-  void readShelf(++documentsRead);
+  composerDocDir = shelf === null
+    ? null
+    : shelfDocs.find((doc) => doc.name === attentionRecord)?.path ?? null;
   renderRecordTools($("record-tools"), { docDir: composerDocDir, butler: base });
   const files = asFiles(body.txns);
   // THE SECOND SUSPENSION. Opened into a local and only then published, so a swap during the
@@ -2868,10 +2839,8 @@ const openRecord = async (base: string): Promise<void> => {
   // a remount cannot leave a dead listener behind a live second one.
   detachRecordLinks?.();
   detachRecordLinks = installRecordLinks($("editor"), {
-    // A GETTER, not the value captured at this call: `shelf` (module scope) is resolved once,
-    // before `load()`'s first `mountEditor()` call, but reading it live rather than by value
-    // costs nothing and matches every other accessor this mount closure hands downstream
-    // (`editor: () => editor`, `doc: () => editor?.doc ?? null`, etc.).
+    // A GETTER, not the value captured at this call: the shelf arrives lazily after the first
+    // editor paint. Reading it live lets record links start resolving when that read completes.
     shelf: () => shelf,
     // THE ROUTE THE BUTLER ALREADY SERVES. `baseForRecord` is built from `hrefFor`, the SAME
     // path-builder the Documents pane's rows use (documents-pane.tsx), so a record-link and a
@@ -2951,6 +2920,13 @@ const openRecord = async (base: string): Promise<void> => {
   // run it (`load().then(connect)`), so that a record swap gets its own `EventSource`:
   // `closeRecord` hangs the old one up and this opens the next.
   connect();
+  // AFTER THE MOUNT'S FIRST PAINT. If the reader opens Documents before this frame, that gesture
+  // increments `documentsRead` and owns the read instead; either route reaches the one memoized
+  // index promise above, so a full boot can issue exactly one `GET /`.
+  const shelfRead = ++documentsRead;
+  requestAnimationFrame(() => {
+    if (generation === recordGeneration && shelfRead === documentsRead) void readShelf(shelfRead);
+  });
 };
 
 /**

@@ -92,7 +92,7 @@ describe("main.ts's shelf-state wiring", () => {
     expect(awaitAt).toBeGreaterThan(-1);
     expect(read.indexOf("fetchShelfState(")).toBeLessThan(awaitAt);
     expect(read.indexOf("fetchArrangement(")).toBeLessThan(awaitAt);
-    expect(read.indexOf("fetchDocuments(")).toBeLessThan(awaitAt);
+    expect(read.indexOf("fetchShelfIndex(")).toBeLessThan(awaitAt);
     expect(read, "no fetch is chained behind another with .then").not.toMatch(/\.then\(/);
   });
 });

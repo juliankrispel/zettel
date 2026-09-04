@@ -49,11 +49,19 @@ test("the staff snapshot is GET-only, atomic, and receives a freshly walked shel
     const got = await fetch(`${server.base}/.well-known/zettel/staff`);
     assert.equal(got.status, 200);
     assert.deepEqual(await got.json(), snapshot);
+    const etag = got.headers.get("etag");
+    assert.ok(etag, "a staff reading carries its validator");
     assert.deepEqual(calls[0]?.map((doc) => doc.name).sort(), ["alpha", "beta"]);
+
+    const unchanged = await fetch(`${server.base}/.well-known/zettel/staff`, {
+      headers: { "if-none-match": etag },
+    });
+    assert.equal(unchanged.status, 304);
+    assert.equal(await unchanged.text(), "", "a 304 carries no repeated snapshot body");
 
     const refused = await fetch(`${server.base}/.well-known/zettel/staff`, { method: "POST" });
     assert.equal(refused.status, 405);
-    assert.equal(calls.length, 1, "the wrong method never reaches the staff reader");
+    assert.equal(calls.length, 2, "the conditional GET revalidates; the wrong method never reaches the staff reader");
     assert.equal(readFileSync(baseFile, "utf8"), before, "reading staff changes no record byte");
   } finally { await server.stop(); }
 });

@@ -18,6 +18,7 @@ import { handleMcp } from "./mcp.ts";
 import { zettelTools } from "./mcp-tools.ts";
 import { serveRoots, type ServeOptions } from "../../butler/src/serve.ts";
 import { createAgentSupervisor, type AgentWake, type SpawnFn } from "../../butler/src/agent-supervisor.ts";
+import { createStaffRecordReader } from "./staff-records.ts";
 import { PROTOCOL_VERSION } from "../../butler/src/protocol.ts";
 import { handshake, mismatchMessage, type ServerFacts } from "./handshake.ts";
 import {
@@ -514,6 +515,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     onTimeout: async (wake) => postTimeout(wake),
     log,
   });
+  const staffRecords = createStaffRecordReader();
 
   // THE DISPATCH CONSUMER (task 7, spec §4/§6). Wired into `onLanded` below for BOTH arms -- a
   // mention summons its runner whether it arrived through this host's own door or through a
@@ -839,12 +841,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         })),
         running: supervisor.running(),
         runs,
-        records: shelf.docs.map(({ name, path }) => {
-          const cls = classifyRecord(readDir(path).txns);
-          if (cls.kind === "unsigned") return { name, signed: false as const };
-          if (cls.kind === "malformed-signed") return { name, signed: true as const, error: cls.reason };
-          return { name, signed: true as const, granted: [...cls.authorized.keys()].sort() };
-        }),
+        records: staffRecords(shelf.docs),
       };
     },
     // THE SHELF HANDS OUT SEATED LINKS, because the editor page refuses a URL that does not name

@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { idleWatch, type IdleExit } from "./idle.ts";
 import { createRecord, type RecordOptions, type ServedRecord } from "./server.ts";
 import {
@@ -655,8 +655,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     });
   };
 
-  const sendJson = (res: ServerResponse, status: number, body: string): void => {
-    res.writeHead(status, { "content-type": "application/json" });
+  const sendJson = (res: ServerResponse, status: number, body: string, headers: Record<string, string> = {}): void => {
+    res.writeHead(status, { "content-type": "application/json", ...headers });
     res.end(body);
   };
 
@@ -797,7 +797,14 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         return sendJson(res, 503, JSON.stringify({ error: "this server was started without a staff reader" }));
       }
       try {
-        return sendJson(res, 200, JSON.stringify(opts.staff(refreshed())));
+        const body = JSON.stringify(opts.staff(refreshed()));
+        const etag = `"${createHash("sha256").update(body).digest("base64url")}"`;
+        const validators = req.headers["if-none-match"]?.split(",").map((tag) => tag.trim()) ?? [];
+        if (validators.includes("*") || validators.includes(etag)) {
+          res.writeHead(304, { etag });
+          return void res.end();
+        }
+        return sendJson(res, 200, body, { etag });
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         return sendJson(res, 503, JSON.stringify({ error: `staff could not be read: ${reason}` }));
