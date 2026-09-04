@@ -21,6 +21,7 @@ import { shelfFromEntries } from "../record-links.ts";
 import { createRemovedPassagePresenter } from "../removed-passage.ts";
 import { renderStatusNotice } from "../status-notice.tsx";
 import { installThemeControl } from "../theme.ts";
+import { rememberLastRecord } from "../last-record.ts";
 import { shellNameFromPath, shellPathFor, type IndexAnswer, type ShelfMount } from "./shelf.ts";
 
 export interface ShellEventSource {
@@ -119,25 +120,11 @@ export const bootShell = async (
     setConnection("degraded", reason);
   };
 
-  const seat = url.searchParams.get("as")?.trim() ?? "";
-  if (seat === "") {
-    refuse("A non-blank ?as= seat is required.");
-    return null;
-  }
-  if (!url.pathname.endsWith("/.shell/")) {
-    refuse("This page is not at a record's /.shell/ route.");
-    return null;
-  }
   const firstName = shellNameFromPath(url.pathname);
-  if (firstName === null || win === null) {
+  if (firstName === null) {
     refuse("The record name cannot be read from this route.");
     return null;
   }
-
-  page.getElementById("seat-value")!.textContent = Array.from(seat)[0]?.toLocaleUpperCase() ?? "?";
-  page.getElementById("seat")!.setAttribute("aria-label", `Seat: ${seat}`);
-  page.getElementById("seat")!.setAttribute("title", seat);
-
   let routeName = firstName;
   let mountedName: string | null = null;
   let shelfIndex: IndexAnswer | null = opts.shelf?.currentIndex() ?? null;
@@ -159,6 +146,20 @@ export const bootShell = async (
   };
   // Route identity is local information: paint it before either the shelf or the record answers.
   paintIdentity();
+  const seat = url.searchParams.get("as")?.trim() ?? "";
+  if (seat === "") {
+    connection.hidden = true;
+    bootStatus.textContent = "Reading as a seat is how Colophon works. Add ?as=<seat> to this URL.";
+    return null;
+  }
+  if (win === null) {
+    refuse("The record name cannot be read from this route.");
+    return null;
+  }
+
+  page.getElementById("seat-value")!.textContent = Array.from(seat)[0]?.toLocaleUpperCase() ?? "?";
+  page.getElementById("seat")!.setAttribute("aria-label", `Seat: ${seat}`);
+  page.getElementById("seat")!.setAttribute("title", seat);
   setConnection("connecting", "Connecting to the record.");
 
   const stopShelf = opts.shelf?.onIndex((index) => {
@@ -229,7 +230,7 @@ export const bootShell = async (
   let session: RecordSession | null = null;
   let generation = 0;
   const recordBaseFor = (name: string): string =>
-    new URL(shellPathFor(name).replace(/\/\.shell\/$/, ""), url.origin).toString();
+    new URL(shellPathFor(name), url.origin).toString().replace(/\/$/, "");
   const openEventSource = opts.openEventSource
     ?? ((href: string): ShellEventSource => new EventSource(href));
 
@@ -399,6 +400,7 @@ export const bootShell = async (
       session = opened;
       currentEditor = opened.editor;
       mountedName = name;
+      try { rememberLastRecord(win.localStorage, name); } catch {}
       bootStatus.hidden = true;
       if (noticeOwner === "connection") {
         renderStatusNotice(refusal, null);

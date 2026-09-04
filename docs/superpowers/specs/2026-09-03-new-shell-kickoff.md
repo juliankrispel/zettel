@@ -6,6 +6,9 @@ quiet-chrome kickoff's implementation plan; inherits every ruling in
 The Paper file "Colophon quiet" is the reference gallery. Deliverable per slice: spec or plan
 back to the advisor before code; nothing merges without Julian's word.*
 
+With the default-flip commit, the standing transposed-gate ruling expires: screenshot judgment
+returns to literal pre-merge for every future shell slice.
+
 ## The shape, in three sentences
 
 A new surface is built around the existing editor core: new chrome, old heart. The legacy

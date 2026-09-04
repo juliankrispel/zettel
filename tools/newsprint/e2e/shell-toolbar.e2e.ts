@@ -27,7 +27,7 @@ test("the shell toolbar follows a selection and leaves no resting chrome", async
   try {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1200, height: 900 });
-    await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
 
@@ -144,7 +144,7 @@ test("the shell toolbar keeps Comment absent when no margin is mounted", async (
       const removeMargin = (): void => { document.getElementById("margin")?.remove(); };
       new MutationObserver(removeMargin).observe(document, { childList: true, subtree: true });
     });
-    await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
     await page.locator("#editor").click();

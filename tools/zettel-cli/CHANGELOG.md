@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.81.0
+
+- Colophon is now the default record surface at `/<record>/`; the complete legacy application
+  remains at `/<record>/legacy/`, and old `/<record>/.shell/` URLs redirect permanently with their
+  suffix and query intact. A seatless visit names the record and quietly explains how to add
+  `?as=<seat>` without fetching or mounting it.
+
 ## 0.80.0
 
 - Colophon's quiet shell now paints the route's record name before any read and reaches an editable

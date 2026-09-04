@@ -1,5 +1,5 @@
 import "./shelf.css";
-import { fetchArrangement, type ArrangedGroup } from "../documents.ts";
+import { currentDocumentName, fetchArrangement, type ArrangedGroup } from "../documents.ts";
 import { fetchShelfState, stateSentence, type ShelfState } from "../shelf-state.ts";
 
 export interface ShelfDocument {
@@ -74,15 +74,11 @@ const fetchIndex = async (origin: string, doFetch: typeof fetch, etag: string | 
   }
 };
 
-export const shellNameFromPath = (pathname: string): string | null => {
-  const parts = pathname.replace(/\/\.shell\/?$/, "").split("/").filter(Boolean);
-  if (parts.length === 0) return null;
-  try { return parts.map(decodeURIComponent).join("/"); } catch { return null; }
-};
+export const shellNameFromPath = currentDocumentName;
 
 export const shellPathFor = (name: string): string => {
   const path = name.split("/").filter(Boolean).map(encodeURIComponent).join("/");
-  return `/${path}/.shell/`;
+  return `/${path}/`;
 };
 
 const shelfHref = (name: string, seat: string): string =>

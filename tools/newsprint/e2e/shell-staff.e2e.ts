@@ -47,13 +47,13 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
       signed: txnBytes(signed),
     };
 
-    await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await page.locator("#documents").click();
     await expect(page.locator("#shelf")).toBeVisible();
     await page.locator(".shelf-more > summary").click();
     await page.getByRole("link", { name: "Staff" }).click();
-    await expect(page).toHaveURL(new RegExp(`/r/\\.shell/staff\\.html\\?as=${encodeURIComponent(session.seat)}`));
+    await expect(page).toHaveURL(new RegExp(`/r/staff\\.html\\?as=${encodeURIComponent(session.seat)}`));
 
     await expect(page.locator(".staff-card")).toHaveCount(2);
     await expect(page.locator(".staff-card").first()).toContainText("answers in minutes");
@@ -142,7 +142,7 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     await expect(fresh.getByRole("button", { name: /not granted|Revoke/ })).toHaveCount(0);
 
     await page.locator(".staff-card").first().getByRole("link", { name: "Summon" }).click();
-    await expect(page).toHaveURL(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}#margin`);
+    await expect(page).toHaveURL(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}#margin`);
     await expect(page.locator("#margin")).toBeVisible();
   } finally {
     await session.stop();

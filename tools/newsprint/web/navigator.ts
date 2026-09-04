@@ -176,7 +176,7 @@ export const createRecordNavigator = (options: NavigatorOptions): RecordNavigato
     options.suppressNextHashChange(null);
     const url = new URL(options.browser.location.href);
     // ONE PATH-BUILDER CHOSEN BY THE SURFACE. The legacy page uses `hrefFor`; the quiet shell's
-    // adapter adds its reviewed `/.shell/` suffix without forking this history state machine.
+    // adapter keeps its reviewed record-root shape without forking this history state machine.
     url.pathname = options.pathForRecord?.(name) ?? hrefFor(name, "");
     url.hash = "";
     // NORMALISE ONCE, AND THE STAMP AND THE URL AGREE BY CONSTRUCTION. The paired path writer and

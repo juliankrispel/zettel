@@ -40,7 +40,7 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
         return original.apply(this, args as [ScrollIntoViewOptions]);
       };
     });
-    await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
     if (process.env.CI) {
@@ -128,7 +128,7 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     await page.locator(".shelf-unfiled > summary").click();
     if (process.env.CI) expect(shelfReads).toBe(1);
     await page.locator('a.shelf-record[data-record="meki"]').click();
-    await expect(page).toHaveURL(/\/meki\/\.shell\//);
+    await expect(page).toHaveURL(/\/meki\//);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect(page.locator("#record-name")).toHaveText("Meki");
     await expect(page.locator("#shelf")).toBeHidden();
@@ -137,7 +137,7 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     expect(nextDocReads).toBe(1);
     expect(await page.evaluate(() => performance.getEntriesByType("navigation").length)).toBe(navigationCount);
     await page.locator("#go-back").click();
-    await expect(page).toHaveURL(new RegExp(`/r/\\.shell/\\?as=${encodeURIComponent(session.seat)}#${passage}$`));
+    await expect(page).toHaveURL(new RegExp(`/r/\\?as=${encodeURIComponent(session.seat)}#${passage}$`));
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.evaluate((handle) =>
       (window as Window & { passageRestores?: string[] }).passageRestores?.filter((id) => id === handle).length ?? 0,
@@ -178,35 +178,20 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     await page.keyboard.type("typed through the shell seam", { delay: 20 });
     await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 }).toBeGreaterThan(before);
 
-    await page.goto(`${session.origin}/r/.shell/`);
-    const refusal = page.locator("#refusal[role='alert']");
-    await expect(refusal).toBeVisible();
-    await expect(refusal).toContainText("seat");
-    await expect(page.locator("#connection")).toBeVisible();
-    await expect(page.locator("#connection")).toHaveAttribute("data-state", "degraded");
-    await page.locator("#connection > summary").click();
-    await expect(page.locator("#connection-text")).toBeVisible();
-    await expect(page.locator("#connection-text")).toContainText("seat");
-    const refusalStyle = await refusal.evaluate((element) => {
-      const resolve = (token: string): string => {
-        const probe = document.createElement("span");
-        probe.style.color = `var(${token})`;
-        document.body.append(probe);
-        const value = getComputedStyle(probe).color;
-        probe.remove();
-        return value;
-      };
-      const style = getComputedStyle(element);
-      return {
-        background: style.backgroundColor,
-        foreground: style.color,
-        danger: resolve("--danger-deep"),
-        dangerInk: resolve("--action-ink"),
-      };
+    const seatlessTraffic: string[] = [];
+    page.on("request", (request) => {
+      if (["fetch", "xhr", "eventsource"].includes(request.resourceType())) seatlessTraffic.push(request.url());
     });
-    expect(refusalStyle.background).toBe(refusalStyle.danger);
-    expect(refusalStyle.foreground).toBe(refusalStyle.dangerInk);
-    expect(contrast(refusalStyle.foreground, refusalStyle.background)).toBeGreaterThanOrEqual(4.5);
+    await page.goto(`${session.origin}/r/`);
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(page.locator("#record-name")).toHaveText("R");
+    await expect(page.locator("#boot-status")).toHaveText(
+      "Reading as a seat is how Colophon works. Add ?as=<seat> to this URL.",
+    );
+    await expect(page.locator("#refusal")).toBeHidden();
+    await expect(page.locator("#connection")).toBeHidden();
+    await expect(page.locator("#editor [contenteditable]")).toHaveCount(0);
+    expect(seatlessTraffic).toEqual([]);
   } finally {
     await session.stop();
   }

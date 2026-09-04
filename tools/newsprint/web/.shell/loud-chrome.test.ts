@@ -17,7 +17,7 @@ const json = (value: unknown): Response => new Response(JSON.stringify(value), {
 
 const fixture = (mount: EditorMount, posts: string[] = []) => bootShell(() => mount, {
   document,
-  url: new URL("https://example.test/notes/demo/.shell/?as=cc%2Fshell"),
+  url: new URL("https://example.test/notes/demo/?as=cc%2Fshell"),
   fetch: vi.fn(async (input, init) => {
     const url = String(input);
     if (init?.method === "POST") {

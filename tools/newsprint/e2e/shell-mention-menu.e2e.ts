@@ -73,7 +73,7 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     expect(staffReading.runners.map((runner) => runner.seat)).toEqual(runnerSeats);
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await waitUntilReady(page);
     const margin = page.locator("#margin");
     await margin.locator(".margin-compose-door").click();
@@ -189,7 +189,7 @@ test("an ungranted signed runner row grants before it mints, while refusal prese
     }))));
 
     const record = join(heldRootOf(session.home), "grant-door.zettel");
-    await page.goto(`${session.origin}/grant-door/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.goto(`${session.origin}/grant-door/?as=${encodeURIComponent(session.seat)}`);
     await waitUntilReady(page);
     const margin = page.locator("#margin");
     await margin.locator(".margin-compose-door").click();
@@ -226,7 +226,7 @@ test("an ungranted signed runner row grants before it mints, while refusal prese
     await expect(margin.locator(".margin-turn .mention").filter({ hasText: "@cc/grant-runner" })).toHaveCount(1);
 
     const raced = join(heldRootOf(session.home), "grant-race.zettel");
-    await page.goto(`${session.origin}/grant-race/.shell/?as=${encodeURIComponent(session.seat)}`);
+    await page.goto(`${session.origin}/grant-race/?as=${encodeURIComponent(session.seat)}`);
     await waitUntilReady(page);
     await margin.locator(".margin-compose-door").click();
     const raceDraft = margin.locator(".margin-compose-input");

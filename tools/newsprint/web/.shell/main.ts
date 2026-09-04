@@ -9,7 +9,7 @@ import { mountChanges, type ChangesMount } from "./changes.ts";
 let minimap: MinimapMount | null = null;
 let changes: ChangesMount | null = null;
 let minimapRead = 0;
-const shelf = mountShelf();
+const shelf = new URL(location.href).searchParams.get("as")?.trim() ? mountShelf() : null;
 void bootShell(withShellToolbar(withShellMargin(createEditorMount), marginCommentCallback), {
   shelf,
   onRecordClosed: () => {

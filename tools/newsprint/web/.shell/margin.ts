@@ -463,8 +463,8 @@ const mountMargin = (
   let nextFocus: "host" | "compose" | "reply" | "thread" | null = null;
   let alive = true;
   const route = doc.defaultView?.location.pathname ?? "";
-  const recordPath = route.endsWith("/.shell/") ? route.slice(0, -"/.shell/".length) : "";
-  const recordName = recordPath === "" ? null : currentDocumentName(recordPath);
+  const recordPath = route.replace(/\/+$/, "");
+  const recordName = currentDocumentName(recordPath);
   const staff = primeMarginStaff(doc);
   const mentionMenus = new Set<() => void>();
   const stopStaff = staff.subscribe(() => {

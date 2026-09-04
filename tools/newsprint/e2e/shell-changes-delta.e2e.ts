@@ -90,7 +90,7 @@ test("changes and away-arrival share one three-heading read ledger without writi
       }});
     ` });
     await page.setViewportSize({ width: 1440, height: 700 });
-    const shellUrl = `${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`;
+    const shellUrl = `${session.origin}/r/?as=${encodeURIComponent(session.seat)}`;
     await page.goto(shellUrl);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect(page.locator(".changes-byline")).toBeVisible();

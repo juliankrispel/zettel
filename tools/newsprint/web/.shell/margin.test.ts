@@ -29,7 +29,7 @@ const BASE = doc(
 );
 
 beforeAll(() => registerCommentIsland());
-beforeEach(() => history.replaceState({}, "", "/r/.shell/?as=reader"));
+beforeEach(() => history.replaceState({}, "", "/r/?as=reader"));
 
 const staffReading = (
   runners: readonly string[],
