@@ -79,6 +79,10 @@ test("anchored text opens its card from click or Enter without stealing the care
     await expect(page.locator("#editor")).toBeFocused();
     expect(await page.evaluate(() => scrollY)).toBe(beforeScroll);
     await expect(margin.locator(`.margin-card[data-thread="${recordThread}"]`)).toHaveCount(0);
+    await test.info().attach("anchor-activation-receipt", {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
 
     const plain = page.getByText("Plain text leaves the open conversation alone.", { exact: true });
     await clickText(page, plain);
@@ -103,11 +107,6 @@ test("anchored text opens its card from click or Enter without stealing the care
     await expect(margin.locator(".margin-card")).toHaveCount(0);
     expect(await caretIsInside(overlapAnchor)).toBe(true);
     expect(txnNames(session.rec)).toEqual(beforeTransactions);
-
-    await test.info().attach("anchor-activation-receipt", {
-      body: await page.screenshot(),
-      contentType: "image/png",
-    });
   } finally {
     await session.stop();
   }
