@@ -174,7 +174,7 @@ test("three crowded conversations retain the anatomy's individual-dot spread", a
   mounted!.destroy();
 });
 
-test("peer ink shares the changes read-set, while the reader's own arrival stays quiet", async () => {
+test("peer ink dwells on a three-heading document without rendering the rail or later resurrecting", async () => {
   addDocument();
   let visibility: ((visible: boolean) => void) | undefined;
   const client = new Client("reader", base);
@@ -195,20 +195,20 @@ test("peer ink shares the changes read-set, while the reader's own arrival stays
   mounted!.refresh();
   expect(document.getElementById("minimap")!.hidden).toBe(true);
   expect(mounted!.changes().since.acts, "the shared changes state does not depend on rail visibility").toBe(1);
-
-  document.getElementById("editor")!.append(fourth);
-  mounted!.refresh();
-  expect(document.querySelectorAll(".minimap-tick")).toHaveLength(1);
-  expect(mounted!.changes().since.acts).toBe(1);
-
-  client.insertText(2, "y", "test/self", 950);
-  mounted!.refresh();
-  expect(document.querySelectorAll(".minimap-tick"), "own ink does not add another unread mark").toHaveLength(1);
-  expect(mounted!.changes().since.acts).toBe(1);
+  expect(visibility, "the document-scoped dwell exists while the rail is gated").toBeTypeOf("function");
 
   visibility?.(true);
   await new Promise((resolve) => setTimeout(resolve, 15));
   expect(mounted!.readFiles.has(peerFile.name)).toBe(true);
-  expect(document.querySelectorAll(".minimap-tick")).toHaveLength(0);
+
+  document.getElementById("editor")!.append(fourth);
+  mounted!.refresh();
+  expect(document.querySelectorAll(".minimap-tick"), "a fourth heading does not resurrect read ink").toHaveLength(0);
+  expect(mounted!.changes().since.acts).toBe(0);
+
+  client.insertText(2, "y", "test/self", 950);
+  mounted!.refresh();
+  expect(document.querySelectorAll(".minimap-tick"), "own ink does not add an unread mark").toHaveLength(0);
+  expect(mounted!.changes().since.acts).toBe(0);
   mounted!.destroy();
 });
