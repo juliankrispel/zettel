@@ -49,7 +49,8 @@ const isDocument = (value: unknown): value is ShelfDocument => {
 
 type IndexRead =
   | { readonly kind: "changed"; readonly index: IndexAnswer; readonly etag: string | null }
-  | { readonly kind: "unchanged"; readonly etag: string | null };
+  | { readonly kind: "unchanged"; readonly etag: string | null }
+  | { readonly kind: "failed"; readonly error: string };
 
 const fetchIndex = async (origin: string, doFetch: typeof fetch, etag: string | null): Promise<IndexRead> => {
   const unknown = "The document list is unknown, not empty.";
@@ -59,18 +60,18 @@ const fetchIndex = async (origin: string, doFetch: typeof fetch, etag: string | 
       headers: { "If-None-Match": etag },
     });
   } catch (err) {
-    return { kind: "changed", index: { docs: [], error: `Could not read the document list (${err instanceof Error ? err.message : String(err)}). ${unknown}` }, etag: null };
+    return { kind: "failed", error: `Could not read the document list (${err instanceof Error ? err.message : String(err)}). ${unknown}` };
   }
   const nextEtag = response.headers.get("etag");
   if (response.status === 304) return { kind: "unchanged", etag: nextEtag };
-  if (!response.ok) return { kind: "changed", index: { docs: [], error: `The document list answered ${response.status}. ${unknown}` }, etag: nextEtag };
+  if (!response.ok) return { kind: "failed", error: `The document list answered ${response.status}. ${unknown}` };
   try {
     const body: unknown = await response.json();
     return Array.isArray(body) && body.every(isDocument)
       ? { kind: "changed", index: { docs: body }, etag: nextEtag }
-      : { kind: "changed", index: { docs: [], error: `The document list was not a list of documents. ${unknown}` }, etag: nextEtag };
+      : { kind: "failed", error: `The document list was not a list of documents. ${unknown}` };
   } catch (err) {
-    return { kind: "changed", index: { docs: [], error: `The document list was not readable JSON (${err instanceof Error ? err.message : String(err)}). ${unknown}` }, etag: nextEtag };
+    return { kind: "failed", error: `The document list was not readable JSON (${err instanceof Error ? err.message : String(err)}). ${unknown}` };
   }
 };
 
@@ -173,6 +174,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   const indexListeners = new Set<(index: IndexAnswer) => void>();
   let last: {
     readonly index: IndexAnswer;
+    readonly indexError?: string;
     readonly arrangement: Awaited<ReturnType<typeof fetchArrangement>>;
     readonly state: Awaited<ReturnType<typeof fetchShelfState>>;
   } | null = null;
@@ -251,7 +253,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
 
   const render = (): void => {
     if (last === null) return;
-    const { index, arrangement, state } = last;
+    const { index, indexError, arrangement, state } = last;
     const states = new Map(state.states.map((one) => [one.record, one]));
     const waiting = index.docs.filter((item) => states.get(item.name)?.waiting === true);
 
@@ -269,7 +271,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
     }
 
     refusals.replaceChildren();
-    for (const message of [index.error, arrangement.error, state.error]) {
+    for (const message of [index.error, indexError, arrangement.error, state.error]) {
       if (message === undefined) continue;
       const error = doc.createElement("p");
       error.setAttribute("role", "alert");
@@ -343,21 +345,35 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   const refresh = (): Promise<void> => {
     if (reading !== null) return reading;
     const started = invalidations;
-    reading = Promise.all([
-      fetchIndex(url.origin, doFetch, etag),
-      fetchArrangement(url.origin, doFetch),
-      fetchShelfState(url.origin, viewer, doFetch),
-    ]).then(([read, arrangement, state]) => {
-      etag = read.kind === "changed" ? read.etag : read.etag ?? etag;
-      const index = read.kind === "changed" ? read.index : last?.index ?? {
-        docs: [], error: "The document list answered 304 before this page had a shelf reading.",
-      };
-      const next = { index, arrangement, state };
+    const previous = last;
+    const reads = previous === null
+      ? Promise.all([
+          fetchIndex(url.origin, doFetch, etag),
+          fetchArrangement(url.origin, doFetch),
+          fetchShelfState(url.origin, viewer, doFetch),
+        ] as const)
+      : fetchIndex(url.origin, doFetch, etag).then(async (read) => {
+          if (read.kind !== "changed") return [read, previous.arrangement, previous.state] as const;
+          const [arrangement, state] = await Promise.all([
+            fetchArrangement(url.origin, doFetch),
+            fetchShelfState(url.origin, viewer, doFetch),
+          ]);
+          return [read, arrangement, state] as const;
+        });
+    reading = reads.then(([read, arrangement, state]) => {
+      if (read.kind !== "failed") etag = read.kind === "changed" ? read.etag : read.etag ?? etag;
+      const prior = last?.index.error === undefined ? last?.index : undefined;
+      const index = read.kind === "changed" ? read.index
+        : prior ?? { docs: [], error: read.kind === "failed" ? read.error
+          : "The document list answered 304 before this page had a shelf reading." };
+      const indexError = read.kind === "failed" && prior !== undefined ? read.error : undefined;
+      const next = { index, ...(indexError === undefined ? {} : { indexError }), arrangement, state };
       const json = JSON.stringify(next);
       if (json === lastJson) return;
+      const indexChanged = JSON.stringify(index) !== JSON.stringify(last?.index);
       last = next;
       lastJson = json;
-      for (const listener of indexListeners) listener(index);
+      if (indexChanged) for (const listener of indexListeners) listener(index);
       if (dialog.open) render();
     }).finally(() => {
       reading = null;

@@ -369,3 +369,38 @@ test("a plain record hop swaps one session in-page, preserves the seat, and Back
   expect(mount).toHaveBeenCalledTimes(3);
   shell?.destroy();
 });
+
+test("pagehide flushes a pending edit from the record navigated away from", async () => {
+  window.history.replaceState(null, "", "/notes/demo/?as=julian");
+  const fallback = network();
+  const doFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === "POST" ? new Promise<Response>(() => {}) : fallback(input, init),
+  ) as typeof fetch;
+  const sendBeacon = vi.fn(() => true);
+  Object.defineProperty(window.navigator, "sendBeacon", { configurable: true, value: sendBeacon });
+  const callbacks: Parameters<EditorMount>[2][] = [];
+  const shell = await bootShell(() => (_record, _host, bound) => {
+    callbacks.push(bound);
+    return fakeEditor();
+  }, {
+    document,
+    url: new URL("https://example.test/notes/demo/?as=julian"),
+    fetch: doFetch,
+    openEventSource: () => new FakeEvents(),
+  });
+  try {
+    callbacks[0]!.onCommit(
+      tx({ agent: "julian", origin: "test" }, spliceAt(shell!.client.doc, 0, 0, [text(pid("julian", 1), "x")])),
+      { origin: "edit" },
+    );
+    shell!.navigate(new MouseEvent("click", { cancelable: true, button: 0 }), "notes/next");
+    await vi.waitFor(() => expect(callbacks).toHaveLength(2));
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(sendBeacon).toHaveBeenCalledOnce();
+    expect(String(sendBeacon.mock.calls[0]![0])).toMatch(/\/notes\/demo\/txn\?/);
+  } finally {
+    shell!.destroy();
+    Reflect.deleteProperty(window.navigator, "sendBeacon");
+  }
+});

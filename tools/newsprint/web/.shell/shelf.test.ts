@@ -209,11 +209,34 @@ test("one page-lifetime read survives close, paints before revalidation, and sha
   trigger.click();
   const remembered = document.querySelector(".shelf-record-title");
   expect(remembered?.textContent).toBe("Remembered title");
+  expect(Object.fromEntries(calls)).toEqual({ "/": 2, "/.shelf/arrangement": 1, "/.shelf/state": 1 });
   pending.get("/:1")!(new Response(null, { status: 304, headers: { etag: '"shelf"' } }));
-  pending.get("/.shelf/arrangement:1")!(reply("/.shelf/arrangement", ""));
-  pending.get("/.shelf/state:1")!(reply("/.shelf/state", ""));
   await mounted.refresh();
   expect(document.querySelector(".shelf-record-title")).toBe(remembered);
+});
+
+test("a failed background revalidation keeps the page-lifetime shelf rows", async () => {
+  const fallback = network();
+  let indexReads = 0;
+  const doFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input)).pathname !== "/") return fallback(input, init);
+    indexReads++;
+    if (indexReads === 1) return Promise.resolve(new Response(JSON.stringify([
+      { name: "notes/current", title: "Remembered title", path: "/tmp/current.zettel", root: "/tmp", seat: null, active: null },
+    ]), { status: 200, headers: { "content-type": "application/json", etag: '"shelf"' } }));
+    expect(init?.headers).toEqual({ "If-None-Match": '"shelf"' });
+    return Promise.resolve(json({ error: "offline" }, 503));
+  }) as typeof fetch;
+  const dialog = await open(doFetch);
+  expect(dialog.querySelector(".shelf-record-title")?.textContent).toBe("Remembered title");
+
+  dialog.close();
+  document.getElementById("documents")!.click();
+  await mounted!.refresh();
+
+  expect(dialog.querySelector(".shelf-record-title")?.textContent).toBe("Remembered title");
+  expect(dialog.querySelector(".shelf-refusals")?.textContent).toMatch(/document list answered 503/i);
+  expect(mounted!.currentIndex()?.docs[0]?.title).toBe("Remembered title");
 });
 
 test("New document uses the existing endpoint, keeps the receipt, and follows a shell URL", async () => {
