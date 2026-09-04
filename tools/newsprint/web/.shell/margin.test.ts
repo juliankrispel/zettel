@@ -8,7 +8,7 @@ import {
   type Allocator, type Doc, type Op, type Transaction,
 } from "@zettel/model";
 import {
-  buildComment, buildRecordThread, buildReplyRich, mentionedSeats, readThreads,
+  buildComment, buildRecordThread, buildReplyRich, buildResolve, mentionedSeats, readThreads,
   type ReplyInputBlock,
 } from "@zettel/marginalia";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -16,7 +16,15 @@ import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { resetSurfaceRegistry } from "../surfaces.ts";
 import { classFor } from "../thread-class.ts";
-import { marginCommentCallback, openMarginThreads, resetMarginStaff, withShellMargin } from "./margin.ts";
+import {
+  clusterMarginRows,
+  marginCommentCallback,
+  openMarginThreads,
+  positionMarginAnchors,
+  resetMarginStaff,
+  solveMarginRows,
+  withShellMargin,
+} from "./margin.ts";
 import { withShellToolbar } from "./toolbar.ts";
 
 const source = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.ts"), "utf8");
@@ -326,6 +334,12 @@ test("grant confirmation preserves cancel bytes, advances the allocator, then su
   expect(mounted.margin.querySelector(".margin-grant-body")?.textContent).toBe(
     "The grant is a signed act in this record, written under your seat. runner/needed can then read this document and answer here. You can revoke it later from the staff page.",
   );
+  const confirmCard = mounted.margin.querySelector(".margin-grant-confirm");
+  positionMarginAnchors({ threads: [], blocks: [] });
+  expect(mounted.margin.querySelector(".margin-grant-confirm")).toBe(confirmCard);
+  expect(mounted.margin.querySelector(".margin-compose-input")).toBe(compose);
+  expect(compose.value).toBe("Ask @needed after");
+  expect(compose.selectionStart).toBe(caret);
   (mounted.margin.querySelector(".margin-grant-confirm .margin-cancel") as HTMLButtonElement).click();
   expect(compose.value).toBe("Ask @needed after");
   expect(compose.selectionStart).toBe(caret);
@@ -504,7 +518,7 @@ test("only an intact menu-chosen range bootstraps a runner mention and it surviv
   mounted.mounted.destroy();
 });
 
-test("one fresh derivation paints record threads first, exact-range clusters, the budget, and canonical obligation copy", () => {
+test("one fresh derivation paints record threads first, exact-range clusters, and canonical obligation copy", () => {
   const alloc = createAllocator("cc/asker", 100);
   let current = BASE;
   const recordOne = addThread(current, alloc, "record", [paragraph("@reader please review the record")]);
@@ -520,7 +534,7 @@ test("one fresh derivation paints record threads first, exact-range clusters, th
   expect([...mounted.margin.querySelectorAll(".margin-register-title")].map((node) => node.textContent))
     .toEqual(["TO THIS DOCUMENT", "IN THE TEXT · 5"]);
   expect(mounted.margin.querySelectorAll(".margin-register-record .margin-row")).toHaveLength(2);
-  expect(mounted.margin.querySelector(".margin-passage-group")?.textContent).toContain("2 threads");
+  expect(mounted.margin.querySelector(".margin-cluster")?.textContent).toContain("2 threads on this passage");
   expect(mounted.margin.querySelector(".margin-show-all")?.textContent).toBe("Show all 6");
   expect(mounted.margin.querySelectorAll(".margin-waiting")).toHaveLength(1);
   expect(mounted.margin.textContent).toContain("waiting on you");
@@ -541,6 +555,149 @@ test("one fresh derivation paints record threads first, exact-range clusters, th
   expect(mounted.margin.querySelector(`.margin-card[data-thread="${recordOne.handle}"]`)).not.toBeNull();
   expect(mounted.fake.commits).toHaveLength(before);
   mounted.mounted.destroy();
+});
+
+test("anchored rows cluster only beyond the collision tolerance and solve top to bottom", () => {
+  const seats = [
+    { key: "a", top: 20, height: 20 },
+    { key: "b", top: 35, height: 20 },
+    { key: "c", top: 64, height: 20 },
+  ];
+  expect(clusterMarginRows(seats, 8, 12).map((group) => group.map(({ key }) => key)))
+    .toEqual([["a", "b"], ["c"]]);
+  expect(clusterMarginRows([{ ...seats[0]!, top: 20 }, { ...seats[1]!, top: 36 }], 8, 12))
+    .toHaveLength(2);
+  expect(solveMarginRows([
+    { key: "a", top: 20, height: 20 },
+    { key: "b", top: 35, height: 60 },
+    { key: "c", top: 64, height: 20 },
+  ], 8)).toEqual([
+    { key: "a", top: 20 },
+    { key: "b", top: 48 },
+    { key: "c", top: 116 },
+  ]);
+});
+
+test("a shared measurement frame anchors rows without replacing the record register", () => {
+  const alloc = createAllocator("cc/asker", 100);
+  const record = addThread(BASE, alloc, "record", [paragraph("Record note")]);
+  const first = addThread(record.doc, alloc, "anchored", [paragraph("Alpha thread")], 1, 6);
+  const second = addThread(first.doc, alloc, "anchored", [paragraph("Beta thread")], 16, 20);
+  const mounted = scene(second.doc);
+  const register = mounted.margin.querySelector(".margin-register-record");
+
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains("margin-anchored-field")) return DOMRect.fromRect({ y: 100, height: 0, width: 400 });
+    if (this.classList.contains("margin-row") || this.classList.contains("margin-row-holder")) {
+      return DOMRect.fromRect({ height: 20, width: 400 });
+    }
+    return DOMRect.fromRect({ width: 400 });
+  };
+  try {
+    positionMarginAnchors({
+      threads: [
+        { handle: first.handle, top: 140 },
+        { handle: second.handle, top: 220 },
+      ],
+      blocks: [],
+    });
+    const field = mounted.margin.querySelector<HTMLElement>(".margin-anchored-field")!;
+    expect(field.classList).toContain("is-positioned");
+    expect([...field.querySelectorAll<HTMLElement>("[data-margin-row]")].map((row) => row.style.top))
+      .toEqual(["40px", "120px"]);
+    expect(field.style.height).toBe("140px");
+    expect(mounted.margin.querySelector(".margin-register-record")).toBe(register);
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+    mounted.mounted.destroy();
+  }
+});
+
+test("an open card pushes later rows, closing reverses it, and crowded rows become one truthful cluster", () => {
+  const alloc = createAllocator("cc/asker", 100);
+  const first = addThread(BASE, alloc, "anchored", [{
+    kind: "paragraph",
+    text: "please answer",
+    spans: [],
+    objects: [{ offset: 0, seat: "reader" }],
+  }], 1, 6);
+  const second = addThread(first.doc, alloc, "anchored", [paragraph("Beta thread")], 16, 20);
+  const mounted = scene(second.doc);
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains("margin-anchored-field")) return DOMRect.fromRect({ y: 100, width: 400 });
+    if (this.classList.contains("margin-row")) return DOMRect.fromRect({ height: 20, width: 400 });
+    if (this.classList.contains("margin-row-holder")) {
+      return DOMRect.fromRect({ height: this.querySelector(".margin-card") === null ? 20 : 100, width: 400 });
+    }
+    if (this.classList.contains("margin-cluster")) return DOMRect.fromRect({ height: 20, width: 400 });
+    return DOMRect.fromRect({ width: 400 });
+  };
+  const publish = (secondTop: number): void => positionMarginAnchors({
+    threads: [{ handle: first.handle, top: 140 }, { handle: second.handle, top: secondTop }],
+    blocks: [],
+  });
+  try {
+    publish(170);
+    const firstDoor = mounted.margin.querySelector<HTMLButtonElement>(`.margin-row[data-thread="${first.handle}"]`)!;
+    firstDoor.click();
+    publish(170);
+    expect([...mounted.margin.querySelectorAll<HTMLElement>("[data-margin-row]")].map((row) => row.style.top))
+      .toEqual(["40px", "149px"]);
+
+    mounted.margin.querySelector<HTMLButtonElement>(`.margin-row[data-thread="${first.handle}"]`)!.click();
+    publish(170);
+    expect([...mounted.margin.querySelectorAll<HTMLElement>("[data-margin-row]")].map((row) => row.style.top))
+      .toEqual(["40px", "70px"]);
+
+    publish(155);
+    const cluster = mounted.margin.querySelector<HTMLButtonElement>("[data-margin-proximity-cluster] .margin-cluster")!;
+    expect(cluster.textContent).toContain("2 threads here");
+    expect(cluster.textContent).toContain("open the pane — one is waiting on you");
+    const before = mounted.fake.commits.length;
+    cluster.click();
+    expect(mounted.margin.querySelector(".margin-filter-count")?.textContent).toBe("2 threads");
+    expect(mounted.fake.commits).toHaveLength(before);
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+    mounted.mounted.destroy();
+  }
+});
+
+test("resolved threads use their visible block top and disappear while that block is folded", () => {
+  const alloc = createAllocator("cc/asker", 100);
+  const anchored = addThread(BASE, alloc, "anchored", [paragraph("Done")], 1, 6);
+  const resolved = apply(anchored.doc, buildResolve(anchored.doc, alloc.agent, alloc, anchored.handle));
+  const mounted = scene(resolved);
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains("margin-anchored-field")) return DOMRect.fromRect({ y: 100, width: 400 });
+    if (this.classList.contains("margin-row") || this.classList.contains("margin-row-holder")) {
+      return DOMRect.fromRect({ height: 20, width: 400 });
+    }
+    return DOMRect.fromRect({ width: 400 });
+  };
+  try {
+    positionMarginAnchors({ threads: [], blocks: [{ handle: "0.c2VlZA", top: 200 }] });
+    const row = mounted.margin.querySelector<HTMLElement>("[data-margin-row]")!;
+    expect(row.hidden).toBe(false);
+    expect(row.style.top).toBe("100px");
+    expect(row.querySelector(".margin-row.is-resolved")).not.toBeNull();
+
+    positionMarginAnchors({ threads: [], blocks: [] });
+    expect(row.hidden).toBe(true);
+
+    positionMarginAnchors({ threads: [], blocks: [{ handle: "0.c2VlZA", top: 240 }] });
+    expect(row.hidden).toBe(false);
+    expect(row.style.top).toBe("140px");
+    (row.querySelector(".margin-row") as HTMLButtonElement).click();
+    expect(mounted.margin.querySelector(".margin-card")).not.toBeNull();
+    expect(mounted.margin.querySelector(".margin-resolve")).toBeNull();
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+    mounted.mounted.destroy();
+  }
 });
 
 test("an open anchored card and its passage share owed, pointer, and keyboard association", () => {

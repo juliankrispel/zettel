@@ -23,7 +23,7 @@ const rect = (top: number, height = 20, width = 100): DOMRect => ({
 const setup = (): void => {
   document.documentElement.innerHTML = `
     <body>
-      <main id="document-region"><div id="editor"></div></main>
+      <main id="document-region"><div id="editor"></div><aside id="margin"></aside></main>
       <aside id="minimap" hidden></aside>
     </body>`;
   Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 1_000 });
@@ -210,5 +210,34 @@ test("peer ink dwells on a three-heading document without rendering the rail or 
   mounted!.refresh();
   expect(document.querySelectorAll(".minimap-tick"), "own ink does not add an unread mark").toHaveLength(0);
   expect(mounted!.changes().since.acts).toBe(0);
+  mounted!.destroy();
+});
+
+test("each paint publishes visible anchor and block tops even while the minimap is hidden", async () => {
+  addDocument([305]);
+  document.querySelector("h2[data-z='seed:14']")!.remove();
+  const details = document.createElement("details");
+  const hidden = document.createElement("p");
+  hidden.id = "20.c2VlZA";
+  hidden.dataset["z"] = "seed:20";
+  hidden.dataset["top"] = "800";
+  details.append(hidden);
+  document.getElementById("editor")!.append(details);
+  const publishMargin = vi.fn();
+  const mounted = await mountMinimap({ client: new Client("reader", base) }, {
+    document,
+    indexedDB: null,
+    record: "/r",
+    observe: () => () => {},
+    publishMargin,
+  });
+
+  expect(document.getElementById("minimap")!.hidden).toBe(true);
+  expect(publishMargin).toHaveBeenCalledOnce();
+  expect(publishMargin.mock.calls[0]![0].threads).toEqual([{ handle: "1.anVsaWFu", top: 305 }]);
+  expect(publishMargin.mock.calls[0]![0].blocks).not.toContainEqual({ handle: hidden.id, top: 800 });
+
+  mounted!.refresh();
+  expect(publishMargin).toHaveBeenCalledTimes(2);
   mounted!.destroy();
 });
