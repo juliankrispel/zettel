@@ -618,6 +618,9 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     });
     return JSON.stringify(entries);
   };
+  // The signature omits the expensive title fold; `active` changes with every record write, while
+  // the ETag remains a hash of the full body actually served.
+  let shelfResponse: { readonly signature: string; readonly etag: string } | null = null;
 
   /**
    * The handshake: what a client needs to turn a discovery file's HINT into a fact.
@@ -1203,9 +1206,21 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
       // root again on that same boot only delays `/doc`; the Documents pane and ordinary API
       // callers omit this flag and still receive a fresh disk listing.
       const shelf = url.searchParams.get("cached") === "1" ? currentShelf() : refreshed();
+      const signature = shelfJson(shelf);
+      const validators = req.headers["if-none-match"]?.split(",").map((tag) => tag.trim()) ?? [];
+      if (shelfResponse?.signature === signature
+        && (validators.includes("*") || validators.includes(shelfResponse.etag))) {
+        res.writeHead(304, { etag: shelfResponse.etag });
+        return void res.end();
+      }
+      const answer = (body: string, remember = true): void => {
+        const etag = `"${createHash("sha256").update(body).digest("base64url")}"`;
+        shelfResponse = remember ? { signature, etag } : null;
+        sendJson(res, 200, body, { etag });
+      };
       void stateSweeper.titlesFor(shelf.docs.map((doc) => doc.path)).then(
-        (titles) => sendJson(res, 200, shelfJson(shelf, titles)),
-        () => sendJson(res, 200, shelfJson(shelf)),
+        (titles) => answer(shelfJson(shelf, titles)),
+        () => answer(signature, false),
       ).catch(() => {});
       return;
     }

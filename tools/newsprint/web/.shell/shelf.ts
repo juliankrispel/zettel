@@ -2,7 +2,7 @@ import "./shelf.css";
 import { fetchArrangement, type ArrangedGroup } from "../documents.ts";
 import { fetchShelfState, stateSentence, type ShelfState } from "../shelf-state.ts";
 
-interface ShelfDocument {
+export interface ShelfDocument {
   readonly name: string;
   readonly title?: string;
   readonly path: string;
@@ -11,18 +11,28 @@ interface ShelfDocument {
   readonly active: string | null;
 }
 
-interface IndexAnswer {
+export interface IndexAnswer {
   readonly docs: readonly ShelfDocument[];
   readonly error?: string;
 }
 
-export interface ShelfMount { destroy(): void }
+export interface ShelfMount {
+  currentIndex(): IndexAnswer | null;
+  onIndex(listener: (index: IndexAnswer) => void): () => void;
+  refresh(): Promise<void>;
+  invalidate(): void;
+  setCurrent(name: string): void;
+  setRecordClick(handler: ((event: MouseEvent, name: string) => boolean) | null): void;
+  close(): void;
+  destroy(): void;
+}
 
 export interface ShelfOptions {
   readonly document?: Document;
   readonly url?: URL;
   readonly fetch?: typeof fetch;
   readonly navigate?: (href: string) => void;
+  readonly onRecordClick?: (event: MouseEvent, name: string) => boolean;
   readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 }
 
@@ -37,35 +47,46 @@ const isDocument = (value: unknown): value is ShelfDocument => {
     && (row["active"] === null || typeof row["active"] === "string");
 };
 
-const fetchIndex = async (origin: string, doFetch: typeof fetch): Promise<IndexAnswer> => {
+type IndexRead =
+  | { readonly kind: "changed"; readonly index: IndexAnswer; readonly etag: string | null }
+  | { readonly kind: "unchanged"; readonly etag: string | null };
+
+const fetchIndex = async (origin: string, doFetch: typeof fetch, etag: string | null): Promise<IndexRead> => {
   const unknown = "The document list is unknown, not empty.";
   let response: Response;
   try {
-    response = await doFetch(new URL("/", origin));
+    response = await doFetch(new URL("/", origin), etag === null ? undefined : {
+      headers: { "If-None-Match": etag },
+    });
   } catch (err) {
-    return { docs: [], error: `Could not read the document list (${err instanceof Error ? err.message : String(err)}). ${unknown}` };
+    return { kind: "changed", index: { docs: [], error: `Could not read the document list (${err instanceof Error ? err.message : String(err)}). ${unknown}` }, etag: null };
   }
-  if (!response.ok) return { docs: [], error: `The document list answered ${response.status}. ${unknown}` };
+  const nextEtag = response.headers.get("etag");
+  if (response.status === 304) return { kind: "unchanged", etag: nextEtag };
+  if (!response.ok) return { kind: "changed", index: { docs: [], error: `The document list answered ${response.status}. ${unknown}` }, etag: nextEtag };
   try {
     const body: unknown = await response.json();
     return Array.isArray(body) && body.every(isDocument)
-      ? { docs: body }
-      : { docs: [], error: `The document list was not a list of documents. ${unknown}` };
+      ? { kind: "changed", index: { docs: body }, etag: nextEtag }
+      : { kind: "changed", index: { docs: [], error: `The document list was not a list of documents. ${unknown}` }, etag: nextEtag };
   } catch (err) {
-    return { docs: [], error: `The document list was not readable JSON (${err instanceof Error ? err.message : String(err)}). ${unknown}` };
+    return { kind: "changed", index: { docs: [], error: `The document list was not readable JSON (${err instanceof Error ? err.message : String(err)}). ${unknown}` }, etag: nextEtag };
   }
 };
 
-const nameFromShellPath = (pathname: string): string | null => {
+export const shellNameFromPath = (pathname: string): string | null => {
   const parts = pathname.replace(/\/\.shell\/?$/, "").split("/").filter(Boolean);
   if (parts.length === 0) return null;
   try { return parts.map(decodeURIComponent).join("/"); } catch { return null; }
 };
 
-const shelfHref = (name: string, seat: string): string => {
+export const shellPathFor = (name: string): string => {
   const path = name.split("/").filter(Boolean).map(encodeURIComponent).join("/");
-  return `/${path}/.shell/?as=${encodeURIComponent(seat)}`;
+  return `/${path}/.shell/`;
 };
+
+const shelfHref = (name: string, seat: string): string =>
+  `${shellPathFor(name)}?as=${encodeURIComponent(seat)}`;
 
 const displayTitle = (doc: ShelfDocument): string => doc.title || doc.name;
 const searchText = (value: string): string => value.trim().toLowerCase().normalize("NFKD");
@@ -81,7 +102,8 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   const url = options.url ?? new URL(doc.defaultView?.location.href ?? location.href);
   const doFetch = options.fetch ?? fetch;
   const viewer = url.searchParams.get("as") ?? "";
-  const current = nameFromShellPath(url.pathname);
+  let current = shellNameFromPath(url.pathname);
+  let recordClick = options.onRecordClick ?? null;
   const navigate = options.navigate ?? ((href: string) => doc.defaultView?.location.assign(href));
   let storage = options.storage;
   if (storage === undefined) {
@@ -147,8 +169,12 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   const newName = dialog.querySelector<HTMLInputElement>("#shelf-new-name")!;
   const newStatus = dialog.querySelector<HTMLOutputElement>("#shelf-new-status")!;
   const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-  let readId = 0;
   let view: "arrangement" | "activity" | "folder" = "arrangement";
+  let etag: string | null = null;
+  let invalidations = 0;
+  let reading: Promise<void> | null = null;
+  let lastJson = "";
+  const indexListeners = new Set<(index: IndexAnswer) => void>();
   let last: {
     readonly index: IndexAnswer;
     readonly arrangement: Awaited<ReturnType<typeof fetchArrangement>>;
@@ -318,35 +344,54 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
     applyFilter();
   };
 
-  const read = (): void => {
-    const mine = ++readId;
-    results.innerHTML = '<p class="shelf-loading" role="status">Reading the shelf…</p>';
-    band.replaceChildren();
-    refusals.replaceChildren();
-    void Promise.all([
-      fetchIndex(url.origin, doFetch),
+  const refresh = (): Promise<void> => {
+    if (reading !== null) return reading;
+    const started = invalidations;
+    reading = Promise.all([
+      fetchIndex(url.origin, doFetch, etag),
       fetchArrangement(url.origin, doFetch),
       fetchShelfState(url.origin, viewer, doFetch),
-    ]).then(([index, arrangement, state]) => {
-      if (mine !== readId || !dialog.open) return;
-      last = { index, arrangement, state };
-      render();
+    ]).then(([read, arrangement, state]) => {
+      etag = read.kind === "changed" ? read.etag : read.etag ?? etag;
+      const index = read.kind === "changed" ? read.index : last?.index ?? {
+        docs: [], error: "The document list answered 304 before this page had a shelf reading.",
+      };
+      const next = { index, arrangement, state };
+      const json = JSON.stringify(next);
+      if (json === lastJson) return;
+      last = next;
+      lastJson = json;
+      for (const listener of indexListeners) listener(index);
+      if (dialog.open) render();
+    }).finally(() => {
+      reading = null;
+      if (started !== invalidations) void refresh();
     });
+    return reading;
   };
 
   const open = (): void => {
     if (dialog.open) return void dialog.close();
     trigger.setAttribute("aria-expanded", "true");
     dialog.showModal();
-    read();
+    if (last === null) {
+      results.innerHTML = '<p class="shelf-loading" role="status">Reading the shelf…</p>';
+      band.replaceChildren();
+      refusals.replaceChildren();
+    } else render();
+    void refresh();
   };
   const onTrigger = (event: MouseEvent): void => { event.preventDefault(); open(); };
   const onClose = (): void => {
-    readId++;
     trigger.setAttribute("aria-expanded", "false");
     trigger.focus();
   };
   const onBackdrop = (event: MouseEvent): void => { if (event.target === dialog) dialog.close(); };
+  const onRecordClick = (event: MouseEvent): void => {
+    const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a.shelf-record[data-record]") : null;
+    const name = target?.dataset["record"];
+    if (name !== undefined && recordClick?.(event, name) === true && dialog.open) dialog.close();
+  };
   const onKey = (event: KeyboardEvent): void => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
       event.preventDefault();
@@ -358,6 +403,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   trigger.addEventListener("click", onTrigger);
   dialog.addEventListener("close", onClose);
   dialog.addEventListener("click", onBackdrop);
+  dialog.addEventListener("click", onRecordClick);
   doc.addEventListener("keydown", onKey);
   find.addEventListener("input", applyFilter);
   dialog.querySelector("#shelf-new-toggle")!.addEventListener("click", () => {
@@ -392,6 +438,8 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
       if (typeof receipt.keyNote === "string" && receipt.keyNote !== "") {
         try { storage?.setItem(`newsprint:birth-receipt:${receipt.name}`, receipt.keyNote); } catch {}
       }
+      invalidations++;
+      void refresh();
       navigate(shelfHref(receipt.name, viewer));
     }).catch((err: unknown) => {
       newStatus.textContent = err instanceof Error ? err.message : String(err);
@@ -400,12 +448,30 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   });
 
   return {
+    currentIndex: () => last?.index ?? null,
+    onIndex(listener) {
+      indexListeners.add(listener);
+      if (last !== null) listener(last.index);
+      return () => indexListeners.delete(listener);
+    },
+    refresh,
+    invalidate() {
+      invalidations++;
+      void refresh();
+    },
+    setCurrent(name) {
+      current = name;
+      if (dialog.open) render();
+    },
+    setRecordClick(handler) { recordClick = handler; },
+    close() { if (dialog.open) dialog.close(); },
     destroy() {
-      readId++;
       trigger.removeEventListener("click", onTrigger);
       dialog.removeEventListener("close", onClose);
       dialog.removeEventListener("click", onBackdrop);
+      dialog.removeEventListener("click", onRecordClick);
       doc.removeEventListener("keydown", onKey);
+      indexListeners.clear();
       dialog.remove();
     },
   };

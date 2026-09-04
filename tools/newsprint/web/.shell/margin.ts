@@ -191,40 +191,109 @@ interface MentionStaff {
 
 const emptyMentionStaff = (): MentionStaff => ({ runners: [], record: null });
 
-const mentionStaffReading = async (recordName: string | null): Promise<MentionStaff> => {
-  try {
-    const response = await fetch("/.well-known/zettel/staff", { method: "GET" });
-    if (!response.ok) return emptyMentionStaff();
-    const body: unknown = await response.json();
-    if (body === null || typeof body !== "object" || !Array.isArray((body as { runners?: unknown }).runners)
-      || !Array.isArray((body as { records?: unknown }).records)) return emptyMentionStaff();
-    const runners = (body as { runners: unknown[] }).runners;
-    if (!runners.every((row) => row !== null && typeof row === "object"
-      && typeof (row as { seat?: unknown }).seat === "string" && (row as { seat: string }).seat.length > 0)) {
-      return emptyMentionStaff();
-    }
-    const record = (body as { records: unknown[] }).records.find((row) => row !== null && typeof row === "object"
-      && (row as { name?: unknown }).name === recordName);
-    if (record === undefined || typeof (record as { signed?: unknown }).signed !== "boolean") {
-      return emptyMentionStaff();
-    }
-    if ((record as { signed: boolean }).signed === false) {
-      return { runners: runners.map((row) => (row as { seat: string }).seat), record: record as MentionStaff["record"] };
-    }
-    const signed = record as Record<string, unknown>;
-    if (typeof signed["founder"] !== "string" || !Array.isArray(signed["granted"])
-      || !(signed["granted"] as unknown[]).every((seat) => typeof seat === "string")
-      || !Array.isArray(signed["revoked"])
-      || !(signed["revoked"] as unknown[]).every((seat) => typeof seat === "string")) {
-      return emptyMentionStaff();
-    }
-    return {
-      runners: runners.map((row) => (row as { seat: string }).seat),
-      record: signed as unknown as SignedMentionRecord,
-    };
-  } catch {
+interface MentionStaffSnapshot {
+  readonly runners: readonly string[];
+  readonly records: readonly unknown[];
+}
+
+const parseMentionStaff = (body: unknown): MentionStaffSnapshot | null => {
+  if (body === null || typeof body !== "object" || !Array.isArray((body as { runners?: unknown }).runners)
+    || !Array.isArray((body as { records?: unknown }).records)) return null;
+  const runners = (body as { runners: unknown[] }).runners;
+  if (!runners.every((row) => row !== null && typeof row === "object"
+    && typeof (row as { seat?: unknown }).seat === "string" && (row as { seat: string }).seat.length > 0)) return null;
+  return {
+    runners: runners.map((row) => (row as { seat: string }).seat),
+    records: (body as { records: unknown[] }).records,
+  };
+};
+
+const staffFor = (snapshot: MentionStaffSnapshot | null, recordName: string | null): MentionStaff => {
+  if (snapshot === null) return emptyMentionStaff();
+  const record = snapshot.records.find((row) => row !== null && typeof row === "object"
+    && (row as { name?: unknown }).name === recordName);
+  if (record === undefined || typeof (record as { signed?: unknown }).signed !== "boolean") {
     return emptyMentionStaff();
   }
+  if ((record as { signed: boolean }).signed === false) {
+    return { runners: snapshot.runners, record: record as MentionStaff["record"] };
+  }
+  const signed = record as Record<string, unknown>;
+  if (typeof signed["founder"] !== "string" || !Array.isArray(signed["granted"])
+    || !(signed["granted"] as unknown[]).every((seat) => typeof seat === "string")
+    || !Array.isArray(signed["revoked"])
+    || !(signed["revoked"] as unknown[]).every((seat) => typeof seat === "string")) {
+    return emptyMentionStaff();
+  }
+  return { runners: snapshot.runners, record: signed as unknown as SignedMentionRecord };
+};
+
+interface StaffReading {
+  readonly document: Document;
+  readonly current: (recordName: string | null) => MentionStaff;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly refresh: () => Promise<void>;
+  readonly timer: number | null;
+  readonly onVisibility: () => void;
+}
+
+let staffReading: StaffReading | null = null;
+
+export const resetMarginStaff = (): void => {
+  if (staffReading === null) return;
+  if (staffReading.timer !== null) staffReading.document.defaultView?.clearInterval(staffReading.timer);
+  staffReading.document.removeEventListener("visibilitychange", staffReading.onVisibility);
+  staffReading = null;
+};
+
+const primeMarginStaff = (doc: Document): StaffReading => {
+  if (staffReading?.document === doc) return staffReading;
+  resetMarginStaff();
+  let snapshot: MentionStaffSnapshot | null = null;
+  let snapshotJson = "";
+  let etag: string | null = null;
+  let reading: Promise<void> | null = null;
+  const listeners = new Set<() => void>();
+  const refresh = (): Promise<void> => {
+    if (reading !== null) return reading;
+    if (doc.hidden) return Promise.resolve();
+    const current = (async () => {
+      try {
+        const response = await fetch("/.well-known/zettel/staff", {
+          method: "GET",
+          ...(etag === null ? {} : { headers: { "If-None-Match": etag } }),
+        });
+        const nextEtag = response.headers?.get("etag") ?? null;
+        if (nextEtag !== null) etag = nextEtag;
+        if (response.status === 304 || !response.ok) return;
+        const next = parseMentionStaff(await response.json());
+        if (next === null) return;
+        const nextJson = JSON.stringify(next);
+        if (nextJson === snapshotJson) return;
+        snapshot = next;
+        snapshotJson = nextJson;
+        for (const listener of listeners) listener();
+      } catch {
+        // The last honest reading remains available; a failed refresh invents no replacement.
+      }
+    })();
+    const result = current.finally(() => { if (reading === result) reading = null; });
+    reading = result;
+    return result;
+  };
+  const onVisibility = (): void => { if (!doc.hidden) void refresh(); };
+  doc.addEventListener("visibilitychange", onVisibility);
+  const timer = doc.defaultView?.setInterval(refresh, 5_000) ?? null;
+  staffReading = {
+    document: doc,
+    current: (recordName) => staffFor(snapshot, recordName),
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    refresh,
+    timer,
+    onVisibility,
+  };
+  void refresh();
+  return staffReading;
 };
 
 const mentionOptions = (
@@ -396,6 +465,11 @@ const mountMargin = (
   const route = doc.defaultView?.location.pathname ?? "";
   const recordPath = route.endsWith("/.shell/") ? route.slice(0, -"/.shell/".length) : "";
   const recordName = recordPath === "" ? null : currentDocumentName(recordPath);
+  const staff = primeMarginStaff(doc);
+  const mentionMenus = new Set<() => void>();
+  const stopStaff = staff.subscribe(() => {
+    for (const repaint of [...mentionMenus]) repaint();
+  });
 
   const anchorsFor = (handle: string): NodeListOf<HTMLElement> =>
     editorHost.querySelectorAll<HTMLElement>(selectorFor(handle));
@@ -463,8 +537,6 @@ const mountMargin = (
       ? "margin-compose-mention-menu" : "margin-reply-mention-menu";
     let active = 0;
     let open = false;
-    let request = 0;
-    let staff = emptyMentionStaff();
     let visible: readonly MentionableSeat[] = [];
     let grantNeeded: ReadonlySet<string> = new Set();
     let mentions = [...initialMentions];
@@ -477,7 +549,6 @@ const mountMargin = (
 
     const close = (): void => {
       open = false;
-      request++;
       menu?.remove();
       menu = null;
       input.setAttribute("aria-expanded", "false");
@@ -488,7 +559,7 @@ const mountMargin = (
     const render = (): void => {
       const found = activeMention(input);
       if (found === null) { close(); return; }
-      const options = mentionOptions(editor.doc, staff, editor.agent);
+      const options = mentionOptions(editor.doc, staff.current(recordName), editor.agent);
       grantNeeded = options.grantNeeded;
       const matches = matchingMentionSeats(options.seats, found.query);
       visible = matches;
@@ -591,6 +662,7 @@ const mountMargin = (
         confirm.disabled = true;
         try {
           await callMcpTool("zettel_grant", { record: recordName, seat: editor.agent, grantee: seat });
+          await staff.refresh();
           await observeRecordCounters(recordPath, editor.agent, alloc);
           card.remove();
           input.value = snapshot.value;
@@ -621,18 +693,10 @@ const mountMargin = (
     const refresh = (): void => {
       if (activeMention(input) === null) { close(); return; }
       active = 0;
-      if (!open) {
-        open = true;
-        staff = emptyMentionStaff();
-        const ticket = ++request;
-        void mentionStaffReading(recordName).then((reading) => {
-          if (!open || ticket !== request || !input.isConnected) return;
-          staff = reading;
-          render();
-        });
-      }
+      open = true;
       render();
     };
+    mentionMenus.add(() => { if (open && input.isConnected) render(); });
 
     input.addEventListener("input", () => {
       mentions = [...shiftedMentions(previous, input.value, mentions)];
@@ -924,6 +988,7 @@ const mountMargin = (
 
   function paint(): void {
     if (!alive) return;
+    mentionMenus.clear();
     const threads = readThreads(editor.doc);
     owedHandles = new Set(unansweredFor(editor.doc, editor.agent).map((row) => row.thread));
     const filtered = state.filter === null ? threads : threads.filter((thread) => state.filter!.has(thread.handle));
@@ -1037,6 +1102,8 @@ const mountMargin = (
       if (!alive) return;
       alive = false;
       unsubscribe();
+      stopStaff();
+      mentionMenus.clear();
       if (liveMargin === api) liveMargin = null;
       decorateActiveAnchor(editorHost, null);
       editorHost.removeEventListener("mouseover", enterAnchor);

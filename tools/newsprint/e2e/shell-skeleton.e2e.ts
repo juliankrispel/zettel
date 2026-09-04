@@ -18,16 +18,35 @@ const contrast = (foreground: string, background: string): number => {
 test("the shell types through the real mount and keeps loud chrome on its ruled tokens", async ({ page }) => {
   const session = await startSession({ prefix: "shell-skeleton-e2e-", seat: "agent" });
   try {
+    let shelfReads = 0;
+    let bootDocReads = 0;
+    page.on("request", (request) => {
+      const target = new URL(request.url());
+      if (target.origin === session.origin && target.pathname === "/") shelfReads++;
+      if (target.origin === session.origin && target.pathname === "/r/doc") bootDocReads++;
+    });
     const nextRecord = join(session.home, "meki.zettel");
     const born = zettel(["init", nextRecord, "--agent", session.seat], session.home);
     expect(born.status, born.stderr || born.stdout).toBe(0);
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.addInitScript(() => {
       localStorage.setItem("newsprint:birth-receipt:r", "Your key lives at /tmp/key; keep it safe.");
+      const original = Element.prototype.scrollIntoView;
+      (window as Window & { passageRestores?: string[] }).passageRestores = [];
+      Element.prototype.scrollIntoView = function (...args) {
+        if (this instanceof HTMLElement && this.id !== "") {
+          (window as Window & { passageRestores?: string[] }).passageRestores!.push(this.id);
+        }
+        return original.apply(this, args as [ScrollIntoViewOptions]);
+      };
     });
     await page.goto(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}`);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
+    if (process.env.CI) {
+      expect(bootDocReads).toBe(1);
+      expect(shelfReads).toBe(0);
+    }
 
     const chrome = await page.locator("#masthead").evaluate((element) => {
       const token = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -91,21 +110,39 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     expect(dress.editorOutline).toBe("none");
     expect(dress.editorWhiteSpace).toBe("pre-wrap");
 
-    await page.evaluate((href) => {
-      const link = document.createElement("a");
-      link.id = "record-hop";
-      link.href = href;
-      link.textContent = "Meki";
-      document.body.append(link);
-    }, `${session.origin}/meki/.shell/?as=${encodeURIComponent(session.seat)}`);
-    await page.locator("#record-hop").click();
+    const passage = await page.locator("#editor [data-z][id]").first().getAttribute("id");
+    expect(passage).not.toBeNull();
+    await page.evaluate((handle) => {
+      const target = new URL(location.href);
+      target.hash = handle!;
+      history.pushState(history.state, "", target);
+      (window as Window & { passageRestores?: string[] }).passageRestores = [];
+    }, passage);
+    const navigationCount = await page.evaluate(() => performance.getEntriesByType("navigation").length);
+    let nextDocReads = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/meki/doc") nextDocReads++;
+    });
+    await page.locator("#documents").click();
+    await expect(page.locator("#shelf")).toBeVisible();
+    await page.locator(".shelf-unfiled > summary").click();
+    if (process.env.CI) expect(shelfReads).toBe(1);
+    await page.locator('a.shelf-record[data-record="meki"]').click();
     await expect(page).toHaveURL(/\/meki\/\.shell\//);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
     await expect(page.locator("#record-name")).toHaveText("Meki");
+    await expect(page.locator("#shelf")).toBeHidden();
     await expect(page.locator("#go-back")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("as")).toBe(session.seat);
+    expect(nextDocReads).toBe(1);
+    expect(await page.evaluate(() => performance.getEntriesByType("navigation").length)).toBe(navigationCount);
     await page.locator("#go-back").click();
-    await expect(page).toHaveURL(/\/r\/\.shell\//);
+    await expect(page).toHaveURL(new RegExp(`/r/\\.shell/\\?as=${encodeURIComponent(session.seat)}#${passage}$`));
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+    await expect.poll(() => page.evaluate((handle) =>
+      (window as Window & { passageRestores?: string[] }).passageRestores?.filter((id) => id === handle).length ?? 0,
+    passage)).toBe(1);
+    expect(await page.evaluate(() => performance.getEntriesByType("navigation").length)).toBe(navigationCount);
 
     const receipt = page.locator("#birth-receipt[role='status']");
     await expect(receipt).toBeVisible();

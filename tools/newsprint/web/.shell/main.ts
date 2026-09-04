@@ -2,9 +2,31 @@ import { createEditorMount } from "../editor-mount.ts";
 import { bootShell } from "./boot.ts";
 import { mountShelf } from "./shelf.ts";
 import { withShellToolbar } from "./toolbar.ts";
-import { mountMinimap } from "./minimap.ts";
+import { mountMinimap, type MinimapMount } from "./minimap.ts";
 import { marginCommentCallback, withShellMargin } from "./margin.ts";
-import { mountChanges } from "./changes.ts";
+import { mountChanges, type ChangesMount } from "./changes.ts";
 
-mountShelf();
-void bootShell(withShellToolbar(withShellMargin(createEditorMount), marginCommentCallback)).then(async (shell) => mountChanges(shell, await mountMinimap(shell)));
+let minimap: MinimapMount | null = null;
+let changes: ChangesMount | null = null;
+let minimapRead = 0;
+const shelf = mountShelf();
+void bootShell(withShellToolbar(withShellMargin(createEditorMount), marginCommentCallback), {
+  shelf,
+  onRecordClosed: () => {
+    minimapRead++;
+    changes?.destroy();
+    changes = null;
+    minimap?.destroy();
+    minimap = null;
+  },
+  onRecordMounted: ({ name, client }) => {
+    const mine = ++minimapRead;
+    void mountMinimap({ client }, { record: name }).then((mounted) => {
+      if (mine !== minimapRead) mounted?.destroy();
+      else {
+        minimap = mounted;
+        changes = mountChanges({ client }, mounted);
+      }
+    });
+  },
+});

@@ -16,12 +16,12 @@ import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { resetSurfaceRegistry } from "../surfaces.ts";
 import { classFor } from "../thread-class.ts";
-import { marginCommentCallback, openMarginThreads, withShellMargin } from "./margin.ts";
+import { marginCommentCallback, openMarginThreads, resetMarginStaff, withShellMargin } from "./margin.ts";
 import { withShellToolbar } from "./toolbar.ts";
 
 const source = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.ts"), "utf8");
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.css"), "utf8");
-const mentionSource = source.slice(source.indexOf("const mentionStaffReading"), source.indexOf("const confirmGrant"));
+const mentionSource = source.slice(source.indexOf("const mentionOptions"), source.indexOf("const confirmGrant"));
 const paragraph = (value: string): ReplyInputBlock => ({ kind: "paragraph", text: value, spans: [] });
 const BASE = doc(
   marker(pid("seed", 0), "paragraph"),
@@ -120,6 +120,7 @@ const submit = (form: HTMLFormElement): void => {
 };
 
 afterEach(() => {
+  resetMarginStaff();
   document.body.replaceChildren();
   resetSurfaceRegistry();
   vi.unstubAllGlobals();
@@ -174,29 +175,70 @@ test("the @ menu joins fresh staff runners to in-document humans by seat and pro
   mounted.mounted.destroy();
 });
 
-test("each menu opening starts without stale runners and a malformed staff reading never promises one", async () => {
+test("a pending prime paints record seats, then one staff answer survives a record remount", async () => {
+  const current = addThread(BASE, createAllocator("zoe", 100), "record", [paragraph("human testimony")]).doc;
+  let answer: ((response: Response) => void) | undefined;
+  const fetcher = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
+  vi.stubGlobal("fetch", fetcher);
+  const interval = vi.spyOn(window, "setInterval").mockReturnValue(7);
+
+  const first = scene(current);
+  (first.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  const inputOne = first.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(inputOne, "@");
+  expect(first.margin.textContent).toContain("zoe");
+  expect(first.margin.textContent).toContain("sees it next time they read");
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(fetcher).toHaveBeenCalledOnce();
+
+  answer!(new Response(JSON.stringify(staffReading(["runner/fresh"])), {
+    status: 200, headers: { "content-type": "application/json", etag: '"staff"' },
+  }));
+  await vi.waitFor(() => expect(first.margin.textContent).toContain("runner/fresh"));
+  first.mounted.destroy();
+
+  const second = scene(current);
+  (second.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  input(second.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement, "@");
+  expect(second.margin.textContent).toContain("runner/fresh");
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(interval).toHaveBeenCalledOnce();
+  second.mounted.destroy();
+});
+
+test("staff primes once, menus read it synchronously, and visible revalidation is conditional", async () => {
   const current = addThread(BASE, createAllocator("zoe", 100), "record", [paragraph("human testimony")]).doc;
   const fetcher = vi.fn()
-    .mockResolvedValueOnce({ ok: true, json: async () => staffReading(["runner/fresh"]) } as Response)
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ ...staffReading([]), runners: [{ machine: {} }] }) } as Response)
-    .mockRejectedValueOnce(new Error("staff unavailable"));
+    .mockResolvedValueOnce(new Response(JSON.stringify(staffReading(["runner/fresh"])), {
+      status: 200, headers: { "content-type": "application/json", etag: '"staff"' },
+    }))
+    .mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: '"staff"' } }));
   vi.stubGlobal("fetch", fetcher);
+  let tick: (() => void) | undefined;
+  vi.spyOn(window, "setInterval").mockImplementation(((callback: () => void) => {
+    tick = callback;
+    return 7;
+  }) as typeof window.setInterval);
   const mounted = scene(current);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
   const compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
   input(compose, "@");
   await vi.waitFor(() => expect(mounted.margin.textContent).toContain("runner/fresh"));
-  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const option = mounted.margin.querySelector(".margin-mention-option");
 
-  input(compose, "@");
-  expect(mounted.margin.textContent).not.toContain("runner/fresh");
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  tick?.();
+  await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  document.dispatchEvent(new Event("visibilitychange"));
   await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
-  expect([...mounted.margin.querySelectorAll(".margin-mention-promise")].map((row) => row.textContent))
-    .toEqual(["sees it next time they read", "sees it next time they read"]);
-  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-  input(compose, "@");
-  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
-  expect(mounted.margin.textContent).not.toContain("runner/fresh");
+  expect(fetcher).toHaveBeenLastCalledWith("/.well-known/zettel/staff", {
+    method: "GET", headers: { "If-None-Match": '"staff"' },
+  });
+  expect(mounted.margin.querySelector(".margin-mention-option")).toBe(option);
   expect(mounted.fake.commits).toHaveLength(0);
   mounted.mounted.destroy();
 });
@@ -231,6 +273,7 @@ test("signed runner promises follow live grant, grantable absence, rank, and rev
   expect(mentionSource).not.toMatch(/awaiting grant|grant pending|needs permission/iu);
   mounted.mounted.destroy();
 
+  resetMarginStaff();
   vi.stubGlobal("fetch", vi.fn(async () => ({
     ok: true,
     json: async () => staffReading(runners, { ...signed, granted: ["runner/live", "runner/revoked"] }),
@@ -298,11 +341,11 @@ test("grant confirmation preserves cancel bytes, advances the allocator, then su
   await vi.waitFor(() => expect(mounted.fake.commits).toHaveLength(1));
   expect(calls).toEqual([
     "GET /.well-known/zettel/staff",
-    "GET /.well-known/zettel/staff",
     "POST /.well-known/zettel/mcp",
+    "GET /.well-known/zettel/staff",
     "GET /r/txns",
   ]);
-  const rpc = JSON.parse(fetcher.mock.calls[2]![1]!.body as string);
+  const rpc = JSON.parse(fetcher.mock.calls[1]![1]!.body as string);
   expect(rpc).toMatchObject({
     jsonrpc: "2.0",
     method: "tools/call",
