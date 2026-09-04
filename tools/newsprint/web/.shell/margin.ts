@@ -23,7 +23,7 @@ import type { EditorMountSession } from "../editor-mount.ts";
 import { agentShaped } from "../attribution.ts";
 import { currentDocumentName } from "../documents.ts";
 import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
-import { decorateActiveAnchor, handleFromClassList, selectorFor } from "../thread-class.ts";
+import { decorateActiveAnchor, handleFromClassList, selectorFor, THREAD_ACTIVE_CLASS } from "../thread-class.ts";
 import { ORPHAN_SENTENCE } from "../threads.ts";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
@@ -529,9 +529,6 @@ const mountMargin = (
     for (const anchor of editorHost.querySelectorAll<HTMLElement>(".zthread")) {
       delete anchor.dataset["marginOwed"];
       anchor.classList.remove(ASSOCIATED_ANCHOR);
-      if (anchor.dataset["marginFocusable"] === undefined) continue;
-      delete anchor.dataset["marginFocusable"];
-      anchor.removeAttribute("tabindex");
     }
   };
 
@@ -541,12 +538,24 @@ const mountMargin = (
     }
   };
 
-  const anchorHandle = (target: EventTarget | null): string | null => {
+  const anchorAt = (target: EventTarget | null): HTMLElement | null => {
     const start = target instanceof Element
       ? target : target instanceof Node ? target.parentElement : null;
     const anchor = start?.closest<HTMLElement>(".zthread");
-    return anchor !== null && editorHost.contains(anchor) ? handleFromClassList(anchor.classList) : null;
+    return anchor !== null && editorHost.contains(anchor) ? anchor : null;
   };
+
+  const anchorHandles = (target: EventTarget | null): readonly string[] => {
+    const anchor = anchorAt(target);
+    if (anchor === null) return [];
+    return [...new Set([...anchor.classList].flatMap((token) => {
+      if (token === THREAD_ACTIVE_CLASS) return [];
+      const handle = handleFromClassList([token]);
+      return handle === null ? [] : [handle];
+    }))];
+  };
+
+  const anchorHandle = (target: EventTarget | null): string | null => anchorHandles(target)[0] ?? null;
 
   const enterAnchor = (event: MouseEvent | FocusEvent): void => {
     const handle = anchorHandle(event.target);
@@ -928,21 +937,48 @@ const mountMargin = (
     return open;
   };
 
-  const showThreads = (handles: readonly string[]): void => {
+  const showThreads = (handles: readonly string[], arrive = true): void => {
     const unique = [...new Set(handles)];
     if (unique.length === 1) {
       state.filter = new Set(unique);
       state.openThread = unique[0]!;
-      nextFocus = "thread";
+      if (arrive) nextFocus = "thread";
     } else {
       state.filter = new Set(unique);
       state.openThread = null;
       state.showAll = true;
-      nextFocus = "host";
+      if (arrive) nextFocus = "host";
     }
     paint();
-    marginHost.scrollIntoView?.({ block: "start" });
+    if (arrive) marginHost.scrollIntoView?.({ block: "start" });
   };
+
+  const activateAnchor = (handles: readonly string[]): void => {
+    if (handles.length === 0) return;
+    if (handles.length > 1) { showThreads(handles, false); return; }
+    state.filter = null;
+    state.showAll = false;
+    state.openThread = handles[0]!;
+    paint();
+  };
+
+  const clickAnchor = (event: MouseEvent): void => {
+    const selection = doc.defaultView?.getSelection();
+    if (selection?.isCollapsed !== true) return;
+    activateAnchor(anchorHandles(event.target));
+  };
+
+  const enterAtAnchor = (event: KeyboardEvent): void => {
+    if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
+    const selection = doc.defaultView?.getSelection();
+    if (selection?.isCollapsed !== true) return;
+    const handles = anchorHandles(selection.anchorNode);
+    if (handles.length === 0) return;
+    event.preventDefault();
+    activateAnchor(handles);
+  };
+  editorHost.addEventListener("click", clickAnchor);
+  editorHost.addEventListener("keydown", enterAtAnchor, true);
 
   const clusterButton = (threads: readonly Thread[], samePassage: boolean): HTMLButtonElement => {
     const count = threads.length;
@@ -1094,13 +1130,6 @@ const mountMargin = (
     for (const handle of owedHandles) {
       for (const anchor of anchorsFor(handle)) anchor.dataset["marginOwed"] = "";
     }
-    if (state.openThread !== null) {
-      for (const anchor of anchorsFor(state.openThread)) {
-        anchor.dataset["marginFocusable"] = "";
-        anchor.tabIndex = 0;
-      }
-    }
-
     const recordRows = rowsFor(open.filter((thread) => thread.scope === "record"), "record");
     anchoredRows = rowsFor(available.filter((thread) => thread.scope === "anchored"), "anchored");
     const allRows = [...recordRows, ...anchoredRows];
@@ -1284,6 +1313,8 @@ const mountMargin = (
       editorHost.removeEventListener("mouseout", leaveAnchor);
       editorHost.removeEventListener("focusin", enterAnchor);
       editorHost.removeEventListener("focusout", leaveAnchor);
+      editorHost.removeEventListener("click", clickAnchor);
+      editorHost.removeEventListener("keydown", enterAtAnchor, true);
       clearAnchorStates();
       marginHost.replaceChildren();
     },

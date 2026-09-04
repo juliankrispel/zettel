@@ -700,7 +700,7 @@ test("resolved threads use their visible block top and disappear while that bloc
   }
 });
 
-test("an open anchored card and its passage share owed, pointer, and keyboard association", () => {
+test("an open anchored card and its passage share owed and pointer association without adding a tab stop", () => {
   const anchored = addThread(BASE, createAllocator("cc/asker", 100), "anchored", [{
     kind: "paragraph",
     text: "please answer",
@@ -719,7 +719,7 @@ test("an open anchored card and its passage share owed, pointer, and keyboard as
   card.blur();
   expect(anchor.classList).toContain("zthread-active");
   expect(anchor.dataset["marginOwed"]).toBe("");
-  expect(anchor.tabIndex).toBe(0);
+  expect(anchor.hasAttribute("tabindex")).toBe(false);
 
   card.dispatchEvent(new MouseEvent("mouseenter"));
   expect(anchor.classList).toContain("is-margin-associated");
@@ -734,10 +734,6 @@ test("an open anchored card and its passage share owed, pointer, and keyboard as
   expect(card.classList).toContain("is-anchor-associated");
   anchor.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
   expect(card.classList).not.toContain("is-anchor-associated");
-  anchor.focus();
-  expect(card.classList).toContain("is-anchor-associated");
-  anchor.blur();
-  expect(card.classList).not.toContain("is-anchor-associated");
 
   openMarginThreads([record.handle]);
   expect(mounted.editorHost.querySelectorAll(".zthread-active")).toHaveLength(0);
@@ -745,6 +741,65 @@ test("an open anchored card and its passage share owed, pointer, and keyboard as
   mounted.mounted.destroy();
   expect(anchor.hasAttribute("data-margin-owed")).toBe(false);
   expect(anchor.hasAttribute("tabindex")).toBe(false);
+});
+
+test("click and Enter at a decorated caret open anchored threads without moving the caret, scrolling, or writing", () => {
+  const alloc = createAllocator("cc/asker", 100);
+  const first = addThread(BASE, alloc, "anchored", [paragraph("Alpha thread")], 1, 6);
+  const second = addThread(first.doc, alloc, "anchored", [paragraph("Beta thread")], 16, 20);
+  const overlapOne = addThread(second.doc, alloc, "anchored", [paragraph("First overlap")], 30, 35);
+  const overlapTwo = addThread(overlapOne.doc, alloc, "anchored", [paragraph("Second overlap")], 30, 35);
+  const mounted = scene(overlapTwo.doc);
+  const span = (value: string, ...handles: string[]): HTMLSpanElement => {
+    const element = document.createElement("span");
+    element.className = handles.map(classFor).join(" ");
+    element.textContent = value;
+    mounted.editorHost.append(element);
+    return element;
+  };
+  const alpha = span("Alpha", first.handle);
+  const beta = span("Beta", second.handle);
+  const overlap = span("Gamma", overlapOne.handle, overlapTwo.handle);
+  const plain = span(" plain");
+  const selection = window.getSelection()!;
+  const putCaret = (element: HTMLElement, offset = 1): void => {
+    const range = document.createRange();
+    range.setStart(element.firstChild!, offset);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    mounted.editorHost.focus();
+  };
+  mounted.margin.scrollIntoView = vi.fn();
+
+  putCaret(alpha, 2);
+  alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
+  expect(mounted.margin.querySelector(`.margin-card[data-thread="${first.handle}"]`)).not.toBeNull();
+  expect(alpha.classList).toContain("zthread-active");
+  expect(selection.anchorNode).toBe(alpha.firstChild);
+  expect(selection.anchorOffset).toBe(2);
+
+  putCaret(plain, 2);
+  plain.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
+  expect(mounted.margin.querySelector(`.margin-card[data-thread="${first.handle}"]`)).not.toBeNull();
+
+  putCaret(beta, 2);
+  const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  mounted.editorHost.dispatchEvent(enter);
+  expect(enter.defaultPrevented).toBe(true);
+  expect(mounted.margin.querySelector(`.margin-card[data-thread="${second.handle}"]`)).not.toBeNull();
+  expect(beta.classList).toContain("zthread-active");
+  expect(selection.anchorNode).toBe(beta.firstChild);
+  expect(selection.anchorOffset).toBe(2);
+
+  putCaret(overlap, 2);
+  overlap.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
+  expect(mounted.margin.querySelector(".margin-filter-count")?.textContent).toBe("2 threads");
+  expect(mounted.margin.querySelectorAll(".margin-card")).toHaveLength(0);
+  expect(mounted.editorHost.querySelectorAll(".zthread[tabindex]")).toHaveLength(0);
+  expect(mounted.margin.scrollIntoView).not.toHaveBeenCalled();
+  expect(mounted.fake.commits).toHaveLength(0);
+  mounted.mounted.destroy();
 });
 
 test("open cards fold long branches and render existing questions without a Choose door", () => {
