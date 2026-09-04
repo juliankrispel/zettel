@@ -1,8 +1,7 @@
 # Grant door — the false promise becomes the door
 
-**Status:** plan only; paused for `advisor/claude`. Branch `cc/grant-door`, worktree
-`.worktrees/grant-door`. No product code, Paper mutation, version bump, or merge begins before
-advisor review. Merge remains Julian's word; versioning waits for merge preparation.
+**Status:** advisor-approved and implemented on `cc/grant-door`; awaiting Julian's merge word.
+Versioning waits for merge preparation.
 
 **Sources:** the binding Paper board **Granting — at the moment of need** in *Colophon quiet*,
 including every caption; the landed Track-S menu in `.shell/margin.ts` and its chosen-range
@@ -38,7 +37,8 @@ no mention transaction.
 The staff records column becomes one row per visible record. Unsigned wording stays unchanged.
 An actionable missing signed grant says `not granted` and opens the same grant confirmation.
 A live grant says `granted`; when the viewer may revoke it, `Revoke` opens the same confirmation
-manner with the sentence inverted. No settings page, mode, or durable UI state is added.
+manner with the ruled irreversible sentence. A revoked seat reads exactly `revoked` in muted ink,
+with no door. No settings page, mode, or durable UI state is added.
 
 ## Existing acts and one transport
 
@@ -53,7 +53,7 @@ or server-side rule. Mentions continue through the shell's existing `POST /txn` 
 an HTTP revoke route, duplicate either identity rule ladder in JavaScript, or POST to the staff
 reader.
 
-## Blocking projection gap — advisor ruling required
+## Projection exception — granted
 
 The stated four-surface fence cannot currently satisfy the fold gates after revocation.
 `createStaffRecordReader` publishes `granted: [...cls.authorized.keys()]`, but the identity fold
@@ -69,7 +69,7 @@ Scanning raw `/doc` transactions in the browser is rejected: it would be an unve
 identity fold and violate the record-reading rule. Remembering successful actions in page memory
 is also rejected because reload would lie.
 
-**Recommendation:** grant the smallest fence exception: add `founder` and sorted `revoked` seat
+The advisor granted the smallest fence exception: add `founder` and sorted `revoked` seat
 names to signed rows in `tools/zettel-cli/src/staff-records.ts`, with its focused test. Preserve
 the existing `granted` field as the fold's historical authorized-key reading, then derive in both
 surfaces:
@@ -80,16 +80,10 @@ targetLive = granted has target AND revoked lacks target
 mayAct     = viewerLive AND (viewer == founder OR target < viewer)
 ```
 
-A revoked target renders `not granted` without a Grant door, because the fold forbids re-granting
-that seat name. This is the only honest fourth state; relabelling it actionable would guarantee a
-refusal. If the board intends different revoked copy, the advisor should rule the words while
-keeping the no-door result.
+A revoked target renders exactly `revoked` without a Grant door, because the fold forbids
+re-granting that seat name.
 
-Without that two-field read projection, stop after this plan. Do not implement a membership-only
-approximation: it would dangle founder-only rank actions to ordinary members and keep showing
-`granted · Revoke` after a successful revoke and reload.
-
-## Margin implementation, after the ruling
+## Margin implementation
 
 Keep the change inside `margin.ts` plus its existing tests and dedicated e2e:
 
@@ -117,7 +111,7 @@ No modal framework, shared state service, local storage, optimistic grant, new p
 file is warranted. Reuse the margin's card/action/token classes unless the real board comparison
 shows one missing declaration.
 
-## Staff implementation, after the ruling
+## Staff implementation
 
 Keep one small confirmation controller in `staff.js` and styles in `staff.css`:
 
@@ -193,17 +187,11 @@ states; make targeted fixes only and finish the Paper edit.
 At Julian's explicit merge word, apply the smallest novelty-based version bump and changelog entry
 in the landing commit. Do not merge, push, or touch the primary checkout's record transactions.
 
-## Advisor review targets
+## Advisor ruling
 
-1. Grant the narrow `staff-records.ts` + focused-test fence exception, or name an existing folded
-   reading that already exposes founder and revocation state.
-2. Confirm MCP `tools/call` is the intended existing signed-write transport for both identity acts;
-   no HTTP revoke route will be added.
-3. Confirm a revoked runner reads `not granted` without a Grant door, because the seat name cannot
-   be re-granted under the existing fold.
-4. Confirm the post-grant `/txns` readback is the correct in-fence way to advance the browser's
-   separate allocator before auto-submitting the mention.
-5. Rule the final inverted revoke sentence before implementation; all grant copy and the third
-   promise are already exact from Paper.
-
-After this plan commit, stop for `advisor/claude`.
+1. The narrow `staff-records.ts` + focused-test projection exception is granted.
+2. MCP `tools/call` is the transport for both acts; no HTTP revoke route is added.
+3. A revoked runner is omitted from the menu and reads exactly `revoked` without a door on staff.
+4. The post-grant `/txns` readback advances the browser allocator before the mention is minted.
+5. Revoke names reading's survival and the seat name's irreversible retirement; its action uses
+   the danger token and light ink.

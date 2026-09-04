@@ -59,6 +59,7 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     await expect(page.locator(".staff-card").first()).toContainText("answers in minutes");
     await expect(page.locator(".staff-card").nth(1)).toContainText("fresh mind each time");
     await expect(page.locator(".staff-card").first()).toContainText("signed-notes — granted");
+    await expect(page.locator(".staff-card").nth(1)).toContainText("signed-notes — not granted");
     await expect(page.locator(".staff-card").first()).toContainText("r — unsigned — runner entry alone governs");
     await expect(page.locator(".staff-card").first()).toContainText("resumed · 1s · stopped by SIGTERM at timeout");
     await expect(page.locator(".staff-card").first()).toContainText(logDir);
@@ -76,6 +77,69 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     expect(readFileSync(ledger, "utf8")).toBe(before.ledger);
     expect(txnBytes(session.rec)).toEqual(before.unsigned);
     expect(txnBytes(signed)).toEqual(before.signed);
+
+    const fresh = page.locator(".staff-card").nth(1);
+    const beforeGrantCancel = txnBytes(signed);
+    await fresh.getByRole("button", { name: "not granted" }).click();
+    await expect(fresh.locator(".staff-confirm-title")).toHaveText("Grant cc/fresh on this document?");
+    await expect(fresh.locator(".staff-confirm-body")).toHaveText(
+      "The grant is a signed act in this record, written under your seat. cc/fresh can then read this document and answer here. You can revoke it later from the staff page.",
+    );
+    await fresh.getByRole("button", { name: "Cancel" }).click();
+    expect(txnBytes(signed)).toEqual(beforeGrantCancel);
+
+    await fresh.getByRole("button", { name: "not granted" }).click();
+    await fresh.getByRole("button", { name: "Grant", exact: true }).click();
+    await expect.poll(() => txnNames(signed).length).toBe(beforeGrantCancel.length + 1);
+    await expect(fresh).toContainText("signed-notes — granted · Revoke");
+
+    await page.reload();
+    await expect(page.locator(".staff-card")).toHaveCount(2);
+    await expect(fresh).toContainText("signed-notes — granted · Revoke");
+    const beforeRevokeCancel = txnBytes(signed);
+    await fresh.getByRole("button", { name: "Revoke" }).click();
+    await expect(fresh.locator(".staff-confirm-title")).toHaveText("Revoke cc/fresh on this document?");
+    await expect(fresh.locator(".staff-confirm-body")).toHaveText(
+      "The revocation is a signed act in this record, written under your seat. cc/fresh can no longer answer here. Reading is not revoked — and this seat name can never be granted on this document again.",
+    );
+    const colors = await fresh.locator(".staff-confirm").evaluate((card) => {
+      const resolve = (value: string): string => {
+        const probe = document.createElement("span");
+        probe.style.color = value;
+        document.body.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      };
+      const cancel = card.querySelector(".staff-confirm-cancel")!;
+      const revoke = card.querySelector(".staff-confirm-action.is-revoke")!;
+      return {
+        cancelBorder: getComputedStyle(cancel).borderTopColor,
+        cancelInk: getComputedStyle(cancel).color,
+        revokeFill: getComputedStyle(revoke).backgroundColor,
+        revokeInk: getComputedStyle(revoke).color,
+        action: resolve("var(--action)"),
+        danger: resolve("var(--danger)"),
+        light: resolve("var(--action-ink)"),
+      };
+    });
+    expect(colors.cancelBorder).toBe(colors.action);
+    expect(colors.cancelInk).toBe(colors.action);
+    expect(colors.revokeFill).toBe(colors.danger);
+    expect(colors.revokeInk).toBe(colors.light);
+    await fresh.getByRole("button", { name: "Cancel" }).click();
+    expect(txnBytes(signed)).toEqual(beforeRevokeCancel);
+
+    await fresh.getByRole("button", { name: "Revoke" }).click();
+    await fresh.locator(".staff-confirm-action.is-revoke").click();
+    await expect.poll(() => txnNames(signed).length).toBe(beforeRevokeCancel.length + 1);
+    await expect(fresh).toContainText("signed-notes — revoked");
+    await expect(fresh.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+
+    await page.reload();
+    await expect(page.locator(".staff-card")).toHaveCount(2);
+    await expect(fresh).toContainText("signed-notes — revoked");
+    await expect(fresh.getByRole("button", { name: /not granted|Revoke/ })).toHaveCount(0);
 
     await page.locator(".staff-card").first().getByRole("link", { name: "Summon" }).click();
     await expect(page).toHaveURL(`${session.origin}/r/.shell/?as=${encodeURIComponent(session.seat)}#margin`);

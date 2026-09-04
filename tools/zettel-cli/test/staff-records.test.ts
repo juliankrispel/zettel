@@ -37,3 +37,32 @@ test("unchanged staff records reuse identity folds and a nested landing invalida
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("signed staff records project the fold's founder, historical grants, and sorted revocations", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-staff-records-signed-"));
+  const signed = record(root, "signed");
+  try {
+    const reader = createStaffRecordReader({
+      classify: () => ({
+        kind: "signed",
+        founder: "julian",
+        authorized: new Map([["julian", ["founder-key"]], ["cc/z", ["z-key"]], ["cc/a", ["a-key"]]]),
+        revoked: new Map([
+          ["cc/z", { frontier: 7, by: "julian", grant: "julian.2.json" }],
+          ["cc/a", { frontier: 3, by: "julian", grant: "julian.1.json" }],
+        ]),
+        valid: new Set(),
+        quarantined: [],
+      }),
+    });
+    assert.deepEqual(reader([signed]), [{
+      name: "signed",
+      signed: true,
+      founder: "julian",
+      granted: ["cc/a", "cc/z", "julian"],
+      revoked: ["cc/a", "cc/z"],
+    }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

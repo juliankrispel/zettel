@@ -11,7 +11,7 @@ import {
   buildComment, buildRecordThread, buildReplyRich, mentionedSeats, readThreads,
   type ReplyInputBlock,
 } from "@zettel/marginalia";
-import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { resetSurfaceRegistry } from "../surfaces.ts";
@@ -21,7 +21,7 @@ import { withShellToolbar } from "./toolbar.ts";
 
 const source = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.ts"), "utf8");
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/.shell/margin.css"), "utf8");
-const mentionSource = source.slice(source.indexOf("const runnerSeatsFromStaff"), source.indexOf("const submitReply"));
+const mentionSource = source.slice(source.indexOf("const mentionStaffReading"), source.indexOf("const confirmGrant"));
 const paragraph = (value: string): ReplyInputBlock => ({ kind: "paragraph", text: value, spans: [] });
 const BASE = doc(
   marker(pid("seed", 0), "paragraph"),
@@ -29,6 +29,12 @@ const BASE = doc(
 );
 
 beforeAll(() => registerCommentIsland());
+beforeEach(() => history.replaceState({}, "", "/r/.shell/?as=reader"));
+
+const staffReading = (
+  runners: readonly string[],
+  record: Record<string, unknown> = { name: "r", signed: false },
+) => ({ runners: runners.map((seat) => ({ seat })), running: [], runs: [], records: [record] });
 
 const addThread = (
   current: Doc,
@@ -78,7 +84,7 @@ const fakeMount = (initial: Doc, agent: string, callbacks: Parameters<EditorMoun
   return mounted;
 };
 
-const scene = (initial: Doc = BASE, toolbar = false) => {
+const scene = (initial: Doc = BASE, toolbar = false, alloc: Allocator = createAllocator("reader", 1_000)) => {
   document.body.innerHTML = '<main id="document-region"><div id="editor"></div><aside id="margin" tabindex="0"></aside></main>';
   const refusals: (string | undefined)[] = [];
   let fake: FakeMount | null = null;
@@ -89,7 +95,7 @@ const scene = (initial: Doc = BASE, toolbar = false) => {
   const adapter = toolbar
     ? withShellToolbar(withShellMargin(create), marginCommentCallback)
     : withShellMargin(create);
-  const mounted = adapter({ agent: "reader", alloc: createAllocator("reader", 1_000), shelf: () => null })(
+  const mounted = adapter({ agent: "reader", alloc, shelf: () => null })(
     initial,
     document.getElementById("editor")!,
     { onCommit: vi.fn(), onPassageArrival: vi.fn(), onRefusal: (reason) => refusals.push(reason) },
@@ -126,13 +132,7 @@ test("the @ menu joins fresh staff runners to in-document humans by seat and pro
   current = addThread(current, createAllocator("runner/overlap", 300), "record", [paragraph("runner testimony")]).doc;
   const fetcher = vi.fn(async () => ({
     ok: true,
-    json: async () => ({
-      runners: [
-        { seat: "runner/only", machine: { repos: [], egress: "none" }, hasResumeArgv: false },
-        { seat: "runner/overlap", machine: { repos: [], egress: "none" }, hasResumeArgv: true },
-      ],
-      running: [], runs: [], records: [],
-    }),
+    json: async () => staffReading(["runner/only", "runner/overlap"]),
   } as Response));
   vi.stubGlobal("fetch", fetcher);
 
@@ -177,8 +177,8 @@ test("the @ menu joins fresh staff runners to in-document humans by seat and pro
 test("each menu opening starts without stale runners and a malformed staff reading never promises one", async () => {
   const current = addThread(BASE, createAllocator("zoe", 100), "record", [paragraph("human testimony")]).doc;
   const fetcher = vi.fn()
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ runners: [{ seat: "runner/fresh" }] }) } as Response)
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ runners: [{ machine: {} }] }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => staffReading(["runner/fresh"]) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ ...staffReading([]), runners: [{ machine: {} }] }) } as Response)
     .mockRejectedValueOnce(new Error("staff unavailable"));
   vi.stubGlobal("fetch", fetcher);
   const mounted = scene(current);
@@ -201,11 +201,185 @@ test("each menu opening starts without stale runners and a malformed staff readi
   mounted.mounted.destroy();
 });
 
+test("signed runner promises follow live grant, grantable absence, rank, and revocation", async () => {
+  const signed = {
+    name: "r",
+    signed: true,
+    founder: "julian",
+    granted: ["reader", "runner/live", "runner/revoked"],
+    revoked: ["runner/revoked"],
+  };
+  const runners = ["cc/needed", "runner/live", "runner/revoked", "zz/blocked"];
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => staffReading(runners, signed) } as Response)));
+  let mounted = scene();
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  let compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(compose, "@");
+  await vi.waitFor(() => expect(mounted.margin.querySelectorAll(".margin-mention-option")).toHaveLength(3));
+  const rows = new Map([...mounted.margin.querySelectorAll<HTMLElement>(".margin-mention-option")].map((option) => [
+    option.querySelector(".margin-mention-seat")?.textContent,
+    option.querySelector(".margin-mention-promise")?.textContent,
+  ]));
+  expect(rows).toEqual(new Map([
+    ["cc/needed", "not yet granted on this document"],
+    ["runner/live", "answers in minutes"],
+    ["seed", "sees it next time they read"],
+  ]));
+  expect(mounted.margin.textContent).not.toContain("runner/revoked");
+  expect(mounted.margin.textContent).not.toContain("zz/blocked");
+  expect(mentionSource).toContain('"not yet granted on this document"');
+  expect(mentionSource).not.toMatch(/awaiting grant|grant pending|needs permission/iu);
+  mounted.mounted.destroy();
+
+  vi.stubGlobal("fetch", vi.fn(async () => ({
+    ok: true,
+    json: async () => staffReading(runners, { ...signed, granted: ["runner/live", "runner/revoked"] }),
+  } as Response)));
+  mounted = scene();
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(compose, "@");
+  await vi.waitFor(() => expect(mounted.margin.querySelectorAll(".margin-mention-option")).toHaveLength(2));
+  expect(mounted.margin.textContent).toContain("runner/live");
+  expect(mounted.margin.textContent).not.toContain("cc/needed");
+  mounted.mounted.destroy();
+});
+
+test("grant confirmation preserves cancel bytes, advances the allocator, then submits one structural mention", async () => {
+  const signed = { name: "r", signed: true, founder: "reader", granted: ["reader"], revoked: [] };
+  const calls: string[] = [];
+  const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const href = String(url);
+    calls.push(`${init?.method ?? "GET"} ${href}`);
+    if (href === "/.well-known/zettel/staff") {
+      return { ok: true, json: async () => staffReading(["runner/needed"], signed) } as Response;
+    }
+    if (href === "/.well-known/zettel/mcp") {
+      return { ok: true, json: async () => ({ result: { isError: false, content: [{ type: "text", text: "{}" }] } }) } as Response;
+    }
+    if (href === "/r/txns") {
+      return { ok: true, json: async () => ({ txns: [{ name: "reader.1200.json", content: {} }] }) } as Response;
+    }
+    throw new Error(`unexpected fetch ${href}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const baseAlloc = createAllocator("reader", 1_000);
+  const observe = vi.fn(baseAlloc.observe);
+  const mounted = scene(BASE, false, { agent: "reader", alloc: baseAlloc.alloc, observe });
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  const compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  compose.value = "Ask @needed after";
+  const caret = "Ask @needed".length;
+  compose.setSelectionRange(caret, caret);
+  compose.dispatchEvent(new Event("input", { bubbles: true }));
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
+  (mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement).click();
+  expect(compose.value).toBe("Ask @needed after");
+  expect(compose.selectionStart).toBe(caret);
+  expect(mounted.fake.commits).toHaveLength(0);
+  expect(mounted.margin.querySelector(".margin-grant-title")?.textContent)
+    .toBe("Grant runner/needed on this document?");
+  expect(mounted.margin.querySelector(".margin-grant-confirm")?.getAttribute("role")).toBe("dialog");
+  expect(mounted.margin.querySelector(".margin-grant-body")?.textContent).toBe(
+    "The grant is a signed act in this record, written under your seat. runner/needed can then read this document and answer here. You can revoke it later from the staff page.",
+  );
+  (mounted.margin.querySelector(".margin-grant-confirm .margin-cancel") as HTMLButtonElement).click();
+  expect(compose.value).toBe("Ask @needed after");
+  expect(compose.selectionStart).toBe(caret);
+  expect(compose.selectionEnd).toBe(caret);
+  expect(mounted.fake.commits).toHaveLength(0);
+  expect(calls).toEqual(["GET /.well-known/zettel/staff"]);
+
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  input(compose, "Ask @needed");
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
+  (mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement).click();
+  (mounted.margin.querySelector(".margin-grant-confirm .margin-send") as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(mounted.fake.commits).toHaveLength(1));
+  expect(calls).toEqual([
+    "GET /.well-known/zettel/staff",
+    "GET /.well-known/zettel/staff",
+    "POST /.well-known/zettel/mcp",
+    "GET /r/txns",
+  ]);
+  const rpc = JSON.parse(fetcher.mock.calls[2]![1]!.body as string);
+  expect(rpc).toMatchObject({
+    jsonrpc: "2.0",
+    method: "tools/call",
+    params: { name: "zettel_grant", arguments: { record: "r", seat: "reader", grantee: "runner/needed" } },
+  });
+  expect(observe).toHaveBeenCalledWith({ agent: "reader", counter: 1200 });
+  expect(mentionedSeats(mounted.fake.commits[0])).toEqual(["runner/needed"]);
+  mounted.mounted.destroy();
+});
+
+test("a grant refusal reports its sentence and mints no mention", async () => {
+  const refusal = "grant: the record changed before confirmation";
+  const fetcher = vi.fn(async (url: string | URL | Request) => String(url).endsWith("/staff")
+    ? ({ ok: true, json: async () => staffReading(["runner/needed"], {
+      name: "r", signed: true, founder: "reader", granted: ["reader"], revoked: [],
+    }) } as Response)
+    : ({ ok: true, json: async () => ({ result: { isError: true, content: [{ type: "text", text: refusal }] } }) } as Response));
+  vi.stubGlobal("fetch", fetcher);
+  const mounted = scene();
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  const compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(compose, "Keep @needed exactly");
+  compose.setSelectionRange("Keep @needed".length, "Keep @needed".length);
+  compose.dispatchEvent(new Event("input", { bubbles: true }));
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
+  (mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement).click();
+  (mounted.margin.querySelector(".margin-grant-confirm .margin-send") as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(mounted.refusals.at(-1)).toBe(refusal));
+  expect(compose.value).toBe("Keep @needed exactly");
+  expect(mounted.fake.commits).toHaveLength(0);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  mounted.mounted.destroy();
+});
+
+test("a failed post-grant counter read leaves the draft untouched and the next menu sees the landed grant", async () => {
+  let granted = false;
+  const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const href = String(url);
+    if (href.endsWith("/staff")) {
+      return {
+        ok: true,
+        json: async () => staffReading(["runner/needed"], {
+          name: "r", signed: true, founder: "reader",
+          granted: granted ? ["reader", "runner/needed"] : ["reader"], revoked: [],
+        }),
+      } as Response;
+    }
+    if (href.endsWith("/mcp") && init?.method === "POST") {
+      granted = true;
+      return { ok: true, json: async () => ({ result: { isError: false, content: [{ type: "text", text: "{}" }] } }) } as Response;
+    }
+    return { ok: false, status: 500 } as Response;
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const mounted = scene();
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
+  const compose = mounted.margin.querySelector(".margin-compose-input") as HTMLTextAreaElement;
+  input(compose, "Keep @needed");
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
+  (mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement).click();
+  (mounted.margin.querySelector(".margin-grant-confirm .margin-send") as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(mounted.refusals.at(-1)).toBe("/r/txns answered 500"));
+  expect(compose.value).toBe("Keep @needed");
+  expect(mounted.fake.commits).toHaveLength(0);
+
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  input(compose, "Keep @needed");
+  await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-promise")?.textContent)
+    .toBe("answers in minutes"));
+  mounted.mounted.destroy();
+});
+
 test("the native textarea menu chooses by keyboard or pointer and dismisses without changing text", async () => {
   const seeded = addThread(BASE, createAllocator("zoe", 100), "record", [paragraph("hello")]);
   vi.stubGlobal("fetch", vi.fn(async () => ({
     ok: true,
-    json: async () => ({ runners: [{ seat: "runner/alpha" }, { seat: "runner/beta" }] }),
+    json: async () => staffReading(["runner/alpha", "runner/beta"]),
   } as Response)));
   const mounted = scene(seeded.doc);
 
@@ -247,7 +421,7 @@ test("the native textarea menu chooses by keyboard or pointer and dismisses with
 test("only an intact menu-chosen range bootstraps a runner mention and it survives a refused write", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => ({
     ok: true,
-    json: async () => ({ runners: [{ seat: "runner/fresh" }] }),
+    json: async () => staffReading(["runner/fresh"]),
   } as Response)));
   const mounted = scene();
   (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
