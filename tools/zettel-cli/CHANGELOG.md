@@ -10,7 +10,7 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## Next
+## 0.77.2
 
 - Colophon record pages now paint from their own transport without waiting for the shelf, one
   page boot shares one index request, and process-local title and staff-identity memos replay only
