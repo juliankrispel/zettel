@@ -88,9 +88,9 @@ Reuse `createAttributionIndexCache`, `mastheadAttribution`, and `formatClaimedTi
   not a fabricated visit clock. Individual change labels carry writer claims through
   `formatClaimedTime`.
 
-The kicker uses only `--font-address`, `--size-kicker`, `--ink-muted`, and `--hairline`. Seat shape
-uses the existing `agentShaped` convention: human identity uses `--identity`, agent identity uses
-`--action`. All visible actions use `--action`.
+The kicker uses only `--font-address`, `--size-kicker`, `--ink-muted`, and `--hairline`. Every seat
+identity uses `--identity`; the existing `agentShaped` convention may alter typography but never
+hue. Green belongs only to visible actions through `--action`.
 
 ## Changes, other hands only
 
@@ -151,8 +151,8 @@ gesture writes a transaction or acknowledges a file.
 Newness is neutral information, not obligation: its words and noninteractive marks use
 `--ink-soft`, `--ink-muted`, and `--hairline`. `--obligation` and the phrase `waiting on you` are
 for canonical obligations only and are forbidden from Changes and arrival markup. Buttons and
-links remain `--action`; human/agent bylines retain identity semantics. No raw color, face, or
-radius enters `changes.css`.
+links remain `--action`; every human or agent seat remains `--identity`, with no `--action` on seat
+text. No raw color, face, or radius enters `changes.css`.
 
 ## The two minimap moves
 
