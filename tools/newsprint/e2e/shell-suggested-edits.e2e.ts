@@ -46,9 +46,10 @@ const seedSuggestion = (
   seat: string,
   handle: string,
   replacement: string,
+  note = "", thread = "", replyTo = "",
 ): string => {
   const seeded = spawnSync("node", [
-    "--import", TSX_LOADER, SEED, record, seat, handle, replacement,
+    "--import", TSX_LOADER, SEED, record, seat, handle, replacement, note, thread, replyTo,
   ], { cwd: home, encoding: "utf8", env: isolatedEnv(home) });
   expect(seeded.status, seeded.stderr || seeded.stdout).toBe(0);
   return (JSON.parse(seeded.stdout) as { thread: string }).thread;
@@ -71,158 +72,93 @@ const newTxn = async (record: string, before: ReadonlySet<string>): Promise<stri
 const doorOf = (record: string, name: string): unknown =>
   (JSON.parse(readFileSync(join(record, "txns", name), "utf8")) as { meta?: { door?: unknown } }).meta?.door;
 
-const putCaretInside = async (page: Page, selector: string): Promise<void> => {
-  await page.locator(selector).first().evaluate((element) => {
-    const node = element.firstChild;
-    if (!(node instanceof Text)) throw new Error("suggestion ink has no text node");
-    const range = document.createRange();
-    range.setStart(node, Math.min(1, node.length));
-    range.collapse(true);
-    const selection = getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    document.getElementById("editor")!.focus();
-  });
+const openThread = async (page: Page, handle: string): Promise<void> => {
+  const row = page.locator(`.margin-row[data-thread="${handle}"]`);
+  await expect(row).toHaveCount(1);
+  if (!await row.isVisible()) {
+    for (const cluster of await page.locator('.margin-cluster[aria-expanded="false"]').all()) await cluster.click();
+  }
+  await row.click();
 };
 
-test("the default shell reviews a small edit and paragraph rewrite through one dispatch door", async ({ page }) => {
-  const session = await startSession({ prefix: "shell-suggestions-e2e-", seat: "agent" });
+test("the entire conversation reviews clean proposals in place through one dispatch door", async ({ page }) => {
+  const session = await startSession({ prefix: "shell-suggestion-review-", seat: "prompt" });
   try {
-    const smallBefore = "Quotas are operator policy at the relay boundary.";
-    const smallAfter = "Strict quotas are explicit operator policy at the boundary.";
-    const largeBefore = "This paragraph records the old account in a deliberately long and unmistakable form.";
-    const largeAfter = "A wholly different account now replaces every material claim in the passage.";
-    const appended = zettel([
-      "append", "--agent", session.seat, session.rec, `${smallBefore}\n\n${largeBefore}`,
-    ], session.home);
-    expect(appended.status, appended.stderr || appended.stdout).toBe(0);
-
+    const before = "TLS erzwingen, falls intern noch über HTTP zugegriffen wird.";
+    const after = "HTTPS ist im Browser sichtbar — vermutlich TLS-Terminierung per Reverse-Proxy vor Odoo. Kurz bei der IT bestätigen: Ist Odoos eigener Port (meist 8069) auch noch direkt über HTTP erreichbar, oder läuft aller Zugriff zwingend über den Proxy?";
+    expect(zettel(["append", "--agent", session.seat, session.rec, before], session.home).status).toBe(0);
+    const snapshot = readDir(session.rec);
+    const human = new Client(session.seat, snapshot.baseJson, snapshot.txns);
+    const block = walkBlocks(human.doc).find((b) => b.text === before)!;
+    const opened = human.comment(block.contentStart, block.contentStart + before.length, "test/fixture", Date.now());
+    writeTxn(session.rec, opened.file);
+    for (const text of ["Does Odoo use plain HTTP?", "It looks like it uses HTTPS in the browser.", "Please make this a confirmation question."])
+      writeTxn(session.rec, human.replyMarkdown(opened.handle, text, "test/fixture", Date.now()));
+    const target = readThreads(human.doc).find((t) => t.handle === opened.handle)!.replies.at(-1)!.handle;
     await page.setViewportSize({ width: 1440, height: 1150 });
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await waitUntilReady(page);
-
-    const small = seedSuggestion(
-      session.rec, session.home, "cc/small", blockHandleFor(session.rec, session.home, smallBefore), smallAfter,
-    );
-    const large = seedSuggestion(
-      session.rec, session.home, "cc/large", blockHandleFor(session.rec, session.home, largeBefore), largeAfter,
-    );
-    const seededDoc = currentDoc(session.rec);
-    const rows = readThreads(seededDoc);
-    const smallReading = rows.find((thread) => thread.handle === small)!.proposal!;
-    const largeReading = rows.find((thread) => thread.handle === large)!.proposal!;
-    const acceptedIds = idsIn(seededDoc, smallReading.inserts);
-    const acceptedDeletes = idsIn(seededDoc, smallReading.deletes);
-    const rejectedIds = idsIn(seededDoc, largeReading.inserts);
-
-    const card = page.locator(".suggestion-card");
-    await expect(card).toHaveAttribute("data-shell-suggestion-card", small);
-    await expect(card.locator(".suggestion-position")).toHaveText("1 OF 2");
-    await expect(page.locator(`del[data-z-suggestion="${small}"]`)).not.toHaveCount(0);
-    await expect(page.locator(`ins[data-z-suggestion="${small}"]`)).not.toHaveCount(0);
-    expect(await page.locator(`del[data-z-suggestion="${small}"]`).first().evaluate((del, handle) => {
-      const ins = document.querySelector(`ins[data-z-suggestion="${handle}"]`)!;
-      return Boolean(del.compareDocumentPosition(ins) & Node.DOCUMENT_POSITION_FOLLOWING);
-    }, small)).toBe(true);
-    await receipt(page, "ag-open.png");
-    await receipt(card, "et-open.png");
-
-    const readOnly = txnNames(session.rec).length;
-    await card.getByRole("button", { name: "Next" }).click();
-    await expect(card).toHaveAttribute("data-shell-suggestion-card", large);
-    await expect(card.locator(".suggestion-meta")).toHaveText(
-      "proposed by cc/large — replaces the paragraph · show what it was",
-    );
-    await expect(page.locator(`del[data-z-suggestion="${large}"].is-suggestion-hidden`)).not.toHaveCount(0);
-    await expect(page.locator(`ins[data-z-suggestion="${large}"].is-suggestion-plain`)).not.toHaveCount(0);
-    await receipt(page, "66-large.png");
-    await card.getByRole("button", { name: "show what it was" }).click();
-    await expect(card.getByRole("button", { name: "show the proposed version" })).toHaveAttribute("aria-expanded", "true");
-    expect(txnNames(session.rec)).toHaveLength(readOnly);
-
-    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await card.evaluate((element) => {
-      const block = element.closest("[data-z]")!;
-      const range = document.createRange();
-      range.selectNodeContents(block);
-      const selection = getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      (block as HTMLElement).focus();
+    await openThread(page, opened.handle);
+    const first = seedSuggestion(session.rec, session.home, "archivist/claude", block.key, after,
+      "Dann würde ich den Punkt als Bestätigungsfrage formulieren:", opened.handle, target);
+    const card = page.locator(".margin-card");
+    const suggestion = card.locator(`[data-shell-suggestion-card="${first}"]`);
+    await expect(card.locator(".margin-turn")).toHaveCount(4);
+    await expect(page.locator(".margin-row")).toHaveCount(1);
+    await expect(suggestion.locator(".suggestion-proposed")).toHaveText(after);
+    await expect(card.locator(".margin-turns-disclose")).toHaveCount(0);
+    await expect(page.locator("#editor .suggestion-door")).toHaveText("1 suggested edit · in the conversation →");
+    expect(await page.locator("#editor").innerText()).toContain(before);
+    expect(await page.locator("#editor").innerText()).not.toContain("HTTPS ist im Browser");
+    const count = txnNames(session.rec).length;
+    await page.mouse.move(500, 100);
+    await receipt(page, "conversation-open.png");
+    await suggestion.locator("summary").click();
+    await expect(suggestion.locator(".suggestion-original p")).toHaveText(before);
+    await page.mouse.move(500, 100);
+    await receipt(page, "conversation-compare.png");
+    await receipt(card, "conversation-card.png");
+    expect(txnNames(session.rec)).toHaveLength(count);
+    const measured = await suggestion.evaluate((node) => {
+      const style = (selector: string) => getComputedStyle(node.querySelector(selector)!);
+      const rail = getComputedStyle(node);
+      const proposed = style(".suggestion-proposed"), original = style(".suggestion-original p"), action = style(".suggestion-action");
+      return { rail: rail.borderLeftWidth, inset: rail.paddingLeft, gap: rail.gap,
+        font: proposed.fontSize, line: proposed.lineHeight, originalPadding: original.padding,
+        summaryBorder: style("summary").borderWidth, radius: original.borderRadius, height: action.height, actionPadding: action.padding, actionRadius: action.borderRadius };
     });
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+C" : "Control+C");
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
-    expect(copied).not.toContain("SUGGESTED EDIT");
-    expect(copied).not.toContain("proposed by");
-
-    const toggle = card.getByRole("button", { name: "show the proposed version" });
-    await toggle.focus();
+    expect(measured).toEqual({ rail: "2px", inset: "10px", gap: "10px", font: "14px", line: "22px",
+      originalPadding: "10px 11px", summaryBorder: "0px", radius: "2px", height: "32px", actionPadding: "0px 16px", actionRadius: "3px" });
+    await suggestion.locator("summary").focus();
     await page.keyboard.press("Tab");
-    await expect(card.getByRole("button", { name: "Accept" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(card.getByRole("button", { name: "Reject" })).toBeFocused();
-
-    await page.setViewportSize({ width: 360, height: 740 });
-    const box = await card.boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.x).toBeGreaterThanOrEqual(0);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(360);
-    await page.locator("#theme-toggle").evaluate((button) => (button as HTMLButtonElement).click());
-    await page.locator("#theme-toggle").evaluate((button) => (button as HTMLButtonElement).click());
-    const treatments = await card.evaluate((element) => {
-      const accept = getComputedStyle(element.querySelector('[data-toolbar-treatment="accept"]')!);
-      const reject = getComputedStyle(element.querySelector('[data-toolbar-treatment="reject"]')!);
-      const root = getComputedStyle(document.documentElement);
-      return {
-        scheme: document.documentElement.dataset["colorScheme"],
-        acceptBackground: accept.backgroundColor,
-        acceptInk: accept.color,
-        rejectBackground: reject.backgroundColor,
-        rejectBorder: reject.borderTopColor,
-        action: root.getPropertyValue("--action").trim(),
-        actionInk: root.getPropertyValue("--action-ink").trim(),
-      };
-    });
-    expect(treatments.scheme).toBe("dark");
-    expect(treatments.action).toBe("#2E6152");
-    expect(treatments.actionInk).toBe("#F2EFE7");
-    expect(treatments.acceptBackground).toBe("rgb(46, 97, 82)");
-    expect(treatments.acceptInk).toBe("rgb(242, 239, 231)");
-    expect(treatments.rejectBackground).toBe("rgba(0, 0, 0, 0)");
-    expect(treatments.rejectBorder).toBe("rgb(46, 97, 82)");
-
-    await page.locator("#theme-toggle").evaluate((button) => (button as HTMLButtonElement).click());
-    await page.locator("#theme-toggle").evaluate((button) => (button as HTMLButtonElement).click());
-    await page.setViewportSize({ width: 1440, height: 1150 });
-    const beforeReject = new Set(txnNames(session.rec));
-    await card.getByRole("button", { name: "Reject" }).click();
-    await expect(card.locator(".suggestion-decision")).toHaveText(`rejected by ${session.seat}`);
-    await page.mouse.click(1200, 1000);
-    await receipt(page, "et-rejected-page.png");
-    expect(doorOf(session.rec, await newTxn(session.rec, beforeReject))).toBe("editor/dispatch");
-    await card.getByRole("button", { name: "Next" }).click();
-    await expect(card).toHaveAttribute("data-shell-suggestion-card", small);
-
+    await expect(suggestion.getByRole("button", { name: "Accept", exact: true })).toBeFocused();
     const beforeAccept = new Set(txnNames(session.rec));
-    await card.getByRole("button", { name: "Accept" }).click();
-    await expect(card.locator(".suggestion-decision")).toHaveText(`accepted by ${session.seat}`);
-    await page.mouse.click(1200, 1000);
-    await receipt(page, "et-accepted-page.png");
+    await suggestion.getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(suggestion.locator(".suggestion-decision")).toHaveText(`Accepted by ${session.seat}`);
     expect(doorOf(session.rec, await newTxn(session.rec, beforeAccept))).toBe("editor/dispatch");
-    await expect(page.locator("#editor ins.zsuggest, #editor del.zsuggest")).toHaveCount(0);
-    await expect(page.locator("#editor")).toContainText(smallAfter);
-    await expect(page.locator("#editor")).toContainText(largeBefore);
-
-    const finalDoc = currentDoc(session.rec);
-    expect(acceptedIds.every((id) => id.agent === "cc/small" && !isDeleted(finalDoc, id))).toBe(true);
-    expect(acceptedDeletes.every((id) => deleterOf(finalDoc, id) === session.seat)).toBe(true);
-    expect(rejectedIds.every((id) => deleterOf(finalDoc, id) === session.seat)).toBe(true);
-    expect(readThreads(finalDoc).filter((thread) => thread.handle === small || thread.handle === large)
-      .map((thread) => ({ status: thread.proposal?.status, resolved: thread.resolved })))
-      .toEqual([{ status: "accepted", resolved: false }, { status: "rejected", resolved: false }]);
-  } finally {
-    await session.stop();
-  }
+    await expect(page.locator("#editor")).toContainText(after);
+    const second = seedSuggestion(session.rec, session.home, "archivist/claude", block.key, "A second proposed account.", "An alternative.", opened.handle);
+    await expect(card.locator(".margin-turn")).toHaveCount(5);
+    const next = card.locator(`[data-shell-suggestion-card="${second}"]`);
+    await expect(next.getByRole("button", { name: "Reject", exact: true })).toBeVisible();
+    await expect(card).toHaveAttribute("data-thread", opened.handle);
+    await page.setViewportSize({ width: 360, height: 740 });
+    await expect.poll(async () => {
+      const box = await next.boundingBox();
+      return box !== null && box.x >= 0 && box.x + box.width <= 360;
+    }).toBe(true);
+    const beforeReject = new Set(txnNames(session.rec));
+    await next.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect(next.locator(".suggestion-decision")).toHaveText(`Rejected by ${session.seat}`);
+    expect(doorOf(session.rec, await newTxn(session.rec, beforeReject))).toBe("editor/dispatch");
+    await page.reload();
+    await waitUntilReady(page);
+    await openThread(page, opened.handle);
+    await expect(page.locator(".margin-card .margin-turn")).toHaveCount(5);
+    await expect(page.locator(".suggestion-decision")).toHaveCount(2);
+    await page.locator(".suggestion-original summary", { hasText: "View suggestion" }).click();
+    await expect(page.locator(".suggestion-original[open]")).toContainText("A second proposed account.");
+  } finally { await session.stop(); }
 });
 
 test("human text moved into either proposal span survives the corresponding real decision", async ({ page }) => {
@@ -240,15 +176,22 @@ test("human text moved into either proposal span survives the corresponding real
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await waitUntilReady(page);
     const card = page.locator(".suggestion-card");
-    await expect(card).toHaveAttribute("data-shell-suggestion-card", insertThread);
-    await putCaretInside(page, `ins[data-z-suggestion="${insertThread}"]`);
-    await page.keyboard.type("HUMAN-INS");
+    await openThread(page, insertThread);
+    const snapshot = readDir(session.rec);
+    const human = new Client(session.seat, snapshot.baseJson, snapshot.txns);
+    const insertion = readThreads(human.doc).find((t) => t.handle === insertThread)!.proposal!.inserts[0]!;
+    writeTxn(session.rec, human.insertText(insertion.from + 1, "HUMAN-INS", "test/fixture"));
+    await expect(page.locator("#editor")).toContainText("HUMAN-INS");
+    expect(await page.locator("#editor").innerText()).toContain("HUMAN-INS");
     await card.getByRole("button", { name: "Reject" }).click();
-    await card.getByRole("button", { name: "Next" }).click();
+    await openThread(page, deleteThread);
 
     await expect(card).toHaveAttribute("data-shell-suggestion-card", deleteThread);
-    await putCaretInside(page, `del[data-z-suggestion="${deleteThread}"]`);
-    await page.keyboard.type("HUMAN-DEL");
+    const fresh = readDir(session.rec);
+    const human2 = new Client(session.seat, fresh.baseJson, fresh.txns);
+    const deletion = readThreads(human2.doc).find((t) => t.handle === deleteThread)!.proposal!.deletes[0]!;
+    writeTxn(session.rec, human2.insertText(deletion.from + 1, "HUMAN-DEL", "test/fixture"));
+    await expect(card.locator(".suggestion-proposed")).toContainText("HUMAN-DEL");
     await card.getByRole("button", { name: "Accept" }).click();
 
     await expect(page.locator("#editor")).toContainText("HUMAN-INS");
@@ -280,8 +223,8 @@ test("a losing deliberate decision refuses before dispatch and writes no transac
     await waitUntilReady(page);
     const count = txnNames(session.rec).length;
 
-    await page.getByRole("group", { name: "Suggested edit by cc/proposer" })
-      .getByRole("button", { name: "Accept" }).click();
+    await openThread(page, thread);
+    await page.locator(".suggestion-card").getByRole("button", { name: "Accept", exact: true }).click();
 
     await expect(page.locator("#refusal")).toContainText("held by zz-holder");
     await expect(page.locator("#refusal")).toContainText("Nothing was written.");
@@ -307,6 +250,7 @@ test("lagged accept and reject converge in either arrival order on the exact van
       const thread = seedSuggestion(session.rec, session.home, "cc/proposer", blockHandleFor(session.rec, session.home, before), after);
       await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
       await waitUntilReady(page);
+      await openThread(page, thread);
       await expect(page.locator(`[data-shell-suggestion-card="${thread}"]`)).toBeVisible();
 
       const { baseJson, txns } = readDir(session.rec);
@@ -319,7 +263,7 @@ test("lagged accept and reject converge in either arrival order on the exact van
       for (const file of order === "accept-reject" ? [accepted, rejected] : [rejected, accepted]) writeTxn(session.rec, file);
 
       const decision = page.locator(`[data-shell-suggestion-card="${thread}"] .suggestion-decision`);
-      await expect(decision).toHaveText("rejected by nik, but the kept text was since removed");
+      await expect(decision).toHaveText("Rejected by nik, but the kept text was since removed");
       await expect(decision).toHaveClass(/is-vanished/);
       if (order === "accept-reject") {
         await receipt(page.locator(`[data-shell-suggestion-card="${thread}"]`), "et-vanished.png");

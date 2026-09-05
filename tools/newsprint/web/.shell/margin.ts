@@ -1,3 +1,5 @@
+import { classify } from "../threads.ts";
+import { paintSuggestionDoors, renderSuggestion, suggestionStyles } from "./suggestions.ts";
 import { apply, parsePositionId, serializePositionId, type Allocator, type Doc, type Op } from "@zettel/model";
 import { nextCounterFor } from "@zettel/collaboration";
 import {
@@ -10,6 +12,8 @@ import {
   parseMentions,
   questionCardOf,
   readThreads,
+  readProposalVersions,
+  proposalInsertions,
   seatsInDoc,
   type BlockRenderOpts,
   type Reply,
@@ -213,6 +217,19 @@ const renderOptionsFor = (thread: Thread, reply: Reply): BlockRenderOpts => {
   };
 };
 
+const renderByline = (doc: Document, author: string, self: string, claimedTime: number | undefined, now: number): HTMLElement => {
+  const byline = make(doc, "div", "margin-byline");
+  const seat = make(doc, "span", `margin-seat${author === self ? " is-self" : ""}`);
+  seat.textContent = author;
+  const time = make(doc, "time", "margin-time");
+  const claim = formatClaimedTime(claimedTime, now);
+  time.textContent = claim.text;
+  time.title = claim.exact;
+  if (claimedTime !== undefined) time.dateTime = claim.exact;
+  byline.append(seat, time);
+  return byline;
+};
+
 const renderTurn = (
   doc: Document,
   thread: Thread,
@@ -231,15 +248,7 @@ const renderTurn = (
     return turn;
   }
 
-  const byline = make(doc, "div", "margin-byline");
-  const seat = make(doc, "span", `margin-seat${row.reply.author === self ? " is-self" : ""}`);
-  seat.textContent = row.reply.author;
-  const time = make(doc, "time", "margin-time");
-  const claim = formatClaimedTime(claimedTime, now);
-  time.textContent = claim.text;
-  time.title = claim.exact;
-  if (claimedTime !== undefined) time.dateTime = claim.exact;
-  byline.append(seat, time);
+  const byline = renderByline(doc, row.reply.author, self, claimedTime, now);
   const body = make(doc, "div", "margin-turn-body");
   body.innerHTML = blocksToHtml(row.reply.blocks, renderOptionsFor(thread, row.reply));
   // `blocksToHtml` safely owns rich text and links. Its legacy per-seat inline hue is not part of
@@ -529,6 +538,9 @@ const mountMargin = (
   callbacks: Parameters<EditorMount>[2],
 ): { readonly api: LiveMargin; destroy(): void } => {
   const doc = marginHost.ownerDocument;
+  const proposalStyle = suggestionStyles(doc);
+  const originalOpen = new Set<string>();
+  const proposalParents = new Map<string, string>();
   const state: MarginState = {
     openThread: null,
     fanned: new Set(),
@@ -874,8 +886,9 @@ const mountMargin = (
     });
     const head = make(doc, "header", "margin-card-head");
     const quote = make(doc, "span", "margin-quote");
+    const currentText = currentVersions.get(thread.handle)!.original.trim();
     quote.textContent = thread.scope === "record" ? "to this document"
-      : passageGone(thread) ? "the passage is gone" : `on “${thread.anchorText.trim()}”`;
+      : passageGone(thread) ? "the passage is gone" : currentText ? `on “${currentText}”` : "on this passage";
     head.append(quote);
     if (!thread.resolved) {
       const resolve = textAction(doc, "margin-resolve", "Resolve");
@@ -889,21 +902,17 @@ const mountMargin = (
     card.append(head);
 
     const rows = turnsFor(thread);
-    const expanded = expandedThreads.has(thread.handle);
-    const visibleRows = expanded || rows.length <= 2 ? rows : [rows[0]!, rows.at(-1)!];
     const threadBody = make(doc, "div", "margin-turns");
     let branch: HTMLElement | null = null;
-    for (const [index, row] of visibleRows.entries()) {
-      if (!expanded && rows.length > 2 && index === 1) {
-        const hidden = rows.length - 2;
-        const disclose = textAction(doc, "margin-turns-disclose", `Show ${hidden} hidden ${hidden === 1 ? "turn" : "turns"}`);
-        disclose.addEventListener("click", () => { expandedThreads.add(thread.handle); paint(); });
-        threadBody.append(disclose);
-        branch = null;
-      }
+    for (const row of rows) {
       const time = row.reply === null ? undefined : claims.byId.get(idKey(parsePositionId(row.reply.handle)))?.time;
       const turn = renderTurn(doc, thread, row, editor.agent, time, now);
       if (row === rows[0]) turn.classList.add("is-first");
+      for (const suggestion of currentThreads) {
+        if (proposalParents.get(suggestion.handle) === thread.handle && suggestion.proposal?.conversation?.reply === row.reply?.handle) {
+          turn.append(renderSuggestion(editor, doc, suggestion, currentVersions.get(suggestion.handle)!, alloc, originalOpen, callbacks.onRefusal));
+        }
+      }
       if (row.depth === 1) {
         if (branch === null) {
           const group = make(doc, "div", "margin-branch");
@@ -917,13 +926,22 @@ const mountMargin = (
       } else { branch = null; threadBody.append(turn); }
     }
     if (rows.length > 0) card.append(threadBody);
+    if (thread.proposal !== undefined) {
+      const proposal = renderSuggestion(editor, doc, thread, currentVersions.get(thread.handle)!, alloc, originalOpen, callbacks.onRefusal);
+      if (rows.length === 0) {
+        const identity = parsePositionId(thread.handle);
+        const opening = make(doc, "div", "margin-turn");
+        opening.append(renderByline(doc, identity.agent, editor.agent, claims.byId.get(idKey(identity))?.time, now), proposal);
+        card.append(opening);
+      } else card.append(proposal);
+    }
     card.append(renderReplyForm(thread));
     return card;
   };
 
   const rowExcerpt = (thread: Thread): string => {
     if (thread.scope === "anchored") {
-      return oneLine(passageGone(thread) ? "the passage is gone" : thread.anchorText);
+      return oneLine(passageGone(thread) ? "the passage is gone" : currentVersions.get(thread.handle)!.original);
     }
     return oneLine(liveReplies(thread).at(-1)?.text ?? "No turns yet");
   };
@@ -986,7 +1004,7 @@ const mountMargin = (
   };
 
   const showThreads = (handles: readonly string[], arrive = true): void => {
-    const unique = [...new Set(handles)];
+    const unique = [...new Set(handles.map((handle) => proposalParents.get(handle) ?? handle))];
     if (unique.length > 1) fanOut(unique);
     else {
       state.openThread = unique[0] ?? null;
@@ -1118,7 +1136,6 @@ const mountMargin = (
   };
 
   let owedHandles = new Set<string>();
-  const expandedThreads = new Set<string>();
 
   let anchoredThreads: readonly Thread[] = [];
   let footerThreads: readonly Thread[] = [];
@@ -1158,6 +1175,7 @@ const mountMargin = (
   };
 
   let currentThreads: readonly Thread[] = [];
+  let currentVersions: ReturnType<typeof readProposalVersions> = new Map();
 
   function paintWorking(threads = currentThreads): void {
     marginHost.querySelectorAll(".margin-working").forEach((node) => node.remove());
@@ -1198,8 +1216,17 @@ const mountMargin = (
     now = Date.now();
     const threads = readThreads(editor.doc);
     currentThreads = threads;
+    currentVersions = readProposalVersions(editor.doc, threads);
     owedHandles = new Set(unansweredFor(editor.doc, editor.agent).map((row) => row.thread));
-    const available = threads.filter((thread) => !thread.deleted);
+    proposalParents.clear();
+    for (const suggestion of threads) {
+      const link = suggestion.proposal?.conversation;
+      if (link === undefined) continue;
+      const parent = threads.find((thread) => thread.handle === link.thread && !thread.deleted);
+      if (parent?.replies.some((reply) => reply.handle === link.reply && !reply.deleted)) proposalParents.set(suggestion.handle, parent.handle);
+    }
+    const available = threads.filter((thread) => !thread.deleted && !proposalParents.has(thread.handle));
+    if (state.openThread !== null) state.openThread = proposalParents.get(state.openThread) ?? state.openThread;
     const liveHandles = new Set(available.map((thread) => thread.handle));
     if (state.openThread !== null && !liveHandles.has(state.openThread)) state.openThread = null;
     for (const handle of state.fanned) {
@@ -1244,6 +1271,7 @@ const mountMargin = (
     }
     marginHost.replaceChildren(...contents);
     paintWorking(threads);
+    paintSuggestionDoors(editor, editorHost, threads, showThreads);
     if (lastFrame !== null) positionAnchoredRows(lastFrame);
     if (nextFocus === "compose") marginHost.querySelector<HTMLElement>(".margin-compose-input")?.focus({ preventScroll: true });
     else if (nextFocus === "reply") marginHost.querySelector<HTMLElement>(".margin-reply-input")?.focus({ preventScroll: true });
@@ -1333,6 +1361,8 @@ const mountMargin = (
   return {
     api,
     destroy() {
+      proposalStyle.remove();
+      editorHost.querySelectorAll(".suggestion-door").forEach((node) => node.remove());
       if (!alive) return;
       alive = false;
       unsubscribe();
@@ -1353,7 +1383,13 @@ const mountMargin = (
 };
 
 export const withShellMargin = (createMount: CreateEditorMount): CreateEditorMount => (session) => {
-  const mount = createMount(session);
+  const mount = createMount({ ...session, extraDecorations: (doc) => {
+    // mountConversation has already classified this document for its anchor decorations.
+    const classified = classify(doc);
+    const threads = [...classified.open, ...classified.group].map((view) => view.thread);
+    return [...(session.extraDecorations?.(doc) ?? []),
+      ...proposalInsertions(doc, threads).map((span) => ({ ...span, className: "suggestion-pending-insert" }))];
+  } });
   return (record, editorHost, callbacks) => {
     const editor = mount(record, editorHost, callbacks);
     const marginHost = editorHost.ownerDocument.getElementById("margin");

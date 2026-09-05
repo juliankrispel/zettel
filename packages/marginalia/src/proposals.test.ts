@@ -4,7 +4,7 @@ import {
   positionIdAt, attributesAt, type Doc, type PositionId, type Allocator,
 } from "@zettel/model";
 import { registerCommentIsland, type CommentProps } from "@zettel/island-comment";
-import { readThreads, buildRetractThread, buildComment, buildResolve } from "./comments.js";
+import { readThreads, buildRetractThread, buildComment, buildRecordThread, buildResolve } from "./comments.js";
 import {
   buildSuggestion, buildAccept, buildReject, ProposalRefusedError, SUGGEST_INSERT_MARK, SUGGEST_DELETE_MARK,
 } from "./proposals.js";
@@ -198,4 +198,53 @@ test("retract refuses an OPEN proposal and points at reject; a decided one retra
   expect(() => buildRetractThread(proposed, "cc/bot", allocFor("cc/bot"), handle)).toThrow(/reject/);
   const { after } = decide(proposed, "julian", handle, "reject");
   expect(() => buildRetractThread(after, "cc/bot", allocFor("cc/bot"), handle)).not.toThrow();
+});
+
+test("a linked suggestion creates a real reply in the existing conversation and preserves the link through a decision", () => {
+  const { doc, alloc, from, to } = seed();
+  const opened = buildComment(doc, "julian", alloc, from, to);
+  const parent = apply(doc, opened.txn);
+  const built = buildSuggestion(parent, "cc/bot", allocFor("cc/bot"), from, to, "the slow brown fox", "More precise", { thread: opened.handle });
+  const proposed = apply(parent, built.txn);
+  const rows = readThreads(proposed);
+  const reply = rows.find((t) => t.handle === opened.handle)!.replies[0]!;
+  const link = { thread: opened.handle, reply: reply.handle };
+  expect(reply.text).toBe("More precise");
+  expect(rows.find((t) => t.handle === built.handle)!.replies).toHaveLength(0);
+  expect(rows.find((t) => t.handle === built.handle)!.proposal?.conversation).toEqual(link);
+  const accepted = decide(proposed, "julian", built.handle, "accept").after;
+  expect(readThreads(accepted).find((t) => t.handle === built.handle)!.proposal?.conversation).toEqual(link);
+  expect(() => buildSuggestion(parent, "cc/bot", allocFor("cc/bot"), from, to, "the slow brown fox", undefined,
+    { thread: opened.handle, replyTo: built.handle })).toThrow(/names no reply/);
+  const retracted = apply(parent, buildRetractThread(parent, "julian", alloc, opened.handle));
+  expect(() => buildSuggestion(retracted, "cc/bot", allocFor("cc/bot"), from, to, "the slow brown fox", undefined,
+    { thread: opened.handle })).toThrow(/live ordinary thread/);
+  const recordThread = buildRecordThread(doc, "julian", alloc);
+  const recordParent = apply(doc, recordThread.txn);
+  const recordRetracted = apply(recordParent, buildRetractThread(recordParent, "julian", alloc, recordThread.handle));
+  expect(() => buildSuggestion(recordRetracted, "cc/bot", allocFor("cc/bot"), from, to, "the slow brown fox", undefined,
+    { thread: recordThread.handle })).toThrow(/live ordinary thread/);
+});
+
+test("clean versions isolate overlapping proposals and preserve human text inside both marked spans", async () => {
+  const { readProposalVersions, proposalInsertions } = await import("./proposals.js");
+  const { doc, from, to } = seed();
+  const a = suggest(doc, from, to, "the slow brown fox");
+  const b = buildSuggestion(doc, "other", allocFor("other"), from, to, "the quick brown pug");
+  const together = apply(a.after, b.txn);
+  const rows = readThreads(together);
+  expect(readProposalVersions(together, rows).get(a.handle))
+    .toEqual({ original: "the quick brown fox", proposed: "the slow brown fox" });
+  expect(readProposalVersions(together, rows).get(b.handle))
+    .toEqual({ original: "the quick brown fox", proposed: "the quick brown pug" });
+  for (const kind of ["inserts", "deletes"] as const) {
+    const span = rows.find((t) => t.handle === a.handle)!.proposal![kind][0]!;
+    const at = span.from + 1;
+    const current = apply(together, tx({ agent: "julian", origin: "test" }, spliceAt(together, at, 0, [text(allocFor("julian").alloc(5)[0]!, "HUMAN")])));
+    const threads = readThreads(current);
+    const versions = readProposalVersions(current, threads).get(a.handle)!;
+    expect(versions.original).toContain("HUMAN");
+    expect(versions.proposed).toContain("HUMAN");
+    expect(proposalInsertions(current, threads).some((s) => s.from <= at && s.to > at)).toBe(false);
+  }
 });

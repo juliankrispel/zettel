@@ -2740,11 +2740,26 @@ test("zettel_suggest / zettel_accept / zettel_reject on a SIGNED record: a grant
   const grown = readDir(dir);
   const handle = bodyReadings(loadDoc(grown.baseJson, grown.txns)).find((r) => r.text === "the quick brown fox")!.handle;
 
-  // Accept half.
+  const conversation = JSON.parse(await toolNamed(tools, "zettel_comment").call(
+    { record: "trust-suggest", handle, text: "Please propose an edit here.", seat: "julian" }, ctx)) as { thread: string };
+  const parentSnapshot = readDir(dir);
+  const parent = readThreads(loadDoc(parentSnapshot.baseJson, parentSnapshot.txns)).find((t) => t.handle === conversation.thread)!;
+  const replyTo = parent.replies[0]!.handle;
+  const countBeforeBadLink = readDir(dir).txns.length;
+  await assert.rejects(toolNamed(tools, "zettel_suggest").call(
+    { record: "trust-suggest", handle, text: "the slow brown pug", replyTo, seat: "cc/bot" }, ctx), /replyTo requires thread/);
+  assert.equal(readDir(dir).txns.length, countBeforeBadLink);
+
+  // Accept half: the signed suggestion and note share the existing conversation.
   const s = JSON.parse(await toolNamed(tools, "zettel_suggest").call(
-    { record: "trust-suggest", handle, text: "the slow brown pug", seat: "cc/bot" }, ctx)) as { thread: string };
-  const a = JSON.parse(await toolNamed(tools, "zettel_accept").call(
-    { record: "trust-suggest", handle: s.thread, seat: "julian" }, ctx)) as { accepted: string; text: string };
+    { record: "trust-suggest", handle, text: "the slow brown pug", note: "More precise.", thread: `thread=${conversation.thread}`, replyTo: `reply=${replyTo}`, seat: "cc/bot" }, ctx)) as { thread: string; conversation: string; reply: string };
+  assert.equal(s.conversation, conversation.thread);
+  const linkedSnapshot = readDir(dir);
+  const linkedRows = readThreads(loadDoc(linkedSnapshot.baseJson, linkedSnapshot.txns));
+  assert.deepEqual(linkedRows.find((t) => t.handle === s.thread)!.proposal!.conversation, { thread: conversation.thread, reply: s.reply });
+  assert.equal(linkedRows.find((t) => t.handle === conversation.thread)!.replies.at(-1)!.inReplyTo?.value, replyTo);
+  const a = JSON.parse((await toolNamed(tools, "zettel_accept").call(
+    { record: "trust-suggest", handle: s.thread, seat: "julian" }, ctx)).split("\n")[0]!) as { accepted: string; text: string };
   assert.equal(a.text, "the slow brown pug");
 
   const afterAccept = readDir(dir);
@@ -2759,8 +2774,8 @@ test("zettel_suggest / zettel_accept / zettel_reject on a SIGNED record: a grant
   // Reject half, on a fresh suggestion against the same (now-decided) block.
   const s2 = JSON.parse(await toolNamed(tools, "zettel_suggest").call(
     { record: "trust-suggest", handle, text: "the slow purple pug", seat: "cc/bot" }, ctx)) as { thread: string };
-  const r = JSON.parse(await toolNamed(tools, "zettel_reject").call(
-    { record: "trust-suggest", handle: s2.thread, seat: "julian" }, ctx)) as { rejected: string; text: string };
+  const r = JSON.parse((await toolNamed(tools, "zettel_reject").call(
+    { record: "trust-suggest", handle: s2.thread, seat: "julian" }, ctx)).split("\n")[0]!) as { rejected: string; text: string };
   assert.equal(r.text, "the slow brown pug");
 
   const afterReject = readDir(dir);

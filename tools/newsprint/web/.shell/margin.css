@@ -248,8 +248,7 @@
 .margin-send,
 .margin-cancel,
 .margin-reply,
-.margin-resolve,
-.margin-turns-disclose {
+.margin-resolve {
   padding: 0;
   border: 0;
   border-radius: 0;

@@ -6,9 +6,9 @@ import { zettelTools } from "../../zettel-cli/src/mcp-tools.ts";
 import type { McpCtx } from "../../zettel-cli/src/mcp.ts";
 
 registerCommentIsland();
-const [, , dir, seat, handle, text, note] = process.argv;
+const [, , dir, seat, handle, text, note, thread, replyTo] = process.argv;
 if (dir === undefined || seat === undefined || handle === undefined || text === undefined) {
-  console.error("usage: seed-suggestion.ts <dir> <seat> <blockHandle> <newText> [note]");
+  console.error("usage: seed-suggestion.ts <dir> <seat> <blockHandle> <newText> [note] [thread] [replyTo]");
   process.exit(1);
 }
 const ctx: McpCtx = {
@@ -17,4 +17,4 @@ const ctx: McpCtx = {
 };
 const tool = zettelTools(null).find((t) => t.name === "zettel_suggest");
 if (tool === undefined) throw new Error("seed-suggestion: no zettel_suggest tool registered");
-process.stdout.write(await tool.call({ record: "r", seat, handle, text, ...(note ? { note } : {}) }, ctx));
+process.stdout.write(await tool.call({ record: "r", seat, handle, text, ...(note ? { note } : {}), ...(thread ? { thread } : {}), ...(replyTo ? { replyTo } : {}) }, ctx));

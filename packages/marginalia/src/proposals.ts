@@ -10,7 +10,7 @@
 // reads NO `doc.markOps` / `store.runs()` directly. Claims come through comments.ts's exported
 // `liveMarkClaims` / `anchorAddOp`; liveness through the model's `isDeleted`.
 import {
-  addMark, apply, emptyDoc, isDeleted, materialize, parsePositionId, positionIdAt, requireIsland, retireMark,
+  addMark, apply, emptyDoc, isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, requireIsland, retireMark,
   resolveAnchor, serializePositionId, spliceAt, text, tx,
   type AgentId, type Allocator, type Doc, type MarkOp, type Op, type PositionId, type Transaction,
 } from "@zettel/model";
@@ -19,7 +19,7 @@ import {
   commentThreadIsland, expandIdRanges, setProposal,
   type CommentProps, type IdRange, type ProposalProps, type ProposalStatus,
 } from "@zettel/island-comment";
-import { anchorAddOp, buildReplyRich, commentMark, liveMarkClaims } from "./comments.js";
+import { anchorAddOp, buildReplyRich, commentMark, liveMarkClaims, readThreads, type Thread } from "./comments.js";
 
 export const SUGGEST_INSERT_MARK = "suggest-insert";
 export const SUGGEST_DELETE_MARK = "suggest-delete";
@@ -50,12 +50,31 @@ const positionIds = (doc: Doc, from: number, to: number): PositionId[] => {
   return out;
 };
 
+export interface SuggestionConversation { readonly thread: string; readonly replyTo?: string }
+
 export const buildSuggestion = (
-  doc: Doc, agent: AgentId, alloc: Allocator, from: number, to: number, newText: string, note?: string,
+  doc: Doc, agent: AgentId, alloc: Allocator, from: number, to: number, newText: string, note?: string, conversation?: SuggestionConversation,
 ): { txn: Transaction; handle: string; hunks: SuggestionHunk[] } => {
   const oldText = materialize(doc).slice(from, to);
   const hunks = textDiffHunks(oldText, newText);
   if (hunks.length === 0) throw new ProposalRefusedError("suggest: the proposed text is the block's text -- nothing to propose, nothing was written.");
+  const existingThreads = readThreads(doc, { showDeleted: true });
+
+  // Reuse the reply builder's validation before minting any proposal atoms.
+  let conversationReply: Transaction | undefined;
+  let link: ProposalProps["conversation"];
+  if (conversation !== undefined) {
+    const parentId = parsePositionId(conversation.thread);
+    const parent = existingThreads.find((thread) => thread.handle === conversation.thread);
+    if (parent === undefined || parent.deleted || parent.proposal !== undefined) {
+      throw new ProposalRefusedError("suggest: the conversation must be a live ordinary thread. Nothing was written.");
+    }
+    conversationReply = buildReplyRich(doc, agent, alloc, conversation.thread,
+      [{ text: note?.trim() || "Suggested edit.", spans: [] }], conversation.replyTo);
+    const first = conversationReply.ops[0]!;
+    if (first.op !== "splice" || first.insert?.content[0]?.kind !== "marker") throw new Error("reply has no boundary");
+    link = { thread: parentId, reply: first.insert.content[0].id };
+  }
 
   const threadId = alloc.alloc(1)[0]!;
   const handle = serializePositionId(threadId);
@@ -96,7 +115,10 @@ export const buildSuggestion = (
     shapes.unshift({ deleted: oldText.slice(h.oldStart, h.oldStart + h.deleteCount), inserted: h.insertText });
   }
 
-  const props: CommentProps = { proposal: { status: "open", removes: idRanges(removes), inserts } };
+  const pendingOffsets = new Set(proposalInsertions(doc, existingThreads).flatMap(({ from, to }) =>
+    Array.from({ length: to - from }, (_, i) => from + i)));
+  const originalWording = oldText.split("").filter((_, i) => !pendingOffsets.has(from + i)).join("");
+  const props: CommentProps = { proposal: { status: "open", wording: { original: originalWording, proposed: newText }, removes: idRanges(removes), inserts, ...(link === undefined ? {} : { conversation: link }) } };
   const file: Op = { op: "island-file", island: commentThreadIsland(threadId, emptyDoc(), props) }; // body slot: an EMPTY doc, exactly as buildComment files one
 
   // blockTo > from always: `hunks.length === 0` refused above, so a proposal against an empty
@@ -106,7 +128,7 @@ export const buildSuggestion = (
   const anchor: Op = commentMark(working, from, blockTo, alloc.alloc(1)[0]!, handle);
 
   const filed = apply(working, tx(meta("suggest", agent), file, anchor));
-  const reply = note === undefined || note.trim() === "" ? [] : buildReplyRich(filed, agent, alloc, handle, [{ text: note, spans: [] }]).ops;
+  const reply = conversationReply?.ops ?? (note === undefined || note.trim() === "" ? [] : buildReplyRich(filed, agent, alloc, handle, [{ text: note, spans: [] }]).ops);
   return { txn: tx(meta("suggest", agent), ...splices, ...marks, file, anchor, ...reply), handle, hunks: shapes };
 };
 
@@ -142,6 +164,8 @@ export const buildReject = (doc: Doc, agent: AgentId, alloc: Allocator, handle: 
 
 export interface ProposalSpan { readonly from: number; readonly to: number; readonly text: string }
 export interface ProposalReading {
+  readonly wording?: { readonly original: string; readonly proposed: string };
+  readonly conversation?: { readonly thread: string; readonly reply: string };
   readonly status: ProposalStatus;
   readonly decidedBy?: AgentId | undefined;
   readonly inserts: readonly ProposalSpan[];
@@ -164,5 +188,56 @@ export const proposalReading = (doc: Doc, full: string, props: ProposalProps, cl
     return false;
   };
   const survives = props.status === "open" || anyLive();
-  return { status: props.status, decidedBy: props.decidedBy?.agent, inserts, deletes, survives };
+  return { ...(props.wording === undefined ? {} : { wording: props.wording }), ...(props.conversation === undefined ? {} : { conversation: { thread: serializePositionId(props.conversation.thread), reply: serializePositionId(props.conversation.reply) } }), status: props.status, decidedBy: props.decidedBy?.agent, inserts, deletes, survives };
+};
+
+const liveOffsets = (doc: Doc, ranges: readonly IdRange[], into: Set<number>): void => {
+  for (const id of expandIdRanges(ranges)) {
+    if (isDeleted(doc, id)) continue;
+    const at = offsetOf(doc, id);
+    if (at !== null) into.add(at);
+  }
+};
+
+/** Clean live readings use the decision's named atoms, not expanding paint spans. */
+export const readProposalVersions = (doc: Doc, threads: readonly Thread[]): ReadonlyMap<string, { original: string; proposed: string }> => {
+  const inserted = new Set<number>();
+  const subjects = new Map<string, { inserts: Set<number>; removes: Set<number> }>();
+  for (const thread of threads) {
+    if (thread.proposal?.status !== "open") continue;
+    const props = (requireIsland(doc, parsePositionId(thread.handle)).island.props as CommentProps).proposal!;
+    const own = { inserts: new Set<number>(), removes: new Set<number>() };
+    liveOffsets(doc, props.inserts, own.inserts);
+    liveOffsets(doc, props.removes, own.removes);
+    for (const at of own.inserts) inserted.add(at);
+    subjects.set(thread.handle, own);
+  }
+  return new Map(threads.map((thread) => {
+    const own = subjects.get(thread.handle);
+    let original = "", proposed = "";
+    const from = thread.anchor?.from ?? 0;
+    for (let i = 0; i < thread.anchorText.length; i++) {
+      const at = from + i, char = thread.anchorText[i]!;
+      if (!inserted.has(at)) original += char;
+      if (!own?.removes.has(at) && (!inserted.has(at) || own?.inserts.has(at))) proposed += char;
+    }
+    return [thread.handle, { original, proposed }];
+  }));
+};
+
+/** Paint only proposal-owned insertions; a human's later text inside a mark stays visible. */
+export const proposalInsertions = (doc: Doc, threads: readonly Thread[]): { from: number; to: number }[] => {
+  const offsets = new Set<number>();
+  for (const thread of threads) {
+    if (thread.proposal?.status !== "open") continue;
+    const props = (requireIsland(doc, parsePositionId(thread.handle)).island.props as CommentProps).proposal!;
+    liveOffsets(doc, props.inserts, offsets);
+  }
+  const spans: { from: number; to: number }[] = [];
+  for (const at of [...offsets].sort((a, b) => a - b)) {
+    const last = spans.at(-1);
+    if (last?.to === at) last.to++;
+    else spans.push({ from: at, to: at + 1 });
+  }
+  return spans;
 };

@@ -121,7 +121,6 @@ test("one anchored column fans out in place, keeps testimony in its footer, and 
 
     await row(openThread).click();
     let card = margin.locator(`.margin-card[data-thread="${openThread}"]`);
-    await card.locator(".margin-turns-disclose").click();
     card = margin.locator(`.margin-card[data-thread="${openThread}"]`);
     await expect(card.locator("button")).toHaveCount(0);
     await expect(card.locator(".margin-turn")).toHaveCount(5);

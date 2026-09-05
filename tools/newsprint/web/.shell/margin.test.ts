@@ -841,7 +841,7 @@ test("click and Enter at a decorated caret open anchored threads without moving 
   mounted.mounted.destroy();
 });
 
-test("open cards fold long branches and render existing questions without a Choose door", () => {
+test("open cards show every turn in long branches and render existing questions without a Choose door", () => {
   const alloc = createAllocator("cc/asker", 200);
   const seeded = addThread(BASE, alloc, "record", [paragraph("first turn")]);
   let current = seeded.doc;
@@ -859,9 +859,7 @@ test("open cards fold long branches and render existing questions without a Choo
 
   const mounted = scene(question.doc);
   openMarginThreads([thread]);
-  expect(mounted.margin.querySelectorAll(".margin-turn")).toHaveLength(2);
-  expect(mounted.margin.querySelector(".margin-turns-disclose")?.textContent).toBe("Show 2 hidden turns");
-  (mounted.margin.querySelector(".margin-turns-disclose") as HTMLButtonElement).click();
+  expect(mounted.margin.querySelector(".margin-turns-disclose")).toBeNull();
   expect(mounted.margin.querySelectorAll(".margin-turn")).toHaveLength(4);
   expect(mounted.margin.querySelectorAll(".margin-turn.is-branch")).toHaveLength(2);
 

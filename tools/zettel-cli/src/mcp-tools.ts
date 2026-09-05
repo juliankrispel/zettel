@@ -604,7 +604,9 @@ export const zettelTools = (
       properties: {
         record: { type: "string" }, handle: { type: "string" },
         text: { type: "string", description: "the block's desired new text" },
-        note: { type: "string", description: "optional: one line saying why (becomes the thread's first reply)" },
+        thread: { type: "string", description: "existing conversation handle; attaches the suggestion to a new reply there" },
+        replyTo: { type: "string", description: "reply being answered within thread" },
+        note: { type: "string", description: "optional: why the change is proposed (a reply in the conversation when thread is supplied)" },
         seat: { type: "string" },
       },
       required: ["record", "handle", "text", "seat"],
@@ -628,9 +630,15 @@ export const zettelTools = (
             "Nothing was written.",
           );
         }
-        const r = c.suggest(range.from, range.to, newText, note, "suggest/mcp", Date.now());
+        const thread = args["thread"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "thread"), { accept: ["thread"], door: "suggest", surface: "mcp" }).handle;
+        const replyTo = args["replyTo"] === undefined ? undefined : requireHandle(c.doc, dir, asString(args, "replyTo"), { accept: ["reply"], door: "suggest", surface: "mcp" }).handle;
+        if (replyTo !== undefined && thread === undefined) throw new Error("suggest: replyTo requires thread. Nothing was written.");
+        const conversation = thread === undefined ? undefined : { thread, ...(replyTo === undefined ? {} : { replyTo }) };
+        const r = c.suggest(range.from, range.to, newText, note, "suggest/mcp", Date.now(), conversation);
         writeAtDoor(dir, r.file, seat, txns, identity, sync);
-        return receipt({ suggested: handle, thread: r.handle, hunks: r.hunks }, unverified);
+        const linked = readThreads(c.doc).find((t) => t.handle === r.handle)?.proposal?.conversation;
+        return receipt({ suggested: handle, thread: r.handle, hunks: r.hunks,
+          ...(linked === undefined ? {} : { conversation: linked.thread, reply: linked.reply }) }, unverified);
       });
     },
   },

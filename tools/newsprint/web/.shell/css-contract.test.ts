@@ -506,7 +506,8 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(suggestionsCss, "suggestions.css must be a separate shipped stylesheet").not.toBe("");
   expect(staffCss, "staff.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
-  expect(valuesOf("border-radius", ruledCss.replace(marginCss, "")).every((value) => value.startsWith("var("))).toBe(true);
+  expect(valuesOf("border-radius", ruledCss.replace(marginCss, "").replace(suggestionsCss, "")).every((value) => value.startsWith("var("))).toBe(true);
+  expect(valuesOf("border-radius", suggestionsCss).every((value) => ["0", "2px", "3px"].includes(value))).toBe(true);
   // The margin's measured dress explicitly rules a 2px field/rail radius and bare text controls.
   expect(valuesOf("border-radius", marginCss).every((value) => value.startsWith("var(") || value === "2px" || value === "0")).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);
@@ -516,12 +517,10 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
 });
 
 test("suggestions.css keeps identity, alternate readings and vanished decisions inside the ruled meanings", async () => {
-  expect(rule(".suggestion-card", suggestionsCss)).toMatch(/border:\s*1px solid var\(--hairline\).*border-radius:\s*var\(--radius-sheet\).*background:\s*var\(--paper-raised\).*font-family:\s*var\(--font-talk\)/s);
-  expect(rule(".suggestion-seat", suggestionsCss)).toMatch(/color:\s*var\(--identity\).*font-family:\s*var\(--font-address\)/s);
-  expect(rule(".suggestion-decision.is-vanished", suggestionsCss)).toContain("color: var(--warning)");
-  expect(rule("#editor .zsuggest.is-suggestion-hidden", suggestionsCss)).toContain("display: none");
+  expect(rule(".suggestion-card", suggestionsCss)).toContain("border-left: 2px solid color-mix(in srgb, var(--identity) 25%, transparent)");
+  expect(rule("#editor .suggestion-pending-insert", suggestionsCss)).toContain("display: none");
+  expect(suggestionsCss).toContain(".suggestion-decision.is-vanished");
   expect(suggestionsCss).not.toMatch(/--obligation|waiting on you/i);
-  expect(suggestionsCss).not.toMatch(/\[data-toolbar-treatment=[^\]]+\]\s*\{/);
 
   const browser = await chromium.launch();
   try {
@@ -530,7 +529,7 @@ test("suggestions.css keeps identity, alternate readings and vanished decisions 
     const styles = await page.evaluate(() => {
       const read = (treatment: "accept" | "reject") => {
         const button = document.createElement("button");
-        button.className = "suggestion-action";
+        button.className = `suggestion-action${treatment === "reject" ? " is-reject" : ""}`;
         button.dataset["toolbarTreatment"] = treatment;
         document.body.append(button);
         const style = getComputedStyle(button);
@@ -551,11 +550,13 @@ test("suggestions.css keeps identity, alternate readings and vanished decisions 
         reject: read("reject"),
         action: probe(token("--action")),
         actionInk: probe(token("--action-ink")),
+        hairline: probe(token("--hairline")),
+        inkSoft: probe(token("--ink-soft")),
         transparent: "rgba(0, 0, 0, 0)",
       };
     });
     expect(styles.accept).toEqual({ border: styles.action, background: styles.action, color: styles.actionInk });
-    expect(styles.reject).toEqual({ border: styles.action, background: styles.transparent, color: styles.action });
+    expect(styles.reject).toEqual({ border: styles.hairline, background: styles.transparent, color: styles.inkSoft });
   } finally {
     await browser.close();
   }
@@ -576,7 +577,7 @@ test("margin.css owns the two-column measure and one-meaning color roles", () =>
   expect(rule(".margin-card", marginCss)).toMatch(/padding:\s*13px 15px.*border:\s*1px solid var\(--hairline\).*border-radius:\s*var\(--radius-sheet\).*background:\s*var\(--paper-raised\)/s);
   expect(rule(".margin-seat,\n#margin .mention", marginCss)).toMatch(/color:\s*var\(--identity\).*font-family:\s*var\(--font-address\)/s);
   expect(rule(".margin-waiting", marginCss)).toContain("color: var(--obligation)");
-  expect(rule(".margin-send,\n.margin-cancel,\n.margin-reply,\n.margin-resolve,\n.margin-turns-disclose", marginCss))
+  expect(rule(".margin-send,\n.margin-cancel,\n.margin-reply,\n.margin-resolve", marginCss))
     .toMatch(/border:\s*0.*background:\s*transparent.*color:\s*var\(--identity\)/s);
   expect(rule(".margin-grant-confirm button.margin-send", marginCss))
     .toMatch(/background:\s*var\(--action\).*color:\s*var\(--action-ink\)/s);

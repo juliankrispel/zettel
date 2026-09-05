@@ -10,6 +10,19 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.84.0
+
+- Open conversation cards show every turn. Suggestions appear with clean proposed wording,
+  an Original disclosure, and Accept/Reject decisions inside the conversation; the document keeps
+  its current reading while a proposal is pending. New suggestions retain their original and
+  proposed wording for review after a decision. The separate suggestion card and review queue
+  are retired. Human text inserted inside a proposal's marked span remains visible and survives
+  either decision.
+- `zettel_suggest` accepts an optional `thread` and `replyTo` to file its note as a reply in an
+  existing conversation. Its receipt includes `conversation` and `reply` when linked. Summoned
+  agents receive this recipe. Existing proposals without a recorded link remain independently
+  reviewable, as do proposals whose conversation or attached reply was removed.
+
 ## 0.83.2
 
 - Pending replies name the responding agent on a separate line instead of putting a spinner beside

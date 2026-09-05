@@ -352,3 +352,37 @@ Red first, every gate; mutation-checked where a gate could be decorative.
 - A `revise` (or any ordinary edit) that deletes text under an open proposal. It lands, and the
   proposal then reads `text since removed` on decision; refusing or warning `revise` on a block
   with an open proposal is a follow-up.
+
+
+## Amendment — one conversation, 2026-09-05
+
+Approved Paper boards: “Suggestions — one conversation” and “Suggestions — compare and decide”
+in [Colophon quiet](https://app.paper.design/file/01M1H5JTKT3YEC5R8T89RARZ4D/1-0).
+The subsequent ruling is explicit: an open card shows **every turn**, with no hidden-turn fold.
+
+The separate document-side suggestion card, active-proposal selection and Next/Skip queue are
+retired. Pending proposal-owned insertions are hidden by view decorations; deletions keep their
+ordinary reading. A quiet passage link opens the margin conversation. No reading writes.
+The comparison shows clean proposed wording and a native Original disclosure, followed by
+Accept/Reject. Resolve still resolves only the conversation. A refused decision stays pending
+with its reason beside the actions. A decided proposal keeps its attributed receipt in the card.
+
+A proposal optionally records `conversation: { thread, reply }` by position ID. `thread` is an
+ordinary conversation; `reply` is the real note reply minted by the same suggestion transaction.
+MCP accepts `thread` and optional `replyTo` (the earlier reply being answered), returns the
+proposal handle as before and adds the actual conversation/reply handles. The existing decision
+subject and LWW status remain on the proposal island. Multiple suggestions can share a conversation.
+No relationship is inferred from overlapping passages. Without a live parent and attached reply,
+the proposal has its own reachable margin row. Existing unlinked records need no migration.
+
+Comparisons and pending-insertion decorations use the exact named atoms that decisions use,
+not the expanding mark spans. Other pending suggestions are excluded from each proposal's
+comparison; human text inserted inside either span remains in both readings. The margin still
+calls `readThreads` once and `unansweredFor` once per paint. Prose decoration reuses the existing
+classification cache rather than introducing a second proposal reader.
+
+New proposals also keep immutable `wording: { original, proposed }` comparison text for
+View change / View suggestion after a decision. This is a historical display, never a source
+for replay or acceptance; the decision still deletes only the named atoms. Pending previews
+continue to reflect live named atoms and later human edits. Legacy proposals without this
+comparison metadata retain their attributed decision receipt.

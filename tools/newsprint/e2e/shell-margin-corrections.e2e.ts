@@ -167,7 +167,6 @@ test("margin mentions, page flow, and anchor states keep the document quiet", as
     await owedAnchor.evaluate((anchor) => anchor.removeAttribute("tabindex"));
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
-    await owedCard.locator(".margin-turns-disclose").click();
     const flow = await owedCard.evaluate((card) => {
       const margin = document.getElementById("margin")!;
       const style = getComputedStyle(margin);

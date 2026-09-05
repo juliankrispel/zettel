@@ -57,6 +57,9 @@ export type ProposalStatus = "open" | "accepted" | "rejected";
 // THE DECISION'S SUBJECT, BY NAME (spec §2.3, §3.8): the atoms a proposal wants removed and the
 // atoms it inserted, as run-shaped ranges. The marks paint; these decide.
 export interface ProposalProps {
+  /** Historical comparison only; decisions still operate exclusively on named atoms. */
+  readonly wording?: { readonly original: string; readonly proposed: string };
+  readonly conversation?: { readonly thread: PositionId; readonly reply: PositionId };
   readonly status: ProposalStatus;
   readonly decidedBy?: PositionId;
   readonly removes: readonly IdRange[];
@@ -181,6 +184,7 @@ const idsInCommentProps = (props: CommentProps): PositionId[] => {
   if (props.resolvedBy !== undefined) ids.push(props.resolvedBy);
   for (const e of Object.values(props.reactions ?? {})) ids.push(e.opId, e.target);
   if (props.proposal !== undefined) {
+    if (props.proposal.conversation !== undefined) ids.push(props.proposal.conversation.thread, props.proposal.conversation.reply);
     if (props.proposal.decidedBy !== undefined) ids.push(props.proposal.decidedBy);
     // Both ends of every range: the clock-advance must see the LAST counter a range claims, not
     // only the first, or a replica that never independently minted that tail counter would never

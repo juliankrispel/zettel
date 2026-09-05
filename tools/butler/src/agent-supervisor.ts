@@ -99,10 +99,9 @@ const promptFor = (wake: AgentWake): string =>
   `thread: zettel_reply with handle ${wake.thread}, record "${wake.record}", seat ${wake.seat}. ` +
   `Keep discussion and progress in that thread. When proposing changes to existing document text, ` +
   `read its block handles with zettel_read and use zettel_suggest with record, handle, text ` +
-  `(the desired block text), optional note, and your seat. File concrete wording changes in the ` +
+  `(the desired block text), thread ${wake.thread}, optional replyTo for the reply being answered, note, and your seat. File concrete wording changes in the ` +
   `text for the human to Accept or Reject, rather than only describing or quoting them in a reply. ` +
-  `Suggestion tools create anchored proposal threads; those are allowed. Report the proposals ` +
-  `back in the summoning thread. Advice without a proposed text change stays a reply. ` +
+  `The suggestion and its note belong in the summoning conversation. Advice without a proposed text change stays a reply. ` +
   (wake.signed
     ? `This record is signed, so no zettel CLI verb can write to it; the zettel_* MCP tools are ` +
       `your only door, and your seat is already granted at it. `
