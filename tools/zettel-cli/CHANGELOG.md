@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.85.0
+
+- Colophon's default shell now follows resolved record links without reloading, completes `[[name]]`
+  from its held shelf reading, and offers explicit creation for missing records without creating
+  anything merely by reading. Backlinks retain real browser links while plain clicks stay in-shell.
+- Opening an anchored conversation now puts its passage in the record URL. Passage links can be
+  copied and preview their conversation from the document.
+- Links still resolve by name, so renaming a record, or adding a same-named record elsewhere, can
+  make an existing link point somewhere its writer did not mean. This is inherited legacy behavior;
+  `cc/path-backed-record-links` is the follow-up that closes it.
+
 ## 0.84.6
 
 - Colophon's margin now renders keyed Preact nodes inside its aside while editor decorations and
