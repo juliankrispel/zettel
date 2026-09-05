@@ -193,6 +193,12 @@ test("the new shell margin is anchored in place and its explicit writes use the 
     await margin.locator(".margin-reply").click();
     await expect(margin).toContainText("Reviewed from the margin");
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeReply);
+    const postedTurn = margin.locator(".margin-turn").filter({ hasText: "Reviewed from the margin" });
+    await expect(postedTurn.locator(".margin-time")).toHaveText("just now");
+    await page.reload();
+    await expect(page.locator("#boot-status")).toBeHidden();
+    await margin.locator(`.margin-row[data-thread="${owedThread}"]`).click();
+    await expect(postedTurn.locator(".margin-time")).toHaveText("just now");
     const beforeResolve = txnNames(session.rec).length;
     await margin.locator(".margin-resolve").click();
     await expect(margin.locator(`.margin-card[data-thread="${owedThread}"]`)).toHaveCount(0);

@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.83.1
+
+- The shell now records the browser's claimed time when saving edits and replies, reusing
+  the existing timestamp wrapper. New margin replies show their time immediately and after
+  reload. Earlier writes without a recorded time continue to say “time unclaimed”.
+
 ## 0.83.0
 
 - Colophon keeps conversations in one anchored margin column. Clusters, overlapping passage

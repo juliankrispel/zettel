@@ -10,6 +10,7 @@ import type { Editor } from "@zettel/editor";
 import type { Allocator } from "@zettel/model";
 import { parseWorkingClaims, type AgentWorkClaim } from "../agent-work.ts";
 import { skipCollector } from "../boot.ts";
+import { timestampedCommitLocal } from "../attribution.ts";
 import { createCommitScheduler } from "../commit-scheduler.ts";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
@@ -271,7 +272,7 @@ export const bootShell = async (
     const files = asFiles(record.txns);
     const client = new Client(seat, JSON.stringify(record.base), files, skips.sink);
     const scheduler = createCommitScheduler({
-      commitLocal: (txn, door) => client.commitLocal(txn, door),
+      commitLocal: timestampedCommitLocal((txn, door, time) => client.commitLocal(txn, door, time)),
       post: poster.post,
     });
     const mount = createMount({
