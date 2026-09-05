@@ -299,6 +299,8 @@ test("the briefing names the thread, the reply verb, and the open door — never
   assert.match(brief, /cc\/foo/, "names the seat it is answering as");
   assert.match(brief, /1\.anVsaWFu/, "names the thread handle it was summoned to");
   assert.match(brief, /zettel_reply/, "names the reply tool by name");
+  assert.match(brief, /zettel_suggest/, "names the in-text proposal tool");
+  assert.doesNotMatch(brief, /Never open a new thread/, "proposal threads must be allowed");
   assert.match(brief, /zettel_read/, "names the read tool by name");
   assert.match(brief, /scratch/, "names the record, which zettel_reply takes as an argument");
   // The whole defect in one assertion: `post` must not appear as a verb the guest could reach for.
@@ -314,4 +316,36 @@ test("the briefing names the thread, the reply verb, and the open door — never
   assert.match(unsigned, /zettel_reply/, "still leads with the MCP door");
   assert.doesNotMatch(unsigned, /\bposts?\b/i, "never directs the guest to open a new thread");
   supervisor.stop();
+});
+
+test("working claims follow actual runs, branches, timeout and shutdown, never queued work", async () => {
+  const sp = recorder();
+  let ids = 0;
+  const supervisor = createAgentSupervisor({
+    stateDir: mkdtempSync(join(tmpdir(), "supervisor-working-")),
+    spawn: sp.spawn, id: () => `run-${++ids}`, now: () => 42,
+  });
+  const dir = wake().dir;
+  const snapshots: unknown[] = [];
+  const unsubscribe = supervisor.subscribeWorking(dir, () => snapshots.push(supervisor.workingClaims(dir)));
+  supervisor.summon(runner(), wake({ branch: "root" }));
+  assert.deepEqual(supervisor.workingClaims(dir), [{ seat: "cc/foo", thread: wake().thread, file: wake().file, since: 42, branch: "root" }]);
+  assert.deepEqual(supervisor.workingClaims("/other"), []);
+  supervisor.summon(runner({ timeoutMs: 10 }), wake({ file: "julian.2.json", branch: "next" }));
+  assert.equal(snapshots.length, 1, "queueing cannot move the spinner");
+  sp.calls[0]!.child.close();
+  assert.equal(supervisor.workingClaims(dir)[0]?.branch, "next");
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(supervisor.workingClaims(dir), [], "timeout withdraws working even if SIGTERM is ignored");
+  sp.calls[1]!.child.close();
+  supervisor.summon(runner(), wake({ file: "julian.3.json" }));
+  sp.calls[2]!.child.emit("error", new Error("ENOENT"));
+  assert.deepEqual(supervisor.workingClaims(dir), []);
+  supervisor.summon(runner(), wake({ file: "julian.4.json" }));
+  supervisor.stop();
+  assert.deepEqual(supervisor.workingClaims(dir), []);
+  unsubscribe();
+  const count = snapshots.length;
+  sp.calls[3]!.child.close();
+  assert.equal(snapshots.length, count);
 });

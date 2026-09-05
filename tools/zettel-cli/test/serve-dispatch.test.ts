@@ -613,3 +613,53 @@ test("staff: fresh config, live process, ledger rows, and record grants share on
     await host.stop();
   }
 });
+
+test("dispatch publishes branch working snapshots to existing and reconnecting event streams", { timeout: 30_000 }, async () => {
+  const processes = processRecorder();
+  const { host, heldRoot } = await bootDispatchHost("dispatch-working-", [runner()], { agentSpawn: processes.spawn });
+  const abort = new AbortController();
+  const readers: Promise<void>[] = [];
+  const listen = async (): Promise<Record<string, unknown>[][]> => {
+    const response = await fetch(`${host.origin}/dispatch/events`, { signal: abort.signal });
+    const frames: Record<string, unknown>[][] = [];
+    readers.push((async () => {
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        let end: number;
+        while ((end = buffer.indexOf("\n\n")) !== -1) {
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          if (!frame.startsWith("event: working\n")) continue;
+          frames.push(JSON.parse(frame.split("\ndata: ")[1]!));
+        }
+      }
+    })().catch((error) => { if (!abort.signal.aborted) throw error; }));
+    return frames;
+  };
+  try {
+    const dir = await birthAndGrant(host.origin, heldRoot, ["cc/foo"]);
+    const thread = await openThread(host.origin);
+    const frames = await listen();
+    const file = mentionFile(dir, "julian", thread, "cc/foo");
+    assert.equal((await postDoorTxn(host.origin, file)).status, 201);
+    await waitFor(() => frames.at(-1)?.length === 1, 2_000, "no live working snapshot");
+    const loaded = readDir(dir);
+    const root = readThreads(loadDoc(loaded.baseJson, loaded.txns)).find((row) => row.handle === thread)!.replies.at(-1)!.handle;
+    assert.deepEqual(frames.at(-1)!.map(({ seat, thread, file, branch }) => ({ seat, thread, file, branch })),
+      [{ seat: "cc/foo", thread, file: file.name, branch: root }]);
+    const reconnected = await listen();
+    await waitFor(() => reconnected.at(-1)?.length === 1, 2_000, "reconnect lost working state");
+    processes.calls[0]!.child.close();
+    await waitFor(() => frames.at(-1)?.length === 0 && reconnected.at(-1)?.length === 0, 2_000, "exit left stale activity");
+  } finally {
+    abort.abort();
+    await Promise.all(readers);
+    processes.closeAll();
+    await host.stop();
+  }
+});

@@ -35,6 +35,7 @@ import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBindi
 import { pendingSeatsFor, redeemProof } from "./invite.ts";
 import { decideDispatch } from "./dispatch.ts";
 import { readRunnersChecked, type RunnerEntry } from "./runners-config.ts";
+import { branchRootFor } from "./branch-root.ts";
 import { wakeContextFromFile } from "./wake-context.ts";
 import { readServePortChecked, serveConfigPath } from "./serve-config.ts";
 
@@ -553,7 +554,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         report(name, [], [], [], "malformed transaction");
         continue;
       }
-      const { thread } = wakeContextFromFile(dir, name, doc);
+      const { thread, reply } = wakeContextFromFile(dir, name, doc);
       const ctx = {
         recordId, record, file: name, thread,
         signed: cls.kind !== "unsigned",
@@ -570,8 +571,10 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
       for (const dispatch of decision.dispatches) {
         // `ctx.signed` rather than a second classify: the briefing must describe the SAME record
         // this decision was made against, and re-deriving it here is how those two drift apart.
+        const branch = branchRootFor(doc, dispatch.thread, reply);
         supervisor.summon(dispatch.runner, {
           ...dispatch.wake, dir, thread: dispatch.thread, signed: ctx.signed,
+          ...(branch === null ? {} : { branch }),
         });
       }
     }
@@ -770,6 +773,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
   };
 
   const server = serveRoots(() => readRootsChecked(opts), {
+    supervisedWork: { read: supervisor.workingClaims, subscribe: supervisor.subscribeWorking },
     staticDir: opts.staticDir ?? newsprintStaticDir(),
     epoch,
     // WHO AM I, FOR ANY TERMINAL THAT ASKS (spec § 7): the build stamp makes a stale RUNNING

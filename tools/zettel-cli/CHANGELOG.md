@@ -10,6 +10,15 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.82.3
+
+- Colophon shows live agent work on the responding branch, with a header fallback when its turn
+  is not visible. Automatic runners publish activity through the existing event stream and clear
+  it on exit, failure, timeout or shutdown; disconnects clear the browser indicator. Activity
+  updates preserve reply drafts and focus, and respect reduced motion.
+- Summoned agents are directed to use `zettel_suggest` for concrete changes to document wording,
+  allowing anchored proposal threads while keeping discussion in the original conversation.
+
 ## 0.82.2
 
 - Clicking an anchored passage or pressing Enter with the caret inside it now opens its margin
