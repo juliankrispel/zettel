@@ -1073,7 +1073,7 @@ const mountMargin = (
   });
 
   function paintWorking(threads = currentThreads): void {
-    marginHost.querySelectorAll(".margin-working").forEach((node) => node.remove());
+    const stale = new Set(marginHost.querySelectorAll(".margin-working"));
     const open = new Map(threads.filter((thread) => !thread.resolved && !thread.deleted).map((thread) => [thread.handle, thread]));
     const targets = new Map<HTMLElement, Set<string>>();
     const cards = [...marginHost.querySelectorAll<HTMLElement>(".margin-card")];
@@ -1093,6 +1093,10 @@ const mountMargin = (
       targets.set(target, seats);
     }
     for (const [target, seats] of targets) {
+      const label = `${[...seats].join(" and ")} ${seats.size === 1 ? "is" : "are"} replying…`;
+      const existing = [...stale].find((node) => node.parentElement === target && node.textContent === label);
+      // Geometry updates must retain the node or restart its CSS animation every frame.
+      if (existing !== undefined) { stale.delete(existing); continue; }
       const status = make(doc, "div", "margin-working");
       status.setAttribute("role", "status");
       const identity = make(doc, "span", "margin-working-seat");
@@ -1102,6 +1106,7 @@ const mountMargin = (
       status.append(identity, ` ${seats.size === 1 ? "is" : "are"} replying…`, spinner);
       target.append(status);
     }
+    for (const node of stale) node.remove();
   }
 
   function paint(): void {

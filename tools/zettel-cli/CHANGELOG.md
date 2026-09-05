@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.85.1
+
+- Reply spinners keep rotating through margin layout updates. Unchanged working indicators retain
+  their DOM nodes instead of repeatedly restarting their CSS animation.
+
 ## 0.85.0
 
 - Colophon's default shell now follows resolved record links without reloading, completes `[[name]]`

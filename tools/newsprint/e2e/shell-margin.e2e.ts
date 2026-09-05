@@ -260,6 +260,15 @@ test("the margin animates live branch work without disturbing a draft", async ({
     await expect(card.getByRole("status")).toHaveText("archivist/claude is replying…");
     await expect(card.locator(".margin-byline .working-spinner")).toHaveCount(0);
     await expect(spinner).toHaveCSS("animation-name", "margin-working");
+    const motion = await spinner.evaluate(async (node) => {
+      getComputedStyle(node).transform;
+      const animation = node.getAnimations()[0];
+      const before = Number(animation?.currentTime ?? 0);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { connected: node.isConnected, elapsed: Number(animation?.currentTime ?? 0) - before };
+    });
+    expect(motion.connected, "layout must retain the animated node").toBe(true);
+    expect(motion.elapsed, "the spinner must actually advance, not restart on each paint").toBeGreaterThan(150);
     await expect(draft).toBeFocused();
     await expect(draft).toHaveValue("Also check the portal login.");
     await page.screenshot({ path: testInfo.outputPath("thread-working.png"), fullPage: true });

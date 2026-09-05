@@ -1125,6 +1125,10 @@ test("live working claims paint the branch without replacing a focused reply dra
   expect(card.querySelector(`[data-reply="${root}"] .margin-working`)?.textContent)
     .toBe("archivist/claude is replying…");
   expect(card.querySelector(".margin-byline .working-spinner")).toBeNull();
+  const spinner = card.querySelector(".working-spinner");
+  positionMarginAnchors({ threads: [{ handle: first.handle, top: 200 }], blocks: [] });
+  setMarginWorking([claim]);
+  expect(card.querySelector(".working-spinner")).toBe(spinner);
   expect(mounted.margin.querySelector(".margin-card")).toBe(before);
   expect(mounted.fake.commits).toHaveLength(0);
   setMarginWorking([{ ...claim, branch: null }]);
