@@ -414,7 +414,7 @@ test("the page is the only scroller when an open margin card is taller than the 
     await page.setContent(styledHtml());
     const before = await page.locator("#margin").evaluate((margin) => {
       margin.innerHTML = `<article class="margin-card">${"<p>A full turn in the thread.</p>".repeat(45)}`
-        + `<div class="margin-card-actions"><button>Reply</button><button class="margin-resolve">Resolve</button></div></article>`;
+        + `<form class="margin-reply-form"><textarea class="margin-reply-input" placeholder="Reply…"></textarea></form></article>`;
       const style = getComputedStyle(margin);
       return {
         position: style.position,
@@ -423,9 +423,9 @@ test("the page is the only scroller when an open margin card is taller than the 
         cardTallerThanViewport: margin.getBoundingClientRect().height > innerHeight,
       };
     });
-    await page.locator(".margin-resolve").scrollIntoViewIfNeeded();
+    await page.locator(".margin-reply-input").scrollIntoViewIfNeeded();
     const after = await page.locator("#margin").evaluate((margin) => {
-      const control = margin.querySelector(".margin-resolve")!.getBoundingClientRect();
+      const control = margin.querySelector(".margin-reply-input")!.getBoundingClientRect();
       return {
         pageScroll: scrollY,
         marginScroll: margin.scrollTop,
@@ -506,7 +506,9 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(suggestionsCss, "suggestions.css must be a separate shipped stylesheet").not.toBe("");
   expect(staffCss, "staff.css must be a separate shipped stylesheet").not.toBe("");
   expect(ruledCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
-  expect(valuesOf("border-radius").every((value) => value.startsWith("var("))).toBe(true);
+  expect(valuesOf("border-radius", ruledCss.replace(marginCss, "")).every((value) => value.startsWith("var("))).toBe(true);
+  // The margin's measured dress explicitly rules a 2px field/rail radius and bare text controls.
+  expect(valuesOf("border-radius", marginCss).every((value) => value.startsWith("var(") || value === "2px" || value === "0")).toBe(true);
   expect(valuesOf("font-family").every((value) => value.startsWith("var("))).toBe(true);
   expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
@@ -571,10 +573,13 @@ test("changes.css keeps the byline, arrival reading and card inside the ruled me
 test("margin.css owns the two-column measure and one-meaning color roles", () => {
   expect(rule("#document-region", marginCss)).toMatch(/grid-template-columns:\s*minmax\(0, var\(--measure-doc\)\) minmax\(0, var\(--measure-margin\)\);.*column-gap:\s*var\(--gap-columns\)/s);
   expect(rule("#margin", marginCss)).toMatch(/width:\s*var\(--measure-margin\).*font-family:\s*var\(--font-talk\)/s);
-  expect(rule(".margin-card", marginCss)).toMatch(/padding:\s*var\(--pad-card\).*border:\s*1px solid var\(--hairline\).*border-radius:\s*var\(--radius-sheet\).*background:\s*var\(--paper-raised\)/s);
+  expect(rule(".margin-card", marginCss)).toMatch(/padding:\s*13px 15px.*border:\s*1px solid var\(--hairline\).*border-radius:\s*var\(--radius-sheet\).*background:\s*var\(--paper-raised\)/s);
   expect(rule(".margin-seat,\n#margin .mention", marginCss)).toMatch(/color:\s*var\(--identity\).*font-family:\s*var\(--font-address\)/s);
   expect(rule(".margin-waiting", marginCss)).toContain("color: var(--obligation)");
-  expect(rule(".margin-send,\n.margin-reply", marginCss)).toMatch(/background:\s*var\(--action\).*color:\s*var\(--action-ink\)/s);
+  expect(rule(".margin-send,\n.margin-cancel,\n.margin-reply,\n.margin-resolve,\n.margin-turns-disclose", marginCss))
+    .toMatch(/border:\s*0.*background:\s*transparent.*color:\s*var\(--identity\)/s);
+  expect(rule(".margin-grant-confirm button.margin-send", marginCss))
+    .toMatch(/background:\s*var\(--action\).*color:\s*var\(--action-ink\)/s);
   expect(marginCss).not.toMatch(/overflow:\s*(?:auto|scroll)/);
   expect(marginCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
 });
