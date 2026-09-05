@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.84.2
+
+- Long conversations are contracted by default again while keeping suggestion-bearing turns
+  visible. Revealing or hiding their history now reflows in place. The shelf drawer and reading
+  measure move together without repeatedly laying out the document.
+
 ## 0.84.1
 
 - Margin rows and clusters now reveal and reflow in place instead of jumping between layouts.

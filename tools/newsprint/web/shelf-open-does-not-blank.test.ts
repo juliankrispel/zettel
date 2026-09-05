@@ -20,6 +20,7 @@ const codeOf = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 
 const main = codeOf(readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8"));
+const shelfMotionBody = /const animateShelfChange = \(change: \(\) => void\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
 const openBody = /const openDocuments = \(find = false\): void => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
 const readBody = /const readShelf = async \(read: number\)[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
 const recordOpenBody = /const openRecord = async \(base: string\): Promise<void> => \{[\s\S]*?\n\};/.exec(main)?.[0] ?? "";
@@ -111,7 +112,9 @@ describe("the shelf is read once and painted once", () => {
     // Counted from the point the pane actually opens: the early branch above it (an already-open
     // pane asked for Quick Find) repaints to reveal the field, which is not an open.
     const opening = openBody.slice(openBody.indexOf("documentsOpen = true"));
-    expect(opening.match(/paintDocuments\(\);/g)?.length, "the open itself paints once, before the read").toBe(1);
+    expect(opening.match(/animateShelfChange\(paintDocuments\);/g)?.length,
+      "the open itself animates one paint before the read").toBe(1);
+    expect(shelfMotionBody.match(/\bchange\(\);/g)?.length, "the animation wrapper invokes that paint once").toBe(1);
     // and the open does NOT paint per fetch any more -- no continuation of its own
     expect(openBody).not.toMatch(/\.then\(/);
   });

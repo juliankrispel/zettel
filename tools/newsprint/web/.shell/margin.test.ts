@@ -887,7 +887,7 @@ test("click and Enter at a decorated caret open anchored threads without moving 
   mounted.mounted.destroy();
 });
 
-test("open cards show every turn in long branches and render existing questions without a Choose door", () => {
+test("open cards contract long histories by default and render existing questions without a Choose door", () => {
   const alloc = createAllocator("cc/asker", 200);
   const seeded = addThread(BASE, alloc, "record", [paragraph("first turn")]);
   let current = seeded.doc;
@@ -905,9 +905,15 @@ test("open cards show every turn in long branches and render existing questions 
 
   const mounted = scene(question.doc);
   openMarginThreads([thread]);
-  expect(mounted.margin.querySelector(".margin-turns-disclose")).toBeNull();
+  const disclose = mounted.margin.querySelector<HTMLAnchorElement>(".margin-turns-disclose")!;
+  expect(disclose.textContent).toBe("Show 2 hidden turns");
+  expect(mounted.margin.querySelectorAll(".margin-turn")).toHaveLength(2);
+  disclose.click();
   expect(mounted.margin.querySelectorAll(".margin-turn")).toHaveLength(4);
   expect(mounted.margin.querySelectorAll(".margin-turn.is-branch")).toHaveLength(2);
+  expect(mounted.margin.querySelector(".margin-turns-disclose")?.textContent).toBe("Hide 2 earlier turns");
+  (mounted.margin.querySelector(".margin-turns-disclose") as HTMLAnchorElement).click();
+  expect(mounted.margin.querySelectorAll(".margin-turn")).toHaveLength(2);
 
   openMarginThreads([question.handle]);
   expect(mounted.margin.textContent).toContain("Ship now or wait?");

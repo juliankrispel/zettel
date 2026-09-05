@@ -3583,14 +3583,14 @@ body.is-resizing-left-pane #contents-toggle { transition: none; }
   pointer-events: none;
   transform: translate3d(-100%, 0, 0);
   transition:
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s linear 240ms;
+    transform 220ms cubic-bezier(.2, .8, .2, 1),
+    visibility 0s linear 220ms;
 }
 body.is-left-open #left-pane {
   visibility: visible;
   pointer-events: auto;
   transform: translate3d(0, 0, 0);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+  transition: transform 220ms cubic-bezier(.2, .8, .2, 1), visibility 0s;
 }
 /* The left pane's reservation is declared with the right one, above, so the two are one piece of
    arithmetic rather than two rules that have to agree. */

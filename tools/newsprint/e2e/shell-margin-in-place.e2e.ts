@@ -149,7 +149,25 @@ test("one anchored column fans out in place, keeps testimony in its footer, and 
     let card = margin.locator(`.margin-card[data-thread="${openThread}"]`);
     card = margin.locator(`.margin-card[data-thread="${openThread}"]`);
     await expect(card.locator("button")).toHaveCount(0);
+    await expect(card.locator(".margin-turn")).toHaveCount(2);
+    const history = card.locator(".margin-turns-disclose");
+    await expect(history).toHaveText("Show 3 hidden turns");
+    await page.evaluate(() => { (window as typeof window & { __marginMotion: unknown[] }).__marginMotion = []; });
+    await history.click();
+    if (process.env["ZETTEL_PAPER_RECEIPTS"] === "1") {
+      await page.evaluate(() => {
+        for (const animation of document.getAnimations()) {
+          animation.pause();
+          animation.currentTime = Number(animation.effect?.getTiming().duration ?? 0) / 2;
+        }
+      });
+      await page.screenshot({ path: "/private/tmp/margin-thread-history-motion-mid.png", fullPage: true });
+      await page.evaluate(() => { for (const animation of document.getAnimations()) animation.finish(); });
+    }
     await expect(card.locator(".margin-turn")).toHaveCount(5);
+    expect(await page.evaluate(() => (window as typeof window & { __marginMotion: { duration: number }[] }).__marginMotion
+      .map(({ duration }) => duration))).toEqual(expect.arrayContaining([140, 220]));
+    await expect(history).toHaveText("Hide 3 earlier turns");
     await expect(card.locator(".margin-time").first()).toHaveText("time unclaimed");
     await expect(card.locator(".margin-time").nth(1)).not.toHaveText("time unclaimed");
     expect(await styles(card, ["padding-top", "padding-right", "padding-bottom", "padding-left", "row-gap"]))

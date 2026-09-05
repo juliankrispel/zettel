@@ -573,6 +573,7 @@ const mountMargin = (
   const doc = marginHost.ownerDocument;
   const proposalStyle = suggestionStyles(doc);
   const originalOpen = new Set<string>();
+  const expandedThreads = new Set<string>();
   const proposalParents = new Map<string, string>();
   const state: MarginState = {
     openThread: null,
@@ -890,6 +891,7 @@ const mountMargin = (
 
   const renderReplyForm = (thread: Thread): HTMLFormElement => {
     const form = make(doc, "form", "margin-reply-form");
+    form.dataset["marginMotionKey"] = `reply:${thread.handle}`;
     const input = make(doc, "textarea", "margin-reply-input");
     input.rows = 1;
     input.placeholder = "Reply…";
@@ -952,11 +954,36 @@ const mountMargin = (
     card.append(head);
 
     const rows = turnsFor(thread);
+    const suggestionReplies = new Set(currentThreads.flatMap((suggestion) =>
+      proposalParents.get(suggestion.handle) === thread.handle && suggestion.proposal?.conversation?.reply !== undefined
+        ? [suggestion.proposal.conversation.reply] : []));
+    const contracted = new Set([0, rows.length - 1]);
+    rows.forEach((row, index) => { if (row.reply !== null && suggestionReplies.has(row.reply.handle)) contracted.add(index); });
+    const hidden = Math.max(0, rows.length - contracted.size);
+    const expanded = expandedThreads.has(thread.handle);
     const threadBody = make(doc, "div", "margin-turns");
     let branch: HTMLElement | null = null;
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
+      if (index === 1 && hidden > 0) {
+        const disclose = textAction(doc, "margin-turns-disclose", expanded
+          ? `Hide ${hidden} earlier ${hidden === 1 ? "turn" : "turns"}`
+          : `Show ${hidden} hidden ${hidden === 1 ? "turn" : "turns"}`);
+        disclose.dataset["marginMotionKey"] = `history:${thread.handle}`;
+        disclose.dataset["threadHistory"] = thread.handle;
+        disclose.addEventListener("click", () => animateMarginChange(marginHost, () => {
+          if (expanded) expandedThreads.delete(thread.handle);
+          else expandedThreads.add(thread.handle);
+          paint();
+          [...marginHost.querySelectorAll<HTMLElement>("[data-thread-history]")]
+            .find((node) => node.dataset["threadHistory"] === thread.handle)?.focus({ preventScroll: true });
+        }));
+        threadBody.append(disclose);
+        branch = null;
+      }
+      if (!expanded && !contracted.has(index)) continue;
       const time = row.reply === null ? undefined : claims.byId.get(idKey(parsePositionId(row.reply.handle)))?.time;
       const turn = renderTurn(doc, thread, row, editor.agent, time, now);
+      turn.dataset["marginMotionKey"] = `turn:${row.reply?.handle ?? `${thread.handle}:opening`}`;
       if (row === rows[0]) turn.classList.add("is-first");
       for (const suggestion of currentThreads) {
         if (proposalParents.get(suggestion.handle) === thread.handle && suggestion.proposal?.conversation?.reply === row.reply?.handle) {

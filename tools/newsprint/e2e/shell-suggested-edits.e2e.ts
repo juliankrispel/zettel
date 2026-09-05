@@ -91,7 +91,7 @@ const openThread = async (page: Page, handle: string): Promise<void> => {
   await row.click();
 };
 
-test("the entire conversation reviews clean proposals in place through one dispatch door", async ({ page }) => {
+test("a contracted conversation reviews clean proposals in place through one dispatch door", async ({ page }) => {
   const session = await startSession({ prefix: "shell-suggestion-review-", seat: "prompt" });
   try {
     await watchMotion(page);
@@ -114,10 +114,10 @@ test("the entire conversation reviews clean proposals in place through one dispa
       "Dann würde ich den Punkt als Bestätigungsfrage formulieren:", opened.handle, target);
     const card = page.locator(".margin-card");
     const suggestion = card.locator(`[data-shell-suggestion-card="${first}"]`);
-    await expect(card.locator(".margin-turn")).toHaveCount(4);
+    await expect(card.locator(".margin-turn")).toHaveCount(2);
     await expect(page.locator(".margin-row")).toHaveCount(1);
     await expect(suggestion.locator(".suggestion-proposed")).toHaveText(after);
-    await expect(card.locator(".margin-turns-disclose")).toHaveCount(0);
+    await expect(card.locator(".margin-turns-disclose")).toHaveText("Show 2 hidden turns");
     await expect(page.locator("#editor .suggestion-door")).toHaveText("1 suggested edit · in the conversation →");
     expect(await page.locator("#editor").innerText()).toContain(before);
     expect(await page.locator("#editor").innerText()).not.toContain("HTTPS ist im Browser");
@@ -154,7 +154,7 @@ test("the entire conversation reviews clean proposals in place through one dispa
     expect(doorOf(session.rec, await newTxn(session.rec, beforeAccept))).toBe("editor/dispatch");
     await expect(page.locator("#editor")).toContainText(after);
     const second = seedSuggestion(session.rec, session.home, "archivist/claude", block.key, "A second proposed account.", "An alternative.", opened.handle);
-    await expect(card.locator(".margin-turn")).toHaveCount(5);
+    await expect(card.locator(".margin-turn")).toHaveCount(3);
     const next = card.locator(`[data-shell-suggestion-card="${second}"]`);
     await expect(next.getByRole("button", { name: "Reject", exact: true })).toBeVisible();
     await expect(card).toHaveAttribute("data-thread", opened.handle);
@@ -170,7 +170,7 @@ test("the entire conversation reviews clean proposals in place through one dispa
     await page.reload();
     await waitUntilReady(page);
     await openThread(page, opened.handle);
-    await expect(page.locator(".margin-card .margin-turn")).toHaveCount(5);
+    await expect(page.locator(".margin-card .margin-turn")).toHaveCount(3);
     await expect(page.locator(".suggestion-decision")).toHaveCount(2);
     await page.locator(".suggestion-original summary", { hasText: "View suggestion" }).click();
     await expect(page.locator(".suggestion-original[open]")).toContainText("A second proposed account.");

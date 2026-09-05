@@ -391,6 +391,18 @@ let documentsRead = 0;
 // Quick Find was asked for (⌘P) this open. Reset on close; see `openDocuments`.
 let documentsFind = false;
 
+const animateShelfChange = (change: () => void): void => {
+  const measure = document.querySelector<HTMLElement>(".measure");
+  const before = measure?.getBoundingClientRect();
+  change();
+  if (measure === null || before === undefined
+    || matchMedia("(prefers-reduced-motion: reduce)").matches || typeof measure.animate !== "function") return;
+  const after = measure.getBoundingClientRect();
+  const x = before.left - after.left;
+  if (x !== 0) measure.animate([{ transform: `translateX(${x}px)` }, { transform: "translateX(0)" }],
+    { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+};
+
 const paintDocuments = (): void => {
   const leftEl = document.getElementById("left-pane");
   const trigger = document.getElementById("shelf-link");
@@ -426,7 +438,7 @@ function closeDocuments(): void {
   if (!documentsOpen) return;
   documentsOpen = false;
   documentsFind = false;
-  paintDocuments();
+  animateShelfChange(paintDocuments);
   const target = documentsReturnFocus;
   documentsReturnFocus = null;
   if (target?.isConnected) {
@@ -464,7 +476,7 @@ const openDocuments = (find = false): void => {
   shelfArrangementError = undefined;
   shelfStateError = undefined;
   shelfLoading = true;
-  paintDocuments();
+  animateShelfChange(paintDocuments);
   const leftEl = document.getElementById("left-pane");
   if (leftEl !== null && find) focusDocumentsQuery(documentsPaneHost(leftEl));
   void readShelf(++documentsRead);

@@ -189,7 +189,7 @@ test("clean comparison and Original disclosure share the card, and reading write
   scene.editor.destroy();
 });
 
-test("new suggestions join their actual replies in the entire conversation, and a removed parent falls back to its own card", () => {
+test("new suggestions stay visible in a contracted conversation, and a removed parent falls back to its own card", () => {
   const base = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "the quick brown fox"));
   const alloc = createAllocator("julian", 100);
   const opened = buildComment(base, "julian", alloc, 1, 20);
@@ -203,8 +203,8 @@ test("new suggestions join their actual replies in the entire conversation, and 
   const scene = mount(current);
   openMarginThreads([first.handle, opened.handle]);
   expect(scene.host.querySelectorAll(".margin-card")).toHaveLength(1);
-  expect(scene.host.querySelectorAll(".margin-turn")).toHaveLength(5);
-  expect(scene.host.textContent).not.toMatch(/hidden turn/);
+  expect(scene.host.querySelectorAll(".margin-turn")).toHaveLength(2);
+  expect(scene.host.querySelector(".margin-turns-disclose")?.textContent).toBe("Show 3 hidden turns");
   expect(scene.host.querySelector(".suggestion-card")?.closest(".margin-turn")?.textContent).toContain("First proposal");
   scene.host.querySelector<HTMLButtonElement>('[data-toolbar-treatment="accept"]')!.click();
   const second = buildSuggestion(scene.editor.doc, "bot2", createAllocator("bot2", 200), 1, 19,
@@ -213,7 +213,8 @@ test("new suggestions join their actual replies in the entire conversation, and 
   openMarginThreads([second.handle]);
   expect(scene.host.querySelectorAll(".margin-card")).toHaveLength(1);
   expect(scene.host.querySelectorAll(".suggestion-card")).toHaveLength(2);
-  expect(scene.host.querySelectorAll(".margin-turn")).toHaveLength(6);
+  expect(scene.host.querySelectorAll(".margin-turn")).toHaveLength(3);
+  expect(scene.host.querySelector(".margin-turns-disclose")?.textContent).toBe("Show 3 hidden turns");
   expect(scene.host.querySelectorAll('[data-toolbar-treatment="accept"]')).toHaveLength(1);
   scene.editor.applyExternal(buildRetractThread(scene.editor.doc, "julian", alloc, opened.handle));
   openMarginThreads([second.handle]);

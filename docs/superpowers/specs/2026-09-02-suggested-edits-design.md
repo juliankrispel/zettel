@@ -358,7 +358,9 @@ Red first, every gate; mutation-checked where a gate could be decorative.
 
 Approved Paper boards: “Suggestions — one conversation” and “Suggestions — compare and decide”
 in [Colophon quiet](https://app.paper.design/file/01M1H5JTKT3YEC5R8T89RARZ4D/1-0).
-The subsequent ruling is explicit: an open card shows **every turn**, with no hidden-turn fold.
+Amended after live use: a long card opens contracted to its first and latest turns, plus any turn
+that carries a suggestion. A quiet disclosure reveals the hidden turns and can contract them again.
+The suggestion remains in the conversation without making its whole history permanently tall.
 
 The separate document-side suggestion card, active-proposal selection and Next/Skip queue are
 retired. Pending proposal-owned insertions are hidden by view decorations; deletions keep their
@@ -392,5 +394,7 @@ comparison metadata retain their attributed decision receipt.
 Motion preserves place and explains causality: disclosures reveal in 140ms, decision state changes
 in 180ms, and anchored rows reflow in 220ms with `cubic-bezier(.2,.8,.2,1)`. Thread cards unfold at
 their collapsed row; cluster headings remain fixed while members and later rows move to their new
-seats. Accepting a suggestion briefly tints the changed passage for 600ms. Reduced-motion readers
-get instant state changes with focus and the destination tint preserved.
+seats. Contracted histories use the same reveal and reflow timings. The shelf drawer and reading
+measure move together over 220ms without animating layout. Accepting a suggestion briefly tints the
+changed passage for 600ms. Reduced-motion readers get instant state changes with focus and the
+destination tint preserved.
