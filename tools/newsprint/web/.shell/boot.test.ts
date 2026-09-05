@@ -153,6 +153,7 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
   stream.emit("open");
   expect(document.getElementById("connection")?.dataset["state"]).toBe("connected");
 
+  const beforeCommit = Date.now();
   const id = session!.alloc!.alloc(1)[0]!;
   mounted.callbacks!.onCommit(
     tx({ agent: "cc/shell", origin: "test" }, spliceAt(shell!.client.doc, 0, 0, [text(id, "x")])),
@@ -161,6 +162,11 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
   await vi.waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]!.url).toMatch(/^https:\/\/example\.test\/notes\/demo\/txn\?name=cc%2Fshell\./);
   expect(JSON.parse(posts[0]!.body)).toMatchObject({ agent: "cc/shell", meta: { door: "editor/dispatch" } });
+  const claimedTime = JSON.parse(posts[0]!.body).meta.time;
+  expect(claimedTime).toBeGreaterThanOrEqual(beforeCommit);
+  expect(claimedTime).toBeLessThanOrEqual(Date.now());
+  expect(JSON.parse(shell!.client.files().at(-1)!.json).meta.time).toBe(claimedTime);
+  shell!.destroy();
 });
 
 test("cold boot paints the route's record name while its only blocking read is still pending", async () => {
