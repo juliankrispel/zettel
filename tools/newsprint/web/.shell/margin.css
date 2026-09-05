@@ -5,6 +5,10 @@
 }
 
 #margin {
+  --motion-reveal: 140ms;
+  --motion-state: 180ms;
+  --motion-reflow: 220ms;
+  --motion-ease: cubic-bezier(.2, .8, .2, 1);
   width: var(--measure-margin);
   align-self: start;
   color: var(--ink);
@@ -468,6 +472,27 @@
 .margin-reply-form > .margin-form-actions { display: none; }
 .margin-reply-form:focus-within > .margin-form-actions { display: flex; }
 
+@media (prefers-reduced-motion: no-preference) {
+  .margin-footer,
+  .suggestion-original { interpolate-size: allow-keywords; }
+
+  .margin-footer::details-content,
+  .suggestion-original::details-content {
+    block-size: 0;
+    overflow-y: clip;
+    opacity: 0;
+    transition: block-size var(--motion-reveal) var(--motion-ease), opacity var(--motion-reveal) var(--motion-ease), content-visibility var(--motion-reveal) allow-discrete;
+  }
+
+  .margin-footer[open]::details-content,
+  .suggestion-original[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+
+  .margin-reply-input { transition: height var(--motion-reveal) var(--motion-ease); }
+}
+
 @media (max-width: 900px) {
   #document-region {
     grid-template-columns: minmax(0, var(--measure-doc));
@@ -480,9 +505,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .margin-anchored-field.is-positioned > .margin-row-holder {
-    transition: none;
-  }
+  .margin-anchored-field.is-positioned > .margin-row-holder,
+  .margin-footer::details-content,
+  .suggestion-original::details-content,
+  .margin-reply-input { transition: none; }
 }
 
 #margin .working-spinner {

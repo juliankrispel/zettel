@@ -44,11 +44,14 @@ export const paintSuggestionDoors = (editor: Editor, host: HTMLElement, threads:
 export const renderSuggestion = (
   editor: Editor, doc: Document, thread: Thread, versions: { original: string; proposed: string }, alloc: Allocator,
   originalOpen: Set<string>, onRefusal: (reason?: string) => void,
+  decide: (thread: Thread, verb: "accept" | "reject", commit: () => void) => void,
 ): HTMLElement => {
   const proposal = thread.proposal!;
   const card = doc.createElement("section");
   card.className = "suggestion-card";
   card.dataset["shellSuggestionCard"] = thread.handle;
+  card.dataset["marginMotionKey"] = `suggestion:${thread.handle}:${proposal.status}`;
+  card.dataset["marginMotionState"] = "";
   card.setAttribute("aria-label", "Suggested edit");
   if (proposal.status !== "open") {
     const receipt = doc.createElement("p");
@@ -115,7 +118,7 @@ export const renderSuggestion = (
         const txn = (verb === "accept" ? buildAccept : buildReject)(editor.doc, editor.agent, alloc, thread.handle);
         const blocked = blockedDeletes(editor.doc, txn);
         if (blocked.length > 0) throw new Error(blockedDeleteRefusal(blocked, verb));
-        editor.dispatchRoot(txn.ops);
+        decide(thread, verb, () => editor.dispatchRoot(txn.ops));
         onRefusal();
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

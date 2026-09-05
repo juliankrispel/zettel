@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startSession, txnNames, zettel, type Session } from "./harness.ts";
@@ -30,9 +30,21 @@ const styles = (node: Locator, properties: string[], pseudo?: string) => node.ev
 
 const y = (node: Locator): Promise<number> => node.evaluate((node) => node.getBoundingClientRect().top + scrollY);
 
+const watchMotion = (page: Page): Promise<void> => page.addInitScript(() => {
+  const animate = Element.prototype.animate;
+  const win = window as typeof window & { __marginMotion: { key: string | null; duration: number }[] };
+  win.__marginMotion = [];
+  Element.prototype.animate = function (frames, options) {
+    const duration = typeof options === "number" ? options : Number(options?.duration ?? 0);
+    win.__marginMotion.push({ key: this.getAttribute("data-margin-motion-key"), duration });
+    return animate.call(this, frames, options);
+  };
+});
+
 test("one anchored column fans out in place, keeps testimony in its footer, and resolves every dress value", async ({ page }) => {
   const session = await startSession({ prefix: "margin-in-place-", seat: "agent" });
   try {
+    await watchMotion(page);
     run(session, session.seat, "append", session.rec, [
       "# The margin, in place",
       "Threads live beside the passages they are about. The page remains the one scroller.",
@@ -100,7 +112,21 @@ test("one anchored column fans out in place, keeps testimony in its footer, and 
     const clusterTop = await y(cluster);
     await cluster.scrollIntoViewIfNeeded();
     const beforeScroll = await page.evaluate(() => scrollY);
+    await page.evaluate(() => { (window as typeof window & { __marginMotion: unknown[] }).__marginMotion = []; });
     await cluster.click();
+    expect(await page.evaluate(() => (window as typeof window & { __marginMotion: { duration: number }[] }).__marginMotion
+      .map(({ duration }) => duration))).toEqual(expect.arrayContaining([140, 220]));
+    if (process.env["ZETTEL_PAPER_RECEIPTS"] === "1") {
+      await page.evaluate(() => {
+        for (const animation of document.getAnimations()) {
+          const duration = Number(animation.effect?.getTiming().duration ?? 0);
+          animation.pause();
+          animation.currentTime = duration / 2;
+        }
+      });
+      await page.screenshot({ path: "/private/tmp/margin-cluster-motion-mid.png", fullPage: true });
+      await page.evaluate(() => { for (const animation of document.getAnimations()) animation.finish(); });
+    }
     await expect(cluster).toHaveAttribute("aria-expanded", "true");
     await expect(row(first)).toBeVisible();
     await expect(row(second)).toBeVisible();

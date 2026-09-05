@@ -72,6 +72,16 @@ const newTxn = async (record: string, before: ReadonlySet<string>): Promise<stri
 const doorOf = (record: string, name: string): unknown =>
   (JSON.parse(readFileSync(join(record, "txns", name), "utf8")) as { meta?: { door?: unknown } }).meta?.door;
 
+const watchMotion = (page: Page): Promise<void> => page.addInitScript(() => {
+  const animate = Element.prototype.animate;
+  const win = window as typeof window & { __suggestionMotion: number[] };
+  win.__suggestionMotion = [];
+  Element.prototype.animate = function (frames, options) {
+    win.__suggestionMotion.push(typeof options === "number" ? options : Number(options?.duration ?? 0));
+    return animate.call(this, frames, options);
+  };
+});
+
 const openThread = async (page: Page, handle: string): Promise<void> => {
   const row = page.locator(`.margin-row[data-thread="${handle}"]`);
   await expect(row).toHaveCount(1);
@@ -84,6 +94,7 @@ const openThread = async (page: Page, handle: string): Promise<void> => {
 test("the entire conversation reviews clean proposals in place through one dispatch door", async ({ page }) => {
   const session = await startSession({ prefix: "shell-suggestion-review-", seat: "prompt" });
   try {
+    await watchMotion(page);
     const before = "TLS erzwingen, falls intern noch über HTTP zugegriffen wird.";
     const after = "HTTPS ist im Browser sichtbar — vermutlich TLS-Terminierung per Reverse-Proxy vor Odoo. Kurz bei der IT bestätigen: Ist Odoos eigener Port (meist 8069) auch noch direkt über HTTP erreichbar, oder läuft aller Zugriff zwingend über den Proxy?";
     expect(zettel(["append", "--agent", session.seat, session.rec, before], session.home).status).toBe(0);
@@ -117,6 +128,7 @@ test("the entire conversation reviews clean proposals in place through one dispa
     await expect(suggestion.locator(".suggestion-original p")).toHaveText(before);
     await page.mouse.move(500, 100);
     await receipt(page, "conversation-compare.png");
+    if (process.env["ZETTEL_PAPER_RECEIPTS"] === "1") await page.waitForTimeout(220);
     await receipt(card, "conversation-card.png");
     expect(txnNames(session.rec)).toHaveLength(count);
     const measured = await suggestion.evaluate((node) => {
@@ -133,7 +145,11 @@ test("the entire conversation reviews clean proposals in place through one dispa
     await page.keyboard.press("Tab");
     await expect(suggestion.getByRole("button", { name: "Accept", exact: true })).toBeFocused();
     const beforeAccept = new Set(txnNames(session.rec));
+    await page.evaluate(() => { (window as typeof window & { __suggestionMotion: number[] }).__suggestionMotion = []; });
     await suggestion.getByRole("button", { name: "Accept", exact: true }).click();
+    expect(await page.evaluate(() => (window as typeof window & { __suggestionMotion: number[] }).__suggestionMotion))
+      .toEqual(expect.arrayContaining([180, 600]));
+    await receipt(page, "conversation-accepted-motion.png");
     await expect(suggestion.locator(".suggestion-decision")).toHaveText(`Accepted by ${session.seat}`);
     expect(doorOf(session.rec, await newTxn(session.rec, beforeAccept))).toBe("editor/dispatch");
     await expect(page.locator("#editor")).toContainText(after);

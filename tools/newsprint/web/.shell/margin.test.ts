@@ -19,8 +19,12 @@ import type { EditorMountSession } from "../editor-mount.ts";
 import { resetSurfaceRegistry } from "../surfaces.ts";
 import { classFor } from "../thread-class.ts";
 import {
+  animateMarginChange,
   bindMarginClaims,
   clusterMarginRows,
+  MARGIN_REFLOW_MS,
+  MARGIN_REVEAL_MS,
+  MARGIN_STATE_MS,
   marginCommentCallback,
   openMarginThreads,
   positionMarginAnchors,
@@ -39,6 +43,48 @@ const BASE = doc(
   marker(pid("seed", 0), "paragraph"),
   text(pid("seed", 1), "Alpha passage. Beta passage. Gamma passage. Delta passage. Epsilon passage."),
 );
+
+test("margin motion reveals new content and moves stable rows from their previous seats", () => {
+  const host = document.createElement("aside");
+  const old = document.createElement("div");
+  old.dataset["marginMotionKey"] = "stable";
+  old.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 34 } as DOMRect);
+  host.append(old);
+  const moved = document.createElement("div");
+  moved.dataset["marginMotionKey"] = "stable";
+  moved.getBoundingClientRect = () => ({ left: 10, top: 80, width: 100, height: 34 } as DOMRect);
+  const entered = document.createElement("div");
+  entered.dataset["marginMotionKey"] = "new";
+  entered.getBoundingClientRect = () => ({ left: 10, top: 40, width: 100, height: 34 } as DOMRect);
+  const state = document.createElement("div");
+  state.dataset["marginMotionKey"] = "state";
+  state.dataset["marginMotionState"] = "";
+  state.getBoundingClientRect = () => ({ left: 10, top: 120, width: 100, height: 34 } as DOMRect);
+  const movedAnimation = vi.fn();
+  const enteredAnimation = vi.fn();
+  const stateAnimation = vi.fn();
+  moved.animate = movedAnimation;
+  entered.animate = enteredAnimation;
+  state.animate = stateAnimation;
+
+  animateMarginChange(host, () => host.replaceChildren(moved, entered, state), false);
+
+  expect(movedAnimation).toHaveBeenCalledWith(
+    [{ transform: "translate(0px, -60px)" }, { transform: "translate(0, 0)" }],
+    { duration: MARGIN_REFLOW_MS, easing: "cubic-bezier(.2,.8,.2,1)" },
+  );
+  expect(enteredAnimation).toHaveBeenCalledWith(
+    [{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "translateY(0)" }],
+    { duration: MARGIN_REVEAL_MS, easing: "cubic-bezier(.2,.8,.2,1)" },
+  );
+  expect(stateAnimation).toHaveBeenCalledWith(
+    [{ opacity: 0 }, { opacity: 1 }],
+    { duration: MARGIN_STATE_MS, easing: "cubic-bezier(.2,.8,.2,1)" },
+  );
+  movedAnimation.mockClear();
+  animateMarginChange(host, () => undefined, true);
+  expect(movedAnimation).not.toHaveBeenCalled();
+});
 
 beforeAll(() => registerCommentIsland());
 beforeEach(() => history.replaceState({}, "", "/r/?as=reader"));

@@ -386,3 +386,11 @@ View change / View suggestion after a decision. This is a historical display, ne
 for replay or acceptance; the decision still deletes only the named atoms. Pending previews
 continue to reflect live named atoms and later human edits. Legacy proposals without this
 comparison metadata retain their attributed decision receipt.
+
+### Motion law
+
+Motion preserves place and explains causality: disclosures reveal in 140ms, decision state changes
+in 180ms, and anchored rows reflow in 220ms with `cubic-bezier(.2,.8,.2,1)`. Thread cards unfold at
+their collapsed row; cluster headings remain fixed while members and later rows move to their new
+seats. Accepting a suggestion briefly tints the changed passage for 600ms. Reduced-motion readers
+get instant state changes with focus and the destination tint preserved.

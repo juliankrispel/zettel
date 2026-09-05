@@ -78,9 +78,42 @@ interface PickedMention {
 
 const MARGIN_ROW_GAP = 9;
 export const MARGIN_COLLISION_TOLERANCE = 12;
+export const MARGIN_REVEAL_MS = 140;
+export const MARGIN_STATE_MS = 180;
+export const MARGIN_REFLOW_MS = 220;
+const MARGIN_MOTION_EASE = "cubic-bezier(.2,.8,.2,1)";
 const ASSOCIATED_ANCHOR = "is-margin-associated";
 const ASSOCIATED_CARD = "is-anchor-associated";
 let liveMargin: LiveMargin | null = null;
+
+const reducedMotion = (doc: Document): boolean =>
+  doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+
+export const animateMarginChange = (host: HTMLElement, change: () => void, reduce = reducedMotion(host.ownerDocument)): void => {
+  const before = new Map<string, DOMRect>();
+  if (!reduce) for (const node of host.querySelectorAll<HTMLElement>("[data-margin-motion-key]")) {
+    const rect = node.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) before.set(node.dataset["marginMotionKey"]!, rect);
+  }
+  change();
+  if (reduce) return;
+  for (const node of host.querySelectorAll<HTMLElement>("[data-margin-motion-key]")) {
+    const rect = node.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0 || typeof node.animate !== "function") continue;
+    const previous = before.get(node.dataset["marginMotionKey"]!);
+    if (previous === undefined) {
+      if (node.hasAttribute("data-margin-motion-state")) {
+        node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MARGIN_STATE_MS, easing: MARGIN_MOTION_EASE });
+      } else node.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "translateY(0)" }],
+        { duration: MARGIN_REVEAL_MS, easing: MARGIN_MOTION_EASE });
+      continue;
+    }
+    const x = previous.left - rect.left;
+    const y = previous.top - rect.top;
+    if (x !== 0 || y !== 0) node.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "translate(0, 0)" }],
+      { duration: MARGIN_REFLOW_MS, easing: MARGIN_MOTION_EASE });
+  }
+};
 
 export const bindMarginClaims = (files: () => readonly { readonly json: string }[]): void => {
   liveMargin?.claims(files);
@@ -633,6 +666,22 @@ const mountMargin = (
 
   const dispatch = (ops: readonly Op[]): void => editor.dispatchRoot(ops);
 
+  const decideSuggestion = (thread: Thread, verb: "accept" | "reject", commit: () => void): void => {
+    const block = thread.anchor === null ? null : editor.blockHandleAt(thread.anchor.from);
+    animateMarginChange(marginHost, commit);
+    if (verb !== "accept" || block === null) return;
+    const target = doc.getElementById(block);
+    if (!(target instanceof HTMLElement)) return;
+    if (reducedMotion(doc) || typeof target.animate !== "function") {
+      target.classList.add("suggestion-landed");
+      doc.defaultView?.setTimeout(() => target.classList.remove("suggestion-landed"), 600);
+      return;
+    }
+    const background = doc.defaultView?.getComputedStyle(target).backgroundColor ?? "transparent";
+    target.animate([{ backgroundColor: "rgba(241, 188, 38, 0.22)" }, { backgroundColor: background }],
+      { duration: 600, easing: MARGIN_MOTION_EASE });
+  };
+
   const attachMentionMenu = (
     form: HTMLFormElement,
     input: HTMLTextAreaElement,
@@ -872,6 +921,7 @@ const mountMargin = (
   const renderCard = (thread: Thread): HTMLElement => {
     const card = make(doc, "article", "margin-card");
     card.dataset["thread"] = thread.handle;
+    card.dataset["marginMotionKey"] = `card:${thread.handle}`;
     card.dataset["auditRow"] = "32";
     card.tabIndex = -1;
     let hovered = false;
@@ -910,7 +960,7 @@ const mountMargin = (
       if (row === rows[0]) turn.classList.add("is-first");
       for (const suggestion of currentThreads) {
         if (proposalParents.get(suggestion.handle) === thread.handle && suggestion.proposal?.conversation?.reply === row.reply?.handle) {
-          turn.append(renderSuggestion(editor, doc, suggestion, currentVersions.get(suggestion.handle)!, alloc, originalOpen, callbacks.onRefusal));
+          turn.append(renderSuggestion(editor, doc, suggestion, currentVersions.get(suggestion.handle)!, alloc, originalOpen, callbacks.onRefusal, decideSuggestion));
         }
       }
       if (row.depth === 1) {
@@ -927,7 +977,7 @@ const mountMargin = (
     }
     if (rows.length > 0) card.append(threadBody);
     if (thread.proposal !== undefined) {
-      const proposal = renderSuggestion(editor, doc, thread, currentVersions.get(thread.handle)!, alloc, originalOpen, callbacks.onRefusal);
+      const proposal = renderSuggestion(editor, doc, thread, currentVersions.get(thread.handle)!, alloc, originalOpen, callbacks.onRefusal, decideSuggestion);
       if (rows.length === 0) {
         const identity = parsePositionId(thread.handle);
         const opening = make(doc, "div", "margin-turn");
@@ -978,44 +1028,50 @@ const mountMargin = (
     );
     open.setAttribute("aria-expanded", String(state.openThread === thread.handle));
     open.addEventListener("click", () => {
-      state.footerOpen ||= open.closest("details")?.open === true;
-      const closing = state.openThread === thread.handle;
-      state.openThread = closing ? null : thread.handle;
-      if (!closing) nextFocus = "thread";
-      paint();
+      animateMarginChange(marginHost, () => {
+        state.footerOpen ||= open.closest("details")?.open === true;
+        const closing = state.openThread === thread.handle;
+        state.openThread = closing ? null : thread.handle;
+        if (!closing) nextFocus = "thread";
+        paint();
+      });
     });
     return open;
   };
 
   const fanOut = (handles: readonly string[]): void => {
-    const members = new Set(handles);
-    for (const group of groups.values()) {
-      if (group.threads.some((thread) => members.has(thread.handle))) {
-        for (const thread of group.threads) members.add(thread.handle);
+    animateMarginChange(marginHost, () => {
+      const members = new Set(handles);
+      for (const group of groups.values()) {
+        if (group.threads.some((thread) => members.has(thread.handle))) {
+          for (const thread of group.threads) members.add(thread.handle);
+        }
       }
-    }
-    const closing = [...members].every((handle) => state.fanned.has(handle));
-    for (const handle of members) {
-      if (closing) state.fanned.delete(handle);
-      else state.fanned.add(handle);
-    }
-    if (closing && state.openThread !== null && members.has(state.openThread)) state.openThread = null;
-    paint();
+      const closing = [...members].every((handle) => state.fanned.has(handle));
+      for (const handle of members) {
+        if (closing) state.fanned.delete(handle);
+        else state.fanned.add(handle);
+      }
+      if (closing && state.openThread !== null && members.has(state.openThread)) state.openThread = null;
+      paint();
+    });
   };
 
   const showThreads = (handles: readonly string[], arrive = true): void => {
     const unique = [...new Set(handles.map((handle) => proposalParents.get(handle) ?? handle))];
     if (unique.length > 1) fanOut(unique);
     else {
-      state.openThread = unique[0] ?? null;
-      for (const group of groups.values()) {
-        if (group.threads.some((thread) => thread.handle === state.openThread)) {
-          for (const thread of group.threads) state.fanned.add(thread.handle);
+      animateMarginChange(marginHost, () => {
+        state.openThread = unique[0] ?? null;
+        for (const group of groups.values()) {
+          if (group.threads.some((thread) => thread.handle === state.openThread)) {
+            for (const thread of group.threads) state.fanned.add(thread.handle);
+          }
         }
-      }
-      state.footerOpen ||= footerThreads.some((thread) => thread.handle === state.openThread);
-      if (arrive) nextFocus = "thread";
-      paint();
+        state.footerOpen ||= footerThreads.some((thread) => thread.handle === state.openThread);
+        if (arrive) nextFocus = "thread";
+        paint();
+      });
     }
     if (arrive) {
       const anchor = unique.flatMap((handle) => [...anchorsFor(handle)])[0];
@@ -1049,6 +1105,7 @@ const mountMargin = (
 
   const renderThreadRow = (thread: Thread): HTMLElement => {
     const holder = make(doc, "div", "margin-row-holder");
+    holder.dataset["marginMotionKey"] = `thread:${thread.handle}`;
     holder.append(rowButton(thread));
     if (state.openThread === thread.handle) holder.append(renderCard(thread));
     return holder;
@@ -1056,6 +1113,7 @@ const mountMargin = (
 
   const cluster = (threads: readonly Thread[]): HTMLElement => {
     const holder = make(doc, "div", "margin-row-holder margin-cluster-holder");
+    holder.dataset["marginMotionKey"] = `cluster:${threads.map((thread) => thread.handle).sort().join("+")}`;
     const open = button(doc, "margin-cluster", "");
     const expanded = threads.every((thread) => state.fanned.has(thread.handle))
       || threads.some((thread) => thread.handle === state.openThread);

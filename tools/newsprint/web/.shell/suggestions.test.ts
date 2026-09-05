@@ -73,6 +73,7 @@ test("a stale decision control re-reads the current doc and reports the standing
   const stale = scene.host.querySelector<HTMLButtonElement>('[data-toolbar-treatment="accept"]')!;
 
   stale.click();
+  expect(document.querySelector("#editor .suggestion-landed")).not.toBeNull();
   stale.click();
 
   expect(scene.commits).toHaveBeenCalledOnce();

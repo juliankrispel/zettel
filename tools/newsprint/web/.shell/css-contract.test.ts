@@ -585,6 +585,13 @@ test("margin.css owns the two-column measure and one-meaning color roles", () =>
   expect(marginCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
 });
 
+test("margin motion keeps the Paper timings and an instant reduced-motion path", () => {
+  expect(rule("#margin", marginCss)).toMatch(/--motion-reveal:\s*140ms;.*--motion-state:\s*180ms;.*--motion-reflow:\s*220ms;.*--motion-ease:\s*cubic-bezier\(\.2, \.8, \.2, 1\)/s);
+  expect(marginCss).toMatch(/prefers-reduced-motion:\s*no-preference[\s\S]*\.suggestion-original::details-content[\s\S]*var\(--motion-reveal\) var\(--motion-ease\)/);
+  expect(marginCss).toMatch(/prefers-reduced-motion:\s*reduce[\s\S]*\.suggestion-original::details-content[\s\S]*transition:\s*none/);
+  expect(rule("#editor .suggestion-landed", suggestionsCss)).toContain("background-color: color-mix(in srgb, var(--highlight) 73%, transparent)");
+});
+
 test("minimap.css owns three token-only ink layers and conditional scrollbar replacement", () => {
   expect(minimapCss).toMatch(/html\.has-minimap[^}]*scrollbar-width:\s*none/s);
   expect(minimapCss).not.toMatch(/html(?:::-webkit-scrollbar|\s*\{)[^{]*\{[^}]*scrollbar-width:\s*none/s);

@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.84.1
+
+- Margin rows and clusters now reveal and reflow in place instead of jumping between layouts.
+  Conversation disclosures and reply fields use the same restrained motion timings. Accepting a
+  suggestion briefly marks the changed passage so the decision's destination is visible. Reduced
+  motion keeps state changes instant while retaining focus and the destination mark.
+
 ## 0.84.0
 
 - Open conversation cards show every turn. Suggestions appear with clean proposed wording,
