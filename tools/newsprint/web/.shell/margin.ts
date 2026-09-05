@@ -938,9 +938,11 @@ const mountMargin = (
     });
     const head = make(doc, "header", "margin-card-head");
     const quote = make(doc, "span", "margin-quote");
-    const currentText = currentVersions.get(thread.handle)!.original.trim();
+    const fullText = currentVersions.get(thread.handle)!.original.trim();
+    const currentText = oneLine(fullText);
     quote.textContent = thread.scope === "record" ? "to this document"
       : passageGone(thread) ? "the passage is gone" : currentText ? `on “${currentText}”` : "on this passage";
+    if (currentText !== fullText) quote.title = fullText;
     head.append(quote);
     if (!thread.resolved) {
       const resolve = textAction(doc, "margin-resolve", "Resolve");

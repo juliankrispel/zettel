@@ -577,7 +577,7 @@ test("margin.css owns the two-column measure and one-meaning color roles", () =>
   expect(rule(".margin-card", marginCss)).toMatch(/padding:\s*13px 15px.*border:\s*1px solid var\(--hairline\).*border-radius:\s*var\(--radius-sheet\).*background:\s*var\(--paper-raised\)/s);
   expect(rule(".margin-seat,\n#margin .mention", marginCss)).toMatch(/color:\s*var\(--identity\).*font-family:\s*var\(--font-address\)/s);
   expect(rule(".margin-waiting", marginCss)).toContain("color: var(--obligation)");
-  expect(rule(".margin-send,\n.margin-cancel,\n.margin-reply,\n.margin-resolve", marginCss))
+  expect(rule(".margin-send,\n.margin-cancel,\n.margin-reply,\n.margin-resolve,\n.margin-turns-disclose", marginCss))
     .toMatch(/border:\s*0.*background:\s*transparent.*color:\s*var\(--identity\)/s);
   expect(rule(".margin-grant-confirm button.margin-send", marginCss))
     .toMatch(/background:\s*var\(--action\).*color:\s*var\(--action-ink\)/s);

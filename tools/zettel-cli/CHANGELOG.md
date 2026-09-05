@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.84.3
+
+- Open margin conversations keep long passage labels compact, with the full text available on
+  hover. History disclosures now read as actions instead of unstyled body copy.
+
 ## 0.84.2
 
 - Long conversations are contracted by default again while keeping suggestion-bearing turns

@@ -924,6 +924,19 @@ test("open cards contract long histories by default and render existing question
   mounted.mounted.destroy();
 });
 
+test("open cards abbreviate long anchor text without losing the full passage", () => {
+  const passage = "A long passage should identify the conversation without becoming a paragraph of chrome above the conversation itself.";
+  const base = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), passage));
+  const threaded = addThread(base, createAllocator("cc/asker", 200), "anchored", [paragraph("First turn")], 1, passage.length + 1);
+  const mounted = scene(threaded.doc);
+  openMarginThreads([threaded.handle]);
+
+  const quote = mounted.margin.querySelector<HTMLElement>(".margin-quote")!;
+  expect(quote.textContent).toBe(`on “${passage.slice(0, 87)}…”`);
+  expect(quote.title).toBe(passage);
+  mounted.mounted.destroy();
+});
+
 test("compose, reply, resolve, and selection comment use one editor dispatch door and preserve refused drafts", () => {
   const mounted = scene(BASE, true);
   (mounted.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
