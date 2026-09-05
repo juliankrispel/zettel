@@ -12,6 +12,7 @@ import { createChangesLedger, createChangesView, type ChangeAct, type ChangesVie
 import { contentsEntries } from "../table-of-contents.ts";
 import { handleFromClassList } from "../thread-class.ts";
 import { openMarginThreads, positionMarginAnchors, type MarginAnchorFrame } from "./margin.ts";
+import { bindDismissible } from "./transient.js";
 
 type Target = {
   readonly element: HTMLElement;
@@ -137,6 +138,7 @@ export const mountMinimap = async (
   const changesView = createChangesView();
   const now = opts.now ?? Date.now;
   const marks = new Map<HTMLElement, readonly Target[]>();
+  let currentTargets: readonly Target[] = [];
   let currentChanges = changesView(changesLedger(arrivals, client.files(), client), ledger.readFiles, null);
   let frame = 0;
   let scrollFrame = 0;
@@ -144,8 +146,11 @@ export const mountMinimap = async (
 
   const closePanel = (): void => {
     panel.hidden = true;
+    panel.replaceChildren();
+    panel.style.removeProperty("--minimap-panel-top");
     doc.body.classList.remove("is-minimap-hover");
   };
+  const panelDismissal = bindDismissible(panel, closePanel, () => host.focus({ preventScroll: true }));
 
   const navigate = (target: Target): void => {
     target.element.scrollIntoView({ block: "center" });
@@ -154,7 +159,7 @@ export const mountMinimap = async (
     target.element.focus({ preventScroll: true });
   };
 
-  const showPanel = (targets: readonly Target[], at: number): void => {
+  const showPanel = (targets: readonly Target[], at: number, enter = false): void => {
     if (targets.length === 0) return;
     const groups = new Map<string, Target[]>();
     for (const target of targets) {
@@ -176,10 +181,40 @@ export const mountMinimap = async (
       }
       contents.push(title, list);
     }
-    panel.replaceChildren(...contents);
+    const scroller = make(doc, "div", "minimap-panel-scroll");
+    scroller.append(...contents);
+    const cues = make(doc, "div", "minimap-panel-cues");
+    const earlier = make(doc, "button", "minimap-panel-cue minimap-panel-earlier");
+    earlier.type = "button";
+    earlier.textContent = "↑ Earlier";
+    earlier.setAttribute("aria-label", "Show earlier sections");
+    const later = make(doc, "button", "minimap-panel-cue minimap-panel-later");
+    later.type = "button";
+    later.textContent = "Later ↓";
+    later.setAttribute("aria-label", "Show later sections");
+    const measureCues = (): void => {
+      const tolerance = 1;
+      const scrollable = scroller.scrollHeight > scroller.clientHeight + tolerance;
+      earlier.hidden = !scrollable || scroller.scrollTop <= tolerance;
+      later.hidden = !scrollable
+        || scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - tolerance;
+      cues.hidden = earlier.hidden && later.hidden;
+    };
+    const pageList = (direction: -1 | 1): void => {
+      scroller.scrollBy({ top: direction * scroller.clientHeight * 0.82, behavior: "auto" });
+      measureCues();
+    };
+    earlier.addEventListener("click", () => pageList(-1));
+    later.addEventListener("click", () => pageList(1));
+    scroller.addEventListener("scroll", measureCues, { passive: true });
+    cues.append(earlier, later);
+    panel.replaceChildren(scroller, cues);
     panel.hidden = false;
+    scroller.scrollTop = 0;
     panel.style.setProperty("--minimap-panel-top", `${Math.max(0, Math.min(at, rail.clientHeight - panel.offsetHeight))}px`);
     doc.body.classList.add("is-minimap-hover");
+    measureCues();
+    if (enter) panel.querySelector<HTMLElement>(".minimap-panel-target")?.focus({ preventScroll: true });
   };
 
   const buttonFor = (
@@ -248,6 +283,13 @@ export const mountMinimap = async (
   };
 
   const paint = (): void => {
+    const oldScroller = panel.querySelector<HTMLElement>(".minimap-panel-scroll");
+    const oldControls = [...panel.querySelectorAll<HTMLElement>("button")];
+    const panelState = panel.hidden ? null : {
+      at: Number.parseFloat(panel.style.getPropertyValue("--minimap-panel-top")) || 0,
+      scrollTop: oldScroller?.scrollTop ?? 0,
+      focus: oldControls.indexOf(doc.activeElement as HTMLElement),
+    };
     syncArrivals();
     currentChanges = changesView(changesLedger(arrivals, client.files(), client), ledger.readFiles, null);
     marks.clear();
@@ -272,6 +314,7 @@ export const mountMinimap = async (
       if (element === undefined) return [];
       return [{ element, label: entry.title, section: entry.title, kind: "heading", top: topOf(element)! }];
     });
+    const paintedTargets: Target[] = [...headingTargets];
 
     const ink = new Map<string, { element: HTMLElement; files: string[]; acts: ChangeAct[] }>();
     for (const act of currentChanges.acts) {
@@ -304,6 +347,7 @@ export const mountMinimap = async (
         top,
       });
     }
+    paintedTargets.push(...threadTargets);
     (opts.publishMargin ?? positionMarginAnchors)({
       threads: threadTargets.map(({ element, top }) => ({ handle: handleFromClassList(element.classList)!, top })),
       blocks: [...editor.querySelectorAll<HTMLElement>("[data-z][id]")].flatMap((element) => {
@@ -367,6 +411,7 @@ export const mountMinimap = async (
         top,
         files: item.files,
       };
+      paintedTargets.push(target);
       register(target);
       const button = buttonFor("minimap-mark minimap-tick", scale(top), label, [target]);
       button.style.setProperty("--minimap-tick-depth", String(Math.min(4, item.acts.length)));
@@ -380,7 +425,20 @@ export const mountMinimap = async (
       marks.set(button, sectionMarks.length === 0 ? targets : sectionMarks);
     }
 
+    currentTargets = paintedTargets.sort((a, b) => a.top - b.top);
+
     updateScrollbar();
+    if (panelState !== null) {
+      showPanel(currentTargets, panelState.at);
+      const scroller = panel.querySelector<HTMLElement>(".minimap-panel-scroll");
+      if (scroller !== null) {
+        scroller.scrollTop = panelState.scrollTop;
+        scroller.dispatchEvent(new Event("scroll"));
+      }
+      if (panelState.focus >= 0) {
+        [...panel.querySelectorAll<HTMLElement>("button")][panelState.focus]?.focus({ preventScroll: true });
+      }
+    }
   };
 
   const schedule = (): void => {
@@ -403,6 +461,13 @@ export const mountMinimap = async (
       : event.key === "ArrowUp" ? -40
         : event.key === "PageDown" ? win.innerHeight
           : event.key === "PageUp" ? -win.innerHeight : null;
+    if ((event.key === "Enter" || event.key === "ArrowRight") && event.target === host) {
+      if (currentTargets.length > 0) {
+        showPanel(currentTargets, rail.clientHeight * win.scrollY / documentHeight(doc, win), true);
+        event.preventDefault();
+      }
+      return;
+    }
     if (amount !== null) scrollBy(amount);
     else if (event.key === "Home") win.scrollTo({ top: 0 });
     else if (event.key === "End") win.scrollTo({ top: Math.max(0, documentHeight(doc, win) - win.innerHeight) });
@@ -437,14 +502,15 @@ export const mountMinimap = async (
     const targets = marks.get(button);
     if (targets !== undefined) showPanel(targets, Number.parseFloat(button.style.top));
   };
+  const onPointerLeave = (): void => { if (!panel.hidden) panelDismissal.dismiss(); };
   const onFocusOut = (): void => win.setTimeout(() => {
-    if (!host.contains(doc.activeElement) && !host.matches(":hover")) closePanel();
+    if (!panel.hidden && !host.contains(doc.activeElement) && !host.matches(":hover")) panelDismissal.dismiss();
   });
 
   host.addEventListener("keydown", onKey);
   rail.addEventListener("pointerdown", onPointerDown);
   host.addEventListener("pointerover", showFromEvent);
-  host.addEventListener("pointerleave", closePanel);
+  host.addEventListener("pointerleave", onPointerLeave);
   host.addEventListener("focusin", showFromEvent);
   host.addEventListener("focusout", onFocusOut);
   win.addEventListener("pointermove", onPointerMove);
@@ -474,8 +540,15 @@ export const mountMinimap = async (
       win.removeEventListener("pointerup", onPointerUp);
       win.removeEventListener("scroll", scheduleScroll);
       win.removeEventListener("resize", schedule);
+      host.removeEventListener("keydown", onKey);
+      rail.removeEventListener("pointerdown", onPointerDown);
+      host.removeEventListener("pointerover", showFromEvent);
+      host.removeEventListener("pointerleave", onPointerLeave);
+      host.removeEventListener("focusin", showFromEvent);
+      host.removeEventListener("focusout", onFocusOut);
       doc.documentElement.classList.remove("has-minimap");
       doc.body.classList.remove("is-minimap-hover");
+      panelDismissal.destroy();
       host.replaceChildren();
       host.hidden = true;
     },

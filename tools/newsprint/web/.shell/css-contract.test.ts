@@ -447,6 +447,91 @@ test("the page is the only scroller when an open margin card is taller than the 
   }
 });
 
+test("the reply door keeps the quiet field dress", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent(styledHtml());
+    const resolved = await page.locator("#margin").evaluate((margin) => {
+      margin.innerHTML = `<button class="margin-reply-input margin-reply-door" aria-label="Reply to this conversation">Reply…</button>`
+        + `<textarea class="margin-reply-input" placeholder="Reply…"></textarea>`;
+      const door = margin.querySelector<HTMLElement>(".margin-reply-door")!;
+      const field = margin.querySelector<HTMLElement>("textarea")!;
+      const properties = [
+        "display", "width", "border-top-width", "border-right-width", "border-bottom-width",
+        "border-left-width", "border-radius", "padding-top", "padding-right", "padding-bottom",
+        "padding-left", "background-color", "font-family", "font-size", "line-height",
+      ];
+      const read = (element: HTMLElement): Record<string, string> => {
+        const style = getComputedStyle(element);
+        return Object.fromEntries(properties.map((property) => [property, style.getPropertyValue(property)]));
+      };
+      return {
+        door: read(door),
+        field: read(field),
+        doorColor: getComputedStyle(door).color,
+        placeholderColor: getComputedStyle(field, "::placeholder").color,
+        name: door.getAttribute("aria-label"),
+      };
+    });
+    expect(resolved.door).toEqual(resolved.field);
+    expect(resolved.doorColor).toBe(resolved.placeholderColor);
+    expect(resolved.name).toBe("Reply to this conversation");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("the focused minimap paints wholly inside its 44px lane in both themes", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent(styledHtml());
+    await page.locator("#minimap").evaluate((host) => {
+      host.hidden = false;
+      host.innerHTML = `<div class="minimap-rail"><div class="minimap-headings">`
+        + `<button class="minimap-mark minimap-heading" data-level="1"></button></div>`
+        + `<div class="minimap-threads"><button class="minimap-mark minimap-thread"></button></div>`
+        + `<div class="minimap-ink"><button class="minimap-mark minimap-tick"></button></div>`
+        + `<div class="minimap-viewport"></div></div>`;
+    });
+    for (const theme of ["light", "dark"]) {
+      await page.locator("html").evaluate((root, value) => root.setAttribute("data-color-scheme", value), theme);
+      await page.locator("#minimap").focus();
+      const geometry = await page.locator("#minimap").evaluate((host) => {
+        const rail = host.querySelector<HTMLElement>(".minimap-rail")!;
+        const railRect = rail.getBoundingClientRect();
+        const editorLeft = document.getElementById("editor")!.getBoundingClientRect().left;
+        const style = getComputedStyle(rail);
+        const outline = Number.parseFloat(style.outlineWidth);
+        const offset = Number.parseFloat(style.outlineOffset);
+        const outside = Math.max(0, outline + offset);
+        return {
+          width: railRect.width,
+          outline,
+          left: railRect.left - outside,
+          right: railRect.right + outside,
+          editorLeft,
+          children: [...rail.querySelectorAll<HTMLElement>(".minimap-mark, .minimap-viewport")]
+            .map((element) => {
+              const rect = element.getBoundingClientRect();
+              return { left: rect.left, right: rect.right };
+            }),
+        };
+      });
+      expect(geometry.width).toBe(44);
+      expect(geometry.outline).toBe(2);
+      expect(geometry.right).toBeLessThanOrEqual(geometry.editorLeft);
+      for (const child of geometry.children) {
+        expect(child.left).toBeGreaterThanOrEqual(geometry.left);
+        expect(child.right).toBeLessThanOrEqual(geometry.right);
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("anchored text resolves to the ruled rest, owed, and live-association states", async () => {
   const browser = await chromium.launch();
   try {

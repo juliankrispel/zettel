@@ -178,6 +178,7 @@ test("clean comparison and Original disclosure share the card, and reading write
   const original = scene.host.querySelector<HTMLDetailsElement>(".suggestion-original")!;
   original.open = true;
   original.dispatchEvent(new Event("toggle"));
+  scene.host.querySelector<HTMLButtonElement>(".margin-reply-door")!.click();
   const input = scene.host.querySelector<HTMLTextAreaElement>(".margin-reply-input")!;
   input.value = "Draft survives";
   input.dispatchEvent(new Event("input"));

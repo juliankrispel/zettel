@@ -123,7 +123,38 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     page.on("request", (request) => {
       if (new URL(request.url()).pathname === "/meki/doc") nextDocReads++;
     });
-    await page.locator("#documents").click();
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.evaluate(() => {
+      localStorage.setItem("newsprint:theme", "dark");
+      document.documentElement.dataset.theme = "dark";
+      document.documentElement.dataset.colorScheme = "dark";
+    });
+    await page.locator("#documents").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#shelf")).toBeVisible();
+    const newDocument = page.locator("#shelf-new-toggle");
+    await newDocument.focus();
+    await page.keyboard.press("Enter");
+    const headline = page.locator("#shelf-new-name");
+    await headline.fill("Half written");
+    expect(await page.locator("#shelf-new-form").evaluate((form) => {
+      const own = form.getBoundingClientRect();
+      const lane = document.getElementById("shelf")!.getBoundingClientRect();
+      return own.left >= lane.left && own.right <= lane.right;
+    })).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#shelf-new-form")).toBeHidden();
+    await expect(page.locator("#shelf")).toBeVisible();
+    await expect(newDocument).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(headline).toHaveValue("");
+    await page.locator("#shelf-new-cancel").focus();
+    await page.keyboard.press("Enter");
+    await expect(newDocument).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#shelf")).toBeHidden();
+    await expect(page.locator("#documents")).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(page.locator("#shelf")).toBeVisible();
     await page.locator(".shelf-unfiled > summary").click();
     if (process.env.CI) expect(shelfReads).toBe(2);

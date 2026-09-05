@@ -1,6 +1,7 @@
 import "./shelf.css";
 import { currentDocumentName, fetchArrangement, type ArrangedGroup } from "../documents.ts";
 import { fetchShelfState, stateSentence, type ShelfState } from "../shelf-state.ts";
+import { bindDismissible } from "./transient.js";
 
 export interface ShelfDocument {
   readonly name: string;
@@ -399,10 +400,32 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
     } else render();
     void refresh();
   };
+  const resetNewDocument = (): void => {
+    form.hidden = true;
+    newName.value = "";
+    newStatus.textContent = "";
+    submit.disabled = false;
+  };
+  const resetPresentation = (): void => {
+    resetNewDocument();
+    find.value = "";
+    view = "arrangement";
+    for (const details of dialog.querySelectorAll<HTMLDetailsElement>("details[open]")) details.open = false;
+    applyFilter();
+  };
+  const newDocumentDismissal = bindDismissible(form, resetNewDocument, () => {
+    dialog.querySelector<HTMLElement>("#shelf-new-toggle")?.focus();
+  });
   const onTrigger = (event: MouseEvent): void => { event.preventDefault(); open(); };
   const onClose = (): void => {
+    resetPresentation();
     trigger.setAttribute("aria-expanded", "false");
     trigger.focus();
+  };
+  const onCancel = (event: Event): void => {
+    if (form.hidden) return;
+    event.preventDefault();
+    newDocumentDismissal.dismiss();
   };
   const onBackdrop = (event: MouseEvent): void => { if (event.target === dialog) dialog.close(); };
   const onRecordClick = (event: MouseEvent): void => {
@@ -420,18 +443,18 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
 
   trigger.addEventListener("click", onTrigger);
   dialog.addEventListener("close", onClose);
+  dialog.addEventListener("cancel", onCancel);
   dialog.addEventListener("click", onBackdrop);
   dialog.addEventListener("click", onRecordClick);
   doc.addEventListener("keydown", onKey);
   find.addEventListener("input", applyFilter);
   dialog.querySelector("#shelf-new-toggle")!.addEventListener("click", () => {
-    form.hidden = !form.hidden;
-    if (!form.hidden) newName.focus();
+    if (form.hidden) {
+      form.hidden = false;
+      newName.focus();
+    } else newDocumentDismissal.dismiss();
   });
-  dialog.querySelector("#shelf-new-cancel")!.addEventListener("click", () => {
-    form.hidden = true;
-    newStatus.textContent = "";
-  });
+  dialog.querySelector("#shelf-new-cancel")!.addEventListener("click", newDocumentDismissal.dismiss);
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-shelf-view]")) {
     button.addEventListener("click", () => {
       view = button.dataset["shelfView"] as typeof view;
@@ -495,11 +518,13 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
     destroy() {
       trigger.removeEventListener("click", onTrigger);
       dialog.removeEventListener("close", onClose);
+      dialog.removeEventListener("cancel", onCancel);
       dialog.removeEventListener("click", onBackdrop);
       dialog.removeEventListener("click", onRecordClick);
       doc.removeEventListener("keydown", onKey);
       indexListeners.clear();
       waitingListeners.clear();
+      newDocumentDismissal.destroy();
       dialog.remove();
     },
   };

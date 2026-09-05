@@ -1,3 +1,5 @@
+import { bindDismissible } from "./transient.js";
+
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const stringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
 
@@ -108,12 +110,18 @@ const recordsFact = (doc, runner, snapshot, viewer, confirm) => {
         if (state.mayAct) {
           const revoke = element(doc, "button", "staff-record-action", "Revoke");
           revoke.type = "button";
+          revoke.dataset.confirmKind = "revoke";
+          revoke.dataset.confirmRecord = record.name;
+          revoke.dataset.confirmSeat = runner.seat;
           revoke.addEventListener("click", () => confirm("revoke", record.name, runner.seat, revoke));
           row.append(doc.createTextNode(" · "), revoke);
         }
       } else {
         const grant = element(doc, "button", "staff-record-action", "not granted");
         grant.type = "button";
+        grant.dataset.confirmKind = "grant";
+        grant.dataset.confirmRecord = record.name;
+        grant.dataset.confirmSeat = runner.seat;
         grant.addEventListener("click", () => confirm("grant", record.name, runner.seat, grant));
         row.append(grant);
       }
@@ -232,8 +240,9 @@ export const mountStaff = ({
 
   let reading = false;
   let etag = null;
+  let activeDismissal = null;
   const confirm = (kind, record, seat, trigger) => {
-    list.querySelector(".staff-confirm")?.remove();
+    activeDismissal?.dismiss();
     const card = element(doc, "section", "staff-confirm");
     card.setAttribute("role", "dialog");
     card.setAttribute("aria-modal", "false");
@@ -249,10 +258,19 @@ export const mountStaff = ({
     dismiss.type = "button";
     const act = element(doc, "button", `staff-confirm-action is-${kind}`, kind === "grant" ? "Grant" : "Revoke");
     act.type = "button";
-    dismiss.addEventListener("click", () => {
+    const focusTrigger = () => {
+      const current = [...list.querySelectorAll(".staff-record-action")].find((button) =>
+        button.dataset.confirmKind === kind
+        && button.dataset.confirmRecord === record
+        && button.dataset.confirmSeat === seat);
+      (current ?? trigger).focus();
+    };
+    const dismissal = bindDismissible(card, () => {
       card.remove();
-      trigger.focus();
-    });
+      if (activeDismissal === dismissal) activeDismissal = null;
+    }, focusTrigger);
+    activeDismissal = dismissal;
+    dismiss.addEventListener("click", dismissal.dismiss);
     act.addEventListener("click", async () => {
       act.disabled = true;
       try {
@@ -261,6 +279,8 @@ export const mountStaff = ({
           seat: viewer,
           [kind === "grant" ? "grantee" : "target"]: seat,
         });
+        dismissal.destroy();
+        if (activeDismissal === dismissal) activeDismissal = null;
         card.remove();
         etag = null;
         await read();
@@ -289,9 +309,11 @@ export const mountStaff = ({
       if (response.status === 304) return;
       if (!response.ok) throw new Error(`staff reader answered ${response.status}`);
       const snapshot = snapshotOf(await response.json());
+      const openDismissal = activeDismissal;
       list.replaceChildren(...snapshot.runners.map((runner) => renderRunner(doc, runner, snapshot, viewer, now(), confirm)));
       if (snapshot.runners.length === 0) list.append(element(doc, "p", "staff-empty",
         "No runner is configured in $XDG_CONFIG_HOME/zettel/runners.json (or ~/.config/zettel/runners.json when XDG_CONFIG_HOME is unset)."));
+      openDismissal?.dismiss();
       count.textContent = `${snapshot.runners.length} staff · ${snapshot.running.length} running now`;
       refusal.hidden = true;
     } catch (err) {
@@ -308,6 +330,8 @@ export const mountStaff = ({
   return () => {
     cancel(timer);
     doc.removeEventListener("visibilitychange", onVisibility);
+    activeDismissal?.destroy();
+    activeDismissal = null;
   };
 };
 

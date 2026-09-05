@@ -16,7 +16,7 @@ const longDocument = (): string => ["One", "Two", "Three", "Four"]
   ])
   .join("\n\n");
 
-test("the shell minimap is the proportional scrollbar and keeps its three kinds of ink honest", async ({ page }) => {
+test("the shell minimap is the proportional scrollbar and keeps its three kinds of ink honest", async ({ page }, testInfo) => {
   const session = await startSession({ prefix: "shell-minimap-e2e-", seat: "agent" });
   try {
     const seeded = zettel(["append", "--agent", "cc/peer", session.rec, longDocument()], session.home);
@@ -82,18 +82,63 @@ test("the shell minimap is the proportional scrollbar and keeps its three kinds 
       dot: [6, 6],
       spread: [20, 6],
       cluster: [10, 8],
-      band: 56,
-      bandOffset: -6,
+      band: 44,
+      bandOffset: 0,
       bandZ: "1",
     });
 
     await page.locator("#documents").focus();
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "dark";
+      document.documentElement.dataset.colorScheme = "dark";
+    });
+    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.waitForTimeout(300);
     await page.keyboard.press("F6");
+    await expect(minimap).toBeFocused();
+    const focusedGeometry = await minimap.evaluate((host) => {
+      const rail = host.querySelector<HTMLElement>(".minimap-rail")!;
+      const rect = rail.getBoundingClientRect();
+      const editorLeft = document.getElementById("editor")!.getBoundingClientRect().left;
+      const style = getComputedStyle(rail);
+      const outside = Math.max(0, Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset));
+      return { width: rect.width, paintedRight: rect.right + outside, editorLeft };
+    });
+    expect(focusedGeometry.width).toBe(44);
+    expect(focusedGeometry.paintedRight).toBeLessThanOrEqual(focusedGeometry.editorLeft);
+    await minimap.screenshot({ path: testInfo.outputPath("minimap-focus-ring.png") });
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".minimap-panel")).toBeVisible();
+    expect(await page.locator(".minimap-panel").evaluate((panel) => {
+      const box = panel.getBoundingClientRect();
+      const lane = document.getElementById("minimap")!.getBoundingClientRect();
+      return box.left >= lane.left && box.right <= lane.right && box.top >= 0 && box.bottom <= innerHeight;
+    })).toBe(true);
+    await expect(page.locator(".minimap-panel-target").first()).toBeFocused();
+    const later = page.getByRole("button", { name: "Show later sections" });
+    const earlier = page.getByRole("button", { name: "Show earlier sections" });
+    await expect(later).toBeVisible();
+    await later.focus();
+    await later.press("Enter");
+    await expect.poll(() => page.locator(".minimap-panel-scroll").evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    await expect(earlier).toBeVisible();
+    await earlier.focus();
+    await earlier.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(minimap).toBeFocused();
+    await expect(page.locator(".minimap-panel")).toBeHidden();
+    await expect(page.locator(".minimap-panel")).toBeEmpty();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".minimap-panel-target").first()).toBeFocused();
+    await page.keyboard.press("Escape");
     await expect(minimap).toBeFocused();
     await page.keyboard.press("F6");
     await expect(page.locator("#margin")).toBeFocused();
     await page.keyboard.press("F6");
     await expect(page.locator("#editor")).toBeFocused();
+    await page.setViewportSize({ width: 1200, height: 900 });
     await page.locator("#minimap").focus();
     await page.keyboard.press("End");
     await expect.poll(async () => Number(await minimap.getAttribute("aria-valuenow")))

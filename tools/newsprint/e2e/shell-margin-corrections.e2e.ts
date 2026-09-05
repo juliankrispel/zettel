@@ -141,6 +141,7 @@ test("margin mentions, page flow, and anchor states keep the document quiet", as
 
     await margin.locator(`.margin-row[data-thread="${owedThread}"]`).click();
     const owedCard = margin.locator(`.margin-card[data-thread="${owedThread}"]`);
+    await owedCard.locator(".margin-turns-disclose").click();
     await expect(owedAnchor).toHaveClass(/zthread-active/);
     await expect(owedAnchor).toHaveCSS("background-color", "rgba(241, 188, 38, 0.3)");
     await page.locator("#masthead").hover();
@@ -185,6 +186,7 @@ test("margin mentions, page flow, and anchor states keep the document quiet", as
     await owedCard.locator(".margin-resolve").scrollIntoViewIfNeeded();
 
     await expect(owedCard.locator(".margin-resolve")).toBeInViewport();
+    await owedCard.locator(".margin-reply-door").click();
     await owedCard.locator(".margin-reply-input").scrollIntoViewIfNeeded();
     await expect(owedCard.locator(".margin-reply-input")).toBeInViewport();
     expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);

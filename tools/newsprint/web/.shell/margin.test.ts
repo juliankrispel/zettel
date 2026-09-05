@@ -173,6 +173,11 @@ const input = (element: HTMLTextAreaElement, value: string): void => {
   element.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
+const openReply = (margin: HTMLElement): HTMLTextAreaElement => {
+  (margin.querySelector(".margin-reply-door") as HTMLButtonElement).click();
+  return margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
+};
+
 const submit = (form: HTMLFormElement): void => {
   form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
 };
@@ -221,15 +226,67 @@ test("the @ menu joins fresh staff runners to in-document humans by seat and pro
   input(compose, "@over");
   expect(mounted.margin.querySelectorAll(".margin-mention-option")).toHaveLength(1);
   expect(fetcher).toHaveBeenCalledTimes(1);
+  const escapedPast = vi.fn();
+  mounted.margin.addEventListener("keydown", escapedPast);
   compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   expect(mounted.margin.querySelector(".margin-mention-menu")).toBeNull();
   expect(compose.value).toBe("@over");
+  expect(mounted.margin.querySelector(".margin-compose-input")).toBe(compose);
+  expect(escapedPast).not.toHaveBeenCalled();
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  const composeDoor = mounted.margin.querySelector<HTMLElement>(".margin-compose-door")!;
+  expect(document.activeElement).toBe(composeDoor);
+  expect(escapedPast).not.toHaveBeenCalled();
+  composeDoor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(escapedPast).not.toHaveBeenCalled();
+  composeDoor.click();
+  const restored = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-compose-input")!;
+  expect(restored.value).toBe("@over");
+  expect(restored.selectionStart).toBe(restored.value.length);
   expect(mounted.fake.commits).toHaveLength(0);
   mounted.fake.editor.dispatchRoot(buildRecordThread(
     mounted.fake.editor.doc, "peer", createAllocator("peer", 900),
   ).txn.ops);
   expect(mounted.fake.commits).toHaveLength(1);
   expect(mounted.margin.querySelector(".margin-mention-menu")).toBeNull();
+  mounted.mounted.destroy();
+});
+
+test("document and reply composers dismiss to clean presentation while preserving authored drafts", () => {
+  const threaded = addThread(BASE, createAllocator("cc/asker", 100), "record", [paragraph("Opening")]);
+  const mounted = scene(threaded.doc);
+
+  const composeDoor = mounted.margin.querySelector<HTMLElement>(".margin-compose-door")!;
+  composeDoor.click();
+  let compose = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-compose-input")!;
+  input(compose, "Document draft");
+  compose.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(mounted.margin.querySelector(".margin-compose-input")).toBeNull();
+  expect(document.activeElement).toBe(mounted.margin.querySelector(".margin-compose-door"));
+  (mounted.margin.querySelector(".margin-compose-door") as HTMLElement).click();
+  compose = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-compose-input")!;
+  expect(compose.value).toBe("Document draft");
+  expect(compose.selectionStart).toBe(compose.value.length);
+  (mounted.margin.querySelector(".margin-compose-form .margin-cancel") as HTMLElement).click();
+  expect(document.activeElement).toBe(mounted.margin.querySelector(".margin-compose-door"));
+
+  openMarginThreads([threaded.handle]);
+  let reply = openReply(mounted.margin);
+  input(reply, "Reply draft");
+  reply.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  let replyDoor = mounted.margin.querySelector<HTMLButtonElement>(".margin-reply-door")!;
+  expect(document.activeElement).toBe(replyDoor);
+  expect(replyDoor.getAttribute("aria-label")).toBe("Reply to this conversation");
+  replyDoor.click();
+  reply = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-reply-input")!;
+  expect(reply.value).toBe("Reply draft");
+  expect(reply.selectionStart).toBe(reply.value.length);
+  (mounted.margin.querySelector(".margin-reply-form .margin-cancel") as HTMLElement).click();
+  replyDoor = mounted.margin.querySelector<HTMLButtonElement>(".margin-reply-door")!;
+  expect(document.activeElement).toBe(replyDoor);
+  replyDoor.click();
+  expect(mounted.margin.querySelector<HTMLTextAreaElement>(".margin-reply-input")?.value).toBe("Reply draft");
+  expect(mounted.fake.commits).toHaveLength(0);
   mounted.mounted.destroy();
 });
 
@@ -439,6 +496,8 @@ test("a grant refusal reports its sentence and mints no mention", async () => {
   (mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement).click();
   (mounted.margin.querySelector(".margin-grant-confirm .margin-send") as HTMLButtonElement).click();
   await vi.waitFor(() => expect(mounted.refusals.at(-1)).toBe(refusal));
+  expect(mounted.margin.querySelector(".margin-grant-confirm")).not.toBeNull();
+  expect(mounted.margin.querySelector(".margin-grant-confirm .margin-send")).toBe(document.activeElement);
   expect(compose.value).toBe("Keep @needed exactly");
   expect(mounted.fake.commits).toHaveLength(0);
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -507,8 +566,7 @@ test("the native textarea menu chooses by keyboard or pointer and dismisses with
   expect(mounted.margin.querySelector(".margin-mention-menu")).toBeNull();
 
   openMarginThreads([seeded.handle]);
-  (mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement).focus();
-  const reply = mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
+  const reply = openReply(mounted.margin);
   input(reply, "@alpha");
   await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
   const option = mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement;
@@ -549,8 +607,7 @@ test("only an intact menu-chosen range bootstraps a runner mention and it surviv
   expect(first.text).toBe("@runner/fresh and manually @runner/fresh");
   expect(first.blocks[0]?.objects).toEqual([{ offset: 0, seat: "runner/fresh" }]);
 
-  (mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement).focus();
-  const reply = mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
+  const reply = openReply(mounted.margin);
   input(reply, "@fresh");
   await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
   (mounted.margin.querySelector(".margin-mention-option") as HTMLButtonElement).click();
@@ -772,7 +829,7 @@ test("closed nested details seat at the outer visible summary and re-seat withou
     positionMarginAnchors(frame);
     expect(top()).toBe("240px");
     openMarginThreads([first.handle]);
-    const reply = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-reply-input")!;
+    const reply = openReply(mounted.margin);
     input(reply, "draft retained");
     inner!.open = false;
     outer!.open = false;
@@ -957,8 +1014,7 @@ test("compose, reply, resolve, and selection comment use one editor dispatch doo
   expect(threads[0]?.replies[0]?.text).toBe("hello @reader from the document");
   expect(mounted.fake.commits).toHaveLength(1);
 
-  (mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement).focus();
-  const reply = mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
+  const reply = openReply(mounted.margin);
   input(reply, "a second turn");
   submit(mounted.margin.querySelector(".margin-reply-form")!);
   threads = readThreads(mounted.fake.editor.doc);
@@ -1019,8 +1075,9 @@ test("cards use real claimed times, self ink, inline fields and no non-decision 
   openMarginThreads([thread.handle]);
   expect([...mounted.margin.querySelectorAll(".margin-time")].map((node) => node.textContent)).toEqual(["time unclaimed", "1d ago"]);
   expect(mounted.margin.querySelector(".margin-seat.is-self")?.textContent).toBe("reader");
-  expect(mounted.margin.querySelector(".margin-card button")).toBeNull();
-  expect(mounted.margin.querySelector<HTMLTextAreaElement>(".margin-reply-input")?.placeholder).toBe("Reply…");
+  const replyDoor = mounted.margin.querySelector<HTMLButtonElement>(".margin-reply-door")!;
+  expect(replyDoor.getAttribute("aria-label")).toBe("Reply to this conversation");
+  expect(replyDoor.textContent).toBe("Reply…");
   const resolve = mounted.margin.querySelector<HTMLElement>(".margin-resolve")!;
   expect(resolve.tagName).toBe("A");
   expect(resolve.tabIndex).toBe(0);
@@ -1053,9 +1110,9 @@ test("live working claims paint the branch without replacing a focused reply dra
   const root = readThreads(first.doc)[0]!.replies[0]!.handle;
   const mounted = scene(first.doc);
   openMarginThreads([first.handle]);
-  const card = mounted.margin.querySelector(".margin-card")!;
   const claim = { seat: "archivist/claude", thread: first.handle, file: "julian.1.json", since: 1, branch: root };
-  const draft = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-reply-input")!;
+  const draft = openReply(mounted.margin);
+  const card = mounted.margin.querySelector(".margin-card")!;
   input(draft, "Unsent reply");
   draft.focus();
   const before = mounted.margin.querySelector(".margin-card");

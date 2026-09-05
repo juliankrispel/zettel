@@ -49,7 +49,7 @@ const setup = (): void => {
   const getRect = HTMLElement.prototype.getBoundingClientRect;
   HTMLElement.prototype.getBoundingClientRect = function () {
     if (this.classList.contains("minimap-rail")) return rect(0, 600, 44);
-    if (this.classList.contains("minimap-viewport")) return rect(0, Number.parseFloat(this.style.height) || 120, 56);
+    if (this.classList.contains("minimap-viewport")) return rect(0, Number.parseFloat(this.style.height) || 120, 44);
     return rect(Number((this as HTMLElement).dataset["top"] ?? 0));
   };
   restoreRect = () => { HTMLElement.prototype.getBoundingClientRect = getRect; };
@@ -138,6 +138,48 @@ test("four headings replace the native scrollbar with one proportional, keyboard
   expect(host.classList.contains("is-scrolling")).toBe(false);
   rail.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
   expect(scrollY).toBe(0);
+
+  host.focus();
+  host.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  const panel = host.querySelector<HTMLElement>(".minimap-panel")!;
+  expect(panel.hidden).toBe(false);
+  expect(document.activeElement).toBe(panel.querySelector(".minimap-panel-target"));
+  (document.activeElement as HTMLElement).dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  expect(panel.hidden).toBe(true);
+  expect(panel.childElementCount).toBe(0);
+  expect(document.activeElement).toBe(host);
+
+  host.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  const focusedLabel = document.activeElement?.textContent;
+  mounted!.refresh();
+  expect(panel.hidden).toBe(false);
+  expect(document.activeElement?.textContent).toBe(focusedLabel);
+  const scroller = panel.querySelector<HTMLElement>(".minimap-panel-scroll")!;
+  Object.defineProperties(scroller, {
+    clientHeight: { configurable: true, value: 100 },
+    scrollHeight: { configurable: true, value: 300 },
+    scrollTop: { configurable: true, value: 0, writable: true },
+  });
+  Object.defineProperty(scroller, "scrollBy", {
+    configurable: true,
+    value: ({ top = 0 }: ScrollToOptions) => {
+      scroller.scrollTop = Math.max(0, Math.min(200, scroller.scrollTop + Number(top)));
+      scroller.dispatchEvent(new Event("scroll"));
+    },
+  });
+  scroller.dispatchEvent(new Event("scroll"));
+  const earlier = panel.querySelector<HTMLButtonElement>(".minimap-panel-earlier")!;
+  const later = panel.querySelector<HTMLButtonElement>(".minimap-panel-later")!;
+  expect(earlier.hidden).toBe(true);
+  expect(later.hidden).toBe(false);
+  later.click();
+  expect(earlier.hidden).toBe(false);
+  panel.querySelector<HTMLElement>(".minimap-panel-target")!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  expect(panel.childElementCount).toBe(0);
 
   const cluster = host.querySelector<HTMLElement>(".minimap-thread.is-cluster")!;
   cluster.dispatchEvent(new Event("pointerover", { bubbles: true }));

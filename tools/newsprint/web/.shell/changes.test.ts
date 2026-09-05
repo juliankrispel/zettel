@@ -68,6 +68,19 @@ beforeEach(() => {
   restoreRect = () => { HTMLElement.prototype.getBoundingClientRect = getRect; };
   Object.defineProperty(window, "requestAnimationFrame", { configurable: true, value: vi.fn(() => 1) });
   Object.defineProperty(window, "cancelAnimationFrame", { configurable: true, value: vi.fn() });
+  const toggle = (element: HTMLElement, newState: "open" | "closed"): void => {
+    if (newState === "open") element.dataset["popoverOpen"] = "";
+    else delete element.dataset["popoverOpen"];
+    const event = new Event("toggle");
+    Object.defineProperty(event, "newState", { value: newState });
+    element.dispatchEvent(event);
+  };
+  Object.defineProperty(HTMLElement.prototype, "showPopover", {
+    configurable: true, value(this: HTMLElement) { toggle(this, "open"); },
+  });
+  Object.defineProperty(HTMLElement.prototype, "hidePopover", {
+    configurable: true, value(this: HTMLElement) { toggle(this, "closed"); },
+  });
 });
 
 afterEach(() => {
@@ -141,6 +154,42 @@ test("byline, peer-only card and arrival reading are derived without writes or a
   readFiles.add("peer-revision");
   mounted!.refresh();
   expect(document.querySelector(".changes-revised")?.textContent).toBe("Revised time unclaimed");
+  mounted!.destroy();
+});
+
+test("Changes dismisses to its exact opener and reopens without disclosure state", () => {
+  const client = new Client("reader", base);
+  const minimap: MinimapMount = {
+    readFiles: new Set(),
+    watchPassage: vi.fn(),
+    changes: () => view([act("peer", "cc/peer")]),
+    refresh: vi.fn(),
+    destroy: vi.fn(),
+  };
+  const mounted = mountChanges({ client }, minimap, { document });
+  const card = document.querySelector<HTMLElement>(".changes-card")!;
+  const menuButton = document.querySelector<HTMLButtonElement>(".changes-menu-open")!;
+
+  menuButton.click();
+  card.showPopover();
+  const disclosure = card.querySelector<HTMLDetailsElement>(".changes-ink-disclosure")!;
+  disclosure.open = true;
+  disclosure.dispatchEvent(new Event("toggle"));
+  disclosure.querySelector("summary")!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  expect(card.dataset["popoverOpen"]).toBeUndefined();
+  expect(document.activeElement).toBe(menuButton);
+
+  menuButton.click();
+  card.showPopover();
+  expect(card.querySelector<HTMLDetailsElement>(".changes-ink-disclosure")?.open).toBe(false);
+  card.hidePopover();
+  const indicator = document.querySelector<HTMLButtonElement>(".changes-indicator")!;
+  indicator.click();
+  card.showPopover();
+  card.hidePopover();
+  expect(document.activeElement).toBe(document.querySelector(".changes-indicator"));
   mounted!.destroy();
 });
 

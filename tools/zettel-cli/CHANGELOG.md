@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.84.5
+
+- Colophon's transient surfaces now dismiss one layer at a time, return keyboard focus to their
+  opener, and reopen without stale presentation state. Prose drafts survive dismissal for the
+  page session, while the minimap opens from the keyboard and keeps its focus paint inside its rail.
+
 ## 0.84.4
 
 - The record masthead now uses the shelf title, exposes the shelf's waiting count without a

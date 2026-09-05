@@ -8,6 +8,8 @@ const txnBytes = (dir: string) => txnNames(dir).map((name) => [name, readFileSyn
 test("the shelf reaches a read-only staff page whose Summon returns to the existing margin", async ({ page }) => {
   const session = await startSession({ prefix: "shell-staff-e2e-", seat: "agent" });
   try {
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.addInitScript(() => localStorage.setItem("newsprint:theme", "dark"));
     const config = join(session.home, "xdg", "zettel", "runners.json");
     const ledger = join(session.home, "state", "zettel", "agent-runs.jsonl");
     const runners = [{
@@ -80,12 +82,21 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
 
     const fresh = page.locator(".staff-card").nth(1);
     const beforeGrantCancel = txnBytes(signed);
-    await fresh.getByRole("button", { name: "not granted" }).click();
+    const grantTrigger = fresh.getByRole("button", { name: "not granted" });
+    await grantTrigger.focus();
+    await grantTrigger.press("Enter");
     await expect(fresh.locator(".staff-confirm-title")).toHaveText("Grant cc/fresh on this document?");
+    expect(await fresh.locator(".staff-confirm").evaluate((surface) => {
+      const box = surface.getBoundingClientRect();
+      const lane = surface.closest(".staff-card")!.getBoundingClientRect();
+      return box.left >= lane.left && box.right <= lane.right;
+    })).toBe(true);
     await expect(fresh.locator(".staff-confirm-body")).toHaveText(
       "The grant is a signed act in this record, written under your seat. cc/fresh can then read this document and answer here. You can revoke it later from the staff page.",
     );
-    await fresh.getByRole("button", { name: "Cancel" }).click();
+    await page.keyboard.press("Escape");
+    await expect(grantTrigger).toBeFocused();
+    await expect(fresh.locator(".staff-confirm")).toHaveCount(0);
     expect(txnBytes(signed)).toEqual(beforeGrantCancel);
 
     await fresh.getByRole("button", { name: "not granted" }).click();
@@ -97,7 +108,9 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     await expect(page.locator(".staff-card")).toHaveCount(2);
     await expect(fresh).toContainText("signed-notes — granted · Revoke");
     const beforeRevokeCancel = txnBytes(signed);
-    await fresh.getByRole("button", { name: "Revoke" }).click();
+    const revokeTrigger = fresh.getByRole("button", { name: "Revoke" });
+    await revokeTrigger.focus();
+    await revokeTrigger.press("Enter");
     await expect(fresh.locator(".staff-confirm-title")).toHaveText("Revoke cc/fresh on this document?");
     await expect(fresh.locator(".staff-confirm-body")).toHaveText(
       "The revocation is a signed act in this record, written under your seat. cc/fresh can no longer answer here. Reading is not revoked — and this seat name can never be granted on this document again.",
@@ -127,7 +140,9 @@ test("the shelf reaches a read-only staff page whose Summon returns to the exist
     expect(colors.cancelInk).toBe(colors.action);
     expect(colors.revokeFill).toBe(colors.danger);
     expect(colors.revokeInk).toBe(colors.light);
-    await fresh.getByRole("button", { name: "Cancel" }).click();
+    await page.keyboard.press("Escape");
+    await expect(revokeTrigger).toBeFocused();
+    await expect(fresh.locator(".staff-confirm")).toHaveCount(0);
     expect(txnBytes(signed)).toEqual(beforeRevokeCancel);
 
     await fresh.getByRole("button", { name: "Revoke" }).click();

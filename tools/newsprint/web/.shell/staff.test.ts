@@ -154,6 +154,13 @@ test("staff grant and revoke use one MCP confirm door, exact irreversible copy, 
     "The grant is a signed act in this record, written under your seat. cc/fresh can then read this document and answer here. You can revoke it later from the staff page.",
   );
   expect(document.activeElement?.textContent).toBe("Grant");
+  (document.activeElement as HTMLElement).dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  expect(document.querySelector(".staff-confirm")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  trigger.click();
   (document.querySelector(".staff-confirm-cancel") as HTMLButtonElement).click();
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(trigger);
@@ -220,6 +227,34 @@ test("staff polling sends no hidden requests and refreshes once visible", async 
     method: "GET",
     headers: { "If-None-Match": '"staff"' },
   });
+  dispose();
+});
+
+test("a polling repaint dismisses a confirm and returns focus to the recreated trigger", async () => {
+  const runner = { seat: "cc/fresh", machine: { repos: [], egress: "none" }, hasResumeArgv: true };
+  const reading = {
+    runners: [runner], running: [], runs: [],
+    records: [{ name: "signed", signed: true, founder: "julian", granted: ["julian"], revoked: [] }],
+  };
+  let poll: (() => Promise<void>) | undefined;
+  const dispose = mountStaff({
+    doc: document,
+    location: { href: "http://127.0.0.1/r/staff.html?as=julian" },
+    fetcher: () => response(reading),
+    every: (callback: () => Promise<void>) => { poll = callback; return 1; },
+  });
+  await vi.waitFor(() => expect(document.querySelector(".staff-record-action")).not.toBeNull());
+  const oldTrigger = document.querySelector<HTMLButtonElement>(".staff-record-action")!;
+  oldTrigger.click();
+  expect(document.querySelector(".staff-confirm")).not.toBeNull();
+
+  await poll?.();
+  const newTrigger = document.querySelector<HTMLButtonElement>(".staff-record-action")!;
+  expect(newTrigger).not.toBe(oldTrigger);
+  expect(document.querySelector(".staff-confirm")).toBeNull();
+  expect(document.activeElement).toBe(newTrigger);
+  newTrigger.click();
+  expect(document.querySelectorAll(".staff-confirm")).toHaveLength(1);
   dispose();
 });
 

@@ -148,7 +148,7 @@ test("one anchored column fans out in place, keeps testimony in its footer, and 
     await row(openThread).click();
     let card = margin.locator(`.margin-card[data-thread="${openThread}"]`);
     card = margin.locator(`.margin-card[data-thread="${openThread}"]`);
-    await expect(card.locator("button")).toHaveCount(0);
+    await expect(card.locator(".margin-reply-door")).toHaveCount(1);
     await expect(card.locator(".margin-turn")).toHaveCount(2);
     const history = card.locator(".margin-turns-disclose");
     await expect(history).toHaveText("Show 3 hidden turns");
@@ -206,15 +206,23 @@ test("one anchored column fans out in place, keeps testimony in its footer, and 
       .toEqual({ "font-size": "10.5px", "line-height": "14px", "font-weight": "600" });
     expect(await styles(card.locator(".is-branch .margin-turn-body").first(), ["font-size", "line-height"]))
       .toEqual({ "font-size": "12px", "line-height": "18px" });
+    const replyDoor = card.locator(".margin-reply-door");
+    await expect(replyDoor).toHaveAttribute("aria-label", "Reply to this conversation");
+    const restingStyle = await styles(replyDoor, ["background-color", "border-radius", "padding-top", "padding-right", "padding-bottom", "padding-left", "font-size", "line-height", "font-family", "color"]);
+    await replyDoor.click();
     const composer = card.locator(".margin-reply-input");
     expect(await styles(composer, ["background-color", "border-radius", "padding-top", "padding-right", "padding-bottom", "padding-left", "font-size", "line-height"]))
       .toEqual({ "background-color": "rgb(247, 243, 233)", "border-radius": "2px", "padding-top": "7px", "padding-right": "11px", "padding-bottom": "7px", "padding-left": "11px", "font-size": "11.5px", "line-height": "14px" });
     expect((await styles(composer, ["font-family"]))["font-family"]).toContain("Inter");
     expect(await styles(composer, ["color"], "::placeholder")).toEqual({ color: "rgb(141, 134, 122)" });
+    expect(restingStyle).toEqual({
+      ...(await styles(composer, ["background-color", "border-radius", "padding-top", "padding-right", "padding-bottom", "padding-left", "font-size", "line-height", "font-family"])),
+      color: "rgb(141, 134, 122)",
+    });
     await expect(composer).toHaveAttribute("placeholder", "Reply…");
-    const restingHeight = (await composer.boundingBox())!.height;
+    const composerHeight = (await composer.boundingBox())!.height;
     await composer.focus();
-    expect((await composer.boundingBox())!.height).toBeGreaterThan(restingHeight);
+    expect((await composer.boundingBox())!.height).toBe(composerHeight);
     await composer.fill("@a");
     await expect(card.locator(".margin-mention-menu")).toBeVisible();
     await expect(card.locator("button")).toHaveCount(0);

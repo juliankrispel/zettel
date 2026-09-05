@@ -29,6 +29,7 @@ import { agentShaped, createAttributionIndexCache, formatClaimedTime, idKey } fr
 import { currentDocumentName } from "../documents.ts";
 import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
 import { decorateActiveAnchor, handleFromClassList, selectorFor, THREAD_ACTIVE_CLASS } from "../thread-class.ts";
+import { bindDismissible } from "./transient.js";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
 type CommentCallback = (from: number, to: number) => void;
@@ -47,6 +48,7 @@ interface MarginState {
   readonly fanned: Set<string>;
   footerOpen: boolean;
   composeOpen: boolean;
+  replyOpen: string | null;
   composeDraft: string;
   composeMentions: readonly PickedMention[];
   readonly replyDrafts: Map<string, string>;
@@ -580,6 +582,7 @@ const mountMargin = (
     fanned: new Set(),
     footerOpen: false,
     composeOpen: false,
+    replyOpen: null,
     composeDraft: "",
     composeMentions: [],
     replyDrafts: new Map(),
@@ -598,6 +601,8 @@ const mountMargin = (
   const recordName = currentDocumentName(recordPath);
   const staff = primeMarginStaff(doc);
   const mentionMenus = new Set<() => void>();
+  const mentionMenuRefresh = new WeakMap<HTMLFormElement, () => void>();
+  let retainedGrantForm: HTMLFormElement | null = null;
   const stopStaff = staff.subscribe(() => {
     for (const repaint of [...mentionMenus]) repaint();
   });
@@ -698,6 +703,7 @@ const mountMargin = (
     let mentions = [...initialMentions];
     let previous = input.value;
     let menu: HTMLElement | null = null;
+    let menuDismissal: ReturnType<typeof bindDismissible> | null = null;
     input.setAttribute("role", "combobox");
     input.setAttribute("aria-haspopup", "listbox");
     input.setAttribute("aria-autocomplete", "list");
@@ -705,8 +711,12 @@ const mountMargin = (
 
     const close = (): void => {
       open = false;
+      menuDismissal?.destroy();
+      menuDismissal = null;
       menu?.remove();
       menu = null;
+      visible = [];
+      grantNeeded = new Set();
       input.setAttribute("aria-expanded", "false");
       input.removeAttribute("aria-controls");
       input.removeAttribute("aria-activedescendant");
@@ -750,6 +760,7 @@ const mountMargin = (
         menu!.append(option);
       });
       form.append(menu);
+      menuDismissal ??= bindDismissible(input, close, () => input.focus());
       input.setAttribute("aria-expanded", "true");
       input.setAttribute("aria-controls", menuId);
       input.setAttribute("aria-activedescendant", `${menuId}-option-${active}`);
@@ -811,15 +822,16 @@ const mountMargin = (
         previous = snapshot.value;
         mentions = [...snapshot.mentions];
         save(snapshot.value, mentions);
-        input.focus();
       };
-      cancel.addEventListener("click", restore);
+      const dismissal = bindDismissible(card, restore, () => input.focus());
+      cancel.addEventListener("click", dismissal.dismiss);
       confirm.addEventListener("click", async () => {
         confirm.disabled = true;
         try {
           await callMcpTool("zettel_grant", { record: recordName, seat: editor.agent, grantee: seat });
           await staff.refresh();
           await observeRecordCounters(recordPath, editor.agent, alloc);
+          dismissal.destroy();
           card.remove();
           input.value = snapshot.value;
           previous = snapshot.value;
@@ -827,10 +839,10 @@ const mountMargin = (
           insertMention(seat, found);
           form.requestSubmit();
         } catch (error) {
-          restore();
           callbacks.onRefusal(messageOf(error));
         } finally {
           confirm.disabled = false;
+          if (card.isConnected) confirm.focus();
         }
       });
       actions.append(cancel, confirm);
@@ -852,7 +864,9 @@ const mountMargin = (
       open = true;
       render();
     };
-    mentionMenus.add(() => { if (open && input.isConnected) render(); });
+    const repaintMenu = (): void => { if (open && input.isConnected) render(); };
+    mentionMenus.add(repaintMenu);
+    mentionMenuRefresh.set(form, repaintMenu);
 
     input.addEventListener("input", () => {
       mentions = [...shiftedMentions(previous, input.value, mentions)];
@@ -864,7 +878,8 @@ const mountMargin = (
       if (!open) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        close();
+        event.stopPropagation();
+        menuDismissal?.dismiss();
       } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && visible.length > 0) {
         event.preventDefault();
         active = (active + (event.key === "ArrowDown" ? 1 : visible.length - 1)) % visible.length;
@@ -874,7 +889,9 @@ const mountMargin = (
         choose(visible[active]!.seat);
       }
     });
-    input.addEventListener("blur", () => doc.defaultView?.setTimeout(close));
+    input.addEventListener("blur", () => doc.defaultView?.setTimeout(() => {
+      if (open) menuDismissal?.dismiss();
+    }));
   };
 
   const submitReply = (thread: Thread): void => {
@@ -886,17 +903,37 @@ const mountMargin = (
     ).ops))) return;
     state.replyDrafts.delete(thread.handle);
     state.replyMentions.delete(thread.handle);
+    state.replyOpen = null;
     paint();
   };
 
-  const renderReplyForm = (thread: Thread): HTMLFormElement => {
+  const renderReplyForm = (thread: Thread): HTMLElement => {
+    if (state.replyOpen !== thread.handle) {
+      const open = button(doc, "margin-reply-input margin-reply-door", "Reply…");
+      open.dataset["thread"] = thread.handle;
+      open.setAttribute("aria-label", "Reply to this conversation");
+      open.addEventListener("click", () => {
+        state.replyOpen = thread.handle;
+        nextFocus = "reply";
+        paint();
+      });
+      open.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+      });
+      return open;
+    }
+    if (retainedGrantForm?.dataset["marginMotionKey"] === `reply:${thread.handle}`) {
+      const form = retainedGrantForm;
+      retainedGrantForm = null;
+      return form;
+    }
     const form = make(doc, "form", "margin-reply-form");
     form.dataset["marginMotionKey"] = `reply:${thread.handle}`;
     const input = make(doc, "textarea", "margin-reply-input");
-    input.rows = 1;
+    input.rows = 3;
     input.placeholder = "Reply…";
-    input.addEventListener("focus", () => { input.rows = 3; });
-    input.addEventListener("blur", () => { if (input.value === "") input.rows = 1; });
     input.setAttribute("aria-label", "Reply to thread");
     input.value = state.replyDrafts.get(thread.handle) ?? "";
     attachMentionMenu(form, input, state.replyMentions.get(thread.handle) ?? [], (value, mentions) => {
@@ -907,10 +944,14 @@ const mountMargin = (
     const send = textAction(doc, "margin-reply", "Send reply");
     send.addEventListener("click", () => form.requestSubmit());
     const cancel = textAction(doc, "margin-cancel", "Cancel");
-    cancel.addEventListener("click", () => {
-      input.blur();
-      input.rows = 1;
+    const dismissal = bindDismissible(form, () => {
+      state.replyOpen = null;
+      paint();
+    }, () => {
+      [...marginHost.querySelectorAll<HTMLElement>(".margin-reply-door")]
+        .find((door) => door.dataset["thread"] === thread.handle)?.focus({ preventScroll: true });
     });
+    cancel.addEventListener("click", dismissal.dismiss);
     actions.append(send, cancel);
     form.append(input, actions);
     form.addEventListener("submit", (event) => {
@@ -1176,7 +1217,17 @@ const mountMargin = (
         nextFocus = "compose";
         paint();
       });
+      open.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+      });
       return open;
+    }
+    if (retainedGrantForm?.classList.contains("margin-compose-form")) {
+      const form = retainedGrantForm;
+      retainedGrantForm = null;
+      return form;
     }
     const form = make(doc, "form", "margin-compose-form");
     const input = make(doc, "textarea", "margin-compose-input");
@@ -1192,10 +1243,11 @@ const mountMargin = (
     const send = textAction(doc, "margin-send", "Send");
     send.addEventListener("click", () => form.requestSubmit());
     const cancel = textAction(doc, "margin-cancel", "Cancel");
-    cancel.addEventListener("click", () => {
+    const dismissal = bindDismissible(form, () => {
       state.composeOpen = false;
       paint();
-    });
+    }, () => marginHost.querySelector<HTMLElement>(".margin-compose-door")?.focus({ preventScroll: true }));
+    cancel.addEventListener("click", dismissal.dismiss);
     actions.append(send, cancel);
     form.append(input, actions);
     form.addEventListener("submit", (event) => {
@@ -1298,7 +1350,12 @@ const mountMargin = (
 
   function paint(): void {
     if (!alive) return;
+    retainedGrantForm = marginHost.querySelector<HTMLElement>(".margin-grant-confirm")?.closest("form") ?? null;
+    const grantFocus = retainedGrantForm?.contains(doc.activeElement)
+      ? doc.activeElement as HTMLElement : null;
+    const retainedMenuRefresh = retainedGrantForm === null ? undefined : mentionMenuRefresh.get(retainedGrantForm);
     mentionMenus.clear();
+    if (retainedMenuRefresh !== undefined) mentionMenus.add(retainedMenuRefresh);
     claims = attributionIndex(claimFiles());
     now = Date.now();
     const threads = readThreads(editor.doc);
@@ -1316,6 +1373,7 @@ const mountMargin = (
     if (state.openThread !== null) state.openThread = proposalParents.get(state.openThread) ?? state.openThread;
     const liveHandles = new Set(available.map((thread) => thread.handle));
     if (state.openThread !== null && !liveHandles.has(state.openThread)) state.openThread = null;
+    if (state.replyOpen !== state.openThread) state.replyOpen = null;
     for (const handle of state.fanned) {
       if (!liveHandles.has(handle)) state.fanned.delete(handle);
     }
@@ -1357,11 +1415,18 @@ const mountMargin = (
       contents.push(footer);
     }
     marginHost.replaceChildren(...contents);
+    retainedGrantForm = null;
     paintWorking(threads);
     paintSuggestionDoors(editor, editorHost, threads, showThreads);
     if (lastFrame !== null) positionAnchoredRows(lastFrame);
-    if (nextFocus === "compose") marginHost.querySelector<HTMLElement>(".margin-compose-input")?.focus({ preventScroll: true });
-    else if (nextFocus === "reply") marginHost.querySelector<HTMLElement>(".margin-reply-input")?.focus({ preventScroll: true });
+    if (nextFocus === "compose" || nextFocus === "reply") {
+      const input = marginHost.querySelector<HTMLTextAreaElement>(
+        nextFocus === "compose" ? ".margin-compose-input" : ".margin-reply-input",
+      );
+      input?.focus({ preventScroll: true });
+      input?.setSelectionRange(input.value.length, input.value.length);
+    }
+    else if (grantFocus !== null && grantFocus.isConnected) grantFocus.focus({ preventScroll: true });
     else if (nextFocus === "thread" && state.openThread !== null) {
       [...marginHost.querySelectorAll<HTMLElement>(".margin-card")]
         .find((card) => card.dataset["thread"] === state.openThread)?.focus({ preventScroll: true });
@@ -1433,6 +1498,7 @@ const mountMargin = (
         dispatch(opened.txn.ops);
       })) return;
       state.openThread = handle;
+      state.replyOpen = handle;
       nextFocus = "reply";
       paint();
     },

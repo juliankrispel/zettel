@@ -138,6 +138,10 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const sourceSuggestionsCss = join(dirname(PKG), "newsprint", "web", ".shell", "suggestions.css");
   assert.ok(existsSync(packagedSuggestionsCss), "the tarball ships no .shell/suggestions.css for the mounted Suggestions link");
   assert.equal(readFileSync(packagedSuggestionsCss, "utf8"), readFileSync(sourceSuggestionsCss, "utf8"));
+  const packagedTransient = join(staticDir, ".shell", "transient.js");
+  const sourceTransient = join(dirname(PKG), "newsprint", "web", ".shell", "transient.js");
+  assert.ok(existsSync(packagedTransient), "the tarball ships no .shell/transient.js for Staff dismissal");
+  assert.equal(readFileSync(packagedTransient, "utf8"), readFileSync(sourceTransient, "utf8"));
   const htmlPaths = (readdirSync(staticDir, { recursive: true }) as string[])
     .filter((path) => path.endsWith(".html"))
     .sort();

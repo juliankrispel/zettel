@@ -72,12 +72,19 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     const staffReading = JSON.parse(staffBody) as { runners: { seat: string }[] };
     expect(staffReading.runners.map((runner) => runner.seat)).toEqual(runnerSeats);
 
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.addInitScript(() => localStorage.setItem("newsprint:theme", "dark"));
     await page.goto(`${session.origin}/r/?as=${encodeURIComponent(session.seat)}`);
     await waitUntilReady(page);
     const margin = page.locator("#margin");
-    await margin.locator(".margin-compose-door").click();
+    await margin.locator(".margin-compose-door").focus();
+    await margin.locator(".margin-compose-door").press("Enter");
     const compose = margin.locator(".margin-compose-input");
+    expect(await margin.locator(".margin-compose-form").evaluate((surface) => {
+      const box = surface.getBoundingClientRect();
+      const lane = document.getElementById("margin")!.getBoundingClientRect();
+      return box.left >= lane.left && box.right <= lane.right;
+    })).toBe(true);
     const beforeMenu = new Set(txnNames(session.rec));
     await compose.fill("Draft @");
     const menu = margin.getByRole("listbox", { name: "Mention a seat" });
@@ -88,7 +95,7 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     await expect(menu.getByRole("option", { name: "zoe — sees it next time they read" })).toBeVisible();
     await expect(menu).not.toContainText("agent/ghost");
     await expect(menu).not.toContainText(session.seat);
-    expect(await menu.getByRole("option").evaluateAll((options) => options.every((option) => option instanceof HTMLButtonElement))).toBe(true);
+    expect(await menu.getByRole("option").evaluateAll((options) => options.every((option) => option.getAttribute("role") === "option"))).toBe(true);
 
     const joined = await menu.getByRole("option").evaluateAll((options) => options.map((option) => ({
       seat: option.querySelector(".margin-mention-seat")?.textContent,
@@ -103,6 +110,11 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     expect(box).not.toBeNull();
     expect(box!.y).toBeGreaterThanOrEqual(0);
     expect(box!.y + box!.height).toBeLessThanOrEqual(900);
+    expect(await menu.evaluate((surface) => {
+      const box = surface.getBoundingClientRect();
+      const lane = document.getElementById("margin")!.getBoundingClientRect();
+      return box.left >= lane.left && box.right <= lane.right;
+    })).toBe(true);
     expect(await compose.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Draft @".length);
     const marginScroll = await margin.evaluate((element) => ({
       horizontal: element.scrollWidth - element.clientWidth,
@@ -118,12 +130,26 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     await compose.press("Escape");
     await expect(menu).toBeHidden();
     await expect(compose).toHaveValue("Draft @zulu");
+    await compose.press("Escape");
+    const composeDoor = margin.locator(".margin-compose-door");
+    await expect(composeDoor).toBeFocused();
+    await expect(compose).toHaveCount(0);
+    await composeDoor.press("Escape");
+    await expect(composeDoor).toBeFocused();
+    await composeDoor.press("Enter");
+    await expect(compose).toHaveValue("Draft @zulu");
+    expect(await compose.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Draft @zulu".length);
     expect(txnNames(session.rec)).toEqual([...beforeMenu]);
 
     await compose.fill("Please @zulu");
     await expect(menu.getByRole("option", { name: "runner/zulu — answers in minutes" })).toBeVisible();
     await compose.press("Enter");
     await expect(compose).toHaveValue("Please @runner/zulu ");
+    await compose.press("Escape");
+    await expect(composeDoor).toBeFocused();
+    await composeDoor.press("Enter");
+    await expect(compose).toHaveValue("Please @runner/zulu ");
+    expect(await compose.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Please @runner/zulu ".length);
     const beforeChosen = new Set(txnNames(session.rec));
     await margin.locator(".margin-compose-form .margin-send").click();
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeChosen.size);
@@ -148,15 +174,38 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
     await page.reload();
     await waitUntilReady(page);
     await margin.locator(`.margin-row[data-thread="${humanThread}"]`).click();
-    await margin.locator(".margin-reply").click();
+    const replyDoor = margin.locator(".margin-reply-door");
+    await replyDoor.focus();
+    await replyDoor.press("Enter");
     const reply = margin.locator(".margin-reply-input");
+    expect(await margin.locator(".margin-reply-form").evaluate((surface) => {
+      const box = surface.getBoundingClientRect();
+      const lane = document.getElementById("margin")!.getBoundingClientRect();
+      return box.left >= lane.left && box.right <= lane.right;
+    })).toBe(true);
     await reply.fill("Reply @zulu");
     await expect(menu.getByRole("option", { name: "runner/zulu — answers in minutes" })).toBeVisible();
-    await menu.getByRole("option", { name: "runner/zulu — answers in minutes" }).click();
+    await reply.press("Escape");
+    await expect(menu).toBeHidden();
+    await reply.press("Escape");
+    await expect(replyDoor).toBeFocused();
+    await replyDoor.press("Escape");
+    await expect(replyDoor).toBeFocused();
+    await replyDoor.press("Enter");
+    await expect(reply).toHaveValue("Reply @zulu");
+    expect(await reply.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Reply @zulu".length);
+    await reply.fill("Reply @zulu");
+    await expect(menu.getByRole("option", { name: "runner/zulu — answers in minutes" })).toBeVisible();
+    await reply.press("Enter");
     await expect(reply).toHaveValue("Reply @runner/zulu ");
     await expect(reply).toBeFocused();
+    await reply.press("Escape");
+    await expect(replyDoor).toBeFocused();
+    await replyDoor.press("Enter");
+    await expect(reply).toHaveValue("Reply @runner/zulu ");
+    expect(await reply.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Reply @runner/zulu ".length);
     const beforeReply = new Set(txnNames(session.rec));
-    await margin.locator(".margin-reply-form .margin-send").click();
+    await margin.getByRole("button", { name: "Send reply" }).click();
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeReply.size);
     expect(mentionedIn(session.rec, addedTxns(session.rec, beforeReply))).toEqual(["runner/zulu"]);
     await expect.poll(() => runLedger(session.home)).toEqual([
@@ -171,6 +220,8 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
 test("an ungranted signed runner row grants before it mints, while refusal preserves the draft", async ({ page }) => {
   const session = await startSession({ prefix: "shell-grant-door-e2e-", seat: "agent" });
   try {
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.addInitScript(() => localStorage.setItem("newsprint:theme", "dark"));
     for (const name of ["grant-door", "grant-race"]) {
       const birth = await fetch(`${session.origin}/.well-known/zettel/records`, {
         method: "POST",
@@ -192,7 +243,9 @@ test("an ungranted signed runner row grants before it mints, while refusal prese
     await page.goto(`${session.origin}/grant-door/?as=${encodeURIComponent(session.seat)}`);
     await waitUntilReady(page);
     const margin = page.locator("#margin");
-    await margin.locator(".margin-compose-door").click();
+    const grantDoor = margin.locator(".margin-compose-door");
+    await grantDoor.focus();
+    await grantDoor.press("Enter");
     const compose = margin.locator(".margin-compose-input");
     const beforeRead = new Set(txnNames(record));
     await compose.fill("Draft @grant-runner");
@@ -200,14 +253,27 @@ test("an ungranted signed runner row grants before it mints, while refusal prese
       name: "cc/grant-runner — not yet granted on this document",
     });
     await expect(option).toBeVisible();
-    await option.click();
+    await compose.press("Enter");
     await expect(compose).toHaveValue("Draft @grant-runner");
     await expect(margin.locator(".margin-grant-title")).toHaveText("Grant cc/grant-runner on this document?");
+    expect(await margin.locator(".margin-grant-confirm").evaluate((surface) => {
+      const box = surface.getBoundingClientRect();
+      const lane = document.getElementById("margin")!.getBoundingClientRect();
+      return box.left >= lane.left && box.right <= lane.right;
+    })).toBe(true);
     await expect(margin.locator(".margin-grant-body")).toHaveText(
       "The grant is a signed act in this record, written under your seat. cc/grant-runner can then read this document and answer here. You can revoke it later from the staff page.",
     );
-    await margin.locator(".margin-grant-confirm .margin-cancel").click();
+    await page.keyboard.press("Escape");
     await expect(compose).toHaveValue("Draft @grant-runner");
+    await expect(compose).toBeFocused();
+    await compose.press("Escape");
+    await expect(grantDoor).toBeFocused();
+    await grantDoor.press("Escape");
+    await expect(grantDoor).toBeFocused();
+    await grantDoor.press("Enter");
+    await expect(compose).toHaveValue("Draft @grant-runner");
+    expect(await compose.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Draft @grant-runner".length);
     expect(txnNames(record)).toEqual([...beforeRead]);
 
     await compose.fill("Please @grant-runner");
@@ -253,6 +319,8 @@ test("an ungranted signed runner row grants before it mints, while refusal prese
     });
     await margin.getByRole("button", { name: "Grant and summon" }).click();
     await expect(page.locator("#refusal")).toContainText("one seat, one key");
+    await expect(margin.locator(".margin-grant-confirm")).toBeVisible();
+    await expect(margin.getByRole("button", { name: "Grant and summon" })).toBeFocused();
     await expect(raceDraft).toHaveValue("Keep @race exactly");
     await expect.poll(() => txnNames(raced).length).toBe(beforeRace.size + 1);
     expect(mentionedIn(raced, addedTxns(raced, beforeRace))).toEqual([]);

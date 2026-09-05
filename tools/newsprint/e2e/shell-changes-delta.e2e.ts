@@ -137,11 +137,31 @@ test("changes and away-arrival share one three-heading read ledger without writi
     expect(seatColors.action).toBe("#2E6152");
 
     const beforeReading = txnNames(session.rec);
-    await page.locator(".changes-indicator").click();
+    await page.setViewportSize({ width: 768, height: 700 });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "dark";
+      document.documentElement.dataset.colorScheme = "dark";
+    });
+    await page.locator("#settings > summary").focus();
+    await page.keyboard.press("Enter");
+    const changesOpener = page.locator(".changes-menu-open");
+    await changesOpener.focus();
+    await page.keyboard.press("Enter");
     await expect(page.locator(".changes-card")).toBeVisible();
-    await page.locator(".changes-ink-toggle").first().click();
+    expect(await page.locator(".changes-card").evaluate((card) => {
+      const box = card.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+    })).toBe(true);
+    await page.locator(".changes-ink-toggle").first().focus();
+    await page.keyboard.press("Enter");
     await expect(page.locator(".changes-ink-body").first()).not.toBeEmpty();
     await page.keyboard.press("Escape");
+    await expect(changesOpener).toBeFocused();
+    await changesOpener.press("Enter");
+    await expect(page.locator(".changes-ink-disclosure").first()).not.toHaveAttribute("open", "");
+    await page.keyboard.press("Escape");
+    await expect(changesOpener).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 700 });
     await page.locator(".changes-prior-toggle").first().click();
     await expect(page.locator(".changes-prior-text").first()).toContainText("before");
     await page.locator(".changes-arrival-toggle").click();

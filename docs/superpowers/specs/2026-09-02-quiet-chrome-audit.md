@@ -166,3 +166,28 @@ Context: the audit is now the PARITY SPEC for a new shell around the existing ed
   The write machinery (question builders, commands, tools surfaces) goes to a retirement wave by
   name once the new shell is default; readThreads keeps reading old cards forever. The
   margin-questions design (2026-08-30) is superseded in its write half by this ruling.
+
+## W9 · One dismissible contract — Julian, 2026-09-05
+
+Every transient surface in Colophon obeys one contract:
+
+1. Escape dismisses exactly one layer, innermost first, and does not reach past it. Escape inside
+   the new-document form closes the form, not the shelf.
+2. Dismissal by Escape, Cancel, or light-dismiss returns focus to the control that opened that
+   layer, always.
+3. Dismissal leaves no presentation state to recover: no open flag, disclosure position, filter,
+   search, selection, or scroll offset. Authored prose is not presentation state: the document
+   composer's draft and each thread reply draft, including chosen-mention ranges, survive in page
+   memory and return with the caret at the end when that composer reopens. Their resting doors do
+   not advertise a waiting draft. Successful send clears the draft; leaving the record or ending
+   the page clears it. The new-document form is not prose and clears Headline and status when
+   dismissed.
+4. A transient never paints outside its own lane.
+
+This binds the shelf and its new-document form, the Changes card, the document composer, every
+thread reply composer, the mention menu, the grant confirmation, both staff confirmations, and the
+minimap hover panel. Refusal is never dismissal. The mention menu consumes the first Escape, its
+composer consumes the second, and a third reaches no enclosing thread, margin, or page surface.
+The resting reply door is a real button with the quiet field's dress and the accessible name
+“Reply to this conversation”. The minimap rail and its resolved focus geometry remain inside its
+44px lane.

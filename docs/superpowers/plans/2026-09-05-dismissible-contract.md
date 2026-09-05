@@ -1,8 +1,19 @@
 # Dismissible transient contract plan
 
-**Status:** committed plan for advisor review. Branch `cc/dismissible-contract`, worktree
-`.worktrees/dismissible-contract`. Product code, the quiet-chrome W9 ruling, release metadata,
-browser capture, and merge have not started. Stop here for the advisor; merge is Julian's word.
+**Status:** approved by advisor ruling `2c3e36a2` on 2026-09-05 and implemented on branch
+`cc/dismissible-contract`. W9 and release metadata land with the implementation. Merge is Julian's
+word.
+
+**Advisor amendment:** authored prose is not presentation state. Document and per-thread reply
+drafts, including chosen mentions, survive dismissal in page memory and restore with the caret at
+the end. Successful send, leaving the record, or ending the page clears them. The new-document
+form still clears on dismissal. The resting reply door is a button with the quiet field's dress and
+the accessible name “Reply to this conversation”; mention-menu, composer, and third Escape are
+gated as three distinct depths.
+
+**Implementation note:** the browser journey reuses the existing shell fixtures that already own
+the required live shelf, change, mention/grant, thread, minimap, and staff states. This keeps one
+keyboard contract across the suite without adding a second synthetic mega-fixture.
 
 **Sources:** `2026-09-02-quiet-chrome-audit.md` rows 11, 22, 37, 39 and W1; the live
 `2026-09-05-audit-walk.md` evidence for those five gaps; and Julian's 2026-09-05 ruling that all
@@ -12,7 +23,7 @@ Colophon transients share one dismissal, focus-return, clean-reopen, and lane co
 
 Create one small focus/dismissal utility and one direct gate:
 
-- `tools/newsprint/web/.shell/transient.ts`
+- `tools/newsprint/web/.shell/transient.js`
 - `tools/newsprint/web/.shell/transient.test.ts`
 
 Modify only the shell owners and their existing gates:
@@ -23,14 +34,14 @@ Modify only the shell owners and their existing gates:
 - `.shell/minimap.ts` / `minimap.css` / `minimap.test.ts`
 - `.shell/staff.js` / `staff.test.ts`
 - `.shell/css-contract.test.ts`
-- one dedicated browser gate, `tools/newsprint/e2e/shell-dismissible-contract.e2e.ts`
+- the existing shell browser gates for shelf, Changes, margin/mentions, minimap, and Staff
 - `docs/superpowers/specs/2026-09-02-quiet-chrome-audit.md`, adding W9 in the implementation
   commit, not in this plan commit.
 
 The implementation commit also carries the repository-required next patch version and changelog
 entry in `tools/zettel-cli/package.json` and `tools/zettel-cli/CHANGELOG.md`. This is a visible bug
-fix implementing already-ruled shell behavior, not a new invocation or output shape. No build-list
-change is needed: the helper compiles into the existing shell bundle and no new stylesheet ships.
+fix implementing already-ruled shell behavior, not a new invocation or output shape. The helper is
+copied beside `staff.js`, which imports it directly, and is also bundled into the record shell.
 
 No editor, model, record, transaction, transport, legacy Newsprint, persistence, or server change.
 No dependency, prompt, draft store, transient registry, stack manager, or generalized state
@@ -46,15 +57,16 @@ four clauses verbatim in substance:
 1. Escape dismisses exactly one layer, innermost first, and never reaches an enclosing transient.
 2. Escape, Cancel, and an available light-dismiss return focus to the control that opened that
    layer.
-3. Dismissal leaves that layer with no draft, selection, open flag, disclosure position, or other
-   presentation state to recover on reopen.
+3. Dismissal leaves no presentation state to recover. Document and per-thread reply authored text
+   and chosen-mention ranges survive in page memory and restore with the caret at the end; the
+   new-document form clears.
 4. A transient paints only in its owning lane.
 
 Name the complete bound set there: shelf, shelf new-document form, Changes card, document composer,
 thread reply composer, mention menu, grant confirm, staff grant/revoke confirms, and minimap hover
 panel. Clarify the layer boundary with the two nested examples the implementation must preserve:
 closing a mention or grant confirm does not discard its still-open parent composer; closing that
-composer does. Closing the new-document form does not close the shelf; closing the shelf resets all
+composer preserves authored text without preserving its open state. Closing the new-document form does not close the shelf; closing the shelf resets all
 of its presentation state.
 
 ## One helper, no framework
@@ -119,9 +131,10 @@ state, and a closed disclosure on reopen. Preserve the existing no-write/read-le
 
 ### Document composer
 
-One local close path clears `composeDraft`, `composeMentions`, and `composeOpen`, repaints, then
-focuses the newly rendered `.margin-compose-door`. Escape and Cancel share it. A refused submit is
-not a dismissal and continues to preserve its draft and structural mention ranges.
+One local close path clears `composeOpen`, preserves `composeDraft` and `composeMentions` in page
+memory, repaints, then focuses the newly rendered `.margin-compose-door`. Escape and Cancel share
+it. A refused submit is not a dismissal and continues to preserve its draft and structural mention
+ranges.
 
 ### Thread reply composer
 
@@ -129,32 +142,33 @@ Turn the current resting one-line `Reply…` field into the composer's visually 
 button with the same quiet field dress opens the existing textarea/actions in place. This gives the
 ruled focus destination a stable semantic control without changing the resting visual. Keep a
 single open-reply handle in the existing margin-local state; opening focuses the textarea. Escape
-or Cancel deletes only that thread's reply draft and chosen-mention ranges, closes the form, and
+or Cancel preserves only that thread's reply draft and chosen-mention ranges, closes the form, and
 focuses that thread's recreated Reply door. Sending still clears the draft and returns to the
 thread reading. Ordinary editor/peer repaint while the composer remains open continues to preserve
-the live draft; only dismissal discards it.
+the live draft. Successful send clears it; leaving the record or page clears the page memory.
 
-Do not add a confirmation prompt. The browser walk must type real content before Escape; if silent
-discard feels wrong in that walk, report it to the advisor without changing the ruled behavior.
+Do not add a confirmation prompt. The browser walk must type real content before Escape and report
+if silent preservation feels surprising without changing the ruled behavior.
 
 ### Mention menu and grant confirm
 
 The textarea is the mention menu's opener. Escape and blur/light-dismiss remove the listbox, clear
 its active option/matches/open bookkeeping, and return focus to that textarea without changing the
 parent composer's bytes or caret. The mention handler consumes Escape so the parent composer does
-not also close; a second Escape closes and clears the composer.
+not also close; a second Escape closes the composer while preserving its authored draft.
 
 The grant card is one layer above the parent composer and uses that textarea as its canonical
 opener because the chosen menu option is removed when confirmation opens. Cancel or Escape removes
 only the confirm and its snapshot, then returns the exact textarea value, selection, structural
 mention ranges, and focus. That retained draft belongs to the still-open parent layer. A second
-Escape then dismisses the composer and discards it. Grant success and grant refusal retain their
+Escape then dismisses the composer and preserves it in page memory. Grant success and grant refusal retain their
 existing transactional/refusal laws.
 
 Extend `margin.test.ts` with one nested sequence for each composer: open, type, open/dismiss a
 mention, open/dismiss a grant confirmation, then dismiss the composer. Assert the exact focused
-element after every Escape/Cancel, one layer per key, zero record writes on dismissal, an empty
-surface on reopen, and continued draft survival across a non-dismissal repaint/refusal. The reply
+element after every Escape/Cancel, one layer per key, zero record writes on dismissal, a clean
+surface with the authored draft restored at caret-end on reopen, and continued draft survival
+across a non-dismissal repaint/refusal. The reply
 arm uses two threads to prove one dismissed reply cannot leak into another.
 
 ## Staff confirms
@@ -210,15 +224,15 @@ only—no click, hover, mouse, or programmatic product invocation—to walk:
 
 1. shelf → filled new-document form → Escape/Cancel → clean reopen → outer Escape;
 2. Settings Changes → nested disclosure → Escape/light-dismiss → exact opener → clean reopen;
-3. document composer → mention menu → grant confirm → one Escape per layer → clean composer reopen;
-4. thread reply door → filled reply composer → Escape/Cancel → exact door → clean reopen;
+3. document composer → mention menu → grant confirm → one Escape per layer → draft restored at caret-end;
+4. thread reply door → filled reply composer → Escape/Cancel → exact door → draft restored at caret-end;
 5. minimap rail → Enter and Right panel opens → earlier/later controls → Escape to rail;
 6. Staff grant and revoke confirms → Escape/Cancel to their exact triggers.
 
 Run the journey at 768px with dark mode active, so the difficult responsive geometry and token
 scheme are not separate unwalked claims. At every open surface, assert the owner/viewport rectangle,
-horizontal scroll absence, and exact active element; at every reopen, assert no stale value,
-selection, disclosure, scroll position, or open state. Compare transaction filenames and bytes
+horizontal scroll absence, and exact active element; at every reopen, assert no stale presentation
+state and restore only the ruled authored draft and mention ranges at caret-end. Compare transaction filenames and bytes
 before/after every dismissal arm so no UI-only gesture writes the record.
 
 Run a second light-theme desktop geometry assertion only for W1. Focus the rail, calculate its
@@ -238,7 +252,7 @@ Red first, then run from worktree-local packages (verify their `realpath` before
 4. `pnpm --filter zettel test`, package/build closure, and version/changelog gates.
 
 Then walk the running default shell with the same keyboard-only sequence, including a real filled
-document and reply draft. Report whether silent discard felt wrong without inventing a prompt.
+document and reply draft. Report whether silent preservation felt surprising without inventing a prompt.
 Report counted tests, the screenshot path, and the five audit-row outcomes to the advisor. Stop
 there. Do not merge until Julian explicitly says to merge.
 

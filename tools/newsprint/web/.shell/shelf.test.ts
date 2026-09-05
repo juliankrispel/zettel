@@ -133,6 +133,46 @@ test("backdrop closes the shelf and restores focus", async () => {
   expect(document.activeElement).toBe(document.getElementById("documents"));
 });
 
+test("new-document dismissal consumes one layer, clears the form, and shelf dismissal resets presentation", async () => {
+  const dialog = await open();
+  const toggle = document.getElementById("shelf-new-toggle") as HTMLButtonElement;
+  const form = document.getElementById("shelf-new-form") as HTMLFormElement;
+  const name = document.getElementById("shelf-new-name") as HTMLInputElement;
+  const status = document.getElementById("shelf-new-status")!;
+  toggle.click();
+  name.value = "Unfinished name";
+  status.textContent = "A refusal";
+
+  name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(dialog.open).toBe(true);
+  expect(form.hidden).toBe(true);
+  expect(name.value).toBe("");
+  expect(status.textContent).toBe("");
+  expect(document.activeElement).toBe(toggle);
+
+  toggle.click();
+  expect(name.value).toBe("");
+  name.value = "Also unfinished";
+  (document.getElementById("shelf-new-cancel") as HTMLButtonElement).click();
+  expect(document.activeElement).toBe(toggle);
+  toggle.click();
+  expect(name.value).toBe("");
+
+  const find = document.getElementById("shelf-find") as HTMLInputElement;
+  find.value = "waiting";
+  find.dispatchEvent(new Event("input"));
+  (dialog.querySelector(".shelf-more > summary") as HTMLElement).click();
+  (dialog.querySelector('[data-shelf-view="activity"]') as HTMLButtonElement).click();
+  dialog.close();
+  expect(document.activeElement).toBe(document.getElementById("documents"));
+
+  document.getElementById("documents")!.click();
+  expect(find.value).toBe("");
+  expect(dialog.querySelector<HTMLDetailsElement>(".shelf-more")?.open).toBe(false);
+  expect(dialog.querySelector('[data-shelf-view="arrangement"]')?.getAttribute("aria-pressed")).toBe("true");
+  expect(form.hidden).toBe(true);
+});
+
 test("only a plain record-row click is handed to the in-page navigator and closes the shelf", async () => {
   const navigate = vi.fn((event: MouseEvent) => {
     if (event.metaKey || event.button !== 0) return false;

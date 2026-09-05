@@ -469,6 +469,10 @@
   line-height: 14px;
   resize: none;
 }
+.margin-reply-door {
+  color: var(--ink-muted);
+  text-align: left;
+}
 .margin-reply-input::placeholder { color: var(--ink-muted); opacity: 1; }
 .margin-reply-form > .margin-form-actions { display: none; }
 .margin-reply-form:focus-within > .margin-form-actions { display: flex; }

@@ -188,6 +188,7 @@ test("the new shell margin is anchored in place and its explicit writes use the 
     expect(txnNames(session.rec)).toHaveLength(readOnlyBefore);
 
     await margin.locator(`.margin-row[data-thread="${owedThread}"]`).click();
+    await margin.locator(".margin-reply-door").click();
     await margin.locator(".margin-reply-input").fill("Reviewed from the margin");
     const beforeReply = txnNames(session.rec).length;
     await margin.locator(".margin-reply").click();
@@ -246,6 +247,7 @@ test("the margin animates live branch work without disturbing a draft", async ({
     await page.locator(`.margin-row[data-thread="${thread}"]`).click();
     const card = page.locator(`.margin-card[data-thread="${thread}"]`);
     const root = await card.locator("[data-reply]").first().getAttribute("data-reply");
+    await card.locator(".margin-reply-door").click();
     const draft = card.getByRole("combobox", { name: "Reply to thread" });
     await draft.fill("Also check the portal login.");
     const before = txnNames(session.rec);

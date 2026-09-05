@@ -7,6 +7,7 @@ import {
 } from "../attribution.ts";
 import { actInk, sectionCounts, type ChangeAct } from "../changes.ts";
 import type { MinimapMount } from "./minimap.ts";
+import { bindDismissible } from "./transient.js";
 
 export interface ChangesMount {
   refresh(): void;
@@ -167,6 +168,7 @@ export const mountChanges = (
   const ink = new Map<string, ReturnType<typeof actInk>>();
   let showAll = false;
   let cardOpen = false;
+  let cardOpener: "menu" | "indicator" | null = null;
   let currentBursts: readonly PeerBurst[] = [];
   let frame = 0;
 
@@ -189,8 +191,17 @@ export const mountChanges = (
   menuButton.type = "button";
   menuButton.textContent = "Changes";
   menuButton.setAttribute("popovertarget", cardId);
+  menuButton.addEventListener("click", () => { cardOpener = "menu"; });
   settings.insertBefore(menu, themeHost);
   menu.append(themeHost, menuButton);
+
+  const returnToCardOpener = (): void => {
+    const opener = cardOpener === "menu" ? menuButton
+      : cardOpener === "indicator" ? host.querySelector<HTMLElement>(".changes-indicator") : null;
+    cardOpener = null;
+    opener?.focus();
+  };
+  const cardDismissal = bindDismissible(card, () => card.hidePopover(), returnToCardOpener);
 
   const inkFor = (act: ChangeAct) => {
     const found = ink.get(act.file);
@@ -250,14 +261,18 @@ export const mountChanges = (
     });
   };
 
-  card.addEventListener("toggle", (event) => {
+  const onCardToggle = (event: Event): void => {
     cardOpen = (event as ToggleEvent).newState === "open";
     if (cardOpen) [...card.querySelectorAll<HTMLElement>(".changes-row")].forEach((row, at) => {
       const burst = currentBursts[at];
       if (burst !== undefined) minimap.watchPassage(row, burst.acts.map(({ file }) => file));
     });
-    else paint();
-  });
+    else {
+      paint();
+      returnToCardOpener();
+    }
+  };
+  card.addEventListener("toggle", onCardToggle);
 
   const previousHeading = (blocks: readonly HTMLElement[], index: number): HTMLElement | null => {
     for (let at = index; at >= 0; at--) if (blocks[at]!.matches("h1, h2, h3")) return blocks[at]!;
@@ -396,6 +411,7 @@ export const mountChanges = (
       const count = bursts.reduce((sum, burst) => sum + burst.acts.length, 0);
       dot.setAttribute("aria-label", `${count} unseen change${count === 1 ? "" : "s"} from other hands`);
       dot.setAttribute("popovertarget", cardId);
+      dot.addEventListener("click", () => { cardOpener = "indicator"; });
       host.append(dot);
     }
   };
@@ -430,6 +446,8 @@ export const mountChanges = (
       menu.remove();
       byline.remove();
       arrival.remove();
+      cardDismissal.destroy();
+      card.removeEventListener("toggle", onCardToggle);
       card.remove();
       style.remove();
     },
