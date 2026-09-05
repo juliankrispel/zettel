@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.84.6
+
+- Colophon's margin now renders keyed Preact nodes inside its aside while editor decorations and
+  suggestion doors remain imperative. Focus, caret, scroll and authored drafts persist through
+  paints by node identity. Folded anchors resolve through the minimap's published frame to their
+  nearest visible ancestor and are marked as ancestor-resolved until the passage becomes visible.
+- Per keystroke, paints, `readThreads` and `unansweredFor` remain one each while DOM mutation
+  records fall from 11 to 4. The emitted JavaScript falls from 734,448 to 733,530 bytes; gzip moves
+  from 180,827 to 181,241 bytes. CSS remains 6,443 bytes, and the anchored solve remains 0 ms
+  median / 0.100000143 ms p95.
+
 ## 0.84.5
 
 - Colophon's transient surfaces now dismiss one layer at a time, return keyboard focus to their
