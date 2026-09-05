@@ -10,6 +10,16 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.83.0
+
+- Colophon keeps conversations in one anchored margin column. Clusters, overlapping passage
+  anchors, and minimap cluster doors fan out in place; the filtered pane and register mode
+  are retired. Resolved conversations and those whose passage is gone share one footer
+  disclosure. Threads inside closed details seat at the visible summary and move with it.
+- Conversation cards use quiet text actions, claimed times, and an always-present inline
+  reply field, with the measured margin typography and spacing. Live work indicators continue
+  to preserve reply drafts and focus.
+
 ## 0.82.3
 
 - Colophon shows live agent work on the responding branch, with a header fallback when its turn

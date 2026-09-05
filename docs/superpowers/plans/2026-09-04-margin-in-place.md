@@ -1,7 +1,7 @@
 # Margin in place — retire the pane; dress the column
 
-**Status:** implemented after Julian’s “go ahead and implement it”; browser receipts ready.
-An additional CSS-contract fence request is pending; no merge authorized.
+**Status:** implementation and final checks complete; Julian authorized merge on 2026-09-05.
+The pending CSS-contract update is included in that go-ahead. Release: 0.83.0.
 **Branch:** `cc/margin-in-place`  
 **Worktree:** `.worktrees/margin-in-place`  
 **Base inspected:** `d8865b62` (`main`). Merge remains Julian's word; minor version and
@@ -216,3 +216,17 @@ checked for spacing, typography, contrast, alignment, and clipping. The source P
 `/private/tmp/margin-in-place-quiet.png` and `/private/tmp/margin-in-place-open.png`.
 
 No version bump or merge. Minor release bookkeeping remains at merge, on Julian’s word.
+
+
+## Merge receipt — 2026-09-05
+
+Julian’s “alright lets merge” authorizes landing, including the pending narrow CSS-contract
+update. Its obsolete button fixture and dress assertions now match the implemented column.
+Integrated main’s 0.82.3 live-work change, retaining activity indicators, reduced motion, and
+focused reply drafts; its tests now use the always-present composer.
+
+Final worktree-local checks: **101 shell/release tests passed**, **6 Chromium browser tests
+passed**, Newsprint typecheck and both bundles built successfully. The six browser gates include
+main’s live-work/draft test alongside the five margin/activation gates. Literal quiet/open
+receipts remain beside both amended Paper boards. Release version and changelog are **0.83.0**.
+The primary checkout’s unrelated changes are excluded from this merge.
