@@ -259,11 +259,19 @@ test("each paint publishes visible anchor and block tops even while the minimap 
   addDocument([305]);
   document.querySelector("h2[data-z='seed:14']")!.remove();
   const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.dataset["top"] = "410";
+  summary.textContent = "Folded passage";
   const hidden = document.createElement("p");
   hidden.id = "20.c2VlZA";
   hidden.dataset["z"] = "seed:20";
   hidden.dataset["top"] = "800";
-  details.append(hidden);
+  const foldedAnchor = document.createElement("span");
+  foldedAnchor.className = "zthread zthread-2.anVsaWFu";
+  foldedAnchor.dataset["threadCount"] = "1";
+  foldedAnchor.dataset["top"] = "820";
+  hidden.append(foldedAnchor);
+  details.append(summary, hidden);
   document.getElementById("editor")!.append(details);
   const publishMargin = vi.fn();
   const mounted = await mountMinimap({ client: new Client("reader", base) }, {
@@ -276,10 +284,17 @@ test("each paint publishes visible anchor and block tops even while the minimap 
 
   expect(document.getElementById("minimap")!.hidden).toBe(true);
   expect(publishMargin).toHaveBeenCalledOnce();
-  expect(publishMargin.mock.calls[0]![0].threads).toEqual([{ handle: "1.anVsaWFu", top: 305 }]);
+  expect(publishMargin.mock.calls[0]![0].threads).toEqual([
+    { handle: "1.anVsaWFu", top: 305, resolvedByAncestor: false },
+    { handle: "2.anVsaWFu", top: 410, resolvedByAncestor: true },
+  ]);
   expect(publishMargin.mock.calls[0]![0].blocks).not.toContainEqual({ handle: hidden.id, top: 800 });
 
+  details.open = true;
   mounted!.refresh();
   expect(publishMargin).toHaveBeenCalledTimes(2);
+  expect(publishMargin.mock.calls[1]![0].threads).toContainEqual({
+    handle: "2.anVsaWFu", top: 820, resolvedByAncestor: false,
+  });
   mounted!.destroy();
 });

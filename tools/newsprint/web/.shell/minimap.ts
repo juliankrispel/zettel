@@ -71,6 +71,16 @@ const visibleTop = (element: HTMLElement, win: Window): number | null => {
   return rect.width > 0 && rect.height > 0 ? rect.top + win.scrollY : null;
 };
 
+const visibleAncestor = (element: HTMLElement): HTMLElement => {
+  let visible = element;
+  for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+    if (!(parent instanceof HTMLDetailsElement) || parent.open) continue;
+    const summary = parent.querySelector<HTMLElement>(":scope > summary");
+    if (summary !== null && !summary.contains(visible)) visible = summary;
+  }
+  return visible;
+};
+
 const make = <K extends keyof HTMLElementTagNameMap>(
   doc: Document,
   tag: K,
@@ -303,6 +313,18 @@ export const mountMinimap = async (
       if (!measurements.has(element)) measurements.set(element, visibleTop(element, win));
       return measurements.get(element)!;
     };
+    // Resolution belongs in the publishing measurement pass: frame consumers must never measure
+    // the document to fill its gaps when a live anchor is folded behind a visible summary.
+    const anchorTop = (element: HTMLElement): { readonly top: number; readonly resolvedByAncestor: boolean } | null => {
+      const top = topOf(element);
+      if (top !== null) return { top, resolvedByAncestor: false };
+      for (let ancestor: HTMLElement | null = visibleAncestor(element); ancestor !== null; ancestor = ancestor.parentElement) {
+        if (ancestor === element) continue;
+        const ancestorTop = topOf(ancestor);
+        if (ancestorTop !== null) return { top: ancestorTop, resolvedByAncestor: true };
+      }
+      return null;
+    };
 
     const entries = contentsEntries(editor);
     const headingByKey = new Map<string, HTMLElement>();
@@ -331,9 +353,17 @@ export const mountMinimap = async (
     for (const item of ink.values()) readTracker.watch(item.element, item.files);
 
     const threadTargets: Target[] = [];
+    const frameThreads = new Map<string, { readonly handle: string; readonly top: number; readonly resolvedByAncestor: boolean }>();
     const threadHandles = new Set<string>();
     for (const element of editor.querySelectorAll<HTMLElement>("[data-thread-count]")) {
       const handle = handleFromClassList(element.classList);
+      if (handle !== null) {
+        const resolved = anchorTop(element);
+        const previous = frameThreads.get(handle);
+        if (resolved !== null && (previous === undefined || (previous.resolvedByAncestor && !resolved.resolvedByAncestor))) {
+          frameThreads.set(handle, { handle, ...resolved });
+        }
+      }
       const top = topOf(element);
       if (handle === null || threadHandles.has(handle) || top === null) continue;
       threadHandles.add(handle);
@@ -349,7 +379,7 @@ export const mountMinimap = async (
     }
     paintedTargets.push(...threadTargets);
     (opts.publishMargin ?? positionMarginAnchors)({
-      threads: threadTargets.map(({ element, top }) => ({ handle: handleFromClassList(element.classList)!, top })),
+      threads: [...frameThreads.values()],
       blocks: [...editor.querySelectorAll<HTMLElement>("[data-z][id]")].flatMap((element) => {
         const top = topOf(element);
         return top === null ? [] : [{ handle: element.id, top }];
