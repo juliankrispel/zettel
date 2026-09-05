@@ -1,7 +1,7 @@
 # Shell block menu — row 24 plan and insertion boundary
 
-**Status:** plan only, paused at `advisor/claude`. Branch `cc/block-menu`, worktree
-`.worktrees/block-menu`, base `0198592b`. No implementation or merge authorized by this plan.
+**Status:** approved with pins by advisor/claude after `88923350`. Branch `cc/block-menu`,
+worktree `.worktrees/block-menu`, base `0198592b`. Implementation authorized; merge is not.
 Julian owns merge; the capability return earns a minor version and changelog entry at merge.
 
 ## Evidence read
@@ -23,34 +23,56 @@ Julian owns merge; the capability return earns a minor version and changelog ent
   10px summary/body gap, 14px open bottom padding, and rotating triangle are already in
   `.shell/document.css`. Table dress is also already present there.
 
-## Boundary requiring advisor review before code
+## Approved ownership and signatures
 
-The supplied base has no named editor block-insertion API, insertion-eligibility query, or unified
-insertion vocabulary. `Editor.dispatchRoot(ops, { select })` exists, but it is the generic commit
-seam for **caller-built** operations. It does not choose a block, validate an insertion location,
-or build Table/Details. `boundaryAfterBlock` supplies an offset, not those missing decisions.
+`dispatchRoot` is the existing ADR 017 commit door. Operation construction belongs in one new
+pure module, `packages/editor/src/block-insertion.ts`, exported from `index.ts`:
 
-Specifically, legacy Table calls `Writer.insertTable(3, 3, afterBlock)`, which goes through
-`client.edit` and `postAndApply`; Details is built locally by `detailsBlock` and sent through
-`editor.dispatch`. `editor.details()` wraps selected blocks; it is not the legacy insertion
-operation. Reusing the legacy menu would inherit those paths and its Question write imports.
+```ts
+insertionSiteAt(doc, sel): InsertionSite | null
+blockInsertionOps(doc, alloc, kind: "table" | "details", site): { ops, select } | null
+```
 
-The current keyboard convention is **`/`**, owned by legacy `onSlash` at a collapsed caret
-whose preceding block text is whitespace. Core does **not** reserve `/` as a menu key. The
-proposal restores that convention at the stricter eligible empty-block location. Enter remains
-ordinary editing in the document; it activates an item only while the menu owns focus.
+The oracle accepts only a collapsed selection in an empty leaf, resolves its host, parent and
+offset, and checks containment. Root-document selections may sit under structural parents;
+island-slot paths are unsupported by this root write door and refuse. Eligibility is model-owned,
+never reconstructed by the shell. The site reports the permitted structural kinds so Table's
+paragraph carrier and Details' own marker are checked against `canContain` independently.
+Revalidation at choose must retain the opening block's identity, not drift to a new empty block.
 
-- Which insertion contract should this fenced shell adapter consume?
-  - **Recommended: identify the existing door/commit intended by the kickoff**, or land the missing editor-owned insertion contract as a separately approved prerequisite, then consume it here.
-  - Explicitly accept `dispatchRoot` plus shell-owned operation construction and eligibility as the intended door; this changes the ownership assumption and needs a revised plan before code.
+The builder revalidates before allocation, consumes the empty host, and returns one operation
+list and its post-commit selection. Table reuses the host paragraph as its 3×3 island carrier;
+Details replaces the host with a summary `Details` and one child paragraph. No leftover empty
+sibling is allowed. Pure fixture tests assert durable shape without mounting an editor.
+Export `inputRuleOps` through `index.ts` as well; no deep relative import in the shell.
 
-No shell-local fallback builder, copied legacy DOM policy, core modification, or second client
-writer will be introduced while that question is open.
+The shell imports runtime code only from `@zettel/editor` and its own transient/style modules.
+Table/Details call the builder then one `editor.dispatchRoot(ops, { select })`. Ordinary entries
+use existing commands, with `inputRuleOps` for Numbered list. The session's supplied allocator
+is shared with the mount; there is no fallback or second allocator.
+
+**Selection seam found during the pinned read:** `Sel` in `view-dom/src/mount.ts` has only
+`lo`, `hi`, and `backward`; root dispatch clamps them to the root doc and calls the root binding's
+`writeSelection`. It cannot select a first-cell slot. A narrow follow-up ruling is requested:
+prefer a builder-returned cell focus target consumed by the shell after the single root commit,
+or explicitly widen the fence for path-aware selection. No `editor.ts`/`mount.ts` change is
+permitted without that ruling. Other implementation work can proceed independently.
+
+`/` is chrome, not a core reservation. Bind capture keydown on the mount root, never `document`.
+Consume only unmodified slash with no active composition and a live non-null `insertionSiteAt`.
+Every other slash types. Enter stays ordinary editing unless the menu owns focus.
+
+## Board before code
+
+Paper **Colophon quiet**, **Block menu**, node `1D5-0`, was drawn before implementation. It shows
+the sole caret +, eleven-row open menu, `det` filter result, and a 390px viewport beside the 44px
+minimap lane. Existing Table/Details dress was not redrawn. Computed styles were read directly:
+28×28px + with 8px caret clearance; 264px sheet, 8px padding, 4px gaps, 32px item rows, 36px
+search, 32px Cancel row; existing paper/action/radius tokens and 12.5px/20px menu text.
 
 ## Vocabulary, traced rather than inferred
 
-There is no unified door vocabulary to quote yet. These are the exact existing ordinary entries
-and command/rule names that the approved door must account for; the menu must not silently drop
+These are the exact existing ordinary entries and command/rule names the adapter consumes; the menu must not silently drop
 one or add a block merely because the model supports it.
 
 | Label | Existing command or input-rule vocabulary |
@@ -70,9 +92,9 @@ one or add a block merely because the model supports it.
 Question is absent. No Question import, builder, command, option, or hidden menu item belongs
 in the new production module. Existing read-only cards remain evidence for the negative gate.
 
-## Implementation after the contract is settled
+## Implementation
 
-1. Add `.shell/block-menu.ts` (or `.tsx` if the view warrants it) and `.shell/block-menu.css`.
+1. Add the pure editor module and its tests/exports above, then `.shell/block-menu.ts` and `.shell/block-menu.css`.
    Export `withShellBlockMenu(createMount)`, following `withShellToolbar`'s mount and idempotent
    teardown pattern. Add its import and one composition change in `.shell/main.ts`. Import the
    stylesheet from the new module, keeping `index.html` outside the diff. No dependency or
@@ -88,7 +110,7 @@ in the new production module. Existing read-only cards remain evidence for the n
    filtering, arrows, and Enter activation. Consume `/` only when the menu can actually open;
    modified/composing slash and ordinary slash typing remain untouched. Keep the sheet in the
    document lane at narrow widths, after scrolling, and beside the minimap/margin.
-4. Commit every insertion through the approved door and `dispatchRoot`, sharing the session
+4. Commit Table/Details through the builder and `dispatchRoot`, sharing the session
    allocator and existing `onCommit` scheduler. No `Client.edit`, direct POST, `postAndApply`, or
    manual DOM write. A successful insertion is one undo unit. Forward refusal reasons to
    `callbacks.onRefusal`; refusal does not close or reset the menu.
@@ -104,14 +126,14 @@ in the new production module. Existing read-only cards remain evidence for the n
 
 ## Gates and literal evidence
 
-Own tests live beside `.shell/block-menu.*`; browser tests in
+Pure builder tests live in `packages/editor/src/block-insertion.test.ts`; shell tests beside `.shell/block-menu.*`; browser tests in
 `tools/newsprint/e2e/shell-block-menu.e2e.ts`. Use existing Vitest and Playwright harnesses.
 
 - Eligibility: focused empty block positive; populated prose, another hovered block, selected
   range, blur, IME, read-only card, unsupported nested location, and stale/deleted anchor negative.
   Gate both pointer and slash openings, including ordinary slash text and unchanged Enter editing.
 - Vocabulary: assert every approved entry. A source gate on the new production module rejects
-  Question write imports/builders and the legacy menu import; a live old-card fixture has no
+  any Question symbol, model op primitives, `writes.ts`, and the legacy menu import; a live old-card fixture has no
   Question creation/editing entry. Rendering old cards remains read-only.
 - Writes: choose Table and Details by pointer and keyboard; verify durable shape, editable table
   cells, Details summary/body, the single door/`dispatchRoot` call, one commit/undo unit, correct
@@ -128,9 +150,10 @@ Own tests live beside `.shell/block-menu.*`; browser tests in
   caret `+`; open menu; inserted Table; Details closed/open with minimap; light/dark and narrow
   lane containment. Compare Details to Paper `NK-0` and Table to the inherited shipped dress.
   These are pre-merge gates, not evidence claimed by this plan. A new menu design board precedes
-  implementation under the shell kickoff's Paper-first rule.
+  implementation under the shell kickoff's Paper-first rule (board now drawn as `1D5-0`).
 
 Before trusting test results, resolve workspace packages with `realpath` inside this worktree.
 Run focused new tests, existing toolbar/minimap/dress guards relevant to the seam, the Newsprint
-typecheck/build, and the dedicated e2e. Only a plan is changed now, so runtime tests and product
-screenshots have not been run or claimed. No release metadata changes until Julian authorizes merge.
+typecheck/build, and the dedicated e2e. At this revision only the plan and Paper board have changed; runtime tests and product screenshots
+have not been run or claimed. The production fence adds only `packages/editor/src/block-insertion.ts`
+and `index.ts` export lines to the original shell fence; tests accompany the new module. No release metadata changes until Julian authorizes merge.
