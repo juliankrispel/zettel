@@ -74,7 +74,7 @@ const longDocument = (): string => ["One", "Two", "Three", "Four"]
   ])
   .join("\n\n");
 
-test("the new shell margin is the two-register reading and its explicit writes use the existing post door", async ({ page }) => {
+test("the new shell margin is anchored in place and its explicit writes use the existing post door", async ({ page }) => {
   const session = await startSession({ prefix: "shell-margin-e2e-", seat: "agent" });
   try {
     const appended = zettel(["append", "--agent", "cc/asker", session.rec, longDocument()], session.home);
@@ -131,10 +131,10 @@ test("the new shell margin is the two-register reading and its explicit writes u
     expect(geometry.centered).toBeLessThan(1);
 
     const margin = page.locator("#margin");
-    await expect(margin.locator(".margin-register-title")).toHaveText(["TO THIS DOCUMENT", "IN THE TEXT · 7"]);
+    await expect(margin.locator(".margin-register-title")).toHaveText(["TO THIS DOCUMENT"]);
     await expect(margin.locator(".margin-register-record .margin-row")).toHaveCount(2);
-    await expect(margin.locator(".margin-cluster").filter({ hasText: "threads here" })).toContainText("3 threads");
-    await expect(margin.locator(".margin-show-all")).toHaveText("Show all 8");
+    await expect(margin.locator(".margin-cluster")).toContainText("2 threads on this passage");
+    await expect(margin.locator(".margin-show-all")).toHaveCount(0);
     await expect(margin.locator(".margin-waiting")).toHaveText("waiting on you");
     expect(await margin.textContent()).not.toMatch(/your turn|needs you|awaits/i);
     const seatColors = await margin.locator(".margin-seat").evaluateAll((seats) => ({
@@ -179,23 +179,18 @@ test("the new shell margin is the two-register reading and its explicit writes u
     const readOnlyBefore = txnNames(session.rec).length;
     await page.evaluate(() => scrollTo({ top: 0 }));
     await page.locator(".minimap-thread.is-cluster").click();
-    await expect(margin.locator(".margin-filter-head")).toBeVisible();
-    await expect(margin.locator(".margin-filter-count")).toHaveText("2 threads");
-    await margin.locator(".margin-filter-clear").click();
-    await margin.locator(".margin-cluster").filter({ hasText: "threads here" }).click();
-    await margin.locator(".margin-passage-summary").click();
+    await expect(margin.locator(".margin-filter-head")).toHaveCount(0);
+    await expect(margin.locator(`.margin-row[data-thread="${questionThread}"]`)).toBeVisible();
     await margin.locator(`.margin-row[data-thread="${questionThread}"]`).click();
     await expect(margin).toContainText("Ship this margin?");
     await expect(margin.locator(".margin-option")).toHaveCount(2);
     await expect(margin.locator("[data-margin-option-tap], .margin-option-tap")).toHaveCount(0);
     expect(txnNames(session.rec)).toHaveLength(readOnlyBefore);
-    await margin.locator(".margin-filter-clear").click();
 
     await margin.locator(`.margin-row[data-thread="${owedThread}"]`).click();
-    await margin.locator(".margin-reply").click();
     await margin.locator(".margin-reply-input").fill("Reviewed from the margin");
     const beforeReply = txnNames(session.rec).length;
-    await margin.locator(".margin-send").click();
+    await margin.locator(".margin-reply").click();
     await expect(margin).toContainText("Reviewed from the margin");
     await expect.poll(() => txnNames(session.rec).length).toBeGreaterThan(beforeReply);
     const beforeResolve = txnNames(session.rec).length;

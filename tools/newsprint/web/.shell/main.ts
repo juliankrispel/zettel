@@ -3,7 +3,7 @@ import { bootShell } from "./boot.ts";
 import { mountShelf } from "./shelf.ts";
 import { withShellToolbar } from "./toolbar.ts";
 import { mountMinimap, type MinimapMount } from "./minimap.ts";
-import { marginCommentCallback, withShellMargin } from "./margin.ts";
+import { bindMarginClaims, marginCommentCallback, withShellMargin } from "./margin.ts";
 import { mountChanges, type ChangesMount } from "./changes.ts";
 import { withShellSuggestions } from "./suggestions.ts";
 
@@ -21,6 +21,7 @@ void bootShell(withShellToolbar(withShellSuggestions(withShellMargin(createEdito
     minimap = null;
   },
   onRecordMounted: ({ name, client }) => {
+    bindMarginClaims(() => client.files());
     const mine = ++minimapRead;
     void mountMinimap({ client }, { record: name }).then((mounted) => {
       if (mine !== minimapRead) mounted?.destroy();

@@ -4,19 +4,22 @@ import { resolve } from "node:path";
 import type { Editor } from "@zettel/editor";
 import { registerCommentIsland } from "@zettel/island-comment";
 import {
-  apply, createAllocator, doc, marker, pid, text, tx,
+  apply, createAllocator, doc, marker, pid, spliceAt, text, tx,
   type Allocator, type Doc, type Op, type Transaction,
 } from "@zettel/model";
 import {
-  buildComment, buildRecordThread, buildReplyRich, buildResolve, mentionedSeats, readThreads,
+  buildComment, buildRecordThread, buildReplyRich, buildResolve, buildRetractThread, mentionedSeats, readThreads,
   type ReplyInputBlock,
 } from "@zettel/marginalia";
+import * as marginalia from "@zettel/marginalia";
+import * as unanswered from "../../../zettel-cli/src/unanswered.ts";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { resetSurfaceRegistry } from "../surfaces.ts";
 import { classFor } from "../thread-class.ts";
 import {
+  bindMarginClaims,
   clusterMarginRows,
   marginCommentCallback,
   openMarginThreads,
@@ -335,6 +338,7 @@ test("grant confirmation preserves cancel bytes, advances the allocator, then su
     "The grant is a signed act in this record, written under your seat. runner/needed can then read this document and answer here. You can revoke it later from the staff page.",
   );
   const confirmCard = mounted.margin.querySelector(".margin-grant-confirm");
+  expect([...confirmCard!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Grant and summon"]);
   positionMarginAnchors({ threads: [], blocks: [] });
   expect(mounted.margin.querySelector(".margin-grant-confirm")).toBe(confirmCard);
   expect(mounted.margin.querySelector(".margin-compose-input")).toBe(compose);
@@ -456,7 +460,7 @@ test("the native textarea menu chooses by keyboard or pointer and dismisses with
   expect(mounted.margin.querySelector(".margin-mention-menu")).toBeNull();
 
   openMarginThreads([seeded.handle]);
-  (mounted.margin.querySelector(".margin-reply") as HTMLButtonElement).click();
+  (mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement).focus();
   const reply = mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
   input(reply, "@alpha");
   await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
@@ -498,7 +502,7 @@ test("only an intact menu-chosen range bootstraps a runner mention and it surviv
   expect(first.text).toBe("@runner/fresh and manually @runner/fresh");
   expect(first.blocks[0]?.objects).toEqual([{ offset: 0, seat: "runner/fresh" }]);
 
-  (mounted.margin.querySelector(".margin-reply") as HTMLButtonElement).click();
+  (mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement).focus();
   const reply = mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
   input(reply, "@fresh");
   await vi.waitFor(() => expect(mounted.margin.querySelector(".margin-mention-option")).not.toBeNull());
@@ -532,10 +536,11 @@ test("one fresh derivation paints record threads first, exact-range clusters, an
 
   const mounted = scene(current);
   expect([...mounted.margin.querySelectorAll(".margin-register-title")].map((node) => node.textContent))
-    .toEqual(["TO THIS DOCUMENT", "IN THE TEXT · 5"]);
+    .toEqual(["TO THIS DOCUMENT"]);
   expect(mounted.margin.querySelectorAll(".margin-register-record .margin-row")).toHaveLength(2);
   expect(mounted.margin.querySelector(".margin-cluster")?.textContent).toContain("2 threads on this passage");
-  expect(mounted.margin.querySelector(".margin-show-all")?.textContent).toBe("Show all 6");
+  expect(mounted.margin.querySelector(".margin-show-all, .margin-filter-head")).toBeNull();
+  expect(source).not.toMatch(/state\.(filter|showAll)|open the pane|Back to all conversations/);
   expect(mounted.margin.querySelectorAll(".margin-waiting")).toHaveLength(1);
   expect(mounted.margin.textContent).toContain("waiting on you");
   expect(mounted.margin.textContent).not.toMatch(/your turn|needs you|awaits/i);
@@ -639,25 +644,25 @@ test("an open card pushes later rows, closing reverses it, and crowded rows beco
     blocks: [],
   });
   try {
-    publish(170);
+    publish(190);
     const firstDoor = mounted.margin.querySelector<HTMLButtonElement>(`.margin-row[data-thread="${first.handle}"]`)!;
     firstDoor.click();
-    publish(170);
+    publish(190);
     expect([...mounted.margin.querySelectorAll<HTMLElement>("[data-margin-row]")].map((row) => row.style.top))
       .toEqual(["40px", "149px"]);
 
     mounted.margin.querySelector<HTMLButtonElement>(`.margin-row[data-thread="${first.handle}"]`)!.click();
-    publish(170);
+    publish(190);
     expect([...mounted.margin.querySelectorAll<HTMLElement>("[data-margin-row]")].map((row) => row.style.top))
-      .toEqual(["40px", "70px"]);
+      .toEqual(["40px", "90px"]);
 
     publish(155);
-    const cluster = mounted.margin.querySelector<HTMLButtonElement>("[data-margin-proximity-cluster] .margin-cluster")!;
+    const cluster = mounted.margin.querySelector<HTMLButtonElement>(".margin-cluster-holder .margin-cluster")!;
     expect(cluster.textContent).toContain("2 threads here");
-    expect(cluster.textContent).toContain("open the pane — one is waiting on you");
+    expect(cluster.textContent).toContain("one is waiting on you — fan them out here");
     const before = mounted.fake.commits.length;
     cluster.click();
-    expect(mounted.margin.querySelector(".margin-filter-count")?.textContent).toBe("2 threads");
+    expect(mounted.margin.querySelector(".margin-cluster")?.getAttribute("aria-expanded")).toBe("true");
     expect(mounted.fake.commits).toHaveLength(before);
   } finally {
     HTMLElement.prototype.getBoundingClientRect = originalRect;
@@ -665,39 +670,72 @@ test("an open card pushes later rows, closing reverses it, and crowded rows beco
   }
 });
 
-test("resolved threads use their visible block top and disappear while that block is folded", () => {
+test("resolved and passage-gone threads live once in the footer; record scope and hidden passages do not", () => {
   const alloc = createAllocator("cc/asker", 100);
-  const anchored = addThread(BASE, alloc, "anchored", [paragraph("Done")], 1, 6);
-  const resolved = apply(anchored.doc, buildResolve(anchored.doc, alloc.agent, alloc, anchored.handle));
-  const mounted = scene(resolved);
-  const originalRect = HTMLElement.prototype.getBoundingClientRect;
-  HTMLElement.prototype.getBoundingClientRect = function () {
-    if (this.classList.contains("margin-anchored-field")) return DOMRect.fromRect({ y: 100, width: 400 });
-    if (this.classList.contains("margin-row") || this.classList.contains("margin-row-holder")) {
-      return DOMRect.fromRect({ height: 20, width: 400 });
-    }
-    return DOMRect.fromRect({ width: 400 });
-  };
+  const record = addThread(BASE, alloc, "record", [paragraph("Record note")]);
+  const anchored = addThread(record.doc, alloc, "anchored", [paragraph("Done")], 1, 6);
+  const gone = addThread(anchored.doc, alloc, "anchored", [paragraph("Testimony")], 16, 20);
+  const both = addThread(gone.doc, alloc, "anchored", [paragraph("Done testimony")], 16, 20);
+  const hidden = addThread(both.doc, alloc, "anchored", [paragraph("Hidden but alive")], 30, 35);
+  const retired = addThread(hidden.doc, alloc, "record", [paragraph("Retracted")]);
+  const doneRecord = addThread(retired.doc, alloc, "record", [paragraph("Done record")]);
+  let current = apply(doneRecord.doc, buildRetractThread(doneRecord.doc, alloc.agent, alloc, retired.handle));
+  current = apply(current, buildResolve(current, alloc.agent, alloc, doneRecord.handle));
+  current = apply(current, buildResolve(hidden.doc, alloc.agent, alloc, anchored.handle));
+  current = apply(current, buildResolve(current, alloc.agent, alloc, both.handle));
+  // Delete the actual passage, through the model, not a fabricated blank quote.
+  current = apply(current, tx({ agent: "zz/editor" }, spliceAt(current, 16, 4, [], undefined, undefined, pid("zz/editor", 10000))));
+  const mounted = scene(current);
+  expect(mounted.margin.querySelectorAll(".margin-footer")).toHaveLength(1);
+  expect(mounted.margin.querySelector(".margin-footer-summary")?.textContent).toBe("3 resolved · 1 whose passage is gone");
+  const footer = mounted.margin.querySelector<HTMLDetailsElement>(".margin-footer")!;
+  expect([...footer.querySelectorAll<HTMLElement>(".margin-row")].map((row) => row.dataset["thread"]))
+    .toEqual(expect.arrayContaining([anchored.handle, gone.handle, both.handle, doneRecord.handle]));
+  expect(footer.querySelectorAll(".margin-row")).toHaveLength(4);
+  expect(mounted.margin.querySelector(`.margin-row[data-thread="${retired.handle}"]`)).toBeNull();
+  expect(mounted.margin.querySelector(`.margin-register-record .margin-row[data-thread="${record.handle}"]`)).not.toBeNull();
+  expect(mounted.margin.querySelector(`.margin-anchored-field .margin-row[data-thread="${hidden.handle}"]`)).not.toBeNull();
+  footer.open = true;
+  footer.querySelector<HTMLElement>(`.margin-row[data-thread="${anchored.handle}"]`)!.click();
+  expect(mounted.margin.querySelector(".margin-footer .margin-card")).not.toBeNull();
+  expect(mounted.margin.querySelector(".margin-resolve")).toBeNull();
+  expect(mounted.fake.commits).toHaveLength(0);
+  mounted.mounted.destroy();
+});
+
+test("closed nested details seat at the outer visible summary and re-seat without rebuilding drafts", () => {
+  const alloc = createAllocator("cc/asker", 100);
+  const first = addThread(BASE, alloc, "anchored", [paragraph("Alpha")], 1, 6);
+  const mounted = scene(first.doc);
+  mounted.editorHost.innerHTML = `<details><summary>Outer</summary><details><summary>Inner</summary><span class="${classFor(first.handle)}">Alpha</span></details></details>`;
+  const [outer, inner] = [...mounted.editorHost.querySelectorAll("details")];
+  const summaries = [...mounted.editorHost.querySelectorAll("summary")];
+  const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return DOMRect.fromRect({ y: this === summaries[0] ? 140 : this === summaries[1] ? 240 : 100, height: 34, width: 400 });
+  });
   try {
-    positionMarginAnchors({ threads: [], blocks: [{ handle: "0.c2VlZA", top: 200 }] });
-    const row = mounted.margin.querySelector<HTMLElement>("[data-margin-row]")!;
-    expect(row.hidden).toBe(false);
-    expect(row.style.top).toBe("100px");
-    expect(row.querySelector(".margin-row.is-resolved")).not.toBeNull();
-
-    positionMarginAnchors({ threads: [], blocks: [] });
-    expect(row.hidden).toBe(true);
-
-    positionMarginAnchors({ threads: [], blocks: [{ handle: "0.c2VlZA", top: 240 }] });
-    expect(row.hidden).toBe(false);
-    expect(row.style.top).toBe("140px");
-    (row.querySelector(".margin-row") as HTMLButtonElement).click();
-    expect(mounted.margin.querySelector(".margin-card")).not.toBeNull();
-    expect(mounted.margin.querySelector(".margin-resolve")).toBeNull();
-  } finally {
-    HTMLElement.prototype.getBoundingClientRect = originalRect;
-    mounted.mounted.destroy();
-  }
+    const frame = { threads: [{ handle: first.handle, top: 340 }], blocks: [] };
+    positionMarginAnchors(frame);
+    const top = () => mounted.margin.querySelector<HTMLElement>("[data-margin-row]")!.style.top;
+    expect(top()).toBe("40px");
+    outer!.open = true;
+    positionMarginAnchors(frame);
+    expect(top()).toBe("140px");
+    inner!.open = true;
+    positionMarginAnchors(frame);
+    expect(top()).toBe("240px");
+    openMarginThreads([first.handle]);
+    const reply = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-reply-input")!;
+    input(reply, "draft retained");
+    inner!.open = false;
+    outer!.open = false;
+    positionMarginAnchors(frame);
+    expect(top()).toBe("40px");
+    expect(mounted.margin.querySelector(".margin-reply-input")).toBe(reply);
+    expect(reply.value).toBe("draft retained");
+    expect(mounted.margin.querySelector(".margin-footer")).toBeNull();
+    expect(mounted.fake.commits).toHaveLength(0);
+  } finally { rect.mockRestore(); mounted.mounted.destroy(); }
 });
 
 test("an open anchored card and its passage share owed and pointer association without adding a tab stop", () => {
@@ -794,8 +832,8 @@ test("click and Enter at a decorated caret open anchored threads without moving 
 
   putCaret(overlap, 2);
   overlap.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
-  expect(mounted.margin.querySelector(".margin-filter-count")?.textContent).toBe("2 threads");
-  expect(mounted.margin.querySelectorAll(".margin-card")).toHaveLength(0);
+  expect(mounted.margin.querySelector(".margin-cluster")?.getAttribute("aria-expanded")).toBe("true");
+  expect(mounted.margin.querySelectorAll(".margin-row").length).toBeGreaterThanOrEqual(2);
   expect(mounted.editorHost.querySelectorAll(".zthread[tabindex]")).toHaveLength(0);
   expect(mounted.margin.scrollIntoView).not.toHaveBeenCalled();
   expect(mounted.fake.commits).toHaveLength(0);
@@ -855,7 +893,7 @@ test("compose, reply, resolve, and selection comment use one editor dispatch doo
   expect(threads[0]?.replies[0]?.text).toBe("hello @reader from the document");
   expect(mounted.fake.commits).toHaveLength(1);
 
-  (mounted.margin.querySelector(".margin-reply") as HTMLButtonElement).click();
+  (mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement).focus();
   const reply = mounted.margin.querySelector(".margin-reply-input") as HTMLTextAreaElement;
   input(reply, "a second turn");
   submit(mounted.margin.querySelector(".margin-reply-form")!);
@@ -902,4 +940,46 @@ test("without a margin host the toolbar keeps Comment absent and the minimap doo
   expect(marginCommentCallback()).toBeUndefined();
   expect(openMarginThreads(["1.cmVhZGVy"])).toBe(false);
   mounted.destroy();
+});
+
+
+test("cards use real claimed times, self ink, inline fields and no non-decision buttons", () => {
+  const alloc = createAllocator("cc/asker", 100);
+  const thread = addThread(BASE, alloc, "record", [paragraph("Opening")]);
+  const self = createAllocator("reader", 200);
+  const reply = buildReplyRich(thread.doc, self.agent, self, thread.handle, [paragraph("Answer")]);
+  const current = apply(thread.doc, reply);
+  const mounted = scene(current);
+  const time = Date.now() - 86_400_000;
+  bindMarginClaims(() => [{ json: JSON.stringify({ tv: 0, agent: "reader", range: "200-299", seq: 1, meta: { time }, ops: [] }) }]);
+  openMarginThreads([thread.handle]);
+  expect([...mounted.margin.querySelectorAll(".margin-time")].map((node) => node.textContent)).toEqual(["time unclaimed", "1d ago"]);
+  expect(mounted.margin.querySelector(".margin-seat.is-self")?.textContent).toBe("reader");
+  expect(mounted.margin.querySelector(".margin-card button")).toBeNull();
+  expect(mounted.margin.querySelector<HTMLTextAreaElement>(".margin-reply-input")?.placeholder).toBe("Reply…");
+  const resolve = mounted.margin.querySelector<HTMLElement>(".margin-resolve")!;
+  expect(resolve.tagName).toBe("A");
+  expect(resolve.tabIndex).toBe(0);
+  expect(mounted.fake.commits).toHaveLength(0);
+  mounted.mounted.destroy();
+});
+
+
+test("each paint retains one direct thread reading and one unanswered reading; geometry reads neither", () => {
+  const seeded = addThread(BASE, createAllocator("cc/asker", 100), "anchored", [paragraph("Count the reading")]);
+  const read = vi.spyOn(marginalia, "readThreads");
+  const owed = vi.spyOn(unanswered, "unansweredFor");
+  const mounted = scene(seeded.doc);
+  try {
+    // unansweredFor owns its existing internal readThreads call. The margin adds exactly one.
+    expect(owed).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    read.mockClear(); owed.mockClear();
+    positionMarginAnchors({ threads: [{ handle: seeded.handle, top: 200 }], blocks: [] });
+    expect(read).not.toHaveBeenCalled(); expect(owed).not.toHaveBeenCalled();
+    openMarginThreads([seeded.handle]);
+    expect(owed).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(mounted.fake.commits).toHaveLength(0);
+  } finally { mounted.mounted.destroy(); read.mockRestore(); owed.mockRestore(); }
 });

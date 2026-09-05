@@ -103,8 +103,10 @@ test("anchored text opens its card from click or Enter without stealing the care
     expect(await caretIsInside(keyboardAnchor)).toBe(true);
 
     await clickText(page, overlapAnchor);
-    await expect(margin.locator(".margin-filter-count")).toHaveText("2 threads");
-    await expect(margin.locator(".margin-card")).toHaveCount(0);
+    await expect(margin.locator(".margin-cluster")).toHaveAttribute("aria-expanded", "true");
+    await expect(margin.locator(`.margin-row[data-thread="${overlapOne}"]`)).toBeVisible();
+    await expect(margin.locator(`.margin-row[data-thread="${overlapTwo}"]`)).toBeVisible();
+    await expect(margin.locator(".margin-filter-count")).toHaveCount(0);
     expect(await caretIsInside(overlapAnchor)).toBe(true);
     expect(txnNames(session.rec)).toEqual(beforeTransactions);
   } finally {

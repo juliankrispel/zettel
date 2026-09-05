@@ -159,9 +159,12 @@ test("margin mentions, page flow, and anchor states keep the document quiet", as
     await expect(owedCard).toHaveClass(/is-anchor-associated/);
     await page.locator("#masthead").hover();
     await expect(owedCard).not.toHaveClass(/is-anchor-associated/);
-    await owedAnchor.focus();
+    // Prose has no tab stops. Make this fixture programmatically focusable to exercise
+    // the delegated focus association, without asserting that production adds tabindex.
+    await owedAnchor.evaluate((anchor) => { anchor.tabIndex = -1; anchor.focus(); });
     await expect(owedCard).toHaveClass(/is-anchor-associated/);
     await expect(owedAnchor).toBeFocused();
+    await owedAnchor.evaluate((anchor) => anchor.removeAttribute("tabindex"));
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
     await owedCard.locator(".margin-turns-disclose").click();
@@ -181,8 +184,10 @@ test("margin mentions, page flow, and anchor states keep the document quiet", as
     expect(flow.marginOverflow).toBe("visible");
     expect(flow.marginScroll).toBe(0);
     await owedCard.locator(".margin-resolve").scrollIntoViewIfNeeded();
-    await expect(owedCard.locator(".margin-reply")).toBeInViewport();
+
     await expect(owedCard.locator(".margin-resolve")).toBeInViewport();
+    await owedCard.locator(".margin-reply-input").scrollIntoViewIfNeeded();
+    await expect(owedCard.locator(".margin-reply-input")).toBeInViewport();
     expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
     expect(await margin.evaluate((node) => node.scrollTop)).toBe(0);
 

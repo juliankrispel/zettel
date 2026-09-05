@@ -1,6 +1,7 @@
 # Margin in place — retire the pane; dress the column
 
-**Status:** plan only for `advisor/claude`; implementation paused.  
+**Status:** implemented after Julian’s “go ahead and implement it”; browser receipts ready.
+An additional CSS-contract fence request is pending; no merge authorized.
 **Branch:** `cc/margin-in-place`  
 **Worktree:** `.worktrees/margin-in-place`  
 **Base inspected:** `d8865b62` (`main`). Merge remains Julian's word; minor version and
@@ -180,4 +181,38 @@ review before any merge. Julian alone authorizes merge; release bookkeeping is m
     owned e2e. They currently require Show all, pane counts/back navigation, or a Reply button.
   - Have those gates' owner land the amended assertions before this branch's final verification.
 
-No product implementation, Paper mutation, version bump, or merge has started.
+## Implementation receipt — 2026-09-05
+
+Implemented the column and dress in the named product files, plus the approved
+`.shell/main.ts` claimed-time hookup and the three existing browser-gate updates. The minimap
+call site is unchanged. The already-landed overlapping-anchor arm now fans out in place.
+
+One measurement correction to the plan: the actual `<summary>` has no block handle and the
+minimap deliberately omits the closed `<details>` container from its frame. The margin measures
+each visible summary once during the existing positioning call; no scheduler or minimap change
+was needed. Real nested-details open/close/re-seat gates pass.
+
+Verification from worktree-local workspace packages:
+
+- `margin.test.ts`: **22 passed**. Runtime counters preserve one direct `readThreads` and one
+  `unansweredFor` per paint; the latter retains its existing internal thread read. Geometry
+  invokes neither. Footer union, resolved record scope, retraction exclusion, claims, draft
+  preservation, grant decisions, and keyboard actions are covered.
+- Four browser files: **5 passed**. The two owned scenarios assert every requested computed
+  value, footer contents/chrome, keyboard re-collapse with retained focus, no local scroll
+  swap, real nested-details seating, and no transaction writes while reading. The long-record
+  neighbour covers minimap cluster arrival; the anchor neighbour covers click/Enter and caret.
+- Newsprint typecheck and build passed. `git diff --check` passed.
+- Broader shell suite: **97 passed, 2 failed**, both in `css-contract.test.ts`. Its old source
+  contracts forbid the explicitly ruled 2px radius, require the old padding token, and require
+  filled Reply styling. This file is outside the approved fence. A narrow assertion/old-fixture
+  update is prepared at `/private/tmp/margin-css-contract.patch`; requested permission remains
+  pending. Do not report the broader suite as green until that patch is approved and verified.
+
+Literal Chromium PNGs were placed under the corresponding amended boards in **Colophon quiet**:
+**The margin — in-place quiet receipt · 2026-09-05** and
+**The margin — in-place open receipt · 2026-09-05**. Both Paper screenshots were visually
+checked for spacing, typography, contrast, alignment, and clipping. The source PNGs are
+`/private/tmp/margin-in-place-quiet.png` and `/private/tmp/margin-in-place-open.png`.
+
+No version bump or merge. Minor release bookkeeping remains at merge, on Julian’s word.
