@@ -5,6 +5,8 @@ export interface AgentWorkClaim {
   readonly seat: string;
   readonly thread: string;
   readonly file: string;
+  /** Exact turn that summoned this response; branch is only its placement root. */
+  readonly reply?: string | null;
   readonly since: number;
   /** The human-authored words in `file`, recovered from that transaction when available. */
   readonly mandate?: string;
@@ -38,6 +40,13 @@ export interface AgentWorkView {
    */
   readonly branch: string | null;
 }
+
+/** A response landing is distinct from the runner finishing its notebook or other cleanup. */
+export const replyIsPending = (thread: Thread, claim: AgentWorkClaim): boolean => {
+  const at = thread.replies.findIndex((reply) => reply.handle === claim.reply);
+  // Older hosts cannot identify the exact wake: do not mistake an earlier answer for this one.
+  return at < 0 || !thread.replies.slice(at + 1).some((reply) => !reply.deleted && reply.author === claim.seat);
+};
 
 const unique = <T>(values: Iterable<T>): T[] => [...new Set(values)];
 
@@ -80,7 +89,7 @@ const latestMandateFor = (thread: Thread, seats: readonly string[]): string | nu
 /**
  * Resolve the next move from durable conversation plus live work claims.
  *
- * No clock heuristic and no generated summary is involved. A claim is `working`; a minted
+ * No clock heuristic and no generated summary is involved. An unanswered claim is `working`; a minted
  * mention in the latest turn is `waiting` (or `needs-input` when it names this reader). When
  * none of those facts exists, the transcript remains the whole story and this returns null
  * rather than inventing workflow or completion.
@@ -93,7 +102,7 @@ export const deriveAgentWork = (
   if (thread.resolved) return null;
 
   const live = claims
-    .filter((claim) => claim.thread === thread.handle)
+    .filter((claim) => claim.thread === thread.handle && replyIsPending(thread, claim))
     .sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat));
   if (live.length > 0) {
     const seats = unique(live.map((claim) => claim.seat));
@@ -212,7 +221,8 @@ export const parseWorkingClaims = (data: string): readonly AgentWorkClaim[] => {
         || typeof claim.file !== "string" || claim.file === ""
         || typeof claim.since !== "number" || !Number.isFinite(claim.since)) return [];
       return [{ seat: claim.seat, thread: claim.thread, file: claim.file, since: claim.since,
-        branch: typeof claim.branch === "string" ? claim.branch : null }];
+        branch: typeof claim.branch === "string" ? claim.branch : null,
+        ...(typeof claim.reply === "string" ? { reply: claim.reply } : {}) }];
     });
   } catch { return []; }
 };

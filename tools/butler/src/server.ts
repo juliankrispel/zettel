@@ -209,7 +209,7 @@ type Seat = { agent: string; since: number };
 // 10): an older CLI's POST body simply never carries the key, and JSON.stringify already drops an
 // `undefined` property -- so the spread-when-present pattern in `handlePostWorking` is what keeps
 // a branch-less claim's broadcast byte-identical to the pre-Task-10 shape (the compat roundtrip).
-export type WorkingClaim = { seat: string; thread: string; file: string; since: number; branch?: string };
+export type WorkingClaim = { seat: string; thread: string; file: string; since: number; branch?: string; reply?: string };
 // A selection endpoint is a NAME -- a position id (or a document edge) plus a bias -- never an
 // offset. The butler does not interpret it and holds no document to interpret it against: it
 // stores the last frame per seat and hands it on, and every reader resolves it against the doc
@@ -1029,7 +1029,9 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     // refusal: a branch is advisory placement for the pane's spinner, not an address the butler
     // itself routes on, so an older CLI that never learned branches exist still claims cleanly.
     const branch = typeof body.branch === "string" ? body.branch : undefined;
-    working.set(`${seat}\0${thread}\0${file}`, { seat, thread, file, since: Date.now(), ...(branch === undefined ? {} : { branch }) });
+    const reply = typeof body.reply === "string" ? body.reply : undefined;
+    working.set(`${seat}\0${thread}\0${file}`, { seat, thread, file, since: Date.now(),
+      ...(branch === undefined ? {} : { branch }), ...(reply === undefined ? {} : { reply }) });
     broadcastWorking();
     sendJson(res, 200, JSON.stringify({ ok: true }));
   };

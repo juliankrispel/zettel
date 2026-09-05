@@ -32,6 +32,7 @@ export interface AgentWake {
    */
   readonly signed: boolean;
   readonly branch?: string;
+  readonly reply?: string;
 }
 
 interface ChildLike {
@@ -258,6 +259,7 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
         .map(({ job: { wake }, started }) => ({
           seat: wake.seat, thread: wake.thread, file: wake.file, since: started,
           ...(wake.branch === undefined ? {} : { branch: wake.branch }),
+          ...(wake.reply === undefined ? {} : { reply: wake.reply }),
         }));
     },
     subscribeWorking(dir: string, listener: () => void): () => void {

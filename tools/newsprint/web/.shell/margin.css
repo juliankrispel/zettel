@@ -506,3 +506,17 @@
 @media (prefers-reduced-motion: reduce) {
   #margin .working-spinner { animation: none; }
 }
+
+
+.margin-working {
+  color: var(--ink-muted);
+  font-family: var(--font-talk);
+  font-size: var(--size-meta);
+  font-weight: 400;
+}
+
+.margin-working-seat {
+  color: var(--identity);
+  font-family: var(--font-address);
+  font-weight: 600;
+}

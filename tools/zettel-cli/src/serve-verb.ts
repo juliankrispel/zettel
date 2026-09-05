@@ -575,6 +575,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
         supervisor.summon(dispatch.runner, {
           ...dispatch.wake, dir, thread: dispatch.thread, signed: ctx.signed,
           ...(branch === null ? {} : { branch }),
+          ...(reply === null ? {} : { reply }),
         });
       }
     }

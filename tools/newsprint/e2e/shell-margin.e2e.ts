@@ -244,12 +244,13 @@ test("the margin animates live branch work without disturbing a draft", async ({
     await draft.fill("Also check the portal login.");
     const before = txnNames(session.rec);
     const posted = await page.request.post(`${session.butlerUrl}/working`, {
-      data: { seat: "archivist/claude", thread, file: "julian.1.json", branch: root },
+      data: { seat: "archivist/claude", thread, file: "julian.1.json", branch: root, reply: root },
     });
     expect(posted.ok()).toBe(true);
     const spinner = card.locator(`[data-reply="${root}"] .working-spinner`);
     await expect(spinner).toBeVisible();
-    await expect(spinner).toHaveAccessibleName("archivist/claude is working");
+    await expect(card.getByRole("status")).toHaveText("archivist/claude is replying…");
+    await expect(card.locator(".margin-byline .working-spinner")).toHaveCount(0);
     await expect(spinner).toHaveCSS("animation-name", "margin-working");
     await expect(draft).toBeFocused();
     await expect(draft).toHaveValue("Also check the portal login.");
@@ -257,10 +258,19 @@ test("the margin animates live branch work without disturbing a draft", async ({
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(spinner).toHaveCSS("animation-name", "none");
     expect(txnNames(session.rec)).toEqual(before);
+    const answered = zettel(["reply", "--agent", "archivist/claude", session.rec, thread,
+      "The portal protocol depends on the server configuration."], session.home);
+    expect(answered.status, answered.stderr).toBe(0);
+    await expect(card.locator(".working-spinner")).toHaveCount(0);
+    // The process claim is deliberately still live, including after a reconnect.
+    await page.reload();
+    await expect(page.locator("#boot-status")).toBeHidden();
+    await page.locator(`.margin-row[data-thread="${thread}"]`).click();
+    await expect(card.getByText("The portal protocol depends on the server configuration.")).toBeVisible();
+    await expect(card.locator(".working-spinner")).toHaveCount(0);
     expect((await page.request.post(`${session.butlerUrl}/working/clear`, {
       data: { seat: "archivist/claude", thread, file: "julian.1.json" },
     })).ok()).toBe(true);
     await expect(card.locator(".working-spinner")).toHaveCount(0);
-    await expect(draft).toBeFocused();
   } finally { await session.stop(); }
 });

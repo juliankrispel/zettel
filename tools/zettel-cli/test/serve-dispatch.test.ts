@@ -650,8 +650,8 @@ test("dispatch publishes branch working snapshots to existing and reconnecting e
     await waitFor(() => frames.at(-1)?.length === 1, 2_000, "no live working snapshot");
     const loaded = readDir(dir);
     const root = readThreads(loadDoc(loaded.baseJson, loaded.txns)).find((row) => row.handle === thread)!.replies.at(-1)!.handle;
-    assert.deepEqual(frames.at(-1)!.map(({ seat, thread, file, branch }) => ({ seat, thread, file, branch })),
-      [{ seat: "cc/foo", thread, file: file.name, branch: root }]);
+    assert.deepEqual(frames.at(-1)!.map(({ seat, thread, file, branch, reply }) => ({ seat, thread, file, branch, reply })),
+      [{ seat: "cc/foo", thread, file: file.name, branch: root, reply: root }]);
     const reconnected = await listen();
     await waitFor(() => reconnected.at(-1)?.length === 1, 2_000, "reconnect lost working state");
     processes.calls[0]!.child.close();

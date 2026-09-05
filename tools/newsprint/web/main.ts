@@ -1386,6 +1386,7 @@ interface WorkingClaim {
    * reader gets a real `string | null` rather than re-deriving "absent means what?" per call site).
    */
   readonly branch: string | null;
+  readonly reply: string | null;
 }
 let workingClaims: readonly WorkingClaim[] = [];
 
@@ -2390,6 +2391,7 @@ const connect = (): void => {
         file?: unknown;
         since?: unknown;
         branch?: unknown;
+        reply?: unknown;
       }[];
       workingClaims = claims
         .filter((c) =>
@@ -2407,6 +2409,7 @@ const connect = (): void => {
           // as `null` -- never a guess, and the same "nothing to resolve" value `branchRootFor`
           // (zettel-cli/src/index.ts) itself returns.
           branch: typeof c.branch === "string" ? c.branch : null,
+          reply: typeof c.reply === "string" ? c.reply : null,
         }));
       recomputeMentionSeats();
       paintMastheadPresence();

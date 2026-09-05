@@ -47,7 +47,7 @@ const eventFrame = (event: string, payload: unknown): string => `event: ${event}
  * thread handle, the root's own reply handle, and the DEEPEST turn's txn filename -- the file a
  * wake naming that turn would reference on disk.
  */
-const buildBranchRecord = (root: string): { dir: string; thread: string; r0: string; deepFile: string } => {
+const buildBranchRecord = (root: string): { dir: string; thread: string; r0: string; r2: string; deepFile: string } => {
   const dir = join(root, "record.zettel");
   const env = { ...process.env, XDG_CONFIG_HOME: join(root, "config") };
   const run = (args: string[], agent: string): string => execFileSync(
@@ -70,7 +70,8 @@ const buildBranchRecord = (root: string): { dir: string; thread: string; r0: str
   run(["reply", dir, `reply=${r1}`, "Second follow-up (deep)."], "scribe");
   const deepFile = oneNewFile(dir, beforeDeep, "scribe's deep branch turn");
 
-  return { dir, thread, r0, deepFile };
+  const r2 = readReplyHandles(run(["read", dir, "--thread", thread], "julian")).find((h) => h !== r0 && h !== r1)!;
+  return { dir, thread, r0, r2, deepFile };
 };
 
 // `read --thread` prints one `reply=<handle>` per turn row (reply-branches-render.test.ts already
@@ -143,7 +144,7 @@ const runWatchNextJson = (dir: string, origin: string): Promise<{ out: string; e
 
 test("watch --next posts the branch ROOT to /working for a wake naming a deep branch turn", async () => {
   const root = mkdtempSync(join(tmpdir(), "zettel-branch-root-claim-"));
-  const { dir, r0, deepFile } = buildBranchRecord(root);
+  const { dir, r0, r2, deepFile } = buildBranchRecord(root);
   const stub = await startStub(dir, deepFile);
   try {
     const { code, out, err } = await runWatchNextJson(dir, stub.origin);
@@ -153,6 +154,7 @@ test("watch --next posts the branch ROOT to /working for a wake naming a deep br
     assert.ok(claim, `no /working POST observed; requests=${JSON.stringify(stub.requests)}`);
     assert.equal(claim!["seat"], "cc/next");
     assert.equal(claim!["branch"], r0, "the branch field names the ROOT, not the deep turn that carried the wake");
+    assert.equal(claim!["reply"], r2, "the reply field names the exact deep turn being answered");
   } finally {
     await stub.close();
     rmSync(root, { recursive: true, force: true });

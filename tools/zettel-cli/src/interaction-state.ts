@@ -29,7 +29,7 @@ export const markWorking = async (
   // `JSON.stringify` below already drops an `undefined` property, so an omitted branch reaches the
   // butler exactly as it did before this field existed (the compat roundtrip butler.test.ts and
   // branch-routing.test.ts both pin).
-  body: { seat: string; thread: string; file: string; branch?: string },
+  body: { seat: string; thread: string; file: string; branch?: string; reply?: string },
   strict = false,
 ): Promise<void> => {
   if (butler === null) return;

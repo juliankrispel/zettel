@@ -413,7 +413,7 @@ test("working snapshots clear on disconnect and cannot leak across record naviga
     openEventSource: () => { const stream = new FakeEvents(); streams.push(stream); return stream; },
     onWorking,
   });
-  const claim = { seat: "agent/a", thread: "thread", file: "a.json", since: 1, branch: "root" };
+  const claim = { seat: "agent/a", thread: "thread", file: "a.json", since: 1, branch: "root", reply: "wake" };
   streams[0]!.emit("working", JSON.stringify([claim, null, { seat: 1 }]));
   expect(onWorking).toHaveBeenLastCalledWith([claim]);
   streams[0]!.emit("error");

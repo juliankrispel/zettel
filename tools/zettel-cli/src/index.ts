@@ -1114,7 +1114,10 @@ const cmdAttend = async (
           throw new Error(`wake ${wake.file} does not identify a comment thread; no working claim was made`);
         }
         const branch = branchRootFor(wakeDoc, context.thread, context.reply);
-        await markWorking(server, { seat, thread: context.thread, file: wake.file, ...(branch === null ? {} : { branch }) }, true);
+        await markWorking(server, {
+          seat, thread: context.thread, file: wake.file,
+          ...(branch === null ? {} : { branch }), ...(context.reply === null ? {} : { reply: context.reply }),
+        }, true);
       }
     },
     settlement: async () => settlementStatus(clientFor(recordDir, seat).doc, seat),
@@ -1379,7 +1382,10 @@ const printWake = async (
   const ctx = wakeContextFromFile(dir, wake.file, doc);
   if (ctx.thread !== null) {
     const branch = branchRootFor(doc, ctx.thread, ctx.reply);
-    await markWorking(butler, { seat: self, thread: ctx.thread, file: wake.file, ...(branch === null ? {} : { branch }) });
+    await markWorking(butler, {
+      seat: self, thread: ctx.thread, file: wake.file,
+      ...(branch === null ? {} : { branch }), ...(ctx.reply === null ? {} : { reply: ctx.reply }),
+    });
   }
   if (json) {
     console.log(JSON.stringify({

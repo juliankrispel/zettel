@@ -20,7 +20,7 @@ import { unansweredFor } from "../../../zettel-cli/src/unanswered.ts";
 import type { Editor } from "@zettel/editor";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
-import type { AgentWorkClaim } from "../agent-work.ts";
+import { replyIsPending, type AgentWorkClaim } from "../agent-work.ts";
 import { agentShaped, createAttributionIndexCache, formatClaimedTime, idKey } from "../attribution.ts";
 import { currentDocumentName } from "../documents.ts";
 import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
@@ -1160,17 +1160,18 @@ const mountMargin = (
   let currentThreads: readonly Thread[] = [];
 
   function paintWorking(threads = currentThreads): void {
-    marginHost.querySelectorAll(".working-spinner").forEach((node) => node.remove());
-    const open = new Set(threads.filter((thread) => !thread.resolved && !thread.deleted).map((thread) => thread.handle));
+    marginHost.querySelectorAll(".margin-working").forEach((node) => node.remove());
+    const open = new Map(threads.filter((thread) => !thread.resolved && !thread.deleted).map((thread) => [thread.handle, thread]));
     const targets = new Map<HTMLElement, Set<string>>();
     const cards = [...marginHost.querySelectorAll<HTMLElement>(".margin-card")];
     const rows = [...marginHost.querySelectorAll<HTMLElement>(".margin-row")];
     for (const claim of workingClaims) {
-      if (!open.has(claim.thread)) continue;
+      const thread = open.get(claim.thread);
+      if (thread === undefined || !replyIsPending(thread, claim)) continue;
       const card = cards.find((node) => node.dataset["thread"] === claim.thread);
       const turn = [...(card?.querySelectorAll<HTMLElement>("[data-reply]") ?? [])]
         .find((node) => node.dataset["reply"] === claim.branch);
-      const target = turn?.querySelector<HTMLElement>(".margin-seat")
+      const target = turn
         ?? card?.querySelector<HTMLElement>(".margin-card-head")
         ?? rows.find((node) => node.dataset["thread"] === claim.thread);
       if (target === undefined || target === null) continue;
@@ -1179,12 +1180,14 @@ const mountMargin = (
       targets.set(target, seats);
     }
     for (const [target, seats] of targets) {
+      const status = make(doc, "div", "margin-working");
+      status.setAttribute("role", "status");
+      const identity = make(doc, "span", "margin-working-seat");
+      identity.textContent = [...seats].join(" and ");
       const spinner = make(doc, "span", "working-spinner");
-      const label = `${[...seats].join(" and ")} ${seats.size === 1 ? "is" : "are"} working`;
-      spinner.setAttribute("role", "img");
-      spinner.setAttribute("aria-label", label);
-      spinner.title = label;
-      target.append(spinner);
+      spinner.setAttribute("aria-hidden", "true");
+      status.append(identity, ` ${seats.size === 1 ? "is" : "are"} replying…`, spinner);
+      target.append(status);
     }
   }
 

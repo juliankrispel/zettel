@@ -1000,8 +1000,9 @@ test("live working claims paint the branch without replacing a focused reply dra
   expect(document.activeElement).toBe(draft);
   expect(draft.value).toBe("Unsent reply");
   expect(mounted.margin.querySelectorAll(".working-spinner")).toHaveLength(1);
-  expect(card.querySelector(`[data-reply="${root}"] .working-spinner`)?.getAttribute("aria-label"))
-    .toBe("archivist/claude is working");
+  expect(card.querySelector(`[data-reply="${root}"] .margin-working`)?.textContent)
+    .toBe("archivist/claude is replying…");
+  expect(card.querySelector(".margin-byline .working-spinner")).toBeNull();
   expect(mounted.margin.querySelector(".margin-card")).toBe(before);
   expect(mounted.fake.commits).toHaveLength(0);
   setMarginWorking([{ ...claim, branch: null }]);

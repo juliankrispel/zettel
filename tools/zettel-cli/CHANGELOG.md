@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.83.1
+
+- Pending replies name the responding agent on a separate line instead of putting a spinner beside
+  the message author's name. The indicator stops when that agent's reply lands, including after
+  reconnecting while the runner is still finishing. Working claims carry the exact summoning turn
+  so an earlier answer in the same branch cannot hide a later pending reply. Acknowledgements count
+  as replies; this indicator does not claim that all assigned work is complete.
+
 ## 0.83.0
 
 - Colophon keeps conversations in one anchored margin column. Clusters, overlapping passage
