@@ -229,6 +229,22 @@ svg {
   color: var(--obligation);
 }
 
+.masthead-obligations {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--obligation) 18%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--obligation) 6%, transparent);
+  color: var(--ink-muted);
+  font-size: var(--size-meta);
+}
+
+.masthead-obligations [aria-hidden] {
+  color: var(--obligation);
+}
+
 #loud-chrome {
   position: sticky;
   z-index: 1;

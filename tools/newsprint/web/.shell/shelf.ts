@@ -19,6 +19,8 @@ export interface IndexAnswer {
 export interface ShelfMount {
   currentIndex(): IndexAnswer | null;
   onIndex(listener: (index: IndexAnswer) => void): () => void;
+  onWaiting(listener: (count: number) => void): () => void;
+  openWaiting(): void;
   refresh(): Promise<void>;
   invalidate(): void;
   setCurrent(name: string): void;
@@ -85,7 +87,7 @@ export const shellPathFor = (name: string): string => {
 const shelfHref = (name: string, seat: string): string =>
   `${shellPathFor(name)}?as=${encodeURIComponent(seat)}`;
 
-const displayTitle = (doc: ShelfDocument): string => doc.title || doc.name;
+export const displayTitle = (doc: ShelfDocument): string => doc.title || doc.name;
 const searchText = (value: string): string => value.trim().toLowerCase().normalize("NFKD");
 const activeAt = (doc: ShelfDocument): number => {
   const parsed = Date.parse(doc.active ?? "");
@@ -172,11 +174,13 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   let reading: Promise<void> | null = null;
   let lastJson = "";
   const indexListeners = new Set<(index: IndexAnswer) => void>();
+  const waitingListeners = new Set<(count: number) => void>();
   let last: {
     readonly index: IndexAnswer;
     readonly indexError?: string;
     readonly arrangement: Awaited<ReturnType<typeof fetchArrangement>>;
     readonly state: Awaited<ReturnType<typeof fetchShelfState>>;
+    readonly waiting: readonly ShelfDocument[];
   } | null = null;
 
   const rowFor = (item: ShelfDocument, state: ShelfState | undefined, trailing = false): HTMLElement => {
@@ -253,9 +257,8 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
 
   const render = (): void => {
     if (last === null) return;
-    const { index, indexError, arrangement, state } = last;
+    const { index, indexError, arrangement, state, waiting } = last;
     const states = new Map(state.states.map((one) => [one.record, one]));
-    const waiting = index.docs.filter((item) => states.get(item.name)?.waiting === true);
 
     band.replaceChildren();
     if (waiting.length > 0) {
@@ -326,7 +329,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
         loose.className = "shelf-group shelf-unfiled";
         loose.dataset["filterGroup"] = "";
         const summary = doc.createElement("summary");
-        summary.textContent = `UNFILED · ${unfiled.length}`;
+        summary.textContent = `Unfiled · ${unfiled.length}`;
         loose.append(summary, ...unfiled.map((item) => rowFor(item, states.get(item.name))));
         results.append(loose);
       }
@@ -367,13 +370,16 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
         : prior ?? { docs: [], error: read.kind === "failed" ? read.error
           : "The document list answered 304 before this page had a shelf reading." };
       const indexError = read.kind === "failed" && prior !== undefined ? read.error : undefined;
-      const next = { index, ...(indexError === undefined ? {} : { indexError }), arrangement, state };
+      const states = new Map(state.states.map((one) => [one.record, one]));
+      const waiting = index.docs.filter((item) => states.get(item.name)?.waiting === true);
+      const next = { index, ...(indexError === undefined ? {} : { indexError }), arrangement, state, waiting };
       const json = JSON.stringify(next);
       if (json === lastJson) return;
       const indexChanged = JSON.stringify(index) !== JSON.stringify(last?.index);
       last = next;
       lastJson = json;
       if (indexChanged) for (const listener of indexListeners) listener(index);
+      for (const listener of waitingListeners) listener(waiting.length);
       if (dialog.open) render();
     }).finally(() => {
       reading = null;
@@ -466,6 +472,15 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
       if (last !== null) listener(last.index);
       return () => indexListeners.delete(listener);
     },
+    onWaiting(listener) {
+      waitingListeners.add(listener);
+      if (last !== null) listener(last.waiting.length);
+      return () => waitingListeners.delete(listener);
+    },
+    openWaiting() {
+      if (!dialog.open) open();
+      dialog.querySelector<HTMLDetailsElement>(".shelf-waiting")?.setAttribute("open", "");
+    },
     refresh,
     invalidate() {
       invalidations++;
@@ -484,6 +499,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
       dialog.removeEventListener("click", onRecordClick);
       doc.removeEventListener("keydown", onKey);
       indexListeners.clear();
+      waitingListeners.clear();
       dialog.remove();
     },
   };

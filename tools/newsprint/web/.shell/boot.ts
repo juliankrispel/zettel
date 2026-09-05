@@ -24,7 +24,7 @@ import { createRemovedPassagePresenter } from "../removed-passage.ts";
 import { renderStatusNotice } from "../status-notice.tsx";
 import { installThemeControl } from "../theme.ts";
 import { rememberLastRecord } from "../last-record.ts";
-import { shellNameFromPath, shellPathFor, type IndexAnswer, type ShelfMount } from "./shelf.ts";
+import { displayTitle, shellNameFromPath, shellPathFor, type IndexAnswer, type ShelfMount } from "./shelf.ts";
 
 export interface ShellEventSource {
   addEventListener(type: string, listener: EventListener): void;
@@ -132,19 +132,14 @@ export const bootShell = async (
   let mountedName: string | null = null;
   let shelfIndex: IndexAnswer | null = opts.shelf?.currentIndex() ?? null;
   let currentEditor: Editor | null = null;
-  const displayName = (name: string): string => {
-    const leaf = name.split("/").filter(Boolean).at(-1) ?? name;
-    const bare = leaf.replace(/\.zettel$/i, "");
-    return bare.length === 0 ? name : `${bare[0]!.toLocaleUpperCase()}${bare.slice(1)}`;
-  };
   const paintIdentity = (): void => {
-    const shown = displayName(routeName);
-    page.getElementById("record-name")!.textContent = shown;
-    page.querySelector<HTMLElement>("#record-path-disclosure > summary")!
-      .setAttribute("aria-label", `Show path for ${shown}`);
     const record = shelfIndex?.error === undefined
       ? shelfIndex?.docs.find((candidate) => candidate.name === routeName)
       : undefined;
+    const shown = record === undefined ? routeName : displayTitle(record);
+    page.getElementById("record-name")!.textContent = shown;
+    page.querySelector<HTMLElement>("#record-path-disclosure > summary")!
+      .setAttribute("aria-label", `Show path for ${shown}`);
     page.getElementById("record-path")!.textContent = record?.path ?? "Path unavailable.";
   };
   // Route identity is local information: paint it before either the shelf or the record answers.
@@ -170,6 +165,20 @@ export const bootShell = async (
     paintIdentity();
     currentEditor?.refresh();
   }) ?? (() => {});
+  const obligations = page.getElementById("obligations-host")!;
+  const stopWaiting = opts.shelf?.onWaiting((count) => {
+    obligations.replaceChildren();
+    obligations.hidden = count === 0;
+    if (count === 0) return;
+    const button = page.createElement("button");
+    button.className = "masthead-obligations";
+    button.type = "button";
+    button.setAttribute("aria-label", `Open ${count} waiting on you in Documents`);
+    button.innerHTML = `<span aria-hidden="true">●</span><span>${count} waiting on you</span>`;
+    button.addEventListener("click", () => opts.shelf?.openWaiting());
+    obligations.append(button);
+  }) ?? (() => {});
+  void opts.shelf?.refresh();
   const skips = skipCollector();
   const receipt = page.getElementById("birth-receipt")!;
   const receiptKey = `newsprint:birth-receipt:${firstName}`;
@@ -468,6 +477,7 @@ export const bootShell = async (
       regionSkip.removeEventListener("click", onRegionSkip);
       page.getElementById("birth-receipt-dismiss")!.removeEventListener("click", dismissReceipt);
       stopShelf();
+      stopWaiting();
       recordNavigator.destroy();
       passageHash.destroy();
       removeKeyboardNavigation();

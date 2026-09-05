@@ -5,6 +5,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { mountStaff } from "./staff.js";
 
 const shell = resolve(process.cwd(), "tools/newsprint/web/.shell");
+const staffHtml = readFileSync(resolve(shell, "staff.html"), "utf8");
+const staffJs = readFileSync(resolve(shell, "staff.js"), "utf8");
 const sources = ["staff.html", "staff.js", "staff.css"].map((name) => readFileSync(resolve(shell, name), "utf8")).join("\n");
 
 const snapshot = {
@@ -234,6 +236,19 @@ test("a missing seat refuses before any read", () => {
   expect(document.getElementById("staff-refusal")?.textContent).toContain("?as=");
 });
 
+test("an empty staff reading says where runners are configured", async () => {
+  mountStaff({
+    doc: document,
+    location: { href: "http://127.0.0.1/notes/staff.html?as=julian" },
+    fetcher: () => response({ runners: [], running: [], runs: [], records: [] }),
+    every: () => 1,
+  });
+  await vi.waitFor(() => expect(document.querySelector(".staff-empty")?.textContent).toBe(
+    "No runner is configured in $XDG_CONFIG_HOME/zettel/runners.json (or ~/.config/zettel/runners.json when XDG_CONFIG_HOME is unset).",
+  ));
+  expect(document.getElementById("staff-count")?.textContent).toBe("0 staff · 0 running now");
+});
+
 test("an invalid row refuses the whole reading instead of rendering a partial roster", async () => {
   mountStaff({
     doc: document,
@@ -247,9 +262,13 @@ test("an invalid row refuses the whole reading instead of rendering a partial ro
 
 test("staff sources stay inside the read-only and token fences", () => {
   expect(sources).not.toMatch(/\b(?:New agent|Stop|brief|notebook)\b/i);
-  expect(sources).not.toMatch(/\b(?:localStorage|sessionStorage|indexedDB)\b/);
+  expect(staffJs).not.toMatch(/\b(?:localStorage|sessionStorage|indexedDB)\b/);
   expect(sources).not.toMatch(/\bargv\b/i);
   expect(sources).not.toMatch(/\b(?:awaiting response|your turn|action required|pending on you|you owe|blocked on you)\b/i);
+
+  const preflight = staffHtml.indexOf('localStorage.getItem("newsprint:theme")');
+  expect(preflight).toBeGreaterThan(-1);
+  expect(preflight).toBeLessThan(staffHtml.indexOf('<link rel="stylesheet" href="./tokens.css">'));
 
   const css = readFileSync(resolve(shell, "staff.css"), "utf8");
   expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i);

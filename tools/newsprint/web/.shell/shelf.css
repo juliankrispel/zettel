@@ -251,7 +251,6 @@
   line-height: var(--leading-ui);
   font-weight: 600;
   letter-spacing: 0.09em;
-  text-transform: uppercase;
 }
 
 .shelf-unfiled > summary {

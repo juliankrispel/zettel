@@ -94,7 +94,7 @@ test("a seatless route names the record and quietly explains how Colophon works 
   expect(doFetch).not.toHaveBeenCalled();
   expect(createMount).not.toHaveBeenCalled();
   expect(openEventSource).not.toHaveBeenCalled();
-  expect(document.getElementById("record-name")?.textContent).toBe("Demo");
+  expect(document.getElementById("record-name")?.textContent).toBe("notes/demo");
   expect(document.getElementById("boot-status")?.textContent).toBe(
     "Reading as a seat is how Colophon works. Add ?as=<seat> to this URL.",
   );
@@ -141,7 +141,7 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
     onPassageArrival: expect.any(Function),
     onRefusal: expect.any(Function),
   });
-  expect(document.getElementById("record-name")?.textContent).toBe("Demo");
+  expect(document.getElementById("record-name")?.textContent).toBe("notes/demo");
   expect(document.getElementById("record-path")?.textContent).toBe("Path unavailable.");
   expect(document.getElementById("seat-value")?.textContent).toBe("C");
   expect(document.getElementById("seat")?.getAttribute("aria-label")).toBe("Seat: cc/shell");
@@ -182,7 +182,7 @@ test("cold boot paints the route's record name while its only blocking read is s
     openEventSource: () => new FakeEvents(),
   });
 
-  expect(document.getElementById("record-name")?.textContent).toBe("Demo");
+  expect(document.getElementById("record-name")?.textContent).toBe("notes/demo");
   expect(document.getElementById("record-path")?.textContent).toBe("Path unavailable.");
   expect(doFetch).toHaveBeenCalledOnce();
   answer!(json({ base: JSON.parse(base), txns: [] }));
@@ -191,11 +191,16 @@ test("cold boot paints the route's record name while its only blocking read is s
 
 test("a later shelf reading supplies path and decorations, while arrivals invalidate that same reading", async () => {
   let publish: ((index: IndexAnswer) => void) | undefined;
+  let publishWaiting: ((count: number) => void) | undefined;
   const invalidate = vi.fn();
+  const openWaiting = vi.fn();
+  const refreshShelf = vi.fn(async () => {});
   const shelf: ShelfMount = {
     currentIndex: () => null,
     onIndex: (listener) => { publish = listener; return () => {}; },
-    refresh: async () => {},
+    onWaiting: (listener) => { publishWaiting = listener; return () => {}; },
+    openWaiting,
+    refresh: refreshShelf,
     invalidate,
     setCurrent: vi.fn(),
     setRecordClick: vi.fn(),
@@ -214,10 +219,22 @@ test("a later shelf reading supplies path and decorations, while arrivals invali
 
   expect(document.getElementById("record-path")?.textContent).toBe("Path unavailable.");
   publish!({ docs: [{
-    name: "notes/demo", path: "/tmp/notes/demo.zettel", root: "/tmp", seat: null, active: null,
+    name: "notes/demo", title: "A proper title", path: "/tmp/notes/demo.zettel", root: "/tmp", seat: null, active: null,
   }] });
+  expect(document.getElementById("record-name")?.textContent).toBe("A proper title");
   expect(document.getElementById("record-path")?.textContent).toBe("/tmp/notes/demo.zettel");
   expect(refresh).toHaveBeenCalledOnce();
+  expect(refreshShelf).toHaveBeenCalledOnce();
+
+  publishWaiting!(2);
+  const obligations = document.getElementById("obligations-host")!;
+  expect(obligations.textContent).toBe("●2 waiting on you");
+  expect(obligations.hidden).toBe(false);
+  (obligations.querySelector("button") as HTMLButtonElement).click();
+  expect(openWaiting).toHaveBeenCalledOnce();
+  publishWaiting!(0);
+  expect(obligations.hidden).toBe(true);
+  expect(obligations.childElementCount).toBe(0);
 
   stream.emit("mention");
   await vi.waitFor(() => expect(invalidate).toHaveBeenCalledOnce());
@@ -322,11 +339,11 @@ test("a failed target stays recoverable and a late superseded document mounts no
   shell!.navigate(new MouseEvent("click", { cancelable: true, button: 0 }), "notes/slow");
   shell!.navigate(new MouseEvent("click", { cancelable: true, button: 0 }), "notes/final");
   await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(2));
-  expect(document.getElementById("record-name")?.textContent).toBe("Final");
+  expect(document.getElementById("record-name")?.textContent).toBe("notes/final");
   slow!(json({ base: JSON.parse(base), txns: [] }));
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(mount).toHaveBeenCalledTimes(2);
-  expect(document.getElementById("record-name")?.textContent).toBe("Final");
+  expect(document.getElementById("record-name")?.textContent).toBe("notes/final");
   shell!.destroy();
 });
 
@@ -360,7 +377,7 @@ test("a plain record hop swaps one session in-page, preserves the seat, and Back
   const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
   expect(shell?.navigate(click, "notes/next")).toBe(true);
   expect(click.defaultPrevented).toBe(true);
-  await vi.waitFor(() => expect(document.getElementById("record-name")?.textContent).toBe("Next"));
+  await vi.waitFor(() => expect(document.getElementById("record-name")?.textContent).toBe("notes/next"));
   expect(window.location.pathname).toBe("/notes/next/");
   expect(window.location.search).toBe("?as=julian");
   expect(editors[0]!.destroy).toHaveBeenCalledOnce();
@@ -371,7 +388,7 @@ test("a plain record hop swaps one session in-page, preserves the seat, and Back
 
   (document.getElementById("go-back") as HTMLButtonElement).click();
   await vi.waitFor(() => expect(window.location.pathname).toBe("/notes/demo/"));
-  await vi.waitFor(() => expect(document.getElementById("record-name")?.textContent).toBe("Demo"));
+  await vi.waitFor(() => expect(document.getElementById("record-name")?.textContent).toBe("notes/demo"));
   expect(mount).toHaveBeenCalledTimes(3);
   shell?.destroy();
 });

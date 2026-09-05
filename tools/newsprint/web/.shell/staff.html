@@ -4,6 +4,19 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Zettel — staff</title>
+    <script>
+      (() => {
+        let preference = "system";
+        try {
+          const saved = localStorage.getItem("newsprint:theme");
+          if (saved === "system" || saved === "light" || saved === "dark") preference = saved;
+        } catch {}
+        const dark = preference === "dark"
+          || (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = preference;
+        document.documentElement.dataset.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
     <link rel="stylesheet" href="./tokens.css">
     <link rel="stylesheet" href="./staff.css">
   </head>

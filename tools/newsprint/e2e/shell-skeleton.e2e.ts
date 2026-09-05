@@ -45,7 +45,7 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     await expect.poll(() => page.locator("#editor").evaluate((element) => element.isContentEditable)).toBe(true);
     if (process.env.CI) {
       expect(bootDocReads).toBe(1);
-      expect(shelfReads).toBe(0);
+      expect(shelfReads).toBe(1);
     }
 
     const chrome = await page.locator("#masthead").evaluate((element) => {
@@ -126,11 +126,11 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     await page.locator("#documents").click();
     await expect(page.locator("#shelf")).toBeVisible();
     await page.locator(".shelf-unfiled > summary").click();
-    if (process.env.CI) expect(shelfReads).toBe(1);
+    if (process.env.CI) expect(shelfReads).toBe(2);
     await page.locator('a.shelf-record[data-record="meki"]').click();
     await expect(page).toHaveURL(/\/meki\//);
     await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
-    await expect(page.locator("#record-name")).toHaveText("Meki");
+    await expect(page.locator("#record-name")).toHaveText("meki");
     await expect(page.locator("#shelf")).toBeHidden();
     await expect(page.locator("#go-back")).toBeVisible();
     expect(new URL(page.url()).searchParams.get("as")).toBe(session.seat);
@@ -184,7 +184,7 @@ test("the shell types through the real mount and keeps loud chrome on its ruled 
     });
     await page.goto(`${session.origin}/r/`);
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await expect(page.locator("#record-name")).toHaveText("R");
+    await expect(page.locator("#record-name")).toHaveText("r");
     await expect(page.locator("#boot-status")).toHaveText(
       "Reading as a seat is how Colophon works. Add ?as=<seat> to this URL.",
     );

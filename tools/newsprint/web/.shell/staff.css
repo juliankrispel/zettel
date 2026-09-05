@@ -38,6 +38,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .staff-refusal { padding: var(--pad-card); border: 1px solid var(--danger); border-radius: var(--radius-control); color: var(--danger); background: var(--paper-raised); }
 
 .staff-list { display: grid; gap: 16px; }
+.staff-empty { margin: 0; color: var(--ink-muted); }
 .staff-card { border: 1px solid var(--hairline); border-radius: var(--radius-sheet); background: var(--paper-raised); overflow: hidden; }
 .staff-row { min-height: 58px; display: flex; align-items: center; gap: 14px; padding: 10px 20px; border-bottom: 1px solid var(--hairline); }
 .staff-card h2 { margin: 0; color: var(--identity); font-family: var(--font-document); font-size: var(--size-h2); line-height: var(--leading-ui); font-weight: 600; overflow-wrap: anywhere; }

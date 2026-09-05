@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.84.4
+
+- The record masthead now uses the shelf title, exposes the shelf's waiting count without a
+  second reading, and leaves unseen changes as a quiet dot. Shelf headings keep sentence case,
+  while Staff follows the saved dark theme and explains where to configure an empty roster.
+
 ## 0.84.3
 
 - Open margin conversations keep long passage labels compact, with the full text available on

@@ -20,6 +20,7 @@ const suggestionsPath = resolve(dir, "suggestions.css");
 const suggestionsCss = existsSync(suggestionsPath) ? readFileSync(suggestionsPath, "utf8") : "";
 const staffPath = resolve(dir, "staff.css");
 const staffCss = existsSync(staffPath) ? readFileSync(staffPath, "utf8") : "";
+const staffHtml = readFileSync(resolve(dir, "staff.html"), "utf8");
 const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${changesCss}\n${suggestionsCss}\n${staffCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 const styledHtml = (): string => html
@@ -514,6 +515,24 @@ test("the shell styles can consume ruled roles but cannot mint a hue, radius or 
   expect(rule("[data-seat]")).toContain("var(--identity)");
   expect(rule(".obligation")).toContain("var(--obligation)");
   expect(rule(".refusal")).toMatch(/background:\s*var\(--danger-deep\).*color:\s*var\(--action-ink\)/s);
+});
+
+test("staff resolves the shared dark paper and ink tokens", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(staffHtml
+      .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)
+      .replace(/<link rel="stylesheet" href="\.\/staff\.css">/, `<style>${staffCss}</style>`)
+      .replace(/<script type="module"[^>]*><\/script>/, ""));
+    await page.evaluate(() => { document.documentElement.dataset.colorScheme = "dark"; });
+    expect(await page.locator("body").evaluate((body) => {
+      const style = getComputedStyle(body);
+      return { background: style.backgroundColor, color: style.color };
+    })).toEqual({ background: "rgb(24, 22, 19)", color: "rgb(238, 232, 220)" });
+  } finally {
+    await browser.close();
+  }
 });
 
 test("suggestions.css keeps identity, alternate readings and vanished decisions inside the ruled meanings", async () => {

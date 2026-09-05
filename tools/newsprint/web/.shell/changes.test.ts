@@ -110,6 +110,9 @@ test("byline, peer-only card and arrival reading are derived without writes or a
 
   const mounted = mountChanges({ client }, minimap, { document, now: () => 3_601_000 });
 
+  expect(document.getElementById("changes-host")?.textContent).toBe("");
+  expect(document.querySelector("#changes-host .changes-indicator")?.getAttribute("aria-label"))
+    .toBe("2 unseen changes from other hands");
   expect(document.querySelector("head link[data-shell-changes]")?.getAttribute("href")).toBe("./changes.css");
   expect(document.querySelector(".changes-authors")?.textContent).toContain("seed");
   expect(document.querySelector(".changes-revised")?.textContent).toContain("1 passage new since your last visit");

@@ -78,6 +78,8 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   style.textContent = readFileSync(resolve(dir, "shelf.css"), "utf8");
   document.head.append(style);
   const dialog = await open();
+  let waitingCount = -1;
+  mounted!.onWaiting((count) => { waitingCount = count; });
 
   expect(trigger.getAttribute("href")).toBe("/");
   expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
@@ -85,6 +87,7 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   expect(dialog.open).toBe(true);
   expect(document.querySelectorAll("dialog#shelf")).toHaveLength(1);
   expect(dialog.querySelector(".shelf-waiting")?.textContent).toContain("1 waiting on you");
+  expect(dialog.querySelector(".shelf-waiting summary")?.getAttribute("aria-label")).toBe(`${waitingCount} waiting on you`);
   expect(dialog.querySelector('[data-record="notes/owed"]')?.textContent).toContain("2 waiting on you");
   expect(dialog.querySelector('[data-record="notes/owed"]')?.getAttribute("aria-label")).toContain("2 waiting on you");
   expect(dialog.querySelector('[data-record="notes/owed"]')?.getAttribute("title")).toContain("2 waiting on you");
@@ -111,6 +114,11 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   expect(owed.hidden).toBe(false);
   expect((dialog.querySelector('[data-record="notes/fallback"]') as HTMLElement).hidden).toBe(true);
   expect(owed.getAttribute("href")).toBe("/notes/owed/?as=cc%2Fshelf");
+
+  dialog.close();
+  mounted!.openWaiting();
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector<HTMLDetailsElement>(".shelf-waiting")?.open).toBe(true);
 
   trigger.click();
   expect(dialog.open).toBe(false);
@@ -294,6 +302,7 @@ test("the shelf stylesheet uses only the existing semantic tokens", () => {
   expect([...css.matchAll(/font-family:\s*([^;]+);/g)].every((m) => m[1]!.trim().startsWith("var("))).toBe(true);
   expect(css).toMatch(/\.shelf-waiting[^}]*var\(--obligation\)/s);
   expect(css).toMatch(/\.shelf-record-title[^}]*var\(--font-document\)/s);
+  expect(css).not.toMatch(/\.shelf-group h3,[\s\S]*?text-transform:\s*uppercase/);
   expect(source).toContain('import "./shelf.css"');
   expect(source).not.toMatch(/needs you|awaits you/i);
   expect(main.match(/mountShelf\(\)/g)).toHaveLength(1);

@@ -290,6 +290,8 @@ export const mountStaff = ({
       if (!response.ok) throw new Error(`staff reader answered ${response.status}`);
       const snapshot = snapshotOf(await response.json());
       list.replaceChildren(...snapshot.runners.map((runner) => renderRunner(doc, runner, snapshot, viewer, now(), confirm)));
+      if (snapshot.runners.length === 0) list.append(element(doc, "p", "staff-empty",
+        "No runner is configured in $XDG_CONFIG_HOME/zettel/runners.json (or ~/.config/zettel/runners.json when XDG_CONFIG_HOME is unset)."));
       count.textContent = `${snapshot.runners.length} staff · ${snapshot.running.length} running now`;
       refusal.hidden = true;
     } catch (err) {
