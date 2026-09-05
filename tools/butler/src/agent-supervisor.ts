@@ -2,6 +2,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { appendFileSync, closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import type { WorkingClaim } from "./server.ts";
 
 export interface SupervisorRunner {
   readonly seat: string;
@@ -30,6 +31,7 @@ export interface AgentWake {
    * ("no grant"), so `signed` here means signed AND granted.
    */
   readonly signed: boolean;
+  readonly branch?: string;
 }
 
 interface ChildLike {
@@ -94,8 +96,12 @@ const promptFor = (wake: AgentWake): string =>
   `(${wake.dir}) by transaction ${wake.file}. ` +
   `Read it with zettel_read, do the work it asks for, then answer by replying INTO that same ` +
   `thread: zettel_reply with handle ${wake.thread}, record "${wake.record}", seat ${wake.seat}. ` +
-  `Never open a new thread — an answer that lands beside the question is the wrong act even when ` +
-  `it succeeds. ` +
+  `Keep discussion and progress in that thread. When proposing changes to existing document text, ` +
+  `read its block handles with zettel_read and use zettel_suggest with record, handle, text ` +
+  `(the desired block text), optional note, and your seat. File concrete wording changes in the ` +
+  `text for the human to Accept or Reject, rather than only describing or quoting them in a reply. ` +
+  `Suggestion tools create anchored proposal threads; those are allowed. Report the proposals ` +
+  `back in the summoning thread. Advice without a proposed text change stays a reply. ` +
   (wake.signed
     ? `This record is signed, so no zettel CLI verb can write to it; the zettel_* MCP tools are ` +
       `your only door, and your seat is already granted at it. `
@@ -131,6 +137,10 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
   const pendingBySeat = new Map<string, Map<string, Job>>();
   const sessions = new Map<string, Session>();
   let stopping = false;
+  const workingListeners = new Map<string, Set<() => void>>();
+  const workingChanged = (dir: string): void => {
+    for (const listener of workingListeners.get(dir) ?? []) listener();
+  };
 
   mkdirSync(runsDir, { recursive: true, mode: 0o700 });
 
@@ -170,6 +180,7 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
       ...(error === undefined ? {} : { error: error.message }),
     })}\n`, { mode: 0o600 });
     activeBySeat.delete(active.job.runner.seat);
+    workingChanged(active.job.wake.dir);
     drain(active.job.runner.seat);
   };
 
@@ -223,6 +234,7 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
     active.timer = setTimeout(() => {
       if (active.finished || active.timedOut) return;
       active.timedOut = true;
+      workingChanged(active.job.wake.dir);
       active.child.kill("SIGTERM");
       void Promise.resolve(options.onTimeout?.(active.job.wake)).catch((error: unknown) =>
         options.log?.(`agent ${active.job.runner.seat}: timeout receipt failed: ${String(error)}`));
@@ -235,9 +247,28 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
     child.stderr.on("data", (chunk: Buffer | string) => { writeSync(stderrFd, Buffer.from(chunk)); });
     child.once("error", (error) => finish(active, null, null, error));
     child.once("close", (code, signal) => finish(active, code, signal));
+    workingChanged(job.wake.dir);
   };
 
   return {
+    workingClaims(dir: string): readonly WorkingClaim[] {
+      if (stopping) return [];
+      return [...activeBySeat.values()]
+        .filter(({ job, timedOut }) => job.wake.dir === dir && !timedOut)
+        .map(({ job: { wake }, started }) => ({
+          seat: wake.seat, thread: wake.thread, file: wake.file, since: started,
+          ...(wake.branch === undefined ? {} : { branch: wake.branch }),
+        }));
+    },
+    subscribeWorking(dir: string, listener: () => void): () => void {
+      const listeners = workingListeners.get(dir) ?? new Set();
+      listeners.add(listener);
+      workingListeners.set(dir, listeners);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) workingListeners.delete(dir);
+      };
+    },
     summon(runner: SupervisorRunner, wake: AgentWake): void {
       if (stopping) return;
       const active = activeBySeat.get(runner.seat);
@@ -256,6 +287,7 @@ export const createAgentSupervisor = (options: SupervisorOptions) => {
     stop(): void {
       stopping = true;
       pendingBySeat.clear();
+      for (const dir of workingListeners.keys()) workingChanged(dir);
       for (const active of activeBySeat.values()) active.child.kill("SIGTERM");
     },
   };

@@ -8,6 +8,7 @@ import {
 } from "@zettel/collaboration";
 import type { Editor } from "@zettel/editor";
 import type { Allocator } from "@zettel/model";
+import { parseWorkingClaims, type AgentWorkClaim } from "../agent-work.ts";
 import { skipCollector } from "../boot.ts";
 import { createCommitScheduler } from "../commit-scheduler.ts";
 import type { EditorMount } from "../editor-mount-contract.ts";
@@ -30,6 +31,7 @@ export interface ShellEventSource {
 }
 
 export interface ShellBootOptions {
+  readonly onWorking?: (claims: readonly AgentWorkClaim[]) => void;
   readonly document?: Document;
   readonly url?: URL;
   readonly fetch?: typeof fetch;
@@ -343,6 +345,7 @@ export const bootShell = async (
       });
       stream.addEventListener("error", () => {
         if (mine !== generation) return;
+        opts.onWorking?.([]);
         refuse(
           "Reconnecting automatically. If this persists, another tab may already be using this seat; close it and reload.",
           "Live updates interrupted",
@@ -352,6 +355,10 @@ export const bootShell = async (
         opts.shelf?.invalidate();
         void refresh();
       };
+      stream.addEventListener("working", (event) => {
+        if (mine !== generation) return;
+        opts.onWorking?.(parseWorkingClaims((event as MessageEvent<string>).data));
+      });
       stream.addEventListener("txn", onArrival);
       stream.addEventListener("mention", onArrival);
     } catch (error) {
@@ -369,6 +376,7 @@ export const bootShell = async (
         closed = true;
         scheduler.setComposing(false);
         stream?.close();
+        opts.onWorking?.([]);
         editorHost.removeEventListener("compositionstart", onCompositionStart);
         editorHost.removeEventListener("compositionend", onCompositionEnd);
         editor.destroy();

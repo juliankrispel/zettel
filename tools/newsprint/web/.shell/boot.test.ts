@@ -404,3 +404,31 @@ test("pagehide flushes a pending edit from the record navigated away from", asyn
     Reflect.deleteProperty(window.navigator, "sendBeacon");
   }
 });
+
+test("working snapshots clear on disconnect and cannot leak across record navigation", async () => {
+  const streams: FakeEvents[] = [];
+  const onWorking = vi.fn();
+  const shell = await bootShell(() => () => fakeEditor(), {
+    document, url: new URL("https://example.test/notes/demo/?as=reader"), fetch: network(),
+    openEventSource: () => { const stream = new FakeEvents(); streams.push(stream); return stream; },
+    onWorking,
+  });
+  const claim = { seat: "agent/a", thread: "thread", file: "a.json", since: 1, branch: "root" };
+  streams[0]!.emit("working", JSON.stringify([claim, null, { seat: 1 }]));
+  expect(onWorking).toHaveBeenLastCalledWith([claim]);
+  streams[0]!.emit("error");
+  expect(onWorking).toHaveBeenLastCalledWith([]);
+  streams[0]!.emit("working", "broken json");
+  expect(onWorking).toHaveBeenLastCalledWith([]);
+  streams[0]!.emit("working", JSON.stringify([claim]));
+  await shell!.navigate(new MouseEvent("click", { cancelable: true }), "notes/next");
+  expect(onWorking).toHaveBeenLastCalledWith([]);
+  const count = onWorking.mock.calls.length;
+  streams[0]!.emit("working", JSON.stringify([claim]));
+  expect(onWorking).toHaveBeenCalledTimes(count);
+  await vi.waitFor(() => expect(streams).toHaveLength(2));
+  streams[1]!.emit("working", JSON.stringify([claim]));
+  expect(onWorking).toHaveBeenLastCalledWith([claim]);
+  shell!.destroy();
+  expect(onWorking).toHaveBeenLastCalledWith([]);
+});

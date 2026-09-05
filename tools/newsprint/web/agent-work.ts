@@ -199,3 +199,20 @@ export const mandateFromTxn = (ops: readonly unknown[], targetSeat: string): str
   const mandate = visibleMandate(parts.join(""), [targetSeat]);
   return mandate === "" ? null : mandate;
 };
+
+/** Working status is untrusted, ephemeral wire data; malformed entries prove no activity. */
+export const parseWorkingClaims = (data: string): readonly AgentWorkClaim[] => {
+  try {
+    const value: unknown = JSON.parse(data);
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((entry) => {
+      const claim = record(entry);
+      if (claim === null || typeof claim.seat !== "string" || claim.seat === ""
+        || typeof claim.thread !== "string" || claim.thread === ""
+        || typeof claim.file !== "string" || claim.file === ""
+        || typeof claim.since !== "number" || !Number.isFinite(claim.since)) return [];
+      return [{ seat: claim.seat, thread: claim.thread, file: claim.file, since: claim.since,
+        branch: typeof claim.branch === "string" ? claim.branch : null }];
+    });
+  } catch { return []; }
+};

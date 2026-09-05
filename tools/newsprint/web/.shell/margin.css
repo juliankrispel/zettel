@@ -479,3 +479,30 @@
     width: min(100%, var(--measure-margin));
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .margin-anchored-field.is-positioned > .margin-row-holder {
+    transition: none;
+  }
+}
+
+#margin .working-spinner {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-inline-start: 0.5em;
+  flex-shrink: 0;
+  border: 2px solid var(--hairline);
+  border-top-color: var(--ink-soft);
+  border-radius: var(--radius-pill);
+  vertical-align: middle;
+  animation: margin-working 0.9s linear infinite;
+}
+
+@keyframes margin-working {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #margin .working-spinner { animation: none; }
+}

@@ -20,6 +20,7 @@ import { unansweredFor } from "../../../zettel-cli/src/unanswered.ts";
 import type { Editor } from "@zettel/editor";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
+import type { AgentWorkClaim } from "../agent-work.ts";
 import { agentShaped, createAttributionIndexCache, formatClaimedTime, idKey } from "../attribution.ts";
 import { currentDocumentName } from "../documents.ts";
 import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
@@ -32,6 +33,7 @@ interface LiveMargin {
   readonly host: HTMLElement;
   readonly comment: CommentCallback;
   open(handles: readonly string[]): void;
+  working(claims: readonly AgentWorkClaim[]): void;
   position(frame: MarginAnchorFrame): void;
   claims(files: () => readonly { readonly json: string }[]): void;
 }
@@ -114,6 +116,13 @@ export const marginCommentCallback = (): CommentCallback | undefined =>
 export const openMarginThreads = (handles: readonly string[]): boolean => {
   if (liveMargin === null || !liveMargin.host.isConnected || handles.length === 0) return false;
   liveMargin.open(handles);
+  return true;
+};
+
+/** Update only activity ink: incoming status must not replace a draft or move focus. */
+export const setMarginWorking = (claims: readonly AgentWorkClaim[]): boolean => {
+  if (liveMargin === null || !liveMargin.host.isConnected) return false;
+  liveMargin.working(claims);
   return true;
 };
 
@@ -530,6 +539,7 @@ const mountMargin = (
     replyDrafts: new Map(),
     replyMentions: new Map(),
   };
+  let workingClaims: readonly AgentWorkClaim[] = [];
   let nextFocus: "compose" | "reply" | "thread" | null = null;
   let claimFiles = (): readonly { readonly json: string }[] => [];
   const attributionIndex = createAttributionIndexCache();
@@ -1147,12 +1157,44 @@ const mountMargin = (
     }
   };
 
+  let currentThreads: readonly Thread[] = [];
+
+  function paintWorking(threads = currentThreads): void {
+    marginHost.querySelectorAll(".working-spinner").forEach((node) => node.remove());
+    const open = new Set(threads.filter((thread) => !thread.resolved && !thread.deleted).map((thread) => thread.handle));
+    const targets = new Map<HTMLElement, Set<string>>();
+    const cards = [...marginHost.querySelectorAll<HTMLElement>(".margin-card")];
+    const rows = [...marginHost.querySelectorAll<HTMLElement>(".margin-row")];
+    for (const claim of workingClaims) {
+      if (!open.has(claim.thread)) continue;
+      const card = cards.find((node) => node.dataset["thread"] === claim.thread);
+      const turn = [...(card?.querySelectorAll<HTMLElement>("[data-reply]") ?? [])]
+        .find((node) => node.dataset["reply"] === claim.branch);
+      const target = turn?.querySelector<HTMLElement>(".margin-seat")
+        ?? card?.querySelector<HTMLElement>(".margin-card-head")
+        ?? rows.find((node) => node.dataset["thread"] === claim.thread);
+      if (target === undefined || target === null) continue;
+      const seats = targets.get(target) ?? new Set();
+      seats.add(claim.seat);
+      targets.set(target, seats);
+    }
+    for (const [target, seats] of targets) {
+      const spinner = make(doc, "span", "working-spinner");
+      const label = `${[...seats].join(" and ")} ${seats.size === 1 ? "is" : "are"} working`;
+      spinner.setAttribute("role", "img");
+      spinner.setAttribute("aria-label", label);
+      spinner.title = label;
+      target.append(spinner);
+    }
+  }
+
   function paint(): void {
     if (!alive) return;
     mentionMenus.clear();
     claims = attributionIndex(claimFiles());
     now = Date.now();
     const threads = readThreads(editor.doc);
+    currentThreads = threads;
     owedHandles = new Set(unansweredFor(editor.doc, editor.agent).map((row) => row.thread));
     const available = threads.filter((thread) => !thread.deleted);
     const liveHandles = new Set(available.map((thread) => thread.handle));
@@ -1198,6 +1240,7 @@ const mountMargin = (
       contents.push(footer);
     }
     marginHost.replaceChildren(...contents);
+    paintWorking(threads);
     if (lastFrame !== null) positionAnchoredRows(lastFrame);
     if (nextFocus === "compose") marginHost.querySelector<HTMLElement>(".margin-compose-input")?.focus({ preventScroll: true });
     else if (nextFocus === "reply") marginHost.querySelector<HTMLElement>(".margin-reply-input")?.focus({ preventScroll: true });
@@ -1276,6 +1319,7 @@ const mountMargin = (
       paint();
     },
     open: showThreads,
+    working(claims) { workingClaims = claims; paintWorking(); },
     position: positionAnchoredRows,
     claims(files) { claimFiles = files; paint(); },
   };

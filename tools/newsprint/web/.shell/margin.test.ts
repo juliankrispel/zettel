@@ -25,6 +25,7 @@ import {
   openMarginThreads,
   positionMarginAnchors,
   resetMarginStaff,
+  setMarginWorking,
   solveMarginRows,
   withShellMargin,
 } from "./margin.ts";
@@ -982,4 +983,31 @@ test("each paint retains one direct thread reading and one unanswered reading; g
     expect(read).toHaveBeenCalledTimes(2);
     expect(mounted.fake.commits).toHaveLength(0);
   } finally { mounted.mounted.destroy(); read.mockRestore(); owed.mockRestore(); }
+});
+
+test("live working claims paint the branch without replacing a focused reply draft", () => {
+  const first = addThread(BASE, createAllocator("julian", 100), "anchored", [paragraph("Please improve this")]);
+  const root = readThreads(first.doc)[0]!.replies[0]!.handle;
+  const mounted = scene(first.doc);
+  openMarginThreads([first.handle]);
+  const card = mounted.margin.querySelector(".margin-card")!;
+  const claim = { seat: "archivist/claude", thread: first.handle, file: "julian.1.json", since: 1, branch: root };
+  const draft = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-reply-input")!;
+  input(draft, "Unsent reply");
+  draft.focus();
+  const before = mounted.margin.querySelector(".margin-card");
+  setMarginWorking([claim]);
+  expect(document.activeElement).toBe(draft);
+  expect(draft.value).toBe("Unsent reply");
+  expect(mounted.margin.querySelectorAll(".working-spinner")).toHaveLength(1);
+  expect(card.querySelector(`[data-reply="${root}"] .working-spinner`)?.getAttribute("aria-label"))
+    .toBe("archivist/claude is working");
+  expect(mounted.margin.querySelector(".margin-card")).toBe(before);
+  expect(mounted.fake.commits).toHaveLength(0);
+  setMarginWorking([{ ...claim, branch: null }]);
+  expect(card.querySelector(".margin-card-head .working-spinner")).not.toBeNull();
+  setMarginWorking([]);
+  expect(mounted.margin.querySelector(".working-spinner")).toBeNull();
+  mounted.mounted.destroy();
+  expect(setMarginWorking([claim])).toBe(false);
 });

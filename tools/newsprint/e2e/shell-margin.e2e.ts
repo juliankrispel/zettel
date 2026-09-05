@@ -225,3 +225,42 @@ test("the new shell margin is anchored in place and its explicit writes use the 
     await session.stop();
   }
 });
+
+test("the margin animates live branch work without disturbing a draft", async ({ page }, testInfo) => {
+  const session = await startSession({ prefix: "shell-working-e2e-", seat: "agent" });
+  try {
+    const appended = zettel(["append", "--agent", "julian", session.rec,
+      "# Security review\n\nPartners can access the tracking portal."], session.home);
+    expect(appended.status, appended.stderr).toBe(0);
+    const thread = comment(session.rec, session.home,
+      handleFor(session.rec, session.home, "Partners can access"), "Please suggest improvements to this passage.");
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(`${session.origin}/r/?as=julian`);
+    await expect(page.locator("#boot-status")).toBeHidden();
+    await page.locator(`.margin-row[data-thread="${thread}"]`).click();
+    const card = page.locator(`.margin-card[data-thread="${thread}"]`);
+    const root = await card.locator("[data-reply]").first().getAttribute("data-reply");
+    const draft = card.getByRole("combobox", { name: "Reply to thread" });
+    await draft.fill("Also check the portal login.");
+    const before = txnNames(session.rec);
+    const posted = await page.request.post(`${session.butlerUrl}/working`, {
+      data: { seat: "archivist/claude", thread, file: "julian.1.json", branch: root },
+    });
+    expect(posted.ok()).toBe(true);
+    const spinner = card.locator(`[data-reply="${root}"] .working-spinner`);
+    await expect(spinner).toBeVisible();
+    await expect(spinner).toHaveAccessibleName("archivist/claude is working");
+    await expect(spinner).toHaveCSS("animation-name", "margin-working");
+    await expect(draft).toBeFocused();
+    await expect(draft).toHaveValue("Also check the portal login.");
+    await page.screenshot({ path: testInfo.outputPath("thread-working.png"), fullPage: true });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(spinner).toHaveCSS("animation-name", "none");
+    expect(txnNames(session.rec)).toEqual(before);
+    expect((await page.request.post(`${session.butlerUrl}/working/clear`, {
+      data: { seat: "archivist/claude", thread, file: "julian.1.json" },
+    })).ok()).toBe(true);
+    await expect(card.locator(".working-spinner")).toHaveCount(0);
+    await expect(draft).toBeFocused();
+  } finally { await session.stop(); }
+});

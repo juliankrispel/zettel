@@ -209,7 +209,7 @@ type Seat = { agent: string; since: number };
 // 10): an older CLI's POST body simply never carries the key, and JSON.stringify already drops an
 // `undefined` property -- so the spread-when-present pattern in `handlePostWorking` is what keeps
 // a branch-less claim's broadcast byte-identical to the pre-Task-10 shape (the compat roundtrip).
-type WorkingClaim = { seat: string; thread: string; file: string; since: number; branch?: string };
+export type WorkingClaim = { seat: string; thread: string; file: string; since: number; branch?: string };
 // A selection endpoint is a NAME -- a position id (or a document edge) plus a bias -- never an
 // offset. The butler does not interpret it and holds no document to interpret it against: it
 // stores the last frame per seat and hands it on, and every reader resolves it against the doc
@@ -298,6 +298,11 @@ type NewButlerEvent =
  * its connection bookkeeping still reports, and never builds one of its own.
  */
 export interface RecordOptions {
+  /** Host-owned runs join the existing working stream without pretending to be watch clients. */
+  readonly supervisedWork?: {
+    read(dir: string): readonly WorkingClaim[];
+    subscribe(dir: string, listener: () => void): () => void;
+  };
   readonly eventSweepMs?: number;
   readonly eventWatch?: boolean;
   readonly eventRetentionLimit?: number;
@@ -924,7 +929,7 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
   };
 
   const workingJson = (): string =>
-    JSON.stringify([...working.values()].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
+    JSON.stringify([...working.values(), ...(opts.supervisedWork?.read(docDir) ?? [])].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
 
   const selectionJson = (): string =>
     JSON.stringify([...selections.values()].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
@@ -1202,9 +1207,12 @@ export const createRecord = (docDir: string, opts: RecordOptions): ServedRecord 
     return false;
   };
 
+  const stopWorking = opts.supervisedWork?.subscribe(docDir, broadcastWorking);
+
   return {
     handle,
     close: () => {
+      stopWorking?.();
       eventWatcher?.close();
       if (eventTimer) clearInterval(eventTimer);
     },
