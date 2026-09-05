@@ -1,13 +1,11 @@
 /** @jsxImportSource preact */
 // tools/newsprint/web/record-links-offer.tsx
 //
-// THE OFFER OFFERS; IT NEVER CREATES. Birth is a deliberate act -- a click that silently minted
-// a record would turn a typo into a permanent directory. This surface never writes anything: it
-// names the record a dangling `[[name]]` link would make, and if the reader wants it, it shows
-// the exact `zettel init` command to run themselves. No write path from the browser exists yet
-// (the butler serves reads only -- see serve.ts), so "confirm" cannot mean "create"; it means
-// "tell me how". Dismissing at any point -- before or after that reveal -- leaves nothing
-// behind: no record, no state, no leftover DOM once the host is cleared.
+// THE OFFER OFFERS; IT NEVER CREATES BY ITSELF. Birth is a deliberate act -- merely reading or
+// clicking a dangling `[[name]]` must not turn a typo into a permanent directory. The legacy page
+// has no browser write door and reveals the exact `zettel init` command. The default shell supplies
+// its existing birth callback, so there the explicit Create record button is the write. The view
+// owns neither transport nor navigation; it awaits the callback and reports its refusal.
 //
 // State is kept in the PRESENTER's closure, not a Preact hook, the same split
 // image-upload-ui.ts/image-upload-view.tsx already use: `OfferBanner` below is a pure function
@@ -28,10 +26,14 @@ export interface RecordLinkOffer {
 /** What a reader would type. `.zettel` is the suffix every record on this shelf carries. */
 export const initCommandFor = (name: string): string => `zettel init ${name}.zettel`;
 
-const OfferBanner = ({ offer, revealed, onReveal, onDismiss }: {
+const OfferBanner = ({ offer, revealed, creating, error, canCreate, onReveal, onCreate, onDismiss }: {
   readonly offer: RecordLinkOffer;
   readonly revealed: boolean;
+  readonly creating: boolean;
+  readonly error: string | null;
+  readonly canCreate: boolean;
   readonly onReveal: () => void;
+  readonly onCreate: () => void;
   readonly onDismiss: () => void;
 }) => (
   <div className="record-link-offer">
@@ -43,15 +45,21 @@ const OfferBanner = ({ offer, revealed, onReveal, onDismiss }: {
           is a new record, not an import.{" "}
         </>
       )}
-      {!revealed && "Nothing is created by this page."}
+      {!canCreate && !revealed && "Nothing is created by this page."}
+      {canCreate && "Nothing is created until you choose Create record."}
     </p>
     {revealed && (
       <p className="record-link-offer-command">
         Run this in a terminal: <code>{initCommandFor(offer.name)}</code>
       </p>
     )}
+    {error === null ? null : <p className="record-link-offer-error" role="alert">{error}</p>}
     <div className="record-link-offer-actions">
-      {!revealed && (
+      {canCreate ? (
+        <button type="button" disabled={creating} onClick={onCreate}>
+          {creating ? "Creating record…" : "Create record"}
+        </button>
+      ) : !revealed && (
         <button type="button" onClick={onReveal}>
           Show the command to create it
         </button>
@@ -69,12 +77,16 @@ const OfferBanner = ({ offer, revealed, onReveal, onDismiss }: {
  * offer surface, not a stack of them, which is why a second dangling click while the banner is
  * open simply retargets it rather than piling up.
  */
-export const createRecordLinkOfferPresenter = (host: HTMLElement): {
+export const createRecordLinkOfferPresenter = (host: HTMLElement, options: {
+  readonly create?: (offer: RecordLinkOffer) => Promise<void>;
+} = {}): {
   show(offer: RecordLinkOffer): void;
   dismiss(): void;
 } => {
   let current: RecordLinkOffer | null = null;
   let revealed = false;
+  let creating = false;
+  let error: string | null = null;
 
   const paint = (): void => {
     if (current === null) {
@@ -87,13 +99,36 @@ export const createRecordLinkOfferPresenter = (host: HTMLElement): {
       h(OfferBanner, {
         offer: current,
         revealed,
+        creating,
+        error,
+        canCreate: options.create !== undefined,
         onReveal: () => {
           revealed = true;
           paint();
         },
+        onCreate: () => {
+          if (current === null || creating || options.create === undefined) return;
+          const offered = current;
+          creating = true;
+          error = null;
+          paint();
+          void options.create(offered).then(() => {
+            if (current !== offered) return;
+            current = null;
+            creating = false;
+            paint();
+          }).catch((reason: unknown) => {
+            if (current !== offered) return;
+            creating = false;
+            error = reason instanceof Error ? reason.message : String(reason);
+            paint();
+          });
+        },
         onDismiss: () => {
           current = null;
           revealed = false;
+          creating = false;
+          error = null;
           paint();
         },
       }),
@@ -105,11 +140,15 @@ export const createRecordLinkOfferPresenter = (host: HTMLElement): {
     show(offer) {
       current = offer;
       revealed = false;
+      creating = false;
+      error = null;
       paint();
     },
     dismiss() {
       current = null;
       revealed = false;
+      creating = false;
+      error = null;
       paint();
     },
   };

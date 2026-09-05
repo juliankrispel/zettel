@@ -3,7 +3,7 @@ import { bootShell } from "./boot.ts";
 import { mountShelf } from "./shelf.ts";
 import { withShellToolbar } from "./toolbar.ts";
 import { mountMinimap, type MinimapMount } from "./minimap.ts";
-import { bindMarginClaims, marginCommentCallback, setMarginWorking, withShellMargin } from "./margin.ts";
+import { bindMarginClaims, marginCommentCallback, openMarginThreads, setMarginWorking, withShellMargin } from "./margin.ts";
 import { mountChanges, type ChangesMount } from "./changes.ts";
 
 let minimap: MinimapMount | null = null;
@@ -13,6 +13,7 @@ const shelf = new URL(location.href).searchParams.get("as")?.trim() ? mountShelf
 void bootShell(withShellToolbar(withShellMargin(createEditorMount), marginCommentCallback), {
   shelf,
   onWorking: setMarginWorking,
+  openThread: (handle) => { openMarginThreads([handle]); },
   onRecordClosed: () => {
     minimapRead++;
     changes?.destroy();

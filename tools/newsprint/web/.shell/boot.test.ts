@@ -41,6 +41,7 @@ const fakeEditor = (overrides: Partial<Editor> = {}): Editor => ({
   observeIds: () => {},
   setDoc: () => {},
   refresh: () => {},
+  selectionOffsets: () => null,
   destroy: () => {},
   ...overrides,
 } as Editor);
@@ -65,6 +66,7 @@ const network = (opts: {
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/doc/.test(url)) {
     return json({ base: JSON.parse(base), txns: [] });
   }
+  if (/https:\/\/example\.test\/notes\/(?:demo|next)\/backlinks/.test(url)) return json({ backlinks: [] });
   if (/https:\/\/example\.test\/notes\/(?:demo|next)\/txns/.test(url)) return json({ txns: opts.txns ?? [] });
   return new Response("missing", { status: 404 });
 }) as typeof fetch;
@@ -147,8 +149,9 @@ test("mounts the loaded Doc once through the injected seam and posts its commits
   expect(document.getElementById("seat")?.getAttribute("aria-label")).toBe("Seat: cc/shell");
   expect(document.getElementById("boot-status")?.hidden).toBe(true);
   expect(localStorage.getItem("newsprint:last-record")).toBe("notes/demo");
-  expect(doFetch).toHaveBeenCalledTimes(1);
+  expect(doFetch).toHaveBeenCalledTimes(2);
   expect(String(vi.mocked(doFetch).mock.calls[0]?.[0])).toBe("https://example.test/notes/demo/doc");
+  expect(String(vi.mocked(doFetch).mock.calls[1]?.[0])).toBe("https://example.test/notes/demo/backlinks");
 
   stream.emit("open");
   expect(document.getElementById("connection")?.dataset["state"]).toBe("connected");

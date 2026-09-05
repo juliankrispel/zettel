@@ -87,7 +87,7 @@
         <span id="birth-receipt-text"></span>
         <button id="birth-receipt-dismiss" type="button">Dismiss birth receipt</button>
       </div>
-      <div id="record-link-offer" class="record-link-offer" role="status" aria-live="polite"
+      <div id="record-link-offer" role="status" aria-live="polite"
         data-audit-row="15" hidden></div>
       <section id="named-absences" class="named-absences" aria-label="Named absences"
         data-audit-row="28" hidden></section>
@@ -95,7 +95,16 @@
     </section>
 
     <main id="document-region" data-audit-row="21" tabindex="-1">
-      <div id="editor"></div>
+      <div id="document-column">
+        <div id="editor" role="textbox" aria-multiline="true" aria-autocomplete="list"
+          aria-controls="record-link-completion" aria-expanded="false"></div>
+        <div id="record-link-completion" role="listbox" aria-label="Record link completions" hidden></div>
+        <div id="passage-link-tools" hidden>
+          <button id="copy-passage-link" type="button">Copy passage link</button>
+          <span id="passage-link-status" role="status" aria-live="polite"></span>
+        </div>
+        <div id="backlinks-foot-host"></div>
+      </div>
       <aside id="margin" data-audit-row="32" aria-label="Conversations" tabindex="0"></aside>
     </main>
     <aside id="minimap" data-audit-row="22" role="scrollbar" aria-label="Document minimap"

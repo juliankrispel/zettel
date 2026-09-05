@@ -724,13 +724,13 @@ test("document.css owns the Paper measure and editor interaction states", () => 
   expect(documentCss).toMatch(/#editor\s+(?:a|button|summary|input)[^}]*:focus-visible[^}]*\{[^}]*outline:\s*2px solid var\(--action\)/s);
   expect(rule("#editor ::selection", documentCss)).toContain("var(--action)");
   expect(rule("#editor .fig-media img", documentCss)).toMatch(/max-width:\s*100%.*height:\s*auto/s);
-  expect(rule(".record-link:focus-visible", documentCss)).toContain("var(--action)");
+  expect(rule(".record-link:focus-visible", documentCss)).toContain("var(--identity)");
   expect(documentCss).toMatch(/#editor \.z-option-tap,\s*#editor \.z-question-other,\s*#editor \.z-question-other-slot\s*\{[^}]*display:\s*none/s);
-  expect(documentCss).not.toMatch(/var\(--(?:identity|danger(?:-deep)?)\)/);
+  expect(documentCss).not.toMatch(/var\(--danger(?:-deep)?\)/);
 });
 
 test("every loud host has its ruled shell treatment", () => {
   expect(rule(".birth-receipt")).toMatch(/border:\s*1px solid var\(--action\).*background:\s*var\(--paper-raised\).*color:\s*var\(--ink\)/s);
-  expect(shell).toMatch(/\.record-link-offer,\s*\.named-absences\s*\{[^}]*border:\s*1px solid var\(--action\);[^}]*background:\s*var\(--paper\);[^}]*color:\s*var\(--ink\);/s);
+  expect(shell).toMatch(/#record-link-offer,\s*\.named-absences\s*\{[^}]*border:\s*1px solid var\(--action\);[^}]*background:\s*var\(--paper\);[^}]*color:\s*var\(--ink\);/s);
   expect(shell).toMatch(/#birth-receipt button,\s*#theme-toggle\s*\{[^}]*border-color:\s*var\(--action\);/s);
 });

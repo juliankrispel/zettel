@@ -25,6 +25,7 @@ import { renderStatusNotice } from "../status-notice.tsx";
 import { installThemeControl } from "../theme.ts";
 import { rememberLastRecord } from "../last-record.ts";
 import { displayTitle, shellNameFromPath, shellPathFor, type IndexAnswer, type ShelfMount } from "./shelf.ts";
+import { mountShellLinks, type ShellLinks } from "./links.ts";
 
 export interface ShellEventSource {
   addEventListener(type: string, listener: EventListener): void;
@@ -40,6 +41,7 @@ export interface ShellBootOptions {
   readonly shelf?: ShelfMount | null;
   readonly onRecordClosed?: () => void;
   readonly onRecordMounted?: (record: { readonly name: string; readonly client: Client }) => void;
+  readonly openThread?: (handle: string) => void;
 }
 
 const asFiles = (txns: readonly { readonly name: string; readonly content: unknown }[]): TxnFile[] =>
@@ -132,6 +134,7 @@ export const bootShell = async (
   let mountedName: string | null = null;
   let shelfIndex: IndexAnswer | null = opts.shelf?.currentIndex() ?? null;
   let currentEditor: Editor | null = null;
+  let linksShelfChanged = (): void => {};
   const paintIdentity = (): void => {
     const record = shelfIndex?.error === undefined
       ? shelfIndex?.docs.find((candidate) => candidate.name === routeName)
@@ -163,7 +166,8 @@ export const bootShell = async (
   const stopShelf = opts.shelf?.onIndex((index) => {
     shelfIndex = index;
     paintIdentity();
-    currentEditor?.refresh();
+    if (currentEditor === null) return;
+    linksShelfChanged();
   }) ?? (() => {});
   const obligations = page.getElementById("obligations-host")!;
   const stopWaiting = opts.shelf?.onWaiting((count) => {
@@ -181,16 +185,27 @@ export const bootShell = async (
   void opts.shelf?.refresh();
   const skips = skipCollector();
   const receipt = page.getElementById("birth-receipt")!;
-  const receiptKey = `newsprint:birth-receipt:${firstName}`;
+  let receiptRecord = firstName;
+  const receiptKey = (): string => `newsprint:birth-receipt:${receiptRecord}`;
   try {
-    const note = win.localStorage.getItem(receiptKey);
+    const note = win.localStorage.getItem(receiptKey());
     if (note !== null) {
       page.getElementById("birth-receipt-text")!.textContent = note;
       receipt.hidden = false;
     }
   } catch {}
+  const showBirthReceipt = (record: string, note: string | null): void => {
+    receiptRecord = record;
+    if (note === null) {
+      receipt.hidden = true;
+      return;
+    }
+    try { win.localStorage.setItem(receiptKey(), note); } catch {}
+    page.getElementById("birth-receipt-text")!.textContent = note;
+    receipt.hidden = false;
+  };
   const dismissReceipt = (): void => {
-    try { win.localStorage.removeItem(receiptKey); } catch {}
+    try { win.localStorage.removeItem(receiptKey()); } catch {}
     receipt.hidden = true;
   };
   page.getElementById("birth-receipt-dismiss")!.addEventListener("click", dismissReceipt);
@@ -202,6 +217,14 @@ export const bootShell = async (
   const onRegionSkip = (event: Event): void => { focusNextRegion(page, (event as MouseEvent).shiftKey); };
   regionSkip.addEventListener("click", onRegionSkip);
 
+  interface RecordSession {
+    readonly client: Client;
+    readonly editor: Editor;
+    readonly links: ShellLinks;
+    flush(): void;
+    close(): void;
+  }
+  let session: RecordSession | null = null;
   const removedPassage = createRemovedPassagePresenter({
     host: page.getElementById("named-absences")!,
     locate: (position) => {
@@ -225,6 +248,7 @@ export const bootShell = async (
         if (target?.exact === true) page.getElementById(handle)?.scrollIntoView({ block: "center" });
       }
     } catch { removedPassage.clear(); }
+    session?.links.syncPassage();
   };
   const passageHash = createPassageHashCoordinator({
     browser: win,
@@ -233,13 +257,6 @@ export const bootShell = async (
   });
   passageHash.start();
 
-  interface RecordSession {
-    readonly client: Client;
-    readonly editor: Editor;
-    flush(): void;
-    close(): void;
-  }
-  let session: RecordSession | null = null;
   let generation = 0;
   const recordBaseFor = (name: string): string =>
     new URL(shellPathFor(name), url.origin).toString().replace(/\/$/, "");
@@ -284,9 +301,10 @@ export const bootShell = async (
       commitLocal: timestampedCommitLocal((txn, door, time) => client.commitLocal(txn, door, time)),
       post: poster.post,
     });
+    const alloc = seatAllocator(seat, files.map((file) => file.name));
     const mount = createMount({
       agent: seat,
-      alloc: seatAllocator(seat, files.map((file) => file.name)),
+      alloc,
       shelf: () => shelfIndex?.error === undefined ? shelfFromEntries(shelfIndex?.docs ?? []) : null,
       onSkip: skips.sink,
     });
@@ -316,6 +334,22 @@ export const bootShell = async (
       editor.destroy();
       return null;
     }
+    const links = mountShellLinks({
+      page,
+      win,
+      editor,
+      alloc,
+      recordBase,
+      seat,
+      shelf: () => shelfIndex,
+      fetch: doFetch,
+      followRecord: (target) => recordNavigator.follow(target),
+      clickRecord: (event, target) => recordNavigator.clicked(event, target),
+      followPassage: (handle) => passageHash.followLink(handle),
+      openThread: (handle) => { opts.openThread?.(handle); },
+      birthReceipt: showBirthReceipt,
+      invalidateShelf: () => opts.shelf?.invalidate(),
+    });
     const live = createLiveSync({ editor, client, scheduler });
     const onCompositionStart = (): void => { scheduler.setComposing(true); };
     const onCompositionEnd = (): void => {
@@ -378,6 +412,7 @@ export const bootShell = async (
     return {
       client,
       editor,
+      links,
       flush() {
         scheduler.flush();
       },
@@ -389,6 +424,7 @@ export const bootShell = async (
         opts.onWorking?.([]);
         editorHost.removeEventListener("compositionstart", onCompositionStart);
         editorHost.removeEventListener("compositionend", onCompositionEnd);
+        links.destroy();
         editor.destroy();
       },
     };
@@ -399,6 +435,7 @@ export const bootShell = async (
     const closing = session;
     session = null;
     currentEditor = null;
+    linksShelfChanged = () => {};
     mountedName = null;
     opts.onRecordClosed?.();
     closing.close();
@@ -418,6 +455,7 @@ export const bootShell = async (
       if (opened === null || mine !== generation) return;
       session = opened;
       currentEditor = opened.editor;
+      linksShelfChanged = () => opened.links.shelfChanged();
       mountedName = name;
       try { rememberLastRecord(win.localStorage, name); } catch {}
       bootStatus.hidden = true;
@@ -440,7 +478,10 @@ export const bootShell = async (
     go: goToRecord,
     restorePassage: showPassage,
     suppressNextHashChange: (handle) => passageHash.suppressNextHashChange(handle),
-    historyMoved: () => { back.hidden = !recordNavigator.canGoBack(); },
+    historyMoved: () => {
+      back.hidden = !recordNavigator.canGoBack();
+      session?.links.syncPassage();
+    },
   });
   recordNavigator.start();
   back.hidden = !recordNavigator.canGoBack();

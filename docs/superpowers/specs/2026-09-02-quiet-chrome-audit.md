@@ -50,9 +50,9 @@ Buckets: **CORE** always visible · **QUIET** zero pixels until asked (hover, ta
 | 22 | Table of contents + collapse toggle + earlier/later | table-of-contents-view | QUIET — collapsed by default, one keystroke to open | |
 | 23 | Floating selection toolbar (bold, italic, underline, strikethrough, code, link, block transforms, Comment on selection) | floating-toolbar.tsx | CORE — appears only on selection, already quiet by nature. **CONTESTED**: trim underline/strikethrough? | **ruled 2026-09-02: keep current features, no trimming** |
 | 24 | Block menu (+): paragraph, headings, lists, todo, blockquote, code, table, details, question | block-menu.tsx | CORE — **CONTESTED**: do Table and Details stay in the menu under a stripped app? | **ruled 2026-09-02: keep current features — Table and Details stay** |
-| 25 | Record links + autocomplete + create-offer | record-links-* | CORE — navigation is the point | |
+| 25 | Record links + autocomplete + create-offer | record-links-* | CORE — navigation is the point | **WORKS — residual: name-based links can move after rename or collide elsewhere; `cc/path-backed-record-links` closes it.** |
 | 26 | Backlinks foot | backlinks-foot.ts | QUIET | |
-| 27 | Passage deep links + anchor preview | passage-*, anchor-preview | QUIET | |
+| 27 | Passage deep links + anchor preview | passage-*, anchor-preview | QUIET | **WORKS — residual: the containing record URL is still name-based; `cc/path-backed-record-links` closes rename/collision drift.** |
 | 28 | Removed-passage view | removed-passage | CORE — honesty chrome | |
 | 29 | Image upload / zoom / captions | image-* | CORE (writing) | |
 | 30 | Others' selection presence (live cursors) | selection-presence.ts | QUIET | |

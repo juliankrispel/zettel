@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // tools/newsprint/web/record-links-offer.test.ts
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createRecordLinkOfferPresenter, initCommandFor } from "./record-links-offer.tsx";
 
 const hostWith = (): HTMLElement => {
@@ -75,4 +75,33 @@ test("a fresh offer retargets the one surface rather than stacking a second bann
   expect(host.textContent).toContain("elsewhere");
   expect(host.textContent).not.toContain("margin");
   expect(host.querySelectorAll(".record-link-offer").length).toBe(1);
+});
+
+test("the shell callback runs only from the explicit Create record act", async () => {
+  const host = hostWith();
+  const create = vi.fn(async () => {});
+  const presenter = createRecordLinkOfferPresenter(host, { create });
+  presenter.show({ name: "margin", sameNamedFile: null });
+  expect(create).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("Nothing is created until you choose Create record");
+
+  const button = [...host.querySelectorAll("button")].find((candidate) => candidate.textContent === "Create record")!;
+  button.click();
+  expect(create).toHaveBeenCalledOnce();
+  expect(button.disabled).toBe(true);
+  await vi.waitFor(() => expect(host.hidden).toBe(true));
+});
+
+test("a refused shell birth stays open and says why", async () => {
+  const host = hostWith();
+  const presenter = createRecordLinkOfferPresenter(host, {
+    create: async () => { throw new Error("that name is unavailable"); },
+  });
+  presenter.show({ name: "margin", sameNamedFile: null });
+  [...host.querySelectorAll("button")].find((candidate) => candidate.textContent === "Create record")!.click();
+
+  await vi.waitFor(() => expect(host.textContent).toContain("that name is unavailable"));
+  expect(host.hidden).toBe(false);
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect((host.querySelector("button") as HTMLButtonElement).disabled).toBe(false);
 });
