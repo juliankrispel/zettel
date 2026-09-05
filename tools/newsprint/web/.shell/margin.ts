@@ -1,11 +1,12 @@
 import { classify } from "../threads.ts";
-import { paintSuggestionDoors, renderSuggestion, suggestionStyles } from "./suggestions.ts";
+import { paintSuggestionDoors, suggestionStyles } from "./suggestions.ts";
 import { apply, parsePositionId, serializePositionId, type Allocator, type Doc, type Op } from "@zettel/model";
-import { nextCounterFor } from "@zettel/collaboration";
+import { blockedDeleteRefusal, blockedDeletes, nextCounterFor } from "@zettel/collaboration";
 import {
-  blocksToHtml,
+  buildAccept,
   buildComment,
   buildRecordThread,
+  buildReject,
   buildReplyRich,
   buildResolve,
   foldBranches,
@@ -25,11 +26,12 @@ import type { Editor } from "@zettel/editor";
 import type { EditorMount } from "../editor-mount-contract.ts";
 import type { EditorMountSession } from "../editor-mount.ts";
 import { replyIsPending, type AgentWorkClaim } from "../agent-work.ts";
-import { agentShaped, createAttributionIndexCache, formatClaimedTime, idKey } from "../attribution.ts";
+import { agentShaped, createAttributionIndexCache, idKey } from "../attribution.ts";
 import { currentDocumentName } from "../documents.ts";
 import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
 import { decorateActiveAnchor, handleFromClassList, selectorFor, THREAD_ACTIVE_CLASS } from "../thread-class.ts";
 import { bindDismissible } from "./transient.js";
+import { renderMarginView, unmountMarginView, type MarginGroup } from "./margin/view.tsx";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
 type CommentCallback = (from: number, to: number) => void;
@@ -56,7 +58,12 @@ interface MarginState {
 }
 
 export interface MarginAnchorFrame {
-  readonly threads: readonly { readonly handle: string; readonly top: number }[];
+  readonly threads: readonly {
+    readonly handle: string;
+    readonly top: number;
+    /** True when the minimap seated a hidden anchor at its nearest visible ancestor. */
+    readonly resolvedByAncestor?: boolean;
+  }[];
   readonly blocks: readonly { readonly handle: string; readonly top: number }[];
 }
 
@@ -206,14 +213,6 @@ const textAction = (doc: Document, className: string, label: string): HTMLAnchor
 const passageGone = (thread: Thread): boolean => thread.scope === "anchored"
   && (thread.anchor === null || thread.anchor.from === thread.anchor.to);
 
-const liveReplies = (thread: Thread): readonly Reply[] =>
-  thread.replies.filter((reply) => !reply.deleted);
-
-const oneLine = (text: string, width = 88): string => {
-  const flat = text.replace(/\s+/gu, " ").trim();
-  return flat.length <= width ? flat : `${flat.slice(0, width - 1)}…`;
-};
-
 const anchorKey = (thread: Thread): string =>
   thread.anchor === null ? `thread:${thread.handle}` : `${thread.anchor.from}:${thread.anchor.to}`;
 
@@ -250,52 +249,6 @@ const renderOptionsFor = (thread: Thread, reply: Reply): BlockRenderOpts => {
     rulingQuoteMismatch: card?.decided?.rulingHandle === reply.handle
       && card.decided.quoteMatchesSlate === false,
   };
-};
-
-const renderByline = (doc: Document, author: string, self: string, claimedTime: number | undefined, now: number): HTMLElement => {
-  const byline = make(doc, "div", "margin-byline");
-  const seat = make(doc, "span", `margin-seat${author === self ? " is-self" : ""}`);
-  seat.textContent = author;
-  const time = make(doc, "time", "margin-time");
-  const claim = formatClaimedTime(claimedTime, now);
-  time.textContent = claim.text;
-  time.title = claim.exact;
-  if (claimedTime !== undefined) time.dateTime = claim.exact;
-  byline.append(seat, time);
-  return byline;
-};
-
-const renderTurn = (
-  doc: Document,
-  thread: Thread,
-  row: TurnRow,
-  self: string,
-  claimedTime: number | undefined,
-  now: number,
-): HTMLElement => {
-  const turn = make(doc, "article", `margin-turn${row.depth === 1 ? " is-branch" : ""}`);
-  if (row.depth === 1) turn.dataset["auditRow"] = "33";
-  if (row.reply === null) {
-    turn.classList.add("is-retracted");
-    turn.textContent = row.retractedBy === undefined
-      ? "A reply was retracted."
-      : `A reply was retracted by ${row.retractedBy}.`;
-    return turn;
-  }
-
-  const byline = renderByline(doc, row.reply.author, self, claimedTime, now);
-  const body = make(doc, "div", "margin-turn-body");
-  body.innerHTML = blocksToHtml(row.reply.blocks, renderOptionsFor(thread, row.reply));
-  // `blocksToHtml` safely owns rich text and links. Its legacy per-seat inline hue is not part of
-  // this shell's token contract, so the margin removes it and gives every seat one identity role.
-  for (const mention of body.querySelectorAll<HTMLElement>(".mention[style]")) mention.removeAttribute("style");
-  if (questionCardOf(thread, row.reply) !== null) {
-    turn.classList.add("is-question");
-    turn.dataset["auditRow"] = "34";
-  }
-  turn.dataset["reply"] = row.reply.handle;
-  turn.append(byline, body);
-  return turn;
 };
 
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
@@ -601,8 +554,6 @@ const mountMargin = (
   const recordName = currentDocumentName(recordPath);
   const staff = primeMarginStaff(doc);
   const mentionMenus = new Set<() => void>();
-  const mentionMenuRefresh = new WeakMap<HTMLFormElement, () => void>();
-  let retainedGrantForm: HTMLFormElement | null = null;
   const stopStaff = staff.subscribe(() => {
     for (const repaint of [...mentionMenus]) repaint();
   });
@@ -693,7 +644,7 @@ const mountMargin = (
     input: HTMLTextAreaElement,
     initialMentions: readonly PickedMention[],
     save: (value: string, mentions: readonly PickedMention[]) => void,
-  ): void => {
+  ): (() => void) => {
     const menuId = input.classList.contains("margin-compose-input")
       ? "margin-compose-mention-menu" : "margin-reply-mention-menu";
     let active = 0;
@@ -866,7 +817,6 @@ const mountMargin = (
     };
     const repaintMenu = (): void => { if (open && input.isConnected) render(); };
     mentionMenus.add(repaintMenu);
-    mentionMenuRefresh.set(form, repaintMenu);
 
     input.addEventListener("input", () => {
       mentions = [...shiftedMentions(previous, input.value, mentions)];
@@ -892,227 +842,38 @@ const mountMargin = (
     input.addEventListener("blur", () => doc.defaultView?.setTimeout(() => {
       if (open) menuDismissal?.dismiss();
     }));
+    return () => {
+      close();
+      mentionMenus.delete(repaintMenu);
+    };
   };
 
-  const submitReply = (thread: Thread): void => {
-    const draft = state.replyDrafts.get(thread.handle) ?? "";
+  let owedHandles = new Set<string>();
+  let anchoredThreads: readonly Thread[] = [];
+  let footerThreads: readonly Thread[] = [];
+  let currentThreads: readonly Thread[] = [];
+  let currentVersions: ReturnType<typeof readProposalVersions> = new Map();
+  let anchorGroups: readonly MarginGroup[] = [];
+  let field: HTMLElement | null = null;
+  const groupHolders = new Map<string, HTMLElement>();
+
+  const submitReply = (handle: string): void => {
+    const draft = state.replyDrafts.get(handle) ?? "";
     if (draft.trim() === "") return;
     if (!write(() => dispatch(buildReplyRich(
-      editor.doc, editor.agent, alloc, thread.handle,
-      plainBlock(draft, editor.doc, state.replyMentions.get(thread.handle)),
+      editor.doc, editor.agent, alloc, handle,
+      plainBlock(draft, editor.doc, state.replyMentions.get(handle)),
     ).ops))) return;
-    state.replyDrafts.delete(thread.handle);
-    state.replyMentions.delete(thread.handle);
+    state.replyDrafts.delete(handle);
+    state.replyMentions.delete(handle);
     state.replyOpen = null;
     paint();
-  };
-
-  const renderReplyForm = (thread: Thread): HTMLElement => {
-    if (state.replyOpen !== thread.handle) {
-      const open = button(doc, "margin-reply-input margin-reply-door", "Reply…");
-      open.dataset["thread"] = thread.handle;
-      open.setAttribute("aria-label", "Reply to this conversation");
-      open.addEventListener("click", () => {
-        state.replyOpen = thread.handle;
-        nextFocus = "reply";
-        paint();
-      });
-      open.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-      });
-      return open;
-    }
-    if (retainedGrantForm?.dataset["marginMotionKey"] === `reply:${thread.handle}`) {
-      const form = retainedGrantForm;
-      retainedGrantForm = null;
-      return form;
-    }
-    const form = make(doc, "form", "margin-reply-form");
-    form.dataset["marginMotionKey"] = `reply:${thread.handle}`;
-    const input = make(doc, "textarea", "margin-reply-input");
-    input.rows = 3;
-    input.placeholder = "Reply…";
-    input.setAttribute("aria-label", "Reply to thread");
-    input.value = state.replyDrafts.get(thread.handle) ?? "";
-    attachMentionMenu(form, input, state.replyMentions.get(thread.handle) ?? [], (value, mentions) => {
-      state.replyDrafts.set(thread.handle, value);
-      state.replyMentions.set(thread.handle, mentions);
-    });
-    const actions = make(doc, "div", "margin-form-actions");
-    const send = textAction(doc, "margin-reply", "Send reply");
-    send.addEventListener("click", () => form.requestSubmit());
-    const cancel = textAction(doc, "margin-cancel", "Cancel");
-    const dismissal = bindDismissible(form, () => {
-      state.replyOpen = null;
-      paint();
-    }, () => {
-      [...marginHost.querySelectorAll<HTMLElement>(".margin-reply-door")]
-        .find((door) => door.dataset["thread"] === thread.handle)?.focus({ preventScroll: true });
-    });
-    cancel.addEventListener("click", dismissal.dismiss);
-    actions.append(send, cancel);
-    form.append(input, actions);
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      submitReply(thread);
-    });
-    return form;
-  };
-
-  const renderCard = (thread: Thread): HTMLElement => {
-    const card = make(doc, "article", "margin-card");
-    card.dataset["thread"] = thread.handle;
-    card.dataset["marginMotionKey"] = `card:${thread.handle}`;
-    card.dataset["auditRow"] = "32";
-    card.tabIndex = -1;
-    let hovered = false;
-    let focused = false;
-    const syncAnchor = (): void => setAnchorAssociation(thread.handle, hovered || focused);
-    card.addEventListener("mouseenter", () => { hovered = true; syncAnchor(); });
-    card.addEventListener("mouseleave", () => { hovered = false; syncAnchor(); });
-    card.addEventListener("focusin", () => { focused = true; syncAnchor(); });
-    card.addEventListener("focusout", (event) => {
-      focused = event.relatedTarget instanceof Node && card.contains(event.relatedTarget);
-      syncAnchor();
-    });
-    const head = make(doc, "header", "margin-card-head");
-    const quote = make(doc, "span", "margin-quote");
-    const fullText = currentVersions.get(thread.handle)!.original.trim();
-    const currentText = oneLine(fullText);
-    quote.textContent = thread.scope === "record" ? "to this document"
-      : passageGone(thread) ? "the passage is gone" : currentText ? `on “${currentText}”` : "on this passage";
-    if (currentText !== fullText) quote.title = fullText;
-    head.append(quote);
-    if (!thread.resolved) {
-      const resolve = textAction(doc, "margin-resolve", "Resolve");
-      resolve.addEventListener("click", () => {
-        if (!write(() => dispatch(buildResolve(editor.doc, editor.agent, alloc, thread.handle).ops))) return;
-        state.openThread = null;
-        paint();
-      });
-      head.append(resolve);
-    }
-    card.append(head);
-
-    const rows = turnsFor(thread);
-    const suggestionReplies = new Set(currentThreads.flatMap((suggestion) =>
-      proposalParents.get(suggestion.handle) === thread.handle && suggestion.proposal?.conversation?.reply !== undefined
-        ? [suggestion.proposal.conversation.reply] : []));
-    const contracted = new Set([0, rows.length - 1]);
-    rows.forEach((row, index) => { if (row.reply !== null && suggestionReplies.has(row.reply.handle)) contracted.add(index); });
-    const hidden = Math.max(0, rows.length - contracted.size);
-    const expanded = expandedThreads.has(thread.handle);
-    const threadBody = make(doc, "div", "margin-turns");
-    let branch: HTMLElement | null = null;
-    for (const [index, row] of rows.entries()) {
-      if (index === 1 && hidden > 0) {
-        const disclose = textAction(doc, "margin-turns-disclose", expanded
-          ? `Hide ${hidden} earlier ${hidden === 1 ? "turn" : "turns"}`
-          : `Show ${hidden} hidden ${hidden === 1 ? "turn" : "turns"}`);
-        disclose.dataset["marginMotionKey"] = `history:${thread.handle}`;
-        disclose.dataset["threadHistory"] = thread.handle;
-        disclose.addEventListener("click", () => animateMarginChange(marginHost, () => {
-          if (expanded) expandedThreads.delete(thread.handle);
-          else expandedThreads.add(thread.handle);
-          paint();
-          [...marginHost.querySelectorAll<HTMLElement>("[data-thread-history]")]
-            .find((node) => node.dataset["threadHistory"] === thread.handle)?.focus({ preventScroll: true });
-        }));
-        threadBody.append(disclose);
-        branch = null;
-      }
-      if (!expanded && !contracted.has(index)) continue;
-      const time = row.reply === null ? undefined : claims.byId.get(idKey(parsePositionId(row.reply.handle)))?.time;
-      const turn = renderTurn(doc, thread, row, editor.agent, time, now);
-      turn.dataset["marginMotionKey"] = `turn:${row.reply?.handle ?? `${thread.handle}:opening`}`;
-      if (row === rows[0]) turn.classList.add("is-first");
-      for (const suggestion of currentThreads) {
-        if (proposalParents.get(suggestion.handle) === thread.handle && suggestion.proposal?.conversation?.reply === row.reply?.handle) {
-          turn.append(renderSuggestion(editor, doc, suggestion, currentVersions.get(suggestion.handle)!, alloc, originalOpen, callbacks.onRefusal, decideSuggestion));
-        }
-      }
-      if (row.depth === 1) {
-        if (branch === null) {
-          const group = make(doc, "div", "margin-branch");
-          const rail = make(doc, "span", "margin-branch-rail");
-          rail.setAttribute("aria-hidden", "true");
-          branch = make(doc, "div", "margin-branch-turns");
-          group.append(rail, branch);
-          threadBody.append(group);
-        }
-        branch.append(turn);
-      } else { branch = null; threadBody.append(turn); }
-    }
-    if (rows.length > 0) card.append(threadBody);
-    if (thread.proposal !== undefined) {
-      const proposal = renderSuggestion(editor, doc, thread, currentVersions.get(thread.handle)!, alloc, originalOpen, callbacks.onRefusal, decideSuggestion);
-      if (rows.length === 0) {
-        const identity = parsePositionId(thread.handle);
-        const opening = make(doc, "div", "margin-turn");
-        opening.append(renderByline(doc, identity.agent, editor.agent, claims.byId.get(idKey(identity))?.time, now), proposal);
-        card.append(opening);
-      } else card.append(proposal);
-    }
-    card.append(renderReplyForm(thread));
-    return card;
-  };
-
-  const rowExcerpt = (thread: Thread): string => {
-    if (thread.scope === "anchored") {
-      return oneLine(passageGone(thread) ? "the passage is gone" : currentVersions.get(thread.handle)!.original);
-    }
-    return oneLine(liveReplies(thread).at(-1)?.text ?? "No turns yet");
-  };
-
-  const rowButton = (thread: Thread): HTMLButtonElement => {
-    const open = button(doc, `margin-row${thread.resolved ? " is-resolved" : ""}`, "");
-    open.dataset["thread"] = thread.handle;
-    const latest = liveReplies(thread).at(-1);
-    const copy = make(doc, "span", "margin-row-copy");
-    const excerpt = make(doc, "span", "margin-row-text");
-    excerpt.textContent = rowExcerpt(thread);
-    copy.append(excerpt);
-    if (latest !== undefined) {
-      const seat = make(doc, "span", `margin-seat${latest.author === editor.agent ? " is-self" : ""}`);
-      seat.textContent = latest.author;
-      copy.append(seat);
-    }
-    const count = make(doc, "span", "margin-row-count");
-    count.textContent = String(liveReplies(thread).length);
-    const chevron = make(doc, "span", "margin-chevron");
-    chevron.textContent = state.openThread === thread.handle ? "⌄" : "›";
-    chevron.setAttribute("aria-hidden", "true");
-    open.append(copy, count, chevron);
-    if (owedHandles.has(thread.handle)) {
-      const waiting = make(doc, "span", "margin-waiting");
-      waiting.textContent = "waiting on you";
-      open.append(waiting);
-    }
-    open.setAttribute(
-      "aria-label",
-      `${thread.scope === "record" ? "Thread to this document" : "Thread in the text"}: ${rowExcerpt(thread)}`
-        + (thread.resolved ? ", resolved" : "")
-        + (owedHandles.has(thread.handle) ? ", waiting on you" : ""),
-    );
-    open.setAttribute("aria-expanded", String(state.openThread === thread.handle));
-    open.addEventListener("click", () => {
-      animateMarginChange(marginHost, () => {
-        state.footerOpen ||= open.closest("details")?.open === true;
-        const closing = state.openThread === thread.handle;
-        state.openThread = closing ? null : thread.handle;
-        if (!closing) nextFocus = "thread";
-        paint();
-      });
-    });
-    return open;
   };
 
   const fanOut = (handles: readonly string[]): void => {
     animateMarginChange(marginHost, () => {
       const members = new Set(handles);
-      for (const group of groups.values()) {
+      for (const group of anchorGroups) {
         if (group.threads.some((thread) => members.has(thread.handle))) {
           for (const thread of group.threads) members.add(thread.handle);
         }
@@ -1133,7 +894,7 @@ const mountMargin = (
     else {
       animateMarginChange(marginHost, () => {
         state.openThread = unique[0] ?? null;
-        for (const group of groups.values()) {
+        for (const group of anchorGroups) {
           if (group.threads.some((thread) => thread.handle === state.openThread)) {
             for (const thread of group.threads) state.fanned.add(thread.handle);
           }
@@ -1173,148 +934,143 @@ const mountMargin = (
   editorHost.addEventListener("click", clickAnchor);
   editorHost.addEventListener("keydown", enterAtAnchor, true);
 
-  const renderThreadRow = (thread: Thread): HTMLElement => {
-    const holder = make(doc, "div", "margin-row-holder");
-    holder.dataset["marginMotionKey"] = `thread:${thread.handle}`;
-    holder.append(rowButton(thread));
-    if (state.openThread === thread.handle) holder.append(renderCard(thread));
-    return holder;
-  };
-
-  const cluster = (threads: readonly Thread[]): HTMLElement => {
-    const holder = make(doc, "div", "margin-row-holder margin-cluster-holder");
-    holder.dataset["marginMotionKey"] = `cluster:${threads.map((thread) => thread.handle).sort().join("+")}`;
-    const open = button(doc, "margin-cluster", "");
-    const expanded = threads.every((thread) => state.fanned.has(thread.handle))
-      || threads.some((thread) => thread.handle === state.openThread);
-    if (expanded) for (const thread of threads) state.fanned.add(thread.handle);
-    const title = make(doc, "span", "margin-cluster-title");
-    const samePassage = threads.every((thread) => anchorKey(thread) === anchorKey(threads[0]!));
-    title.textContent = `${threads.length} threads ${samePassage ? "on this passage" : "here"}`;
-    const action = make(doc, "span", "margin-cluster-action");
-    action.textContent = (threads.some((thread) => owedHandles.has(thread.handle)) ? "one is waiting on you — " : "")
-      + (expanded ? "fold them here" : "fan them out here");
-    open.append(title, action);
-    open.setAttribute("aria-expanded", String(expanded));
-    open.addEventListener("click", () => {
-      const focused = doc.activeElement === open;
-      fanOut(threads.map((thread) => thread.handle));
-      if (focused) groups.get(threads.map((thread) => thread.handle).sort().join(" "))?.holder
-        .querySelector<HTMLElement>(".margin-cluster")?.focus({ preventScroll: true });
-    });
-    holder.append(open);
-    const members = make(doc, "div", "margin-cluster-members");
-    members.hidden = !expanded;
-    holder.append(members);
-    return holder;
-  };
-
-  const renderCompose = (): HTMLElement => {
-    if (!state.composeOpen) {
-      const open = textAction(doc, "margin-compose-door", "Write to this document — @ a seat");
-      open.addEventListener("click", () => {
-        state.composeOpen = true;
-        nextFocus = "compose";
-        paint();
-      });
-      open.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-      });
-      return open;
-    }
-    if (retainedGrantForm?.classList.contains("margin-compose-form")) {
-      const form = retainedGrantForm;
-      retainedGrantForm = null;
-      return form;
-    }
-    const form = make(doc, "form", "margin-compose-form");
-    const input = make(doc, "textarea", "margin-compose-input");
-    input.rows = 4;
-    input.setAttribute("aria-label", "Write to this document");
-    input.placeholder = "Write to this document — @ a seat";
-    input.value = state.composeDraft;
-    attachMentionMenu(form, input, state.composeMentions, (value, mentions) => {
-      state.composeDraft = value;
-      state.composeMentions = mentions;
-    });
-    const actions = make(doc, "div", "margin-form-actions");
-    const send = textAction(doc, "margin-send", "Send");
-    send.addEventListener("click", () => form.requestSubmit());
-    const cancel = textAction(doc, "margin-cancel", "Cancel");
+  const attachComposer = (
+    form: HTMLFormElement,
+    input: HTMLTextAreaElement,
+    cancel: HTMLAnchorElement,
+    kind: "compose" | "reply",
+    handle: string | null,
+  ): (() => void) => {
+    const reply = kind === "reply" ? handle! : null;
+    input.value = reply === null ? state.composeDraft : state.replyDrafts.get(reply) ?? "";
+    const stopMenu = attachMentionMenu(
+      form,
+      input,
+      reply === null ? state.composeMentions : state.replyMentions.get(reply) ?? [],
+      (value, mentions) => {
+        if (reply === null) {
+          state.composeDraft = value;
+          state.composeMentions = mentions;
+        } else {
+          state.replyDrafts.set(reply, value);
+          state.replyMentions.set(reply, mentions);
+        }
+      },
+    );
     const dismissal = bindDismissible(form, () => {
-      state.composeOpen = false;
+      if (reply === null) state.composeOpen = false;
+      else state.replyOpen = null;
       paint();
-    }, () => marginHost.querySelector<HTMLElement>(".margin-compose-door")?.focus({ preventScroll: true }));
-    cancel.addEventListener("click", dismissal.dismiss);
-    actions.append(send, cancel);
-    form.append(input, actions);
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      if (state.composeDraft.trim() === "") return;
-      let handle = "";
-      if (!write(() => {
-        const opened = buildRecordThread(editor.doc, editor.agent, alloc);
-        const withThread = apply(editor.doc, opened.txn);
-        const first = buildReplyRich(
-          withThread, editor.agent, alloc, opened.handle,
-          plainBlock(state.composeDraft, withThread, state.composeMentions),
-        );
-        handle = opened.handle;
-        dispatch([...opened.txn.ops, ...first.ops]);
-      })) return;
-      state.composeDraft = "";
-      state.composeMentions = [];
-      state.composeOpen = false;
-      state.openThread = handle;
-      nextFocus = "thread";
-      paint();
+    }, () => {
+      const door = reply === null ? marginHost.querySelector<HTMLElement>(".margin-compose-door")
+        : [...marginHost.querySelectorAll<HTMLElement>(".margin-reply-door")]
+          .find((candidate) => candidate.dataset["thread"] === reply);
+      door?.focus({ preventScroll: true });
     });
-    return form;
+    cancel.addEventListener("click", dismissal.dismiss);
+    return () => {
+      cancel.removeEventListener("click", dismissal.dismiss);
+      dismissal.destroy();
+      stopMenu();
+    };
   };
 
-  let owedHandles = new Set<string>();
-
-  let anchoredThreads: readonly Thread[] = [];
-  let footerThreads: readonly Thread[] = [];
-  let field: HTMLElement;
-  const rowHolders = new Map<string, HTMLElement>();
-  const groups = new Map<string, { threads: readonly Thread[]; holder: HTMLElement }>();
-
-  const arrange = (memberships: readonly (readonly Thread[])[]): void => {
-    const keys = new Set<string>();
-    let previous: HTMLElement | null = null;
-    for (const threads of memberships) {
-      const key = threads.map((thread) => thread.handle).sort().join(" ");
-      keys.add(key);
-      let group = groups.get(key);
-      if (group === undefined) {
-        const holder = threads.length === 1 ? rowHolders.get(threads[0]!.handle)! : cluster(threads);
-        group = { threads, holder };
-        groups.set(key, group);
-      }
-      const parent = threads.length === 1 ? field : group.holder.querySelector<HTMLElement>(".margin-cluster-members")!;
-      for (const thread of threads) {
-        const row = rowHolders.get(thread.handle)!;
-        row.hidden = false;
-        if (row.parentElement !== parent) parent.append(row);
-        row.style.removeProperty("top");
-      }
-      const next: ChildNode | null = previous === null ? field.firstChild : previous.nextSibling;
-      if (next !== group.holder) field.insertBefore(group.holder, next);
-      previous = group.holder;
-    }
-    for (const [key, group] of groups) {
-      if (!keys.has(key)) {
-        if (group.threads.length > 1) group.holder.remove();
-        groups.delete(key);
-      }
-    }
+  const submitCompose = (): void => {
+    if (state.composeDraft.trim() === "") return;
+    let handle = "";
+    if (!write(() => {
+      const opened = buildRecordThread(editor.doc, editor.agent, alloc);
+      const withThread = apply(editor.doc, opened.txn);
+      const first = buildReplyRich(withThread, editor.agent, alloc, opened.handle,
+        plainBlock(state.composeDraft, withThread, state.composeMentions));
+      handle = opened.handle;
+      dispatch([...opened.txn.ops, ...first.ops]);
+    })) return;
+    state.composeDraft = "";
+    state.composeMentions = [];
+    state.composeOpen = false;
+    state.openThread = handle;
+    nextFocus = "thread";
+    paint();
   };
 
-  let currentThreads: readonly Thread[] = [];
-  let currentVersions: ReturnType<typeof readProposalVersions> = new Map();
+  const groupsFrom = (memberships: readonly (readonly Thread[])[]): readonly MarginGroup[] => memberships.map((threads) => ({
+    key: threads.map((thread) => thread.handle).sort().join(" "),
+    threads,
+  }));
+
+  const paintView = (): void => renderMarginView(marginHost, {
+    self: editor.agent,
+    recordThreads: currentThreads.filter((thread) => !thread.deleted && !proposalParents.has(thread.handle)
+      && thread.scope === "record" && !thread.resolved),
+    anchoredGroups: anchorGroups,
+    footerThreads,
+    openThread: state.openThread,
+    replyOpen: state.replyOpen,
+    composeOpen: state.composeOpen,
+    footerOpen: state.footerOpen,
+    fanned: state.fanned,
+    owed: owedHandles,
+    expandedThreads,
+    proposalParents,
+    allThreads: currentThreads,
+    versions: currentVersions,
+    now,
+    claimedTime: (handle) => claims.byId.get(idKey(parsePositionId(handle)))?.time,
+    turns: turnsFor,
+    renderOptions: renderOptionsFor,
+    isQuestion: (thread, reply) => questionCardOf(thread, reply) !== null,
+    attachComposer,
+    onComposeOpen: () => { state.composeOpen = true; nextFocus = "compose"; paint(); },
+    onComposeSubmit: submitCompose,
+    onReplyOpen: (handle) => { state.replyOpen = handle; nextFocus = "reply"; paint(); },
+    onReplySubmit: submitReply,
+    onThread: (thread, inFooter) => animateMarginChange(marginHost, () => {
+      state.footerOpen ||= inFooter;
+      const closing = state.openThread === thread.handle;
+      state.openThread = closing ? null : thread.handle;
+      if (!closing) nextFocus = "thread";
+      paint();
+    }),
+    onResolve: (thread) => {
+      if (!write(() => dispatch(buildResolve(editor.doc, editor.agent, alloc, thread.handle).ops))) return;
+      state.openThread = null;
+      paint();
+    },
+    onHistory: (handle) => animateMarginChange(marginHost, () => {
+      if (expandedThreads.has(handle)) expandedThreads.delete(handle); else expandedThreads.add(handle);
+      paint();
+      [...marginHost.querySelectorAll<HTMLElement>("[data-thread-history]")]
+        .find((node) => node.dataset["threadHistory"] === handle)?.focus({ preventScroll: true });
+    }),
+    onFan: (handles, focused) => {
+      fanOut(handles);
+      if (focused) groupHolders.get([...handles].sort().join(" "))?.querySelector<HTMLElement>(".margin-cluster")
+        ?.focus({ preventScroll: true });
+    },
+    onFooterToggle: (open) => { state.footerOpen = open; },
+    onAssociate: setAnchorAssociation,
+    originalOpen,
+    onSuggestion: (thread, verb) => {
+      try {
+        const txn = (verb === "accept" ? buildAccept : buildReject)(editor.doc, editor.agent, alloc, thread.handle);
+        const blocked = blockedDeletes(editor.doc, txn);
+        if (blocked.length > 0) throw new Error(blockedDeleteRefusal(blocked, verb));
+        decideSuggestion(thread, verb, () => editor.dispatchRoot(txn.ops));
+        callbacks.onRefusal();
+        return null;
+      } catch (error) {
+        const message = messageOf(error);
+        callbacks.onRefusal(message);
+        return message;
+      }
+    },
+    onSuggestionOriginal: (handle, open) => {
+      if (open) originalOpen.add(handle); else originalOpen.delete(handle);
+    },
+    fieldRef: (node) => { field = node; },
+    groupRef: (key, node) => { if (node === null) groupHolders.delete(key); else groupHolders.set(key, node); },
+  });
 
   function paintWorking(threads = currentThreads): void {
     marginHost.querySelectorAll(".margin-working").forEach((node) => node.remove());
@@ -1350,12 +1106,6 @@ const mountMargin = (
 
   function paint(): void {
     if (!alive) return;
-    retainedGrantForm = marginHost.querySelector<HTMLElement>(".margin-grant-confirm")?.closest("form") ?? null;
-    const grantFocus = retainedGrantForm?.contains(doc.activeElement)
-      ? doc.activeElement as HTMLElement : null;
-    const retainedMenuRefresh = retainedGrantForm === null ? undefined : mentionMenuRefresh.get(retainedGrantForm);
-    mentionMenus.clear();
-    if (retainedMenuRefresh !== undefined) mentionMenus.add(retainedMenuRefresh);
     claims = attributionIndex(claimFiles());
     now = Date.now();
     const threads = readThreads(editor.doc);
@@ -1382,43 +1132,20 @@ const mountMargin = (
     for (const handle of owedHandles) {
       for (const anchor of anchorsFor(handle)) anchor.dataset["marginOwed"] = "";
     }
-    const recordThreads = available.filter((thread) => thread.scope === "record" && !thread.resolved);
     anchoredThreads = available.filter((thread) => thread.scope === "anchored" && !thread.resolved && !passageGone(thread));
     footerThreads = available.filter((thread) => thread.resolved || passageGone(thread));
-    const record = make(doc, "section", "margin-register margin-register-record");
-    const heading = make(doc, "h2", "margin-register-title");
-    heading.textContent = "TO THIS DOCUMENT";
-    const recordRows = make(doc, "div", "margin-rows");
-    recordRows.append(...recordThreads.map(renderThreadRow));
-    record.append(heading, renderCompose(), recordRows);
-    field = make(doc, "div", "margin-anchored-field");
-    rowHolders.clear();
-    groups.clear();
-    for (const thread of anchoredThreads) {
-      const row = renderThreadRow(thread);
-      row.dataset["marginRow"] = thread.handle;
-      rowHolders.set(thread.handle, row);
-    }
-    arrange(rowsFor(anchoredThreads));
-    const contents: HTMLElement[] = [record, field];
-    if (footerThreads.length > 0) {
-      const footer = make(doc, "details", "margin-footer");
-      footer.open = state.footerOpen;
-      footer.addEventListener("toggle", () => { if (footer.isConnected) state.footerOpen = footer.open; });
-      const summary = make(doc, "summary", "margin-footer-summary");
-      const resolved = footerThreads.filter((thread) => thread.resolved).length;
-      const gone = footerThreads.length - resolved;
-      summary.textContent = [resolved > 0 ? `${resolved} resolved` : "", gone > 0 ? `${gone} whose passage is gone` : ""].filter(Boolean).join(" · ");
-      const rows = make(doc, "div", "margin-rows");
-      rows.append(...footerThreads.map(renderThreadRow));
-      footer.append(summary, rows);
-      contents.push(footer);
-    }
-    marginHost.replaceChildren(...contents);
-    retainedGrantForm = null;
-    paintWorking(threads);
+    const byHandle = new Map(anchoredThreads.map((thread) => [thread.handle, thread]));
+    const retainedGroups = anchorGroups.map((group) => group.threads.flatMap((thread) => {
+      const current = byHandle.get(thread.handle);
+      return current === undefined ? [] : [current];
+    })).filter((group) => group.length > 0);
+    const retainedHandles = new Set(retainedGroups.flatMap((group) => group.map((thread) => thread.handle)));
+    anchorGroups = groupsFrom(retainedHandles.size === anchoredThreads.length
+      ? retainedGroups : rowsFor(anchoredThreads));
+    paintView();
     paintSuggestionDoors(editor, editorHost, threads, showThreads);
     if (lastFrame !== null) positionAnchoredRows(lastFrame);
+    paintWorking(threads);
     if (nextFocus === "compose" || nextFocus === "reply") {
       const input = marginHost.querySelector<HTMLTextAreaElement>(
         nextFocus === "compose" ? ".margin-compose-input" : ".margin-reply-input",
@@ -1426,7 +1153,6 @@ const mountMargin = (
       input?.focus({ preventScroll: true });
       input?.setSelectionRange(input.value.length, input.value.length);
     }
-    else if (grantFocus !== null && grantFocus.isConnected) grantFocus.focus({ preventScroll: true });
     else if (nextFocus === "thread" && state.openThread !== null) {
       [...marginHost.querySelectorAll<HTMLElement>(".margin-card")]
         .find((card) => card.dataset["thread"] === state.openThread)?.focus({ preventScroll: true });
@@ -1447,20 +1173,12 @@ const mountMargin = (
     lastFrame = reading;
     const threadTops = new Map(reading.threads.map(({ handle, top }) => [handle, top]));
     const blockTops = new Map(reading.blocks.map(({ handle, top }) => [handle, top]));
-    const summaryTops = new Map<HTMLElement, number>();
     const topFor = (thread: Thread): number | undefined => {
       const block = thread.anchor === null ? null : editor.doc.store.blockAt(thread.anchor.from);
       const blockHandle = block === null ? null : serializePositionId(block);
-      const element = anchorsFor(thread.handle)[0] ?? (blockHandle === null ? null : doc.getElementById(blockHandle));
-      if (element instanceof HTMLElement && editorHost.contains(element)) {
-        const seat = visibleSeat(element);
-        if (seat !== element) {
-          if (!summaryTops.has(seat)) summaryTops.set(seat, seat.getBoundingClientRect().top + (doc.defaultView?.scrollY ?? 0));
-          return summaryTops.get(seat);
-        }
-      }
       return threadTops.get(thread.handle) ?? (blockHandle === null ? undefined : blockTops.get(blockHandle));
     };
+    if (field === null) return;
     const fieldTop = field.getBoundingClientRect().top + (doc.defaultView?.scrollY ?? 0);
     const seats = anchoredThreads.flatMap((thread) => {
       const top = topFor(thread);
@@ -1468,20 +1186,33 @@ const mountMargin = (
     });
     const clustered = clusterMarginRows(seats);
     const measured = new Set(seats.map((seat) => seat.key));
-    arrange([...clustered.map((group) => group.map(({ thread }) => thread)),
-      ...anchoredThreads.filter((thread) => !measured.has(thread.handle)).map((thread) => [thread])]);
+    const memberships = [...clustered.map((group) => group.map(({ thread }) => thread)),
+      ...anchoredThreads.filter((thread) => !measured.has(thread.handle)).map((thread) => [thread])];
+    const nextGroups = groupsFrom(memberships);
+    if (nextGroups.map(({ key }) => key).join("\n") !== anchorGroups.map(({ key }) => key).join("\n")) {
+      anchorGroups = nextGroups;
+      for (const group of anchorGroups) {
+        if (group.threads.some((thread) => thread.handle === state.openThread)) {
+          for (const thread of group.threads) state.fanned.add(thread.handle);
+        }
+      }
+      paintView();
+    }
     const tops = new Map(seats.map((seat) => [seat.key, seat.top]));
-    const active = [...groups].flatMap(([key, group]) => {
+    const active = anchorGroups.flatMap((group) => {
       const top = Math.min(...group.threads.flatMap((thread) => tops.has(thread.handle) ? [tops.get(thread.handle)!] : []));
-      group.holder.hidden = !Number.isFinite(top);
-      return Number.isFinite(top) ? [{ key, top, height: group.holder.getBoundingClientRect().height }] : [];
+      const holder = groupHolders.get(group.key);
+      if (holder === undefined) return [];
+      holder.hidden = !Number.isFinite(top);
+      holder.style.removeProperty("top");
+      return Number.isFinite(top) ? [{ key: group.key, top, height: holder.getBoundingClientRect().height }] : [];
     });
     const narrow = doc.defaultView?.matchMedia?.("(max-width: 900px)").matches ?? false;
     field.classList.toggle("is-positioned", !narrow);
     let bottom = 0;
     const heights = new Map(active.map((item) => [item.key, item.height]));
     for (const row of solveMarginRows(active)) {
-      const holder = groups.get(row.key)!.holder;
+      const holder = groupHolders.get(row.key)!;
       holder.style.top = narrow ? "" : `${row.top}px`;
       bottom = Math.max(bottom, row.top + heights.get(row.key)!);
     }
@@ -1504,7 +1235,7 @@ const mountMargin = (
     },
     open: showThreads,
     working(claims) { workingClaims = claims; paintWorking(); },
-    position: positionAnchoredRows,
+    position(frame) { positionAnchoredRows(frame); paintWorking(); },
     claims(files) { claimFiles = files; paint(); },
   };
 
@@ -1530,7 +1261,7 @@ const mountMargin = (
       editorHost.removeEventListener("click", clickAnchor);
       editorHost.removeEventListener("keydown", enterAtAnchor, true);
       clearAnchorStates();
-      marginHost.replaceChildren();
+      unmountMarginView(marginHost);
     },
   };
 };

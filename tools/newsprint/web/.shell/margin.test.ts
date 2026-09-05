@@ -807,33 +807,35 @@ test("resolved and passage-gone threads live once in the footer; record scope an
   mounted.mounted.destroy();
 });
 
-test("closed nested details seat at the outer visible summary and re-seat without rebuilding drafts", () => {
+test("a folded anchor frame seats at each visible summary and re-seats without rebuilding drafts", () => {
   const alloc = createAllocator("cc/asker", 100);
   const first = addThread(BASE, alloc, "anchored", [paragraph("Alpha")], 1, 6);
   const mounted = scene(first.doc);
   mounted.editorHost.innerHTML = `<details><summary>Outer</summary><details><summary>Inner</summary><span class="${classFor(first.handle)}">Alpha</span></details></details>`;
   const [outer, inner] = [...mounted.editorHost.querySelectorAll("details")];
-  const summaries = [...mounted.editorHost.querySelectorAll("summary")];
   const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return DOMRect.fromRect({ y: this === summaries[0] ? 140 : this === summaries[1] ? 240 : 100, height: 34, width: 400 });
+    if (mounted.editorHost.contains(this)) throw new Error("the margin measured the editor");
+    return DOMRect.fromRect({ y: 100, height: 34, width: 400 });
   });
   try {
-    const frame = { threads: [{ handle: first.handle, top: 340 }], blocks: [] };
-    positionMarginAnchors(frame);
+    const frame = (top: number, resolvedByAncestor: boolean) => ({
+      threads: [{ handle: first.handle, top, resolvedByAncestor }], blocks: [],
+    });
+    positionMarginAnchors(frame(140, true));
     const top = () => mounted.margin.querySelector<HTMLElement>("[data-margin-row]")!.style.top;
     expect(top()).toBe("40px");
     outer!.open = true;
-    positionMarginAnchors(frame);
+    positionMarginAnchors(frame(240, true));
     expect(top()).toBe("140px");
     inner!.open = true;
-    positionMarginAnchors(frame);
+    positionMarginAnchors(frame(340, false));
     expect(top()).toBe("240px");
     openMarginThreads([first.handle]);
     const reply = openReply(mounted.margin);
     input(reply, "draft retained");
     inner!.open = false;
     outer!.open = false;
-    positionMarginAnchors(frame);
+    positionMarginAnchors(frame(140, true));
     expect(top()).toBe("40px");
     expect(mounted.margin.querySelector(".margin-reply-input")).toBe(reply);
     expect(reply.value).toBe("draft retained");
