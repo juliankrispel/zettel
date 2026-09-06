@@ -41,6 +41,7 @@ export const withShellBlockMenu = <
     doc.body.append(plus, menu);
     let live = true;
     let frame = 0;
+    let focusFrame = 0;
     let opening: InsertionSite | null = null;
     let pin: InsertionSite | null = null;
     let search: HTMLInputElement | null = null;
@@ -68,6 +69,19 @@ export const withShellBlockMenu = <
     const siteNow = (): InsertionSite | null => {
       if (!host.contains(doc.activeElement) || editor.isComposing()) return null;
       return insertionSiteAt(editor.doc, editor.activeSelection());
+    };
+    // Published cell handle only: courtesy focus never constructs an address or writes content.
+    const focusCell = (slot: string): boolean => {
+      const cell = host.querySelector<HTMLElement>(`[data-z-table-cell="${win.CSS.escape(slot)}"]`);
+      if (cell === null) return false;
+      cell.focus({ preventScroll: true });
+      const range = doc.createRange();
+      range.selectNodeContents(cell.firstElementChild ?? cell);
+      range.collapse(true);
+      const selection = win.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      return true;
     };
     const position = (site: InsertionSite): boolean => {
       const block = elementFor(site.block);
@@ -135,6 +149,7 @@ export const withShellBlockMenu = <
     const choose = (kind: InsertionKind): void => {
       if (opening === null) return;
       const previousFocus = doc.activeElement as HTMLElement | null;
+      let cellSlot: string | undefined;
       try {
         const key = opening.block;
         if (!focusBlock(key)) throw new Error("That insertion block is no longer available");
@@ -146,6 +161,7 @@ export const withShellBlockMenu = <
           const built = blockInsertionOps(editor.doc, alloc, kind, site);
           if (built === null) throw new Error("That block cannot be inserted here now");
           editor.dispatchRoot(built.ops, { select: built.select });
+          cellSlot = built.focus?.slot;
         } else if (kind === "ordered-list") {
           const built = inputRuleOps(editor.doc, alloc,
             { kind: "block", blockType: "ordered-list-item", consume: 0, start: 1 }, site.offset);
@@ -159,6 +175,13 @@ export const withShellBlockMenu = <
       } catch (error) {
         previousFocus?.focus({ preventScroll: true });
         callbacks.onRefusal(error instanceof Error ? error.message : String(error));
+        return;
+      }
+      if (cellSlot !== undefined && !focusCell(cellSlot)) {
+        focusFrame = win.requestAnimationFrame(() => {
+          focusFrame = 0;
+          if (live) focusCell(cellSlot);
+        });
       }
     };
     const filter = (): void => {
@@ -276,6 +299,7 @@ export const withShellBlockMenu = <
       if (!live) return;
       live = false;
       if (frame !== 0) win.cancelAnimationFrame(frame);
+      if (focusFrame !== 0) win.cancelAnimationFrame(focusFrame);
       unsubscribe();
       resize.disconnect();
       dismissal.destroy();

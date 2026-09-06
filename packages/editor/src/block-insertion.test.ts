@@ -34,6 +34,7 @@ test("Details replaces the empty host in place, preserves its parent, and select
   const inserted = readingOf(after).blockAt(built.select.lo)!;
   expect(readingOf(after).blockInfo(inserted)?.parent).toEqual(parent);
   expect(built.select).toEqual({ lo: 7, hi: 14 });
+  expect(built.focus).toBeUndefined();
 });
 
 test("a stale or populated site refuses instead of moving the insert", () => {
@@ -59,6 +60,11 @@ test("Table keeps exactly one paragraph carrier in place with a 3×3 island", as
   if (runs[1]!.kind !== "island") throw new Error("missing table");
   expect((runs[1]!.props as { rowIds: unknown[] }).rowIds).toHaveLength(3);
   expect((runs[1]!.props as { colIds: unknown[] }).colIds).toHaveLength(3);
+  expect(built.select).toEqual({ lo: 1, hi: 1 });
+  expect(built.focus).toEqual({ island: "b:1", slot: "b:1|b:2|b:5" });
+  expect([...runs[1]!.slots["b:2|b:5"]!.store.runs()]).toMatchObject([
+    { kind: "marker", id: pid("b", 8), markerType: "paragraph" },
+  ]);
   expect(insertionSiteAt(after, sel())).toBeNull();
 });
 

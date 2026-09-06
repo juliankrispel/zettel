@@ -1,9 +1,9 @@
 import {
-  applyOp, attributesAt, marker, offsetOf, parsePositionId, pidEquals, positionCount,
+  applyOp, attributesAt, doc as createDoc, marker, offsetOf, parsePositionId, pidEquals, positionCount,
   readingOf, serializePositionId, spliceAt, text, turnInto,
   type Allocator, type Doc, type Op, type PositionId,
 } from "@zettel/model";
-import { tableIsland } from "@zettel/island-table";
+import { cellKey, tableIsland } from "@zettel/island-table";
 import { canContain } from "@zettel/projection";
 import type { ActiveSelection, Sel } from "@zettel/view-dom";
 
@@ -60,7 +60,7 @@ export const insertionSiteAt = (doc: Doc, sel: ActiveSelection | null): Insertio
 /** Pure construction; callers commit once through dispatchRoot. */
 export const blockInsertionOps = (
   doc: Doc, alloc: Allocator, kind: "table" | "details", site: InsertionSite,
-): { ops: Op[]; select: Sel } | null => {
+): { ops: Op[]; select: Sel; focus?: { island: string; slot: string } } | null => {
   const current = insertionSiteAt(doc, { from: site.offset, to: site.offset, path: [] });
   if (current === null || current.block !== site.block || !current.kinds.includes(kind)
     || (current.parent === "root" || site.parent === "root"
@@ -76,9 +76,16 @@ export const blockInsertionOps = (
       if (readingOf(applyOp(doc, convert)).blockInfo(host)?.type !== "paragraph") return null;
       ops.push(convert);
     }
-    ops.push(spliceAt(doc, current.offset, 0, [tableIsland(island, rows, columns)]));
-    // First-cell focus metadata awaits the selection-seam ruling; this is the root landing.
-    return { ops, select: { lo: current.offset, hi: current.offset } };
+    const firstCell = cellKey(rows[0]!, columns[0]!);
+    // Persist the first cell's paragraph in this insertion. Otherwise the view's
+    // compatibility focus handler would materialise it in a second transaction.
+    const cells = { [firstCell]: createDoc(marker(alloc.alloc(1)[0]!, "paragraph")) };
+    ops.push(spliceAt(doc, current.offset, 0, [tableIsland(island, rows, columns, cells)]));
+    const islandKey = `${island.agent}:${island.counter}`;
+    return {
+      ops, select: { lo: current.offset, hi: current.offset },
+      focus: { island: islandKey, slot: `${islandKey}|${firstCell}` },
+    };
   }
   const summary = "Details";
   const id = alloc.alloc(1)[0]!;

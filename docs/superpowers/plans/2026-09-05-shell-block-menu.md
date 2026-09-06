@@ -159,9 +159,9 @@ Pure builder tests live in `packages/editor/src/block-insertion.test.ts`; shell 
 
 Before trusting test results, resolve workspace packages with `realpath` inside this worktree.
 Run focused new tests, existing toolbar/minimap/dress guards relevant to the seam, the Newsprint
-typecheck/build, and the dedicated e2e. At this revision only the plan and Paper board have changed; runtime tests and product screenshots
-have not been run or claimed. The production fence adds only `packages/editor/src/block-insertion.ts`
-and `index.ts` export lines to the original shell fence; tests accompany the new module. No release metadata changes until Julian authorizes merge.
+typecheck/build, and the dedicated e2e. The production fence adds only
+`packages/editor/src/block-insertion.ts` and `index.ts` export lines to the original shell
+fence; tests accompany the new module. No release metadata changes until Julian authorizes merge.
 
 ## Implementation checkpoint — 2026-09-06, not ready to merge
 
@@ -170,24 +170,41 @@ implemented within the granted fence. `editor.ts`, `mount.ts`, `document.css`, l
 release metadata, and the original specimen are unchanged. Workspace `realpath` checks resolved
 both editor and model inside `.worktrees/block-menu` before tests.
 
-Verification so far:
+Pins 5–7 are implemented. The builder returns the complete first-cell address and persists
+that cell's paragraph inside the original island insertion. This matters: the existing view's
+`ensureEditableSlot` otherwise seeds the paragraph on focus and sends a second transaction.
+The shell consumes the published handle, focuses once, and collapses into the cell's first
+content element so the view can resolve the caret. A missing host gets one frame retry;
+missing again or teardown stops without a refusal or write.
 
-- 13 new unit tests pass: eligibility/containment, exact durable shapes, stale-site refusal,
-  losing-delete refusal, one commit/undo, source imports, W9, teardown, and observer-driven
-  insertion into the existing minimap frame.
-- 42 existing toolbar/minimap/input-rule tests and 16 existing CSS-contract tests pass.
-- Newsprint typecheck and both shell/legacy builds pass.
-- Four dedicated browser scenes pass: keyboard and dismissal; Table/Details persistence and
-  dress; read-only specimen and narrow minimap geometry; old cards read-only from `assets.zettel`.
-- The fifth browser gate checks immediate first-cell keyboard focus. Pins 5–7 authorize its
-  implementation through the pure address and scoped courtesy focus above; final receipts follow.
+Verification on 2026-09-06:
 
-Literal running-shell screenshots will be refreshed under the repository root at
-`_to_delete/block-menu-evidence/`, unstaged and never committed, including the state immediately
-after choosing Table with the first-cell caret visible. Compare the menu with board `1D5-0`
-node measurements. Earlier evidence exposed dark action-label contrast; scoped CSS now uses
-the board's mix of 40% action and 60% ink. The board places the narrow minimap on the left,
-with the + to the right of the caret inside the document lane.
+- 74 focused unit/contract tests pass; one new reproduction fails. This includes 16 passing
+  builder/menu tests, 42 existing toolbar/minimap/input-rule tests and 16 CSS-contract tests.
+- Newsprint typecheck and shell/legacy builds pass.
+- The final browser run has three passing scenes (keyboard/W9, specimen and inserted Details
+  beside the minimap, old cards read-only) and two failures from the same table-focus defect.
+  Table insertion and courtesy focus do send exactly one transaction, including the scheduler's
+  idle window. Immediate first-cell focus is visible in the literal receipt.
+- **Blocked pre-merge gate:** the subsequent wire echo reaches `editor.setDoc`, which rebuilds
+  the table and loses first-cell focus. Delayed typing fails; even immediate typing races the
+  echo. The isolated reproduction is `setDoc(deserialize(serialize(editor.doc)))` after insertion:
+  focus moves from the first cell to `body`, without any additional menu action or write.
+- `packages/view-dom/src/mount.ts` currently snapshots the root binding in both `setDoc` and
+  `refresh`. A nested cell's selection is not preserved through replacement of its host. This
+  is outside the granted fence. Do not disguise it with a second shell focus listener or more
+  retries. The next ruling needs to permit internal caret preservation by active binding/path
+  through those existing repaint entry points, with a focused regression test; no extension of
+  the public root-addressed `dispatchRoot` selection contract is required.
+
+Literal screenshots are now copied to `_to_delete/block-menu-evidence/` under the primary repo,
+unstaged and never committed: `open-menu.png`, `narrow-menu-minimap.png`, `caret-plus.png`,
+`table-first-cell-focus.png`, `table-after-wire-echo.png`, `table.png`, `quiet-reading.png`,
+`filtered-menu.png`, `inserted-details-closed-minimap.png`, `inserted-details-open-minimap.png`,
+`inserted-details-open-minimap-dark.png`, and six specimen light/dark/minimap readings.
+The immediately focused Table and the later unfocused state are separate receipts, not a claim
+that the focus gate passes. Compare the menu against board `1D5-0` node measurements; dark
+labels use its mix of 40% action and 60% ink. The narrow minimap stays left of the document lane.
 
 The original specimen has one heading. The existing minimap hides below four headings even when
 Details is long; its frame still publishes. The read-only scene preserves that fact and proves

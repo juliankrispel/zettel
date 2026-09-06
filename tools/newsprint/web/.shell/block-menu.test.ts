@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createAllocator, doc, marker, pid, text, type Doc } from "@zettel/model";
+import { createAllocator, deserialize, doc, marker, pid, serialize, text, type Doc } from "@zettel/model";
 import { createEditorMount } from "../editor-mount.ts";
 import { withShellBlockMenu } from "./block-menu.ts";
 
@@ -34,6 +34,8 @@ const setup = (record: Doc = doc(marker(pid("seed", 0), "paragraph"))) => {
 };
 
 beforeEach(() => {
+  // jsdom lacks CSS.escape; fixture addresses need no escaping inside quoted attributes.
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => { frames.push(f); return frames.length; });
   vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
@@ -59,6 +61,12 @@ test("the shell consumes package APIs only, with no legacy or retired write mach
   expect(source).not.toMatch(/doc(?:ument)?\.addEventListener\("keydown"/);
   const imports = [...source.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
   expect(imports).toEqual(["@zettel/editor", "./transient.js"]);
+  // Allowed DOM reads/focus: block geometry/selection and the published cell handle.
+  // Slot address construction stays in the editor builder; no content mutation here.
+  expect(source).toContain('host.querySelector<HTMLElement>(`[data-z-table-cell=');
+  expect(source).toContain('cell.focus({ preventScroll: true })');
+  expect(source).not.toMatch(/cellKey|savedRange|placeCaret|(?:doc|document)\.querySelector/);
+
 });
 
 test("reading stays quiet; only an eligible caret reveals a pin and slash opens eleven choices without a write", () => {
@@ -124,12 +132,50 @@ test("Details and Table each use one root dispatch and one commit, with no orpha
     } else {
       expect(host.children).toHaveLength(1);
       expect(host.querySelectorAll("table td")).toHaveLength(9);
+      const cell = host.querySelector("td")!;
+      expect(document.activeElement).toBe(cell);
+      expect(cell.contains(getSelection()!.anchorNode)).toBe(true);
+      expect(getSelection()!.isCollapsed).toBe(true);
+      expect(editor.activeSelection()).toMatchObject({ from: 1, to: 1, path: [expect.any(Object)] });
     }
     editor.undo();
     expect(host.querySelector("table, details")).toBeNull();
     expect(host.children).toHaveLength(1);
     editor.destroy();
   }
+});
+
+test.each(["late", "missing", "destroyed"])("cell focus retries once (%s), without another commit or a refusal", (paint) => {
+  const { host, editor, callbacks, key } = setup();
+  caret(host.querySelector("p")!);
+  key("/");
+  const query = host.querySelector.bind(host);
+  let attempts = 0;
+  vi.spyOn(host, "querySelector").mockImplementation((selector: string) => {
+    if (selector.startsWith('[data-z-table-cell="')) {
+      attempts++;
+      if (attempts === 1 || paint !== "late") return null;
+    }
+    return query(selector);
+  });
+  document.getElementById("shell-block-table")!.click();
+  expect(attempts).toBe(1);
+  expect(document.activeElement).toBe(host);
+  expect(query("td")!.contains(getSelection()!.anchorNode)).toBe(false);
+  if (paint === "destroyed") editor.destroy();
+  flush();
+  expect(attempts).toBe(paint === "destroyed" ? 1 : 2);
+  if (paint === "late") {
+    expect(document.activeElement).toBe(query("td"));
+    expect(query("td")!.contains(getSelection()!.anchorNode)).toBe(true);
+  } else if (paint === "missing") {
+    expect(document.activeElement).toBe(host);
+    expect(editor.activeSelection()).toMatchObject({ from: 1, to: 1, path: [] });
+  }
+  flush();
+  expect(attempts).toBe(paint === "destroyed" ? 1 : 2);
+  expect(callbacks.onCommit).toHaveBeenCalledOnce();
+  expect(callbacks.onRefusal.mock.calls).toEqual([[]]);
 });
 
 test("choose revalidates the opening block; refusal retains the menu and query", () => {
@@ -220,4 +266,17 @@ test("a populated block, range, blur, and active composition expose no insertion
   flush();
   expect(plus.hidden).toBe(true);
   expect(key("/").defaultPrevented).toBe(false);
+});
+
+// The production sync boundary shows the materialized doc through setDoc after the wire echo.
+// This gate stays red until the core caret-preservation fence is granted.
+test("the inserted first-cell caret survives the materialized document returning through setDoc", () => {
+  const { host, editor, key } = setup();
+  caret(host.querySelector("p")!);
+  key("/");
+  document.getElementById("shell-block-table")!.click();
+  expect(document.activeElement).toBe(host.querySelector("td"));
+  editor.setDoc(deserialize(serialize(editor.doc)));
+  expect(host.querySelector("td")!.matches(":focus")).toBe(true);
+  expect(editor.activeSelection()).toMatchObject({ from: 1, to: 1, path: [expect.any(Object)] });
 });

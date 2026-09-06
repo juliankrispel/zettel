@@ -85,9 +85,8 @@ test("Table and Details consume the host, persist, and inherit their shipped dre
     const table = page.locator("#editor table");
     await expect(table.locator("td")).toHaveCount(9);
     await expect(page.locator("#editor > p")).toHaveCount(2);
-    await page.screenshot({ path: info.outputPath("table.png") });
-    // Cell focus is a separate pending contract pin; durable insertion is exercised here.
-    await table.locator("td").first().click();
+    await expect(table.locator("td").first()).toBeFocused();
+    await page.screenshot({ path: info.outputPath("table.png"), caret: "initial" });
     await page.keyboard.type("Cell text");
     await expect(table.locator("td").first()).toContainText("Cell text");
     await page.reload();
@@ -165,6 +164,20 @@ test("the committed Details specimen reads without writing, including narrow men
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     await page.screenshot({ path: info.outputPath("narrow-menu-minimap.png") });
     await page.keyboard.press("Escape");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await choose(page, "Details");
+    await page.keyboard.type("Inserted Details beside the minimap");
+    const inserted = details.filter({ hasText: "Inserted Details beside the minimap" });
+    await expect(details).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath("inserted-details-closed-minimap.png") });
+    await inserted.getByRole("button", { name: "Expand details" }).click();
+    await inserted.locator(":scope > p").click();
+    await page.keyboard.type("This body inherits the shipped collapsible dress and the minimap frame.");
+    await expect(page.locator("#minimap")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("inserted-details-open-minimap.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.screenshot({ path: info.outputPath("inserted-details-open-minimap-dark.png") });
   } finally { await session.stop(); }
 });
 
@@ -183,17 +196,34 @@ test("existing question cards remain reading-only and never open the insertion m
   } finally { await session.stop(); }
 });
 
-test("Table keyboard insertion places the caret in its first cell without a second click", async ({ page }) => {
+test("Table keyboard insertion places the caret in its first cell without a second click", async ({ page }, info) => {
   const session = await startSession({ prefix: "block-menu-cell-focus-", seat: "agent" });
   try {
     await ready(page, `${session.origin}/r/?as=${session.seat}`);
+    await page.setViewportSize({ width: 1200, height: 900 });
     await page.locator("#editor").click();
+    const beforeLine = txnNames(session.rec).length;
     await emptyLine(page);
+    await expect.poll(() => txnNames(session.rec).length).toBe(beforeLine + 1);
+    const beforeInsert = txnNames(session.rec).length;
+    const posts: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/txn")) posts.push(request.postData()!);
+    });
     await choose(page, "Table");
+    await expect(page.locator("#editor table td").first()).toBeFocused();
+    await page.screenshot({ path: info.outputPath("table-first-cell-focus.png"), caret: "initial" });
     await expect.poll(() => page.locator("#editor table td").first().evaluate((cell) => {
       const anchor = getSelection()?.anchorNode;
       return anchor !== null && anchor !== undefined && cell.contains(anchor);
     })).toBe(true);
+    await expect.poll(() => txnNames(session.rec).length).toBe(beforeInsert + 1);
+    // Include the scheduler's idle window: courtesy focus must not enqueue a later write.
+    await page.waitForTimeout(600);
+    expect(posts).toHaveLength(1);
+    expect(txnNames(session.rec)).toHaveLength(beforeInsert + 1);
+    await page.screenshot({ path: info.outputPath("table-after-wire-echo.png"), caret: "initial" });
+    await expect(page.locator("#editor table td").first()).toBeFocused();
     await page.keyboard.type("First cell, directly");
     await expect(page.locator("#editor table td").first()).toContainText("First cell, directly");
   } finally { await session.stop(); }
