@@ -39,7 +39,7 @@ type CommentCallback = (from: number, to: number) => void;
 interface LiveMargin {
   readonly host: HTMLElement;
   readonly comment: CommentCallback;
-  open(handles: readonly string[]): void;
+  open(handles: readonly string[], reply?: boolean): void;
   working(claims: readonly AgentWorkClaim[]): void;
   position(frame: MarginAnchorFrame): void;
   claims(files: () => readonly { readonly json: string }[]): void;
@@ -159,9 +159,9 @@ export const marginCommentCallback = (): CommentCallback | undefined =>
   liveMargin?.host.isConnected === true ? liveMargin.comment : undefined;
 
 /** Open the mounted margin from another shell surface. False keeps that surface's old fallback honest. */
-export const openMarginThreads = (handles: readonly string[]): boolean => {
+export const openMarginThreads = (handles: readonly string[], reply = false): boolean => {
   if (liveMargin === null || !liveMargin.host.isConnected || handles.length === 0) return false;
-  liveMargin.open(handles);
+  liveMargin.open(handles, reply);
   return true;
 };
 
@@ -522,6 +522,7 @@ const mountMargin = (
   };
   let workingClaims: readonly AgentWorkClaim[] = [];
   let nextFocus: "compose" | "reply" | "thread" | null = null;
+  let replyOpener: HTMLElement | null = null;
   let claimFiles = (): readonly { readonly json: string }[] => [];
   const attributionIndex = createAttributionIndexCache();
   let claims = attributionIndex([]);
@@ -860,7 +861,7 @@ const mountMargin = (
     });
   };
 
-  const showThreads = (handles: readonly string[], arrive = true): void => {
+  const showThreads = (handles: readonly string[], arrive = true, reply = false): void => {
     const unique = [...new Set(handles.map((handle) => proposalParents.get(handle) ?? handle))];
     if (unique.length > 1) fanOut(unique);
     else {
@@ -872,13 +873,15 @@ const mountMargin = (
           }
         }
         state.footerOpen ||= footerThreads.some((thread) => thread.handle === state.openThread);
-        if (arrive) nextFocus = "thread";
+        if (reply) state.replyOpen = state.openThread;
+        if (arrive) nextFocus = reply ? "reply" : "thread";
         paint();
       });
     }
     if (arrive) {
       const anchor = unique.flatMap((handle) => [...anchorsFor(handle)])[0];
-      const target = anchor === undefined ? marginHost.querySelector<HTMLElement>(".margin-card")
+      const target = reply ? marginHost.querySelector<HTMLElement>(".margin-exit-row textarea")
+        : anchor === undefined ? marginHost.querySelector<HTMLElement>(".margin-card")
         : visibleSeat(anchor);
       target?.scrollIntoView?.({ block: "nearest" });
     }
@@ -940,7 +943,7 @@ const mountMargin = (
       const door = reply === null ? marginHost.querySelector<HTMLElement>(".margin-compose-door")
         : [...marginHost.querySelectorAll<HTMLElement>(".margin-reply-door")]
           .find((candidate) => candidate.dataset["thread"] === reply);
-      door?.focus({ preventScroll: true });
+      (reply !== null && replyOpener?.isConnected ? replyOpener : door)?.focus({ preventScroll: true });
     });
     cancel.addEventListener("click", dismissal.dismiss);
     return () => {
@@ -997,7 +1000,10 @@ const mountMargin = (
     isQuestion: (thread, reply) => questionCardOf(thread, reply) !== null,
     attachComposer,
     onComposeOpen: () => { state.composeOpen = true; nextFocus = "compose"; paint(); },
-    onReplyOpen: (handle) => { state.replyOpen = handle; nextFocus = "reply"; paint(); },
+    onReplyOpen: (handle, opener) => {
+      replyOpener = opener ?? null;
+      showThreads([handle], true, true);
+    },
     onThread: (thread, inFooter) => animateMarginChange(marginHost, () => {
       state.footerOpen ||= inFooter;
       const closing = state.openThread === thread.handle;
@@ -1006,9 +1012,22 @@ const mountMargin = (
       paint();
     }),
     onResolve: (thread) => {
-      if (!write(() => dispatch(buildResolve(editor.doc, editor.agent, alloc, thread.handle).ops))) return;
-      state.openThread = null;
-      paint();
+      const ordered = [...anchoredThreads].sort((a, b) => a.anchor!.from - b.anchor!.from);
+      const index = ordered.findIndex((row) => row.handle === thread.handle);
+      const next = index < 0 && thread.scope !== "record" ? undefined : ordered[index + 1];
+      animateMarginChange(marginHost, () => {
+        if (!write(() => dispatch(buildResolve(editor.doc, editor.agent, alloc, thread.handle).ops))) return;
+        state.openThread = null;
+        if (next !== undefined) {
+          for (const group of anchorGroups) if (group.threads.some((row) => row.handle === next.handle)) {
+            for (const row of group.threads) state.fanned.add(row.handle);
+          }
+        }
+        paint();
+        const target = next === undefined ? null : [...marginHost.querySelectorAll<HTMLElement>(".margin-anchored-field .margin-row")]
+          .find((row) => row.dataset["thread"] === next.handle);
+        (target ?? marginHost.querySelector<HTMLElement>(".margin-footer-summary"))?.focus({ preventScroll: true });
+      });
     },
     onHistory: (handle) => animateMarginChange(marginHost, () => {
       if (expandedThreads.has(handle)) expandedThreads.delete(handle); else expandedThreads.add(handle);
@@ -1211,7 +1230,11 @@ const mountMargin = (
       nextFocus = "reply";
       paint();
     },
-    open: showThreads,
+    open: (handles, reply) => {
+      replyOpener = reply && doc.activeElement instanceof HTMLElement
+        && doc.activeElement.matches("button, [role=button]") ? doc.activeElement : null;
+      showThreads(handles, true, reply);
+    },
     working(claims) { workingClaims = claims; paintWorking(); },
     position(frame) { positionAnchoredRows(frame); paintWorking(); },
     claims(files) { claimFiles = files; paint(); },

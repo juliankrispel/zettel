@@ -1120,7 +1120,75 @@ test("cards use real claimed times, self ink, inline fields and no non-decision 
   const resolve = mounted.margin.querySelector<HTMLElement>(".margin-resolve")!;
   expect(resolve.tagName).toBe("A");
   expect(resolve.tabIndex).toBe(0);
+  expect(mounted.margin.querySelectorAll(".margin-card .margin-resolve")).toHaveLength(1);
+  expect(mounted.margin.querySelector(".margin-card-head .margin-resolve")).toBeNull();
+  expect(resolve.parentElement?.className).toBe("margin-exit-row");
+  expect(mounted.margin.querySelector(".margin-owed-line")).toBeNull();
   expect(mounted.fake.commits).toHaveLength(0);
+  mounted.mounted.destroy();
+});
+
+test("the viewer's owed label opens the exit composer, retains W9 focus, and clears on reply", () => {
+  const first = addThread(BASE, createAllocator("cc/asker", 100), "anchored", [paragraph("@reader Please answer.")]);
+  const other = addThread(first.doc, createAllocator("cc/other", 300), "anchored", [paragraph("@someone-else Your turn.")], 16, 20);
+  const mounted = scene(other.doc);
+  const door = mounted.margin.querySelector<HTMLElement>(".margin-passage-row .margin-waiting")!;
+  expect(door.tagName).toBe("A");
+  expect(door.closest("button")).toBeNull();
+  door.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  const composer = mounted.margin.querySelector<HTMLTextAreaElement>(".margin-exit-row textarea")!;
+  expect(document.activeElement).toBe(composer);
+  expect(mounted.margin.querySelector(".margin-owed-line")?.textContent)
+    .toBe("waiting on you— reply below, or resolve if this settles it");
+  input(composer, "A retained draft.");
+  composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(document.activeElement).toBe(door);
+  door.click(); // Opening an already-open thread must not toggle it shut.
+  expect(document.activeElement).toBe(mounted.margin.querySelector(".margin-exit-row textarea"));
+  expect((document.activeElement as HTMLTextAreaElement).value).toBe("A retained draft.");
+  submit(mounted.margin.querySelector(".margin-reply-form")!);
+  expect(mounted.margin.querySelector(".margin-owed-line")).toBeNull();
+  expect(mounted.margin.querySelector(".margin-passage-row .margin-waiting")).toBeNull();
+  openMarginThreads([other.handle]);
+  expect(mounted.margin.querySelector(".margin-owed-line")).toBeNull();
+  expect(mounted.margin.querySelectorAll(".margin-exit-row .margin-resolve")).toHaveLength(1);
+  mounted.mounted.destroy();
+});
+
+test("an owed arrival from the minimap focuses the exit composer", () => {
+  const first = addThread(BASE, createAllocator("cc/asker", 100), "anchored", [paragraph("@reader Please answer.")]);
+  const mounted = scene(first.doc);
+  expect(openMarginThreads([first.handle], true)).toBe(true);
+  expect(document.activeElement).toBe(mounted.margin.querySelector(".margin-exit-row textarea"));
+  mounted.mounted.destroy();
+});
+
+test("Resolve focuses the next anchored row or footer count, and refusal keeps the card", () => {
+  const alloc = createAllocator("cc/asker", 100);
+  const first = addThread(BASE, alloc, "anchored", [paragraph("@reader Please answer.")]);
+  const second = addThread(first.doc, alloc, "anchored", [paragraph("Next conversation.")], 16, 20);
+  const third = addThread(second.doc, alloc, "anchored", [paragraph("A cluster mate.")], 16, 20);
+  const mounted = scene(third.doc);
+  openMarginThreads([first.handle]);
+  const resolve = mounted.margin.querySelector<HTMLElement>(".margin-resolve")!;
+  resolve.focus();
+  mounted.fake.failDispatch = true;
+  resolve.click();
+  expect(document.activeElement).toBe(resolve);
+  expect(mounted.margin.querySelector(".margin-owed-line")).not.toBeNull();
+  mounted.fake.failDispatch = false;
+  resolve.click();
+  expect(document.activeElement).toBe(mounted.margin.querySelector(`.margin-row[data-thread="${second.handle}"]`));
+  expect(document.activeElement?.closest("[hidden]")).toBeNull();
+  expect(mounted.margin.querySelector(".margin-footer-summary")?.textContent).toBe("1 resolved");
+  expect(mounted.margin.querySelector(".margin-owed-line")).toBeNull();
+  openMarginThreads([third.handle]);
+  mounted.margin.querySelector<HTMLElement>(".margin-resolve")!.click();
+  expect(document.activeElement).toBe(mounted.margin.querySelector(".margin-footer-summary"));
+  expect(document.activeElement?.textContent).toBe("2 resolved");
+  openMarginThreads([first.handle]);
+  expect(mounted.margin.querySelector(".margin-card .margin-resolve")).toBeNull();
+  expect(mounted.margin.querySelector(".margin-card .margin-reply-door")).not.toBeNull();
   mounted.mounted.destroy();
 });
 

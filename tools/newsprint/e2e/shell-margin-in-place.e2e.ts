@@ -175,11 +175,14 @@ test("one anchored column fans out in place, keeps testimony in its footer, and 
     expect(await styles(card.locator(".margin-quote"), ["font-size", "line-height", "font-style", "color"]))
       .toEqual({ "font-size": "10.5px", "line-height": "14px", "font-style": "italic", color: "rgb(141, 134, 122)" });
     expect(await styles(card.locator(".margin-resolve"), ["font-size", "line-height", "color"]))
-      .toEqual({ "font-size": "10.5px", "line-height": "14px", color: "rgb(122, 74, 31)" });
-    expect(await card.locator(".margin-card-head").evaluate((head) => {
-      const quote = head.querySelector(".margin-quote")!.getBoundingClientRect();
-      const resolve = head.querySelector(".margin-resolve")!.getBoundingClientRect();
-      return resolve.left >= quote.right && Math.abs(resolve.right - head.getBoundingClientRect().right) < 1;
+      .toEqual({ "font-size": "12.5px", "line-height": "16px", color: "rgb(122, 74, 31)" });
+    await expect(card.locator(".margin-resolve")).toHaveCount(1);
+    await expect(card.locator(".margin-card-head .margin-resolve")).toHaveCount(0);
+    expect(await card.locator(".margin-exit-row").evaluate((row) => {
+      const reply = row.querySelector(".margin-reply-input")!.getBoundingClientRect();
+      const resolve = row.querySelector(".margin-resolve")!.getBoundingClientRect();
+      return Math.abs(resolve.left - reply.right - 12) < 1
+        && Math.abs(resolve.top + resolve.height / 2 - reply.top - reply.height / 2) < 1;
     })).toBe(true);
     const turns = card.locator(".margin-turn");
     expect(await styles(turns.first(), ["row-gap"])).toEqual({ "row-gap": "4px" });
@@ -212,7 +215,7 @@ test("one anchored column fans out in place, keeps testimony in its footer, and 
     await replyDoor.click();
     const composer = card.locator(".margin-reply-input");
     expect(await styles(composer, ["background-color", "border-radius", "padding-top", "padding-right", "padding-bottom", "padding-left", "font-size", "line-height"]))
-      .toEqual({ "background-color": "rgb(247, 243, 233)", "border-radius": "2px", "padding-top": "7px", "padding-right": "11px", "padding-bottom": "7px", "padding-left": "11px", "font-size": "11.5px", "line-height": "14px" });
+      .toEqual({ "background-color": "rgb(247, 243, 233)", "border-radius": "2px", "padding-top": "7px", "padding-right": "11px", "padding-bottom": "7px", "padding-left": "11px", "font-size": "12.5px", "line-height": "16px" });
     expect((await styles(composer, ["font-family"]))["font-family"]).toContain("Inter");
     expect(await styles(composer, ["color"], "::placeholder")).toEqual({ color: "rgb(141, 134, 122)" });
     expect(restingStyle).toEqual({

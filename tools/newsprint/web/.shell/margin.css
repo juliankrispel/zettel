@@ -88,6 +88,14 @@
   color: var(--ink-muted);
 }
 
+.margin-passage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.margin-passage-row > .margin-row { flex: 1; }
+
 .margin-cluster {
   display: grid;
   justify-content: stretch;
@@ -150,6 +158,8 @@
   content: "●";
   font-size: var(--size-kicker);
 }
+
+.margin-passage-row > .margin-waiting { cursor: pointer; }
 
 .margin-compose-door {
   display: block;
@@ -329,7 +339,38 @@
   line-height: 14px;
 }
 
-.margin-resolve { flex-shrink: 0; }
+.margin-exit {
+  display: flex;
+  flex-direction: column;
+  padding-top: 2px;
+  gap: 8px;
+}
+
+.margin-owed-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.margin-owed-line > .margin-waiting { font-size: inherit; line-height: inherit; }
+.margin-owed-exits { color: var(--ink-muted); }
+
+.margin-exit-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.margin-exit-row > .margin-reply-form,
+.margin-exit-row > .margin-reply-door { flex: 1; min-width: 0; }
+
+.margin-resolve {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  line-height: 16px;
+}
 
 .margin-turns {
   display: grid;
@@ -480,8 +521,8 @@
   border-radius: 2px;
   padding: 7px 11px;
   background: var(--paper-soft);
-  font-size: 11.5px;
-  line-height: 14px;
+  font-size: 12.5px;
+  line-height: 16px;
   resize: none;
 }
 .margin-reply-door {

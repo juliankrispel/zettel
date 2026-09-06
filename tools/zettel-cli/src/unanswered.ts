@@ -1,4 +1,4 @@
-import type { Doc } from "@zettel/model";
+import { parsePositionId, type Doc } from "@zettel/model";
 import { readThreads, type Thread } from "@zettel/marginalia";
 
 // WHAT DO I STILL OWE? — the completeness question, which no stream can answer.
@@ -66,6 +66,11 @@ export const unansweredFor = (doc: Doc, seat: string): readonly OwedThread[] => 
     const replies = liveReplies(thread);
     const last = replies[replies.length - 1];
     if (last === undefined || last.author === seat) continue;
+    // The proposal's opening turn is settled by its decision. Later replies still speak,
+    // even from that same proposer; keep tombstoned boundaries in the identity comparison.
+    if (thread.proposal !== undefined && thread.proposal.status !== "open"
+      && last.author === parsePositionId(thread.handle).agent
+      && last.handle === thread.replyBoundaries.keys().next().value) continue;
     const involved = replies.some((reply) => reply.author === seat) || mentions(thread, seat);
     if (!involved) continue;
     out.push({

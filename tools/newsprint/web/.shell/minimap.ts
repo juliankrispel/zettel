@@ -163,6 +163,11 @@ export const mountMinimap = async (
   const panelDismissal = bindDismissible(panel, closePanel, () => host.focus({ preventScroll: true }));
 
   const navigate = (target: Target): void => {
+    const handle = target.kind === "thread" ? handleFromClassList(target.element.classList) : null;
+    if (handle !== null && target.element.dataset["threadTurn"] === "yours" && openMarginThreads([handle], true)) {
+      closePanel();
+      return;
+    }
     target.element.scrollIntoView({ block: "center" });
     if (target.kind === "thread") target.element.click();
     if (target.kind === "heading") target.element.tabIndex = -1;
@@ -244,7 +249,11 @@ export const mountMinimap = async (
         const handle = kind === "thread" ? handleFromClassList(element.classList) : null;
         return handle === null ? [] : [handle];
       });
-      if (threads.length === targets.length && openMarginThreads(threads)) return;
+      if (threads.length === targets.length && openMarginThreads(threads,
+        targets.length === 1 && targets[0]!.element.dataset["threadTurn"] === "yours")) {
+        closePanel();
+        return;
+      }
       if (targets.length === 1) navigate(targets[0]!);
       else {
         showPanel(marks.get(button) ?? targets, top);

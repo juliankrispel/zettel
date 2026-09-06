@@ -3,6 +3,7 @@ import { Client } from "@zettel/collaboration";
 import { doc, marker, pid, serialize, serializePositionId, text } from "@zettel/model";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { clusterDots, mountMinimap } from "./minimap.ts";
+import * as margin from "./margin.ts";
 
 const base = serialize(doc(
   marker(pid("seed", 0), "heading"), text(pid("seed", 1), "One"),
@@ -92,6 +93,26 @@ afterEach(() => {
   document.body.className = "";
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+test("existing owed ticks and hover labels request composer focus without adding a surface", async () => {
+  addDocument([200, 500]);
+  const open = vi.spyOn(margin, "openMarginThreads").mockReturnValue(true);
+  const minimap = await mountMinimap({ client: new Client("reader", base) }, {
+    indexedDB: null, record: "/r", observe: () => () => {},
+  });
+  const tick = document.querySelector<HTMLElement>(".minimap-thread.is-yours")
+    ?? document.querySelector<HTMLElement>(".minimap-thread")!;
+  tick.click();
+  expect(open).toHaveBeenLastCalledWith(["1.anVsaWFu"], true);
+  tick.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+  const label = [...document.querySelectorAll<HTMLElement>(".minimap-panel-target")]
+    .find((node) => node.textContent?.includes("waiting on you"))!;
+  expect(label).toBeDefined();
+  label.click();
+  expect(open).toHaveBeenLastCalledWith(["1.anVsaWFu"], true);
+  expect(document.querySelector<HTMLElement>(".minimap-panel")!.hidden).toBe(true);
+  minimap!.destroy();
 });
 
 test("clusterDots transitively merges overlapping conversation glyphs", () => {

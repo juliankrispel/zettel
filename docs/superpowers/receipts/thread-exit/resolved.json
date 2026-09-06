@@ -1,0 +1,22 @@
+{
+  "focus": "margin-footer-summary",
+  "count": "2 resolved",
+  "motion": [
+    {
+      "key": "footer",
+      "duration": 220
+    },
+    {
+      "key": "footer-count:2:0",
+      "duration": 180
+    },
+    {
+      "key": "thread:87.anVsaWFu",
+      "duration": 220
+    },
+    {
+      "key": "thread:20.anVsaWFu",
+      "duration": 220
+    }
+  ]
+}

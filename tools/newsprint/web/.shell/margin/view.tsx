@@ -51,7 +51,7 @@ export interface MarginViewProps {
     paint: (state: ComposerState) => void,
   ) => () => void;
   readonly onComposeOpen: () => void;
-  readonly onReplyOpen: (handle: string) => void;
+  readonly onReplyOpen: (handle: string, opener?: HTMLElement) => void;
   readonly onThread: (thread: Thread, inFooter: boolean) => void;
   readonly onResolve: (thread: Thread) => void;
   readonly onHistory: (handle: string) => void;
@@ -81,7 +81,7 @@ const liveReplies = (thread: Thread): readonly Reply[] => thread.replies.filter(
 const Action = ({ className, children, onClick, onKeyDown, ...attrs }: {
   readonly className: string;
   readonly children: ComponentChildren;
-  readonly onClick?: () => void;
+  readonly onClick?: (event: MouseEvent) => void;
   readonly onKeyDown?: (event: KeyboardEvent) => void;
   readonly [key: string]: unknown;
 }) => h("a", { ...attrs, className, role: "button", tabIndex: 0, onClick,
@@ -196,7 +196,7 @@ const ThreadRow = ({ thread, inFooter = false, holderRef }: {
   return h("div", { ref: holderRef, className: "margin-row-holder",
     "data-margin-row": thread.scope === "anchored" && !inFooter ? thread.handle : undefined,
     "data-margin-motion-key": `thread:${thread.handle}`,
-  }, [h("button", { type: "button", className: `margin-row${thread.resolved ? " is-resolved" : ""}`,
+  }, [element("div", "margin-passage-row", [h("button", { type: "button", className: `margin-row${thread.resolved ? " is-resolved" : ""}`,
       "data-thread": thread.handle,
       "aria-label": `${thread.scope === "record" ? "Thread to this document" : "Thread in the text"}: ${excerpt}`
         + (thread.resolved ? ", resolved" : "") + (waiting ? ", waiting on you" : ""),
@@ -209,8 +209,9 @@ const ThreadRow = ({ thread, inFooter = false, holderRef }: {
       ]),
       element("span", "margin-row-count", String(replies.length)),
       element("span", "margin-chevron", open ? "⌄" : "›", { "aria-hidden": "true" }),
-      waiting ? element("span", "margin-waiting", "waiting on you") : null,
-    ]), open ? h(Card, { thread }) : null]);
+    ]), waiting ? h(Action, { className: "margin-waiting", "data-thread": thread.handle,
+      onClick: (event: MouseEvent) => props.onReplyOpen(thread.handle, event.currentTarget as HTMLElement),
+    }, "waiting on you") : null]), open ? h(Card, { thread }) : null]);
 };
 
 const RichBody = ({ html }: { readonly html: string }) => {
@@ -318,11 +319,19 @@ const Card = ({ thread }: { readonly thread: Thread }) => {
     element("header", "margin-card-head", [
       element("span", "margin-quote", thread.scope === "record" ? "to this document" : passageGone(thread)
         ? "the passage is gone" : excerpt ? `on “${excerpt}”` : "on this passage", { title: excerpt !== fullText ? fullText : undefined }),
-      thread.resolved ? null : h(Action, { className: "margin-resolve", onClick: () => props.onResolve(thread) }, "Resolve"),
     ]),
     turns,
     proposal,
-    reply,
+    thread.resolved ? reply : element("div", "margin-exit", [
+      props.owed.has(thread.handle) ? element("div", "margin-owed-line", [
+        element("span", "margin-waiting", "waiting on you"),
+        element("span", "margin-owed-exits", "— reply below, or resolve if this settles it"),
+      ]) : null,
+      element("div", "margin-exit-row", [
+        reply,
+        h(Action, { className: "margin-resolve", onClick: () => props.onResolve(thread) }, "Resolve"),
+      ]),
+    ]),
   ]);
 };
 
@@ -364,9 +373,10 @@ export const MarginView = (props: MarginViewProps) => {
       resolved > 0 ? `${resolved} resolved` : "",
       resolved > 0 && gone > 0 ? " · " : "",
       gone > 0 ? `${gone} whose passage is gone` : "",
-    ]),
+    ], { "data-margin-motion-key": `footer-count:${resolved}:${gone}`, "data-margin-motion-state": "" }),
     element("div", "margin-rows", props.footerThreads.map((thread) => h(ThreadRow, { key: thread.handle, thread, inFooter: true }))),
-  ], { open: props.footerOpen, onToggle: (event: Event) => props.onFooterToggle((event.currentTarget as HTMLDetailsElement).open) });
+  ], { "data-margin-motion-key": "footer", open: props.footerOpen,
+    onToggle: (event: Event) => props.onFooterToggle((event.currentTarget as HTMLDetailsElement).open) });
   return h(ViewContext.Provider, { value: props }, [
     element("section", "margin-register margin-register-record", [
       element("h2", "margin-register-title", "TO THIS DOCUMENT"),

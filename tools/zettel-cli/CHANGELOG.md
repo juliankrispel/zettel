@@ -10,6 +10,13 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.85.4
+
+- Open conversations put Resolve beside the reply field and name both exits when waiting on
+  you. Owed labels focus that field; resolving moves focus to the next row or resolved count.
+- A decided proposal's opening turn is settled for everyone. Later replies remain eligible
+  for the shared unanswered reading; decisions do not speak in the parent conversation.
+
 ## 0.85.3
 
 - Mention selection leaves bare @ inactive and only inserts text. Document and reply composers

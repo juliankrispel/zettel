@@ -689,6 +689,18 @@ test("margin.css owns the two-column measure and one-meaning color roles", () =>
   expect(marginCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
 });
 
+test("thread exits match Paper 1GQ-0 and expose exactly one Resolve text action", () => {
+  const view = readFileSync(resolve(dir, "margin/view.tsx"), "utf8");
+  expect(view.match(/className: "margin-resolve"/g)).toHaveLength(1);
+  expect(rule(".margin-exit", marginCss)).toMatch(/display: flex;.*flex-direction: column;.*padding-top: 2px;.*gap: 8px/s);
+  expect(rule(".margin-exit-row", marginCss)).toMatch(/display: flex;.*align-items: center;.*gap: 12px/s);
+  expect(rule(".margin-exit-row > .margin-reply-form,\n.margin-exit-row > .margin-reply-door", marginCss)).toMatch(/flex: 1;.*min-width: 0/s);
+  expect(rule(".margin-owed-line", marginCss)).toMatch(/align-items: baseline;.*gap: 6px;.*font-size: 11px;.*line-height: 14px/s);
+  expect(rule(".margin-owed-exits", marginCss)).toContain("color: var(--ink-muted)");
+  expect(rule(".margin-resolve", marginCss)).toMatch(/font-size: 12.5px;.*line-height: 16px/s);
+  expect(rule("\n\n.margin-reply-input", marginCss)).toMatch(/padding: 7px 11px;.*background: var\(--paper-soft\);.*font-size: 12.5px;.*line-height: 16px/s);
+});
+
 test("margin motion keeps the Paper timings and an instant reduced-motion path", () => {
   expect(rule("#margin", marginCss)).toMatch(/--motion-reveal:\s*140ms;.*--motion-state:\s*180ms;.*--motion-reflow:\s*220ms;.*--motion-ease:\s*cubic-bezier\(\.2, \.8, \.2, 1\)/s);
   expect(marginCss).toMatch(/prefers-reduced-motion:\s*no-preference[\s\S]*\.suggestion-original::details-content[\s\S]*var\(--motion-reveal\) var\(--motion-ease\)/);
