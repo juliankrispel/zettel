@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { candidatesFor, refusalFor, resolve, scan, shelfFor, shelve } from "../src/shelf.ts";
@@ -10,6 +11,32 @@ const nameOf = (paths: readonly string[], path: string): string => {
   assert.ok(found, `${path} not on the shelf`);
   return found.name;
 };
+
+test("warm scans avoid directory listings but discover nested additions, completed records and renames", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "shelf-cache-")));
+  const nested = join(root, "deep", "notes");
+  mkdirSync(nested, { recursive: true });
+  scan([root]);
+  const original = fs.readdirSync;
+  let reads = 0;
+  t.mock.method(fs, "readdirSync", (...args: Parameters<typeof original>) => {
+    reads++;
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+
+  assert.deepEqual(scan([root]).docs, []);
+  assert.equal(reads, 0, "unchanged directory entries must not be read again");
+  const record = join(nested, "new.zettel");
+  mkdirSync(record);
+  assert.deepEqual(scan([root]).malformed, [record]);
+  writeFileSync(join(record, "base.json"), "{}");
+  assert.deepEqual(scan([root]).docs, [record], "base.json can arrive without changing its parent's listing");
+  const renamed = join(root, "renamed");
+  renameSync(join(root, "deep"), renamed);
+  assert.deepEqual(scan([root]).docs, [join(renamed, "notes", "new.zettel")]);
+});
 
 // ---------------------------------------------------------------------------- naming
 
