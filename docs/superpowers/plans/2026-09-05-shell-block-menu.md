@@ -157,3 +157,49 @@ Run focused new tests, existing toolbar/minimap/dress guards relevant to the sea
 typecheck/build, and the dedicated e2e. At this revision only the plan and Paper board have changed; runtime tests and product screenshots
 have not been run or claimed. The production fence adds only `packages/editor/src/block-insertion.ts`
 and `index.ts` export lines to the original shell fence; tests accompany the new module. No release metadata changes until Julian authorizes merge.
+
+## Implementation checkpoint — 2026-09-06, not ready to merge
+
+The new pure module, exports, shell adapter/CSS, one mount composition, and own tests are now
+implemented within the granted fence. `editor.ts`, `mount.ts`, `document.css`, legacy code,
+release metadata, and the original specimen are unchanged. Workspace `realpath` checks resolved
+both editor and model inside `.worktrees/block-menu` before tests.
+
+Verification so far:
+
+- 13 new unit tests pass: eligibility/containment, exact durable shapes, stale-site refusal,
+  losing-delete refusal, one commit/undo, source imports, W9, teardown, and observer-driven
+  insertion into the existing minimap frame.
+- 42 existing toolbar/minimap/input-rule tests and 16 existing CSS-contract tests pass.
+- Newsprint typecheck and both shell/legacy builds pass.
+- Four dedicated browser scenes pass: keyboard and dismissal; Table/Details persistence and
+  dress; read-only specimen and narrow minimap geometry; old cards read-only from `assets.zettel`.
+- **The fifth browser gate is deliberately present and RED:** `Table keyboard insertion places
+  the caret in its first cell without a second click`. The current Table builder returns only
+  the root carrier landing. This is unfinished work, not acceptance of a weaker caret behavior.
+
+The outstanding ruling is still required before implementing first-cell restoration. Proposed
+minimal amendment to the pure builder result:
+
+```ts
+{ ops, select, focus?: { island: PositionId; slot: string } }
+```
+
+`select` retains the existing root `Sel` contract. For Table, `focus` identifies its first cell;
+the shell locates that rendered cell and restores DOM focus/selection after the one root dispatch.
+This is presentation work only: no extra transaction, allocator, or modification of editor-owned
+content. The alternative remains an explicitly authorized path-aware core selection seam.
+Neither alternative has been implemented without a ruling.
+
+Literal screenshots were inspected and preserved in `/private/tmp/block-menu-evidence/`:
+`quiet-reading.png`, `caret-plus.png`, `open-menu.png`, `filtered-menu.png`, `table.png`,
+`details-closed.png`, `details-open.png`, light/dark specimen readings, specimen open/closed with
+minimap, and `narrow-menu-minimap.png`. The dark screenshot exposed action-label contrast; the
+board now specifies the action/ink mix (40% action, 60% dark ink), and scoped CSS applies it to
+labels and focus rings. Paper board `1D5-0` was also corrected to put the narrow minimap on the
+left, as shipped, with the + to the right of the caret inside the document lane.
+
+The original specimen has one heading. The existing minimap hides below four headings even when
+Details is long; its frame still publishes. The read-only scene preserves that fact and proves
+no writes. A separate scene adds four headings to an isolated copy through the CLI and verifies
+normal observer-driven geometry on disclosure. No special-case or minimap change was made here.
