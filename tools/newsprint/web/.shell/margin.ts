@@ -31,7 +31,7 @@ import { currentDocumentName } from "../documents.ts";
 import { matchingMentionSeats, menuPlacement, type MentionableSeat } from "../mention-menu.ts";
 import { decorateActiveAnchor, handleFromClassList, selectorFor, THREAD_ACTIVE_CLASS } from "../thread-class.ts";
 import { bindDismissible } from "./transient.js";
-import { renderMarginView, unmountMarginView, type MarginGroup } from "./margin/view.tsx";
+import { renderMarginView, unmountMarginView, type MarginGroup, type ComposerState } from "./margin/view.tsx";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
 type CommentCallback = (from: number, to: number) => void;
@@ -186,27 +186,6 @@ const make = <K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] => {
   const element = doc.createElement(tag);
   element.className = className;
-  return element;
-};
-
-const button = (doc: Document, className: string, label: string): HTMLButtonElement => {
-  const element = make(doc, "button", className);
-  element.type = "button";
-  element.textContent = label;
-  return element;
-};
-
-const textAction = (doc: Document, className: string, label: string): HTMLAnchorElement => {
-  const element = make(doc, "a", className);
-  element.setAttribute("role", "button");
-  element.tabIndex = 0;
-  element.textContent = label;
-  element.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      element.click();
-    }
-  });
   return element;
 };
 
@@ -553,6 +532,7 @@ const mountMargin = (
   const recordPath = route.replace(/\/+$/, "");
   const recordName = currentDocumentName(recordPath);
   const staff = primeMarginStaff(doc);
+  let countersNeedRefresh = false;
   const mentionMenus = new Set<() => void>();
   const stopStaff = staff.subscribe(() => {
     for (const repaint of [...mentionMenus]) repaint();
@@ -644,13 +624,18 @@ const mountMargin = (
     input: HTMLTextAreaElement,
     initialMentions: readonly PickedMention[],
     save: (value: string, mentions: readonly PickedMention[]) => void,
+    paintComposer: (state: ComposerState) => void,
+    submit: () => void,
   ): (() => void) => {
     const menuId = input.classList.contains("margin-compose-input")
       ? "margin-compose-mention-menu" : "margin-reply-mention-menu";
-    let active = 0;
+    let active = -1;
+    let mentionRange = "";
     let open = false;
     let visible: readonly MentionableSeat[] = [];
-    let grantNeeded: ReadonlySet<string> = new Set();
+    let options: ReturnType<typeof mentionOptions>;
+    let pendingGrants: readonly PickedMention[] = [];
+    let sending = false;
     let mentions = [...initialMentions];
     let previous = input.value;
     let menu: HTMLElement | null = null;
@@ -667,17 +652,46 @@ const mountMargin = (
       menu?.remove();
       menu = null;
       visible = [];
-      grantNeeded = new Set();
       input.setAttribute("aria-expanded", "false");
       input.removeAttribute("aria-controls");
       input.removeAttribute("aria-activedescendant");
     };
 
+    const paint = (): void => {
+      options = mentionOptions(editor.doc, staff.current(recordName), editor.agent);
+      pendingGrants = mentions.filter((mention) => options.grantNeeded.has(mention.seat));
+      paintComposer({ pendingGrants: [...new Set(pendingGrants.map((mention) => mention.seat))], sending });
+    };
+
+    const send = async (event: SubmitEvent): Promise<void> => {
+      event.preventDefault();
+      if (sending || input.value.trim() === "") return;
+      sending = true;
+      close();
+      paint();
+      try {
+        for (const grantee of new Set(pendingGrants.map((mention) => mention.seat))) {
+          await callMcpTool("zettel_grant", { record: recordName!, seat: editor.agent, grantee });
+          countersNeedRefresh = true;
+        }
+        if (countersNeedRefresh) {
+          await staff.refresh();
+          await observeRecordCounters(recordPath, editor.agent, alloc);
+          countersNeedRefresh = false;
+        }
+        if (input.isConnected) submit();
+      } catch (error) {
+        callbacks.onRefusal(messageOf(error));
+      } finally {
+        sending = false;
+        if (input.isConnected) paint();
+      }
+    };
+    form.addEventListener("submit", send);
+
     const render = (): void => {
       const found = activeMention(input);
       if (found === null) { close(); return; }
-      const options = mentionOptions(editor.doc, staff.current(recordName), editor.agent);
-      grantNeeded = options.grantNeeded;
       const matches = matchingMentionSeats(options.seats, found.query);
       visible = matches;
       menu?.remove();
@@ -694,7 +708,7 @@ const mountMargin = (
       menu.setAttribute("role", "listbox");
       menu.setAttribute("aria-label", "Mention a seat");
       matches.forEach((match, index) => {
-        const promise = grantNeeded.has(match.seat) ? "not yet granted on this document"
+        const promise = options.grantNeeded.has(match.seat) ? "not yet granted on this document"
           : match.present ? "answers in minutes" : "sees it next time they read";
         const option = make(doc, "div", "margin-mention-option");
         option.id = `${menuId}-option-${index}`;
@@ -714,7 +728,8 @@ const mountMargin = (
       menuDismissal ??= bindDismissible(input, close, () => input.focus());
       input.setAttribute("aria-expanded", "true");
       input.setAttribute("aria-controls", menuId);
-      input.setAttribute("aria-activedescendant", `${menuId}-option-${active}`);
+      if (active >= 0) input.setAttribute("aria-activedescendant", `${menuId}-option-${active}`);
+      else input.removeAttribute("aria-activedescendant");
 
       const field = input.getBoundingClientRect();
       const frame = form.getBoundingClientRect();
@@ -739,92 +754,47 @@ const mountMargin = (
       input.dispatchEvent(new Event("input", { bubbles: true }));
       mentions = [...mentions, { from: found.from, to: found.from + token.length, seat }];
       save(input.value, mentions);
+      paint();
       input.focus();
-    };
-
-    const confirmGrant = (
-      seat: string,
-      found: { readonly from: number; readonly to: number },
-    ): void => {
-      if (recordName === null || recordPath === "") return;
-      const snapshot = {
-        value: input.value,
-        start: input.selectionStart,
-        end: input.selectionEnd,
-        mentions: [...mentions],
-      };
-      close();
-      const card = make(doc, "section", "margin-card margin-grant-confirm");
-      card.setAttribute("role", "dialog");
-      card.setAttribute("aria-modal", "false");
-      const title = make(doc, "h2", "margin-grant-title");
-      title.id = `${menuId}-grant-title`;
-      title.textContent = `Grant ${seat} on this document?`;
-      card.setAttribute("aria-labelledby", title.id);
-      const body = make(doc, "p", "margin-grant-body");
-      body.textContent = `The grant is a signed act in this record, written under your seat. ${seat} can then read this document and answer here. You can revoke it later from the staff page.`;
-      const actions = make(doc, "div", "margin-form-actions");
-      const cancel = textAction(doc, "margin-cancel", "Cancel");
-      const confirm = button(doc, "margin-send", "Grant and summon");
-      const restore = (): void => {
-        card.remove();
-        input.value = snapshot.value;
-        input.setSelectionRange(snapshot.start, snapshot.end);
-        previous = snapshot.value;
-        mentions = [...snapshot.mentions];
-        save(snapshot.value, mentions);
-      };
-      const dismissal = bindDismissible(card, restore, () => input.focus());
-      cancel.addEventListener("click", dismissal.dismiss);
-      confirm.addEventListener("click", async () => {
-        confirm.disabled = true;
-        try {
-          await callMcpTool("zettel_grant", { record: recordName, seat: editor.agent, grantee: seat });
-          await staff.refresh();
-          await observeRecordCounters(recordPath, editor.agent, alloc);
-          dismissal.destroy();
-          card.remove();
-          input.value = snapshot.value;
-          previous = snapshot.value;
-          mentions = [...snapshot.mentions];
-          insertMention(seat, found);
-          form.requestSubmit();
-        } catch (error) {
-          callbacks.onRefusal(messageOf(error));
-        } finally {
-          confirm.disabled = false;
-          if (card.isConnected) confirm.focus();
-        }
-      });
-      actions.append(cancel, confirm);
-      card.append(title, body, actions);
-      form.append(card);
-      confirm.focus();
     };
 
     const choose = (seat: string): void => {
       const found = activeMention(input);
       if (found === null) return;
-      if (grantNeeded.has(seat)) confirmGrant(seat, found);
-      else insertMention(seat, found);
+      insertMention(seat, found);
     };
 
     const refresh = (): void => {
-      if (activeMention(input) === null) { close(); return; }
-      active = 0;
+      const found = activeMention(input);
+      mentionRange = `${found?.from}:${found?.to}`;
+      if (found === null) { close(); return; }
+      active = found.query === "" ? -1 : 0;
       open = true;
       render();
     };
-    const repaintMenu = (): void => { if (open && input.isConnected) render(); };
+    const refreshAtCaret = (): void => {
+      if (!open) return;
+      const found = activeMention(input);
+      if (`${found?.from}:${found?.to}` !== mentionRange) refresh();
+    };
+    input.addEventListener("selectionchange", refreshAtCaret);
+    const repaintMenu = (): void => {
+      if (!input.isConnected) return;
+      paint();
+      if (open) render();
+    };
+    paint();
     mentionMenus.add(repaintMenu);
 
     input.addEventListener("input", () => {
       mentions = [...shiftedMentions(previous, input.value, mentions)];
       previous = input.value;
       save(input.value, mentions);
+      paint();
       refresh();
     });
     input.addEventListener("keydown", (event) => {
+      refreshAtCaret();
       if (!open) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -832,7 +802,8 @@ const mountMargin = (
         menuDismissal?.dismiss();
       } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && visible.length > 0) {
         event.preventDefault();
-        active = (active + (event.key === "ArrowDown" ? 1 : visible.length - 1)) % visible.length;
+        active = active < 0 ? (event.key === "ArrowDown" ? 0 : visible.length - 1)
+          : (active + (event.key === "ArrowDown" ? 1 : visible.length - 1)) % visible.length;
         render();
       } else if ((event.key === "Enter" || event.key === "Tab") && visible[active] !== undefined) {
         event.preventDefault();
@@ -845,6 +816,7 @@ const mountMargin = (
     return () => {
       close();
       mentionMenus.delete(repaintMenu);
+      form.removeEventListener("submit", send);
     };
   };
 
@@ -940,6 +912,7 @@ const mountMargin = (
     cancel: HTMLAnchorElement,
     kind: "compose" | "reply",
     handle: string | null,
+    paintComposer: (state: ComposerState) => void,
   ): (() => void) => {
     const reply = kind === "reply" ? handle! : null;
     input.value = reply === null ? state.composeDraft : state.replyDrafts.get(reply) ?? "";
@@ -956,6 +929,8 @@ const mountMargin = (
           state.replyMentions.set(reply, mentions);
         }
       },
+      paintComposer,
+      () => { if (reply === null) submitCompose(); else submitReply(reply); },
     );
     const dismissal = bindDismissible(form, () => {
       if (reply === null) state.composeOpen = false;
@@ -1022,9 +997,7 @@ const mountMargin = (
     isQuestion: (thread, reply) => questionCardOf(thread, reply) !== null,
     attachComposer,
     onComposeOpen: () => { state.composeOpen = true; nextFocus = "compose"; paint(); },
-    onComposeSubmit: submitCompose,
     onReplyOpen: (handle) => { state.replyOpen = handle; nextFocus = "reply"; paint(); },
-    onReplySubmit: submitReply,
     onThread: (thread, inFooter) => animateMarginChange(marginHost, () => {
       state.footerOpen ||= inFooter;
       const closing = state.openThread === thread.handle;
@@ -1244,7 +1217,10 @@ const mountMargin = (
     claims(files) { claimFiles = files; paint(); },
   };
 
-  const unsubscribe = editor.subscribe(paint);
+  const unsubscribe = editor.subscribe(() => {
+    paint();
+    for (const repaint of [...mentionMenus]) repaint();
+  });
   liveMargin = api;
   paint();
   return {
