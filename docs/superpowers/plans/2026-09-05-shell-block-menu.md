@@ -30,7 +30,7 @@ pure module, `packages/editor/src/block-insertion.ts`, exported from `index.ts`:
 
 ```ts
 insertionSiteAt(doc, sel): InsertionSite | null
-blockInsertionOps(doc, alloc, kind: "table" | "details", site): { ops, select } | null
+blockInsertionOps(doc, alloc, kind: "table" | "details", site): { ops, select, focus?: { island: string; slot: string } } | null
 ```
 
 The oracle accepts only a collapsed selection in an empty leaf, resolves its host, parent and
@@ -51,12 +51,15 @@ Table/Details call the builder then one `editor.dispatchRoot(ops, { select })`. 
 use existing commands, with `inputRuleOps` for Numbered list. The session's supplied allocator
 is shared with the mount; there is no fallback or second allocator.
 
-**Selection seam found during the pinned read:** `Sel` in `view-dom/src/mount.ts` has only
-`lo`, `hi`, and `backward`; root dispatch clamps them to the root doc and calls the root binding's
-`writeSelection`. It cannot select a first-cell slot. A narrow follow-up ruling is requested:
-prefer a builder-returned cell focus target consumed by the shell after the single root commit,
-or explicitly widen the fence for path-aware selection. No `editor.ts`/`mount.ts` change is
-permitted without that ruling. Other implementation work can proceed independently.
+**Approved focus contract (pins 5–7):** the pure builder may return
+`focus?: { island: string; slot: string }` for Table, with the complete published
+`data-z-table-cell` value in `slot`; Details returns no focus target. `dispatchRoot` is
+root-addressed, so required `select` remains the carrier caret as fallback; slot carets are
+resolved by their published handle. After the single dispatch renders, the shell queries only
+its mount root, focuses the matching cell with `preventScroll`, and collapses a range at its
+start. A missing cell gets exactly one animation-frame retry, then stops silently: insertion
+succeeded, so missing courtesy focus is neither a refusal nor another write. Teardown cancels
+the retry. Tests assert first-cell typing and one transaction on the wire, focus included.
 
 `/` is chrome, not a core reservation. Bind capture keydown on the mount root, never `document`.
 Consume only unmodified slash with no active composition and a live non-null `insertionSiteAt`.
@@ -112,7 +115,7 @@ in the new production module. Existing read-only cards remain evidence for the n
    document lane at narrow widths, after scrolling, and beside the minimap/margin.
 4. Commit Table/Details through the builder and `dispatchRoot`, sharing the session
    allocator and existing `onCommit` scheduler. No `Client.edit`, direct POST, `postAndApply`, or
-   manual DOM write. A successful insertion is one undo unit. Forward refusal reasons to
+   content DOM write; the approved cell-handle query and courtesy focus are presentation only. A successful insertion is one undo unit. Forward refusal reasons to
    `callbacks.onRefusal`; refusal does not close or reset the menu.
 5. Reuse `.shell/transient.js`'s `bindDismissible`. Escape consumes exactly this layer; Cancel
    and light-dismiss use the same close/focus path. Restore the caret's originating block and
@@ -133,7 +136,9 @@ Pure builder tests live in `packages/editor/src/block-insertion.test.ts`; shell 
   range, blur, IME, read-only card, unsupported nested location, and stale/deleted anchor negative.
   Gate both pointer and slash openings, including ordinary slash text and unchanged Enter editing.
 - Vocabulary: assert every approved entry. A source gate on the new production module rejects
-  any Question symbol, model op primitives, `writes.ts`, and the legacy menu import; a live old-card fixture has no
+  any Question symbol, model op primitives, `writes.ts`, and the legacy menu import. The explicit
+  DOM allow-list includes block geometry/selection and scoped published-cell lookup plus focus
+  (pins 5–6), never op construction or content mutation; a live old-card fixture has no
   Question creation/editing entry. Rendering old cards remains read-only.
 - Writes: choose Table and Details by pointer and keyboard; verify durable shape, editable table
   cells, Details summary/body, the single door/`dispatchRoot` call, one commit/undo unit, correct
@@ -174,30 +179,15 @@ Verification so far:
 - Newsprint typecheck and both shell/legacy builds pass.
 - Four dedicated browser scenes pass: keyboard and dismissal; Table/Details persistence and
   dress; read-only specimen and narrow minimap geometry; old cards read-only from `assets.zettel`.
-- **The fifth browser gate is deliberately present and RED:** `Table keyboard insertion places
-  the caret in its first cell without a second click`. The current Table builder returns only
-  the root carrier landing. This is unfinished work, not acceptance of a weaker caret behavior.
+- The fifth browser gate checks immediate first-cell keyboard focus. Pins 5–7 authorize its
+  implementation through the pure address and scoped courtesy focus above; final receipts follow.
 
-The outstanding ruling is still required before implementing first-cell restoration. Proposed
-minimal amendment to the pure builder result:
-
-```ts
-{ ops, select, focus?: { island: PositionId; slot: string } }
-```
-
-`select` retains the existing root `Sel` contract. For Table, `focus` identifies its first cell;
-the shell locates that rendered cell and restores DOM focus/selection after the one root dispatch.
-This is presentation work only: no extra transaction, allocator, or modification of editor-owned
-content. The alternative remains an explicitly authorized path-aware core selection seam.
-Neither alternative has been implemented without a ruling.
-
-Literal screenshots were inspected and preserved in `/private/tmp/block-menu-evidence/`:
-`quiet-reading.png`, `caret-plus.png`, `open-menu.png`, `filtered-menu.png`, `table.png`,
-`details-closed.png`, `details-open.png`, light/dark specimen readings, specimen open/closed with
-minimap, and `narrow-menu-minimap.png`. The dark screenshot exposed action-label contrast; the
-board now specifies the action/ink mix (40% action, 60% dark ink), and scoped CSS applies it to
-labels and focus rings. Paper board `1D5-0` was also corrected to put the narrow minimap on the
-left, as shipped, with the + to the right of the caret inside the document lane.
+Literal running-shell screenshots will be refreshed under the repository root at
+`_to_delete/block-menu-evidence/`, unstaged and never committed, including the state immediately
+after choosing Table with the first-cell caret visible. Compare the menu with board `1D5-0`
+node measurements. Earlier evidence exposed dark action-label contrast; scoped CSS now uses
+the board's mix of 40% action and 60% ink. The board places the narrow minimap on the left,
+with the + to the right of the caret inside the document lane.
 
 The original specimen has one heading. The existing minimap hides below four headings even when
 Details is long; its frame still publishes. The read-only scene preserves that fact and proves
