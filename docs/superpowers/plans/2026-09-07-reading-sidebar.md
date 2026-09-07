@@ -467,8 +467,11 @@ test("a row per heading, at its nesting, with the ordinal when there is one", ()
   expect(rows).toHaveLength(2);
   expect(rows[0]!.dataset["level"]).toBe("1");
   expect(rows[1]!.dataset["level"]).toBe("2");
-  expect(rows[0]!.textContent).toContain("The Margin");
-  expect(rows[1]!.textContent).toContain("The one house rule");
+  // WHOLE STRING, not toContain: a substring check against the title alone passes whether the
+  // ordinal renders as "§01", is dropped entirely, or is unpadded — which is every way this can
+  // go wrong. The second line pins that an entry with no ordinal grows no stray prefix.
+  expect(rows[0]!.textContent).toBe("§01 The Margin");
+  expect(rows[1]!.textContent).toBe("The one house rule");
 });
 
 // THE RULING. The derivation carries `threads` and `waiting`; the Outline renders neither.
@@ -478,6 +481,16 @@ test("a section with threads and waiting renders no dot and no count", () => {
   expect(host.querySelectorAll(".zoom-doc-dot, .zoom-outline-dot")).toHaveLength(0);
   expect(host.textContent).not.toMatch(/\b7\b/);
   expect(host.textContent).not.toMatch(/waiting|owed|open, not yours/i);
+});
+
+test("the ordinal pads to two digits and does not truncate past nine", () => {
+  const host = document.createElement("div");
+  renderOutline(host, [
+    entry({ key: "a", title: "First", ordinal: 1 }),
+    entry({ key: "j", title: "Tenth", ordinal: 10 }),
+  ], null, () => {});
+  const rows = [...host.querySelectorAll<HTMLElement>(".zoom-outline-row")];
+  expect(rows.map((r) => r.textContent)).toEqual(["§01 First", "§10 Tenth"]);
 });
 
 test("the current section is marked by weight, not by a second hue", () => {
