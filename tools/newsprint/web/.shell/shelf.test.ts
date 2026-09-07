@@ -53,10 +53,10 @@ const network = (posts: { url: string; body: string }[] = []): typeof fetch => v
     unreadable: [],
   });
   if (url.pathname === "/.shelf/state") return json({ states: [
-    { record: "notes/current", waiting: false, reason: { rule: "here", seats: ["cc/shelf"] } },
-    { record: "notes/owed", waiting: true, reason: { rule: "owed", count: 2, counterpart: "advisor/one", others: 0 } },
-    { record: "notes/fallback", waiting: false, reason: { rule: "silent" } },
-    { record: "notes/empty", waiting: false, reason: { rule: "silent" } },
+    { record: "notes/current", waiting: false, owed: null, reason: { rule: "here", seats: ["cc/shelf"] } },
+    { record: "notes/owed", waiting: true, owed: { count: 2, counterpart: "advisor/one" }, reason: { rule: "owed", count: 2, counterpart: "advisor/one", others: 0 } },
+    { record: "notes/fallback", waiting: false, owed: null, reason: { rule: "silent" } },
+    { record: "notes/empty", waiting: false, owed: null, reason: { rule: "silent" } },
   ] });
   return json({ error: "missing" }, 404);
 }) as typeof fetch;
@@ -78,7 +78,7 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   style.textContent = readFileSync(resolve(dir, "shelf.css"), "utf8");
   document.head.append(style);
   const dialog = await open();
-  let waitingCount = -1;
+  let waitingCount: number | null = -1;
   mounted!.onWaiting((count) => { waitingCount = count; });
 
   expect(trigger.getAttribute("href")).toBe("/");
@@ -87,7 +87,8 @@ test("the menu opens one native shelf, titles win, and waiting copy has one phra
   expect(dialog.open).toBe(true);
   expect(document.querySelectorAll("dialog#shelf")).toHaveLength(1);
   expect(dialog.querySelector(".shelf-waiting")?.textContent).toContain("1 waiting on you");
-  expect(dialog.querySelector(".shelf-waiting summary")?.getAttribute("aria-label")).toBe(`${waitingCount} waiting on you`);
+  expect(waitingCount).toBe(2);
+  expect(dialog.querySelector(".shelf-waiting summary")?.getAttribute("aria-label")).toBe("1 waiting on you");
   expect(dialog.querySelector('[data-record="notes/owed"]')?.textContent).toContain("2 waiting on you");
   expect(dialog.querySelector('[data-record="notes/owed"]')?.getAttribute("aria-label")).toContain("2 waiting on you");
   expect(dialog.querySelector('[data-record="notes/owed"]')?.getAttribute("title")).toContain("2 waiting on you");
@@ -228,7 +229,7 @@ test("one page-lifetime read survives close, paints before revalidation, and sha
       { name: "notes/current", title, path: "/tmp/current.zettel", root: "/tmp", seat: null, active: null },
     ]), { status: 200, headers: { "content-type": "application/json", etag: '"shelf"' } });
     if (path === "/.shelf/arrangement") return json({ groups: [], unreadable: [] });
-    return json({ states: [{ record: "notes/current", waiting: false, reason: { rule: "silent" } }] });
+    return json({ states: [{ record: "notes/current", waiting: false, owed: null, reason: { rule: "silent" } }] });
   };
   const doFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
@@ -259,6 +260,8 @@ test("one page-lifetime read survives close, paints before revalidation, and sha
   expect(remembered?.textContent).toBe("Remembered title");
   expect(Object.fromEntries(calls)).toEqual({ "/": 2, "/.shelf/arrangement": 1, "/.shelf/state": 1 });
   pending.get("/:1")!(new Response(null, { status: 304, headers: { etag: '"shelf"' } }));
+  await vi.waitFor(() => expect(pending.has("/.shelf/state:1")).toBe(true));
+  pending.get("/.shelf/state:1")!(reply("/.shelf/state", ""));
   await mounted.refresh();
   expect(document.querySelector(".shelf-record-title")).toBe(remembered);
 });
@@ -346,4 +349,32 @@ test("the shelf stylesheet uses only the existing semantic tokens", () => {
   expect(source).toContain('import "./shelf.css"');
   expect(source).not.toMatch(/needs you|awaits you/i);
   expect(main.match(/mountShelf\(\)/g)).toHaveLength(1);
+});
+
+
+test("top-bar debt survives presence and index 304; a failed debt read is unknown", async () => {
+  const fallback = network();
+  let reads = 0;
+  let stateReads = 0;
+  const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/" && reads++ > 0) return new Response(null, { status: 304 });
+    if (path === "/.shelf/state") {
+      if (stateReads++ === 2) return json({ error: "offline" }, 503);
+      return json({ states: [
+        { record: "notes/current", waiting: false, reason: { rule: "here", seats: ["cc/reader"] }, owed: { count: 3, counterpart: "advisor/one" } },
+        { record: "outside-index", waiting: true, reason: { rule: "owed", count: stateReads, counterpart: "advisor/two", others: 0 }, owed: { count: stateReads, counterpart: "advisor/two" } },
+      ] });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  const dialog = await open(doFetch);
+  let count: number | null = -1;
+  mounted!.onWaiting((n) => { count = n; });
+  expect(count).toBe(4);
+  expect(dialog.querySelector(".shelf-waiting")).toBeNull();
+  await mounted!.refresh();
+  expect(count).toBe(5);
+  await mounted!.refresh();
+  expect(count).toBeNull();
 });

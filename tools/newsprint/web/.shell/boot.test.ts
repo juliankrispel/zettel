@@ -194,7 +194,7 @@ test("cold boot paints the route's record name while its only blocking read is s
 
 test("a later shelf reading supplies path and decorations, while arrivals invalidate that same reading", async () => {
   let publish: ((index: IndexAnswer) => void) | undefined;
-  let publishWaiting: ((count: number) => void) | undefined;
+  let publishWaiting: ((count: number | null) => void) | undefined;
   const invalidate = vi.fn();
   const openWaiting = vi.fn();
   const refreshShelf = vi.fn(async () => {});
@@ -240,6 +240,11 @@ test("a later shelf reading supplies path and decorations, while arrivals invali
   expect(obligations.hidden).toBe(true);
   expect(obligations.childElementCount).toBe(0);
   expect(obligations.title).toBe("Nothing waiting on you");
+
+  publishWaiting!(null);
+  expect(obligations.hidden).toBe(false);
+  expect(obligations.querySelector("button")?.title).toBe("Colophon isn't reachable");
+  expect(obligations.textContent).toBe("●Colophon isn't reachable");
 
   stream.emit("mention");
   await vi.waitFor(() => expect(invalidate).toHaveBeenCalledOnce());

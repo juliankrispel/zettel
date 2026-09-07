@@ -180,8 +180,9 @@ export const bootShell = async (
     button.className = "masthead-obligations";
     button.type = "button";
     button.title = waitingSentence(count);
-    button.setAttribute("aria-label", `Open ${count} waiting on you in Documents`);
-    button.innerHTML = `<span aria-hidden="true">●</span><span>${count} waiting on you</span>`;
+    button.setAttribute("aria-label", count === null ? "Open Documents — Colophon isn't reachable" : `Open ${count} waiting on you in Documents`);
+    button.innerHTML = '<span aria-hidden="true">●</span><span></span>';
+    button.lastElementChild!.textContent = waitingSentence(count);
     button.addEventListener("click", () => opts.shelf?.openWaiting());
     obligations.append(button);
   }) ?? (() => {});

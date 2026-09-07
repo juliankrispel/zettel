@@ -151,3 +151,14 @@ it("the desktop and top-bar waiting sentences exclude news", async () => {
   expect(waitingSentence(0)).toBe("Nothing waiting on you");
   expect(waitingSentence(null)).toBe("Colophon isn't reachable");
 });
+
+
+it("counts only the independent owed field and refuses absent or malformed debt", async () => {
+  const { owedCount } = await import("./shelf-state.ts");
+  const state = { record: "a", waiting: false, reason: { rule: "here" as const, seats: ["reader"] } };
+  expect(owedCount({ states: [{ ...state, owed: { count: 3, counterpart: "advisor/one" } }, { ...state, record: "b", owed: { count: 2, counterpart: "advisor/two" } }] })).toBe(5);
+  expect(owedCount({ states: [{ ...state, owed: null }] })).toBe(0);
+  expect(owedCount({ states: [state] })).toBeNull();
+  expect(owedCount({ states: [{ ...state, owed: { count: -1, counterpart: "advisor/one" } }] })).toBeNull();
+  expect(owedCount({ states: [], error: "offline" })).toBeNull();
+});

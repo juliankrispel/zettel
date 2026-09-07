@@ -10,6 +10,12 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.86.3
+
+- The top bar counts owed turns across the shelf, including records with someone present, to
+  agree with the tray. Revalidation reads debt even when the document index is unchanged;
+  a failed state read says “Colophon isn't reachable” instead of reporting zero.
+
 ## 0.86.2
 
 - The identity door reports the running host's version and stored global seat. Shelf state also

@@ -22,6 +22,7 @@ export interface ShelfState {
   readonly record: string;
   readonly waiting: boolean;
   readonly reason: ShelfStateReason;
+  readonly owed?: { readonly count: number; readonly counterpart: string } | null;
 }
 
 const UNKNOWN = "The shelf's state is unknown, not empty.";
@@ -167,3 +168,18 @@ export const stateSentence = (reason: ShelfStateReason, viewer: string): string 
 export const waitingSentence = (count: number | null): string =>
   count === null ? "Colophon isn't reachable"
     : count > 0 ? `${count} waiting on you` : "Nothing waiting on you";
+
+/** Same wire debt as the tray: all reported records, independent of band/presence. */
+export const owedCount = (read: { states: readonly ShelfState[]; error?: string }): number | null => {
+  if (read.error !== undefined) return null;
+  let count = 0;
+  for (const state of read.states) {
+    if (state.owed === null) continue;
+    const owed = state.owed;
+    if (owed === undefined || !Number.isSafeInteger(owed.count) || owed.count <= 0
+      || typeof owed.counterpart !== "string" || owed.counterpart.trim() === "") return null;
+    count += owed.count;
+    if (!Number.isSafeInteger(count)) return null;
+  }
+  return count;
+};

@@ -1,6 +1,6 @@
 import "./shelf.css";
 import { currentDocumentName, fetchArrangement, type ArrangedGroup } from "../documents.ts";
-import { fetchShelfState, stateSentence, type ShelfState } from "../shelf-state.ts";
+import { fetchShelfState, owedCount, stateSentence, type ShelfState } from "../shelf-state.ts";
 import { bindDismissible } from "./transient.js";
 
 export interface ShelfDocument {
@@ -20,7 +20,7 @@ export interface IndexAnswer {
 export interface ShelfMount {
   currentIndex(): IndexAnswer | null;
   onIndex(listener: (index: IndexAnswer) => void): () => void;
-  onWaiting(listener: (count: number) => void): () => void;
+  onWaiting(listener: (count: number | null) => void): () => void;
   openWaiting(): void;
   refresh(): Promise<void>;
   invalidate(): void;
@@ -175,7 +175,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
   let reading: Promise<void> | null = null;
   let lastJson = "";
   const indexListeners = new Set<(index: IndexAnswer) => void>();
-  const waitingListeners = new Set<(count: number) => void>();
+  const waitingListeners = new Set<(count: number | null) => void>();
   let last: {
     readonly index: IndexAnswer;
     readonly indexError?: string;
@@ -357,7 +357,8 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
           fetchShelfState(url.origin, viewer, doFetch),
         ] as const)
       : fetchIndex(url.origin, doFetch, etag).then(async (read) => {
-          if (read.kind !== "changed") return [read, previous.arrangement, previous.state] as const;
+          // Index ETags say nothing about conversation debt or presence.
+          if (read.kind !== "changed") return [read, previous.arrangement, await fetchShelfState(url.origin, viewer, doFetch)] as const;
           const [arrangement, state] = await Promise.all([
             fetchArrangement(url.origin, doFetch),
             fetchShelfState(url.origin, viewer, doFetch),
@@ -380,7 +381,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
       last = next;
       lastJson = json;
       if (indexChanged) for (const listener of indexListeners) listener(index);
-      for (const listener of waitingListeners) listener(waiting.length);
+      for (const listener of waitingListeners) listener(owedCount(state));
       if (dialog.open) render();
     }).finally(() => {
       reading = null;
@@ -497,7 +498,7 @@ export const mountShelf = (options: ShelfOptions = {}): ShelfMount | null => {
     },
     onWaiting(listener) {
       waitingListeners.add(listener);
-      if (last !== null) listener(last.waiting.length);
+      if (last !== null) listener(owedCount(last.state));
       return () => waitingListeners.delete(listener);
     },
     openWaiting() {
