@@ -4,7 +4,6 @@
 // NO STATE SENTENCES. zoom-shell §9 retires them; `shelf-state.ts` is reused for its counts and
 // its `stateSentence` is never called.
 
-import type { ShelfDocument } from "../../documents.ts";
 import type { ShelfState } from "../../shelf-state.ts";
 
 export interface DocumentRow {
@@ -18,9 +17,13 @@ export interface DocumentRow {
  * `current` is PASSED IN, never derived from `location.pathname` here: this page is served at
  * `/<record>/zoom/`, and `currentDocumentName` would read that as the record `"<record>/zoom"` --
  * the same misreading that made Z1's boot fetch `/<record>/zoom/doc` and 404.
+ *
+ * Uses a structural type for `docs` rather than a named `ShelfDocument` type, because this tree
+ * has two `ShelfDocument` types: `documents.ts` omits `title`, but the server payload includes it.
+ * This parameter accepts both structural variants, keeping the code flexible to API evolution.
  */
 export const documentRows = (
-  docs: readonly ShelfDocument[],
+  docs: readonly { readonly name: string; readonly title?: string }[],
   states: readonly ShelfState[],
   current: string | null,
 ): readonly DocumentRow[] => {

@@ -27,6 +27,19 @@ test("a record with waiting state gets exactly one dot; others get none", () => 
   expect(rows.find((r) => r.name === "insulin")!.owed).toBe(false);
 });
 
+test("a record with a reason but not waiting gets no dot", () => {
+  const rows = documentRows(
+    [doc("margin"), doc("insulin")],
+    [
+      { record: "margin", waiting: false, reason: { rule: "quiet" } as never },
+      { record: "insulin", waiting: true, reason: { rule: "owed", count: 1 } as never },
+    ],
+    null,
+  );
+  expect(rows.find((r) => r.name === "margin")!.owed, "reason present but not waiting").toBe(false);
+  expect(rows.find((r) => r.name === "insulin")!.owed).toBe(true);
+});
+
 test("a state for a record that is not listed is ignored, not rendered", () => {
   const rows = documentRows([doc("margin")], [{ record: "ghost", waiting: true, reason: { rule: "owed", count: 1 } as never }], "margin");
   expect(rows).toHaveLength(1);
