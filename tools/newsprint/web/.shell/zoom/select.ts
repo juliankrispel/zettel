@@ -34,15 +34,20 @@ export interface SelectionFloatOptions {
  * - a collapsed caret is not a selection -- there is nothing to embolden or ask about;
  * - a selection outside the editor belongs to some other surface;
  * - a read-only host takes no edits, so offering them lies about what will happen;
- * - mid-composition the text is not settled, and an IME's own UI is already on screen.
+ * - mid-composition the text is not settled, and an IME's own UI is already on screen;
+ * - and the passage must be ON SCREEN, with a box to point at. A selection SURVIVES the text
+ *   being hidden -- `hidden` neither collapses it nor clears `isContentEditable` -- so without
+ *   this clause, zooming away from the document leaves the float behind, parked in the viewport
+ *   corner where `placeToolbar` clamps a 0x0 rect, floating over a page it has nothing to do with.
  */
 export const floatShouldShow = (state: {
   readonly collapsed: boolean;
   readonly insideEditor: boolean;
   readonly editable: boolean;
   readonly composing: boolean;
+  readonly measurable: boolean;
 }): boolean =>
-  !state.collapsed && state.insideEditor && state.editable && !state.composing;
+  !state.collapsed && state.insideEditor && state.editable && !state.composing && state.measurable;
 
 const inside = (host: HTMLElement, node: Node | null): boolean => {
   const element = node instanceof Element ? node : node?.parentElement ?? null;
@@ -126,6 +131,12 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
       const opened = buildComment(editor.doc, editor.agent, opts.alloc, at.from, at.to);
       editor.dispatchRoot(opened.txn.ops);
       opts.onRefusal();
+      // CLEAR THE SELECTION, THEN HIDE. `dispatchRoot` re-renders the editor, which fires
+      // `selectionchange` on a task of its own -- after this handler returns, and possibly before
+      // the new level has hidden the text. A stale non-collapsed selection would re-open the float
+      // in that gap. Collapsing it first makes that re-entry harmless whenever it lands, which is
+      // the order `floating-toolbar.tsx` uses after it opens a comment.
+      win.getSelection()?.removeAllRanges();
       hide();
       opts.openConversation(opened.handle);
     } catch (error) {
@@ -139,22 +150,24 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     const composing = editor?.isComposing() === true;
     const collapsed = selection === null || selection.rangeCount === 0 || selection.isCollapsed;
     const live = collapsed ? null : selection.getRangeAt(0);
+    // Measured from the live Range every time rather than cached: the text can reflow under the
+    // float (a peer's edit arriving, a resize) and a stale rect points at where the passage used
+    // to be. A range with no box is also the signal that the text is gone or hidden -- the same
+    // test `floating-toolbar.tsx`'s `liveAnchor` makes before it hides.
+    const rect = live?.getBoundingClientRect();
     if (!floatShouldShow({
       collapsed,
       insideEditor: live !== null && inside(editorHost, live.commonAncestorContainer),
       editable: editorHost.isContentEditable,
       composing,
+      measurable: !editorHost.hidden && rect !== undefined && (rect.width > 0 || rect.height > 0),
     })) {
       hide();
       return;
     }
     range = live!.cloneRange();
     bar.hidden = false;
-    // Measured from the live Range every time rather than a cached rect: the text can reflow
-    // under the float (a peer's edit arriving, a window resize) and a stale rect points at where
-    // the passage used to be.
-    const rect = range.getBoundingClientRect();
-    const placement = placeToolbar(rect, bar.getBoundingClientRect(), {
+    const placement = placeToolbar(rect!, bar.getBoundingClientRect(), {
       width: win.innerWidth || 1024,
       height: win.innerHeight || 768,
     });
@@ -171,6 +184,15 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
    * editor and would never see a bubbling Escape. So it listens on the document, exactly as the
    * classic floating toolbar does -- and marks the event handled with preventDefault(), which is
    * the signal the level router bails on. Innermost-first is preserved; only the mechanism differs.
+   *
+   * IN THE CAPTURE PHASE, AND THAT IS LOAD-BEARING. Two listeners on the same target fire in
+   * REGISTRATION order, and the router registers first -- it is set up at module load, while this
+   * float is built later, when the editor mounts. In the bubble phase the router would therefore
+   * see `defaultPrevented: false` and climb a level before this handler ever ran, closing the
+   * float AND changing the level on one keypress, which is precisely what W9 forbids. Capture runs
+   * before every bubble listener on the same target no matter who registered first, so ordering
+   * stops depending on construction order. At Level 0 the defect is invisible -- `up()` returns
+   * false there anyway -- so it would have surfaced first in Z2, on a level with a composer.
    */
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -187,7 +209,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
   };
 
   page.addEventListener("selectionchange", onSelectionChange);
-  page.addEventListener("keydown", onKeyDown);
+  page.addEventListener("keydown", onKeyDown, true);
   page.addEventListener("pointerdown", onPointerDown, true);
   editorHost.addEventListener("compositionstart", place);
   editorHost.addEventListener("compositionend", place);
@@ -199,7 +221,7 @@ export const mountSelectionFloat = (opts: SelectionFloatOptions): SelectionFloat
     isOpen: () => !bar.hidden,
     destroy: () => {
       page.removeEventListener("selectionchange", onSelectionChange);
-      page.removeEventListener("keydown", onKeyDown);
+      page.removeEventListener("keydown", onKeyDown, true);
       page.removeEventListener("pointerdown", onPointerDown, true);
       editorHost.removeEventListener("compositionstart", place);
       editorHost.removeEventListener("compositionend", place);

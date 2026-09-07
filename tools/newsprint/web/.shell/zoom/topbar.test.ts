@@ -127,13 +127,16 @@ test("Degraded is the only connection word, and only in that state", () => {
  * its own row so a regression names which one broke.
  */
 test("the float shows only for a real selection in an editable, settled editor", () => {
-  const ok = { collapsed: false, insideEditor: true, editable: true, composing: false };
+  const ok = { collapsed: false, insideEditor: true, editable: true, composing: false, measurable: true };
   expect(floatShouldShow(ok)).toBe(true);
 
   expect(floatShouldShow({ ...ok, collapsed: true }), "a caret is not a selection").toBe(false);
   expect(floatShouldShow({ ...ok, insideEditor: false }), "another surface's selection").toBe(false);
-  expect(floatShouldShow({ ...ok, editable: false }), "a read-only card takes no edits").toBe(false);
+  expect(floatShouldShow({ ...ok, editable: false }), "a read-only host takes no edits").toBe(false);
   expect(floatShouldShow({ ...ok, composing: true }), "mid-IME the text is not settled").toBe(false);
+  // The clause that keeps the float from surviving a zoom: a selection outlives the text being
+  // hidden, so "still selected" is not the same question as "still on screen".
+  expect(floatShouldShow({ ...ok, measurable: false }), "the passage is not on screen").toBe(false);
 });
 
 test("the top bar leaves nothing behind when destroyed", () => {
