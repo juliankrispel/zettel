@@ -26,6 +26,12 @@ import { installThemeControl } from "../../theme.ts";
 import { initialOf } from "../../mention-menu.ts";
 
 export interface Sidebar {
+  /**
+   * Repaint the ACTIVE view from current data -- not both. The inactive view has nothing that
+   * can go stale: the outline is derived synchronously from the live editor at paint time
+   * (never cached), and the documents list is re-fetched on its own next activation, so there is
+   * no snapshot sitting in an inactive tab for this call to refresh.
+   */
   render(): void;
   setRecord(name: string | null): void;
   setEditor(host: HTMLElement | null): void;
@@ -93,7 +99,15 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   const foot = el("footer", "zoom-sidebar-foot");
 
-  const themeHost = el("div");
+  // ADOPTED, NOT CREATED. `bootShell` mounts the real theme controller into the page's own
+  // #theme-control-host (boot.ts:224) with a non-null assertion, so that element must keep
+  // existing and must stay unique -- creating a second one here would leave two elements
+  // sharing one id and two live controllers both driving `newsprint:theme`. `append()` MOVES a
+  // node rather than copying it, so relocating it into the foot keeps the controller bootShell
+  // already installed working from its new home. The `??` fallback only fires when the page
+  // never had one -- this module's own unit test builds its DOM without it, and adoption must
+  // degrade to creation there rather than throwing.
+  const themeHost = doc.getElementById("theme-control-host") ?? el("div");
   themeHost.id = "theme-control-host";
 
   const seatEl = el("span", "zoom-seat");

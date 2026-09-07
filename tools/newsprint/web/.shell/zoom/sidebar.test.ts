@@ -120,3 +120,43 @@ test("destroy leaves nothing behind", () => {
   bar.destroy();
   expect(host.childElementCount).toBe(0);
 });
+
+// FINDING 1 (fix round 1). `bootShell` mounts the real theme controller into the page's OWN
+// `#theme-control-host` with a non-null assertion (boot.ts:224) -- creating a second element
+// with that id here would leave two nodes sharing one id and two live controllers both driving
+// `newsprint:theme`. The fixture seeds one already present in the body (outside `#s`, as the
+// real page has it under `#zoom-page` rather than inside the sidebar) so a regression that goes
+// back to creating a fresh one cannot hide.
+test("adopts the page's existing theme-control-host rather than creating a second one", () => {
+  document.body.innerHTML = `<button id="t"></button><aside id="s"></aside><div id="theme-control-host"></div>`;
+  const net = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/")) return new Response(JSON.stringify({ docs: [] }), { status: 200 });
+    return new Response(JSON.stringify({ states: [] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const bar = mountSidebar({
+    host: document.getElementById("s")!,
+    toggle: document.getElementById("t") as HTMLButtonElement,
+    seat: "julian", origin: "https://x.test", win: window,
+    openRecord: () => {}, fetch: net,
+  });
+  bars.push(bar);
+  expect(document.querySelectorAll("#theme-control-host")).toHaveLength(1);
+  expect(document.getElementById("s")!.querySelector("#theme-control-host")).not.toBeNull();
+});
+
+// FINDING 3 (fix round 1). The outline row's click handler scrolls its heading into view rather
+// than opening a document -- correct, because a heading is not a conversation and routing it
+// through `openRecord` would be wrong, but an untested fork like that is one an unrelated change
+// can silently flip. jsdom ships no `scrollIntoView` at all (`typeof el.scrollIntoView ===
+// "undefined"`), so it is stubbed here rather than merely spied on.
+test("activating an outline row scrolls its heading into view, and opens no document", () => {
+  const { host, opened } = setup();
+  (host.querySelectorAll<HTMLElement>('[role="tab"]')[1]!).click();
+  const heading = document.getElementById("h1")!;
+  const scrollIntoView = vi.fn();
+  heading.scrollIntoView = scrollIntoView;
+  host.querySelector<HTMLButtonElement>(".zoom-outline-row")!.click();
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+  expect(opened).toEqual([]);
+});
