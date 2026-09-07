@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::Duration,
 };
@@ -29,6 +29,51 @@ struct State {
     refresh: Arc<Notify>,
     quitting: AtomicBool,
     exit_allowed: AtomicBool,
+}
+static NATIVE_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+// Tao does not forward native Cmd-Q/Dock Quit to ExitRequested (tauri#13778).
+// Add the missing delegate callback, retaining the standard menus and Tao's delegate.
+// Cancel AppKit termination immediately; our shared async Quit path exits after cleanup.
+unsafe extern "C-unwind" fn native_quit(
+    _: &objc2::runtime::AnyObject,
+    _: objc2::runtime::Sel,
+    _: &objc2_app_kit::NSApplication,
+) -> usize {
+    if let Some(app) = NATIVE_APP.get() {
+        request_quit(app);
+    }
+    0 // NSTerminateCancel
+}
+fn install_native_quit(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    use objc2::{runtime::AnyObject, MainThreadMarker};
+    let nsapp = objc2_app_kit::NSApplication::sharedApplication(
+        MainThreadMarker::new().ok_or("Quit hook requires main thread")?,
+    );
+    let delegate = nsapp.delegate().ok_or("macOS app has no delegate")?;
+    NATIVE_APP
+        .set(app.clone())
+        .map_err(|_| "Quit hook already installed")?;
+    // Signature: NSUInteger, self, selector, NSApplication*. All live on the main thread.
+    let installed = unsafe {
+        objc2::ffi::class_addMethod(
+            AnyObject::class((*delegate).as_ref()) as *const _ as *mut _,
+            objc2::sel!(applicationShouldTerminate:),
+            std::mem::transmute::<
+                unsafe extern "C-unwind" fn(
+                    &AnyObject,
+                    objc2::runtime::Sel,
+                    &objc2_app_kit::NSApplication,
+                ) -> usize,
+                objc2::runtime::Imp,
+            >(native_quit),
+            c"Q@:@".as_ptr(),
+        )
+    };
+    if !installed.as_bool() {
+        return Err("macOS delegate already handles Quit; review the Tauri integration".into());
+    }
+    Ok(())
 }
 fn alert(message: &str, confirm: bool) -> bool {
     use objc2::MainThreadMarker;
@@ -404,6 +449,7 @@ fn main() {
     tauri::Builder::default()
         .manage(state.clone())
         .setup(move |app| {
+            install_native_quit(app.handle())?;
             let wake = state.refresh.clone();
             TrayIconBuilder::with_id("colophon")
                 .icon(icon(false))

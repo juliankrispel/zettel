@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (development)
+
+- Route native Cmd-Q and Dock Quit through the same ownership confirmation and child shutdown
+  as the tray. Tauri's ExitRequested event does not cover those macOS paths.
+
 ## 0.1.0 (development)
 
 - Attach a native window and template tray to the butler; own and stop only a child started by
