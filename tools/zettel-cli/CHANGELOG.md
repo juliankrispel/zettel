@@ -10,12 +10,21 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
-## 0.85.4
+## 0.86.1
 
 - Open conversations put Resolve beside the reply field and name both exits when waiting on
   you. Owed labels focus that field; resolving moves focus to the next row or resolved count.
 - A decided proposal's opening turn is settled for everyone. Later replies remain eligible
   for the shared unanswered reading; decisions do not speak in the parent conversation.
+
+## 0.86.0
+
+- The default shell restores block insertion at an eligible empty caret block through a quiet
+  `+` or `/` menu, with eleven choices including Table and Details. Filtering and keyboard
+  dismissal are transient; existing Question cards stay read-only and have no insertion entry.
+- Table and Details insertion share the editor's commit door and consume the empty host.
+  Table initially focuses its first cell without an additional transaction. Known limitation:
+  a subsequent document repaint can lose that cell focus; the regression remains recorded.
 
 ## 0.85.3
 

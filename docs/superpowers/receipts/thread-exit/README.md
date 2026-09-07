@@ -2,7 +2,13 @@
 
 Plan: `77512d88f272a735e75f2e3619dad8ef844ec5de`.
 Branch: `cc/thread-exit`, worktree `.worktrees/thread-exit`, based on `a06ad56f`.
-CLI version: **0.85.4**. Awaiting ruling; no merge.
+Receipt CLI version: **0.85.4**. Originally submitted for ruling without merging.
+
+Merge authorized on 2026-09-07. Integrated `main` at `4519cdb9`, preserving its
+0.86.0 changelog and assigning this fix **0.86.1**. Merge checks: 71 UI tests passed,
+24 CLI tests passed, and the newsprint typecheck passed. The sole failing test is
+the documented block-menu first-cell caret regression at `block-menu.test.ts:280`;
+it also fails on unmodified `main` at `4519cdb9`.
 
 The open card has one Resolve text action, beside its existing reply door/composer.
 The viewer's owed set controls the line above it. The passage-row owed label and
@@ -87,4 +93,5 @@ node_modules/.bin/tsc --noEmit -p tools/newsprint/tsconfig.json
 node_modules/.bin/tsc --noEmit -p tools/zettel-cli/tsconfig.json
 ```
 
-Resolve undo is outside this change. No merge or push was performed.
+Resolve undo is outside this change. The original receipt run performed no merge
+or push; the subsequent local merge authorization is recorded above.
