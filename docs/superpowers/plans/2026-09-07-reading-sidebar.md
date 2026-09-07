@@ -677,7 +677,7 @@ test("Escape does not close the sidebar, and the sidebar consumes no Escape", ()
 // moment a heading is typed.
 test("the outline re-derives from the editor rather than snapshotting it", () => {
   const { bar, host } = setup();
-  (host.querySelector('[role="tab"]:nth-of-type(2)') as HTMLElement).click();
+  (host.querySelectorAll<HTMLElement>('[role="tab"]')[1]!).click();
   expect([...host.querySelectorAll(".zoom-outline-row")].map((r) => r.textContent))
     .toEqual(["The Margin"]);
 
@@ -790,8 +790,10 @@ git commit -m "feat(zoom): the sidebar shell — tabs, toggle, settings foot, an
 In `zoom/index.html`: add `<aside id="zoom-sidebar" aria-label="Navigation"></aside>` as the first
 child of `<body>`, wrap `<main id="zoom-page">` and the top bar in a `<div id="zoom-frame">`, and
 **delete `<div id="theme-control-host"></div>` from `#zoom-boot-hosts`** — Task 4 creates it inside
-the foot. Add the toggle to the top bar's markup only if `topbar.ts` does not build it; it does
-(Step 2), so leave the HTML alone otherwise.
+the foot.
+
+**The `☰` toggle is built by `topbar.ts` (Step 2), not by this HTML.** Do not add a toggle here:
+two toggles would both carry `id="zoom-nav-toggle"`, and the second would silently never be wired.
 
 - [ ] **Step 2: Render the toggle in the top bar**
 
