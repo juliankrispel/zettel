@@ -1,7 +1,8 @@
 # Desktop verification — 2026-09-07
 
-**The live process-count gates pass. The complete UI gate is still open: tray-menu screenshots
-at rest/owed, tray navigation, and a corrected second-instance Quit capture remain pending. No merge.**
+**The live process-count gates pass. Julian subsequently authorized merging into local main
+with the remaining UI checks recorded as follow-up work. Tray-menu screenshots at rest/owed,
+tray navigation, isolated anonymous SSE, and a corrected second-instance Quit capture remain pending.**
 
 Implementation: `948b918a`; fence grants: `53c156e5` (protocol remains 5).
 Live-discovered corrections: `66ac5bd3` (CLI 0.86.3, top-bar debt) and `b2f23555`
