@@ -1,8 +1,9 @@
 # Shell block menu — row 24 plan and insertion boundary
 
-**Status:** approved with pins by advisor/claude after `88923350`. Branch `cc/block-menu`,
-worktree `.worktrees/block-menu`, base `0198592b`. Implementation authorized; merge is not.
-Julian owns merge; the capability return earns a minor version and changelog entry at merge.
+**Status:** Julian authorized merging the implemented slice and closing the session on
+2026-09-07, after the remaining focus defect and failing gates were reported. Branch
+`cc/block-menu`, base `0198592b`; release `0.86.0` restores the capability. The core repaint
+repair is deferred, not fixed or granted by this closeout.
 
 ## Evidence read
 
@@ -210,3 +211,20 @@ The original specimen has one heading. The existing minimap hides below four hea
 Details is long; its frame still publishes. The read-only scene preserves that fact and proves
 no writes. A separate scene adds four headings to an isolated copy through the CLI and verifies
 normal observer-driven geometry on disclosure. No special-case or minimap change was made here.
+
+## Closeout — 2026-09-07
+
+Julian's instruction, “lets merge it and close out this session”, authorizes landing the current
+implementation with the known post-echo focus defect. Plan amendment `97482787` and implementation
+`1c08d432` contain the pinned contract and its regression reproduction. Current main was integrated
+without conflicts; release metadata is bumped to `0.86.0` with the capability and limitation stated
+in the changelog. The failing unit and browser gates remain runnable, not skipped or weakened.
+
+The follow-up is internal active-cell caret preservation through `mount.ts` repaint (`setDoc` /
+`refresh`) and a focused regression test. This session does not widen that fence or add shell
+restoration machinery. Literal screenshots remain unstaged under the primary checkout's
+`_to_delete/block-menu-evidence/`. No screenshot or original specimen record enters this merge.
+
+Closeout validation after integrating main: all 15 CLI version/changelog tests pass, Newsprint
+typecheck/build pass, and the builder/menu suite has 16 passes with the same single failing
+post-echo caret reproduction. No additional production changes were made to mask that failure.
