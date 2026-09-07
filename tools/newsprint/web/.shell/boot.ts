@@ -10,6 +10,7 @@ import type { Editor } from "@zettel/editor";
 import type { Allocator } from "@zettel/model";
 import { parseWorkingClaims, type AgentWorkClaim } from "../agent-work.ts";
 import { skipCollector } from "../boot.ts";
+import type { PresenceSeat } from "../record-tools.tsx";
 import { timestampedCommitLocal } from "../attribution.ts";
 import { createCommitScheduler } from "../commit-scheduler.ts";
 import type { EditorMount } from "../editor-mount-contract.ts";
@@ -42,6 +43,17 @@ export interface ShellBootOptions {
   readonly onRecordClosed?: () => void;
   readonly onRecordMounted?: (record: { readonly name: string; readonly client: Client }) => void;
   readonly openThread?: (handle: string) => void;
+  /**
+   * Who else is in this record right now, as the butler's roster reports it.
+   *
+   * ADDITIVE, AND OPTIONAL, BECAUSE THE SEAT IS SINGLE-OCCUPANCY. The butler refuses a second
+   * connection claiming the same seat, so a surface that wants presence cannot open its own
+   * `EventSource` beside this one -- it would be fighting its own boot for the seat. The stream
+   * this function already owns is the only place the roster can be read, which is why the hook
+   * lives here rather than in the page that wants it. A caller that passes nothing sees no
+   * change: the listener below is registered either way and its callback short-circuits.
+   */
+  readonly onPresence?: (seats: readonly PresenceSeat[]) => void;
 }
 
 const asFiles = (txns: readonly { readonly name: string; readonly content: unknown }[]): TxnFile[] =>
@@ -402,6 +414,15 @@ export const bootShell = async (
       stream.addEventListener("working", (event) => {
         if (mine !== generation) return;
         opts.onWorking?.(parseWorkingClaims((event as MessageEvent<string>).data));
+      });
+      stream.addEventListener("presence", (event) => {
+        if (mine !== generation) return;
+        // Presence is advisory. A malformed frame should cost the roster, not the document.
+        try {
+          const seats = JSON.parse((event as MessageEvent<string>).data) as PresenceSeat[];
+          opts.onPresence?.(seats.filter((seat) =>
+            typeof seat.agent === "string" && typeof seat.since === "number"));
+        } catch { /* keep the last good roster */ }
       });
       stream.addEventListener("txn", onArrival);
       stream.addEventListener("mention", onArrival);

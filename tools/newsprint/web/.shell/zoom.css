@@ -1,0 +1,247 @@
+/*
+ * The reading page: a top bar, the text, a foot. Nothing else is on screen.
+ *
+ * Numbers come from Paper "Colophon quiet" nodes 1JE-0 (top bar), 1JL-0/1JN-0 (discs, computed)
+ * and 1JP-0 (foot), read with get_jsx / get_computed_styles. This file is in css-contract's
+ * `ruledCss`, so every hue is a token or a color-mix over one and every radius and face is a var.
+ *
+ * It deliberately styles NO mark. The anchor decoration -- 1px dotted, ink 40% at rest and
+ * --obligation 70% when owed -- already ships in document.css and is pinned in a live browser by
+ * css-contract. Restating it here would fork a gated value into an ungated copy.
+ */
+
+/* THE INERT HOSTS PAINT NOTHING. See zoom/index.html: these exist only because bootShell
+ * dereferences them. `display: none` on the wrapper, and a gate asserts each is a 0x0 box. */
+#zoom-boot-hosts { display: none; }
+
+/*
+ * THE DOCUMENT FACE IS THE BODY'S, and every piece of chrome opts out of it explicitly.
+ * document.css sizes `#editor` but inherits its family, so the page's own body rule is what
+ * decides whether the text reads as a document or as an interface -- shell.css sets
+ * `--font-document` here for exactly that reason, and setting `--font-talk` instead renders the
+ * whole record in Inter. The crumb, discs, foot and float each name `--font-talk` themselves.
+ */
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-document);
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
+}
+
+/* ---- The top bar (1JE-0) ---- */
+
+#zoom-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  padding: 14px 24px;
+  /* Ink 12%, not --hairline (16%): the board's rule is lighter than a card edge, and the same
+   * 12% draws the foot's rule, so the page has one weight of horizontal line. */
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.zoom-crumb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.zoom-crumb-library {
+  color: var(--ink-muted);
+  font: 13px/16px var(--font-talk);
+  text-decoration: none;
+}
+
+.zoom-crumb-library:hover { text-decoration: underline; }
+
+.zoom-crumb-sep {
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  flex-shrink: 0;
+}
+
+.zoom-crumb-here {
+  color: var(--ink);
+  font: 13px/16px var(--font-talk);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zoom-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* The state dot. --obligation, not --identity: the dress law reserves --obligation for
+ * waiting-on-you and --identity for naming a person, and this dot is the former. */
+.zoom-state-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+  flex-shrink: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.zoom-state-dot:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* Degraded is the one connection word this page will print, and only in that state. */
+.zoom-degraded {
+  color: var(--warning);
+  font: var(--size-meta)/14px var(--font-talk);
+}
+
+/* ---- Presence discs (1JL-0, 1JN-0) ---- */
+
+.zoom-disc {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  font: 600 10px/12px var(--font-talk);
+}
+
+/* A person: identity fill, paper initial. */
+.zoom-disc-person {
+  background: var(--identity);
+  color: var(--paper-raised);
+}
+
+/* A staff seat: the same hue as a ring instead of a fill. One hue; the difference is shape,
+ * never a palette (spec §5). DERIVED, not measured -- no 22px staff disc exists on a board; the
+ * 1.5px ring is taken from the 20px Level-2 speech discs (1UF-0, 1WL-0) at this bar's size. */
+.zoom-disc-staff {
+  border: 1.5px solid var(--identity);
+  color: var(--identity);
+}
+
+/* You: paper-soft with a hairline, ink initial -- the same disc the composer will use. */
+.zoom-disc-you {
+  background: var(--paper-soft);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+}
+
+/* ---- The page ---- */
+
+/*
+ * The measure, and nothing beside it. document.css sizes #editor to --measure-doc but centres it
+ * inside #document-region, which this page does not have -- so the centring happens here, on the
+ * one column this page owns.
+ */
+#zoom-page {
+  width: min(100% - 2rem, var(--measure-doc));
+  margin: 0 auto;
+  padding: 36px 0 44px;
+}
+
+/* ---- The foot (1JP-0) ---- */
+
+#zoom-foot:empty { display: none; }
+
+#zoom-foot {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.zoom-foot-door {
+  display: inline-block;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  cursor: pointer;
+  text-align: left;
+}
+
+.zoom-foot-door:hover { color: var(--ink-soft); }
+
+.zoom-foot-door:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* ---- The selection float (1KJ-0) ---- */
+
+/*
+ * position: fixed on document.body, never inside the editor. A fixed child of a transformed
+ * ancestor takes that ancestor as its containing block, which is the defect floating-toolbar.tsx
+ * documents at :331-345; this page has no transformed ancestor today, and pinning the rule here
+ * means it still cannot acquire one.
+ */
+.zoom-float {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  background: var(--paper-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sheet);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.zoom-float[hidden] { display: none; }
+
+.zoom-float button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+}
+
+.zoom-float button:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/*
+ * SCOPED WITH THE PARENT, and that is not decoration: `.zoom-float button` is (0,1,1) and a bare
+ * `.zoom-float-bold` is (0,1,0), so the base rule's `font:` shorthand -- which resets weight and
+ * style -- would win and B would render regular, I upright, Ask in ink. Caught by measuring the
+ * running page, not by a unit test: jsdom resolves no cascade.
+ */
+.zoom-float .zoom-float-bold { font-weight: 700; }
+
+.zoom-float .zoom-float-italic {
+  font-family: var(--font-document);
+  font-style: italic;
+}
+
+.zoom-float .zoom-float-link {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-position: from-font;
+}
+
+.zoom-float-rule {
+  width: 1px;
+  height: 14px;
+  flex-shrink: 0;
+  background: var(--hairline);
+}
+
+/* Ask names an act on the record, and wears identity for it. */
+.zoom-float .zoom-float-ask { color: var(--identity); }

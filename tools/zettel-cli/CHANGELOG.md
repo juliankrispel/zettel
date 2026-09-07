@@ -10,6 +10,18 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.87.0
+
+- A record opens as a reading page at `?view=zoom`, which redirects to `/<record>/zoom/`. The
+  page is the text, a top bar (crumb, who is here, one dot when something waits on you) and a
+  foot naming conversations whose passage is gone. Marks in the text are doors: a click or Enter
+  zooms in, Escape zooms out to the scroll position you left. Selecting text floats bold, italic,
+  link and Ask. **Suggest is deliberately absent** — there is no suggestion-creation path in the
+  browser yet, and a control wired to a refusal is a locked door; it arrives with its own slice.
+  Conversation and passage levels answer "Arrives in Z2." for now.
+- The default page at `/<record>/` is unchanged. The reading page is a separate entry with its
+  own scaffold and bundle, and shares no margin, minimap, changes panel or toolbar with it.
+
 ## 0.86.1
 
 - Open conversations put Resolve beside the reply field and name both exits when waiting on

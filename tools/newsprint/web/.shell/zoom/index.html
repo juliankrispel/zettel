@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Zettel — reading</title>
+    <!--
+      THE THEME PREFLIGHT RUNS BEFORE EVERY STYLESHEET, and must keep doing so: a stylesheet that
+      resolves tokens before `data-color-scheme` is stamped paints the light ramp and then repaints.
+      Byte-identical to the classic page's, deliberately -- the two pages share `newsprint:theme`,
+      so a reader who picks dark on one gets dark on the other.
+    -->
+    <script>
+      (() => {
+        let preference = "system";
+        try {
+          const saved = localStorage.getItem("newsprint:theme");
+          if (saved === "system" || saved === "light" || saved === "dark") preference = saved;
+        } catch {}
+        const dark = preference === "dark"
+          || (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = preference;
+        document.documentElement.dataset.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
+    <!--
+      THREE STYLESHEETS, AND THE ABSENCES ARE THE POINT. `shell.css` lays out a masthead, a document
+      column beside a margin, and a minimap lane; this page has none of those, and linking it would
+      lay out furniture that is not here. `toolbar.css`, `minimap.css` and `margin.css` dress
+      surfaces this page does not build. `zoom.css` is injected by the bundle, not linked here, in
+      the same shape `changes.css` and `suggestions.css` already use.
+    -->
+    <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../document.css">
+  </head>
+  <body>
+    <!--
+      THE PAGE. Everything a reader sees is these three: the top bar, the text, the foot.
+      `#editor` is the only one `bootShell` knows about; the other two are painted by this bundle.
+    -->
+    <header id="zoom-topbar" aria-label="Record"></header>
+    <main id="zoom-page">
+      <div id="editor" role="textbox" aria-multiline="true" aria-label="Document"></div>
+      <div id="zoom-foot"></div>
+    </main>
+
+    <!--
+      ============================================================================================
+      INERT HOSTS — `bootShell`'s COUPLING TO THE CLASSIC SCAFFOLD, NOT THIS PAGE'S FURNITURE.
+      ============================================================================================
+      Every element below exists for exactly one reason: `bootShell` (or `mountShellLinks`, which
+      it calls unconditionally at boot.ts:337) dereferences it during boot and would throw without
+      it. None is a surface this page renders, none is written to by this bundle, and none is
+      styled -- `zoom.css` gives the whole block `display: none`, and a gate asserts every one of
+      them paints a 0x0 box, so "hiding is rendering" cannot creep in here unobserved.
+
+      They are STUBS, not replications. `#margin` is the sharpest example: links.ts:317 observes
+      its subtree and links.ts:243 queries it for an expanded thread card, so it must be an
+      element -- but it is never written to, never measured, never mounted into. An empty div
+      satisfies it completely, and no margin code or margin CSS comes with it.
+
+      This block is the finding to take to Z4: `bootShell` hard-requires 17 ids of classic chrome
+      (a seat chip, a back button, a path disclosure, a birth receipt) that a reading page has no
+      use for. Trimming that coupling is a slice of its own; carrying inert stubs is the honest
+      interim, and naming them here is how the next reader learns they are not this page's design.
+    -->
+    <div id="zoom-boot-hosts" aria-hidden="true">
+      <!-- boot.ts:101,120 — renderStatusNotice() paints here on any refusal or fetch failure. -->
+      <div id="refusal"></div>
+      <!-- boot.ts:106,153,461 — the pre-bundle status line; hidden on a successful mount. -->
+      <p id="boot-status">Loading…</p>
+
+      <!--
+        boot.ts:102-104,110-117 — setConnection() runs unconditionally at boot.ts:164.
+        The <summary> is load-bearing: boot.ts:112 does connection.querySelector("summary")!.
+        This page prints no connection words (spec §3); the single word "Degraded" is surfaced
+        by the top bar, which reads this element's state rather than showing it.
+      -->
+      <details id="connection"><summary><span id="connection-state"></span></summary>
+        <p id="connection-text"></p>
+      </details>
+
+      <!-- boot.ts:143-146 — paintIdentity() runs unconditionally at boot.ts:149.
+           #record-path-disclosure needs a DIRECT-CHILD <summary> for its `> summary` selector.
+           The crumb in the top bar is painted from the same route, separately. -->
+      <span id="record-name"></span>
+      <details id="record-path-disclosure"><summary>Path</summary><span id="record-path"></span></details>
+
+      <!-- boot.ts:161-163 — three unconditional derefs painting the seat chip. -->
+      <span id="seat"><span id="seat-value"></span></span>
+
+      <!-- boot.ts:187-211 — #birth-receipt-dismiss gets an unconditional addEventListener at
+           boot.ts:211, outside the try/catch; its handler then hides #birth-receipt. -->
+      <div id="birth-receipt"><span id="birth-receipt-text"></span>
+        <button id="birth-receipt-dismiss" type="button">Dismiss</button>
+      </div>
+
+      <!-- boot.ts:212-214 — installThemeControl derefs host.ownerDocument immediately. -->
+      <div id="theme-control-host"></div>
+      <!-- boot.ts:216-218 — unconditional addEventListener. -->
+      <button id="region-skip" type="button">Skip to region</button>
+      <!-- boot.ts:229 — the removed-passage presenter's host; cleared on any URL fragment. -->
+      <div id="named-absences"></div>
+      <!-- boot.ts:472,487 — back.hidden is set before the record opens. A real <button>: it is
+           cast to HTMLButtonElement. -->
+      <button id="go-back" type="button" hidden></button>
+
+      <!-- links.ts:95-102 — mountShellLinks' eight. #margin is observed and queried only. -->
+      <div id="margin"></div>
+      <div id="record-link-completion" hidden></div>
+      <div id="record-link-offer" hidden></div>
+      <div id="passage-link-tools" hidden>
+        <button id="copy-passage-link" type="button">Copy passage link</button>
+        <span id="passage-link-status"></span>
+      </div>
+      <div id="backlinks-foot-host"></div>
+    </div>
+
+    <script type="module" src="./dist/bundle.js"></script>
+  </body>
+</html>
