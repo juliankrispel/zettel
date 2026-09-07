@@ -683,7 +683,7 @@ test("margin.css owns the two-column measure and one-meaning color roles", () =>
   expect(rule(".margin-waiting", marginCss)).toContain("color: var(--obligation)");
   expect(rule(".margin-send,\n.margin-cancel,\n.margin-reply,\n.margin-resolve,\n.margin-turns-disclose", marginCss))
     .toMatch(/border:\s*0.*background:\s*transparent.*color:\s*var\(--identity\)/s);
-  expect(rule(".margin-grant-confirm button.margin-send", marginCss))
+  expect(rule(".has-pending-grant .margin-send,\n.has-pending-grant .margin-reply", marginCss))
     .toMatch(/background:\s*var\(--action\).*color:\s*var\(--action-ink\)/s);
   expect(marginCss).not.toMatch(/overflow:\s*(?:auto|scroll)/);
   expect(marginCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
@@ -733,4 +733,36 @@ test("every loud host has its ruled shell treatment", () => {
   expect(rule(".birth-receipt")).toMatch(/border:\s*1px solid var\(--action\).*background:\s*var\(--paper-raised\).*color:\s*var\(--ink\)/s);
   expect(shell).toMatch(/#record-link-offer,\s*\.named-absences\s*\{[^}]*border:\s*1px solid var\(--action\);[^}]*background:\s*var\(--paper\);[^}]*color:\s*var\(--ink\);/s);
   expect(shell).toMatch(/#birth-receipt button,\s*#theme-toggle\s*\{[^}]*border-color:\s*var\(--action\);/s);
+});
+
+
+test("only a pending grant gives composer Send its filled Paper dress", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(styledHtml());
+    for (const kind of ["compose", "reply"]) {
+      await page.locator("#margin").evaluate((host, kind) => {
+        host.innerHTML = `<form class="margin-${kind}-form"><textarea></textarea><p class="margin-grant-note">runner/needed is not yet granted on this document.</p><div class="margin-form-actions"><a role="button" class="${kind === "compose" ? "margin-send" : "margin-reply"}">Send</a></div></form>`;
+      }, kind);
+      const action = page.locator(".margin-form-actions a");
+      const read = () => action.evaluate((node) => {
+        const s = getComputedStyle(node);
+        return { background: s.backgroundColor, color: s.color, padding: s.padding,
+          size: s.fontSize, leading: s.lineHeight, radius: s.borderRadius };
+      });
+      const quiet = await read();
+      expect(quiet.background).toBe("rgba(0, 0, 0, 0)");
+      expect(quiet.padding).toBe("0px");
+      await page.locator("#margin form").evaluate((form) => form.classList.add("has-pending-grant"));
+      expect(await read()).toEqual({ background: "rgb(46, 97, 82)", color: "rgb(242, 239, 231)",
+        padding: "7px 16px", size: "12.5px", leading: "16px", radius: "5px" });
+      expect(await page.locator(".margin-grant-note").evaluate((node) => {
+        const s = getComputedStyle(node);
+        return { color: s.color, size: s.fontSize, leading: s.lineHeight };
+      })).toEqual({ color: "rgb(141, 134, 122)", size: "11px", leading: "14px" });
+      await page.locator("#margin form").evaluate((form) => form.classList.remove("has-pending-grant"));
+      expect(await read()).toEqual(quiet);
+    }
+  } finally { await browser.close(); }
 });

@@ -16,6 +16,11 @@ export interface MarginGroup {
   readonly threads: readonly Thread[];
 }
 
+export interface ComposerState {
+  readonly pendingGrants: readonly string[];
+  readonly sending: boolean;
+}
+
 export interface MarginViewProps {
   readonly self: string;
   readonly recordThreads: readonly Thread[];
@@ -43,11 +48,10 @@ export interface MarginViewProps {
     cancel: HTMLAnchorElement,
     kind: "compose" | "reply",
     handle: string | null,
+    paint: (state: ComposerState) => void,
   ) => () => void;
   readonly onComposeOpen: () => void;
-  readonly onComposeSubmit: () => void;
   readonly onReplyOpen: (handle: string) => void;
-  readonly onReplySubmit: (handle: string) => void;
   readonly onThread: (thread: Thread, inFooter: boolean) => void;
   readonly onResolve: (thread: Thread) => void;
   readonly onHistory: (handle: string) => void;
@@ -98,32 +102,36 @@ const Byline = ({ author, self, claimedTime }: {
   element("time", "margin-time", claimedTime.text, { title: claimedTime.exact, dateTime: claimedTime.dateTime }),
 ]);
 
-const Composer = ({ kind, handle, attach, onSubmit }: {
+const Composer = ({ kind, handle, attach }: {
   readonly kind: "compose" | "reply";
   readonly handle: string | null;
   readonly attach: MarginViewProps["attachComposer"];
-  readonly onSubmit: () => void;
 }) => {
   const form = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const cancel = useRef<HTMLAnchorElement>(null);
-  useLayoutEffect(() => attach(form.current!, input.current!, cancel.current!, kind, handle), [kind, handle]);
+  const [state, paint] = useState<ComposerState>({ pendingGrants: [], sending: false });
+  useLayoutEffect(() => attach(form.current!, input.current!, cancel.current!, kind, handle, paint), [kind, handle]);
+  const pending = state.pendingGrants.length > 0;
+  const seats = new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(state.pendingGrants);
   const compose = kind === "compose";
   return h("form", {
     ref: form,
-    className: compose ? "margin-compose-form" : "margin-reply-form",
+    className: `${compose ? "margin-compose-form" : "margin-reply-form"}${pending ? " has-pending-grant" : ""}`,
     "data-margin-motion-key": compose ? undefined : `reply:${handle}`,
-    onSubmit: (event: SubmitEvent) => { event.preventDefault(); onSubmit(); },
   }, [
     h("textarea", {
       ref: input,
       className: compose ? "margin-compose-input" : "margin-reply-input",
       rows: compose ? 4 : 3,
+      readOnly: state.sending,
       "aria-label": compose ? "Write to this document" : "Reply to thread",
       placeholder: compose ? "Write to this document — @ a seat" : "Reply…",
     }),
+    pending ? element("p", "margin-grant-note", `${seats} ${state.pendingGrants.length === 1 ? "is" : "are"} not yet granted on this document. Sending grants them — a signed act under your seat, revocable from the staff page.`) : null,
     element("div", "margin-form-actions", [
-      h(Action, { className: compose ? "margin-send" : "margin-reply", onClick: () => form.current?.requestSubmit() }, compose ? "Send" : "Send reply"),
+      h(Action, { className: compose ? "margin-send" : "margin-reply", "aria-disabled": state.sending,
+        onClick: () => { if (!state.sending) form.current?.requestSubmit(); } }, pending ? "Grant and send" : compose ? "Send" : "Send reply"),
       h("a", { ref: cancel, className: "margin-cancel", role: "button", tabIndex: 0,
         onKeyDown: (event: KeyboardEvent) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -297,7 +305,7 @@ const Card = ({ thread }: { readonly thread: Thread }) => {
     ])
     : h(Suggestion, { thread, versions: props.versions.get(thread.handle)! });
   const reply = props.replyOpen === thread.handle
-    ? h(Composer, { kind: "reply", handle: thread.handle, attach: props.attachComposer, onSubmit: () => props.onReplySubmit(thread.handle) })
+    ? h(Composer, { kind: "reply", handle: thread.handle, attach: props.attachComposer })
     : h("button", { type: "button", className: "margin-reply-input margin-reply-door", "data-thread": thread.handle,
       "aria-label": "Reply to this conversation", onClick: () => props.onReplyOpen(thread.handle),
       onKeyDown: (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); } },
@@ -347,7 +355,7 @@ export const MarginView = (props: MarginViewProps) => {
   const resolved = props.footerThreads.filter((thread) => thread.resolved).length;
   const gone = props.footerThreads.length - resolved;
   const compose = props.composeOpen
-    ? h(Composer, { kind: "compose", handle: null, attach: props.attachComposer, onSubmit: props.onComposeSubmit })
+    ? h(Composer, { kind: "compose", handle: null, attach: props.attachComposer })
     : h(Action, { className: "margin-compose-door", onClick: props.onComposeOpen,
       onKeyDown: (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); } },
     }, "Write to this document — @ a seat");

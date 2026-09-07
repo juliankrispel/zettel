@@ -273,11 +273,26 @@
   outline-offset: 2px;
 }
 
-.margin-grant-confirm button.margin-send {
-  padding: 6px 14px;
+.has-pending-grant .margin-send,
+.has-pending-grant .margin-reply {
+  padding: 7px 16px;
   border-radius: var(--radius-control);
   background: var(--action);
   color: var(--action-ink);
+  font-size: var(--size-ui);
+  line-height: 16px;
+}
+
+.has-pending-grant .margin-form-actions {
+  align-items: center;
+  gap: 14px;
+}
+
+.margin-grant-note {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--size-meta);
+  line-height: 14px;
 }
 
 .margin-card {

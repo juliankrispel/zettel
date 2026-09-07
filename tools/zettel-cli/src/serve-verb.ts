@@ -11,6 +11,7 @@ import { defaultKeysRoot, hasKeyFor } from "./keystore.ts";
 import { checkGrantRules, grantAtDoor, writeAtDoor, type OnLanded } from "./identity-door.ts";
 import { acceptTxn } from "./txn-door.ts";
 import { readDir } from "./doc-io.ts";
+import { landedStateOf } from "./landed-state.ts";
 import { arrangementOf } from "./arrangement-io.ts";
 import { Client, classifyRecord, loadDoc, recordIdOf } from "@zettel/collaboration";
 import { seatsInDoc } from "@zettel/marginalia";
@@ -773,6 +774,21 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     },
   };
 
+  // Display metadata only: write authorization continues to read and verify at its own door.
+  // Reuse the staff/title cache's recursive landed count; namespaced writes invalidate it too.
+  const metadata = new Map<string, {
+    landed: number; txns: ReturnType<typeof readDir>["txns"]; signed: boolean; recordId: string | null;
+  }>();
+  const metadataOf = (dir: string) => {
+    const landed = landedStateOf(dir);
+    const hit = metadata.get(dir);
+    if (hit?.landed === landed) return hit;
+    const { txns } = readDir(dir);
+    const reading = { landed, txns, signed: classifyRecord(txns).kind !== "unsigned", recordId: recordIdOf(txns) };
+    metadata.set(dir, reading);
+    return reading;
+  };
+
   const server = serveRoots(() => readRootsChecked(opts), {
     supervisedWork: { read: supervisor.workingClaims, subscribe: supervisor.subscribeWorking },
     staticDir: opts.staticDir ?? newsprintStaticDir(),
@@ -796,19 +812,14 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // answers with (mcp-tools.ts) -- `!== "unsigned"` rather than `=== "signed"` so a
     // malformed-signed record (a tampered/deleted birth) still reports `signed: true`, not
     // `false`: it IS a signed record, just one whose chain is currently broken, and the two MCP
-    // and HTTP surfaces answering differently for the same record would be its own bug. A fresh
-    // `classifyRecord(readDir(dir).txns)` per request -- cheap (one directory read, one in-memory
-    // fold, no crypto unless a chain-valid key check actually runs) beside `refreshed()`'s own
-    // directory walk, and correctness over caching: a cached answer could go stale exactly when a
-    // birth or a grant just landed.
-    signedOf: (dir: string) => classifyRecord(readDir(dir).txns).kind !== "unsigned",
+    // and HTTP surfaces answering differently for the same record would be its own bug.
+    signedOf: (dir: string) => metadataOf(dir).signed,
     // THE `sync` BLOCK (spec §9, task 5): the real implementation behind `ServeOptions.syncOf`'s
     // type-only injection — the SAME shape `zettel_list_records`'s own `syncBlockFor`
     // (mcp-tools.ts) answers with, `null` for a record with no binding rather than an omitted
     // field, since the router's own fold (above) is what decides omission vs. inclusion.
     syncOf: (dir: string) => {
-      const { txns } = readDir(dir);
-      const recordId = recordIdOf(txns);
+      const { txns, recordId } = metadataOf(dir);
       if (recordId === null) return null;
       const binding = loadBinding(syncRoot, recordId);
       if (binding === null) return null;

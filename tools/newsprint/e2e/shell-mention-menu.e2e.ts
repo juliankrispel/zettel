@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseAnyTxn, rangeStart } from "@zettel/collaboration";
 import { mentionedSeats } from "@zettel/marginalia";
@@ -217,11 +217,13 @@ test("the shell mention menu is a real staff-backed promise ledger for Compose a
   }
 });
 
-test("an ungranted signed runner row grants before it mints, while refusal preserves the draft", async ({ page }) => {
+test("Send grants a signed runner before posting, while refusal preserves the inserted draft", async ({ page }) => {
   const session = await startSession({ prefix: "shell-grant-door-e2e-", seat: "agent" });
   try {
-    await page.setViewportSize({ width: 768, height: 900 });
-    await page.addInitScript(() => localStorage.setItem("newsprint:theme", "dark"));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(() => localStorage.setItem("newsprint:theme", "light"));
+    const receipts = "docs/superpowers/receipts/mention-grant-at-send";
+    mkdirSync(receipts, { recursive: true });
     for (const name of ["grant-door", "grant-race"]) {
       const birth = await fetch(`${session.origin}/.well-known/zettel/records`, {
         method: "POST",
@@ -248,38 +250,35 @@ test("an ungranted signed runner row grants before it mints, while refusal prese
     await grantDoor.press("Enter");
     const compose = margin.locator(".margin-compose-input");
     const beforeRead = new Set(txnNames(record));
+    await compose.fill("@");
+    await expect(margin.getByRole("listbox")).toBeVisible();
+    await expect(margin.locator('[aria-selected="true"]')).toHaveCount(0);
+    await expect(compose).not.toHaveAttribute("aria-activedescendant");
+    await page.screenshot({ animations: "disabled", path: `${receipts}/01-bare-at.png` });
+    await compose.press("Enter");
+    await expect(compose).toHaveValue("@\n");
     await compose.fill("Draft @grant-runner");
-    const option = margin.getByRole("option", {
-      name: "cc/grant-runner — not yet granted on this document",
-    });
+    const option = margin.getByRole("option", { name: "cc/grant-runner — not yet granted on this document" });
     await expect(option).toBeVisible();
     await compose.press("Enter");
-    await expect(compose).toHaveValue("Draft @grant-runner");
-    await expect(margin.locator(".margin-grant-title")).toHaveText("Grant cc/grant-runner on this document?");
-    expect(await margin.locator(".margin-grant-confirm").evaluate((surface) => {
-      const box = surface.getBoundingClientRect();
-      const lane = document.getElementById("margin")!.getBoundingClientRect();
-      return box.left >= lane.left && box.right <= lane.right;
-    })).toBe(true);
-    await expect(margin.locator(".margin-grant-body")).toHaveText(
-      "The grant is a signed act in this record, written under your seat. cc/grant-runner can then read this document and answer here. You can revoke it later from the staff page.",
+    await expect(compose).toHaveValue("Draft @cc/grant-runner ");
+    await expect(margin.locator(".margin-grant-confirm")).toHaveCount(0);
+    await expect(margin.locator(".margin-grant-note")).toHaveText(
+      "cc/grant-runner is not yet granted on this document. Sending grants them — a signed act under your seat, revocable from the staff page.",
     );
-    await page.keyboard.press("Escape");
-    await expect(compose).toHaveValue("Draft @grant-runner");
-    await expect(compose).toBeFocused();
     await compose.press("Escape");
     await expect(grantDoor).toBeFocused();
-    await grantDoor.press("Escape");
-    await expect(grantDoor).toBeFocused();
     await grantDoor.press("Enter");
-    await expect(compose).toHaveValue("Draft @grant-runner");
-    expect(await compose.evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe("Draft @grant-runner".length);
+    await expect(compose).toHaveValue("Draft @cc/grant-runner ");
+    await expect(margin.getByRole("button", { name: "Grant and send" })).toBeVisible();
     expect(txnNames(record)).toEqual([...beforeRead]);
 
     await compose.fill("Please @grant-runner");
     await expect(option).toBeVisible();
     await option.click();
-    await margin.getByRole("button", { name: "Grant and summon" }).click();
+    await expect(margin.getByRole("button", { name: "Grant and send" })).toBeVisible();
+    await page.screenshot({ animations: "disabled", path: `${receipts}/02-pending-grant.png` });
+    await margin.getByRole("button", { name: "Grant and send" }).click();
     await expect.poll(() => txnNames(record).length).toBe(beforeRead.size + 2);
     const ordered = canonicalAdded(record, beforeRead);
     expect(ordered).toHaveLength(2);
@@ -290,6 +289,8 @@ test("an ungranted signed runner row grants before it mints, while refusal prese
     await waitUntilReady(page);
     await margin.locator(".margin-row", { hasText: "Please @cc/grant-runner" }).click();
     await expect(margin.locator(".margin-turn .mention").filter({ hasText: "@cc/grant-runner" })).toHaveCount(1);
+
+    await page.screenshot({ animations: "disabled", path: `${receipts}/03-granted-and-sent.png` });
 
     const raced = join(heldRootOf(session.home), "grant-race.zettel");
     await page.goto(`${session.origin}/grant-race/?as=${encodeURIComponent(session.seat)}`);
@@ -317,11 +318,11 @@ test("an ungranted signed runner row grants before it mints, while refusal prese
       }
       await route.continue();
     });
-    await margin.getByRole("button", { name: "Grant and summon" }).click();
+    await margin.getByRole("button", { name: "Grant and send" }).click();
     await expect(page.locator("#refusal")).toContainText("one seat, one key");
-    await expect(margin.locator(".margin-grant-confirm")).toBeVisible();
-    await expect(margin.getByRole("button", { name: "Grant and summon" })).toBeFocused();
-    await expect(raceDraft).toHaveValue("Keep @race exactly");
+    await expect(margin.locator(".margin-grant-confirm")).toHaveCount(0);
+    await expect(margin.getByRole("button", { name: "Grant and send" })).toBeEnabled();
+    await expect(raceDraft).toHaveValue("Keep @cc/race  exactly");
     await expect.poll(() => txnNames(raced).length).toBe(beforeRace.size + 1);
     expect(mentionedIn(raced, addedTxns(raced, beforeRace))).toEqual([]);
   } finally {
