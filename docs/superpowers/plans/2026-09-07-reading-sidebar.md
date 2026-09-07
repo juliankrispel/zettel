@@ -804,9 +804,16 @@ git commit -m "feat(zoom): the sidebar shell — tabs, toggle, settings foot, an
 - [ ] **Step 1: Move the theme host and add the sidebar host**
 
 In `zoom/index.html`: add `<aside id="zoom-sidebar" aria-label="Navigation"></aside>` as the first
-child of `<body>`, wrap `<main id="zoom-page">` and the top bar in a `<div id="zoom-frame">`, and
-**delete `<div id="theme-control-host"></div>` from `#zoom-boot-hosts`** — Task 4 creates it inside
-the foot.
+child of `<body>`, and wrap `<main id="zoom-page">` and the top bar in a `<div id="zoom-frame">`.
+
+**KEEP `<div id="theme-control-host"></div>` exactly where it is (Ruling 7).** An earlier draft of
+this plan said to delete it. That would crash the page: `bootShell` mounts the real theme
+controller into that element with a NON-NULL ASSERTION —
+`installThemeControl(page.getElementById("theme-control-host")!, { win })`, `.shell/boot.ts:224` —
+and `installThemeControl` dereferences `host.ownerDocument` on its first line (`theme.ts:78`), so
+a missing element is a TypeError during boot, not a graceful absence. Task 4's foot **adopts**
+this node instead (`append` moves it), which is why one element serves both: `bootShell` keeps its
+reference and its controller, and the reader finally sees the control.
 
 **The `☰` toggle is built by `topbar.ts` (Step 2), not by this HTML.** Do not add a toggle here:
 two toggles would both carry `id="zoom-nav-toggle"`, and the second would silently never be wired.
