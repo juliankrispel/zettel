@@ -72,8 +72,9 @@ export const withZoomPage = (
     origin: win.location.origin,
     win,
     // No `shelf.ts` import here: fence.test.ts forbids any zoom module but boot.ts from reaching
-    // `shellPathFor`, so the same `/<record>/zoom/` shape main.ts already derives for THIS page
-    // (see main.ts's `recordUrl`) is rebuilt by hand for the record being switched to.
+    // it. What this reimplements by hand is `shelf.ts:83-86`'s `shellPathFor(name)` (`/${path}/`),
+    // for the record being switched TO -- not main.ts's own `recordUrl` just below, which strips
+    // a trailing `zoom/` off THIS page's own URL for a different purpose (bootShell's fetch).
     openRecord: (name) => {
       const target = new URL(win.location.href);
       target.pathname = `/${name.split("/").filter(Boolean).map(encodeURIComponent).join("/")}/zoom/`;
