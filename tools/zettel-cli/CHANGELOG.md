@@ -19,6 +19,10 @@ now does what its help already said — visible bug fixes included. When in doub
   link and Ask. **Suggest is deliberately absent** — there is no suggestion-creation path in the
   browser yet, and a control wired to a refusal is a locked door; it arrives with its own slice.
   Conversation and passage levels answer "Arrives in Z2." for now.
+- The reading page is a page prefix, so the record keeps its endpoints under it: `doc`,
+  `txns`, `backlinks` and `assets/` all answer at `/<record>/zoom/…`, stripped before record
+  routing exactly as `/legacy/` is. Without it anything the editor resolved relative to the
+  page asked one segment too deep and 404'd.
 - The default page at `/<record>/` is unchanged. The reading page is a separate entry with its
   own scaffold and bundle, and shares no margin, minimap, changes panel or toolbar with it.
 
