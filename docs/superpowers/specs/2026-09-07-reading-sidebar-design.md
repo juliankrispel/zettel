@@ -52,11 +52,12 @@ not that. It carries `aria-expanded` and the accessible name "Navigation".
 Per device, in `localStorage`, beside `newsprint:theme`:
 
 - `newsprint:sidebar` — `"open" | "closed"`, default `"open"`
-- `newsprint:sidebar-tab` — `"documents" | "outline"`, default `"outline"`
+- `newsprint:sidebar-tab` — `"documents" | "outline"`, default `"documents"`
 
-Outline is the default because it is the view about what is currently on screen. A reader who
-wants a different record is navigating; a reader who wants a heading is reading, and reading is
-the page's subject. Both keys are read in the same `try/catch` shape the theme preflight uses —
+Documents is the default. The sidebar exists because there was no way out of the record, and
+while reading the reader does not want it at all — collapsed means gone. The moment it is opened
+they are navigating, and navigation is between records more often than within one. Both keys are
+read in the same `try/catch` shape the theme preflight uses —
 a private window, cleared site data or a browser that throws on access must render the page, not
 break it.
 
@@ -76,12 +77,19 @@ groups", and this does not revive them. `shelf-state.ts` is reused for its *coun
 
 ### Outline
 
-The current record's headings, from `contentsEntries(editorHost)`. Each row: the heading text at
-its nesting, and **one `--obligation` dot when a conversation in that section owes this seat.**
+The current record's headings, from `contentsEntries(editorHost)`: heading text at its nesting,
+and the current section marked by **weight**. That is all of it.
 
-**Not the two-colour legend.** The legacy pane prints `● 7` / `● 3` under a "waiting on you /
-open, not yours" key. Ruled out: one hue, and a count nobody acts on is a count that teaches its
-reader to skip it. Owed or silent.
+**No owed dots per heading, and this is a ruling, not an omission.** A dot per section is the
+minimap's owed tick returning under the Outline's name — debt located by position. Debt already
+has two homes on this page: the marks in the text, and the state dot, which takes you to the
+first one. A third, per heading, is exactly the duplication §5 exists to forbid.
+
+**Not the two-colour legend either.** The legacy pane prints `● 7` / `● 3` under a "waiting on
+you / open, not yours" key. Both the second hue and the counts are out.
+
+The Outline is structure. Documents keeps its one dot per record, because a record is the tray's
+and the shelf's unit, and it is how you find debt in a record you are *not* reading.
 
 ### The settings foot
 
@@ -90,6 +98,15 @@ reader to skip it. Owed or silent.
   and cannot be seen.
 - The **seat**, as the same 22px `--paper-soft` disc with a hairline that the top bar already
   uses for "you", plus the seat name.
+- **Staff**, linking to `./staff.html` — verified to exist and to serve at `/<record>/staff.html`
+  (200), so the door is real rather than aspirational.
+
+**New document is deliberately absent.** The creation endpoint exists
+(`POST /.well-known/zettel/records`, which `links.ts` already uses to birth a record from a
+dangling `[[link]]`), but the new shell *rules the control out*: `static-shell.test.ts:25-26`
+asserts both that `#new-document` is null and that the page text does not match
+`/new document/i`. That is a fenced audit decision, not a gap, so adding the door here would
+reintroduce what the audit removed — and by §5 that needs a board row and a retirement first.
 
 ## 4. Escape, and why this section exists
 
@@ -129,9 +146,20 @@ The distinction that keeps this honest: **the sidebar never shows conversation.*
 no reply counts, no cards, no previews. Its dots say *something here owes you*; reaching it is
 still a zoom, through a mark or the state dot.
 
-Level −1, the Library, is not retired by this. A persistent list of records is not the same as the
-Library page, which board 1ID-0 gives a fuller reading (title, when it last moved, a dot, and the
-doors to Staff and New document). Z4 builds that; this is a way between records while reading.
+Stated so it cannot drift: **the sidebar is navigation furniture — records and headings, one
+obligation dot per record, and nothing that counts, previews, sentences, or shows presence.**
+Anything else added to it needs a board row and a retirement, exactly as the page does.
+
+**The sidebar IS the Library**, and Level −1 changes accordingly. Two lists of the same records in
+different dress is precisely the drift the quiet-chrome audit fights, so there is one list.
+
+Level −1 stops being a separate page and becomes **the front door when no record is open**: the
+same Documents view, in a page host instead of the sidebar host, plus the doors that belong to a
+library rather than to a record. One component, two hosts, one derivation.
+
+The zoom-shell spec's level table is amended to match — its Level −1 row becomes *"the Documents
+list, as a page when no record is open, as the sidebar otherwise"*. Building that page host is
+Z4; this slice builds the component and the sidebar host.
 
 ## 6. Reuse — what is taken, and what is not
 
@@ -186,11 +214,14 @@ Unit:
 
 Browser: the sidebar renders at 1440 and at 900; the theme control changes the theme from the
 foot; collapsing shifts the reading column without changing its measure; Escape still routes
-levels.
+levels. **Below 1100px the sidebar defaults closed on a first visit, and a stored state still
+wins** — the 900px scene asserts both halves, because a default that overrode a reader's own
+choice would be a worse bug than the one it prevents.
 
 Every gate proven red before green, as in Z1.
 
 ## 9. Not in this slice
 
 Resize by drag, a hover-reveal rail when collapsed, folders or arrangement groups, search, New
-document, Staff, the Library page itself (Z4), and any conversation content in the sidebar.
+document (§3 — the control is fenced out of the new shell), the Library **page host** (Z4; this
+slice builds the component it will use), and any conversation content in the sidebar.
