@@ -232,12 +232,14 @@ test("a later shelf reading supplies path and decorations, while arrivals invali
   publishWaiting!(2);
   const obligations = document.getElementById("obligations-host")!;
   expect(obligations.textContent).toBe("●2 waiting on you");
+  expect(obligations.querySelector("button")?.title).toBe("2 waiting on you");
   expect(obligations.hidden).toBe(false);
   (obligations.querySelector("button") as HTMLButtonElement).click();
   expect(openWaiting).toHaveBeenCalledOnce();
   publishWaiting!(0);
   expect(obligations.hidden).toBe(true);
   expect(obligations.childElementCount).toBe(0);
+  expect(obligations.title).toBe("Nothing waiting on you");
 
   stream.emit("mention");
   await vi.waitFor(() => expect(invalidate).toHaveBeenCalledOnce());

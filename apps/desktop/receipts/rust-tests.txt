@@ -1,0 +1,17 @@
+   Compiling colophon-desktop v0.1.0 (/Users/juliankrispel/projects/zettel/.worktrees/desktop-attach/apps/desktop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.89s
+     Running unittests src/main.rs (apps/desktop/target/debug/deps/colophon_desktop-6160600115da4e30)
+
+running 10 tests
+test tests::fake_process ... ok
+test tests::sse_is_anonymous_and_failed_or_zero_reads_remove_the_waiting_target ... ok
+test tests::tray_uses_all_rows_presence_does_not_hide_debt_and_copy_is_pinned ... ok
+test tests::protocol_mismatch_refuses_without_spawning ... ok
+test tests::attached_quit_never_stops_preexisting_child ... ok
+test tests::an_adopting_launcher_does_not_confer_ownership ... ok
+test tests::none_refuses_foreign_live_pid_bad_recipe_and_startup_exit ... ok
+test tests::owner_uses_exact_recipe_and_stops_only_its_child ... ok
+test tests::simultaneous_instances_share_one_spawn_and_replacement_is_never_owned ... ok
+test tests::timeout_is_ten_seconds_and_never_spawns_over_live_host ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.02s

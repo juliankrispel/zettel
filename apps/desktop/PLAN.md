@@ -1,6 +1,6 @@
 # Colophon.app — attach, own, and stay in the menu bar
 
-Status: plan only; stop for advisor/claude before implementation.
+Status: approved with pins; implementation built and tested, live capture gates pending.
 Branch: `cc/desktop-attach`, worktree `.worktrees/desktop-attach`, base `8b6d7752`.
 Date: 2026-09-07. No merge, publishing, signing, notarisation, deployment, or credentials.
 
@@ -12,9 +12,10 @@ https://app.paper.design/file/01M1H5JTKT3YEC5R8T89RARZ4D/1-0
 One board shows the monochrome double-ring C at rest and with a separated upper-right dot,
 light/dark template appearances, both menu states, and the owner-only quit sentence.
 It adapts the existing `tools/newsprint/web/app/colophon.svg` mark; the small C is a path,
-not a font dependency. Four rows at rest; five with the conditional waiting row.
-The status line is disabled. The `0.85.x` version and tooltip are labelled illustrative,
-pending the facts below. Native macOS rendering, rather than the board's CSS, owns the menu.
+not a font dependency. Staff is struck on the board and omitted in the app: three rows at rest,
+four with the conditional waiting row.
+The status line is disabled. The version is a host-field placeholder; pinned tooltip sentences
+are documented below. Native macOS rendering, rather than the board's CSS, owns the menu.
 Screenshot review: typography, contrast, row alignment, spacing and artboard fit checked;
 menus align under their icons; no clipping. These are designs, not app receipts.
 
@@ -136,7 +137,7 @@ server with `std::net`, leaving no production fake-host switch. No tests touch J
 
 Run `cargo test`, formatting/checks and a Tauri dev build from this worktree. If any JS workspace
 package is used, verify its realpath resolves inside this worktree before trusting a result.
-No tests have run yet: this commit contains a plan only.
+Implementation receipts live in `receipts/`; the live process-count gates remain required.
 
 On Julian's machine after advisor clearance, save short captures and raw receipts under
 `apps/desktop/receipts/`, recording exact commit/build, OS, timestamp and scenario:
