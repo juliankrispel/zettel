@@ -1,2 +1,5 @@
 /target/
 /gen/
+
+# Live window captures contain private record content; kept locally for review.
+/receipts/private-captures/

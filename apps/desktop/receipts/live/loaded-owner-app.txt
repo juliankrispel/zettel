@@ -1,0 +1,14 @@
+identity latency_ms=0 result=failed
+spawn argv=["/Users/juliankrispel/.nvm/versions/node/v22.22.2/bin/node", "/Users/juliankrispel/projects/zettel/.worktrees/desktop-attach/tools/zettel-cli/dist/zettel.js", "serve", "--no-browser"] cwd=/ env_keys=["HOME", "PATH", "TMPDIR", "USER"]
+identity pid=54706 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=76 result=ok
+ownership=owner
+identity pid=54706 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=70 result=ok
+identity pid=54706 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=118 result=ok
+identity pid=54706 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=97 result=ok
+identity pid=54706 roots=4 records=43 partial_roots=0 roots_problem=false
+identity latency_ms=78 result=ok
+quit stop_sent=true

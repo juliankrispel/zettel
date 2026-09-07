@@ -1,6 +1,6 @@
 # Colophon.app — attach, own, and stay in the menu bar
 
-Status: approved with pins; implementation built and tested, live capture gates pending.
+Status: implemented; live process-count and ownership Quit gates passed. Tray-menu captures and the second-instance Quit retest remain pending; see receipts/STATUS.md.
 Branch: `cc/desktop-attach`, worktree `.worktrees/desktop-attach`, base `8b6d7752`.
 Date: 2026-09-07. No merge, publishing, signing, notarisation, deployment, or credentials.
 

@@ -1,0 +1,12 @@
+{
+  "protocol": 5,
+  "version": null,
+  "seat": null,
+  "pid": 60184,
+  "epoch": "fdd747d5-5272-472e-8a82-0e26b3afb5f8",
+  "build": "0d9f5f37",
+  "latency_seconds": 0.12127962500000002,
+  "root_count": 4,
+  "document_count": 43,
+  "root_failures": 0
+}

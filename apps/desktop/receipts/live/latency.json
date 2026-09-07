@@ -1,0 +1,20 @@
+{
+  "attached-fixed-app.txt": {
+    "successful_reads": 3,
+    "min_ms": 74,
+    "max_ms": 149,
+    "over_2s": 0
+  },
+  "owner-fixed-app.txt": {
+    "successful_reads": 10,
+    "min_ms": 74,
+    "max_ms": 151,
+    "over_2s": 0
+  },
+  "loaded-owner-app.txt": {
+    "successful_reads": 5,
+    "min_ms": 70,
+    "max_ms": 118,
+    "over_2s": 0
+  }
+}

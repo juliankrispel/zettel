@@ -1,2 +1,2 @@
-   Compiling colophon-desktop v0.1.0 (/Users/juliankrispel/projects/zettel/.worktrees/desktop-attach/apps/desktop)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.11s
+   Compiling colophon-desktop v0.1.1 (/Users/juliankrispel/projects/zettel/.worktrees/desktop-attach/apps/desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.00s

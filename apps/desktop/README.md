@@ -25,7 +25,9 @@ That file stores no seat or ownership; an OS lock serializes concurrent starts.
 
 Closing the window leaves the tray running. Library reopens it. Quit only signals an owned,
 still-unreaped child. An attached host is left alone. Owner Quit confirms only while the
-launchd job is unloaded; loaded launchd may independently restart a stopped host. Cancel changes
+launchd job is unloaded; loaded launchd may independently restart a stopped host.
+A native applicationShouldTerminate callback routes Cmd-Q and Dock Quit into that same path;
+Tauri ExitRequested alone does not cover them (https://github.com/tauri-apps/tauri/issues/13778). Cancel changes
 nothing. The app never takes over, uninstalls or bootouts the launch agent.
 
 Tray count is the sum of `owed.count` across all shelf-state rows. It survives another reader's
