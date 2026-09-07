@@ -247,7 +247,10 @@ git commit -m "feat(zoom): per-device sidebar state, guarded against a throwing 
 
 **Interfaces:**
 - Consumes: `fetchDocuments(origin, doFetch): Promise<DocumentsAnswer>` and
-  `ShelfDocument { name, path, root, title?, active? }` from `../../documents.ts`;
+  `ShelfDocument { name, path, root, active? }` from `../../documents.ts` — **note it has NO
+  `title`**; `.shell/shelf.ts` declares a DIFFERENT `ShelfDocument` that does. `documentRows`
+  therefore takes the structural shape it needs,
+  `readonly { readonly name: string; readonly title?: string }[]`, which both satisfy (Ruling 4);
   `fetchShelfState(origin, viewer, doFetch): Promise<{ states: readonly ShelfState[]; error?: string }>`
   and `ShelfState { record, waiting, reason }` from `../../shelf-state.ts`.
 - Produces: `interface DocumentRow { readonly name: string; readonly title: string; readonly owed: boolean; readonly current: boolean }`;

@@ -168,7 +168,7 @@ dress, because these views predate the token registry.
 
 | Taken as-is | | |
 |---|---|---|
-| `documents.ts` | 413 | `fetchArrangement`, `currentDocumentName` — view-free |
+| `documents.ts` | 413 | `fetchDocuments`, `currentDocumentName` — view-free. Its `ShelfDocument` has **no `title`** (`.shell/shelf.ts` declares a different one that does), though the wire sends it; consumers take the structural shape instead |
 | `shelf-state.ts` | 164 | per-record owed counts — view-free; `stateSentence` NOT used |
 | `table-of-contents.ts` | 178 | `contentsEntries`, `sectionOf` |
 | `theme.ts` | 119 | `installThemeControl`, verbatim |
