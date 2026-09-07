@@ -16,8 +16,8 @@ test("a row per heading, at its nesting, with the ordinal when there is one", ()
   expect(rows).toHaveLength(2);
   expect(rows[0]!.dataset["level"]).toBe("1");
   expect(rows[1]!.dataset["level"]).toBe("2");
-  expect(rows[0]!.textContent).toContain("The Margin");
-  expect(rows[1]!.textContent).toContain("The one house rule");
+  expect(rows[0]!.textContent).toBe("§01 The Margin");
+  expect(rows[1]!.textContent).toBe("The one house rule");
 });
 
 // THE RULING. The derivation carries `threads` and `waiting`; the Outline renders neither.
@@ -49,4 +49,14 @@ test("an empty document renders an empty list, not an error", () => {
   const host = document.createElement("div");
   renderOutline(host, [], null, () => {});
   expect(host.childElementCount).toBe(0);
+});
+
+test("the ordinal pads to two digits and does not truncate past nine", () => {
+  const host = document.createElement("div");
+  renderOutline(host, [
+    entry({ key: "a", title: "First", ordinal: 1 }),
+    entry({ key: "j", title: "Tenth", ordinal: 10 }),
+  ], null, () => {});
+  const rows = [...host.querySelectorAll<HTMLElement>(".zoom-outline-row")];
+  expect(rows.map((r) => r.textContent)).toEqual(["§01 First", "§10 Tenth"]);
 });
