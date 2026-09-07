@@ -35,14 +35,26 @@
   </head>
   <body>
     <!--
+      THE SIDEBAR. Furniture, not a level (Task 5) -- collapsible navigation beside the frame
+      rather than a document region. `main.ts` mounts it once, through `mountSidebar`; it outlives
+      any record swap. Sibling to `#zoom-frame`, not inside it, so its own `position: fixed` is
+      never subject to the frame's `margin-left` shift.
+    -->
+    <aside id="zoom-sidebar" aria-label="Navigation"></aside>
+
+    <!--
       THE PAGE. Everything a reader sees is these three: the top bar, the text, the foot.
       `#editor` is the only one `bootShell` knows about; the other two are painted by this bundle.
+      Wrapped in `#zoom-frame` so the sidebar can push it over by margin rather than by resizing
+      `#zoom-page`'s own measure -- the reading column keeps `--measure-doc` either way.
     -->
-    <header id="zoom-topbar" aria-label="Record"></header>
-    <main id="zoom-page">
-      <div id="editor" role="textbox" aria-multiline="true" aria-label="Document"></div>
-      <div id="zoom-foot"></div>
-    </main>
+    <div id="zoom-frame">
+      <header id="zoom-topbar" aria-label="Record"></header>
+      <main id="zoom-page">
+        <div id="editor" role="textbox" aria-multiline="true" aria-label="Document"></div>
+        <div id="zoom-foot"></div>
+      </main>
+    </div>
 
     <!--
       ============================================================================================

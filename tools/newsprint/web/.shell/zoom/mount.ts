@@ -16,6 +16,7 @@ import type { ConversationLevel, PassageLevel } from "./levels.ts";
 import { bindMarks, paintOwedAnchors } from "./marks.ts";
 import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
+import { mountSidebar } from "./sidebar.ts";
 import { mountTopBar } from "./topbar.ts";
 
 type CreateEditorMount = (session: EditorMountSession) => EditorMount;
@@ -40,12 +41,59 @@ export const withZoomPage = (
   createMount: CreateEditorMount,
   opts: ZoomPageOptions,
 ): ZoomPage => {
+  // Derived from the topbar host's own document rather than added to ZoomPageOptions -- the page
+  // (main.ts) already builds `#zoom-sidebar` as static markup and `#zoom-nav-toggle` is painted
+  // by mountTopBar below, before either lookup below runs, so there is nothing here that a caller
+  // needs to hand in.
+  const pageDoc = opts.topbarHost.ownerDocument;
+  const win = pageDoc.defaultView ?? window;
+
+  // MOUNTED FIRST: `#zoom-nav-toggle` doesn't exist until this runs, and mountSidebar (next)
+  // needs the real node.
   const topbar = mountTopBar({
     host: opts.topbarHost,
     openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
     followLibrary: () => { /* a plain link to the shelf route until Z4 */ },
+    onToggleNav: () => { /* sidebar.ts's own listener on this exact button already toggles it --
+      see the comment on `toggle` below. */ },
   });
+
+  // MOUNTED ONCE, NOT PER EDITOR MOUNT. The sidebar outlives a record swap -- `setRecord` and
+  // `setEditor` (below) are how it rebinds to the new record and editor host, not a remount.
+  const sidebar = mountSidebar({
+    host: pageDoc.getElementById("zoom-sidebar")!,
+    // The exact node mountTopBar just created: mountSidebar attaches its OWN click listener to
+    // whatever button it is given (sidebar.ts:146-147, committed, not re-implemented here) and
+    // does the full open/close + aria-expanded/aria-label bookkeeping itself. That is why
+    // `onToggleNav` above is a no-op rather than also calling `sidebar.toggle()` -- both listeners
+    // would fire on the one click and cancel each other out (open -> close -> back to open).
+    toggle: opts.topbarHost.querySelector<HTMLButtonElement>("#zoom-nav-toggle")!,
+    seat: opts.seat,
+    origin: win.location.origin,
+    win,
+    // No `shelf.ts` import here: fence.test.ts forbids any zoom module but boot.ts from reaching
+    // `shellPathFor`, so the same `/<record>/zoom/` shape main.ts already derives for THIS page
+    // (see main.ts's `recordUrl`) is rebuilt by hand for the record being switched to.
+    openRecord: (name) => {
+      const target = new URL(win.location.href);
+      target.pathname = `/${name.split("/").filter(Boolean).map(encodeURIComponent).join("/")}/zoom/`;
+      win.location.assign(target.toString());
+    },
+  });
+
   const foot = mountFoot(opts.footHost, (thread) => opts.go({ kind: "conversation", handle: thread }));
+
+  // `body[data-nav="open"]` IS THE CSS HOOK zoom.css reads to push `#zoom-frame` over (Task 5
+  // Step 4). Driven by a MutationObserver on the sidebar's own `hidden` attribute -- the source
+  // of truth sidebar.ts's `applyOpen()` already sets -- rather than by predicting the toggle from
+  // a click, so it stays correct no matter what causes the sidebar to open or close.
+  const sidebarHost = pageDoc.getElementById("zoom-sidebar")!;
+  const syncNav = (): void => {
+    pageDoc.body.dataset["nav"] = sidebarHost.hidden ? "closed" : "open";
+  };
+  syncNav();
+  const navObserver = new MutationObserver(syncNav);
+  navObserver.observe(sidebarHost, { attributes: true, attributeFilter: ["hidden"] });
 
   let present: readonly PresenceSeat[] = [];
   let name = "";
@@ -76,6 +124,8 @@ export const withZoomPage = (
       const made = inner(record, element, callbacks);
       editor = made;
       host = element;
+      sidebar.setEditor(element);
+      sidebar.render();
 
       const float = session.alloc === undefined ? null : mountSelectionFloat({
         editorHost: element,
@@ -105,7 +155,11 @@ export const withZoomPage = (
           marks.destroy();
           float?.destroy();
         } finally {
-          if (editor === made) { editor = null; host = null; }
+          if (editor === made) {
+            editor = null;
+            host = null;
+            sidebar.setEditor(null);
+          }
           destroy();
         }
       };
@@ -116,8 +170,13 @@ export const withZoomPage = (
   return {
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
-    opened: (record) => { name = record; repaint(); },
-    closed: () => { editor = null; host = null; },
-    destroy: () => { foot.destroy(); topbar.destroy(); },
+    opened: (record) => { name = record; sidebar.setRecord(record); repaint(); },
+    closed: () => { editor = null; host = null; sidebar.setRecord(null); },
+    destroy: () => {
+      navObserver.disconnect();
+      sidebar.destroy();
+      foot.destroy();
+      topbar.destroy();
+    },
   };
 };

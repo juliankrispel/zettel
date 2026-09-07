@@ -23,13 +23,15 @@ const setup = () => {
   const host = document.createElement("header");
   document.body.append(host);
   const opened: string[] = [];
+  const toggled: number[] = [];
   const bar = mountTopBar({
     host,
     openOwed: (thread) => opened.push(thread),
     followLibrary: () => {},
+    onToggleNav: () => { toggled.push(1); },
   });
   bars.push(bar);
-  return { host, bar, opened };
+  return { host, bar, opened, toggled };
 };
 
 test("the crumb is Library › Title", () => {
@@ -137,6 +139,19 @@ test("the float shows only for a real selection in an editable, settled editor",
   // The clause that keeps the float from surviving a zoom: a selection outlives the text being
   // hidden, so "still selected" is not the same question as "still on screen".
   expect(floatShouldShow({ ...ok, measurable: false }), "the passage is not on screen").toBe(false);
+});
+
+// Task 5: topbar.ts owns the one `#zoom-nav-toggle` in the page; this is its whole contract --
+// what activating it does belongs to whoever mounts the sidebar.
+test("the nav toggle is the crumb's first child and wires its click to onToggleNav", () => {
+  const { host, bar, toggled } = setup();
+  bar.render(model());
+  const toggle = host.querySelector<HTMLButtonElement>("#zoom-nav-toggle")!;
+  expect(toggle.parentElement).toBe(host.querySelector(".zoom-crumb"));
+  expect(toggle.parentElement!.firstElementChild).toBe(toggle);
+  expect(toggle.type).toBe("button");
+  toggle.click();
+  expect(toggled).toEqual([1]);
 });
 
 test("the top bar leaves nothing behind when destroyed", () => {

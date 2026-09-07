@@ -45,6 +45,9 @@ export interface TopBarOptions {
   /** Activating the state dot zooms to the first thing it counts. */
   readonly openOwed: (thread: string) => void;
   readonly followLibrary: (event: MouseEvent) => void;
+  /** The `☰` button's click. `topbar.ts` owns the one `#zoom-nav-toggle` in the page (Task 5) --
+   * this is its only wiring; what activating it does belongs to whoever mounts the sidebar. */
+  readonly onToggleNav: () => void;
 }
 
 export const mountTopBar = (opts: TopBarOptions): TopBar => {
@@ -57,6 +60,10 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   };
 
   const crumb = el("nav", "zoom-crumb");
+  const navToggle = el("button", "zoom-nav-toggle");
+  navToggle.id = "zoom-nav-toggle";
+  navToggle.type = "button";
+  navToggle.textContent = "☰";
   const library = el("a", "zoom-crumb-library");
   library.textContent = "Library";
   const sep = el("span", "zoom-crumb-sep");
@@ -64,7 +71,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   sep.setAttribute("aria-hidden", "true");
   const here = el("span", "zoom-crumb-here");
   here.setAttribute("aria-current", "page");
-  crumb.append(library, sep, here);
+  crumb.append(navToggle, library, sep, here);
 
   const right = el("div", "zoom-bar-right");
   const degraded = el("span", "zoom-degraded");
@@ -81,8 +88,10 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   let owedTarget: string | null = null;
   const onDot = (): void => { if (owedTarget !== null) opts.openOwed(owedTarget); };
   const onLibrary = (event: MouseEvent): void => opts.followLibrary(event);
+  const onNavToggle = (): void => opts.onToggleNav();
   dot.addEventListener("click", onDot);
   library.addEventListener("click", onLibrary);
+  navToggle.addEventListener("click", onNavToggle);
 
   return {
     render: (model) => {
@@ -114,6 +123,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
     destroy: () => {
       dot.removeEventListener("click", onDot);
       library.removeEventListener("click", onLibrary);
+      navToggle.removeEventListener("click", onNavToggle);
       host.replaceChildren();
     },
   };

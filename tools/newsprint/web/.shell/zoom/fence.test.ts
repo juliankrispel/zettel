@@ -66,6 +66,28 @@ const FORBIDDEN = [
   ".shell/toolbar.ts",
   ".shell/suggestions.ts",
   "changes.ts",
+  // `left-pane-shell.ts` does not exist in this codebase yet and nothing reaches it today -- a
+  // forward guard, per Task 5, against the classic shell's own left-pane surface ever being
+  // imported into the zoom sidebar.
+  //
+  // NOT `table-of-contents-view.tsx` OR `documents-pane.tsx` HERE, though Task 5's brief named
+  // both: blanket-forbidding either breaks this very test on couplings this task did not create
+  // and cannot fix from inside `.shell/zoom/` --
+  //   `.shell/zoom/sidebar.ts` -> `table-of-contents.ts` (a VALUE import, for `contentsEntries` --
+  //     committed in Task 4) -> `table-of-contents-view.tsx` (table-of-contents.ts's OWN,
+  //     unconditional top-of-file import, for the `createTableOfContents` mount zoom never calls);
+  //   `.shell/boot.ts` -> `navigator.ts` (bootShell's own back-button/URL routing, pre-dating this
+  //     whole slice) -> `documents-pane.tsx` (for `hrefFor`, a pure string function).
+  // Both dead-code-eliminate completely in the real bundle -- measured, not assumed, the same way
+  // `placeToolbar` is proven below: `.shell/zoom/dist/bundle.js` after a real `buildWeb` has ZERO
+  // occurrences of `createTableOfContents` or `renderContentsView` (table-of-contents.ts's own
+  // exports besides `contentsEntries`), and ZERO of `useState`/`useEffect`/`useRef`
+  // (documents-pane.tsx's hooks -- its actual pane component). `hrefFor` survives, and so does the
+  // bare word `preact`: the runtime itself already arrives regardless, through bootShell's own
+  // view modules (this file's `placeToolbar` comment below says so too) -- what tree-shakes away
+  // is each file's OWN unused code, not the shared library. The two tests below this one pin each
+  // edge to its single known parent, so a second, wider route to either file still fails loudly.
+  "left-pane-shell.ts",
   // NOT `floating-toolbar.tsx`: `placeToolbar` is a pure geometry function (a rect, a viewport,
   // and an above/below flip) and reusing it is the instruction -- copying it would fork the one
   // piece of placement arithmetic the surfaces share. The cost is measured, not assumed: in the
@@ -138,5 +160,76 @@ test("the only thing zoom takes from the classic toolbar is placeToolbar", () =>
   for (const file of [...graph().keys()].filter((f) => f.includes("/.shell/zoom/") && !f.endsWith("select.ts"))) {
     expect(readFileSync(file, "utf8"), `${relative(WEB, file)} must not import the classic toolbar`)
       .not.toMatch(/floating-toolbar/);
+  }
+});
+
+// PINNED, NOT FORBIDDEN OUTRIGHT -- see the FORBIDDEN comment above. `table-of-contents.ts` is a
+// real, committed (Task 4) dependency of `.shell/zoom/sidebar.ts` (`contentsEntries`), and it
+// unconditionally imports the classic view at its own top of file; the walk below cannot tell
+// that import apart from a real one, so this test proves the ONLY route in is the one already
+// accounted for, the same shape as "the shelf and links coupling" above.
+test("table-of-contents-view.tsx arrives only through table-of-contents.ts, and no wider", () => {
+  const reached = graph();
+  const names = [...reached.keys()].map((file) => relative(WEB, file));
+
+  expect(names).toContain("table-of-contents.ts");
+  expect(names).toContain("table-of-contents-view.tsx");
+  expect(reached.get(resolve(WEB, "table-of-contents-view.tsx"))).toBe("table-of-contents.ts");
+
+  // No zoom module reaches for the view directly.
+  for (const [file, via] of reached) {
+    const name = relative(WEB, file);
+    if (name === "table-of-contents-view.tsx") {
+      expect(via, "table-of-contents-view.tsx must be reached only through table-of-contents.ts")
+        .toBe("table-of-contents.ts");
+    }
+  }
+});
+
+// SAME SHAPE, THE OTHER PRE-EXISTING ROUTE. `navigator.ts` is `boot.ts`'s own back-button/URL
+// routing (predates this slice entirely) and takes only `hrefFor`, a pure string function, from
+// `documents-pane.tsx` -- the pane COMPONENT tree-shakes out of the real bundle (measured: 0
+// occurrences of `useState`/`useEffect`/`useRef`, documents-pane.tsx's own hooks, in the built
+// `.shell/zoom/dist/bundle.js`; the bare Preact runtime is already present regardless, same as the
+// classic toolbar's own Preact arrives through bootShell's other view modules).
+test("documents-pane.tsx arrives only through navigator.ts <- boot.ts, and no wider", () => {
+  const reached = graph();
+  const names = [...reached.keys()].map((file) => relative(WEB, file));
+
+  expect(names).toContain("navigator.ts");
+  expect(names).toContain("documents-pane.tsx");
+  expect(reached.get(resolve(WEB, "navigator.ts"))).toBe(".shell/boot.ts");
+  expect(reached.get(resolve(WEB, "documents-pane.tsx"))).toBe("navigator.ts");
+
+  for (const [file, via] of reached) {
+    const name = relative(WEB, file);
+    if (name === "navigator.ts") {
+      expect(via, "navigator.ts must be reached only through boot.ts").toBe(".shell/boot.ts");
+    }
+    if (name === "documents-pane.tsx") {
+      expect(via, "documents-pane.tsx must be reached only through navigator.ts").toBe("navigator.ts");
+    }
+  }
+});
+
+// THE SIDEBAR REDERIVES ITS OWN ROWS (documentRows/renderDocuments, contentsEntries/renderOutline)
+// RATHER THAN CALLING INTO THE CLASSIC SHELL'S MOUNTS. `createTableOfContents` (table-of-contents.ts)
+// and `stateSentence` (shelf-state.ts) both exist and are already reached (see the two tests
+// above and documents-view.ts's own `ShelfState` import) -- what must never be true is a zoom
+// module calling either NAME, which is the difference between "the module is reachable" (proven
+// tree-shaken above) and "zoom code forces it to survive tree-shaking by using it". documents-view.ts's own
+// file comment names `stateSentence` in prose ("zoom-shell §9 retires them... its `stateSentence`
+// is never called"), which is exactly the trap comment-stripping guards against: a source-text
+// gate that did not strip comments would flag that sentence as the very import it forbids.
+// Comments are stripped first, matching the dynamic-import and classic-toolbar tests above.
+test("the sidebar shell never imports createTableOfContents or stateSentence", () => {
+  const stripped = (file: string): string => readFileSync(file, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+  for (const name of ["sidebar.ts", "documents-view.ts", "outline-view.ts"]) {
+    const source = stripped(resolve(HERE, name));
+    expect(source, `${name} must not import createTableOfContents`).not.toMatch(/createTableOfContents/);
+    expect(source, `${name} must not import stateSentence`).not.toMatch(/stateSentence/);
   }
 });
