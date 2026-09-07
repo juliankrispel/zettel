@@ -1263,9 +1263,18 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     const doc = hit.found.doc;
     const legacy = hit.rest.startsWith("/legacy/")
       || (hit.rest === "/legacy" && pathname.endsWith("/"));
+    // THE READING PAGE IS A PAGE PREFIX, STRIPPED LIKE `/legacy`, AND FOR THE SAME REASON.
+    // The page lives at `/<record>/zoom/` so its own relative assets resolve to its bundle, but
+    // everything the EDITOR resolves relative to the page -- `assets/<sha>.png` above all -- would
+    // then ask for `/<record>/zoom/assets/...` and 404. Stripping the segment before the record
+    // routes means one record has one set of endpoints no matter which page is reading it; without
+    // it every figure in the document renders broken, and only there.
+    const zoom = !legacy && (hit.rest.startsWith("/zoom/") || hit.rest === "/zoom");
     const rest = legacy
       ? hit.rest === "/legacy" ? "/" : hit.rest.slice("/legacy".length)
-      : hit.rest;
+      : zoom
+        ? hit.rest === "/zoom" ? "/" : hit.rest.slice("/zoom".length)
+        : hit.rest;
 
     // BACKLINKS ARE A READING, SERVED WHERE THE FILESYSTEM IS. The browser resolves names
     // itself (shelf-names.ts bundles), but "what links here" needs every record on the shelf,
@@ -1337,11 +1346,34 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         res.writeHead(302, { location: `${pathname}/${url.search}` });
         return void res.end();
       }
+      // Same reason as `/legacy`: the page's own references are relative, so the trailing slash
+      // is what makes `./dist/bundle.js` mean the reading page's bundle rather than the record's.
+      if (zoom && hit.rest === "/zoom" && !pathname.endsWith("/")) {
+        res.writeHead(302, { location: `${pathname}/${url.search}` });
+        return void res.end();
+      }
       if (hit.rest === "/" && !pathname.endsWith("/")) {
         res.writeHead(302, { location: `${pathname}/${url.search}` });
         return void res.end();
       }
-      if (rest === "/") return void sendFile(res, staticRoot, legacy ? "index.html" : ".shell/index.html");
+      // THE READING PAGE, CHOSEN BY `?view=zoom`. It redirects to the directory the page actually
+      // lives in rather than rendering it at the record root, and that is not cosmetic: the page's
+      // own `src`/`href` are relative, so serving `.shell/zoom/index.html` at `/<record>/` would
+      // resolve `./dist/bundle.js` to the CLASSIC bundle and `../tokens.css` off the record
+      // entirely. Redirecting makes the served base equal the on-disk directory, which is also
+      // what lets pack-install's parsed-HTML asset gate check this page the same way as the
+      // others. The seat query rides along, minus the `view` that has now been honoured.
+      if (!legacy && url.searchParams.get("view") === "zoom" && hit.rest === "/") {
+        const query = new URLSearchParams(url.search);
+        query.delete("view");
+        const carried = query.toString();
+        res.writeHead(302, { location: `${pathname}zoom/${carried === "" ? "" : `?${carried}`}` });
+        return void res.end();
+      }
+      if (rest === "/") {
+        return void sendFile(res, staticRoot,
+          legacy ? "index.html" : zoom ? ".shell/zoom/index.html" : ".shell/index.html");
+      }
       // A record's own assets live under the record, not the chrome, and each record's are reached
       // only through its own name.
       if (rest.startsWith("/assets/")) {
@@ -1353,7 +1385,9 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     // Not a record route. It may still be a file the page asked for -- the chrome is tried AFTER
     // the record, so a static file can never shadow an endpoint.
     if (staticRoot !== null && req.method === "GET") {
-      return void sendFile(res, legacy ? staticRoot : resolvePath(join(staticRoot, ".shell")), rest.slice(1));
+      const chrome = legacy ? staticRoot
+        : resolvePath(join(staticRoot, zoom ? ".shell/zoom" : ".shell"));
+      return void sendFile(res, chrome, rest.slice(1));
     }
     sendJson(res, 404, JSON.stringify({ error: `no route for ${req.method} ${hit.rest}` }));
   };

@@ -1,0 +1,263 @@
+import { expect, test, type Page } from "@playwright/test";
+import { startSession, txnNames, zettel, type Session } from "./harness.ts";
+
+// THE READING PAGE (Z1), IN A REAL BROWSER.
+//
+// `?view=zoom` is a second shell over the same record: the same `bootShell`, the same editor
+// mount, and none of the classic furniture. Everything worth gating here is a fact about a live
+// page that no unit test can see -- what actually PAINTS, where a click lands, and what the
+// address bar says afterwards.
+//
+// THE ABSENCES ARE THE SUBJECT. `zoom/index.html` carries seventeen inert hosts purely because
+// `bootShell` dereferences them, `#margin` among them -- so "there is no margin here" cannot be
+// asserted by absence of the element. It is asserted as geometry: every one of those hosts must
+// paint a 0x0 box. That is the assertion "hiding is rendering" would break, and the reason it is
+// written as width AND height rather than `toBeHidden()`.
+
+/**
+ * Boot is over when the editor is live. `#boot-status` is checked for parity with the classic
+ * gates, and it is deliberately weak on this page -- the zoom shell keeps that element inside
+ * `#zoom-boot-hosts`, which is `display: none` from the first paint, so it is hidden before the
+ * bundle has done anything at all. The contenteditable poll is what actually waits.
+ */
+const ready = async (page: Page, url: string): Promise<void> => {
+  await page.goto(url);
+  await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+  await expect
+    .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+    .toBe(true);
+};
+
+/**
+ * Open the reading page through `?view=zoom`, and wait until the record is really open.
+ *
+ * The crumb is the readiness signal rather than ceremony: `.zoom-crumb-here` is painted from
+ * `onRecordMounted`, so it stays empty for as long as the record routes are unreachable -- which
+ * a contenteditable poll alone would not notice.
+ */
+const zoomReady = async (page: Page, session: Session): Promise<void> => {
+  await ready(page, `${session.origin}/r/?view=zoom&as=${session.seat}`);
+  await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r", { timeout: 15_000 });
+};
+
+/** Seed prose. The receipt's `block=` lines stop at ten, so handles come from `--handles`. */
+const append = (session: Session, text: string): number => {
+  const run = zettel(["--agent", session.seat, "append", session.rec, text], session.home);
+  expect(run.status, `append: ${run.stderr || run.stdout}`).toBe(0);
+  const counted = /^appended (\d+) block/.exec(run.stdout);
+  expect(counted, `append printed no count: ${run.stdout}`).not.toBeNull();
+  return Number(counted![1]);
+};
+
+/** The handle of the block whose text is `text`, read the way a person reads one. */
+const handleFor = (session: Session, text: string): string => {
+  const run = zettel(["read", session.rec, "--handles"], session.home);
+  expect(run.status, `read --handles: ${run.stderr || run.stdout}`).toBe(0);
+  const line = run.stdout.split("\n").find((row) => row.includes(text));
+  expect(line, `no block reading ${JSON.stringify(text)} in:\n${run.stdout}`).toBeDefined();
+  return line!.trim().split(/\s+/)[0]!;
+};
+
+/** Open a thread on a block, and hand back the thread handle the receipt named. */
+const comment = (session: Session, block: string, text: string): string => {
+  const run = zettel(["--agent", session.seat, "comment", session.rec, block, text], session.home);
+  expect(run.status, `comment: ${run.stderr || run.stdout}`).toBe(0);
+  const named = /thread (\S+)/.exec(run.stdout);
+  expect(named, `comment printed no thread handle: ${run.stdout}`).not.toBeNull();
+  return named![1]!;
+};
+
+/**
+ * Drag across `phrase` with a real mouse, the way the composer gates do.
+ *
+ * The text node is found with a TreeWalker rather than `p.firstChild`: a commented paragraph is
+ * wrapped in a `.zthread` span, so the paragraph's first child is an element and the direct read
+ * throws on exactly the documents this file seeds.
+ */
+const selectPhrase = async (page: Page, phrase: string): Promise<void> => {
+  const box = await page.evaluate((needle) => {
+    const host = document.getElementById("editor")!;
+    const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    let text: Text | null = null;
+    while (walk.nextNode()) {
+      const node = walk.currentNode as Text;
+      if (node.data.includes(needle)) { text = node; break; }
+    }
+    if (text === null) throw new Error(`no text node holds ${JSON.stringify(needle)}`);
+    const from = text.data.indexOf(needle);
+    const to = from + needle.length;
+    const head = document.createRange(); head.setStart(text, from); head.setEnd(text, from + 1);
+    const tail = document.createRange(); tail.setStart(text, to - 1); tail.setEnd(text, to);
+    const first = head.getBoundingClientRect();
+    const last = tail.getBoundingClientRect();
+    return {
+      startX: first.left, startY: first.top + first.height / 2,
+      endX: last.right, endY: last.top + last.height / 2,
+    };
+  }, phrase);
+  await page.mouse.move(box.startX, box.startY);
+  await page.mouse.down();
+  await page.mouse.move(box.endX, box.endY, { steps: 8 });
+  await page.mouse.up();
+};
+
+const boxOf = (page: Page, selector: string) =>
+  page.locator(selector).evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    return { width: rect.width, height: rect.height };
+  });
+
+/** `bootShell`'s coupling, host by host. None of these is furniture this page renders. */
+const INERT_HOSTS = [
+  "#margin", "#record-link-completion", "#passage-link-tools", "#backlinks-foot-host",
+  "#go-back", "#seat", "#connection", "#birth-receipt",
+] as const;
+
+/** Classic surfaces that do not exist on this page at all — not hidden, not stubbed: absent. */
+const ABSENT_SURFACES = [
+  "#masthead", "#minimap", "#pane", "#document-region", "#loud-chrome", "#settings",
+  ".floating-toolbar",
+] as const;
+
+test("?view=zoom lands on the reading page: crumb, marks, and no chrome around them", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-at-rest-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    expect(append(session, "First paragraph about the sea.\n\nSecond paragraph about the sky."))
+      .toBe(2);
+    comment(session, handleFor(session, "First paragraph about the sea."), "Is the sea right?");
+    comment(session, handleFor(session, "Second paragraph about the sky."), "And the sky?");
+
+    // Taken AFTER the seeding and BEFORE the browser: this scene only reads, and the equality at
+    // the end is what says so. A page that commits on boot would move this list.
+    const before = txnNames(session.rec);
+    await zoomReady(page, session);
+
+    // The redirect is honoured and the seat rides along; `view` has been consumed.
+    const landed = new URL(page.url());
+    expect(landed.pathname).toBe("/r/zoom/");
+    expect(landed.searchParams.get("as")).toBe(session.seat);
+    expect(landed.searchParams.get("view")).toBeNull();
+
+    await expect(page.locator(".zoom-crumb-library")).toHaveText("Library");
+    await expect(page.locator("#editor")).toContainText("First paragraph about the sea.");
+    await expect(page.locator("#editor .zthread")).toHaveCount(2);
+
+    for (const selector of ABSENT_SURFACES) {
+      await expect(page.locator(selector), `${selector} is not on the reading page`).toHaveCount(0);
+    }
+    for (const selector of INERT_HOSTS) {
+      await expect(page.locator(selector), `${selector} exists for bootShell`).toHaveCount(1);
+      expect(await boxOf(page, selector), `${selector} must paint nothing`)
+        .toEqual({ width: 0, height: 0 });
+    }
+    await page.screenshot({ path: info.outputPath("zoom-at-rest.png"), fullPage: true });
+
+    expect(txnNames(session.rec)).toEqual(before);
+  } finally { await session.stop(); }
+});
+
+test("a mark opens its conversation, and Escape returns to the offset it was read from", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-levels-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1200, height: 700 });
+    // Enough prose that the page genuinely scrolls; the mark sits deep inside it so the offset
+    // restored at the end is a real one rather than zero.
+    const paragraphs = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} of the long reading.`);
+    expect(append(session, paragraphs.join("\n\n"))).toBe(40);
+    const thread = comment(
+      session, handleFor(session, "Paragraph 25 of the long reading."), "What does this passage mean?",
+    );
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    // Put the mark on screen ourselves, so the click needs no scroll of its own — a Playwright
+    // auto-scroll would move the very offset this scene is about to remember.
+    const offset = await page.evaluate(() => {
+      const mark = document.querySelector("#editor .zthread")!;
+      const top = mark.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo(0, Math.max(0, Math.round(top - 300)));
+      return Math.round(window.scrollY);
+    });
+    expect(offset, "the seeded document must actually scroll").toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath("zoom-document-scrolled.png") });
+
+    await page.locator("#editor .zthread").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(page.locator("#zoom-pending")).toHaveText("Arrives in Z2.");
+    await expect(page.locator("#editor")).toBeHidden();
+    await page.screenshot({ path: info.outputPath("zoom-conversation-level.png") });
+
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    await expect(page.locator("#zoom-pending")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(offset);
+    await page.screenshot({ path: info.outputPath("zoom-back-at-offset.png") });
+  } finally { await session.stop(); }
+});
+
+test("Ask on a selection mints a conversation and lands on it", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-ask-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    expect(append(
+      session, "A sentence with a phrase worth asking about.\n\nAnd a second paragraph after it.",
+    )).toBe(2);
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(0);
+    await expect(page.locator(".zoom-float")).toBeHidden();
+
+    const before = txnNames(session.rec);
+    await selectPhrase(page, "a phrase worth asking about");
+    const float = page.locator(".zoom-float");
+    await expect(float).toBeVisible();
+    await expect(float.locator(".zoom-float-bold, .zoom-float-italic, .zoom-float-link, .zoom-float-ask"))
+      .toHaveCount(4);
+    await page.screenshot({ path: info.outputPath("zoom-selection-float.png") });
+
+    await page.locator(".zoom-float-ask").click();
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#c\/.+/);
+    await expect(page.locator("#zoom-pending")).toHaveText("Arrives in Z2.");
+    await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 })
+      .toBeGreaterThan(before.length);
+
+    // AND THE FLOAT DOES NOT COME BACK. `dispatchRoot` re-renders the editor, which fires
+    // `selectionchange` on its own task after the navigation; a selection survives the text being
+    // hidden (`hidden` neither collapses it nor clears `isContentEditable`), so the float used to
+    // re-show and park in the viewport corner -- where `placeToolbar` clamps a 0x0 rect -- over a
+    // page it has nothing to do with. Polled well past the last frame that re-showed it.
+    for (const settle of [250, 750, 1500]) {
+      await page.waitForTimeout(settle);
+      await expect(page.locator(".zoom-float"), `the float came back ${settle}ms after Ask`)
+        .toBeHidden();
+    }
+    await page.screenshot({ path: info.outputPath("zoom-after-ask.png") });
+
+    // The thread the address bar names is the thread the record gained: reload at Level 0 and
+    // the new mark is there to be read.
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+  } finally { await session.stop(); }
+});
+
+test("the classic shell is untouched without ?view=zoom", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-classic-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    expect(append(session, "The classic shell still opens this record.")).toBe(1);
+    await ready(page, `${session.origin}/r/?as=${session.seat}`);
+    expect(new URL(page.url()).pathname).toBe("/r/");
+
+    await expect(page.locator("#masthead")).toBeVisible();
+    await expect(page.locator("#margin")).toHaveCount(1);
+    const margin = await boxOf(page, "#margin");
+    expect(margin.width, "the classic margin is a real surface").toBeGreaterThan(0);
+
+    await expect(page.locator("#zoom-topbar")).toHaveCount(0);
+    await expect(page.locator("#zoom-page")).toHaveCount(0);
+    await expect(page.locator("#zoom-foot")).toHaveCount(0);
+    await expect(page.locator(".zoom-float")).toHaveCount(0);
+  } finally { await session.stop(); }
+});

@@ -294,3 +294,57 @@ test("a static path cannot escape the chrome directory, and an asset path cannot
     assert.equal(normalised.status, 404);
   } finally { await stop(); }
 });
+
+/*
+ * THE READING PAGE IS A PAGE PREFIX, AND THE RECORD KEEPS ITS ENDPOINTS UNDER IT.
+ *
+ * `/<record>/zoom/` exists so the page's own relative references reach its own bundle. But the
+ * EDITOR resolves things relative to the page too, and everything a record answers -- `doc`,
+ * `txns`, `backlinks`, `assets/` -- would then be asked for one segment too deep and 404. The
+ * `/zoom` segment is therefore stripped before record routing, exactly as `/legacy` is, so one
+ * record has one set of endpoints no matter which page is reading it. Static files still come
+ * from the reading page's own directory, or `./dist/bundle.js` would resolve, after stripping,
+ * to the CLASSIC bundle -- which is the failure this asserts against by name.
+ */
+test("the reading page keeps the record's endpoints and its own bundle", async () => {
+  const staticDir = bootStatic();
+  mkdirSync(join(staticDir, ".shell", "zoom", "dist"), { recursive: true });
+  writeFileSync(join(staticDir, ".shell", "zoom", "index.html"),
+    "<!doctype html><script type=\"module\" src=\"./dist/bundle.js\"></script>");
+  writeFileSync(join(staticDir, ".shell", "zoom", "dist", "bundle.js"), "export const which = 'zoom';");
+  writeFileSync(join(staticDir, ".shell", "dist", "bundle.js"), "export const which = 'classic';");
+
+  const root = bootRoot("notes/margin");
+  const { base, stop } = await serving(root, staticDir);
+  try {
+    // `?view=zoom` chooses the page and hands off to the directory it lives in, keeping the seat.
+    const chosen = await fetch(`${base}/margin/?view=zoom&as=julian`, { redirect: "manual" });
+    assert.equal(chosen.status, 302);
+    assert.equal(chosen.headers.get("location"), "/margin/zoom/?as=julian");
+
+    // Without the trailing slash the page's relative references would climb one level too far.
+    const slash = await fetch(`${base}/margin/zoom?as=julian`, { redirect: "manual" });
+    assert.equal(slash.status, 302);
+    assert.equal(slash.headers.get("location"), "/margin/zoom/?as=julian");
+
+    // The page itself, and ITS bundle -- not the classic one.
+    const page = await fetch(`${base}/margin/zoom/?as=julian`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /\.\/dist\/bundle\.js/);
+    assert.equal(await (await fetch(`${base}/margin/zoom/dist/bundle.js`)).text(), "export const which = 'zoom';");
+    assert.equal(await (await fetch(`${base}/margin/dist/bundle.js`)).text(), "export const which = 'classic';");
+
+    // THE ONE THIS TEST EXISTS FOR: the record answers under the page prefix.
+    for (const route of ["doc", "txns"]) {
+      assert.equal((await fetch(`${base}/margin/zoom/${route}`)).status, 200,
+        `/margin/zoom/${route} must reach the record, not the chrome`);
+    }
+    // ...and shared chrome one level up still resolves.
+    assert.equal((await fetch(`${base}/margin/tokens.css`)).status, 200);
+
+    // The classic page is untouched by any of it.
+    const classic = await fetch(`${base}/margin/?as=julian`);
+    assert.equal(classic.status, 200);
+    assert.match(await classic.text(), /shell\.css/);
+  } finally { await stop(); }
+});

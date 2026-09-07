@@ -18,10 +18,12 @@ const changesPath = resolve(dir, "changes.css");
 const changesCss = existsSync(changesPath) ? readFileSync(changesPath, "utf8") : "";
 const suggestionsPath = resolve(dir, "suggestions.css");
 const suggestionsCss = existsSync(suggestionsPath) ? readFileSync(suggestionsPath, "utf8") : "";
+const zoomPath = resolve(dir, "zoom.css");
+const zoomCss = existsSync(zoomPath) ? readFileSync(zoomPath, "utf8") : "";
 const staffPath = resolve(dir, "staff.css");
 const staffCss = existsSync(staffPath) ? readFileSync(staffPath, "utf8") : "";
 const staffHtml = readFileSync(resolve(dir, "staff.html"), "utf8");
-const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${changesCss}\n${suggestionsCss}\n${staffCss}`;
+const ruledCss = `${shell}\n${documentCss}\n${toolbarCss}\n${minimapCss}\n${marginCss}\n${changesCss}\n${suggestionsCss}\n${staffCss}\n${zoomCss}`;
 const html = readFileSync(resolve(dir, "index.html"), "utf8");
 const styledHtml = (): string => html
   .replace(/<link rel="stylesheet" href="\.\/tokens\.css">/, `<style>${tokens}</style>`)

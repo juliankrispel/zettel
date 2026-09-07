@@ -1,0 +1,8 @@
+
+ RUN  v4.1.10 /Users/juliankrispel/projects/zettel/.worktrees/desktop-attach
+
+
+ Test Files  6 passed (6)
+      Tests  63 passed (63)
+   Start at  23:25:14
+   Duration  1.78s (transform 1.13s, setup 0ms, import 2.08s, tests 1.40s, environment 1.79s)

@@ -9,6 +9,17 @@ Live-discovered corrections: `66ac5bd3` (CLI 0.86.3, top-bar debt) and `b2f23555
 (desktop 0.1.1, native macOS Quit). The tested desktop executable matches `b2f23555`;
 the dev butler bundle identifies as `66ac5bd3`. Paper board: `24S-0`.
 
+## Integration with main
+
+Before landing, current main's zoom-page work was merged in the feature worktree. The combined
+CLI version is 0.87.1; main's 0.87.0 changelog is preserved, with the desktop fence/count changes
+recorded in the new patch entry. The merged tree passed 63 browser tests, 61 focused Node tests,
+CLI/Butler/Newsprint TypeScript checks, and the CLI build including the zoom-page bundle.
+The Node tests were run serially after the parallel run's process-discovery test attempted to
+signal an already-exited sweeper (ESRCH). No source change was needed for that test race.
+Raw integration output: `merge-browser-tests.txt`, `merge-node-tests.txt`.
+The previously recorded live receipts have not been re-run against the combined CLI build.
+
 ## Live ownership receipts
 
 macOS 26.3 (25D125), arm64. Julian authorized temporary host replacement in chat.
