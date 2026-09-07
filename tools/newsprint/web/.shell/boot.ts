@@ -9,6 +9,7 @@ import {
 import type { Editor } from "@zettel/editor";
 import type { Allocator } from "@zettel/model";
 import { parseWorkingClaims, type AgentWorkClaim } from "../agent-work.ts";
+import { waitingSentence } from "../shelf-state.ts";
 import { skipCollector } from "../boot.ts";
 import { timestampedCommitLocal } from "../attribution.ts";
 import { createCommitScheduler } from "../commit-scheduler.ts";
@@ -171,12 +172,14 @@ export const bootShell = async (
   }) ?? (() => {});
   const obligations = page.getElementById("obligations-host")!;
   const stopWaiting = opts.shelf?.onWaiting((count) => {
+    obligations.title = waitingSentence(count);
     obligations.replaceChildren();
     obligations.hidden = count === 0;
     if (count === 0) return;
     const button = page.createElement("button");
     button.className = "masthead-obligations";
     button.type = "button";
+    button.title = waitingSentence(count);
     button.setAttribute("aria-label", `Open ${count} waiting on you in Documents`);
     button.innerHTML = `<span aria-hidden="true">●</span><span>${count} waiting on you</span>`;
     button.addEventListener("click", () => opts.shelf?.openWaiting());

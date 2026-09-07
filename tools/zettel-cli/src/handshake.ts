@@ -30,6 +30,9 @@ export interface ServerFacts {
   readonly rootsProblem: string | null;
   /** The host's build stamp, or null: the host did not say (a build that predates § 7). */
   readonly build: string | null;
+  /** Additive protocol-5 fields; undefined means an older host did not say. */
+  readonly version?: string;
+  readonly seat?: string | null;
   readonly startedAt: string | null;
 }
 
@@ -161,11 +164,17 @@ export const handshake = async (
   if (build !== undefined && typeof build !== "string") return notUs(`${origin} answered with a "build" that is not a string`);
   if (startedAt !== undefined && typeof startedAt !== "string") return notUs(`${origin} answered with a "startedAt" that is not a string`);
 
+  const { version, seat } = said;
+  if (version !== undefined && (typeof version !== "string" || version === "")) return notUs(`${origin} answered with an invalid "version"`);
+  if (seat !== undefined && seat !== null && (typeof seat !== "string" || seat.trim() === "")) return notUs(`${origin} answered with an invalid "seat"`);
+
   return {
     ok: true,
     facts: {
       protocol: theirs, epoch, pid, roots, documents, unreachableRoots, rootsProblem,
       build: build ?? null, startedAt: startedAt ?? null,
+      ...(version === undefined ? {} : { version }),
+      ...(seat === undefined ? {} : { seat }),
     },
   };
 };

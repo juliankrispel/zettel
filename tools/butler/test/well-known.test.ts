@@ -120,3 +120,17 @@ test("the well-known route answers even when the server is also serving the edit
     assert.match(await (await fetch(`${base}/margin/`)).text(), /<title>editor<\/title>/);
   } finally { await stop(); }
 });
+
+
+test("identity reports the running version and re-reads the global seat", async () => {
+  let seat: string | null = "julian";
+  const { base, stop } = await serving(bootRoot(), { version: "0.86.2", seatFor: () => seat });
+  try {
+    const read = async () => (await (await fetch(`${base}/.well-known/zettel`)).json()) as { version: string; seat: string | null; protocol: number };
+    assert.equal((await read()).version, "0.86.2");
+    assert.equal((await read()).seat, "julian");
+    seat = null;
+    assert.equal((await read()).seat, null);
+    assert.equal((await read()).protocol, 5);
+  } finally { await stop(); }
+});

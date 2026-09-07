@@ -54,6 +54,8 @@ const isZettelSource = (root: string): boolean => {
 };
 
 /** `zettel 0.1.0 (a03de9e)` — or `(source)` when there is no build to name. */
+export const version = PKG_VERSION;
+
 export const versionLine = (): string => `zettel ${PKG_VERSION} (${BUILD_SHA})`;
 
 /**

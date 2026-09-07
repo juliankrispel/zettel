@@ -23,43 +23,26 @@ Read: zoom-shell spec §§1/3 (currently untracked in the primary checkout),
 `tools/zettel-cli/src/{serve-verb,serve-install,discovery,handshake,serve-config,shelf-state-kernel,version}.ts`,
 runner-safe-cwd plan, and `docs/two-browser-liveness-risk.md`.
 
-## Existing contracts and stop conditions
+## Approved pins — supersede the initial stop conditions
 
-1. Discovery is `$XDG_STATE_HOME/zettel/server.json`, otherwise
-   `~/.local/state/zettel/server.json`. Its protocol/port/PID/epoch are hints.
-   `GET /.well-known/zettel` reports protocol (currently 5), PID, epoch, roots, documents,
-   root failures, and optional build SHA/start time. It is the existing health/identity door.
-   It rescans roots before answering, so a timeout is not proof that no process exists.
-2. The installed `~/Library/LaunchAgents/com.zettel.serve.plist` says:
-   `/Users/juliankrispel/.nvm/versions/node/v22.22.2/bin/node`
-   `/Users/juliankrispel/.nvm/versions/node/v22.22.2/lib/node_modules/zettel/dist/zettel.js`
-   `serve --no-browser`. No WorkingDirectory or EnvironmentVariables keys; cwd is `/`.
-   Read the actual plist at runtime; do not bake these machine paths into the executable.
-   Preserve its argv exactly, including any future configured flags; never resolve another
-   `zettel` on the desktop process's PATH. Missing/invalid plist is a named setup failure.
-3. `launchctl print gui/501/com.zettel.serve` reported PID 31742, running, matching the
-   discovery note and `ps` argv. A permitted loopback health request timed out after 3 seconds.
-   This is an inconclusive live probe, not a successful attach receipt. Nothing was stopped.
-4. **Missing status fact:** the handshake has no semver. Installed `--version` can describe
-   the binary on disk, which may have changed since an attached host started. It cannot prove
-   the attached host's semver. Do not print an invented `0.85.x` (base CLI is already 0.86.1).
-   Stop for the requested ruling; no desktop-side route addition.
-5. **Missing page contract:** there is no `/staff` page on this base; only
-   `/.well-known/zettel/staff` JSON. `/staff` otherwise enters the document namespace.
-   Wait for the owning slice to supply it; no desktop substitute UI or route.
-6. **Seat mismatch at `/`:** `front-door.ts` ignores its query seat, redirects with a stored
-   CLI seat, and uses the server's stored seat for empty-library birth. Native navigation can
-   preserve app seat on subsequent URLs but cannot fix that birth body without changing page
-   behaviour. Require the front door to honour `?as=` before this slice can meet the full gate.
-   Do not patch record data, CLI seat config, or the webview's form/DOM from desktop.
-7. **Missing tooltip facts:** `/.shelf/state` has no answers-since-read count or shared top-bar
-   sentence. The zoom top bar is not implemented on this base. No invented read watermark or
-   second owed derivation. Advisor must settle the common sentence/source, including zero,
-   unavailable and partial/unknown states, before the exact tooltip requirement can pass.
-8. `shelfStateFor` gives `here` precedence over `owed`. The tray must consume that result,
-   even when this hides a debt on an occupied record. This is existing behaviour, not a tray fix.
+The identity door adds the running `version` and stored global `seat` (null when unset).
+Protocol stays 5. No desktop seat config, first-launch prompt, or prompt lock. Open `/` bare;
+the butler's front door owns redirection. Null seat: no tray count, “No seat chosen”.
 
-These are gates on implementation, not permission to extend `tools/` or `packages/`.
+Shelf state adds `owed: { count, counterpart } | null` from the same conversation reading,
+independent of presence. Sum `owed.count` across ALL endpoint rows; first owed in endpoint order.
+No custody join or second endpoint. The shelf band keeps its reason-based rule.
+
+Tooltip: “N waiting on you”; “Nothing waiting on you”; “Colophon isn't reachable” on a failed
+read/None. Partial root failures count readable records without extra wording. News never
+reaches the tray. Assert those sentences independently in Rust and TypeScript.
+
+Staff is omitted pending Z4. Menu: Library; conditional waiting row; disabled
+`zettel <version> · serving` status; Quit. Three rows at rest, four with debt. Paper Staff rows
+are struck as requested. No server route is added beyond the two additive fence grants.
+
+Attach timeout is 10 seconds; receipt records measured latency and flags routine >2s responses.
+The observed 3-second timeout is retained as a finding, not discarded.
 
 ## Ownership state machine
 
@@ -75,7 +58,6 @@ Transitions:
 
 1. Serialize desktop discovery/startup using an OS advisory lock in the standard app-data dir.
    Hold it only through discovery/startup; a second instance waits, then repeats discovery.
-   Lock the first-launch config prompt as well so two launches do not overwrite two choices.
    Do not use Tauri's single-instance plugin: the requirement explicitly permits two instances.
 2. Under the lock read the launch recipe and discovery note; probe loopback only, with HTTP
    redirects disabled and strict payload validation. If the note is missing/stale, also inspect
@@ -107,68 +89,34 @@ external launchd/CLI races. Do not claim that those external processes share the
 
 ## Launch environment and runner boundary
 
-Use `Command` directly, no shell and no shell profile. Cwd is plist WorkingDirectory or `/`.
-Apply the plist EnvironmentVariables exactly, including XDG overrides used for discovery,
-config and held-root lookup; use launchd's baseline PATH `/usr/bin:/bin:/usr/sbin:/sbin` and
-the user's launchd environment, not the terminal/Codex environment. Logs follow the plist's
-StandardOutPath/StandardErrorPath. Do not copy environment values into repository receipts.
+Use `Command` without a shell. Read `~/Library/LaunchAgents/com.zettel.serve.plist` at runtime:
+argv verbatim, cwd = WorkingDirectory or `/`. Missing or malformed recipe refuses startup.
+Environment is exactly baseline PATH, HOME, USER, TMPDIR and plist EnvironmentVariables;
+obtain user/home/tmp from macOS account/platform APIs, never the app's inherited environment.
+Log env keys only. If that subset breaks the butler, stop and name its missing assumption.
+Logs follow the plist. Supervisor remains unchanged: runner cwd is `job.wake.dir`.
 
-**Review dependency:** the plist describes overrides, not launchd's whole effective environment.
-`launchctl print` also showed inherited/default and launchd-owned values. An implementation must
-establish how to obtain the user-session baseline without inheriting terminal variables or
-fabricating launchd service identity. Exact environment equivalence is not proved by this plan;
-if it cannot be reproduced, stop and name the difference rather than silently approximate it.
+Owner Quit checks whether `launchctl print` finds the job loaded. Loaded: stop owned child
+without staff warning, since launchd may restart it. Unloaded: one confirmation with
+“Staff will stop answering until Colophon runs again.” Cancel preserves both processes.
+No app-side bootout/uninstall; live owner verification temporarily bootouts and restores the job.
 
-Do not change the supervisor. Its existing single spawn seam sets `cwd: job.wake.dir` for cold,
-resumed and queued runners. The desktop host's `/` cwd must never replace that directory.
-Observe TCC in the real owner launch; terminal success is not proof of app TCC behaviour.
+## Implementation
 
-Launchd uses crash-only KeepAlive and StartInterval=300. If still loaded, it can restart a host
-after owner Quit. The app will not bootout/uninstall the job as a side effect. The exact warning
-“Staff will stop answering until Colophon runs again.” therefore needs an advisor ruling for
-the loaded-but-currently-stopped launchd case. For the owner dev gate, bootout temporarily,
-retain the plist, and restore the original launchd state afterwards.
+Standalone Tauri v2 Rust crate in `apps/desktop/`; no frontend framework or TS unless needed.
+One ordinary webview, native template tray, standard app menu, no remote IPC privileges.
+Navigation keeps the butler origin in-app and opens external HTTP(S) links in the default browser,
+including new-window requests. Unsupported schemes refuse. No custom webview UI.
 
-## Window and tray implementation after clearance
+Poll identity and shelf state every 15s with one coalesced refresh in flight; refresh on tray
+opening and anonymous per-record SSE invalidation. SSE omits `as` and never claims a seat.
+Reconcile record subscriptions from shelf state, with reconnect/backoff; no debt derivation in SSE.
+Failed reads remove stale counts and use the ruled failure sentence. No background respawn loop.
 
-Everything lives under `apps/desktop/`: standalone Tauri v2 Rust crate/config/lockfile,
-small entry point plus ownership and tray modules, local dev instructions/changelog, template
-assets, and tests. No root workspace integration or changes to tools/packages. The explicit
-scope restriction takes precedence over the general CLI bump rule; desktop has its own version.
-No frontend framework, bundled editor, custom chrome, second webview, or remote IPC grants.
-Minimal TS only if platform bridging actually needs it; native Rust is preferred here.
-
-- Native first-launch text prompt asks for the app seat, validates the existing seat grammar,
-  and atomically persists only that choice in Tauri's standard app-data directory. Cancel exits
-  without spawning. No reading a seat from a record; no automatic human-seat substitution.
-- Open `http://127.0.0.1:<verified-port>/?as=<encoded-seat>`. Native navigation/new-window
-  handlers keep same-origin pages in the one webview and carry the configured seat. External
-  HTTP(S) links go to the default browser, including target=_blank; deny file/javascript and
-  unsupported schemes. Keep served content unprivileged. No knowledge of a zoom shell.
-- Use Tauri native tray/menu and a transparent monochrome template icon, with a second mask
-  containing the same glyph plus dot. Accessible tooltip exactly follows the ruled sentence.
-- Fetch `/.shelf/state?as=<seat>` at startup, every 15 seconds, on menu opening, and after wakes;
-  one in-flight refresh, coalesced requests. Validate the wire shape. Failed/unknown reads do
-  not become a confident zero; mark unavailable/stale pending the tooltip ruling.
-- Interpret “held records” literally: join by shelf name with
-  `GET /.well-known/zettel/records`, keeping `custody === "held"`. Both file and held records
-  are present on the state endpoint. Do not read the held directory to derive debt.
-- Filter `reason.rule === "owed"`; proposed N is the sum of those rows' `reason.count`
-  (turns waiting, matching top-bar language), and the first owed record is first in endpoint
-  order. If the desired N instead counts records like the existing shelf band, rule it explicitly.
-- No global shelf SSE exists. Existing `/<encoded-record-name>/events` supports anonymous
-  subscribers: omit `as`, so tray observation neither claims the seat nor collides with the
-  webview. Subscribe to held-record streams, reconcile subscriptions on polls, and coalesce
-  txn/roster wakes into a shelf refetch. SSE is an invalidation hint, never a debt calculation.
-  Reconnect with backoff; periodic polling covers missing events and newly held records.
-- Native menu order: Library; N waiting on you (absent at zero); Staff; disabled version/status;
-  Quit Colophon. Library focuses/navigates `/`, owed opens the first owed record with each name
-  segment URL-encoded, Staff navigates `/staff`. Standard app menu only beyond the tray.
-
-Tauri API sources checked for this plan:
-[native tray](https://v2.tauri.app/learn/system-tray/),
-[native menus](https://v2.tauri.app/learn/window-menu/),
-[webview navigation hooks](https://docs.rs/tauri/latest/tauri/webview/struct.WebviewWindowBuilder.html).
+All desktop files/lockfile/dev docs/receipts stay in apps/desktop. The two fence grants touch
+identity/version wiring, kernel/route and their tests, with CLI patch 0.86.2 and changelog.
+The browser waiting-sentence formatter/test and existing top-bar tooltip obey the explicit
+“test on each side” ruling; no zoom implementation or shelf-band change is included.
 
 ## Runnable gates to leave behind
 
@@ -183,8 +131,8 @@ server with `std::net`, leaving no production fake-host switch. No tests touch J
 | None | Missing recipe, startup exit, malformed reply, timeout with live PID, foreign listener and protocol mismatch report reasons; no foreign signal, duplicate or false Owner |
 | Two instances | Barrier-start two controllers sharing app-data; total one spawn; second attaches; attached Quit preserves owner |
 | External race / replacement | Child adopts an external winner or exits and is replaced; replacement remains attached and never gets an owner stop |
-| Tray | Wire fixture includes held/file, here/owed/unknown; count, first target, zero-row removal, stale failures and anonymous SSE are checked |
-| Seat/navigation | First-launch cancel/persistence; escaped seat/name URLs; same-origin and external/new-window policy; no privileged commands exposed to served content |
+| Tray | Wire fixture includes here/owed/unknown; count, first target, zero-row removal, stale failures and anonymous SSE are checked |
+| Seat/navigation | Host-derived seat/null; escaped seat/name URLs; same-origin and external/new-window policy; no privileged commands exposed to served content |
 
 Run `cargo test`, formatting/checks and a Tauri dev build from this worktree. If any JS workspace
 package is used, verify its realpath resolves inside this worktree before trusting a result.
@@ -208,17 +156,7 @@ On Julian's machine after advisor clearance, save short captures and raw receipt
 5. Restore the original launchd state and report the final process count. Scrub credentials and
    private content from captures without falsifying process/permission evidence.
 
-## Advisor/claude handoff
+## Delivery
 
-- How should the missing host semver, shared tooltip and `/staff`/front-door contracts be supplied?
-  - **Recommended:** land the owning service/page contracts separately, then resume this slice.
-  - Explicitly revise the desktop requirements to the facts already exposed.
-- What counts as N, and which records participate?
-  - **Recommended:** sum owed turn counts across custody-held records, as described above.
-  - Count owed held records, matching the current shelf band's unit.
-  - Include all served records instead of custody-held records.
-- What is the acceptable exact launchd environment and Quit contract while its heartbeat is loaded?
-  - **Recommended:** establish an authoritative environment recipe and rule the warning before implementation.
-  - Explicitly permit a defined environment subset and qualify the warning for independent restart sources.
-
-Report this plan's commit hash and board node, then pause. No implementation or merge until the ruling.
+Advisor approved bb2a39a2 with the pins above. Implement fence grants first, then the desktop.
+Report implementation hash and receipts. No merge; both live process-count receipts are the gate.

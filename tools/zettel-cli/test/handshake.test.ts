@@ -283,3 +283,20 @@ test("the refusal names which side to act on", async () => {
   assert.match(older.split("http://127.0.0.1:4321").join("<origin>"), /\b111\b/, "the older server's pid is the one to act on");
   assert.match(newer.split("http://127.0.0.1:4321").join("<origin>"), /\b222\b/, "the newer server's pid is the one to act on");
 });
+
+
+test("additive desktop facts distinguish an absent seat from null and reject malformed fields", async () => {
+  const base = { protocol: PROTOCOL_VERSION, epoch: "e", pid: 7, roots: [], documents: [], unreachableRoots: [], rootsProblem: null };
+  for (const fields of [{}, { version: "0.86.2", seat: "julian" }, { version: "0.86.2", seat: null }, { version: 7 }, { seat: "" }, { seat: false }]) {
+    const host = await answering({ ...base, ...fields });
+    try {
+      const result = await handshake(host.origin);
+      const valid = !(typeof fields.version === "number" || fields.seat === "" || fields.seat === false);
+      assert.equal(result.ok, valid);
+      if (result.ok) {
+        assert.equal(result.facts.version, fields.version);
+        assert.equal(result.facts.seat, fields.seat);
+      }
+    } finally { await host.stop(); }
+  }
+});

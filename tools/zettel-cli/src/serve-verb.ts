@@ -29,7 +29,7 @@ import {
 import { displayRoot, readRootsChecked, type RootsOpts } from "./roots.ts";
 import { resolve as resolveShelfName, scan, shelfFor, shelve } from "./shelf.ts";
 import { BUILD_SHA, BUNDLED, newsprintPackageDir, newsprintStaticDir } from "./paths.ts";
-import { versionLine } from "./version.ts";
+import { version, versionLine } from "./version.ts";
 import { relayClient } from "./relay-client.ts";
 import { syncOnce, type SyncReport } from "./sync-engine.ts";
 import { listBindings, loadBinding, saveBinding, syncRootDefault, type SyncBinding } from "./sync-state.ts";
@@ -796,6 +796,7 @@ export const cmdServe = async (opts: ServeVerbOpts = {}): Promise<ServeHandle> =
     // WHO AM I, FOR ANY TERMINAL THAT ASKS (spec § 7): the build stamp makes a stale RUNNING
     // host visible; startedAt is the same value the note carries — one start, one timestamp.
     build: BUILD_SHA,
+    version,
     startedAt,
     heldRoot,
     custody,

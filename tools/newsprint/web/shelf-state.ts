@@ -162,3 +162,8 @@ export const stateSentence = (reason: ShelfStateReason, viewer: string): string 
       return `this record could not be read — ${reason.detail}`;
   }
 };
+
+/** Desktop/zoom ruling: news stays per-device and never changes these sentences. */
+export const waitingSentence = (count: number | null): string =>
+  count === null ? "Colophon isn't reachable"
+    : count > 0 ? `${count} waiting on you` : "Nothing waiting on you";

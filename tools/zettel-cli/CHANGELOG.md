@@ -10,6 +10,11 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.86.2
+
+- The identity door reports the running host's version and stored global seat. Shelf state also
+  reports debt independently of presence for the desktop tray; the shelf band's rules are unchanged.
+
 ## 0.86.1
 
 - Open conversations put Resolve beside the reply field and name both exits when waiting on

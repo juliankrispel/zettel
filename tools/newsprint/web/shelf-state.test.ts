@@ -143,3 +143,11 @@ describe("stateSentence", () => {
     expect(said).not.toContain("quiet");
   });
 });
+
+
+it("the desktop and top-bar waiting sentences exclude news", async () => {
+  const { waitingSentence } = await import("./shelf-state.ts");
+  expect(waitingSentence(3)).toBe("3 waiting on you");
+  expect(waitingSentence(0)).toBe("Nothing waiting on you");
+  expect(waitingSentence(null)).toBe("Colophon isn't reachable");
+});

@@ -73,6 +73,8 @@ export interface ShelfRecordState {
   readonly record: string;
   /** In the band. Exactly `reason.rule === "owed"` -- derived, never set independently. */
   readonly waiting: boolean;
+  /** Debt independent of presence; null also covers an unreadable conversation. */
+  readonly owed: { readonly count: number; readonly counterpart: string } | null;
   readonly reason: ShelfStateReason;
 }
 
@@ -87,6 +89,12 @@ export interface ShelfStateInput {
 
 const unreadable = (value: RecordConversation | UnreadableRecord): value is UnreadableRecord =>
   (value as UnreadableRecord).unknown !== undefined;
+
+/** The same conversation reading, independent of the band's presence precedence. */
+export const owedFor = (conversation: RecordConversation | UnreadableRecord): ShelfRecordState["owed"] =>
+  !unreadable(conversation) && conversation.owedCount > 0 && conversation.counterpart !== null
+    ? { count: conversation.owedCount, counterpart: conversation.counterpart }
+    : null;
 
 /**
  * §4's precedence, most urgent first. THE FIRST RULE THAT APPLIES WINS; the rest are not shown.
@@ -104,8 +112,9 @@ export const shelfStateFor = (input: ShelfStateInput): ShelfStateReason => {
   const { owedCount, counterpart, counterparts, openCount } = input.conversation;
 
   // 2. This reader owes a turn.
-  if (owedCount > 0 && counterpart !== null) {
-    return { rule: "owed", count: owedCount, counterpart, others: Math.max(0, counterparts - 1) };
+  const owed = owedFor(input.conversation);
+  if (owed !== null) {
+    return { rule: "owed", ...owed, others: Math.max(0, counterparts - 1) };
   }
 
   // AN INCONSISTENT CONVERSATION IS NOT AN ANSWER. `conversationOf` cannot produce this shape --

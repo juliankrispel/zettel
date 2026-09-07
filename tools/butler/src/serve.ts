@@ -32,7 +32,7 @@ import type { Arrangement } from "../../zettel-cli/src/arrangement-io.ts";
 // found: `zero-dependency.test.ts`'s GATE, red the moment this file first tried the direct
 // import). `state-sweeper.ts`'s client reaches the sweeper child through a TYPE-ONLY declaration
 // -- the compiler erases it before node ever sees it -- so that half of the original claim holds.
-import { shelfStateFor, isWaiting, type ShelfRecordState } from "../../zettel-cli/src/shelf-state-kernel.ts";
+import { shelfStateFor, owedFor, isWaiting, type ShelfRecordState } from "../../zettel-cli/src/shelf-state-kernel.ts";
 
 // ONE SERVER, MANY DOCUMENTS.
 //
@@ -67,6 +67,8 @@ export interface ServeOptions extends Omit<RecordOptions, "epoch" | "idle"> {
    *  stale RUNNING host is visible from any terminal (stable-origin spec § 7). Optional: the
    *  butler itself has no build identity; the CLI injects its own. */
   readonly build?: string;
+  /** Running CLI semver, injected alongside its build stamp. */
+  readonly version?: string;
   /** When this server came up, ISO — same value the discovery note carries. */
   readonly startedAt?: string;
   /**
@@ -659,6 +661,8 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
     const documents = refreshed().docs.map((doc) => doc.name);
     return JSON.stringify({
       protocol: PROTOCOL_VERSION,
+      ...(opts.version === undefined ? {} : { version: opts.version }),
+      seat: seatFor?.(null) ?? null,
       epoch,
       pid: process.pid,
       roots: [...cachedRoots],
@@ -1186,7 +1190,7 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
               active: newestActivity(doc.path) ?? undefined,
               now: Date.now(),
             });
-            return { record: doc.name, waiting: isWaiting(reason), reason };
+            return { record: doc.name, waiting: isWaiting(reason), reason, owed: owedFor(conversation) };
           });
           sendJson(res, 200, JSON.stringify({ states }));
         },
