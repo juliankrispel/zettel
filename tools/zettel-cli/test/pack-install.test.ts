@@ -145,7 +145,7 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const htmlPaths = (readdirSync(staticDir, { recursive: true }) as string[])
     .filter((path) => path.endsWith(".html"))
     .sort();
-  assert.equal(htmlPaths.length, 3, `the tarball must ship all three static pages, got: ${htmlPaths.join(", ")}`);
+  assert.equal(htmlPaths.length, 4, `the tarball must ship all four static pages, got: ${htmlPaths.join(", ")}`);
   for (const htmlPath of htmlPaths) {
     const packagedHtml = readFileSync(join(staticDir, htmlPath), "utf8");
     const refs = relativeRefs(packagedHtml);

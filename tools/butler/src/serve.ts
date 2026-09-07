@@ -1337,6 +1337,27 @@ export const serveRoots = (rootsNow: () => RootsRead, opts: ServeOptions = {}): 
         res.writeHead(302, { location: `${pathname}/${url.search}` });
         return void res.end();
       }
+      // THE READING PAGE, CHOSEN BY `?view=zoom`. It redirects to the directory the page actually
+      // lives in rather than rendering it at the record root, and that is not cosmetic: the page's
+      // own `src`/`href` are relative, so serving `.shell/zoom/index.html` at `/<record>/` would
+      // resolve `./dist/bundle.js` to the CLASSIC bundle and `../tokens.css` off the record
+      // entirely. Redirecting makes the served base equal the on-disk directory, which is also
+      // what lets pack-install's parsed-HTML asset gate check this page the same way as the
+      // others. The seat query rides along, minus the `view` that has now been honoured.
+      if (!legacy && url.searchParams.get("view") === "zoom" && hit.rest === "/") {
+        const query = new URLSearchParams(url.search);
+        query.delete("view");
+        const carried = query.toString();
+        res.writeHead(302, { location: `${pathname}zoom/${carried === "" ? "" : `?${carried}`}` });
+        return void res.end();
+      }
+      if (!legacy && hit.rest === "/zoom" && !pathname.endsWith("/")) {
+        res.writeHead(302, { location: `${pathname}/${url.search}` });
+        return void res.end();
+      }
+      if (!legacy && (hit.rest === "/zoom/" || hit.rest === "/zoom")) {
+        return void sendFile(res, staticRoot, ".shell/zoom/index.html");
+      }
       if (rest === "/") return void sendFile(res, staticRoot, legacy ? "index.html" : ".shell/index.html");
       // A record's own assets live under the record, not the chrome, and each record's are reached
       // only through its own name.

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 const cryptoStub = fileURLToPath(new URL("./crypto-stub.ts", import.meta.url));
 
 export const buildWeb = (opts = {}) => Promise.all(
-  ["", ".shell/"].map((dir) => esbuild.build({
+  ["", ".shell/", ".shell/zoom/"].map((dir) => esbuild.build({
     entryPoints: [`web/${dir}main.ts`],
     bundle: true,
     format: "esm",

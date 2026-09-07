@@ -1,0 +1,123 @@
+// The page, as a decorator over the editor mount.
+//
+// `bootShell`'s `onRecordMounted` hands back the record and its client but NOT the editor, and
+// marks and the selection float both need the editor. Wrapping the mount is how every other shell
+// layer solves that (block-menu.ts:11, toolbar.ts:11, margin.ts:1273): call the inner mount, take
+// the editor it returns, decorate it, and monkey-patch `destroy` so the decoration is torn down
+// with it. Doing it this way also means a record swap re-binds automatically -- boot destroys the
+// old editor and mounts a new one, and each carries its own page chrome.
+
+import type { Editor } from "@zettel/editor";
+import type { Doc } from "@zettel/model";
+import type { EditorMount, EditorMountCallbacks } from "../../editor-mount-contract.ts";
+import type { EditorMountSession } from "../../editor-mount.ts";
+import type { PresenceSeat } from "../../record-tools.tsx";
+import type { ConversationLevel, PassageLevel } from "./levels.ts";
+import { bindMarks, paintOwedAnchors } from "./marks.ts";
+import { mountFoot, owedState } from "./page.ts";
+import { mountSelectionFloat } from "./select.ts";
+import { mountTopBar } from "./topbar.ts";
+
+type CreateEditorMount = (session: EditorMountSession) => EditorMount;
+
+export interface ZoomPageOptions {
+  readonly topbarHost: HTMLElement;
+  readonly footHost: HTMLElement;
+  readonly seat: string;
+  readonly go: (level: PassageLevel | ConversationLevel) => void;
+  readonly title: () => string;
+}
+
+export interface ZoomPage {
+  readonly mount: CreateEditorMount;
+  setPresence(seats: readonly PresenceSeat[]): void;
+  opened(name: string): void;
+  closed(): void;
+  destroy(): void;
+}
+
+export const withZoomPage = (
+  createMount: CreateEditorMount,
+  opts: ZoomPageOptions,
+): ZoomPage => {
+  const topbar = mountTopBar({
+    host: opts.topbarHost,
+    openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
+    followLibrary: () => { /* a plain link to the shelf route until Z4 */ },
+  });
+  const foot = mountFoot(opts.footHost, (thread) => opts.go({ kind: "conversation", handle: thread }));
+
+  let present: readonly PresenceSeat[] = [];
+  let name = "";
+  let editor: Editor | null = null;
+  let host: HTMLElement | null = null;
+
+  const repaint = (): void => {
+    if (editor === null || host === null) return;
+    const doc: Doc = editor.doc;
+    topbar.render({
+      title: name,
+      libraryHref: "/",
+      present,
+      self: opts.seat,
+      owed: owedState(doc, opts.seat),
+      // The connection element is bootShell's; this reads its state rather than duplicating the
+      // stream, and prints one word only in the one state that earns a word.
+      degraded: opts.topbarHost.ownerDocument
+        .getElementById("connection")?.dataset["state"] === "degraded",
+    });
+    foot.render(doc);
+    paintOwedAnchors(host, doc, opts.seat);
+  };
+
+  const mount: CreateEditorMount = (session) => {
+    const inner = createMount(session);
+    return (record, element, callbacks: EditorMountCallbacks) => {
+      const made = inner(record, element, callbacks);
+      editor = made;
+      host = element;
+
+      const float = session.alloc === undefined ? null : mountSelectionFloat({
+        editorHost: element,
+        editor: () => editor,
+        alloc: session.alloc,
+        openConversation: (handle) => opts.go({ kind: "conversation", handle }),
+        onRefusal: callbacks.onRefusal,
+      });
+      const marks = bindMarks({
+        editorHost: element,
+        doc: () => made.doc,
+        go: opts.go,
+      });
+
+      // The record changes under the reader as peers write; the chrome derives from the doc, so
+      // it must repaint on every commit, not only on mount.
+      const unsubscribe = made.subscribe(repaint);
+      repaint();
+
+      let liveEditor = true;
+      const destroy = made.destroy.bind(made);
+      made.destroy = () => {
+        if (!liveEditor) return;
+        liveEditor = false;
+        try {
+          unsubscribe();
+          marks.destroy();
+          float?.destroy();
+        } finally {
+          if (editor === made) { editor = null; host = null; }
+          destroy();
+        }
+      };
+      return made;
+    };
+  };
+
+  return {
+    mount,
+    setPresence: (seats) => { present = seats; repaint(); },
+    opened: (record) => { name = record; repaint(); },
+    closed: () => { editor = null; host = null; },
+    destroy: () => { foot.destroy(); topbar.destroy(); },
+  };
+};
