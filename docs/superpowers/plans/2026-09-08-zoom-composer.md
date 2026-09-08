@@ -80,8 +80,19 @@ Z2a actually merged, before trusting a single line number here.
   `.shell/toolbar.ts`, `.shell/suggestions.ts`, `documents-pane.tsx`, `left-pane-shell.ts`, or
   `createTableOfContents` (`zoom/fence.test.ts`'s `FORBIDDEN` list). Task 3 adds one more
   self-imposed pin: the composer must never import `web/composer.ts`, `web/composer-view.tsx`,
-  `web/composer-layout.ts`, `web/reply-editor.ts`, `web/floating-toolbar.tsx`, or
-  `web/mention-menu.ts` — see Task 2's rationale for why, and Task 3 Step 2 for the gate.
+  `web/composer-layout.ts`, `web/reply-editor.ts`, or `web/reply-doc.ts` — see Task 2's rationale
+  for why, and Task 3 Step 2 for the gate.
+
+  **CORRECTED 2026-09-08, twice, and both corrections keep the fence honest rather than louder.**
+  This paragraph originally also named `web/floating-toolbar.tsx` and `web/mention-menu.ts`.
+  Neither may go in `FORBIDDEN`, because both are legitimately reachable and the list is absolute:
+  `select.ts` imports `placeToolbar` from the toolbar (its one pinned, allowed edge), and
+  `topbar.ts:8` and `sidebar.ts:25` both import `initialOf` from the mention menu. Listing either
+  would fail the fence on correct, pre-existing code. The toolbar keeps its own dedicated rule
+  instead — which Task 4 widens from zoom-only files to the whole walked graph, while narrowing
+  the pattern to a module specifier in its three written forms, because
+  `web/keyboard-navigation.ts:90,137` query `.floating-toolbar.is-open` as a **CSS class**, and a
+  DOM selector is not an import edge.
 - **W9, the dismissible contract, and the existing Escape handshake.** `select.ts`'s selection
   float listens on `document` in the **capture** phase (because it is `position:fixed` on
   `document.body`, outside the editor's own ancestor chain) and calls `preventDefault()`;
