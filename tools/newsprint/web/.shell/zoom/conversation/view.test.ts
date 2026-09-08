@@ -22,20 +22,9 @@ const turn = (author: string, text: string, over: Partial<Turn> = {}): Turn => (
   showName: true, startsRun: true, time: 1_785_000_000_000, dayLabel: undefined, ...over,
 });
 
-const model = (turns: readonly Turn[], self = "julian") => ({
-  context: { before: "Glucose production by the liver is ", passage: "strongly inhibited", after: " in the blood." },
-  turns, self,
-});
-
-test("the head shows the passage washed, and its context dimmed around it", () => {
-  const host = document.createElement("div");
-  renderConversation(host, model([]));
-  const head = host.querySelector(".zoom-convo-head")!;
-  expect(head.querySelector(".zoom-convo-passage")!.textContent).toBe("strongly inhibited");
-  expect(head.textContent).toContain("Glucose production by the liver is");
-  expect(head.textContent).toContain("in the blood.");
-  expect(host.querySelector(".zoom-convo-rule")).not.toBeNull();
-});
+// The head MOVED OUT of this file with the passage header (passage-door design §4): the test that
+// used to stand here is now passage-header.test.ts's first, against the component that builds it.
+const model = (turns: readonly Turn[], self = "julian") => ({ turns, self });
 
 test("a turn renders its text, its speaker and its time", () => {
   const host = document.createElement("div");
@@ -204,11 +193,14 @@ test("a retracted turn says so instead of showing its text", () => {
   expect(host.textContent).toMatch(/retracted/i);
 });
 
-test("an empty conversation renders the head and no turns", () => {
+// Renamed with the head's departure: this host holds turns and nothing else now, so "no turns"
+// means an EMPTY host -- a stronger statement than "no .zoom-turn elements", and the one that
+// would catch a head (or a rule) quietly staying behind.
+test("an empty conversation renders no turns at all", () => {
   const host = document.createElement("div");
   renderConversation(host, model([]));
-  expect(host.querySelector(".zoom-convo-head")).not.toBeNull();
   expect(host.querySelectorAll(".zoom-turn")).toHaveLength(0);
+  expect(host.children).toHaveLength(0);
 });
 
 // Spec §5: "day rules (a hairline with 'Tuesday 2 September' / 'Today') between days." A turn

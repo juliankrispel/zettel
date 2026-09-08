@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
+import { mountPassageHeader, type PassageHeader } from "../passage-header.ts";
 import { mountConversationPage, type ConversationPage } from "./mount.ts";
 
 // WITHOUT THIS EVERY ASSERTION BELOW PASSES WHILE MEASURING NOTHING. `readThreads` decodes
@@ -13,6 +14,18 @@ registerCommentIsland();
 const PROSE = "Insulin is a peptide hormone produced by the beta cells of the pancreas.";
 const T0 = 1_785_000_000_000;
 
+// THE PASSAGE IS NO LONGER IN `opts.host` (passage-door design §4). It is painted into a permanent
+// sibling this page is merely handed, so every head assertion below reads `headerHost`, not
+// `host` -- and that separation is the whole point of the move: `renderConversation` replaces
+// `host`'s children on every commit and would take a pinned header with it.
+const headers: PassageHeader[] = [];
+const mountHeader = () => {
+  const headerHost = document.body.appendChild(document.createElement("div"));
+  const header = mountPassageHeader(headerHost);
+  headers.push(header);
+  return { headerHost, header };
+};
+
 /** A doc with two live comment threads, each with one reply of distinguishing text. */
 const setup = () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
@@ -22,17 +35,23 @@ const setup = () => {
   client.replyMarkdown(a, "about the first thread", "julian", T0 + 2);
   client.replyMarkdown(b, "about the second thread", "julian", T0 + 3);
   const host = document.createElement("div");
+  const { headerHost, header } = mountHeader();
   const page = mountConversationPage({
     host,
+    header,
     doc: () => client.doc,
     files: () => client.files(),
     self: "julian",
   });
-  return { client, page, host, a, b };
+  return { client, page, host, headerHost, a, b };
 };
 
 const pages: ConversationPage[] = [];
-afterEach(() => { pages.splice(0).forEach((p) => p.destroy()); });
+afterEach(() => {
+  pages.splice(0).forEach((p) => p.destroy());
+  headers.splice(0).forEach((h) => h.destroy());
+  document.body.replaceChildren();
+});
 
 test("show(handle) renders that thread's turns, not another's", () => {
   const { page, host, a, b } = setup();
@@ -78,10 +97,10 @@ test("refresh() picks up a reply added after mount", () => {
 // used to pass. `sentenceAround` itself is unit-tested in context.test.ts; this proves it is
 // actually WIRED, against a real materialized doc and a real resolved anchor, not just callable.
 test("the head shows the passage's own sentence around it, materialized from the live doc", () => {
-  const { page, host, a } = setup();
+  const { page, headerHost, a } = setup();
   pages.push(page);
   page.show(a);
-  const head = host.querySelector(".zoom-convo-head")!;
+  const head = headerHost.querySelector(".zoom-convo-head")!;
   expect(head.querySelector(".zoom-convo-passage")!.textContent).toBe("Insulin");
   // "Insulin" opens the doc's one sentence -- nothing precedes it but the block marker's own
   // placeholder character in `materialize(doc)`'s output.
@@ -111,12 +130,13 @@ test("label() caps a whole-paragraph passage for the crumb, while the head keeps
   const whole = client.comment(1, 1 + PROSE.length, "julian", T0).handle;
   client.replyMarkdown(whole, "a whole-block comment", "julian", T0 + 1);
   const host = document.createElement("div");
+  const { headerHost, header } = mountHeader();
   const page = mountConversationPage({
-    host, doc: () => client.doc, files: () => client.files(), self: "julian",
+    host, header, doc: () => client.doc, files: () => client.files(), self: "julian",
   });
   pages.push(page);
   page.show(whole);
-  expect(host.querySelector(".zoom-convo-passage")!.textContent).toBe(PROSE);
+  expect(headerHost.querySelector(".zoom-convo-passage")!.textContent).toBe(PROSE);
   expect(PROSE.length).toBeGreaterThan(60);
   expect(page.label()!.length).toBeLessThanOrEqual(61);
   expect(PROSE.startsWith(page.label()!.replace(/…$/, ""))).toBe(true);
@@ -128,12 +148,13 @@ test("a record-scoped thread (no anchor) falls back to the bare passage, not a c
   const record = client.recordThread("julian", T0);
   client.replyMarkdown(record.handle, "about the record itself", "julian", T0 + 1);
   const host = document.createElement("div");
+  const { headerHost, header } = mountHeader();
   const page = mountConversationPage({
-    host, doc: () => client.doc, files: () => client.files(), self: "julian",
+    host, header, doc: () => client.doc, files: () => client.files(), self: "julian",
   });
   pages.push(page);
   expect(() => page.show(record.handle)).not.toThrow();
-  expect(host.querySelector(".zoom-convo-passage")!.textContent).toBe("");
+  expect(headerHost.querySelector(".zoom-convo-passage")!.textContent).toBe("");
   expect(host.textContent).toContain("about the record itself");
 });
 
@@ -177,8 +198,10 @@ test("hide() then refresh() does no work: doc() and files() are not called", () 
   let docCalls = 0;
   let filesCalls = 0;
   const host = document.createElement("div");
+  const { header } = mountHeader();
   const page = mountConversationPage({
     host,
+    header,
     doc: () => { docCalls++; return client.doc; },
     files: () => { filesCalls++; return client.files(); },
     self: "julian",

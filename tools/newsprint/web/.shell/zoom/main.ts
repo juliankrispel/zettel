@@ -13,6 +13,7 @@ import { createEditorMount } from "../../editor-mount.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import { bootShell } from "../boot.ts";
 import { mountConversationPage } from "./conversation/mount.ts";
+import { mountPassageHeader } from "./passage-header.ts";
 import { withZoomPage } from "./mount.ts";
 import { createLevelRouter, type Level } from "./levels.ts";
 
@@ -64,6 +65,21 @@ conversationHost.hidden = true;
  * `#zoom-conversation` itself, and the conversation level would render into a permanently hidden
  * element. `showConversation`/`hideConversation` below own that instead.
  */
+/*
+ * THE PINNED PASSAGE (passage-door design §4), AND WHY IT IS ITS OWN HOST.
+ *
+ * One component, used at Level 1 and Level 2 both. It must be a permanent SIBLING of the turns:
+ * `conversation/view.ts`'s `renderConversation` replaces `#zoom-convo-body`'s children on every
+ * commit, and a header living in there would lose its sticky position every time a peer replied.
+ * Same argument, same shape, as `#zoom-composer` directly below.
+ *
+ * FIRST CHILD, so it sits above the turns in document order and `position: sticky` has the whole
+ * of `#zoom-conversation` to stick through.
+ */
+const passageHost = conversationHost.appendChild(document.createElement("div"));
+passageHost.id = "zoom-passage";
+const passageHeader = mountPassageHeader(passageHost);
+
 const convoBodyHost = conversationHost.appendChild(document.createElement("div"));
 convoBodyHost.id = "zoom-convo-body";
 const composerHost = conversationHost.appendChild(document.createElement("div"));
@@ -88,6 +104,7 @@ composerHost.hidden = true;
 let client: Client | null = null;
 const conversation = mountConversationPage({
   host: convoBodyHost,
+  header: passageHeader,
   doc: () => client!.doc,
   files: () => client!.files(),
   self: seat,
@@ -293,5 +310,6 @@ window.addEventListener("pagehide", () => {
   document.removeEventListener("keydown", onEscape);
   router.destroy();
   conversation.destroy();
+  passageHeader.destroy();
   page.destroy();
 });
