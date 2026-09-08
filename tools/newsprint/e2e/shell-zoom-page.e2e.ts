@@ -354,6 +354,14 @@ test("a conversation with turns from two seats renders both, every turn names it
       await expect(times.nth(i)).not.toHaveText("");
     }
 
+    // THE COMPOSER IS WIRED (task 3, composer plan). `main.ts` is the only file that hands the
+    // open thread's handle down to a composer built one file away, and NO unit test executes
+    // `main.ts` -- it is an entry script. This is the only surface on which
+    // `page.setComposerThread(level.handle)` can be gated at all. Sending is Task 5's scene; this
+    // asserts the wire, both directions.
+    await expect(page.locator("#zoom-composer")).toBeVisible();
+    await expect(page.locator("#zoom-composer .zoom-composer-input")).toBeVisible();
+
     await page.screenshot({ path: info.outputPath("zoom-conversation-two-seats.png") });
 
     await page.keyboard.press("Escape");
@@ -361,6 +369,11 @@ test("a conversation with turns from two seats renders both, every turn names it
     await expect(page.locator("#editor")).toBeVisible();
     await expect(page.locator("#editor")).toContainText(PROSE);
     await expect(conversation).toBeHidden();
+    // The composer's OWN `hidden`, read off the element rather than through `toBeHidden()` --
+    // `#zoom-composer` is a child of `#zoom-conversation`, so a `toBeHidden()` here would pass on
+    // the ancestor alone and never see `setComposerThread(null)` at all.
+    expect(await page.locator("#zoom-composer").evaluate((el) => (el as HTMLElement).hidden))
+      .toBe(true);
   } finally { await session.stop(); }
 });
 

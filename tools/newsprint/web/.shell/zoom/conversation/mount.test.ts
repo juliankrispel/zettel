@@ -196,3 +196,58 @@ test("hide() then refresh() does no work: doc() and files() are not called", () 
   expect(docCalls).toBe(0);
   expect(filesCalls).toBe(0);
 });
+
+// TASK 3 (composer plan). `scrollToLast()` exists because a reply the reader just sent lands
+// below the fold in a conversation long enough to scroll, and nothing else on the page scrolls
+// for it -- `renderConversation`'s repaint only replaces children.
+//
+// jsdom's `scrollIntoView` (present or absent depending on the version) is replaced wholesale so
+// the assertion can be about WHICH node was scrolled, not merely that something was. A
+// call-count-only assertion would stay green against a `turns[0]` regression, which is the exact
+// defect this method could plausibly ship with.
+const stubScrollIntoView = () => {
+  const targets: Element[] = [];
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    writable: true,
+    value: function (this: Element): void { targets.push(this); },
+  });
+  return {
+    targets,
+    restore: (): void => {
+      if (original === undefined) Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      else Object.defineProperty(Element.prototype, "scrollIntoView", original);
+    },
+  };
+};
+
+test("scrollToLast() scrolls the NEWEST turn into view, not the first one rendered", () => {
+  const { client, page, host, a } = setup();
+  pages.push(page);
+  client.replyMarkdown(a, "the newest thing said", "julian", T0 + 9);
+  page.show(a);
+  const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+  expect(turns, "two turns, so first and last are distinguishable").toHaveLength(2);
+
+  const scroll = stubScrollIntoView();
+  try {
+    page.scrollToLast();
+    expect(scroll.targets).toEqual([turns[1]]);
+    expect(scroll.targets[0]!.textContent).toContain("the newest thing said");
+  } finally {
+    scroll.restore();
+  }
+});
+
+test("scrollToLast() with nothing rendered is a no-op, not a throw", () => {
+  const { page } = setup();
+  pages.push(page);
+  const scroll = stubScrollIntoView();
+  try {
+    expect(() => page.scrollToLast()).not.toThrow();
+    expect(scroll.targets).toEqual([]);
+  } finally {
+    scroll.restore();
+  }
+});

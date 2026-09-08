@@ -41,6 +41,12 @@ const stripComments = (source: string): string => source
  * carries no extension of its own. `""` first, because this repo writes the extension explicitly
  * almost everywhere and a specifier that already resolves must not be rewritten.
  */
+/**
+ * One file's source with comments stripped -- the shared form of what three source-text gates
+ * below each used to define for themselves (and a fourth, the classic-toolbar loop, forgot to).
+ */
+const stripped = (file: string): string => stripComments(readFileSync(file, "utf8"));
+
 const CANDIDATE_SUFFIXES = ["", ".ts", ".tsx", ".js", "/index.ts"];
 
 const readableOrNull = (path: string): string | null => {
@@ -202,10 +208,6 @@ test("the shelf and links coupling is exactly bootShell's, and no wider", () => 
 // their absence. Comments are stripped first: a gate that greps source is otherwise fooled by a
 // commented-out example of the very thing it forbids.
 test("no zoom module smuggles a module in through a dynamic import", () => {
-  const stripped = (file: string): string => readFileSync(file, "utf8")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
-
   for (const file of [...graph().keys()].filter((f) => f.includes("/.shell/zoom/"))) {
     expect(stripped(file), `${relative(WEB, file)} uses a dynamic import`)
       .not.toMatch(/\bimport\s*\(/);
@@ -217,17 +219,22 @@ test("no zoom module smuggles a module in through a dynamic import", () => {
 // is wearing furniture it was built to do without. Comments are stripped first -- a source-text
 // gate is otherwise fooled by a commented-out example of the thing it forbids.
 test("the only thing zoom takes from the classic toolbar is placeToolbar", () => {
-  const source = readFileSync(resolve(HERE, "select.ts"), "utf8")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const source = stripped(resolve(HERE, "select.ts"));
   const edges = [...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*["'][^"']*floating-toolbar[^"']*["']/g)];
   expect(edges, "select.ts should import from floating-toolbar exactly once").toHaveLength(1);
   const named = edges[0]![1]!.split(",").map((name) => name.trim()).filter(Boolean);
   expect(named).toEqual(["placeToolbar"]);
 
   // And no other zoom module reaches for it at all.
+  //
+  // COMMENTS STRIPPED HERE TOO (task 3, composer plan). This was the one loop in the file that
+  // read RAW source while every other source-text gate around it stripped first -- and the moment
+  // `conversation/composer.ts` joined the walked graph it failed on its own header comment, which
+  // names `floating-toolbar.tsx` to explain why it does not use it. A gate fooled by prose about
+  // its own subject reports an offence that does not exist, and the repair a reader reaches for
+  // is deleting the explanation.
   for (const file of [...graph().keys()].filter((f) => f.includes("/.shell/zoom/") && !f.endsWith("select.ts"))) {
-    expect(readFileSync(file, "utf8"), `${relative(WEB, file)} must not import the classic toolbar`)
+    expect(stripped(file), `${relative(WEB, file)} must not import the classic toolbar`)
       .not.toMatch(/floating-toolbar/);
   }
 });
@@ -293,10 +300,6 @@ test("documents-pane.tsx arrives only through bootShell's own graph, and no zoom
 // gate that did not strip comments would flag that sentence as the very import it forbids.
 // Comments are stripped first, matching the dynamic-import and classic-toolbar tests above.
 test("the sidebar shell never imports createTableOfContents or stateSentence", () => {
-  const stripped = (file: string): string => readFileSync(file, "utf8")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
-
   for (const name of ["sidebar.ts", "documents-view.ts", "outline-view.ts"]) {
     const source = stripped(resolve(HERE, name));
     expect(source, `${name} must not import createTableOfContents`).not.toMatch(/createTableOfContents/);
@@ -311,9 +314,7 @@ test("the sidebar shell never imports createTableOfContents or stateSentence", (
 // substitute as the wrong module. This pins the one legitimate route by NAME instead: the package
 // import, and only the package import.
 test("conversation/view.ts imports blocksToHtml from @zettel/marginalia, never a relative copy", () => {
-  const source = readFileSync(resolve(HERE, "conversation/view.ts"), "utf8")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const source = stripped(resolve(HERE, "conversation/view.ts"));
 
   const fromPackage = /import\s*\{[^}]*\bblocksToHtml\b[^}]*\}\s*from\s*["']@zettel\/marginalia["']/.test(source);
   expect(fromPackage, "conversation/view.ts must import blocksToHtml from @zettel/marginalia").toBe(true);
@@ -333,9 +334,7 @@ test("conversation/view.ts imports blocksToHtml from @zettel/marginalia, never a
 // reaches for `createElement("button")` or `createElement("a")` fails this loudly instead of
 // shipping a door onto nothing.
 test("the conversation view constructs no button or anchor -- nothing under a turn is a door yet", () => {
-  const source = readFileSync(resolve(HERE, "conversation/view.ts"), "utf8")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const source = stripped(resolve(HERE, "conversation/view.ts"));
 
   expect(source, "conversation/view.ts must not create a <button>").not.toMatch(/createElement\(\s*["']button["']\s*\)/);
   expect(source, "conversation/view.ts must not create an <a>").not.toMatch(/createElement\(\s*["']a["']\s*\)/);
