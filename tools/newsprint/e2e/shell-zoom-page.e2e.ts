@@ -337,6 +337,23 @@ test("a conversation with turns from two seats renders both, every turn names it
     // later, third turn -- every turn names its speaker now (owner finding, 2026-09-08).
     await expect(conversation.locator(".zoom-turn-name", { hasText: session.seat })).toHaveCount(2);
     await expect(conversation.locator(".zoom-turn-name", { hasText: "nik" })).toHaveCount(1);
+
+    // A REAL BROWSER GATE ON THE TIME BRIDGE (2026-09-08 known-gap sweep). `times.ts` exists
+    // specifically to contain the fact that a reply handle (`counter.base64(agent)`) and the
+    // attribution index's key (`agent:counter`) are different strings -- get that lookup wrong
+    // and every `.zoom-turn-time` silently reads "time unclaimed" instead of throwing, which
+    // looks like missing data rather than a defect. No gate here asserted on that text before;
+    // this is a REAL record, served and read over HTTP by a REAL browser, so a live regression
+    // in the bridge fails HERE, not just in a unit fixture that hands a Turn its time directly.
+    // Three turns, three different consecutive authors (session.seat, nik, session.seat) -- no
+    // run longer than one turn, so every turn starts its own run and prints a time (spec §5).
+    const times = conversation.locator(".zoom-turn-time");
+    await expect(times).toHaveCount(3);
+    for (const i of [0, 1, 2]) {
+      await expect(times.nth(i)).not.toHaveText(/time unclaimed/i);
+      await expect(times.nth(i)).not.toHaveText("");
+    }
+
     await page.screenshot({ path: info.outputPath("zoom-conversation-two-seats.png") });
 
     await page.keyboard.press("Escape");

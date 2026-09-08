@@ -152,6 +152,22 @@ test("destroy() empties the host", () => {
 // the txn files into a hidden host. Counting stubs, not rendered output: asserting on `host`
 // would pass for the wrong reason, since the host is hidden either way regardless of whether
 // `refresh()` did any work.
+// THE POINT OF THIS TEST (times.ts's own trap, restated end-to-end). `setup()`'s replies carry
+// REAL handles (`counter.base64(agent)`, from `readThreads` reading a real Client doc through
+// `mount.ts`) -- unlike view.test.ts's `turn()` fixture, which fabricates a handle and hands the
+// time straight to `Turn` without ever calling `times.of`. That means view.test.ts's suite would
+// stay green even if the idKey bridge (times.ts: `idKey(parsePositionId(handle))`) were deleted
+// and every lookup returned `undefined` -- this test is the one that would actually fail, because
+// it runs a real reply's handle through the real attribution index this page wires together.
+test("a turn's time actually resolves through the real handle, not just a fixture that assumes it", () => {
+  const { page, host, a } = setup();
+  pages.push(page);
+  page.show(a);
+  const time = host.querySelector(".zoom-turn-time")!;
+  expect(time.textContent).not.toBe("");
+  expect(time.textContent).not.toMatch(/time unclaimed/i);
+});
+
 test("hide() then refresh() does no work: doc() and files() are not called", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const client = new Client("julian", base);
