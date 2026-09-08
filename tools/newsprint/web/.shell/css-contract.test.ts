@@ -780,3 +780,33 @@ test("only a pending grant gives composer Send its filled Paper dress", async ()
     }
   } finally { await browser.close(); }
 });
+
+// THE DOOR (passage-door design §3), AND THE TWO WAYS IT GOES WRONG.
+//
+// It lives in zoom.css and not document.css deliberately: document.css is linked by BOTH shells
+// (zoom/index.html links ../document.css), and the classic page has a margin and needs no door.
+test("the door is a pseudo-element on the mark, in identity, and looks the same owed or not", () => {
+  const door = rule("#editor .zthread::after", zoomCss);
+  expect(door, "zoom.css must carry the door rule").not.toBe("");
+  expect(door).toMatch(/content:\s*""/);
+  expect(door).toMatch(/width:\s*6px/);
+  expect(door).toMatch(/height:\s*6px/);
+  expect(door).toMatch(/margin-left:\s*4px/);
+  expect(door).toMatch(/vertical-align:\s*middle/);
+  // `display: inline-block` does two jobs and both are load-bearing: it gives the ring a box with
+  // a width at all, and it makes the ring an ATOMIC inline, which the span's own
+  // `text-decoration: underline` (document.css's `#editor .zthread`) does not paint through -- so
+  // the 4px gap is a real gap and not four underlined pixels.
+  expect(door).toMatch(/display:\s*inline-block/);
+  expect(door).toMatch(/border:\s*1px solid var\(--identity\)/);
+  expect(door).toMatch(/border-radius:\s*var\(--radius-sheet\)/);
+
+  // ONE APPEARANCE, ALWAYS. Debt is said by the underline -- document.css's
+  // `#editor .zthread[data-margin-owed]` -- and a door that also turned --obligation would give
+  // debt a second home on the same mark, two characters from the first.
+  expect(door, "the door must not wear the obligation hue").not.toContain("--obligation");
+  expect(zoomCss, "no owed variant of the door may exist")
+    .not.toMatch(/\[data-margin-owed\][^{}]*::after/);
+  expect(zoomCss, "no owed variant of the door may exist")
+    .not.toMatch(/::after[^{}]*\[data-margin-owed\]/);
+});
