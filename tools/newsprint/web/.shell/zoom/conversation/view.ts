@@ -50,6 +50,12 @@ const buildDisc = (doc: Document, author: string, self: string): HTMLElement => 
   return disc;
 };
 
+// Spec §5: the display form is the seat's first segment (`archivist`); the full seat is the
+// title, which buildTurn sets below on `.zoom-turn-name` itself. `initialOf` (mention-menu.ts)
+// derives the same segment for the disc's initial -- this is its twin for the printed name, not a
+// re-derivation of a different rule.
+export const displayFormOf = (seat: string): string => seat.split("/").at(-1) ?? seat;
+
 const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
   const { reply } = turn;
   const article = doc.createElement("article");
@@ -63,7 +69,9 @@ const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
   // asking it.
   const name = doc.createElement("span");
   name.className = "zoom-turn-name";
-  name.textContent = reply.author;
+  name.textContent = displayFormOf(reply.author);
+  // The full seat is the title (spec §5) -- same second-level treatment as the disc just above.
+  name.title = reply.author;
   article.append(name);
 
   const body = doc.createElement("div");

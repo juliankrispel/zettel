@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { renderConversation } from "./view.ts";
+import { displayFormOf, renderConversation } from "./view.ts";
 import type { Turn } from "./turns.ts";
+
+// Spec §5: the display form is the seat's first segment; the full seat is the title.
+test("displayFormOf is the seat's last path segment", () => {
+  expect(displayFormOf("julian")).toBe("julian");
+  expect(displayFormOf("agent/session-margin-b71c")).toBe("session-margin-b71c");
+  expect(displayFormOf("cc/zoom/conversation")).toBe("conversation");
+});
 
 const turn = (author: string, text: string, over: Partial<Turn> = {}): Turn => ({
   reply: { author, handle: `${author}-1`, text, blocks: [{ text, marks: [], kind: "paragraph" }], reactions: [], deleted: false } as never,
@@ -47,6 +54,16 @@ test("a returning speaker gets its name again, every time, not just a disc", () 
   expect(turns.map((t) => t.querySelector(".zoom-turn-name")?.textContent ?? null))
     .toEqual(["nik", "archivist", "nik"]);
   expect(turns.every((t) => t.querySelector(".zoom-disc") !== null)).toBe(true);
+});
+
+// Spec §5: the display form is the seat's first segment; the full seat is the title, not the
+// printed text.
+test("a namespaced seat prints its last segment, and carries the full seat as the title", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([turn("agent/session-margin-b71c", "hi")]));
+  const name = host.querySelector(".zoom-turn-name")!;
+  expect(name.textContent).toBe("session-margin-b71c");
+  expect((name as HTMLElement).title).toBe("agent/session-margin-b71c");
 });
 
 // One hue; the difference is shape. Same three dresses as the sidebar's top bar.
