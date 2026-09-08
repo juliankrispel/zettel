@@ -37,7 +37,8 @@ test("times come from the lookup, and an unclaimed one stays undefined", () => {
 // A retracted turn still occupies its place in the conversation: dropping it here would silently
 // merge the speakers on either side of it into one run that never happened.
 test("a deleted reply is kept, and still breaks a run", () => {
-  const gone = { ...reply("archivist", "b"), deleted: true } as never;
+  const replyData = reply("archivist", "b") as any;
+  const gone = { ...replyData, deleted: true } as never;
   const turns = turnsOf([reply("nik", "a"), gone, reply("nik", "c")], timeOf);
   expect(turns).toHaveLength(3);
   expect(turns.map((t) => t.startsRun)).toEqual([true, true, true]);
