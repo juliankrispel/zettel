@@ -409,7 +409,7 @@ test("pagehide flushes a pending edit from the record navigated away from", asyn
   const doFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
     init?.method === "POST" ? new Promise<Response>(() => {}) : fallback(input, init),
   ) as typeof fetch;
-  const sendBeacon = vi.fn(() => true);
+  const sendBeacon = vi.fn((_url: string | URL, _data?: BodyInit | null) => true);
   Object.defineProperty(window.navigator, "sendBeacon", { configurable: true, value: sendBeacon });
   const callbacks: Parameters<EditorMount>[2][] = [];
   const shell = await bootShell(() => (_record, _host, bound) => {

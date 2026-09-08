@@ -136,7 +136,7 @@ test("byline, peer-only card and arrival reading are derived without writes or a
   expect(document.querySelector(".changes-row .changes-time")?.getAttribute("title")).toBe("time unclaimed");
   expect(document.querySelector(".changes-card")?.getAttribute("popover")).toBe("auto");
   expect(document.querySelector(".changes-own-note")?.textContent).toContain("your own 1 act is not news");
-  expect(document.querySelector(".changes-arrival")?.hidden).toBe(false);
+  expect(document.querySelector<HTMLElement>(".changes-arrival")?.hidden).toBe(false);
   expect(document.getElementById("editor")?.hidden).toBe(true);
   expect(document.querySelector(".changes-arrival [inert]")).not.toBeNull();
   expect(document.querySelector(".changes-arrival-label")?.textContent).not.toContain("reader");
@@ -149,7 +149,7 @@ test("byline, peer-only card and arrival reading are derived without writes or a
   expect(client.files()).toHaveLength(before);
   expect(readFiles.size).toBe(0);
   expect(document.getElementById("editor")?.hidden).toBe(false);
-  expect(document.querySelector(".changes-arrival")?.hidden).toBe(true);
+  expect(document.querySelector<HTMLElement>(".changes-arrival")?.hidden).toBe(true);
   readFiles.add("peer-reply");
   readFiles.add("peer-revision");
   mounted!.refresh();
@@ -225,14 +225,14 @@ test("an away arrival on three headings retires through the minimap's document-s
   const mounted = mountChanges({ client }, minimap, { document, now: () => 2_000 });
 
   expect(document.getElementById("minimap")?.hidden).toBe(true);
-  expect(document.querySelector(".changes-arrival")?.hidden).toBe(false);
+  expect(document.querySelector<HTMLElement>(".changes-arrival")?.hidden).toBe(false);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const passage = observations.filter(({ element, active }) => active && element.matches(".changes-arrival-passage")).at(-1);
   expect(passage).toBeDefined();
   passage!.callback(true);
   await new Promise((resolve) => setTimeout(resolve, 15));
   expect(minimap!.readFiles.has(peerFile.name)).toBe(true);
-  await vi.waitFor(() => expect(document.querySelector(".changes-arrival")?.hidden).toBe(true));
+  await vi.waitFor(() => expect(document.querySelector<HTMLElement>(".changes-arrival")?.hidden).toBe(true));
   expect(document.getElementById("editor")?.hidden).toBe(false);
   expect(document.getElementById("changes-host")?.hidden).toBe(true);
   mounted!.destroy();

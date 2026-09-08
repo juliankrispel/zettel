@@ -489,7 +489,7 @@ test("the focused minimap paints wholly inside its 44px lane in both themes", as
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await page.setContent(styledHtml());
-    await page.locator("#minimap").evaluate((host) => {
+    await page.locator("#minimap").evaluate((host: HTMLElement) => {
       host.hidden = false;
       host.innerHTML = `<div class="minimap-rail"><div class="minimap-headings">`
         + `<button class="minimap-mark minimap-heading" data-level="1"></button></div>`

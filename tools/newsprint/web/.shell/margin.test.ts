@@ -295,7 +295,11 @@ test("a pending prime paints record seats, then one staff answer survives a reco
   let answer: ((response: Response) => void) | undefined;
   const fetcher = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
   vi.stubGlobal("fetch", fetcher);
-  const interval = vi.spyOn(window, "setInterval").mockReturnValue(7);
+  // window.setInterval returns a number in the DOM lib, but this tsconfig's `types: ["node"]`
+  // also brings in the Node ambient global whose setInterval returns NodeJS.Timeout -- the two
+  // globals merge and `vi.spyOn` picks up the wider signature. The cast reflects the real DOM
+  // return type as it is genuinely used everywhere else in this file (a bare number id).
+  const interval = vi.spyOn(window, "setInterval").mockReturnValue(7 as unknown as ReturnType<typeof window.setInterval>);
 
   const first = scene(current);
   (first.margin.querySelector(".margin-compose-door") as HTMLButtonElement).click();
@@ -780,10 +784,12 @@ test("an open card pushes later rows, closing reverses it, and crowded rows beco
     if (this.classList.contains("margin-cluster")) return DOMRect.fromRect({ height: 20, width: 400 });
     return DOMRect.fromRect({ width: 400 });
   };
-  const publish = (secondTop: number): void => positionMarginAnchors({
-    threads: [{ handle: first.handle, top: 140 }, { handle: second.handle, top: secondTop }],
-    blocks: [],
-  });
+  const publish = (secondTop: number): void => {
+    positionMarginAnchors({
+      threads: [{ handle: first.handle, top: 140 }, { handle: second.handle, top: secondTop }],
+      blocks: [],
+    });
+  };
   try {
     publish(190);
     const firstDoor = mounted.margin.querySelector<HTMLButtonElement>(`.margin-row[data-thread="${first.handle}"]`)!;
@@ -825,7 +831,7 @@ test("resolved and passage-gone threads live once in the footer; record scope an
   current = apply(current, buildResolve(hidden.doc, alloc.agent, alloc, anchored.handle));
   current = apply(current, buildResolve(current, alloc.agent, alloc, both.handle));
   // Delete the actual passage, through the model, not a fabricated blank quote.
-  current = apply(current, tx({ agent: "zz/editor" }, spliceAt(current, 16, 4, [], undefined, undefined, pid("zz/editor", 10000))));
+  current = apply(current, tx({ agent: "zz/editor", origin: "test" }, spliceAt(current, 16, 4, [], undefined, undefined, pid("zz/editor", 10000))));
   const mounted = scene(current);
   expect(mounted.margin.querySelectorAll(".margin-footer")).toHaveLength(1);
   expect(mounted.margin.querySelector(".margin-footer-summary")?.textContent).toBe("3 resolved · 1 whose passage is gone");
