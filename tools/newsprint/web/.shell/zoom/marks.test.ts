@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+//
+// marks.ts had NO test file before this slice (verified by grep across `.shell`, 2026-09-08) --
+// `bindMarks`, `anchorHandles` and `destinationFor` were covered only indirectly, by the browser
+// scenes. This file exists because the door's hit test is arithmetic, and arithmetic wants a unit
+// test even when the geometry it consumes can only be trusted in a browser.
+import { afterEach, expect, test, vi } from "vitest";
+import { apply, createAllocator, doc, marker, pid, text, type Doc } from "@zettel/model";
+import { buildComment } from "@zettel/marginalia";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { classFor } from "../../thread-class.ts";
+import { DOOR_HIT, anchorHandles, bindMarks, destinationFor, doorHit } from "./marks.ts";
+
+registerCommentIsland();
+
+const bound: { destroy(): void }[] = [];
+afterEach(() => {
+  bound.splice(0).forEach((marks) => marks.destroy());
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+});
+
+/** A rect shaped like the ones `getClientRects()` returns; jsdom has no layout, so we supply it. */
+const rect = (top: number, bottom: number, right: number) => ({ top, bottom, right });
+
+/** A doc with two threads on the SAME range, so one span carries two handles. */
+const seeded = () => {
+  const nik = createAllocator("nik", 100);
+  let current: Doc = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "a discussed sentence"));
+  const first = buildComment(current, nik.agent, nik, 0, 10);
+  current = apply(current, first.txn);
+  const second = buildComment(current, nik.agent, nik, 0, 10);
+  current = apply(current, second.txn);
+  return { current, first: first.handle, second: second.handle };
+};
+
+/**
+ * A mark span with a supplied geometry. `getClientRects` is defined on the instance because jsdom
+ * returns an empty list for every element, which would make every hit test false and every
+ * assertion below vacuous.
+ */
+const markSpan = (classes: string, rects: readonly { top: number; bottom: number; right: number }[]) => {
+  const host = document.body.appendChild(document.createElement("div"));
+  host.id = "editor";
+  const span = host.appendChild(document.createElement("span"));
+  span.className = classes;
+  span.append(document.createTextNode("a discussed"));
+  Object.defineProperty(span, "getClientRects", { value: () => rects, configurable: true });
+  return { host, span };
+};
+
+const collapsedSelection = (): void => {
+  vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: true } as unknown as Selection);
+};
+
+/** A collapsed selection whose anchor is really inside `node` -- what a caret in a mark looks like. */
+const caretIn = (node: Node): void => {
+  vi.spyOn(window, "getSelection").mockReturnValue(
+    { isCollapsed: true, anchorNode: node } as unknown as Selection,
+  );
+};
+
+test("doorHit is false inside the mark's own text and true in the ring after it", () => {
+  const rects = [rect(100, 120, 300)];
+  expect(doorHit(rects, 200, 110)).toBe(false);
+  expect(doorHit(rects, 300 - DOOR_HIT - 1, 110)).toBe(false);
+  expect(doorHit(rects, 300 - 1, 110)).toBe(true);
+  expect(doorHit(rects, 300, 110)).toBe(true);
+});
+
+test("doorHit reads the LAST line box, because that is where ::after renders", () => {
+  // A mark broken across two lines: the first fragment ends at x=900, the second at x=180.
+  const rects = [rect(100, 120, 900), rect(120, 140, 180)];
+  expect(doorHit(rects, 899, 110), "the first line's end is text, not a door").toBe(false);
+  expect(doorHit(rects, 179, 130), "the last line's end is the door").toBe(true);
+});
+
+test("doorHit is false past the right edge, and false above and below the line", () => {
+  const rects = [rect(100, 120, 300)];
+  expect(doorHit(rects, 301, 110)).toBe(false);
+  expect(doorHit(rects, 299, 99)).toBe(false);
+  expect(doorHit(rects, 299, 121)).toBe(false);
+});
+
+test("doorHit with no rects at all is false, not a throw", () => {
+  expect(doorHit([], 10, 10)).toBe(false);
+});
+
+test("a click on the mark's TEXT does not navigate -- it is left to place a caret", () => {
+  const { current, first } = seeded();
+  const { host, span } = markSpan(classFor(first), [rect(100, 120, 300)]);
+  const go = vi.fn();
+  bound.push(bindMarks({ editorHost: host, doc: () => current, go }));
+  collapsedSelection();
+  span.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 200, clientY: 110 }));
+  expect(go).not.toHaveBeenCalled();
+});
+
+test("a click on the DOOR navigates", () => {
+  const { current, first } = seeded();
+  const { host, span } = markSpan(classFor(first), [rect(100, 120, 300)]);
+  const go = vi.fn();
+  bound.push(bindMarks({ editorHost: host, doc: () => current, go }));
+  collapsedSelection();
+  span.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 299, clientY: 110 }));
+  expect(go).toHaveBeenCalledTimes(1);
+  expect(go.mock.calls[0]![0]).toEqual({ kind: "conversation", handle: first });
+});
+
+test("a door click on a span carrying two threads goes to the passage, not to one of them", () => {
+  const { current, first, second } = seeded();
+  const { host, span } = markSpan(`${classFor(first)} ${classFor(second).split(" ")[1]}`, [rect(100, 120, 300)]);
+  const go = vi.fn();
+  bound.push(bindMarks({ editorHost: host, doc: () => current, go }));
+  collapsedSelection();
+  span.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 299, clientY: 110 }));
+  expect(anchorHandles(span)).toEqual([first, second]);
+  expect(go.mock.calls[0]![0]).toEqual({ kind: "passage", handle: first });
+});
+
+// THE RULE THIS SLICE EXISTS FOR, AND IT HAS TWO HALVES -- BOTH ASSERTED HERE ON PURPOSE.
+//
+// RULED BY JULIAN 2026-09-08, after the plan was drafted: the Enter door is not deleted, it moves
+// to a modifier. A caret can now legitimately rest in marked text (design §2), so a BARE Enter is a
+// paragraph split like anywhere else in the prose -- it must not navigate and must not be consumed,
+// or marked text is less editable than the sentence beside it. Cmd/Ctrl+Enter keeps a keyboard
+// route to the door, which a pseudo-element cannot offer: `::after` is not focusable, not tabbable
+// and not activatable by a key.
+//
+// Asserting only one half is the decorative-gate shape this project keeps meeting: a test that only
+// checked the bare Enter would stay green if the modifier door were deleted outright, and a test
+// that only checked Cmd+Enter would stay green if the old bare-Enter guard came back.
+test("a bare Enter in a mark is a paragraph split; Cmd/Ctrl+Enter is the door", () => {
+  const { current, first } = seeded();
+  const { host, span } = markSpan(classFor(first), [rect(100, 120, 300)]);
+  const go = vi.fn();
+  bound.push(bindMarks({ editorHost: host, doc: () => current, go }));
+  caretIn(span);
+
+  const bare = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  span.dispatchEvent(bare);
+  expect(go, "a bare Enter must reach the editor and split the paragraph").not.toHaveBeenCalled();
+  expect(bare.defaultPrevented, "a bare Enter must not be consumed").toBe(false);
+
+  const meta = new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true });
+  span.dispatchEvent(meta);
+  expect(go, "Cmd+Enter at that same caret opens the conversation").toHaveBeenCalledTimes(1);
+  expect(go.mock.calls[0]![0]).toEqual({ kind: "conversation", handle: first });
+  expect(meta.defaultPrevented, "the modifier door consumes its key").toBe(true);
+
+  const ctrl = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+  span.dispatchEvent(ctrl);
+  expect(go, "Ctrl+Enter is the same door for a seat without a Cmd key").toHaveBeenCalledTimes(2);
+  expect(ctrl.defaultPrevented).toBe(true);
+});
+
+test("a click that ends a drag is a selection, never a door", () => {
+  const { current, first } = seeded();
+  const { host, span } = markSpan(classFor(first), [rect(100, 120, 300)]);
+  const go = vi.fn();
+  bound.push(bindMarks({ editorHost: host, doc: () => current, go }));
+  vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: false } as unknown as Selection);
+  span.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 299, clientY: 110 }));
+  expect(go).not.toHaveBeenCalled();
+});
+
+test("a door click on prose that carries no mark does nothing", () => {
+  const { current } = seeded();
+  const host = document.body.appendChild(document.createElement("div"));
+  const plain = host.appendChild(document.createElement("span"));
+  plain.append(document.createTextNode("plain prose"));
+  const go = vi.fn();
+  bound.push(bindMarks({ editorHost: host, doc: () => current, go }));
+  collapsedSelection();
+  plain.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 299, clientY: 110 }));
+  expect(go).not.toHaveBeenCalled();
+});
+
+test("destinationFor still drops a handle whose thread is gone", () => {
+  const { current, first } = seeded();
+  expect(destinationFor(current, ["999.bm9ib2R5"])).toBeNull();
+  expect(destinationFor(current, [first])).toEqual({ kind: "conversation", handle: first });
+});

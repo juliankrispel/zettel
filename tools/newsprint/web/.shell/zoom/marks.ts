@@ -12,6 +12,16 @@ import { unansweredFor } from "../../../../zettel-cli/src/unanswered.ts";
 import { levelForPassage, type ConversationLevel, type PassageLevel } from "./levels.ts";
 
 /**
+ * The `.zthread` span at `target`, or null. Split out of `anchorHandles` because the click path
+ * now needs the ELEMENT (to measure it), not only its handles.
+ */
+const anchorOf = (target: EventTarget | null): Element | null => {
+  const start = target instanceof Element ? target
+    : target instanceof Node ? target.parentElement : null;
+  return start?.closest(`.${THREAD_CLASS}`) ?? null;
+};
+
+/**
  * Every thread handle carried by the span at `target`.
  *
  * A SPAN CAN CARRY SEVERAL. Two conversations about overlapping prose share the characters where
@@ -20,15 +30,43 @@ import { levelForPassage, type ConversationLevel, type PassageLevel } from "./le
  * becomes unreachable.
  */
 export const anchorHandles = (target: EventTarget | null): readonly string[] => {
-  const start = target instanceof Element ? target
-    : target instanceof Node ? target.parentElement : null;
-  const anchor = start?.closest(`.${THREAD_CLASS}`) ?? null;
+  const anchor = anchorOf(target);
   if (anchor === null) return [];
   return [...new Set([...anchor.classList].flatMap((token) => {
     if (token === THREAD_ACTIVE_CLASS) return [];
     const handle = handleFromClassList([token]);
     return handle === null ? [] : [handle];
   }))];
+};
+
+/**
+ * The door's hit box, in px, measured back from the right edge of the mark's last line box: the
+ * 4px gap plus the 6px ring `zoom.css`'s `#editor .zthread::after` draws there. ONE NUMBER, TWO
+ * PLACES -- change it here and in that rule together, or the box and the paint drift apart and
+ * the door becomes a strip of prose that navigates.
+ */
+export const DOOR_HIT = 10;
+
+/**
+ * Did this pointer land on the door rather than on the mark's own text?
+ *
+ * THE DOOR IS A PSEUDO-ELEMENT, so it is never an event target of its own: `event.target` is the
+ * `.zthread` span whether the pointer hit a letter or the ring after it, and there is no DOM node
+ * to ask. Geometry is the only channel left.
+ *
+ * THE LAST RECT, NOT THE BOUNDING ONE. A mark broken across lines has one client rect per line
+ * fragment, and `::after` renders at the END of the content -- so it lives in the last fragment.
+ * `getBoundingClientRect()` would union the fragments and put the "door" at the right edge of
+ * whichever line happened to be widest, which on a wrapped mark is a strip of ordinary prose.
+ */
+export const doorHit = (
+  rects: readonly { readonly top: number; readonly bottom: number; readonly right: number }[],
+  x: number,
+  y: number,
+): boolean => {
+  const last = rects[rects.length - 1];
+  if (last === undefined) return false;
+  return y >= last.top && y <= last.bottom && x > last.right - DOOR_HIT && x <= last.right;
 };
 
 /**
@@ -93,16 +131,41 @@ export const bindMarks = (opts: MarksOptions): Marks => {
     return true;
   };
 
-  // A click that ENDS a drag is a selection, not a door. Guarding on a collapsed selection is
-  // what stops selecting across a mark from zooming into it as the pointer comes up.
+  /*
+   * A CLICK ON THE MARK'S TEXT IS LEFT ALONE, AND THAT IS THE POINT (passage-door design §2).
+   *
+   * This handler used to open the conversation for a click anywhere in the mark. Nothing here
+   * prevented the caret -- view-dom's own click handler places one for ordinary prose, and
+   * preventDefaults only for a <summary> or a task checkbox (mount.ts:3707-3731) -- but
+   * `opts.go(...)` changed the level in the same tick and `main.ts`'s paint() hides `#editor`, so
+   * the caret landed in an element that was hidden before the frame painted. Marked text was the
+   * one place in the document a caret could not be seen.
+   *
+   * So there is nothing to ADD for the caret. There is something to STOP doing: only open when
+   * the pointer actually landed on the door.
+   *
+   * The collapsed-selection guard stays: a click that ENDS a drag is a selection, not a door, and
+   * without it selecting across a mark zooms into it as the pointer comes up.
+   */
   const onClick = (event: MouseEvent): void => {
     if (page.defaultView?.getSelection()?.isCollapsed !== true) return;
-    open(anchorHandles(event.target));
+    const anchor = anchorOf(event.target);
+    if (anchor === null) return;
+    if (!doorHit([...anchor.getClientRects()], event.clientX, event.clientY)) return;
+    open(anchorHandles(anchor));
   };
 
+  // RULED 2026-09-08. A bare Enter is a paragraph split -- a mark's text is text first (design
+  // §2), so it cannot also be navigation. Cmd/Ctrl+Enter keeps the door on the keyboard, from
+  // exactly where the caret already is, which a pseudo-element door cannot offer: `::after` is
+  // not focusable, not tabbable, and not activatable by a key.
+  //
+  // The modifier is FREE, verified rather than assumed: every other Enter binding on this surface
+  // explicitly EXCLUDES meta and ctrl -- `margin.ts:901`, `conversation/composer.ts:106`, and this
+  // handler's own previous form -- so nothing else claims it.
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey
-      || event.isComposing || event.defaultPrevented) return;
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.altKey
+      || event.shiftKey || event.isComposing || event.defaultPrevented) return;
     const selection = page.defaultView?.getSelection();
     if (selection?.isCollapsed !== true) return;
     if (open(anchorHandles(selection.anchorNode))) event.preventDefault();
