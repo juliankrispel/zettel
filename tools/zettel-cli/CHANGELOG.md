@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.88.0
+
+- The reading page gains a collapsible sidebar: the records on this server, the current
+  record's headings, and a foot carrying the theme control, your seat and Staff. `☰` in the
+  top bar opens and closes it, and the choice is remembered per device. Below 1100px it starts
+  closed. The theme control was previously mounted where it could not be seen.
+- The sidebar is navigation only: one dot when a record is waiting on you, and no counts,
+  sentences, previews or conversation. Escape still belongs to the page's levels.
 ## 0.87.1
 
 - The top bar counts owed turns across the shelf, including records with someone present, to

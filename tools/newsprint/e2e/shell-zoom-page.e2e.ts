@@ -242,6 +242,122 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
   } finally { await session.stop(); }
 });
 
+test("at 1440, the sidebar sits open: Documents selected, the record marked, and the frame holds its measure", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-sidebar-wide-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(append(session, "A short paragraph for the wide sidebar scene.")).toBe(1);
+    await zoomReady(page, session);
+
+    await expect(page.locator("#zoom-sidebar")).toBeVisible();
+    await expect(page.locator(".zoom-sidebar-tab", { hasText: "Documents" }))
+      .toHaveAttribute("aria-selected", "true");
+    // The open record is marked in its own list -- by weight, not a second row.
+    await expect(page.locator('.zoom-doc-row[aria-current="page"]')).toHaveCount(1);
+
+    // The reading column keeps --measure-doc (660px) regardless of the sidebar's own 260px --
+    // #zoom-frame's margin-left makes the room, #zoom-page never resizes its own measure.
+    await expect.poll(() =>
+      page.locator("#editor").evaluate((el) => Math.round(el.getBoundingClientRect().width)))
+      .toBe(660);
+    await expect.poll(() =>
+      page.locator("#zoom-frame").evaluate((el) => getComputedStyle(el).marginLeft))
+      .toBe("260px");
+    await page.screenshot({ path: info.outputPath("zoom-sidebar-1440-open.png"), fullPage: true });
+
+    // Collapse it, and the frame's own measure must not move -- only the offset does.
+    await page.locator("#zoom-nav-toggle").click();
+    await expect(page.locator("#zoom-sidebar")).toBeHidden();
+    await expect.poll(() =>
+      page.locator("#zoom-frame").evaluate((el) => getComputedStyle(el).marginLeft))
+      .toBe("0px");
+    await expect.poll(() =>
+      page.locator("#editor").evaluate((el) => Math.round(el.getBoundingClientRect().width)))
+      .toBe(660);
+    await page.screenshot({ path: info.outputPath("zoom-sidebar-1440-collapsed.png"), fullPage: true });
+  } finally { await session.stop(); }
+});
+
+test("at 900, the sidebar starts closed on a first visit, and a stored open choice wins after reload", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-sidebar-narrow-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 900, height: 900 });
+    expect(append(session, "A short paragraph for the narrow sidebar scene.")).toBe(1);
+    await zoomReady(page, session);
+    // No stored choice, and 900 is below NARROW (1100): closed by default.
+    await expect(page.locator("#zoom-sidebar")).toBeHidden();
+    await page.screenshot({ path: info.outputPath("zoom-sidebar-900-first-visit.png"), fullPage: true });
+
+    await page.evaluate(() => localStorage.setItem("newsprint:sidebar", "open"));
+    await page.reload();
+    await expect(page.locator("#boot-status")).toBeHidden({ timeout: 15_000 });
+    await expect
+      .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+      .toBe(true);
+    await expect(page.locator("#zoom-topbar .zoom-crumb-here")).toHaveText("r", { timeout: 15_000 });
+
+    // The stored choice beats the narrow default.
+    await expect(page.locator("#zoom-sidebar")).toBeVisible();
+  } finally { await session.stop(); }
+});
+
+test("the theme control in the sidebar foot flips the color scheme, and the choice survives a reload", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-sidebar-theme-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(append(session, "A short paragraph for the theme scene.")).toBe(1);
+    await zoomReady(page, session);
+    await expect(page.locator("#zoom-sidebar")).toBeVisible();
+
+    const before = await page.evaluate(() => document.documentElement.dataset["colorScheme"]);
+    // Adopted into the foot, not recreated: `#theme-control-host` moved wholesale (sidebar.ts:112).
+    const toggle = page.locator("#zoom-sidebar [data-theme-toggle]");
+    await expect(toggle).toBeVisible();
+    // The cycle is system -> light -> dark -> system; at most two clicks are needed to leave
+    // whichever resolved shade the page booted into.
+    for (let i = 0; i < 3; i++) {
+      await toggle.click();
+      const now = await page.evaluate(() => document.documentElement.dataset["colorScheme"]);
+      if (now !== before) break;
+    }
+    const after = await page.evaluate(() => document.documentElement.dataset["colorScheme"]);
+    expect(after, "clicking the foot's theme control must change the color scheme").not.toBe(before);
+
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.dataset["colorScheme"]))
+      .toBe(after);
+  } finally { await session.stop(); }
+});
+
+test("Escape still belongs to the levels, with the sidebar open", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-sidebar-escape-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(append(session, "A paragraph worth commenting on for the sidebar Escape scene.")).toBe(1);
+    const thread = comment(
+      session,
+      handleFor(session, "A paragraph worth commenting on for the sidebar Escape scene."),
+      "What does this passage mean?",
+    );
+
+    await zoomReady(page, session);
+    await expect(page.locator("#zoom-sidebar")).toBeVisible();
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    await page.locator("#editor .zthread").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(page.locator("#zoom-sidebar")).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    // The three surfaces coexist: the float's capture-phase listener, the level router's bubble-
+    // phase listener, and the sidebar (which binds none) all live on this page at once -- this is
+    // where the Z1 listener-order bug actually lived.
+    await expect(page.locator("#zoom-sidebar")).toBeVisible();
+  } finally { await session.stop(); }
+});
+
 test("the classic shell is untouched without ?view=zoom", async ({ page }) => {
   const session = await startSession({ prefix: "zoom-classic-", seat: "agent" });
   try {

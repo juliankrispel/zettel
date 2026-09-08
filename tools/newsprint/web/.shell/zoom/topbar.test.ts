@@ -139,6 +139,20 @@ test("the float shows only for a real selection in an editable, settled editor",
   expect(floatShouldShow({ ...ok, measurable: false }), "the passage is not on screen").toBe(false);
 });
 
+// I4 (final review). `topbar.ts` owns only the ELEMENT now -- `#zoom-nav-toggle` is the crumb's
+// first child, a real button -- and wires no click of its own to it: `sidebar.ts` binds the one
+// listener that opens and closes the sidebar (sidebar.test.ts covers that behaviour against the
+// real button). A second, no-op listener here used to exist and bought nothing but a round of
+// review to notice it was disarmed.
+test("the nav toggle is the crumb's first child, and topbar wires no click of its own to it", () => {
+  const { host, bar } = setup();
+  bar.render(model());
+  const toggle = host.querySelector<HTMLButtonElement>("#zoom-nav-toggle")!;
+  expect(toggle.parentElement).toBe(host.querySelector(".zoom-crumb"));
+  expect(toggle.parentElement!.firstElementChild).toBe(toggle);
+  expect(toggle.type).toBe("button");
+});
+
 test("the top bar leaves nothing behind when destroyed", () => {
   const { host, bar } = setup();
   bar.render(model({ owed: { count: 1, first: "x" }, present: [{ agent: "nik", since: 1 }] }));

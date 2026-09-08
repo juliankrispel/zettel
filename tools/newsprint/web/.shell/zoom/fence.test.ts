@@ -24,37 +24,104 @@ const ENTRY = resolve(HERE, "main.ts");
 /** Relative specifiers only -- a bare `@zettel/*` package is not part of this surface's graph. */
 const IMPORTS = /(?:^|\n)\s*(?:import|export)[\s\S]*?from\s*["'](\.[^"']+)["']|(?:^|\n)\s*import\s*["'](\.[^"']+)["']/g;
 
+/**
+ * Strip block and line comments before the walk sees the source. THE WALK USED TO BE THE ONE
+ * PLACE IN THIS FILE THAT DIDN'T -- the three tests below that grep source for a forbidden name
+ * all strip first, and for good reason: `IMPORTS`'s `from\s*["'](\.[^"']+)["']` is lazy but still
+ * greedy enough that a `from "…"`-shaped comment sitting above a real import consumes the match
+ * and the real edge is silently dropped, never walked, never checked against FORBIDDEN. A fence
+ * that can be talked past by a code comment is not a fence.
+ */
+const stripComments = (source: string): string => source
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+/**
+ * The suffixes esbuild's default `resolveExtensions` tries, in order, for a specifier that
+ * carries no extension of its own. `""` first, because this repo writes the extension explicitly
+ * almost everywhere and a specifier that already resolves must not be rewritten.
+ */
+const CANDIDATE_SUFFIXES = ["", ".ts", ".tsx", ".js", "/index.ts"];
+
+const readableOrNull = (path: string): string | null => {
+  try {
+    readFileSync(path, "utf8");
+    return path;
+  } catch {
+    return null;
+  }
+};
+
 const edgesFrom = (file: string): string[] => {
-  const source = readFileSync(file, "utf8");
+  const source = stripComments(readFileSync(file, "utf8"));
   const out: string[] = [];
   for (const match of source.matchAll(IMPORTS)) {
     const spec = match[1] ?? match[2];
     if (spec === undefined) continue;
-    // `.tsx`/`.ts`/`.js` are written explicitly in this repo, so the specifier resolves as-is.
-    out.push(resolve(dirname(file), spec));
+    const base = resolve(dirname(file), spec);
+    const resolved = CANDIDATE_SUFFIXES
+      .map((suffix) => `${base}${suffix}`)
+      .reduce<string | null>((found, candidate) => found ?? readableOrNull(candidate), null);
+    if (resolved === null) {
+      // FAILS THE TEST, NOT SKIPS THE EDGE. An extensionless specifier like `from "../margin"` is
+      // exactly this shape: it resolves fine through esbuild's own default extensions, so the real
+      // bundle would still pull in whatever it names -- a walk that quietly `continue`d past it
+      // (the old behaviour) would let the whole margin module graph bundle into the zoom page
+      // without a single one of the tests below ever seeing the edge.
+      throw new Error(
+        `${relative(WEB, file)} imports ${JSON.stringify(spec)}, which resolves to no real file `
+        + `(tried ${CANDIDATE_SUFFIXES.map((suffix) => relative(WEB, `${base}${suffix}`)).join(", ")})`,
+      );
+    }
+    out.push(resolved);
   }
   return out;
 };
 
-/** Every relative module reachable from the zoom entry, with the edge that first reached it. */
-const graph = (): Map<string, string> => {
-  const seen = new Map<string, string>([[ENTRY, "(entry)"]]);
+/**
+ * Every relative module reachable from the zoom entry, with EVERY distinct file that imports it
+ * (not just the first). A file is still expanded (its own imports walked) only once -- that is
+ * what keeps this terminating on a cycle -- but an edge INTO an already-visited file is still
+ * recorded, because a second, illegitimate route discovered after a legitimate one is exactly the
+ * defect a "no wider" test exists to catch. (Recording only the first parent, as an earlier
+ * version of this file did, made every "arrives only through X" test below true by construction
+ * regardless of what else imported the target -- proven by injecting a second, direct import and
+ * watching the test still pass. See the two "no wider" tests for the red-first proof.)
+ */
+const graph = (): Map<string, string[]> => {
+  const parents = new Map<string, string[]>([[ENTRY, []]]);
+  const queued = new Set<string>([ENTRY]);
   const queue = [ENTRY];
   while (queue.length > 0) {
     const file = queue.shift()!;
+    // `edgesFrom` only ever returns a specifier it has already confirmed reads as a real file (or
+    // throws instead of handing back a dangling one), so there is nothing left to catch here.
     for (const next of edgesFrom(file)) {
-      if (seen.has(next)) continue;
-      try {
-        readFileSync(next, "utf8");
-      } catch {
-        continue; // a .css or .js side-effect import that is not a module we walk
+      const via = relative(WEB, file);
+      const known = parents.get(next);
+      if (known === undefined) parents.set(next, [via]);
+      else if (!known.includes(via)) known.push(via);
+      if (!queued.has(next)) {
+        queued.add(next);
+        queue.push(next);
       }
-      seen.set(next, relative(WEB, file));
-      queue.push(next);
     }
   }
-  return seen;
+  return parents;
 };
+
+/**
+ * The complete parent set of one file, as repo-relative names, sorted -- so a test asserting it
+ * does not depend on the incidental order two unrelated import statements happen to be discovered
+ * in (which BFS order and each file's own statement order both influence, neither of which any of
+ * these tests should be pinned to).
+ */
+const parentsOf = (reached: Map<string, string[]>, name: string): string[] =>
+  [...(reached.get(resolve(WEB, name)) ?? [])].sort();
+
+/** True if any parent in the set is itself authored inside `.shell/zoom/`. */
+const anyZoomParent = (parents: readonly string[]): boolean =>
+  parents.some((via) => via.startsWith(".shell/zoom/"));
 
 // The modules whose arrival WOULD put something beside the text. Named by file, because that is
 // what an import edge names -- and a name is what makes a failure actionable.
@@ -66,6 +133,30 @@ const FORBIDDEN = [
   ".shell/toolbar.ts",
   ".shell/suggestions.ts",
   "changes.ts",
+  // `left-pane-shell.ts` DOES exist (`web/left-pane-shell.ts`) and IS used -- by the CLASSIC
+  // surface, imported at `web/main.ts:35`, entirely outside the zoom entry's own graph. Nothing
+  // in THIS walk (from zoom/main.ts) reaches it today, which is what pins it here: a forward
+  // guard, per Task 5, against the classic shell's own left-pane surface ever being imported into
+  // the zoom sidebar.
+  //
+  // NOT `table-of-contents-view.tsx` OR `documents-pane.tsx` HERE, though Task 5's brief named
+  // both: blanket-forbidding either breaks this very test on couplings this task did not create
+  // and cannot fix from inside `.shell/zoom/` --
+  //   `.shell/zoom/sidebar.ts` -> `table-of-contents.ts` (a VALUE import, for `contentsEntries` --
+  //     committed in Task 4) -> `table-of-contents-view.tsx` (table-of-contents.ts's OWN,
+  //     unconditional top-of-file import, for the `createTableOfContents` mount zoom never calls);
+  //   `.shell/boot.ts` -> `navigator.ts` (bootShell's own back-button/URL routing, pre-dating this
+  //     whole slice) -> `documents-pane.tsx` (for `hrefFor`, a pure string function).
+  // Both dead-code-eliminate completely in the real bundle -- measured, not assumed, the same way
+  // `placeToolbar` is proven below: `.shell/zoom/dist/bundle.js` after a real `buildWeb` has ZERO
+  // occurrences of `createTableOfContents` or `renderContentsView` (table-of-contents.ts's own
+  // exports besides `contentsEntries`), and ZERO of `useState`/`useEffect`/`useRef`
+  // (documents-pane.tsx's hooks -- its actual pane component). `hrefFor` survives, and so does the
+  // bare word `preact`: the runtime itself already arrives regardless, through bootShell's own
+  // view modules (this file's `placeToolbar` comment below says so too) -- what tree-shakes away
+  // is each file's OWN unused code, not the shared library. The two tests below this one pin each
+  // edge to its single known parent, so a second, wider route to either file still fails loudly.
+  "left-pane-shell.ts",
   // NOT `floating-toolbar.tsx`: `placeToolbar` is a pure geometry function (a rect, a viewport,
   // and an above/below flip) and reusing it is the instruction -- copying it would fork the one
   // piece of placement arithmetic the surfaces share. The cost is measured, not assumed: in the
@@ -77,9 +168,11 @@ const FORBIDDEN = [
 test("the zoom entry reaches no margin, minimap, changes or toolbar module", () => {
   const reached = graph();
   const offences: string[] = [];
-  for (const [file, via] of reached) {
+  for (const [file, vias] of reached) {
     const name = relative(WEB, file);
-    if (FORBIDDEN.some((bad) => name === bad)) offences.push(`${via} -> ${name}`);
+    if (FORBIDDEN.some((bad) => name === bad)) {
+      for (const via of vias) offences.push(`${via} -> ${name}`);
+    }
   }
   expect(offences, "an import put one of these beside the text").toEqual([]);
 });
@@ -95,16 +188,14 @@ test("the shelf and links coupling is exactly bootShell's, and no wider", () => 
 
   expect(names).toContain(".shell/shelf.ts");
   expect(names).toContain(".shell/links.ts");
-  expect(reached.get(resolve(WEB, ".shell/shelf.ts"))).toBe(".shell/boot.ts");
-  expect(reached.get(resolve(WEB, ".shell/links.ts"))).toBe(".shell/boot.ts");
-
-  // No zoom module of its own may reach for them.
-  for (const [file, via] of reached) {
-    const name = relative(WEB, file);
-    if (name === ".shell/shelf.ts" || name === ".shell/links.ts") {
-      expect(via, `${name} must be reached only through boot.ts`).toBe(".shell/boot.ts");
-    }
-  }
+  // The COMPLETE parent set, not just the first parent found. `shelf.ts` has TWO real parents --
+  // boot.ts imports it directly AND `links.ts` (itself boot.ts-only, asserted below) imports it
+  // too (`links.ts:15`, for `shellNameFromPath`) -- invisible under the old first-parent-wins walk
+  // because boot.ts was always discovered first. Neither parent is a zoom module, which is the
+  // actual guarantee this test makes.
+  expect(parentsOf(reached, ".shell/shelf.ts")).toEqual([".shell/boot.ts", ".shell/links.ts"].sort());
+  expect(anyZoomParent(parentsOf(reached, ".shell/shelf.ts"))).toBe(false);
+  expect(parentsOf(reached, ".shell/links.ts")).toEqual([".shell/boot.ts"]);
 });
 
 // A dynamic import is invisible to the walk above, so the walk's guarantee is only as good as
@@ -138,5 +229,77 @@ test("the only thing zoom takes from the classic toolbar is placeToolbar", () =>
   for (const file of [...graph().keys()].filter((f) => f.includes("/.shell/zoom/") && !f.endsWith("select.ts"))) {
     expect(readFileSync(file, "utf8"), `${relative(WEB, file)} must not import the classic toolbar`)
       .not.toMatch(/floating-toolbar/);
+  }
+});
+
+// PINNED, NOT FORBIDDEN OUTRIGHT -- see the FORBIDDEN comment above. `table-of-contents.ts` is a
+// real, committed (Task 4) dependency of `.shell/zoom/sidebar.ts` (`contentsEntries`), and it
+// unconditionally imports the classic view at its own top of file; the walk below cannot tell
+// that import apart from a real one, so this test proves the ONLY route in is the one already
+// accounted for, the same shape as "the shelf and links coupling" above.
+test("table-of-contents-view.tsx arrives only through table-of-contents.ts, and no wider", () => {
+  const reached = graph();
+  const names = [...reached.keys()].map((file) => relative(WEB, file));
+
+  expect(names).toContain("table-of-contents.ts");
+  expect(names).toContain("table-of-contents-view.tsx");
+  // The COMPLETE parent set. A second, direct import from a zoom module -- discovered before OR
+  // after table-of-contents.ts's own edge -- widens this array and fails the exact match.
+  expect(parentsOf(reached, "table-of-contents-view.tsx")).toEqual(["table-of-contents.ts"]);
+});
+
+// SAME SHAPE, THE OTHER PRE-EXISTING ROUTE -- BUT WITH TWO REAL PARENTS, NOT ONE. `navigator.ts`
+// is `boot.ts`'s own back-button/URL routing (predates this slice entirely) and takes `hrefFor`
+// from `documents-pane.tsx`. Walking with the COMPLETE-parent-set `graph()` (rather than the
+// first-parent-wins version this replaced) surfaces a second, equally pre-existing route:
+// `backlinks-view.tsx` also imports `documents-pane.tsx`, and `backlinks-view.tsx` itself is
+// reached only through `.shell/links.ts` (already pinned above as boot.ts-only) and through
+// `backlinks-foot.ts` (reached only through `.shell/links.ts`, asserted below). Every hop in both
+// chains bottoms out at `boot.ts`; none passes through a zoom module -- that is the actual
+// guarantee, checked explicitly at each hop rather than assumed from one hardcoded array. The
+// pane COMPONENT itself still tree-shakes out of the real bundle (measured: 0 occurrences of
+// `useState`/`useEffect`/`useRef`, documents-pane.tsx's own hooks, in the built
+// `.shell/zoom/dist/bundle.js`; the bare Preact runtime is already present regardless, same as the
+// classic toolbar's own Preact arrives through bootShell's other view modules).
+test("documents-pane.tsx arrives only through bootShell's own graph, and no zoom module reaches it", () => {
+  const reached = graph();
+  const names = [...reached.keys()].map((file) => relative(WEB, file));
+
+  for (const name of ["navigator.ts", "documents-pane.tsx", "backlinks-view.tsx", "backlinks-foot.ts"]) {
+    expect(names, `${name} must be reachable`).toContain(name);
+  }
+
+  expect(parentsOf(reached, "navigator.ts")).toEqual([".shell/boot.ts"]);
+  expect(parentsOf(reached, "backlinks-foot.ts")).toEqual([".shell/links.ts"]);
+  expect(parentsOf(reached, "backlinks-view.tsx")).toEqual([".shell/links.ts", "backlinks-foot.ts"].sort());
+
+  // The COMPLETE parent set for documents-pane.tsx itself, and the actual guarantee: neither
+  // parent, nor any parent up either chain, is authored inside `.shell/zoom/`.
+  const parents = parentsOf(reached, "documents-pane.tsx");
+  expect(parents).toEqual(["navigator.ts", "backlinks-view.tsx"].sort());
+  expect(anyZoomParent(parents)).toBe(false);
+  expect(anyZoomParent(parentsOf(reached, "backlinks-view.tsx"))).toBe(false);
+  expect(anyZoomParent(parentsOf(reached, "backlinks-foot.ts"))).toBe(false);
+});
+
+// THE SIDEBAR REDERIVES ITS OWN ROWS (documentRows/renderDocuments, contentsEntries/renderOutline)
+// RATHER THAN CALLING INTO THE CLASSIC SHELL'S MOUNTS. `createTableOfContents` (table-of-contents.ts)
+// and `stateSentence` (shelf-state.ts) both exist and are already reached (see the two tests
+// above and documents-view.ts's own `ShelfState` import) -- what must never be true is a zoom
+// module calling either NAME, which is the difference between "the module is reachable" (proven
+// tree-shaken above) and "zoom code forces it to survive tree-shaking by using it". documents-view.ts's own
+// file comment names `stateSentence` in prose ("zoom-shell §9 retires them... its `stateSentence`
+// is never called"), which is exactly the trap comment-stripping guards against: a source-text
+// gate that did not strip comments would flag that sentence as the very import it forbids.
+// Comments are stripped first, matching the dynamic-import and classic-toolbar tests above.
+test("the sidebar shell never imports createTableOfContents or stateSentence", () => {
+  const stripped = (file: string): string => readFileSync(file, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+  for (const name of ["sidebar.ts", "documents-view.ts", "outline-view.ts"]) {
+    const source = stripped(resolve(HERE, name));
+    expect(source, `${name} must not import createTableOfContents`).not.toMatch(/createTableOfContents/);
+    expect(source, `${name} must not import stateSentence`).not.toMatch(/stateSentence/);
   }
 });

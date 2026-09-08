@@ -57,6 +57,16 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   };
 
   const crumb = el("nav", "zoom-crumb");
+  // `topbar.ts` OWNS THE ELEMENT, NOT THE CLICK. `#zoom-nav-toggle` is created here (the crumb's
+  // first child) because the sidebar needs a real node to bind its own listener to before it can
+  // mount (mount.ts constructs the top bar first for exactly that reason) -- but the click itself,
+  // its label, and its `aria-expanded` bookkeeping all belong to `sidebar.ts`, which attaches its
+  // own listener to this exact button. A second listener here (there used to be one, wired to a
+  // no-op) bought nothing and cost a round of review to notice it was disarmed.
+  const navToggle = el("button", "zoom-nav-toggle");
+  navToggle.id = "zoom-nav-toggle";
+  navToggle.type = "button";
+  navToggle.textContent = "☰";
   const library = el("a", "zoom-crumb-library");
   library.textContent = "Library";
   const sep = el("span", "zoom-crumb-sep");
@@ -64,7 +74,7 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   sep.setAttribute("aria-hidden", "true");
   const here = el("span", "zoom-crumb-here");
   here.setAttribute("aria-current", "page");
-  crumb.append(library, sep, here);
+  crumb.append(navToggle, library, sep, here);
 
   const right = el("div", "zoom-bar-right");
   const degraded = el("span", "zoom-degraded");
@@ -114,6 +124,9 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
     destroy: () => {
       dot.removeEventListener("click", onDot);
       library.removeEventListener("click", onLibrary);
+      // `host.replaceChildren()` clears `navToggle` out of the DOM too -- mount.ts's own destroy
+      // order (sidebar first, then this) is load-bearing precisely because of this line; see the
+      // comment there.
       host.replaceChildren();
     },
   };
