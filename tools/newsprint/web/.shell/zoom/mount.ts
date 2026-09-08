@@ -201,8 +201,33 @@ export const withZoomPage = (
     paintOwedAnchors(host, doc, opts.seat);
     if (currentClient !== null) composerTimes.refresh(currentClient.files());
     composer?.setThread(composerHandle, doc, composerTimes.of);
-    // LAST, AFTER THIS PAGE'S OWN CHROME IS UP TO DATE: a conversation page (if one is open) is
-    // reading the same doc/files this repaint just derived its own state from.
+  };
+
+  /*
+   * A COMMIT IS NOT A REPAINT, AND `onCommit` FIRES ONLY FOR THE FORMER. Found by Task 5's browser
+   * gate (composer plan), which is the only surface where it was ever observable.
+   *
+   * `opts.onCommit?.()` used to be the last statement INSIDE `repaint`, so every chrome update
+   * announced itself as a commit. That is a cycle, because `main.ts`'s `onCommit` legitimately
+   * calls back into this page -- `page.setConversation(conversation.label())`, keeping the crumb
+   * agreeing with a conversation a peer may have just changed -- and every setter here repaints:
+   *
+   *     repaint -> onCommit -> setConversation -> repaint -> onCommit -> ...
+   *
+   * unbounded, on any repaint taken while the address bar names a conversation. It blew the stack
+   * every time a reader opened one (`setComposerThread` -> repaint -> ...), and nothing saw it: the
+   * conversation's own DOM was already painted by then, and the RangeError escaped a click handler
+   * as an uncaught page error that no assertion reads. The composer is where it stopped being
+   * invisible -- `send()` wraps its dispatch in a try/catch, so the overflow arrived as
+   * "Could not complete that action -- Maximum call stack size exceeded" and the reply never landed.
+   *
+   * Hoisting the call to the editor's own commit subscription fixes the CLASS, not the instance: no
+   * chrome setter can announce a commit any more, whatever a future callback does with the news.
+   * The ordering the old comment protected is kept exactly -- chrome first, then the callback, so a
+   * conversation page reads the same doc/files this repaint derived its own state from.
+   */
+  const committed = (): void => {
+    repaint();
     opts.onCommit?.();
   };
 
@@ -241,8 +266,10 @@ export const withZoomPage = (
       composer = composerInstance;
 
       // The record changes under the reader as peers write; the chrome derives from the doc, so
-      // it must repaint on every commit, not only on mount.
-      const unsubscribe = made.subscribe(repaint);
+      // it must repaint on every commit, not only on mount. The MOUNT repaint is a repaint and
+      // nothing more -- there has been no commit to announce, and `main.ts` re-paints the current
+      // level itself from `onRecordMounted` for the deep-link case.
+      const unsubscribe = made.subscribe(committed);
       repaint();
 
       let liveEditor = true;

@@ -124,9 +124,31 @@ const page = withZoomPage(createEditorMount, {
     // keeps the crumb agreeing with it, the same as the initial `show()` above.
     if (router.current().kind === "conversation") page.setConversation(conversation.label());
   },
-  // A reply this seat just sent renders through the `onCommit` chain above like any other commit
-  // -- what it does NOT do on its own is come into view, in a conversation long enough to scroll.
-  onReplySent: () => conversation.scrollToLast(),
+  /*
+   * A REPLY THIS SEAT JUST SENT DOES *NOT* RENDER THROUGH THE `onCommit` CHAIN ABOVE, and the
+   * comment that used to stand here said it did. Found by Task 5's browser gate (composer plan):
+   * the reply reached the record -- `zettel read --comments` printed it -- while the conversation
+   * on screen kept showing the two turns it already had, for as long as the page stayed open.
+   *
+   * The reason is an ordering the two docs do not share. `onCommit` above is driven by the
+   * editor's `subscribe` ping, which view-dom fires at the END of syncDom (mount.ts's own ORDERING
+   * NOTE), BEFORE it drains its `onCommit` listeners -- and it is one of those listeners
+   * (boot.ts's `scheduler.onCommit` -> `Client.commitLocal`) that folds the transaction into the
+   * CLIENT's store. This page reads `client.doc`/`client.files()`, so at ping time the reply is in
+   * the editor's doc and in the record, and in neither of the two things a conversation renders
+   * from. A remote reply has no such gap: live-sync applies it to the client first, so by the time
+   * the editor pings, the client is already ahead.
+   *
+   * So the send has to say so itself, after `dispatchRoot` has returned and the whole synchronous
+   * commit chain -- `commitLocal` included -- has run. `refresh()` before `scrollToLast()`,
+   * because there is nothing new to scroll to until the repaint has put it in the DOM.
+   *
+   * THE EDITOR IS HIDDEN AT LEVEL 2, so the composer is the only source of a LOCAL commit while a
+   * conversation is open; that is what makes one callback here a complete answer rather than a
+   * patch over one caller. If a later level ever commits from somewhere else, it needs the same
+   * treatment, and this comment is the reason why.
+   */
+  onReplySent: () => { conversation.refresh(); conversation.scrollToLast(); },
 });
 
 /*

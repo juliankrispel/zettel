@@ -268,7 +268,7 @@ const owedFixture = () => {
 };
 
 /** Builds a page over a fake editor mount, then mounts it. Returns everything a test reads. */
-const composerPage = (opts: { readonly alloc: boolean }) => {
+const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () => void }) => {
   document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div>`;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -278,11 +278,13 @@ const composerPage = (opts: { readonly alloc: boolean }) => {
 
   const { client, thread } = owedFixture();
   const composerHost = document.getElementById("composer")!;
+  let commit: (() => void) | null = null;
   const fakeCreateMount = ((_session: unknown) => (_record: unknown, _element: HTMLElement, _callbacks: unknown) => ({
     get doc() { return client.doc; },
     agent: "julian",
     dispatchRoot: () => {},
-    subscribe: () => () => {},
+    // CAPTURED, not discarded: the cycle gate below needs to fire what a real commit fires.
+    subscribe: (listener: () => void) => { commit = listener; return () => { commit = null; }; },
     destroy: () => {},
   })) as unknown as Parameters<typeof withZoomPage>[0];
 
@@ -293,6 +295,7 @@ const composerPage = (opts: { readonly alloc: boolean }) => {
     composerHost,
     go: () => {},
     title: () => "Test",
+    onCommit: opts.onCommit,
   });
   pages.push(page);
 
@@ -307,7 +310,7 @@ const composerPage = (opts: { readonly alloc: boolean }) => {
       onRefusal: () => {},
     } as never);
   };
-  return { page, client, thread, composerHost, mount };
+  return { page, client, thread, composerHost, mount, commit: () => commit };
 };
 
 test("setComposerThread before any editor mount is a no-op, not a throw", () => {
@@ -353,4 +356,44 @@ test("a session with no allocator builds no composer at all, and setComposerThre
   mount();
   expect(composerHost.children, "no allocator, no composer -- the float's own house answer").toHaveLength(0);
   expect(() => page.setComposerThread(thread)).not.toThrow();
+});
+
+// A CHROME SETTER IS NOT A COMMIT (Task 5, composer plan) -- and this test IS the cycle, not a
+// count of its symptoms.
+//
+// `main.ts`'s `onCommit` legitimately calls back into this page: `page.setConversation(
+// conversation.label())`, so the crumb keeps agreeing with a conversation a peer just changed.
+// Every setter here repaints. While `repaint()` ended by firing `opts.onCommit`, those two facts
+// were an unbounded cycle:
+//
+//     repaint -> onCommit -> setConversation -> repaint -> onCommit -> ...
+//
+// It blew the stack on EVERY conversation a reader opened (`setComposerThread` -> repaint -> ...),
+// and nothing saw it: the conversation's own DOM was already painted by then, and the RangeError
+// left a click handler as an uncaught page error no assertion reads. The composer is where it
+// stopped being invisible -- `send()` wraps its dispatch in a try/catch, so the overflow arrived as
+// "Could not complete that action -- Maximum call stack size exceeded" and the reply never landed.
+//
+// The `onCommit` below is main.ts's own shape, so a regression does not merely count wrong: it
+// overflows the stack, exactly as production did.
+test("a chrome setter never announces a commit, so main.ts's own onCommit cannot recurse", () => {
+  let built: { setConversation(label: string | null): void } | null = null;
+  let commits = 0;
+  const scene = composerPage({
+    alloc: true,
+    onCommit: () => { commits += 1; built!.setConversation("a passage"); },
+  });
+  built = scene.page;
+  scene.mount();
+
+  // Opening a conversation is a chrome change. Nothing committed, so nothing may be announced.
+  scene.page.setComposerThread(scene.thread);
+  expect(commits, "setComposerThread must not announce a commit").toBe(0);
+  scene.page.setConversation("a passage");
+  expect(commits, "setConversation must not announce a commit").toBe(0);
+
+  // A REAL commit still reaches main.ts, exactly once -- and the call it makes back into this page
+  // does not produce a second.
+  scene.commit()!();
+  expect(commits, "the editor's own commit signal announces exactly one").toBe(1);
 });
