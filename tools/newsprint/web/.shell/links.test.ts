@@ -83,9 +83,9 @@ test("resolved names hop in-shell and dangling names create only after the expli
   const invalidate = vi.fn();
   const doFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => new Response(JSON.stringify(
     init?.method === "POST" ? { name: "fresh", keyNote: "Keep the key." } : { backlinks: [] },
-  ), { status: init?.method === "POST" ? 201 : 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+  ), { status: init?.method === "POST" ? 201 : 200, headers: { "content-type": "application/json" } }));
   const links = mount(fakeEditor(), {
-    fetch: doFetch,
+    fetch: doFetch as typeof fetch,
     followRecord: follow,
     birthReceipt: receipt,
     invalidateShelf: invalidate,

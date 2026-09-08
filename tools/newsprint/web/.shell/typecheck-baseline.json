@@ -1,0 +1,43 @@
+{
+  "about": [
+    "Ratchet baseline for the .shell typecheck gate (scripts/check-shell-types.mjs, run from",
+    "`node scripts/typecheck-all.mjs` -- see that script's own header for why this repo treats",
+    "typecheck-all as THE typecheck command). Each entry below is one specific, already-known",
+    "tsc error that the gate is told to allow. Everything NOT listed here is a failure, including",
+    "any error at all in a file that has zero entries below.",
+    "",
+    "Matched by (file, line, TS code) -- deliberately NOT by message text. A cross-file type",
+    "error (like the ShelfDocument mismatch below) embeds this checkout's absolute filesystem",
+    "path in its message, which would make message-based matching break on every clone/worktree.",
+    "The `message` field on each entry is prose for a human reader, not part of the match.",
+    "",
+    "The count here may only shrink. Delete an entry once its error is actually fixed --",
+    "the checker treats a baseline entry that no longer reproduces as good news, not a failure.",
+    "Adding an entry requires a `note` saying why it is genuinely hard to fix now, not just",
+    "inconvenient -- 'ran out of time' is not a note, 'requires reconciling two incompatible",
+    "ShelfDocument types, which is its own slice' is."
+  ],
+  "entries": [
+    {
+      "file": "links.ts",
+      "line": 200,
+      "code": "TS2345",
+      "message": "readonly ShelfDocument[] from .shell/shelf.ts is not assignable to readonly ShelfDocument[] from web/documents.ts -- the two ShelfDocument interfaces are structurally incompatible (`active` is `string | null` in one, `string | undefined` in the other).",
+      "note": "Two distinct ShelfDocument types (web/documents.ts vs .shell/shelf.ts) is a known, pre-existing condition. Reconciling them is its own slice, explicitly out of scope for the shell-typecheck gate (2026-09-08 task brief: 'Do not restructure the two ShelfDocument types. That is its own slice. Baseline it.')."
+    },
+    {
+      "file": "links.ts",
+      "line": 215,
+      "code": "TS2339",
+      "message": "Property 'title' does not exist on type 'ShelfDocument' (the .shell/shelf.ts ShelfDocument, which has no `title` field; web/documents.ts's ShelfDocument does).",
+      "note": "Same ShelfDocument-duality cause as line 200 above."
+    },
+    {
+      "file": "links.ts",
+      "line": 216,
+      "code": "TS2339",
+      "message": "Property 'title' does not exist on type 'ShelfDocument' (two occurrences on this line: `record.title` read twice).",
+      "note": "Same ShelfDocument-duality cause as line 200 above."
+    }
+  ]
+}

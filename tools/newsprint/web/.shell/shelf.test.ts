@@ -245,8 +245,8 @@ test("one page-lifetime read survives close, paints before revalidation, and sha
   trigger.click();
   expect(document.querySelector(".shelf-results")?.textContent).toBe("Reading the shelf…");
   expect([...pending.keys()].sort()).toEqual(["/:0", "/.shelf/arrangement:0", "/.shelf/state:0"].sort());
-  const first = mounted.refresh();
-  expect(mounted.refresh()).toBe(first);
+  const first = mounted!.refresh();
+  expect(mounted!.refresh()).toBe(first);
   expect([...calls.values()]).toEqual([1, 1, 1]);
   trigger.click();
   pending.get("/:0")!(reply("/", "Remembered title"));
@@ -262,7 +262,7 @@ test("one page-lifetime read survives close, paints before revalidation, and sha
   pending.get("/:1")!(new Response(null, { status: 304, headers: { etag: '"shelf"' } }));
   await vi.waitFor(() => expect(pending.has("/.shelf/state:1")).toBe(true));
   pending.get("/.shelf/state:1")!(reply("/.shelf/state", ""));
-  await mounted.refresh();
+  await mounted!.refresh();
   expect(document.querySelector(".shelf-record-title")).toBe(remembered);
 });
 

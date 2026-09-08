@@ -537,14 +537,16 @@ export const mountMinimap = async (
   };
   const showFromEvent = (event: Event): void => {
     const button = (event.target as Element | null)?.closest<HTMLElement>("[data-minimap-mark]");
-    if (button === null || !host.contains(button)) return;
+    if (!button || !host.contains(button)) return;
     const targets = marks.get(button);
     if (targets !== undefined) showPanel(targets, Number.parseFloat(button.style.top));
   };
   const onPointerLeave = (): void => { if (!panel.hidden) panelDismissal.dismiss(); };
-  const onFocusOut = (): void => win.setTimeout(() => {
-    if (!panel.hidden && !host.contains(doc.activeElement) && !host.matches(":hover")) panelDismissal.dismiss();
-  });
+  const onFocusOut = (): void => {
+    win.setTimeout(() => {
+      if (!panel.hidden && !host.contains(doc.activeElement) && !host.matches(":hover")) panelDismissal.dismiss();
+    });
+  };
 
   host.addEventListener("keydown", onKey);
   rail.addEventListener("pointerdown", onPointerDown);

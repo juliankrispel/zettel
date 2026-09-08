@@ -80,7 +80,12 @@ const liveReplies = (thread: Thread): readonly Reply[] => thread.replies.filter(
 
 const Action = ({ className, children, onClick, onKeyDown, ...attrs }: {
   readonly className: string;
-  readonly children: ComponentChildren;
+  // Optional, matching Preact's own Attributes shape: every call site here passes children via
+  // h()'s rest args rather than a `children` prop key, and Preact only merges those into props
+  // at runtime -- the h() overloads type-check the props object on its own, so a *required*
+  // children field here made every rest-arg call site a false positive (TS2769: "missing
+  // children"), not a real bug.
+  readonly children?: ComponentChildren;
   readonly onClick?: (event: MouseEvent) => void;
   readonly onKeyDown?: (event: KeyboardEvent) => void;
   readonly [key: string]: unknown;
@@ -345,7 +350,7 @@ const Group = ({ group }: { readonly group: MarginGroup }) => {
     return thread.anchor === null ? first.anchor === null
       : first.anchor !== null && thread.anchor.from === first.anchor.from && thread.anchor.to === first.anchor.to;
   });
-  return h("div", { ref: (node) => props.groupRef(group.key, node), className: "margin-row-holder margin-cluster-holder",
+  return h("div", { ref: (node: HTMLDivElement | null) => props.groupRef(group.key, node), className: "margin-row-holder margin-cluster-holder",
     "data-margin-motion-key": `cluster:${group.threads.map((thread) => thread.handle).sort().join("+")}`,
   }, [
     h("button", { type: "button", className: "margin-cluster", "aria-expanded": expanded,

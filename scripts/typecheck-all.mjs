@@ -18,6 +18,7 @@
 // not to make the truth pretty.
 
 import { spawnSync } from "node:child_process";
+import { runShellTypecheck } from "./check-shell-types.mjs";
 
 // One entry per project that owns a tsconfig this repo relies on for the door guarantee (or, for
 // `root`, a `tsc -b` solution file referencing several). Each target's `tsc` invocation matches
@@ -71,6 +72,22 @@ for (const target of TARGETS) {
     console.log(`\n---- ${target.label} (${errors} error${errors === 1 ? "" : "s"}) ----`);
     console.log(output.trim());
   }
+}
+
+// tools/newsprint/web/.shell/** (2026-09-08 finding: skipped by every existing tsconfig, because
+// a `**` include glob does not descend into dot-directories) is its own step, not a TARGETS
+// entry, because it is ratchet-aware: a handful of pre-existing errors there are baselined by
+// name in tools/newsprint/web/.shell/typecheck-baseline.json, and this step's job is to fail on
+// anything NOT in that baseline rather than on the raw tsc error count. See
+// scripts/check-shell-types.mjs for the matching rules.
+const shellResult = runShellTypecheck();
+if (!shellResult.ok) {
+  anyCommandFailedToRun = true;
+  results.push({ label: ".shell (tools/newsprint/tsconfig.shell.json, ratcheted)", errors: null, note: shellResult.summary });
+  console.log(`\n---- .shell (tools/newsprint/tsconfig.shell.json, ratcheted) — ${shellResult.summary} ----`);
+  if (shellResult.detail !== null) console.log(shellResult.detail);
+} else {
+  results.push({ label: ".shell (tools/newsprint/tsconfig.shell.json, ratcheted)", errors: 0, note: shellResult.summary });
 }
 
 console.log("\n==== typecheck-all summary ====");

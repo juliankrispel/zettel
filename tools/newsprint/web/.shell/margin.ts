@@ -563,7 +563,7 @@ const mountMargin = (
     const start = target instanceof Element
       ? target : target instanceof Node ? target.parentElement : null;
     const anchor = start?.closest<HTMLElement>(".zthread");
-    return anchor !== null && editorHost.contains(anchor) ? anchor : null;
+    return anchor && editorHost.contains(anchor) ? anchor : null;
   };
 
   const anchorHandles = (target: EventTarget | null): readonly string[] => {
@@ -1282,6 +1282,11 @@ export const withShellMargin = (createMount: CreateEditorMount): CreateEditorMou
     const editor = mount(record, editorHost, callbacks);
     const marginHost = editorHost.ownerDocument.getElementById("margin");
     if (!(marginHost instanceof HTMLElement)) return editor;
+    // session.alloc is optional on EditorMountSession in general (mountConversation itself does
+    // not always need one), but the shell margin always allocates ids for proposal/reply ops, so
+    // it is a genuine caller invariant here -- fail fast and legibly rather than let `alloc`
+    // silently propagate as undefined into mountMargin's internals.
+    if (session.alloc === undefined) throw new Error("withShellMargin requires session.alloc");
     const mounted = mountMargin(editor, editorHost, marginHost, session.alloc, callbacks);
     const destroy = editor.destroy.bind(editor);
     let live = true;
