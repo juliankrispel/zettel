@@ -73,6 +73,48 @@ test("refresh() picks up a reply added after mount", () => {
   expect(host.textContent).toContain("added later");
 });
 
+// FIX 1 (2026-09-08 owner findings): the head must show the sentence AROUND the passage, dimmed
+// -- not the bare fragment `context: { before: "", passage: thread.anchorText, after: "" }` this
+// used to pass. `sentenceAround` itself is unit-tested in context.test.ts; this proves it is
+// actually WIRED, against a real materialized doc and a real resolved anchor, not just callable.
+test("the head shows the passage's own sentence around it, materialized from the live doc", () => {
+  const { page, host, a } = setup();
+  pages.push(page);
+  page.show(a);
+  const head = host.querySelector(".zoom-convo-head")!;
+  expect(head.querySelector(".zoom-convo-passage")!.textContent).toBe("Insulin");
+  // "Insulin" opens the doc's one sentence -- nothing precedes it but the block marker's own
+  // placeholder character in `materialize(doc)`'s output.
+  expect(head.textContent).toContain("is a peptide hormone produced by the beta cells of the pancreas.");
+});
+
+// FIX 4b's crumb segment reads this -- proving it here, alongside the context wiring it shares a
+// root cause with, rather than only in topbar.test.ts's mock.
+test("label() names the open conversation's passage, and is null when none is open", () => {
+  const { page, a } = setup();
+  pages.push(page);
+  expect(page.label()).toBeNull();
+  page.show(a);
+  expect(page.label()).toBe("Insulin");
+  page.hide();
+  expect(page.label()).toBeNull();
+});
+
+test("a record-scoped thread (no anchor) falls back to the bare passage, not a crash", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const client = new Client("julian", base);
+  const record = client.recordThread("julian", T0);
+  client.replyMarkdown(record.handle, "about the record itself", "julian", T0 + 1);
+  const host = document.createElement("div");
+  const page = mountConversationPage({
+    host, doc: () => client.doc, files: () => client.files(), self: "julian",
+  });
+  pages.push(page);
+  expect(() => page.show(record.handle)).not.toThrow();
+  expect(host.querySelector(".zoom-convo-passage")!.textContent).toBe("");
+  expect(host.textContent).toContain("about the record itself");
+});
+
 test("destroy() empties the host", () => {
   const { page, host, a } = setup();
   page.show(a);
