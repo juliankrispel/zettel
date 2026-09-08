@@ -608,6 +608,31 @@ test("Escape still belongs to the levels, with the sidebar open", async ({ page 
   } finally { await session.stop(); }
 });
 
+// FOUND IN THE FIELD, 2026-09-08, on the real host: opening the reading page without `?as=<seat>`
+// rendered a BLANK reading column and said nothing at all. `bootShell` does say why -- it writes
+// "Reading as a seat is how Colophon works…" into `#boot-status` (boot.ts:171-174) -- but this
+// page keeps that element inside `#zoom-boot-hosts`, which `zoom.css:15` sets `display: none`, so
+// the one sentence a stuck reader needs was rendered invisibly. The classic shell prints the same
+// sentence in its own layout and was always fine; this is the zoom page's own regression.
+//
+// Asserted as VISIBLE TEXT, not as element presence: the whole defect was an element that existed,
+// held the right words, and could not be read.
+test("a seatless visit says why, instead of rendering a blank page", async ({ page }) => {
+  const session = await startSession({ prefix: "zoom-seatless-", seat: "agent" });
+  try {
+    expect(append(session, "A paragraph nobody can read without a seat.")).toBe(1);
+    // No `as=` at all -- the exact URL a reader lands on from the redirect.
+    await page.goto(`${session.origin}/r/zoom/`);
+    const blocked = page.locator("#zoom-blocked");
+    await expect(blocked).toBeVisible({ timeout: 15_000 });
+    await expect(blocked).toHaveText(/Reading as a seat is how Colophon works/);
+    // And it is genuinely legible, not merely present in the DOM: the defect was a 0x0 box.
+    const box = await blocked.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThan(0);
+    expect(box?.height ?? 0).toBeGreaterThan(0);
+  } finally { await session.stop(); }
+});
+
 test("the classic shell is untouched without ?view=zoom", async ({ page }) => {
   const session = await startSession({ prefix: "zoom-classic-", seat: "agent" });
   try {

@@ -240,6 +240,30 @@ document.addEventListener("keydown", onEscape);
 const recordUrl = new URL(location.href);
 recordUrl.pathname = recordUrl.pathname.replace(/zoom\/?$/, "");
 
+/*
+ * A SEATLESS VISIT MUST SAY SO, AND THIS PAGE SILENTLY SWALLOWED THE ONE SENTENCE THAT DOES.
+ *
+ * `bootShell` resolves `null` without mounting when the URL carries no `?as=<seat>`
+ * (boot.ts:171-174, "Reading as a seat is how Colophon works…") and when the record name cannot be
+ * read from the route. It says which by writing into `#boot-status` or `#refusal` -- and BOTH of
+ * those live inside this page's `#zoom-boot-hosts`, which `zoom.css:15` sets `display: none`. The
+ * classic shell prints the same sentence in its own layout and is fine; this page inherited those
+ * elements as inert boot stubs and hid them, so a reader arriving without a seat got a blank
+ * reading column and no way at all to learn why. Found in the field, 2026-09-08, on a real host.
+ *
+ * The message is READ BACK from whichever host boot.ts wrote, never re-stated here: one copy of
+ * that sentence, owned by the module that decides it, so a later change to the wording -- or to
+ * the reasons for refusing -- cannot leave this page confidently saying something else.
+ */
+const bootDidNotMount = (): void => {
+  const said = [document.getElementById("refusal"), document.getElementById("boot-status")]
+    .map((host) => host?.textContent?.trim() ?? "")
+    .find((text) => text !== "" && text !== "Loading…");
+  const blocked = pageHost.appendChild(document.createElement("p"));
+  blocked.id = "zoom-blocked";
+  blocked.textContent = said ?? "This record could not be opened.";
+};
+
 void bootShell(page.mount, {
   url: recordUrl,
   // Spec §3: the margin and its previews retire at this level. The zoom page's own `.zthread`
@@ -263,7 +287,7 @@ void bootShell(page.mount, {
     if (router.current().kind === "conversation") paint(router.current());
   },
   openThread: (handle) => router.go({ kind: "conversation", handle }),
-});
+}).then((mounted) => { if (mounted === null) bootDidNotMount(); });
 
 window.addEventListener("pagehide", () => {
   document.removeEventListener("keydown", onEscape);

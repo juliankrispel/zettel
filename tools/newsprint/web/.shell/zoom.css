@@ -345,6 +345,16 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   padding: 36px 0 44px;
 }
 
+/* Boot could not mount -- no seat in the URL, or an unreadable route. `main.ts`'s
+ * `bootDidNotMount()` puts boot.ts's own sentence here, because the hosts boot.ts writes into live
+ * in `#zoom-boot-hosts`, which is `display: none` fifteen lines above. Dressed in the chrome voice
+ * (`--font-talk`, muted ink), not the document's: this is the page speaking about itself, not
+ * something anybody wrote. */
+#zoom-blocked {
+  color: var(--ink-muted);
+  font: 13px/20px var(--font-talk);
+}
+
 /* ---- The foot (1JP-0) ---- */
 
 #zoom-foot:empty { display: none; }

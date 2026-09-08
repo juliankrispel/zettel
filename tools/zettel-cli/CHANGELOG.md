@@ -10,6 +10,17 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.90.1
+
+- **The reading page says why it cannot open a record, instead of rendering blank.** Opening
+  `?view=zoom` without `?as=<seat>` showed an empty reading column and nothing else. The
+  explanation existed the whole time — `bootShell` writes "Reading as a seat is how Colophon
+  works. Add ?as=<seat> to this URL." — but it writes it into `#boot-status`, which this page
+  keeps inside a `display: none` block along with the other inert boot stubs it only carries
+  because `bootShell` dereferences them. The classic shell prints the same sentence in its own
+  layout and was never affected. The page now reads that sentence back out and shows it, rather
+  than restating it, so there is still exactly one copy of the wording.
+
 ## 0.90.0
 
 - **A conversation can be answered.** A field at the bottom of the reading page's `#c/<thread>`
