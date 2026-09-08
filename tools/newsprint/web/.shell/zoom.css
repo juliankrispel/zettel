@@ -477,6 +477,30 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 }
 
 /*
+ * Day rules (spec §5): "a hairline with 'Tuesday 2 September' / 'Today' between days." One
+ * `.zoom-day-rule` per calendar-day boundary a turn's `dayLabel` names (turns.ts), rendered
+ * directly before that turn (view.ts). The hairline is drawn either side of the label with
+ * `::before`/`::after` rather than a `border` on the element itself, so the label can sit
+ * centred in the line without a nested wrapper.
+ */
+.zoom-day-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 28px 0 14px;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+}
+
+.zoom-day-rule::before,
+.zoom-day-rule::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--hairline);
+}
+
+/*
  * Speech (spec §5). One grid per turn: a 32px disc gutter, the name/time on the turn's first row
  * (`column-gap: 8px` between them -- task 3's brief table, the "time" row), and the body spanning
  * beneath on its own row. `row-gap: 2px` is the distance INSIDE a turn -- name/time to body -- the

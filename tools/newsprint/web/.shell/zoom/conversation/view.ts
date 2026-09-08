@@ -112,11 +112,24 @@ const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
   return article;
 };
 
+// Spec §5: "day rules (a hairline with 'Tuesday 2 September' / 'Today') between days." One
+// per turn that carries a `dayLabel` (turns.ts computes which -- the first turn of each
+// calendar day, including the very first turn overall), rendered immediately before it.
+const buildDayRule = (doc: Document, label: string): HTMLElement => {
+  const rule = doc.createElement("div");
+  rule.className = "zoom-day-rule";
+  rule.textContent = label;
+  return rule;
+};
+
 export const renderConversation = (host: HTMLElement, model: ConversationModel): void => {
   const doc = host.ownerDocument;
   const head = buildHead(doc, model.context);
   const rule = doc.createElement("hr");
   rule.className = "zoom-convo-rule";
-  const turns = model.turns.map((turn) => buildTurn(doc, turn, model.self));
+  const turns = model.turns.flatMap((turn) => {
+    const built = buildTurn(doc, turn, model.self);
+    return turn.dayLabel === undefined ? [built] : [buildDayRule(doc, turn.dayLabel), built];
+  });
   host.replaceChildren(head, rule, ...turns);
 };

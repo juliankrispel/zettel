@@ -156,3 +156,21 @@ test("an empty conversation renders the head and no turns", () => {
   expect(host.querySelector(".zoom-convo-head")).not.toBeNull();
   expect(host.querySelectorAll(".zoom-turn")).toHaveLength(0);
 });
+
+// Spec §5: "day rules (a hairline with 'Tuesday 2 September' / 'Today') between days." A turn
+// carrying a dayLabel (turns.ts) gets a rule rendered immediately before it; a turn without one
+// gets none.
+test("a turn with a dayLabel gets a day rule before it; one without gets none", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([
+    turn("nik", "a", { dayLabel: "Tuesday 1 September" }),
+    turn("archivist", "b"),
+    turn("nik", "c", { dayLabel: "Today" }),
+  ]));
+  const rules = [...host.querySelectorAll(".zoom-day-rule")];
+  expect(rules.map((r) => r.textContent)).toEqual(["Tuesday 1 September", "Today"]);
+  // Each rule sits directly before the turn it names -- not gathered at the top.
+  expect(rules[0]!.nextElementSibling!.className).toContain("zoom-turn");
+  expect(rules[0]!.nextElementSibling!.textContent).toContain("a");
+  expect(rules[1]!.nextElementSibling!.textContent).toContain("c");
+});
