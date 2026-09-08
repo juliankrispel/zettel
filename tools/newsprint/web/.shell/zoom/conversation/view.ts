@@ -13,7 +13,6 @@
 // on it to hide the name.
 
 import { blocksToHtml } from "@zettel/marginalia";
-import { initialOf } from "../../../mention-menu.ts";
 import { discKindFor } from "../topbar.ts";
 import { shortTime } from "./times.ts";
 import type { Turn } from "./turns.ts";
@@ -38,23 +37,36 @@ const buildHead = (doc: Document, context: ConversationModel["context"]): HTMLEl
   return head;
 };
 
+// Spec §5 line 110: the display form is the seat's FIRST segment ("archivist"); the full seat is
+// the title, which buildTurn sets below on `.zoom-turn-name` itself.
+//
+// This used to read the LAST segment, which is wrong: seats here are namespaced `<who>/<what>`
+// (`advisor/claude`, `agent/session-7f3a`, `cc/zoom-conversation`). Last-segment renders
+// `advisor/claude` and `julian/claude` as the same printed name, "claude" -- silently
+// misattributing turns between two different participants. First-segment renders them "advisor"
+// and "julian": distinct. Verified live: six consecutive turns by `advisor/claude` all printed
+// "claude" under the old rule.
+export const displayFormOf = (seat: string): string => seat.split("/")[0] ?? seat;
+
+// `initialOf` (mention-menu.ts) derives an initial from the seat's LAST segment -- the opposite
+// end from `displayFormOf` above. It is shared with the classic shell and the mention menu, and
+// changing what it keys off is out of scope here and would ripple into both. Reusing it on this
+// page would print a disc initial that disagrees with the name printed beside it (e.g. "C" next
+// to "advisor"), which is worse than the one-liner duplicated below: this page derives its own
+// initial from the SAME segment `displayFormOf` already picked, per spec §5.
+const zoomInitialOf = (seat: string): string => (displayFormOf(seat)[0] ?? seat[0] ?? "?").toUpperCase();
+
 const buildDisc = (doc: Document, author: string, self: string): HTMLElement => {
   const kind = discKindFor(author, self);
   const disc = doc.createElement("span");
   disc.className = `zoom-disc zoom-disc-${kind}`;
-  disc.textContent = initialOf(author);
+  disc.textContent = zoomInitialOf(author);
   // The seat is the disc's second level -- the initial alone names nobody.
   disc.title = author;
   // Same treatment as topbar.ts:118 -- a `title` on a `<span>` gives a screen reader nothing.
   disc.setAttribute("aria-label", kind === "you" ? `You, ${author}` : author);
   return disc;
 };
-
-// Spec §5: the display form is the seat's first segment (`archivist`); the full seat is the
-// title, which buildTurn sets below on `.zoom-turn-name` itself. `initialOf` (mention-menu.ts)
-// derives the same segment for the disc's initial -- this is its twin for the printed name, not a
-// re-derivation of a different rule.
-export const displayFormOf = (seat: string): string => seat.split("/").at(-1) ?? seat;
 
 const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
   const { reply } = turn;
