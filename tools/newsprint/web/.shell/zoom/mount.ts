@@ -13,7 +13,7 @@ import type { Doc } from "@zettel/model";
 import type { EditorMount, EditorMountCallbacks } from "../../editor-mount-contract.ts";
 import type { EditorMountSession } from "../../editor-mount.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
-import type { ConversationLevel, PassageLevel } from "./levels.ts";
+import type { Level } from "./levels.ts";
 import { bindMarks, paintOwedAnchors } from "./marks.ts";
 import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
@@ -26,7 +26,13 @@ export interface ZoomPageOptions {
   readonly topbarHost: HTMLElement;
   readonly footHost: HTMLElement;
   readonly seat: string;
-  readonly go: (level: PassageLevel | ConversationLevel) => void;
+  /**
+   * Widened to the whole `Level` union (FIX 4b, was `PassageLevel | ConversationLevel`): the
+   * crumb's record segment reaches the document level through this same door -- `main.ts`'s
+   * `router.go`, exactly the route every other zoom-in call already takes, rather than a second
+   * routing path invented just for the crumb.
+   */
+  readonly go: (level: Level) => void;
   readonly title: () => string;
   /**
    * LIVE-REFRESH HOOK (review finding, task 4 follow-up). `made.subscribe(repaint)` below
@@ -57,6 +63,14 @@ export interface ZoomPage {
    */
   opened(name: string, client: Client): void;
   closed(): void;
+  /**
+   * FIX 4b (owner findings, 2026-09-08): tells the crumb whether a conversation is open and, if
+   * so, what to call it. `main.ts`'s level router calls this from its own `paint(level)` --
+   * `label` is `null` at every level but conversation, and the conversation's own passage
+   * (`ConversationPage.label()`) once one is open. `null` clears it back to the plain `Library ›
+   * <record>` crumb this page has always shown.
+   */
+  setConversation(label: string | null): void;
   destroy(): void;
 }
 
@@ -77,6 +91,11 @@ export const withZoomPage = (
     host: opts.topbarHost,
     openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
     followLibrary: () => { /* a plain link to the shelf route until Z4 */ },
+    // FIX 4b: the SAME route every other zoom-in call already takes (`opts.go`, `main.ts`'s
+    // `router.go`), not a second path invented for the crumb -- `up()` would also reach Level 0
+    // from here today, but only because nothing between here and the document is real yet; `go`
+    // names the destination directly instead of relying on that coincidence.
+    openDocument: () => opts.go({ kind: "document" }),
   });
 
   // MOUNTED ONCE, NOT PER EDITOR MOUNT. The sidebar outlives a record swap -- `setRecord` and
@@ -121,6 +140,9 @@ export const withZoomPage = (
   let name = "";
   let editor: Editor | null = null;
   let host: HTMLElement | null = null;
+  // FIX 4b: set by `setConversation` (below), read here on every repaint so it survives the
+  // editor's own commit-driven repaints rather than being wiped by the next one.
+  let conversationLabel: string | null = null;
 
   const repaint = (): void => {
     if (editor === null || host === null) return;
@@ -135,6 +157,7 @@ export const withZoomPage = (
       // stream, and prints one word only in the one state that earns a word.
       degraded: opts.topbarHost.ownerDocument
         .getElementById("connection")?.dataset["state"] === "degraded",
+      conversation: conversationLabel === null ? null : { label: conversationLabel },
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
@@ -197,6 +220,7 @@ export const withZoomPage = (
     setPresence: (seats) => { present = seats; repaint(); },
     opened: (record, _client) => { name = record; sidebar.setRecord(record); repaint(); },
     closed: () => { editor = null; host = null; sidebar.setRecord(null); },
+    setConversation: (label) => { conversationLabel = label; repaint(); },
     destroy: () => {
       navObserver.disconnect();
       // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click

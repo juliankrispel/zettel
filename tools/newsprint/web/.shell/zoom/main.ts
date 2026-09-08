@@ -74,6 +74,38 @@ const conversation = mountConversationPage({
   self: seat,
 });
 
+/*
+ * BUILT BEFORE `router` (FIX 4b), NOT AFTER, though the crumb's `openDocument` reaches routing
+ * only through `router.go` -- `withZoomPage` never calls `opts.go` synchronously during its own
+ * construction (it only wires the callback for a later click), so building `page` first is safe.
+ * What is NOT safe is the reverse order this file used to have: `paint()` below calls
+ * `page.setConversation(...)`, and `createLevelRouter` (further down) invokes `paint()`
+ * SYNCHRONOUSLY from inside its own constructor, before its own `const router = …` assignment
+ * completes -- so `page` must already exist by then, or that first render throws into the TDZ.
+ * `page.mount`/`page.setPresence` etc. are still only reached from `bootShell`, unchanged below.
+ */
+const page = withZoomPage(createEditorMount, {
+  topbarHost,
+  footHost,
+  seat,
+  go: (level) => router.go(level),
+  title: () => document.title,
+  // LIVE REFRESH (review finding, task 4 follow-up): a conversation open in front of a reader
+  // must not go stale while a peer replies. `withZoomPage` already repaints its own chrome on
+  // every commit (`mount.ts`'s `made.subscribe(repaint)`); this is the same signal handed to the
+  // conversation page. `conversation.refresh()` IS a no-op while no conversation is shown, but
+  // only because `conversation.hide()` clears its internal `handle` (C1, final review) -- before
+  // that fix `hide()` only hid the host, so every commit after a reader closed a conversation once
+  // kept re-reading the doc and re-rendering into a hidden element for the life of the page.
+  onCommit: () => {
+    conversation.refresh();
+    // The crumb's segment can go stale under a live edit too (a peer's insert shifting the
+    // sentence boundary, say) -- `refresh()` just repainted the head, so re-reading `label()`
+    // keeps the crumb agreeing with it, the same as the initial `show()` above.
+    if (router.current().kind === "conversation") page.setConversation(conversation.label());
+  },
+});
+
 const paint = (level: Level): void => {
   // Only Level 0 shows the editor. It is not destroyed on the way down -- it is the same
   // document either way, and remounting it would lose the caret and cost a full render.
@@ -91,11 +123,15 @@ const paint = (level: Level): void => {
     // A direct `#c/…` link can be opened before `onRecordMounted` has fired even once -- there is
     // nothing to show yet, so this waits rather than reading through a null client. `onRecordMounted`
     // below re-paints the current level once it lands, which is what un-sticks this case.
-    if (client === null) { conversation.hide(); return; }
+    if (client === null) { conversation.hide(); page.setConversation(null); return; }
     conversation.show(level.handle);
+    // FIX 4b: the crumb's own segment. `conversation.label()` is whatever `show()` just painted
+    // (the passage), so this can never disagree with the head.
+    page.setConversation(conversation.label());
     return;
   }
   conversation.hide();
+  page.setConversation(null);
 
   if (atDocument) {
     existing?.remove();
@@ -126,22 +162,6 @@ const onEscape = (event: KeyboardEvent): void => {
   if (router.up()) event.preventDefault();
 };
 document.addEventListener("keydown", onEscape);
-
-const page = withZoomPage(createEditorMount, {
-  topbarHost,
-  footHost,
-  seat,
-  go: (level) => router.go(level),
-  title: () => document.title,
-  // LIVE REFRESH (review finding, task 4 follow-up): a conversation open in front of a reader
-  // must not go stale while a peer replies. `withZoomPage` already repaints its own chrome on
-  // every commit (`mount.ts`'s `made.subscribe(repaint)`); this is the same signal handed to the
-  // conversation page. `conversation.refresh()` IS a no-op while no conversation is shown, but
-  // only because `conversation.hide()` clears its internal `handle` (C1, final review) -- before
-  // that fix `hide()` only hid the host, so every commit after a reader closed a conversation once
-  // kept re-reading the doc and re-rendering into a hidden element for the life of the page.
-  onCommit: () => conversation.refresh(),
-});
 
 /*
  * THE RECORD IS AT THE PARENT PATH, AND bootShell MUST BE TOLD SO.

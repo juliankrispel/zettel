@@ -183,7 +183,19 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 
 /* ---- The top bar (1JE-0) ---- */
 
+/*
+ * STICKY (FIX 4a, owner findings 2026-09-08): on a long conversation the reader used to scroll the
+ * bar itself away, leaving no way back to the document but an invisible Escape. `top: 0` pins it
+ * to the viewport; `background: var(--paper)` is the page's own ground so scrolled text does not
+ * show through the now-floating bar; `z-index` sits BELOW the selection float's (40, `.zoom-float`
+ * above) -- the float is a transient the reader is actively acting on and must never be occluded
+ * by chrome that is merely along for the scroll.
+ */
 #zoom-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--paper);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -199,9 +211,11 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .zoom-crumb-library {
+  flex-shrink: 0;
   color: var(--ink-muted);
   font: 13px/16px var(--font-talk);
   text-decoration: none;
@@ -215,7 +229,36 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   flex-shrink: 0;
 }
 
+/* The record segment (FIX 4b): a door back to the document once a conversation is open -- the
+ * same dress as `.zoom-crumb-library` just above (an inert-looking trail segment, not a button),
+ * shrinking rather than the passage segment beside it, since a record name is short and the
+ * passage is the one that needs the room. */
+.zoom-crumb-record {
+  flex-shrink: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-muted);
+  font: 13px/16px var(--font-talk);
+  cursor: pointer;
+}
+
+.zoom-crumb-record:hover { text-decoration: underline; }
+
+.zoom-crumb-record:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.zoom-crumb-record[hidden] { display: none; }
+
+/* The terminal segment: the record's own title at Level 0, or the open conversation's passage at
+ * Level 2. `min-width: 0` is what lets a flex item shrink below its own content size at all --
+ * without it the ellipsis below never triggers, and a long passage pushes the presence discs
+ * (`.zoom-bar-right`, `flex-shrink: 0`) clean off the bar instead of truncating. */
 .zoom-crumb-here {
+  min-width: 0;
+  flex: 1 1 auto;
   color: var(--ink);
   font: 13px/16px var(--font-talk);
   overflow: hidden;
