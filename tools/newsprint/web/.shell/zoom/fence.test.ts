@@ -163,6 +163,29 @@ const FORBIDDEN = [
   // is each file's OWN unused code, not the shared library. The two tests below this one pin each
   // edge to its single known parent, so a second, wider route to either file still fails loudly.
   "left-pane-shell.ts",
+
+  // TASK 4 STEP 2 (composer plan). THE CLASSIC RICH COMPOSER AND ITS PARTS. Board 1PH-0 draws one
+  // field and one label; `web/composer.ts` is 382 lines of Preact chrome over `reply-editor.ts`'s
+  // opaque rich editor, with its own formatting bar and an `@`-menu. Pinned HERE rather than as a
+  // grep of `conversation/composer.ts`, because only the graph walk sees a TRANSITIVE edge -- a
+  // zoom module importing some new helper that itself imports `composer-view.tsx` is caught here
+  // and by nothing else.
+  //
+  // NAME-EQUALITY IS WHAT MAKES `"composer.ts"` SAFE TO LIST. It matches `web/composer.ts` and
+  // ONLY that -- this slice's own `.shell/zoom/conversation/composer.ts` walks in under its full
+  // relative name and is untouched by the entry.
+  //
+  // All five were checked against the tree on 2026-09-08 and none is reachable from zoom, so
+  // adding them lands green. The chain that could have made one reachable, traced and ruled out:
+  // only `web/main.ts` (the CLASSIC entry, outside this walk), `web/composer.ts` itself, and
+  // `web/turn-editor.ts` import the composer family; `turn-editor.ts` is reached only from
+  // `web/surfaces.ts`; and the sole `.shell` importer of `surfaces.ts` is `.shell/toolbar.ts`,
+  // which this list already blocks above.
+  "composer.ts",
+  "composer-view.tsx",
+  "composer-layout.ts",
+  "reply-editor.ts",
+  "reply-doc.ts",
   // NOT `floating-toolbar.tsx`: `placeToolbar` is a pure geometry function (a rect, a viewport,
   // and an above/below flip) and reusing it is the instruction -- copying it would fork the one
   // piece of placement arithmetic the surfaces share. The cost is measured, not assumed: in the
@@ -225,7 +248,7 @@ test("the only thing zoom takes from the classic toolbar is placeToolbar", () =>
   const named = edges[0]![1]!.split(",").map((name) => name.trim()).filter(Boolean);
   expect(named).toEqual(["placeToolbar"]);
 
-  // And no other zoom module reaches for it at all.
+  // And no other module in the walked graph reaches for it at all.
   //
   // COMMENTS STRIPPED HERE TOO (task 3, composer plan). This was the one loop in the file that
   // read RAW source while every other source-text gate around it stripped first -- and the moment
@@ -233,9 +256,24 @@ test("the only thing zoom takes from the classic toolbar is placeToolbar", () =>
   // names `floating-toolbar.tsx` to explain why it does not use it. A gate fooled by prose about
   // its own subject reports an offence that does not exist, and the repair a reader reaches for
   // is deleting the explanation.
-  for (const file of [...graph().keys()].filter((f) => f.includes("/.shell/zoom/") && !f.endsWith("select.ts"))) {
+  //
+  // WIDENED to the whole graph (task 4, composer plan). Was filtered to `f.includes("/.shell/zoom/")`,
+  // which meant this loop only ever read zoom's OWN modules -- so an edge from a non-zoom file
+  // already in the graph (`web/composer.ts:13` is exactly that shape) was invisible to the one
+  // rule written to forbid it. `select.ts` stays the single exemption, pinned by name above.
+  //
+  // AND NARROWED, IN THE SAME BREATH, FROM `/floating-toolbar/` TO AN IMPORT SPECIFIER. Widening
+  // alone turns this red on code that is already correct: `web/keyboard-navigation.ts` (reached
+  // through boot.ts, and pre-dating this whole slice) queries `.floating-toolbar.is-open` as a CSS
+  // CLASS, twice. That is a DOM selector, not an edge -- it imports nothing, calls nothing, and
+  // bundles nothing. A gate cannot tell a reader "you must not import this" and then fail on a
+  // string that is not an import; the fix is to match what the sentence actually says. The
+  // pattern below matches a module specifier in all three forms a file can write one -- `from
+  // "…"`, a bare `import "…"`, and a dynamic `import("…")` -- and nothing else.
+  const IMPORTS_TOOLBAR = /(?:from|import)\s*\(?\s*["'][^"']*floating-toolbar[^"']*["']/;
+  for (const file of [...graph().keys()].filter((f) => !f.endsWith("select.ts"))) {
     expect(stripped(file), `${relative(WEB, file)} must not import the classic toolbar`)
-      .not.toMatch(/floating-toolbar/);
+      .not.toMatch(IMPORTS_TOOLBAR);
   }
 });
 
