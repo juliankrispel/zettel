@@ -639,18 +639,34 @@ test("an empty or whitespace-only draft does not send", () => {
 
 // THE CORE DRAFT-SAFETY GATE. A repaint calling setThread with the SAME handle (a peer's commit,
 // not a navigation) must not touch what the reader is mid-typing.
+// CORRECTED 2026-09-08, after this test as first drafted was PROVEN DECORATIVE. The value-only
+// version below (without the caret lines) stayed GREEN against the very bug it names: mutate
+// `if (nextHandle !== handle)` to `if (true)` and the broken path saves `input.value` into the
+// drafts map and immediately restores it, so a value assertion round-trips unchanged and 9/9
+// pass. What the guard actually protects is the CARET -- `setSelectionRange(len, len)` firing on
+// every peer commit and throwing the reader to the end of their own sentence mid-word. Measured:
+// with the caret assertion, the same mutation fails `expected 32 to be 6`.
 test("a same-thread setThread call (a peer's commit) does not clobber an in-progress draft", () => {
   const { composer, thread } = setup();
   composer.setThread(thread, seeded().current, () => undefined);
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "typing when a peer's reply lands";
+  input.setSelectionRange(6, 6); // mid-word, where a reader's caret actually sits
   composer.setThread(thread, seeded().current, () => undefined); // same handle, simulated repaint
   expect(input.value).toBe("typing when a peer's reply lands");
+  expect(input.selectionStart).toBe(6);
 });
 
 test("switching threads saves the outgoing draft and restores the incoming one, caret at the end", () => {
   const { composer, thread: threadA } = setup();
-  const { thread: threadB } = seeded();
+  // `seeded(500)`, NOT `seeded()`. CORRECTED 2026-09-08: `seeded()` hardcodes
+  // `createAllocator("julian", 1)` over a fixed seed doc, so `buildRecordThread` mints the SAME
+  // handle every call -- measured `A: 1.anVsaWFu  B: 1.anVsaWFu  C: 500.anVsaWFu`. With
+  // `seeded()` here, threadB === threadA, `nextHandle !== handle` is false, and this test's whole
+  // subject -- the thread-switch path -- never executes. The helper takes the allocator counter:
+  // `const seeded = (counter = 1) => …createAllocator("julian", counter)…`, so every other call
+  // site is unchanged.
+  const { thread: threadB } = seeded(500);
   composer.setThread(threadA, seeded().current, () => undefined);
   const input = host.querySelector<HTMLTextAreaElement>(".zoom-composer-input")!;
   input.value = "draft for A";
