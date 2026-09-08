@@ -94,8 +94,12 @@ with one conversation skips this level.
 
 ## 5. Level 2 — the conversation
 
-Four kinds of thing and nothing else: the passage (as at Level 1, with "edited"), **speech**,
-**a decision** when a suggestion is pending, and **the composer**.
+Four kinds of thing and nothing else: the passage (as at Level 1, with "edited"[^edited]),
+**speech**, **a decision** when a suggestion is pending, and **the composer**.
+
+[^edited]: **Unbuildable as written — see §10.** The model cannot detect that the passage has
+    changed since the conversation began, so this word does not ship in Z2a/Z2b. Built (this
+    slice): the passage as it reads *now*, with no "edited" line at all.
 
 ### Speech (1YZ-0, 1VN-0)
 
@@ -173,9 +177,26 @@ mono seat labels in turns. Retiring is a board row; hiding is not retiring.
   flat list of replies; a reply *to a turn* would be a thread whose anchor is a reply. Whether
   that is a new anchor target in marginalia or a `conversation`-style link like proposals use is
   a marginalia ruling, made before Level 3 is built. Levels −1 to 2 do not depend on it.
-- **"Edited" since the first question** needs the anchor's wording at the time the conversation
-  began. Verify what `readThreads` retains; if only the current anchor text, the first slice
-  records the wording at creation (a model field, fenced) or shows "edited" without the quote.
+- **"Edited" since the first question is not just undecided — it is unbuildable as things stand,
+  and this is a finding, not a TODO.** `Thread.anchorText` is read off the *present* document —
+  `full.slice(from, to)` against `materialize(doc)`, computed fresh on every `readThreads` call
+  (`comments.ts:1226`) — so nothing durable remembers what the passage said when the first
+  question was asked. `CommentProps`, the one place a thread's own state persists, carries no
+  wording field at all (`island-comment/src/index.ts:76`: `scope` / `resolved` / `resolvedBy` /
+  `reactions` / `proposal`, nothing else). The change cannot be *detected*, which means it cannot
+  be quoted either — §10's own escape hatch from the previous draft of this document ("shows
+  'edited' without the quote") is unreachable for the same reason: there is no stored fact to
+  compare the present anchor against, so there is nothing to test to know whether to show even
+  the bare word. Two ways out, neither built here:
+  1. **A model field.** Record the anchor's wording at the thread's birth, as a new fenced
+     `CommentProps` field (or a sibling written once, at mint time, never after) — durable,
+     cheap to read, but a new persisted fact every future reader of the format must know about.
+  2. **Reconstruction.** Keep nothing new; at read time, resolve the thread's minting txn and
+     call `client.docAt()` (`client-core.ts:654`) to materialize the doc as of that count, then
+     slice the same offsets `anchorText` uses today. No new persisted state, but every read pays
+     a doc reconstruction, and the anchor's *offsets* still have to resolve sensibly against an
+     older doc — not proven here.
+  Assign this to Z2c or its own slice; Z2a/Z2b ship without "edited" (see §5's footnote).
 - **Glosses** (the retired reader-facing register, first-principles 011) may be where an
   understanding exchange ends up for readers. Parked.
 - **Reactions** as a zero-word acknowledgement. Held until a real case demands it.
