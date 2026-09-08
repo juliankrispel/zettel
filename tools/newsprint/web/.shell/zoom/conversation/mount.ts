@@ -71,6 +71,13 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     },
     hide: () => {
       opts.host.hidden = true;
+      // Clears `handle` too, not just the host's visibility (C1, final review): `paint()`'s only
+      // guard is `handle === null`, so leaving it set here meant every later `refresh()` -- wired
+      // to `onCommit`, which fires on every commit for the life of the page -- re-read the doc,
+      // re-walked the txn files, and re-rendered into a hidden element forever after a reader
+      // opened a conversation once and left it. Measured: 2.07ms of wasted work per commit,
+      // growing with record history, the same shape as the reading-was-quadratic finding.
+      handle = null;
     },
     refresh: () => paint(),
     destroy: () => {

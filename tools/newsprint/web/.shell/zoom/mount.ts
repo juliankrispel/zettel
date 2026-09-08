@@ -34,9 +34,12 @@ export interface ZoomPageOptions {
    * conversation page open beside it, so a reply from a peer sat unrendered until the reader
    * navigated away and back. Optional: every caller that never opens a conversation (or every
    * test in this file) is unaffected. `main.ts` wires this to `() => conversation.refresh()`,
-   * which is already a no-op while no conversation is shown (`conversation/mount.ts`'s `paint()`
-   * returns immediately while `handle === null`) -- this file does not need to know that; it only
-   * needs to call whatever it is given, every time the doc under the reader changes.
+   * which IS a no-op while no conversation is shown -- but only because `conversation.hide()`
+   * clears `conversation/mount.ts`'s internal `handle`, which is what `paint()`'s
+   * `handle === null` guard actually checks (C1, final review: `hide()` used to leave `handle`
+   * set, so this hook kept doing full work into a hidden host after every close). This file does
+   * not need to know any of that; it only needs to call whatever it is given, every time the doc
+   * under the reader changes.
    */
   readonly onCommit?: () => void;
 }

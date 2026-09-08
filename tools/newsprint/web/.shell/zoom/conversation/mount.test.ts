@@ -80,3 +80,39 @@ test("destroy() empties the host", () => {
   page.destroy();
   expect(host.children.length).toBe(0);
 });
+
+// C1 (final review of cc/zoom-conversation): `hide()` used to set only `opts.host.hidden`, never
+// clearing the page's internal `handle` -- so `paint()`'s `if (handle === null) return` guard
+// stayed false forever after the first `show()`, and every later `refresh()` (wired to every
+// editor commit for the life of the page, per main.ts's `onCommit`) re-read the doc AND re-walked
+// the txn files into a hidden host. Counting stubs, not rendered output: asserting on `host`
+// would pass for the wrong reason, since the host is hidden either way regardless of whether
+// `refresh()` did any work.
+test("hide() then refresh() does no work: doc() and files() are not called", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const client = new Client("julian", base);
+  const a = client.comment(1, 8, "julian", T0).handle;
+  client.replyMarkdown(a, "about the first thread", "julian", T0 + 1);
+
+  let docCalls = 0;
+  let filesCalls = 0;
+  const host = document.createElement("div");
+  const page = mountConversationPage({
+    host,
+    doc: () => { docCalls++; return client.doc; },
+    files: () => { filesCalls++; return client.files(); },
+    self: "julian",
+  });
+  pages.push(page);
+
+  page.show(a);
+  expect(docCalls).toBeGreaterThan(0);
+  expect(filesCalls).toBeGreaterThan(0);
+
+  page.hide();
+  docCalls = 0;
+  filesCalls = 0;
+  page.refresh();
+  expect(docCalls).toBe(0);
+  expect(filesCalls).toBe(0);
+});

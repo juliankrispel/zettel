@@ -325,11 +325,13 @@ test("conversation/view.ts imports blocksToHtml from @zettel/marginalia, never a
 });
 
 // TASK 5 STEP 2 (spec §5/§10). "N replies ›" is a fact under a turn, not a door: Level 3 -- the
-// branch a reply count would open onto -- is unbuilt and needs a marginalia ruling before it is
-// real data (spec §10). "A door that goes nowhere is worse than no door", so this pins the
-// current, correct state of the world: the conversation view constructs no interactive element
-// at all. A future implementer adding a reply count that reaches for `createElement("button")` or
-// `createElement("a")` fails this loudly instead of shipping a door onto nothing.
+// branch a reply count would open onto -- is unbuilt (spec §10). The DATA is not the gap --
+// `Reply.inReplyTo` and `foldBranches`/`branchMembers` (@zettel/marginalia) already ship and are
+// tested -- the page Level 3 would open onto simply does not exist yet. "A door that goes nowhere
+// is worse than no door", so this pins the current, correct state of the world: the conversation
+// view constructs no interactive element at all. A future implementer adding a reply count that
+// reaches for `createElement("button")` or `createElement("a")` fails this loudly instead of
+// shipping a door onto nothing.
 test("the conversation view constructs no button or anchor -- nothing under a turn is a door yet", () => {
   const source = readFileSync(resolve(HERE, "conversation/view.ts"), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "")

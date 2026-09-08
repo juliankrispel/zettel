@@ -54,9 +54,17 @@ conversationHost.hidden = true;
 /**
  * SET ONLY ONCE `onRecordMounted` FIRES. `client.doc`/`client.files()` are how the conversation
  * page reads the record and its txn files (see mount.ts's widened `ZoomPage.opened`) -- there is
- * no other route to either from this file. Read only from inside `paint()`'s conversation branch,
- * which never calls `conversation.show()` while this is still null (see the guard below), so the
- * non-null assertions in the two closures below hold by construction.
+ * no other route to either from this file.
+ *
+ * The two closures below are NOT only reached from `paint()`'s conversation branch (C2, final
+ * review corrected this): `conversation.refresh()` -- wired to `onCommit` below, which has no
+ * client guard of its own -- calls `doc`/`files` too, on every commit for the life of the page.
+ * What actually makes the `client!` assertions hold is `conversation.hide()` clearing the page's
+ * internal `handle` (C1) SYNCHRONOUSLY with `client = null` in `onRecordClosed` below -- no commit
+ * callback can run between those two statements on a single JS thread -- combined with `paint()`
+ * only ever calling `conversation.show()` from inside the `client === null` guard just below. So
+ * `handle` is non-null only while `client` is non-null, for every caller of `doc`/`files`, not
+ * just `paint()`'s.
  */
 let client: Client | null = null;
 const conversation = mountConversationPage({
@@ -128,7 +136,10 @@ const page = withZoomPage(createEditorMount, {
   // LIVE REFRESH (review finding, task 4 follow-up): a conversation open in front of a reader
   // must not go stale while a peer replies. `withZoomPage` already repaints its own chrome on
   // every commit (`mount.ts`'s `made.subscribe(repaint)`); this is the same signal handed to the
-  // conversation page. `conversation.refresh()` is a no-op while no conversation is shown.
+  // conversation page. `conversation.refresh()` IS a no-op while no conversation is shown, but
+  // only because `conversation.hide()` clears its internal `handle` (C1, final review) -- before
+  // that fix `hide()` only hid the host, so every commit after a reader closed a conversation once
+  // kept re-reading the doc and re-rendering into a hidden element for the life of the page.
   onCommit: () => conversation.refresh(),
 });
 

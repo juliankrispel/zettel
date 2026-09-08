@@ -15,8 +15,8 @@ now does what its help already said — visible bug fixes included. When in doub
 - A conversation opens as a page. Clicking a mark now shows the passage it is about and the turns
   said about it — who spoke, when, and in runs, with a name printed once per speaker. Escape
   returns to the text at the offset you left.
-- Still to come in this surface: the composer, rich content in turns, and accepting a suggestion.
-  A turn's reply count reads as a fact rather than a door, because the level below it is unbuilt.
+- Still to come in this surface: the composer, rich content in turns, accepting a suggestion, and
+  a turn's reply count -- it is not shown yet, because the level it would open onto is unbuilt.
 
 ## 0.88.0
 
