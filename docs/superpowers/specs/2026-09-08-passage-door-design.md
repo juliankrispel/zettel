@@ -48,6 +48,19 @@ This amends §3's *"a mark is a door"*. The mark is still a door; the door is no
 mark. What the mark carries — the dotted underline — remains a statement about the text: a
 conversation lives here.
 
+**The keyboard door is Cmd/Ctrl+Enter.** Added 2026-09-08, after the plan found that this design as
+first written silently removed keyboard access to a conversation. `marks.ts` has a keyboard door
+today — a bare `Enter` on a collapsed caret inside a mark opens the conversation — and §2 makes
+that binding unbuildable, because a bare Enter has to split the paragraph like it does in any other
+prose. The visible door cannot take its place: it is a pseudo-element (a real node inside a block's
+inline content is removed on every reconcile, `view-dom/reconcile.ts:91`), and a pseudo-element is
+not focusable, not tabbable, and not activatable by a key.
+
+So the binding moves rather than disappearing: **bare Enter splits the paragraph, Cmd/Ctrl+Enter
+opens the conversation**, from the caret the reader already has. The modifier is unclaimed —
+`margin.ts:901`, `conversation/composer.ts:106` and `marks.ts`'s own handler all explicitly exclude
+meta and ctrl. Both halves are gated: a bare Enter must not open, and must not `preventDefault()`.
+
 ## 3. The door
 
 **A 6px ring, `--identity`, 4px after the mark**, vertically centred on the line and never

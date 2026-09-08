@@ -156,13 +156,43 @@ NOT change:** the absence of `preventDefault()` on that click path, the collapse
 `beforeinput`/`keydown`/`click` listeners on the host (`mount.ts:3890-3893`), which are the
 editor's whole input path.
 
-**`onKeyDown` must go entirely.** It opens the conversation on a bare `Enter` with a collapsed
-selection inside a mark (`marks.ts:103-109`), and preventDefaults when it does. With a caret now
-legitimately resting in marked text, that turns Enter — paragraph split — into navigation, which
-directly contradicts the design's §2: *"Nothing about a mark makes its text less editable than the
-sentence beside it."* Deleting it is required, not optional. **The consequence is a gap the design
-does not resolve: after this slice the door has no keyboard route at all.** See "Findings against
-the design document", finding F1.
+**`onKeyDown` keeps its shape and inverts its modifier guard — RULED BY JULIAN 2026-09-08, after
+this plan was drafted.** As written it opens the conversation on a *bare* `Enter` with a collapsed
+selection inside a mark (`marks.ts:103-109`) and preventDefaults when it does. With a caret now
+legitimately resting in marked text, a bare Enter must split the paragraph like anywhere else, so
+that binding cannot stand. The plan's first draft deleted the handler outright and filed the lost
+keyboard route as finding F1; **F1 is now closed by ruling rather than accepted.**
+
+**Cmd/Ctrl+Enter opens the conversation.** The handler stays exactly where it is, with the same
+collapsed-selection guard, the same `isComposing` and `defaultPrevented` guards, and the same
+`preventDefault()` on success. The only change is which modifier state it accepts:
+
+```ts
+  // RULED 2026-09-08. A bare Enter is a paragraph split -- a mark's text is text first (design
+  // §2), so it cannot also be navigation. Cmd/Ctrl+Enter keeps the door on the keyboard, from
+  // exactly where the caret already is, which a pseudo-element door cannot offer: `::after` is
+  // not focusable, not tabbable, and not activatable by a key.
+  //
+  // The modifier is FREE, verified rather than assumed: every other Enter binding on this surface
+  // explicitly EXCLUDES meta and ctrl -- `margin.ts:901`, `conversation/composer.ts:106`, and this
+  // handler's own previous form -- so nothing else claims it.
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.altKey
+      || event.shiftKey || event.isComposing || event.defaultPrevented) return;
+    const selection = page.defaultView?.getSelection();
+    if (selection?.isCollapsed !== true) return;
+    if (open(anchorHandles(selection.anchorNode))) event.preventDefault();
+  };
+```
+
+**Gate it both ways in the same test**, because a one-sided assertion here is the decorative-gate
+shape this project keeps meeting: a bare `Enter` with the caret in a mark must NOT open (and must
+not preventDefault), and `Cmd+Enter` at the same caret must. Red mutation for the first half:
+restore the original `|| event.metaKey || event.ctrlKey` guard. Red mutation for the second:
+delete the `preventDefault()`.
+
+Everywhere below that says the Enter door is "deleted" is superseded by this section — the
+listener registration at `marks.ts:112` stays, and finding F1 is closed.
 
 ### R2 — How does chrome get attached to a mark without polluting the document?
 
