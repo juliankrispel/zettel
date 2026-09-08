@@ -377,6 +377,121 @@ test("a conversation with turns from two seats renders both, every turn names it
   } finally { await session.stop(); }
 });
 
+// THE COMPOSER, END TO END (Task 5, composer plan). Three facts live only on this surface.
+//
+// (1) THE ESCAPE HANDSHAKE, WHICH IS THE RISK OF THE WHOLE SLICE. Three parties see Escape on this
+// page and they do not share one ordering. Against `main.ts`'s level router -- a BUBBLE listener
+// on `document` (main.ts:206) -- the composer's own textarea listener wins by tree position,
+// because bubbling runs target-to-root. Against `select.ts`'s selection float it does NOT: that
+// listener is on `document` in the CAPTURE phase (select.ts:212), and capture runs root-to-target,
+// so `document` sees the key FIRST no matter what the textarea attached. The composer is safe only
+// because the float's handler returns early unless the float was genuinely open
+// (select.ts:198-199), and the float cannot be open at Level 2, where the editor is hidden. That is
+// a BEHAVIOURAL invariant, not a DOM-ordering guarantee. A jsdom unit test cannot gate it -- it
+// would only ever agree with whichever ordering the test itself set up, which is exactly how this
+// reasoning got written backwards in the plan's first draft. Only a real browser, with all three
+// parties live at once over a real record, decides it.
+//
+// (2) THE OWED LABEL'S REASON, ON THE PAGE. `compose.test.ts` covers `composerOwed`'s positive path
+// as a pure function; nothing proved the label ever reaches the DOM. The assertion here is on the
+// REASON TEXT rather than on `hidden === false`: dropping `owed.title = state.reason` leaves a
+// perfectly visible "waiting on you" beside the field with no reason attached at all, and a
+// visibility-only gate passes under that mutation. Measured against it, not assumed.
+//
+// (3) SEND, AND THE CARET. Enter mints a real reply into a real record over HTTP; and a draft that
+// survived a dismissal must come back with its caret at the end -- the half of draft safety that
+// an `input.value` assertion cannot see (the same weaker-gate trap Task 2 already hit once).
+test("the composer answers the open conversation: the owed label, a sent reply, and the Escape handshake", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-composer-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "A paragraph the composer is going to answer.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "First question about this.");
+    // The LAST turn names the reading seat. `composerOwed` reads `OwedThread.mentioned`, which is
+    // computed against the last live reply ALONE (unanswered.ts:83) -- a mention on an earlier turn
+    // would not raise this label. Written as plain `@seat` prose on purpose: that is what a seat
+    // typing into any field produces, and `mentionedInText` is the path it takes.
+    replyAs(session, "nik", thread, `@${session.seat} what do you make of it?`);
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+    await page.locator("#editor .zthread").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+
+    const body = page.locator("#zoom-convo-body");
+    const field = page.locator("#zoom-composer .zoom-composer-input");
+    const owed = page.locator("#zoom-composer .zoom-composer-owed");
+    await expect(page.locator("#zoom-composer")).toBeVisible();
+    await expect(field).toBeVisible();
+    await expect(body.locator(".zoom-turn")).toHaveCount(2);
+
+    // THE OWED LABEL, WITH ITS REASON -- the speaker's display form, the relationship, and a
+    // claimed time read out of the transaction envelopes. The time alternative is pinned rather
+    // than left open (`\S+` would swallow it): "time unclaimed" is precisely the silent reading
+    // `times.ts` exists to prevent, and a loose pattern would accept it as a reason.
+    await expect(owed).toBeVisible();
+    await expect(owed).toHaveText("● waiting on you");
+    await expect(owed).toHaveAttribute("title", /^nik named you (just now|\d+m ago)$/);
+    await expect(owed).toHaveAttribute("aria-label", /^nik named you (just now|\d+m ago)$/);
+    await page.screenshot({ path: info.outputPath("zoom-composer-owed.png") });
+
+    // SEND. Enter, no button, no Shift+Enter newline -- the field is one row.
+    const before = txnNames(session.rec);
+    const REPLY = "It reads well enough to me.";
+    await field.fill(REPLY);
+    await field.press("Enter");
+
+    await expect(body.locator(".zoom-turn")).toHaveCount(3);
+    await expect(body.locator(".zoom-turn").nth(2)).toContainText(REPLY);
+    await expect(field).toHaveValue("");
+    // The reply reached the RECORD, not only the DOM. A turn painted locally with no transaction
+    // behind it is exactly what a broken `dispatchRoot` would look like from this side of the wire.
+    await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 })
+      .toBeGreaterThan(before.length);
+    // And the label is gone: this seat holds the last turn now, and it names nobody.
+    await expect(owed).toBeHidden();
+    await page.screenshot({ path: info.outputPath("zoom-composer-sent.png") });
+
+    // THE ESCAPE HANDSHAKE. A draft in the field, focused.
+    const DRAFT = "An unsent draft that Escape must not discard.";
+    await field.fill(DRAFT);
+    await expect(field).toBeFocused();
+
+    // FIRST ESCAPE: the field lets go, and the level does not move.
+    await page.keyboard.press("Escape");
+    await expect(field).not.toBeFocused();
+    // Settled, THEN read un-retried. A level climb that was going to happen has had its chance by
+    // now, and a retrying matcher pointed at a negative would simply wait out the very transition
+    // it claims did not occur.
+    await page.waitForTimeout(300);
+    expect(new URL(page.url()).hash, "the first Escape must not climb a level").toBe(`#c/${thread}`);
+    expect(await page.locator("#editor").evaluate((el) => (el as HTMLElement).hidden)).toBe(true);
+    expect(await page.locator("#zoom-conversation").evaluate((el) => (el as HTMLElement).hidden))
+      .toBe(false);
+    await expect(body.locator(".zoom-convo-passage")).toHaveText(PROSE);
+
+    // SECOND ESCAPE: the composer is no longer focused, so the router gets it and the level climbs.
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    await expect(page.locator("#editor")).toContainText(PROSE);
+
+    // THE DRAFT COMES BACK, CARET AND ALL -- from page memory, never the record.
+    await page.locator("#editor .zthread").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(field).toHaveValue(DRAFT);
+    expect(
+      await field.evaluate((el) => (el as HTMLTextAreaElement).selectionStart),
+      "the returning draft's caret sits at the end",
+    ).toBe(DRAFT.length);
+    // Nothing was written by leaving and returning: the only transaction this scene minted is the
+    // one reply above. An unsent draft that touched the record would show up right here.
+    expect(txnNames(session.rec).length).toBe(before.length + 1);
+    await page.screenshot({ path: info.outputPath("zoom-composer-draft-returned.png") });
+  } finally { await session.stop(); }
+});
+
 test("at 1440, the sidebar sits open: Documents selected, the record marked, and the frame holds its measure", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-sidebar-wide-", seat: "agent" });
   try {
