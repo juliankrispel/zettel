@@ -125,6 +125,11 @@ const page = withZoomPage(createEditorMount, {
   seat,
   go: (level) => router.go(level),
   title: () => document.title,
+  // LIVE REFRESH (review finding, task 4 follow-up): a conversation open in front of a reader
+  // must not go stale while a peer replies. `withZoomPage` already repaints its own chrome on
+  // every commit (`mount.ts`'s `made.subscribe(repaint)`); this is the same signal handed to the
+  // conversation page. `conversation.refresh()` is a no-op while no conversation is shown.
+  onCommit: () => conversation.refresh(),
 });
 
 /*

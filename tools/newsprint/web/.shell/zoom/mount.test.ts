@@ -13,8 +13,18 @@
 // the real thing, not a stand-in for it.
 
 import { afterEach, expect, test, vi } from "vitest";
+import type { Editor } from "@zettel/editor";
+import { Client } from "@zettel/collaboration";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { doc, marker, pid, serialize, text } from "@zettel/model";
+import { mountConversationPage } from "./conversation/mount.ts";
 import { withZoomPage } from "./mount.ts";
 import { SIDEBAR_KEY } from "./sidebar-state.ts";
+
+// `mountConversationPage`'s `readThreads` decodes comment-thread islands through a registry that
+// is empty until this runs -- see conversation/mount.test.ts's own comment for the failure mode
+// (every thread reads back with `replies: []`, no throw).
+registerCommentIsland();
 
 const pages: { destroy(): void }[] = [];
 
@@ -150,4 +160,79 @@ test("openRecord(name) navigates to /<name>/zoom/ on this origin, encoding a seg
   const expected = new URL(realHref);
   expected.pathname = "/notes/needs%20encoding/zoom/";
   expect(assign.mock.calls[0]![0]).toBe(expected.toString());
+});
+
+// LIVE REFRESH (review finding, task 4's own report flagged this as a deliberately deferred gap:
+// "nothing in main.ts currently calls conversation.refresh() when a different peer commits while
+// the same conversation stays open"). `made.subscribe(repaint)` (mount.ts) already fires on every
+// commit the editor sees, local OR remote -- what was missing was telling a conversation page
+// that is already open. This test exercises the real wire: a fake editor mount stands in for the
+// real one (this whole file never exercises a real editor -- see the header comment), and its
+// `subscribe` callback is the SAME one `mount.ts`'s wrapper registers internally, so invoking it
+// is exactly what a real remote commit does (`applyExternal` -> the mount's own subscribers).
+test("a reply that arrives after the conversation is open shows up without re-navigating", () => {
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div>`;
+  const net = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
+    return new Response(JSON.stringify({ states: [] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  vi.stubGlobal("fetch", net);
+
+  const base = serialize(doc(
+    marker(pid("julian", 0), "paragraph"),
+    text(pid("julian", 1), "Insulin is a hormone."),
+  ));
+  const client = new Client("julian", base);
+  const thread = client.comment(1, 8, "julian", 1_785_000_000_000).handle;
+
+  const convoHost = document.createElement("div");
+  document.body.append(convoHost);
+  const conversation = mountConversationPage({
+    host: convoHost,
+    doc: () => client.doc,
+    files: () => client.files(),
+    self: "julian",
+  });
+  conversation.show(thread);
+  expect(convoHost.textContent).not.toContain("added later");
+
+  // The fake mount: nothing under test cares what it renders, only that `withZoomPage` subscribes
+  // to it and that firing the captured listener is what a live commit does.
+  let commit: (() => void) | null = null;
+  const fakeCreateMount = ((_session: unknown) => (_record: unknown, _element: HTMLElement, _callbacks: unknown) => ({
+    doc: client.doc,
+    subscribe: (listener: () => void) => { commit = listener; return () => { commit = null; }; },
+    destroy: () => {},
+  })) as unknown as Parameters<typeof withZoomPage>[0];
+
+  const page = withZoomPage(fakeCreateMount, {
+    topbarHost: document.getElementById("topbar")!,
+    footHost: document.getElementById("foot")!,
+    seat: "julian",
+    go: () => {},
+    title: () => "Test",
+    onCommit: () => conversation.refresh(),
+  });
+  pages.push(page);
+
+  const editorHost = document.createElement("div");
+  document.body.append(editorHost);
+  const editorMount = page.mount({} as never);
+  editorMount(client.doc, editorHost, {
+    onCommit: () => {},
+    onPassageArrival: () => {},
+    onRefusal: () => {},
+  } as never);
+
+  expect(commit, "withZoomPage must subscribe to the editor's own commit stream").not.toBeNull();
+
+  // A PEER writes, and the reply lands in the doc `conversation` reads through `opts.doc()` --
+  // but nothing has told the already-open conversation page yet. Firing the captured subscriber
+  // is what applyExternal's own notification would do for a real remote commit.
+  client.replyMarkdown(thread, "added later", "nik", 1_785_000_000_010);
+  expect(convoHost.textContent, "must not have refreshed on its own before the commit signal").not.toContain("added later");
+  commit!();
+
+  expect(convoHost.textContent).toContain("added later");
 });

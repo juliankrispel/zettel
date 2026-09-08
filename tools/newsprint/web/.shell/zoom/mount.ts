@@ -28,6 +28,17 @@ export interface ZoomPageOptions {
   readonly seat: string;
   readonly go: (level: PassageLevel | ConversationLevel) => void;
   readonly title: () => string;
+  /**
+   * LIVE-REFRESH HOOK (review finding, task 4 follow-up). `made.subscribe(repaint)` below
+   * already fires on every commit the editor sees, local OR remote -- but nothing told a
+   * conversation page open beside it, so a reply from a peer sat unrendered until the reader
+   * navigated away and back. Optional: every caller that never opens a conversation (or every
+   * test in this file) is unaffected. `main.ts` wires this to `() => conversation.refresh()`,
+   * which is already a no-op while no conversation is shown (`conversation/mount.ts`'s `paint()`
+   * returns immediately while `handle === null`) -- this file does not need to know that; it only
+   * needs to call whatever it is given, every time the doc under the reader changes.
+   */
+  readonly onCommit?: () => void;
 }
 
 export interface ZoomPage {
@@ -124,6 +135,9 @@ export const withZoomPage = (
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
+    // LAST, AFTER THIS PAGE'S OWN CHROME IS UP TO DATE: a conversation page (if one is open) is
+    // reading the same doc/files this repaint just derived its own state from.
+    opts.onCommit?.();
   };
 
   const mount: CreateEditorMount = (session) => {
