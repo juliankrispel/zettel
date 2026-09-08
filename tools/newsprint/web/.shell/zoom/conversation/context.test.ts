@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { sentenceAround } from "./context.ts";
+import { crumbLabelOf, sentenceAround } from "./context.ts";
 
 test("a passage mid-sentence gets the rest of its sentence on both sides", () => {
   const full = "Glucose production by the liver is strongly inhibited in the blood. Insulin does that.";
@@ -60,4 +60,40 @@ test("before excludes the previous sentence's terminator; after stops at this se
   const context = sentenceAround(full, from, to);
   expect(context.before).toBe(" ");
   expect(context.after).toBe(".");
+});
+
+// The crumb's own segment must be a NAME, not a whole paragraph. Threads anchored to a whole
+// block (what `zettel comment <block-handle>` produces) carry the whole sentence as their
+// passage -- measured live at 253 characters in a crumb's textContent. `crumbLabelOf` caps what
+// the crumb is given, independent of the CSS ellipsis that only guards layout.
+
+test("a label already within the cap passes through byte-identical", () => {
+  const label = "strongly inhibited";
+  expect(crumbLabelOf(label)).toBe(label);
+  // Exactly at the cap: still untouched, no ellipsis.
+  const exact = "x".repeat(60);
+  expect(crumbLabelOf(exact)).toBe(exact);
+});
+
+test("a long label is cut at a word boundary, with an ellipsis appended", () => {
+  const label = "Glucose production by the liver is strongly inhibited in the blood during periods of fasting.";
+  const capped = crumbLabelOf(label);
+  expect(capped.length).toBeLessThanOrEqual(61); // 60 chars of text + the ellipsis
+  expect(capped.endsWith("…")).toBe(true);
+  // No word split: strip the ellipsis and the remainder must be a PREFIX of the original label,
+  // ending exactly at a space boundary (not mid-word).
+  const withoutEllipsis = capped.slice(0, -1);
+  expect(label.startsWith(withoutEllipsis)).toBe(true);
+  expect(label[withoutEllipsis.length]).toBe(" ");
+});
+
+test("a label that is one enormous unbroken word is hard-cut at the cap, with an ellipsis", () => {
+  const label = "x".repeat(300);
+  const capped = crumbLabelOf(label);
+  expect(capped).toBe(`${"x".repeat(60)}…`);
+});
+
+test("the cap is configurable, for gating without a 60-character fixture", () => {
+  expect(crumbLabelOf("hello world", 5)).toBe("hello…");
+  expect(crumbLabelOf("hello", 5)).toBe("hello");
 });

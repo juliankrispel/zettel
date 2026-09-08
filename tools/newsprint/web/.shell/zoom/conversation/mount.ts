@@ -10,7 +10,7 @@
 
 import { materialize, type Doc } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
-import { sentenceAround } from "./context.ts";
+import { crumbLabelOf, sentenceAround } from "./context.ts";
 import { createTimeLookup } from "./times.ts";
 import { turnsOf } from "./turns.ts";
 import { renderConversation } from "./view.ts";
@@ -72,7 +72,11 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     const context = thread.anchor === null
       ? { before: "", passage: thread.anchorText, after: "" }
       : sentenceAround(materialize(doc), thread.anchor.from, thread.anchor.to);
-    currentLabel = context.passage;
+    // The HEAD gets the full passage (`context.passage`, rendered by `renderConversation` below)
+    // -- only the CRUMB's own segment is capped. A block-anchored thread's passage is a whole
+    // sentence, which for a `zettel comment <block-handle>` thread is a whole paragraph; a crumb
+    // names the place, it doesn't quote it.
+    currentLabel = crumbLabelOf(context.passage);
     renderConversation(opts.host, {
       context,
       turns: turnsOf(thread.replies, times.of),

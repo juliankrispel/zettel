@@ -100,6 +100,28 @@ test("label() names the open conversation's passage, and is null when none is op
   expect(page.label()).toBeNull();
 });
 
+// FIX 2 (2026-09-08 owner findings): a thread anchored to a WHOLE BLOCK -- what
+// `zettel comment <block-handle>` produces, and so what most CLI-written threads carry -- makes
+// `sentenceAround`'s passage the entire paragraph. Measured live at 253 characters in a crumb's
+// textContent. `label()` must hand the crumb a capped name while the HEAD still shows the full
+// passage -- `crumbLabelOf` itself is unit-tested in context.test.ts; this proves it is wired.
+test("label() caps a whole-paragraph passage for the crumb, while the head keeps the full text", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const client = new Client("julian", base);
+  const whole = client.comment(1, 1 + PROSE.length, "julian", T0).handle;
+  client.replyMarkdown(whole, "a whole-block comment", "julian", T0 + 1);
+  const host = document.createElement("div");
+  const page = mountConversationPage({
+    host, doc: () => client.doc, files: () => client.files(), self: "julian",
+  });
+  pages.push(page);
+  page.show(whole);
+  expect(host.querySelector(".zoom-convo-passage")!.textContent).toBe(PROSE);
+  expect(PROSE.length).toBeGreaterThan(60);
+  expect(page.label()!.length).toBeLessThanOrEqual(61);
+  expect(PROSE.startsWith(page.label()!.replace(/…$/, ""))).toBe(true);
+});
+
 test("a record-scoped thread (no anchor) falls back to the bare passage, not a crash", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const client = new Client("julian", base);

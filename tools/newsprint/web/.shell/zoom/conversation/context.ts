@@ -47,3 +47,31 @@ export const sentenceAround = (
 
   return { before, passage, after };
 };
+
+// The crumb's own segment is a NAME, not a passage. `sentenceAround` above hands the head a
+// whole sentence, which is right for the head -- but a thread anchored to a whole BLOCK (what
+// `zettel comment <block-handle>` produces, and so what most CLI-written threads carry) makes
+// that sentence an entire paragraph. Measured on a real record: a crumb's `textContent` of 253
+// characters. The CSS ellipsis truncates it visually so the layout doesn't break, but that is a
+// second line of defence for a narrow window, not a substitute for actually naming the place --
+// this caps what the crumb is GIVEN, upstream of any CSS.
+
+/** Cap on the crumb's own conversation segment. The full passage still goes in the head. */
+const CRUMB_CAP = 60;
+
+const ELLIPSIS = "…";
+
+/**
+ * The crumb's label, capped to `cap` characters (default 60). Cuts on a word boundary rather
+ * than splitting a word in half; a label already at or under the cap passes through
+ * byte-identical (no ellipsis appended -- it was never shortened). A label whose first `cap`
+ * characters are one unbroken word (no space to cut on) is hard-cut at `cap`, since a label that
+ * offers no boundary doesn't get to dodge the cap.
+ */
+export const crumbLabelOf = (label: string, cap: number = CRUMB_CAP): string => {
+  if (label.length <= cap) return label;
+  const slice = label.slice(0, cap);
+  const lastSpace = slice.lastIndexOf(" ");
+  const cut = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
+  return `${cut.trimEnd()}${ELLIPSIS}`;
+};
