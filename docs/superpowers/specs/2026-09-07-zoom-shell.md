@@ -106,11 +106,22 @@ Four kinds of thing and nothing else: the passage (as at Level 1, with "edited"[
 - **Discs**: 20px in a 32px gutter, text keeps one left edge. People are filled identity discs;
   staff seats are 1.5px identity rings; you are paper-soft with a hairline and an ink initial —
   the same disc as the top bar. One hue; the difference is shape, never a palette.
-- **Names** (Inter 12.5/16, 600; ink for you, identity for others) are printed **once**, on a
-  speaker's first appearance in the conversation. After that the disc carries the name as its
-  second level (name, full seat, "here now" if so). The display form is the seat's first
-  segment ("archivist"); the full seat is the title.
-- **Runs**: consecutive turns by one speaker share one disc and one name.
+- **Names** (Inter 12.5/16, 600; ink for you, identity for others) print on **every turn**. The
+  display form is the seat's first segment ("archivist"); the full seat is the title.
+
+  **Amended 2026-09-08, ruled by Julian, after this design was seen on a real 29-reply thread.**
+  As drawn, names printed once, on a speaker's first appearance in the conversation, with the
+  disc afterward carrying the name only as its second level. Boards 1PH-0 and 1VN-0 both read
+  fine that way, but neither draws a run longer than one or two turns. On the 29-reply thread a
+  run of six consecutive agent turns left a bare disc with no name on each of its five
+  continuations — five rows in a row with nothing to read, which looked like a hole punched in
+  the page rather than a grouping cue. The alternative that was considered and not taken:
+  collapsing continuations entirely — no disc, no name, no gap, the body grouped straight under
+  the turn above, so a run reads as one block rather than as several rows. Julian ruled against
+  that too, keeping every turn its own row, and settled on repeating the name instead of
+  compressing the structure. So the option existed and was weighed, not missed.
+- **Runs**: consecutive turns by one speaker share one disc; the name now repeats on each, but
+  the run boundary still governs the three distances below.
 - **Time**: day rules (a hairline with "Tuesday 2 September" / "Today") between days; within a
   day the clock time (11px faint) sits beside the name. A second turn in a run prints no time —
   it is the turn's second level.
@@ -173,10 +184,18 @@ mono seat labels in turns. Retiring is a board row; hiding is not retiring.
 
 ## 10. What is not decided here
 
-- **Branches need a model decision.** Threads today are anchored to document text and hold a
-  flat list of replies; a reply *to a turn* would be a thread whose anchor is a reply. Whether
-  that is a new anchor target in marginalia or a `conversation`-style link like proposals use is
-  a marginalia ruling, made before Level 3 is built. Levels −1 to 2 do not depend on it.
+- **Branches render flat; the data is not the gap, the page is.** `Reply.inReplyTo`
+  (`packages/marginalia/src/comments.ts:1107`) and `foldBranches`/`branchMembers`
+  (`packages/marginalia/src/branches.ts:65` and `:100`, exported from the package index) both
+  ship and are tested — a reply *to a turn* is real, persisted, foldable data today, not
+  something still awaiting a model decision. What Level 2 (§5) actually does with that data is
+  render a thread's replies flat, in record order, with nothing marking a reply-to-a-turn as an
+  answer to that turn rather than to the thread at large. That is lossless and read-only, so it
+  is not a defect by itself — but `AGENTS.md` rule 9 instructs every agent in this repository to
+  reply *to a named turn*, which makes a branch reply the ordinary shape of a turn here, not an
+  edge case. Still open, and still a marginalia ruling rather than a lookup: whether Level 3
+  needs a new anchor target in marginalia or reuses the `conversation`-style link proposals use,
+  made before Level 3 is built. Levels −1 to 2 do not depend on it.
 - **"Edited" since the first question is not just undecided — it is unbuildable as things stand,
   and this is a finding, not a TODO.** `Thread.anchorText` is read off the *present* document —
   `full.slice(from, to)` against `materialize(doc)`, computed fresh on every `readThreads` call
