@@ -10,6 +10,37 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.89.2
+
+Six more fixes to the reading page's conversation level (`?view=zoom`), closing the known-gap
+list the 0.89.1 slice shipped deliberately with. All found by opening the page, same as before —
+nothing here changes a CLI verb, a flag, or any output a script reads.
+
+- **A run's second turn now prints no time.** Spec §5: "A second turn in a run prints no time —
+  it is the turn's second level." The name still repeats on every turn (0.89.1's amendment); only
+  the clock is gated on the run boundary.
+- **Day rules.** A hairline reading "Tuesday 2 September" — or "Today" — now separates turns from
+  different calendar days, including before the very first turn of a single-day thread. Neither
+  `turns.ts` nor `view.ts` carried any day-boundary logic before this.
+- **Mentions render in the page's one hue.** A turn's body rendered `@mentions` in a per-agent
+  colour (`chipHtml`'s own design, correct for the margin pane) — a violation of Level 2's "one
+  hue; the difference is shape, never a palette" law. The page now strips that inline colour and
+  dresses every mention `--identity`, matching the discs beside it.
+- **A turn's time is now gated end to end, in a real browser.** `times.ts` bridges a reply
+  handle's format to the attribution index's key; nothing asserted this actually worked outside a
+  fixture that skipped the bridge entirely. A new unit gate and a new browser assertion both fail
+  if the bridge regresses.
+- **A run that carries over midnight prints the time again.** The two rules above collide on one
+  turn — a speaker's run continuing into a new day is both "a second turn in a run" (no time) and
+  "the first turn of a day" (a day rule above it). Spec §5 states both and does not say which
+  wins. Ruled: the day boundary wins, because suppressing the clock is only ever a redundancy
+  saving, and a day rule is precisely the announcement that the redundancy is gone. A turn printed
+  under "Monday 7 September" that declines to say when it happened is the worst place on the page
+  to omit a time.
+- **The dead `.zoom-turn-replies` CSS rule is gone.** Nothing constructed the class — the reply
+  count it was dressed for is unbuilt (Level 3, spec §10) — so it is deleted rather than kept as
+  pre-dressing for a door that does not exist yet.
+
 ## 0.89.1
 
 Seven fixes to the reading page's conversation level (`?view=zoom`), all found by opening the page

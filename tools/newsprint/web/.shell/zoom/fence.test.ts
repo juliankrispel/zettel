@@ -340,3 +340,13 @@ test("the conversation view constructs no button or anchor -- nothing under a tu
   expect(source, "conversation/view.ts must not create a <button>").not.toMatch(/createElement\(\s*["']button["']\s*\)/);
   expect(source, "conversation/view.ts must not create an <a>").not.toMatch(/createElement\(\s*["']a["']\s*\)/);
 });
+
+// Companion to the test above: `.zoom-turn-replies` was a CSS rule pre-dressed for the reply
+// count this test just pinned as unbuilt (2026-09-08 known-gap sweep). Nothing constructed the
+// class, so it was dead weight -- deleted rather than made live, because building the door itself
+// is Level 3 work this slice explicitly does not do (spec §10). This pins the absence so a rule
+// with no element to attach to does not creep back in ahead of the feature that would use it.
+test("zoom.css carries no .zoom-turn-replies rule -- the reply-count door is not built yet", () => {
+  const css = readFileSync(resolve(HERE, "../zoom.css"), "utf8");
+  expect(css).not.toMatch(/\.zoom-turn-replies\b/);
+});

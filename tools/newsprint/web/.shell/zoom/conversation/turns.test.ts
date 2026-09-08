@@ -47,3 +47,32 @@ test("a deleted reply is kept, and still breaks a run", () => {
 test("an empty conversation is an empty list, not a throw", () => {
   expect(turnsOf([], timeOf)).toEqual([]);
 });
+
+// Spec §5: day rules sit "between days" -- a hairline reading the day, before the first turn of
+// each calendar day. The very first turn overall also gets one: with no rule at all a reader who
+// opens a single-day thread would never learn what day it happened on.
+test("the first turn of each day carries a dayLabel; a same-day turn carries none", () => {
+  const DAY1 = Date.UTC(2026, 8, 1, 10, 0, 0); // Tuesday 1 September
+  const DAY1_LATER = Date.UTC(2026, 8, 1, 22, 0, 0);
+  const DAY2 = Date.UTC(2026, 8, 2, 9, 0, 0); // Wednesday 2 September
+  const withTimes = new Map([["a", DAY1], ["b", DAY1_LATER], ["c", DAY2]]);
+  const turns = turnsOf(
+    [reply("nik", "a"), reply("archivist", "b"), reply("nik", "c")],
+    (h) => withTimes.get(h),
+    DAY2, // "now" -- so DAY2's label resolves to "Today" and DAY1's does not
+  );
+  expect(turns.map((t) => t.dayLabel)).toEqual(["Tuesday 1 September", undefined, "Today"]);
+});
+
+// A turn whose time never resolves (the idKey-bridge trap, times.ts) must not be mistaken for a
+// day boundary, and must not reset which day the NEXT known turn is compared against.
+test("an unresolved time carries no dayLabel and does not disturb day tracking for later turns", () => {
+  const DAY1 = Date.UTC(2026, 8, 1, 10, 0, 0);
+  const times = new Map([["a", DAY1], ["c", DAY1]]);
+  const turns = turnsOf(
+    [reply("nik", "a"), reply("nik", "zzz"), reply("nik", "c")],
+    (h) => times.get(h),
+    DAY1,
+  );
+  expect(turns.map((t) => t.dayLabel)).toEqual(["Today", undefined, undefined]);
+});

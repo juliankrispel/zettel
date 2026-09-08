@@ -113,6 +113,22 @@ test("a run's later turn is marked so the CSS can close the gap", () => {
   expect(turns[1]!.dataset["run"]).toBe("same");
 });
 
+// Spec §5: "A second turn in a run prints no time -- it is the turn's second level." The name
+// rule (every turn names its speaker, amended 2026-09-08) is unaffected -- only the clock is
+// gated on the run boundary.
+test("a run's later turn prints no time; the run's first turn still does", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([
+    turn("nik", "a"),
+    turn("nik", "b", { startsRun: false, showName: false }),
+  ]));
+  const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+  expect(turns[0]!.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
+  expect(turns[1]!.querySelector(".zoom-turn-time")).toBeNull();
+  // The name still prints on the continuation turn -- only the time is gated on the run.
+  expect(turns[1]!.querySelector(".zoom-turn-name")!.textContent).toBe("nik");
+});
+
 // Marks and mention chips come from `blocksToHtml`, which is already gated in its own package.
 // This asserts it is REACHED, not that it is correct.
 test("inline marks in a turn survive to the DOM", () => {
@@ -123,6 +139,56 @@ test("inline marks in a turn survive to the DOM", () => {
   ];
   renderConversation(host, model([t]));
   expect(host.querySelector(".zoom-turn-body strong")!.textContent).toBe("bold");
+});
+
+// Spec §5: "Mentions are chips: ... identity ink ... One hue; the difference is shape, never a
+// palette" is the same law stated for discs. `blocksToHtml` (packages/marginalia/reply-render.ts)
+// writes a PER-AGENT inline `style="color: ${agentColor(seat)}"` on every mention chip -- correct
+// for the margin pane, which wants colour-as-identity, but wrong here: a turn's body must render
+// every mention in the page's one hue regardless of which seat is named.
+test("a mention chip in a turn's body renders in the page's one hue, not its per-agent colour", () => {
+  const host = document.createElement("div");
+  const t = turn("nik", "hi @archivist!");
+  (t.reply as never as { blocks: unknown[] }).blocks = [
+    { text: "hi !", marks: [], objects: [{ offset: 3, seat: "archivist" }], kind: "paragraph" },
+  ];
+  renderConversation(host, model([t]));
+  const mention = host.querySelector(".zoom-turn-body .mention")!;
+  expect(mention.textContent).toBe("@archivist");
+  // No per-agent inline colour survives into this page's DOM -- CSS (`--identity`) decides it.
+  expect((mention as HTMLElement).style.color).toBe("");
+});
+
+// RULING, 2026-09-08 (controller): spec §5 states two rules that collide on one turn, and says
+// nothing about the collision. "A second turn in a run prints no time" suppresses the clock as
+// redundant -- a continuation sits right under its predecessor, so the time adds nothing. "Day
+// rules between days" announces that a day has passed. When one turn is BOTH (a speaker's run
+// carries over midnight), suppression is no longer a redundancy saving: it puts a turn directly
+// beneath a rule reading "Monday 7 September" that declines to say when it happened, which is the
+// one place on the page a reader most needs the clock. The day boundary destroys the redundancy
+// the run rule was trading on, so it wins. Cost if this ruling is wrong: one line, reverted.
+test("a run continuation that opens a new day still prints its time", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([
+    turn("nik", "Late last night."),
+    turn("nik", "And again this morning.", { startsRun: false, dayLabel: "Today" }),
+  ]));
+  const turns = host.querySelectorAll(".zoom-turn");
+  expect(turns).toHaveLength(2);
+  // The plain continuation rule still holds for a turn INSIDE a day...
+  renderConversation(host, model([
+    turn("nik", "One."),
+    turn("nik", "Two.", { startsRun: false }),
+  ]));
+  expect(host.querySelectorAll(".zoom-turn")[1]!.querySelector(".zoom-turn-time")).toBeNull();
+  // ...and is overridden exactly when a day rule lands on the same turn.
+  renderConversation(host, model([
+    turn("nik", "Late last night."),
+    turn("nik", "And again this morning.", { startsRun: false, dayLabel: "Today" }),
+  ]));
+  const second = host.querySelectorAll(".zoom-turn")[1]!;
+  expect(second.querySelector(".zoom-turn-time")).not.toBeNull();
+  expect(second.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
 });
 
 test("a retracted turn says so instead of showing its text", () => {
@@ -139,4 +205,22 @@ test("an empty conversation renders the head and no turns", () => {
   renderConversation(host, model([]));
   expect(host.querySelector(".zoom-convo-head")).not.toBeNull();
   expect(host.querySelectorAll(".zoom-turn")).toHaveLength(0);
+});
+
+// Spec §5: "day rules (a hairline with 'Tuesday 2 September' / 'Today') between days." A turn
+// carrying a dayLabel (turns.ts) gets a rule rendered immediately before it; a turn without one
+// gets none.
+test("a turn with a dayLabel gets a day rule before it; one without gets none", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([
+    turn("nik", "a", { dayLabel: "Tuesday 1 September" }),
+    turn("archivist", "b"),
+    turn("nik", "c", { dayLabel: "Today" }),
+  ]));
+  const rules = [...host.querySelectorAll(".zoom-day-rule")];
+  expect(rules.map((r) => r.textContent)).toEqual(["Tuesday 1 September", "Today"]);
+  // Each rule sits directly before the turn it names -- not gathered at the top.
+  expect(rules[0]!.nextElementSibling!.className).toContain("zoom-turn");
+  expect(rules[0]!.nextElementSibling!.textContent).toContain("a");
+  expect(rules[1]!.nextElementSibling!.textContent).toContain("c");
 });

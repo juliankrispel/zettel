@@ -477,6 +477,30 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 }
 
 /*
+ * Day rules (spec §5): "a hairline with 'Tuesday 2 September' / 'Today' between days." One
+ * `.zoom-day-rule` per calendar-day boundary a turn's `dayLabel` names (turns.ts), rendered
+ * directly before that turn (view.ts). The hairline is drawn either side of the label with
+ * `::before`/`::after` rather than a `border` on the element itself, so the label can sit
+ * centred in the line without a nested wrapper.
+ */
+.zoom-day-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 28px 0 14px;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+}
+
+.zoom-day-rule::before,
+.zoom-day-rule::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--hairline);
+}
+
+/*
  * Speech (spec §5). One grid per turn: a 32px disc gutter, the name/time on the turn's first row
  * (`column-gap: 8px` between them -- task 3's brief table, the "time" row), and the body spanning
  * beneath on its own row. `row-gap: 2px` is the distance INSIDE a turn -- name/time to body -- the
@@ -530,6 +554,13 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: 13px/150% var(--font-talk);
 }
 
+/* Spec §5: "One hue; the difference is shape, never a palette" -- the same law the discs
+ * follow. `chipHtml`'s per-agent inline colour is stripped by view.ts before this ever applies;
+ * this rule is what fills the resulting gap. */
+.zoom-turn-body .mention {
+  color: var(--identity);
+}
+
 .zoom-turn-time {
   grid-column: 3;
   grid-row: 1;
@@ -537,20 +568,4 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   color: var(--ink-muted);
   font: 11px/14px var(--font-talk);
   white-space: nowrap;
-}
-
-/*
- * NOT RENDERED YET (task 5 step 2, spec §5/§10). Level 3 -- the branch a reply count would open
- * onto -- is unbuilt (spec §10); the underlying data is not the gap (`Reply.inReplyTo` and
- * `foldBranches`/`branchMembers` in @zettel/marginalia already ship and are tested), only the
- * page. So `conversation/view.ts` renders no reply count today: fence.test.ts pins that it
- * constructs no `<button>`/`<a>` at all. This rule is pre-dressed for whenever that turn arrives:
- * a FACT (`--ink-muted`), never a door (`--identity`) -- "a door that goes nowhere is worse than
- * no door."
- */
-.zoom-turn-replies {
-  grid-column: 2 / span 2;
-  padding-top: 2px;
-  color: var(--ink-muted);
-  font: 11px/14px var(--font-talk);
 }

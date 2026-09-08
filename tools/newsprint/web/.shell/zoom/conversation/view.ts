@@ -95,15 +95,47 @@ const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
     // Assigning it to innerHTML is its intended use -- re-escaping or string-building around it
     // would double-escape marks and mention chips.
     body.innerHTML = blocksToHtml(reply.blocks, { selfSeat: self });
+    // Spec §5: "One hue; the difference is shape, never a palette" -- the same law stated for
+    // discs, and mentions are chips too. `chipHtml` (packages/marginalia/reply-render.ts) writes
+    // a per-agent `style="color: ${agentColor(seat)}"` on every mention -- correct for the margin
+    // pane, which wants colour-as-identity, but a violation of this page's one-hue law. Rather
+    // than fork `chipHtml` (a shared package function other surfaces still want multi-hue from),
+    // this page strips the inline colour it wrote so `.zoom-turn-body .mention`'s own CSS rule
+    // (--identity, zoom.css) decides it instead.
+    for (const chip of body.querySelectorAll<HTMLElement>(".mention")) chip.style.removeProperty("color");
   }
   article.append(body);
 
-  const time = doc.createElement("span");
-  time.className = "zoom-turn-time";
-  time.textContent = shortTime(turn.time);
-  article.append(time);
+  // Spec §5: "A second turn in a run prints no time -- it is the turn's second level." The name
+  // rule above prints on every turn regardless (2026-09-08 amendment); the run boundary still
+  // governs the clock, which is why this is gated on `startsRun` and the name element above is
+  // not.
+  //
+  // `|| dayLabel !== undefined` is a RULING (2026-09-08), not a reading: §5 states the run rule
+  // and the day rule as separate bullets and never says which wins when one turn is both -- a
+  // speaker's run carrying over midnight. Suppression is a redundancy saving, justified because a
+  // continuation sits directly beneath its predecessor. A day rule destroys that redundancy: it
+  // announces that time has passed, and a turn printed under "Monday 7 September" with no clock is
+  // the one place on this page a reader most needs one. So the day boundary wins. Reverting this
+  // is one clause if Julian rules otherwise.
+  if (turn.startsRun || turn.dayLabel !== undefined) {
+    const time = doc.createElement("span");
+    time.className = "zoom-turn-time";
+    time.textContent = shortTime(turn.time);
+    article.append(time);
+  }
 
   return article;
+};
+
+// Spec §5: "day rules (a hairline with 'Tuesday 2 September' / 'Today') between days." One
+// per turn that carries a `dayLabel` (turns.ts computes which -- the first turn of each
+// calendar day, including the very first turn overall), rendered immediately before it.
+const buildDayRule = (doc: Document, label: string): HTMLElement => {
+  const rule = doc.createElement("div");
+  rule.className = "zoom-day-rule";
+  rule.textContent = label;
+  return rule;
 };
 
 export const renderConversation = (host: HTMLElement, model: ConversationModel): void => {
@@ -111,6 +143,9 @@ export const renderConversation = (host: HTMLElement, model: ConversationModel):
   const head = buildHead(doc, model.context);
   const rule = doc.createElement("hr");
   rule.className = "zoom-convo-rule";
-  const turns = model.turns.map((turn) => buildTurn(doc, turn, model.self));
+  const turns = model.turns.flatMap((turn) => {
+    const built = buildTurn(doc, turn, model.self);
+    return turn.dayLabel === undefined ? [built] : [buildDayRule(doc, turn.dayLabel), built];
+  });
   host.replaceChildren(head, rule, ...turns);
 };

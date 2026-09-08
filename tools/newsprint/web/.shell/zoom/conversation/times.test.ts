@@ -4,7 +4,7 @@ import { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { readThreads } from "@zettel/marginalia";
 import { doc, marker, pid, serialize, text } from "@zettel/model";
-import { createTimeLookup, shortTime } from "./times.ts";
+import { createTimeLookup, dayKeyOf, dayLabelOf, shortTime } from "./times.ts";
 
 registerCommentIsland();
 
@@ -46,4 +46,26 @@ test("shortTime is a short relative string, and unclaimed time says so", () => {
   const now = 1_785_000_300_000;
   expect(shortTime(now - 2 * 60 * 60 * 1000, now)).toMatch(/2h/);
   expect(shortTime(undefined, now)).toBe("time unclaimed");
+});
+
+// Spec §5: day rules read "Tuesday 2 September" / "Today" -- weekday, then bare day-of-month,
+// then month name, no comma and no year. `Intl`'s own en-US long form reads "Tuesday, September
+// 2", which is the WRONG order for this spec, so dayLabelOf assembles the three parts itself
+// rather than trusting a locale formatter's ordering.
+test("dayLabelOf names the weekday, day and month -- in that order, no comma", () => {
+  // 2026-09-01 is a Tuesday (UTC).
+  const tuesday = Date.UTC(2026, 8, 1, 12, 0, 0);
+  expect(dayLabelOf(tuesday, tuesday)).toBe("Today");
+  const laterSameDay = Date.UTC(2026, 8, 1, 23, 59, 0);
+  expect(dayLabelOf(tuesday, laterSameDay)).toBe("Today");
+  const differentDayNow = Date.UTC(2026, 8, 4, 9, 0, 0);
+  expect(dayLabelOf(tuesday, differentDayNow)).toBe("Tuesday 1 September");
+});
+
+test("dayKeyOf groups times within the same UTC calendar day and separates different ones", () => {
+  const morning = Date.UTC(2026, 8, 2, 0, 30, 0);
+  const night = Date.UTC(2026, 8, 2, 23, 30, 0);
+  const nextDay = Date.UTC(2026, 8, 3, 0, 30, 0);
+  expect(dayKeyOf(morning)).toBe(dayKeyOf(night));
+  expect(dayKeyOf(morning)).not.toBe(dayKeyOf(nextDay));
 });
