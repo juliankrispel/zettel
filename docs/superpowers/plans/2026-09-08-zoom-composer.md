@@ -52,8 +52,21 @@ Z2a actually merged, before trusting a single line number here.
 - **Branch** off `main` once Z2a is merged, in its own worktree (never `main` itself — see
   `AGENTS.md`'s worktree rules).
 - **Baseline red, pinned:** `block-menu.test.ts:280` is the only red on `main`, before and after
-  this slice. `npx vitest run tools/newsprint/web/.shell` must read **N pass, 1 fail** where N is
-  whatever Z2a's own final count was, plus every test this slice adds. A second red is yours.
+  this slice. **Measured on `main` at `e6d07e65`, after Z2a, the gap sweep and the .shell
+  typecheck all merged: `npx vitest run tools/newsprint/web/.shell` reads `1 failed | 257 passed
+  (258)`.** That is your baseline, plus every test this slice adds. A second red is yours.
+- **`.shell/**` is typechecked now — this is new since this plan was drafted.** `node
+  scripts/typecheck-all.mjs` runs `tools/newsprint/tsconfig.shell.json` through a ratchet
+  (`scripts/check-shell-types.mjs`) and must stay green: it fails on ANY new error, including in a
+  file with no baseline entry. Run it before every commit. Two traps it will catch and the older
+  workflow would not: a required-but-`undefined` property spread away by a `Partial<T>` (this
+  exact bug landed once already, in `view.test.ts`'s `turn()` helper), and any `.js`/extensionless
+  import that resolves to nothing.
+- **`session.alloc` is optional, and the float already shows the house answer.**
+  `zoom/mount.ts:178` reads `session.alloc === undefined ? null : mountSelectionFloat({…})` — it
+  declines to mount rather than passing an absent allocator onward. The composer sits in the same
+  closure and must do the same: no composer without an allocator, never a composer holding
+  `undefined`. (`AGENTS.md`'s absence-refuses law; `withShellMargin` throws for the same reason.)
 - **Never run any `pnpm` verb in this worktree** — its dep check deletes `node_modules`. Use
   `npx vitest`, `npx tsc`, `npx playwright`, `node --import tsx`.
 - **`cd` is nvm-wrapped and exits 1 here.** Absolute paths only, never `cd X && …`.
@@ -73,11 +86,17 @@ Z2a actually merged, before trusting a single line number here.
   float listens on `document` in the **capture** phase (because it is `position:fixed` on
   `document.body`, outside the editor's own ancestor chain) and calls `preventDefault()`;
   `main.ts`'s level router listens in **bubble** phase and bails on `event.defaultPrevented`. The
-  composer is a **third participant**, but — unlike the float — it sits in the ordinary document
-  flow (a normal descendant of `document`, inside `#zoom-conversation`), so it needs no capture
-  trick of its own: a plain bubble-phase `keydown` listener on the textarea itself fires before
-  the event ever reaches `document`, by DOM tree position, regardless of listener registration
-  order. Task 2 states and gates this precisely.
+  composer is a **third participant**, and a plain bubble-phase `keydown` listener on the textarea
+  is enough — but **not for the reason an earlier draft of this plan gave, and the difference is
+  the whole risk of this slice.** Corrected 2026-09-08 against the source. Task 2 states it in
+  full; the short version: the textarea's bubble listener beats `document`'s BUBBLE listener (the
+  router) by tree position, but it does **not** beat `document`'s CAPTURE listener (the float),
+  because capture runs root-to-target and therefore reaches `document` FIRST. The composer is safe
+  only because the float's handler is a no-op while the float is closed (`select.ts:198-199`:
+  it returns early unless `hide()` reports the float was actually open), and the float cannot be
+  open at Level 2 because it opens only on a measurable selection inside the editor, which is
+  hidden there. That is a behavioural invariant, not a DOM-ordering guarantee — so it must be
+  GATED, not assumed.
 - **W9 clause 3, the draft.** An unsent draft is authored prose. It survives dismissal (blur, or
   navigating away and back) in page memory — never the record — and returns with the caret at the
   end. The composer's resting appearance must never carry an indicator ("1 unsent draft", an
@@ -393,14 +412,38 @@ today nothing stops this. A textarea plus
 `seatsInDoc` exactly once, only when the reader presses Enter — a cold, rare call is exactly what
 `seatsInDoc`'s own doc comment (`mentions.ts:213-217`) says it is for.
 
-**The Escape handshake, precisely.** The textarea is an ordinary descendant of `document` (inside
-`#zoom-conversation`, itself inside `#zoom-page`) — unlike `select.ts`'s float, which is
-`position:fixed` on `document.body` and therefore *not* an ancestor of the focused editor, and so
-needs `document`-level capture-phase interception to see Escape at all (`select.ts:178-196`'s own
-comment). The composer needs none of that: DOM event bubbling is target-to-root by tree position,
-never by listener registration time, so a plain bubble-phase `keydown` listener attached directly
-to the textarea fires and can call `preventDefault()` **before** the event ever reaches
-`document`, regardless of when `main.ts`'s own document-level Escape listener was registered.
+**The Escape handshake, precisely — and this paragraph was WRONG in an earlier draft, so read it
+rather than skimming it.** There are three parties to Escape on this page, and they do not sit in
+one ordering.
+
+Against `main.ts`'s **router**, the composer wins by tree position and nothing else is needed:
+the router listens on `document` in the BUBBLE phase, bubbling runs target-to-root, so a
+bubble-phase `keydown` listener attached directly to the textarea fires first and can call
+`preventDefault()` before the event reaches `document` — regardless of when either listener was
+registered. That much the earlier draft had right.
+
+Against `select.ts`'s **float**, the composer does **not** win, and the earlier draft's claim that
+the composer "fires before the event ever reaches `document`" is false as stated. The float
+listens on `document` in the **CAPTURE** phase (`select.ts:212`,
+`page.addEventListener("keydown", onKeyDown, true)`), and capture runs root-to-target — so
+`document` sees the key BEFORE the textarea does, whatever the textarea has attached. If the float
+consumed Escape there, it would consume it out from under a focused composer, and no listener the
+composer adds could prevent that.
+
+It does not, today, and here is the actual reason — a behavioural invariant, not a structural one:
+`onKeyDown` returns early unless the float was genuinely open (`select.ts:198-199` —
+`if (event.key !== "Escape" || event.defaultPrevented) return; if (hide()) event.preventDefault();`,
+and `hide()` reports `true` only when it actually closed an open float). The float cannot be open
+at Level 2, because it opens only on a measurable selection **inside the editor**, and the editor
+is hidden at every level above 0.
+
+**Because that is an invariant rather than a guarantee, Task 5's browser gate must prove it, not
+assume it** — a scene that opens a conversation, focuses the composer with a non-empty draft, and
+presses Escape, asserting the field blurs and the level does NOT climb. If a future slice ever
+lets the float open above Level 0, that gate is what turns a silent stolen keystroke into a red
+test. Do not replace it with a unit test: jsdom will happily agree with whichever ordering the
+test itself sets up, which is precisely how this got stated backwards in the first place.
+
 First Escape blurs the textarea (a free, lossless dismissal — the draft stays in the `drafts` map
 regardless of focus); a second Escape, with the composer no longer focused, reaches `main.ts`'s
 router unimpeded and climbs a level exactly as it does today.
