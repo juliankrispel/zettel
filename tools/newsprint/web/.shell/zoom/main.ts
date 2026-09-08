@@ -178,6 +178,12 @@ recordUrl.pathname = recordUrl.pathname.replace(/zoom\/?$/, "");
 
 void bootShell(page.mount, {
   url: recordUrl,
+  // Spec §3: the margin and its previews retire at this level. The zoom page's own `.zthread`
+  // mark is already the door -- a click zooms to the conversation -- so the classic-shell
+  // hovercard would be duplicate chrome, and it was observed painting on top of the
+  // conversation's own first turn at Level 2. See links.ts's `anchorPreview` doc for the full
+  // reasoning; the classic page keeps the default (`true`) untouched.
+  anchorPreview: false,
   onPresence: page.setPresence,
   onRecordClosed: () => {
     client = null;

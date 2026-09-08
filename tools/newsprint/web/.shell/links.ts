@@ -91,6 +91,18 @@ export const mountShellLinks = (opts: {
   readonly openThread: (handle: string) => void;
   readonly birthReceipt: (record: string, note: string | null) => void;
   readonly invalidateShelf: () => void;
+  /**
+   * Whether to attach the classic-shell anchor hovercard (author, claimed time, first line, an
+   * "Open thread" control). Defaults to `true` so the classic page is untouched by construction.
+   *
+   * The zoom page (spec §3) passes `false`: its own mark IS the door -- a click zooms straight to
+   * the conversation -- so a hovercard previewing the same thread and offering to open it is
+   * duplicate chrome, and at Level 2 it was observed painting on top of the conversation's own
+   * first turn. This is an opt-out at the attach site, not a CSS hide: `attachAnchorPreview` is
+   * simply never called, so there is no element, no pointer listener, and nothing a later
+   * z-index change could accidentally resurrect.
+   */
+  readonly anchorPreview?: boolean;
 }): ShellLinks => {
   const editorHost = opts.page.getElementById("editor")!;
   const marginHost = opts.page.getElementById("margin")!;
@@ -232,12 +244,12 @@ export const mountShellLinks = (opts: {
       liveness: view.orphaned ? "removed" : "live",
     };
   };
-  const detachPreview = attachAnchorPreview({
+  const detachPreview = (opts.anchorPreview ?? true) ? attachAnchorPreview({
     editorEl: editorHost,
     hostEl: anchorPreviewHost(opts.page.body),
     previewFor,
     onOpen: opts.openThread,
-  });
+  }) : (() => {});
 
   const syncOpenThread = (): void => {
     const handle = marginHost.querySelector<HTMLElement>('[data-thread][aria-expanded="true"]')?.dataset["thread"] ?? null;

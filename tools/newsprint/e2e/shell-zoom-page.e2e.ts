@@ -209,6 +209,45 @@ test("a mark opens its conversation, and Escape returns to the offset it was rea
   } finally { await session.stop(); }
 });
 
+// FIX C (2026-09-08 owner findings): the classic-shell anchor hovercard was observed painting ON
+// TOP of the conversation's first turn when a reader opened a conversation from a mark and left
+// the pointer resting on it. At Level 2 the mark is already the door -- clicking it zoomed here --
+// so the hovercard (which also offers "Open thread") is duplicate, occluding chrome. Fixed by
+// never attaching it on this page (links.ts's `anchorPreview: false`, wired through boot.ts) --
+// this asserts the popover element never exists, not merely that it is hidden.
+test("no anchor hovercard paints over the conversation, even with the pointer left on the mark", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-no-hovercard-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(append(session, "A paragraph worth discussing, to open as a conversation.")).toBe(1);
+    const thread = comment(
+      session, handleFor(session, "A paragraph worth discussing, to open as a conversation."), "What about this?",
+    );
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    // Hover before clicking -- on the classic shell this is exactly what raises the hovercard.
+    // Then click WITHOUT moving the pointer elsewhere first: Playwright's click already puts the
+    // pointer at the mark's centre, so the pointer is left resting right where the reader clicked,
+    // which is the reproduction reported live.
+    await page.locator("#editor .zthread").hover();
+    await page.locator("#editor .zthread").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(page.locator("#zoom-conversation")).toBeVisible();
+    // A DIRECT count, not `expect(locator).toHaveCount(0)`: that matcher RETRIES for up to its
+    // default timeout, and on the classic shell (anchorPreview left on) the card that IS present
+    // here self-hides on its own ~280ms after `#editor` goes `hidden` -- the browser's own hover
+    // state desyncing once the anchor is no longer hit-testable. A retrying matcher would simply
+    // wait out that unrelated timer and pass whether or not this page ever attached the card at
+    // all. A single un-retried count, taken the instant the conversation is visible, is what
+    // actually distinguishes "never attached" from "attached, then raced away by a timer".
+    expect(await page.locator("[data-popover='anchor-preview']").count()).toBe(0);
+    expect(await page.locator(".anchor-preview").count()).toBe(0);
+    await page.screenshot({ path: info.outputPath("zoom-no-hovercard.png") });
+  } finally { await session.stop(); }
+});
+
 test("Ask on a selection mints a conversation and lands on it", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-ask-", seat: "agent" });
   try {
