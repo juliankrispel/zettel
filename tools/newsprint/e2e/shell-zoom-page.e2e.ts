@@ -258,7 +258,7 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
   } finally { await session.stop(); }
 });
 
-test("a conversation with turns from two seats renders both, the first speaker's name once, and Escape returns to the text", async ({ page }, info) => {
+test("a conversation with turns from two seats renders both, every turn names its speaker, and Escape returns to the text", async ({ page }, info) => {
   const session = await startSession({ prefix: "zoom-conversation-turns-", seat: "agent" });
   try {
     await page.setViewportSize({ width: 1200, height: 900 });
@@ -266,9 +266,11 @@ test("a conversation with turns from two seats renders both, the first speaker's
     expect(append(session, PROSE)).toBe(1);
     const thread = comment(session, handleFor(session, PROSE), "First question about this.");
     // Two replies from two DIFFERENT seats -- "nik", then the comment's own seat again. The
-    // second reply sharing its author with the FIRST turn is what makes "the first speaker's
-    // name appears once" a real assertion rather than a trivial one: `nik`'s reply is a fresh
-    // speaker (name shown), and session.seat's own return turn must NOT print its name again.
+    // second reply sharing its author with the FIRST turn is what makes "every turn names its
+    // speaker" a real assertion rather than a trivial one: `nik`'s reply is a fresh speaker (name
+    // shown), and session.seat's own return turn must ALSO print its name again (owner finding,
+    // 2026-09-08: gating the name on first-appearance-only left a bare disc on every continuation
+    // turn -- an empty row on any thread where a speaker returns).
     replyAs(session, "nik", thread, "A different seat replies.");
     replyAs(session, session.seat, thread, "The first speaker comes back.");
 
@@ -292,9 +294,9 @@ test("a conversation with turns from two seats renders both, the first speaker's
     await expect(conversation).toContainText("A different seat replies.");
     await expect(conversation).toContainText("The first speaker comes back.");
 
-    // The first speaker's name (session.seat) prints once, on its first appearance -- not again
-    // on its later, third turn.
-    await expect(conversation.locator(".zoom-turn-name", { hasText: session.seat })).toHaveCount(1);
+    // The first speaker's name (session.seat) prints on its first appearance AND again on its
+    // later, third turn -- every turn names its speaker now (owner finding, 2026-09-08).
+    await expect(conversation.locator(".zoom-turn-name", { hasText: session.seat })).toHaveCount(2);
     await expect(conversation.locator(".zoom-turn-name", { hasText: "nik" })).toHaveCount(1);
     await page.screenshot({ path: info.outputPath("zoom-conversation-two-seats.png") });
 

@@ -32,8 +32,11 @@ test("a turn renders its text, its speaker and its time", () => {
   expect(t.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
 });
 
-// Spec §5: printed once, on first appearance. The disc still shows.
-test("a returning speaker gets a disc but no second name", () => {
+// Owner finding, 2026-09-08: a returning speaker used to render a bare disc and no second name --
+// an empty row on every continuation turn. `showName` (turns.ts) still computes first-appearance
+// correctly (that test lives in turns.test.ts and is unchanged); this file just stopped acting on
+// it, so every turn -- first appearance or not -- names its speaker.
+test("a returning speaker gets its name again, every time, not just a disc", () => {
   const host = document.createElement("div");
   renderConversation(host, model([
     turn("nik", "one"),
@@ -42,7 +45,7 @@ test("a returning speaker gets a disc but no second name", () => {
   ]));
   const turns = [...host.querySelectorAll(".zoom-turn")];
   expect(turns.map((t) => t.querySelector(".zoom-turn-name")?.textContent ?? null))
-    .toEqual(["nik", "archivist", null]);
+    .toEqual(["nik", "archivist", "nik"]);
   expect(turns.every((t) => t.querySelector(".zoom-disc") !== null)).toBe(true);
 });
 

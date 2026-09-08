@@ -6,8 +6,11 @@
 // size, and both surfaces already emit the identical `zoom-disc-${kind}` class. This file's
 // discs render at 20px, the sidebar's at 22px, but that's a CSS fact, not a logic fact.
 //
-// A name prints once per speaker, on FIRST APPEARANCE -- not once per run. `Turn.showName`
-// already encodes that (turns.ts); this file only obeys it.
+// The name prints on EVERY turn now (owner finding, 2026-09-08): gating the render on
+// `Turn.showName` left a bare disc and a floating date on every continuation turn -- an empty row
+// a real 29-reply thread showed six times over. `showName`/`turns.ts` still compute first-
+// appearance correctly and stay -- it is still true information -- this file just no longer acts
+// on it to hide the name.
 
 import { blocksToHtml } from "@zettel/marginalia";
 import { initialOf } from "../../../mention-menu.ts";
@@ -55,12 +58,13 @@ const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
 
   article.append(buildDisc(doc, reply.author, self));
 
-  if (turn.showName) {
-    const name = doc.createElement("span");
-    name.className = "zoom-turn-name";
-    name.textContent = reply.author;
-    article.append(name);
-  }
+  // Printed on EVERY turn (owner finding, 2026-09-08), not gated on `turn.showName` any more --
+  // see the file header. `showName` still exists and is still correct; this file just stopped
+  // asking it.
+  const name = doc.createElement("span");
+  name.className = "zoom-turn-name";
+  name.textContent = reply.author;
+  article.append(name);
 
   const body = doc.createElement("div");
   body.className = "zoom-turn-body";
