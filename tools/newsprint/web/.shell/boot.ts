@@ -55,6 +55,13 @@ export interface ShellBootOptions {
    * change: the listener below is registered either way and its callback short-circuits.
    */
   readonly onPresence?: (seats: readonly PresenceSeat[]) => void;
+  /**
+   * Whether to attach the classic-shell anchor hovercard. Threaded straight through to
+   * `mountShellLinks`'s `anchorPreview` (links.ts), which documents the default and the reason
+   * for the opt-out. Defaults to `true` (undefined is treated the same as `true`) so every
+   * existing caller -- the classic page among them -- is unaffected by construction.
+   */
+  readonly anchorPreview?: boolean;
 }
 
 const asFiles = (txns: readonly { readonly name: string; readonly content: unknown }[]): TxnFile[] =>
@@ -365,6 +372,7 @@ export const bootShell = async (
       openThread: (handle) => { opts.openThread?.(handle); },
       birthReceipt: showBirthReceipt,
       invalidateShelf: () => opts.shelf?.invalidate(),
+      anchorPreview: opts.anchorPreview,
     });
     const live = createLiveSync({ editor, client, scheduler });
     const onCompositionStart = (): void => { scheduler.setComposing(true); };

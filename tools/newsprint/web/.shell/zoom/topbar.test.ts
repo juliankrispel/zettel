@@ -16,6 +16,7 @@ const model = (over: Partial<TopBarModel> = {}): TopBarModel => ({
   self: "julian",
   owed: { count: 0, first: null },
   degraded: false,
+  conversation: null,
   ...over,
 });
 
@@ -23,13 +24,15 @@ const setup = () => {
   const host = document.createElement("header");
   document.body.append(host);
   const opened: string[] = [];
+  const backs: number[] = [];
   const bar = mountTopBar({
     host,
     openOwed: (thread) => opened.push(thread),
     followLibrary: () => {},
+    openDocument: () => { backs.push(backs.length); },
   });
   bars.push(bar);
-  return { host, bar, opened };
+  return { host, bar, opened, backs };
 };
 
 test("the crumb is Library › Title", () => {
@@ -38,6 +41,34 @@ test("the crumb is Library › Title", () => {
   expect(host.querySelector(".zoom-crumb-library")!.textContent).toBe("Library");
   expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("Insulin");
   expect(host.querySelector<HTMLAnchorElement>(".zoom-crumb-library")!.getAttribute("href")).toBe("/");
+});
+
+// FIX 4b (owner findings, 2026-09-08): board 1PH-0's Level 2 crumb -- `Library › <record> ›
+// <label>`, the record segment a door back to the document, the label the current level and not
+// one. Before this fix the crumb read `Library › <record>` at every level, so at Level 2 the
+// record segment was not a door at all.
+test("a conversation open adds a crumb segment and makes the record segment a real control; it is not one at Level 0", () => {
+  const { host, bar, backs } = setup();
+
+  bar.render(model());
+  const recordAtDoc = host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!;
+  expect(recordAtDoc, "the record segment must exist").not.toBeNull();
+  expect(recordAtDoc.hidden, "hidden -- not a real control -- at Level 0").toBe(true);
+  expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("Insulin");
+
+  bar.render(model({ conversation: { label: "strongly inhibited…" } }));
+  const record = host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!;
+  expect(record.hidden, "a real control once a conversation is open").toBe(false);
+  expect(record.tagName).toBe("BUTTON");
+  expect(record.textContent).toBe("Insulin");
+  expect(host.querySelector(".zoom-crumb-here")!.textContent).toBe("strongly inhibited…");
+
+  record.click();
+  expect(backs, "activating it must reach opts.openDocument()").toEqual([0]);
+
+  // And the record segment retracts, inert again, once the conversation closes.
+  bar.render(model());
+  expect(host.querySelector<HTMLButtonElement>(".zoom-crumb-record")!.hidden).toBe(true);
 });
 
 // THE DOT IS ABSENT, NOT DIMMED. Spec §3: identity when a turn names you, absent otherwise --

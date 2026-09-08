@@ -60,6 +60,38 @@ Named here because three of them look like omissions and are not:
   `N replies ›` renders as **text, not a door** in this slice — see Task 5.
 - **Reactions.** Not in §5's four kinds of thing.
 
+Six more, found by the final whole-branch review after the sections above were already written,
+listed here so a future reader doesn't rediscover them from scratch. Stated as of the time of
+this slice's review, not as a promise about current state — the parallel session editing
+`view.ts`/`zoom.css` may have already closed some of these:
+
+- **A run's second turn still prints its time.** Spec §5 says a continuation's time is the
+  turn's second level and should not print on its own; `view.ts` calls `shortTime(turn.time)`
+  unconditionally for every turn (`conversation/view.ts:89-91`), not gated on `startsRun`.
+- **Day rules between days are absent entirely.** Spec §5 asks for a hairline reading "Tuesday 2
+  September" / "Today" between days; neither `turns.ts` nor `view.ts` carries any day-boundary
+  logic, so a thread spanning many days renders as though it all happened on one.
+- **Mentions render in per-agent colours, not the page's one hue.** `chipHtml`
+  (`packages/marginalia/src/reply-render.ts:32`) writes `style="color: ${agentColor(seat)}"`
+  inline on every mention chip a turn's body renders via `blocksToHtml`, walking past the "one
+  hue; the difference is shape" law spec §5 states for discs. `css-contract.test.ts` reads only
+  the shell's own `.css` files (`zoom.css` among them) into its hue check; an inline style
+  written by a package function at render time is invisible to it, so nothing catches this.
+- **`ZoomPage.opened`'s `Client` parameter is dead residue.** The interface takes
+  `opened(name: string, client: Client)` (`.shell/zoom/mount.ts:64`), but the implementation
+  ignores it — `opened: (record, _client) => { ... }` (`.shell/zoom/mount.ts:221`) — left over
+  from when the page's own chrome was expected to need the client. It does not; only the call
+  site in `main.ts` that builds `mountConversationPage`'s closures reads it.
+- **No browser gate asserts a turn's time actually resolves.** `times.ts` exists specifically to
+  contain the mismatch between a reply handle's format and the attribution index's key
+  (`conversation/times.ts:12-16`) — get that lookup wrong and every time silently reads
+  `undefined`, rendering as "time unclaimed" rather than throwing. `shell-zoom-page.e2e.ts` never
+  asserts on `.zoom-turn-time`'s text, so a regression that reintroduced the trap would ship
+  green, looking like missing data rather than a defect.
+- **The `.zoom-turn-replies` CSS rule is dead.** It is dressed and gated (`zoom.css:508`) for a
+  reply count that no code constructs yet — `conversation/view.ts` renders no count today, by
+  design (see "Level 3 / branches" above) — so the class currently has no element to attach to.
+
 ---
 
 ## File Structure

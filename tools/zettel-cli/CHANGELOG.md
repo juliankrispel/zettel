@@ -10,6 +10,28 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.89.1
+
+Seven fixes to the reading page's conversation level (`?view=zoom`), all found by opening the page
+rather than by a test. Nothing here changes a CLI verb, a flag, or any output a script reads.
+
+- **A speaker's name prints on every turn.** It printed once, on a speaker's first appearance; a
+  six-turn run then left five rows with a bare disc and no name. Julian ruled the name repeats
+  (spec §5 is amended, with the alternative that was weighed and not taken).
+- **A speaker is named by the FIRST segment of their seat, not the last.** `advisor/claude` and
+  `nik/claude` both printed "claude" — one name for two different people, on the same page.
+  They now print "advisor" and "nik", and the disc initial beside each agrees.
+- **The conversation head shows the sentence around the passage**, dimmed, rather than the passage
+  alone.
+- **The top bar stays put when a long conversation scrolls**, and its record segment is a door back
+  to the document — until now the only way back was an Escape key nothing advertised.
+- **The crumb names the conversation instead of quoting it.** A thread anchored to a whole block
+  put its entire paragraph in the crumb; measured at 253 characters. Capped at 60, on a word
+  boundary.
+- **The classic shell's anchor hovercard no longer paints over the conversation.** It is not
+  attached on this page at all: the mark here is already the door, so the card was duplicate chrome
+  that, at conversation level, covered the first turn. The classic page keeps it, by default.
+
 ## 0.89.0
 
 - A conversation opens as a page. Clicking a mark now shows the passage it is about and the turns

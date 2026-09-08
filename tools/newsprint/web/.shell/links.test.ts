@@ -159,3 +159,24 @@ test("an opened anchored thread follows its block passage and the fragment expos
   expect(writeText).toHaveBeenCalledWith(location.href);
   links.destroy();
 });
+
+// FIX C (2026-09-08 owner findings): at Level 2 the zoom page's own mark IS the door -- a click
+// zooms to the conversation -- so a hovercard previewing the same thread and offering "Open
+// thread" is duplicate chrome, and it was observed painting ON TOP of the conversation's first
+// turn. `anchorPreview` defaults to true (undefined behaves identically to `true`, which is the
+// classic-shell test just above, unchanged and still passing with no override) so the classic
+// page is untouched by construction; the zoom page opts out explicitly.
+test("anchorPreview: false suppresses the hovercard entirely -- no listener is even attached", async () => {
+  const base = serialize(doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "threaded prose")));
+  const client = new Client("julian", base);
+  const handle = client.comment(1, 9, "test", 1_785_000_000_000).handle;
+  const editorHost = document.getElementById("editor")!;
+  editorHost.innerHTML = `<p><span class="${classFor(handle)}">threaded</span></p>`;
+  const links = mount(fakeEditor(client.doc), { anchorPreview: false });
+
+  const pointer = new MouseEvent("pointerover", { bubbles: true });
+  Object.defineProperty(pointer, "pointerType", { value: "mouse" });
+  editorHost.querySelector("span")!.dispatchEvent(pointer);
+  expect(document.querySelector(".anchor-preview")).toBeNull();
+  links.destroy();
+});

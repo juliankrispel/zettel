@@ -8,8 +8,9 @@
 // persist across calls, because attribution requires a walk of the txn files and `refresh()`
 // exists precisely so a caller can say "the files changed" without rebuilding this whole page.
 
-import type { Doc } from "@zettel/model";
+import { materialize, type Doc } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
+import { crumbLabelOf, sentenceAround } from "./context.ts";
 import { createTimeLookup } from "./times.ts";
 import { turnsOf } from "./turns.ts";
 import { renderConversation } from "./view.ts";
@@ -21,6 +22,13 @@ export interface ConversationPage {
   /** The doc or the txn files changed under an already-open conversation: repaint it. */
   refresh(): void;
   destroy(): void;
+  /**
+   * The passage of whatever conversation is currently shown, or `null` when none is (hidden,
+   * unknown, or retracted). The crumb (../topbar.ts, via ../mount.ts's `setConversation`) reads
+   * this to name the open conversation as its own segment -- this file already computed the
+   * passage for the head, so the crumb gets it for free rather than re-deriving it.
+   */
+  label(): string | null;
 }
 
 export interface ConversationPageOptions {
@@ -35,6 +43,10 @@ const GONE = "This conversation is gone.";
 export const mountConversationPage = (opts: ConversationPageOptions): ConversationPage => {
   const times = createTimeLookup();
   let handle: string | null = null;
+  // The crumb's own segment (../topbar.ts, via label() above) -- kept in step with whatever
+  // `paint()` last actually rendered, not recomputed independently, so it can never disagree with
+  // the head.
+  let currentLabel: string | null = null;
 
   const renderGone = (): void => {
     const doc = opts.host.ownerDocument;
@@ -49,15 +61,24 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     // Default reading (no `showDeleted`) already drops retracted threads, so an unrecognised
     // handle and a deleted one arrive here the same way -- absent from the list. The explicit
     // `.deleted` check is belt-and-braces against that default ever changing underneath this file.
-    const thread = readThreads(opts.doc()).find((t) => t.handle === handle);
-    if (thread === undefined || thread.deleted) { renderGone(); return; }
+    const doc = opts.doc();
+    const thread = readThreads(doc).find((t) => t.handle === handle);
+    if (thread === undefined || thread.deleted) { currentLabel = null; renderGone(); return; }
     times.refresh(opts.files());
+    // Spec §4 / board 1PH-0: the passage with the rest of its sentence dimmed around it. A
+    // record-scoped thread (spec §3.3) has no anchor to derive a sentence from -- `anchorText` is
+    // "" for it unconditionally, so before/after fall back to empty rather than asking
+    // `sentenceAround` to make sense of a null range.
+    const context = thread.anchor === null
+      ? { before: "", passage: thread.anchorText, after: "" }
+      : sentenceAround(materialize(doc), thread.anchor.from, thread.anchor.to);
+    // The HEAD gets the full passage (`context.passage`, rendered by `renderConversation` below)
+    // -- only the CRUMB's own segment is capped. A block-anchored thread's passage is a whole
+    // sentence, which for a `zettel comment <block-handle>` thread is a whole paragraph; a crumb
+    // names the place, it doesn't quote it.
+    currentLabel = crumbLabelOf(context.passage);
     renderConversation(opts.host, {
-      // Sentence-boundary "before"/"after" context is left empty on purpose (task-4 brief):
-      // `Thread.anchorText` gives the passage itself cleanly, but deriving clean surrounding
-      // prose from `materialize(doc)` needs sentence-boundary logic this task has no tested
-      // source for -- an invented heuristic here would read as a bug, not a feature.
-      context: { before: "", passage: thread.anchorText, after: "" },
+      context,
       turns: turnsOf(thread.replies, times.of),
       self: opts.self,
     });
@@ -78,11 +99,14 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       // opened a conversation once and left it. Measured: 2.07ms of wasted work per commit,
       // growing with record history, the same shape as the reading-was-quadratic finding.
       handle = null;
+      currentLabel = null;
     },
     refresh: () => paint(),
     destroy: () => {
       handle = null;
+      currentLabel = null;
       opts.host.replaceChildren();
     },
+    label: () => currentLabel,
   };
 };
