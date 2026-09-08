@@ -16,7 +16,7 @@ test("eligibility requires an empty live leaf and reports containment by menu ki
   expect(insertionSiteAt(quote, sel())).toBeNull();
   expect(insertionSiteAt(quote, sel(2))?.kinds).toContain("table");
   expect(insertionSiteAt(quote, sel(2))?.kinds).not.toContain("details");
-  const card = apply(quote, tx({}, addMark(quote, 0, 1, "kind", pid("a", 10), "question")));
+  const card = apply(quote, tx({ origin: "user", agent: "a" }, addMark(quote, 0, 1, "kind", pid("a", 10), "question")));
   expect(insertionSiteAt(card, sel(2))).toBeNull();
 });
 
@@ -26,7 +26,7 @@ test("Details replaces the empty host in place, preserves its parent, and select
     marker(pid("a", 1), "paragraph", {}, parent), marker(pid("a", 2), "paragraph"), text(pid("a", 20), "After"));
   const site = insertionSiteAt(before, sel(7))!;
   const built = blockInsertionOps(before, createAllocator("b", 1), "details", site)!;
-  const after = apply(before, tx({}, ...built.ops));
+  const after = apply(before, tx({ origin: "user", agent: "a" }, ...built.ops));
   const runs = [...after.store.runs()].filter((r) => !r.deleted);
   expect(runs.map((r) => r.kind === "marker" ? r.markerType : r.kind === "text" ? r.text : r.kind))
     .toEqual(["details", "Outer", "details", "Details", "paragraph", "paragraph", "After"]);
@@ -40,7 +40,7 @@ test("Details replaces the empty host in place, preserves its parent, and select
 test("a stale or populated site refuses instead of moving the insert", () => {
   const before = empty();
   const site = insertionSiteAt(before, sel())!;
-  const after = apply(before, tx({}, spliceAt(before, 1, 0, [text(pid("a", 2), "ink")])));
+  const after = apply(before, tx({ origin: "user", agent: "a" }, spliceAt(before, 1, 0, [text(pid("a", 2), "ink")])));
   const alloc = createAllocator("b", 1);
   expect(blockInsertionOps(after, alloc, "details", site)).toBeNull();
   expect(blockInsertionOps(before, alloc, "details", { ...site, block: "missing" })).toBeNull();
@@ -52,7 +52,7 @@ test("Table keeps exactly one paragraph carrier in place with a 3×3 island", as
   registerTableIsland();
   const before = doc(marker(pid("a", 0), "paragraph"), marker(pid("a", 1), "heading"), text(pid("a", 2), "After"));
   const built = blockInsertionOps(before, createAllocator("b", 1), "table", insertionSiteAt(before, sel())!)!;
-  const after = apply(before, tx({}, ...built.ops));
+  const after = apply(before, tx({ origin: "user", agent: "a" }, ...built.ops));
   const runs = [...after.store.runs()].filter((r) => !r.deleted);
   expect(runs.map((r) => r.kind)).toEqual(["marker", "island", "marker", "text"]);
   expect(runs[0]).toMatchObject({ id: pid("a", 0), markerType: "paragraph" });
@@ -70,7 +70,7 @@ test("Table keeps exactly one paragraph carrier in place with a 3×3 island", as
 
 test("Details refuses a replacement whose delete bid would lose", () => {
   const before = empty();
-  const stamped = apply(before, tx({}, {
+  const stamped = apply(before, tx({ origin: "user", agent: "a" }, {
     op: "splice", deleteIds: [], reviveIds: [pid("a", 0)], livenessId: pid("z", 100),
   }));
   expect(blockInsertionOps(stamped, createAllocator("b", 1), "details", insertionSiteAt(stamped, sel())!)).toBeNull();
