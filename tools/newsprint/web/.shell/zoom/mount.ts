@@ -14,6 +14,8 @@ import type { EditorMount, EditorMountCallbacks } from "../../editor-mount-contr
 import type { EditorMountSession } from "../../editor-mount.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import type { Level } from "./levels.ts";
+import { mountComposer, type Composer } from "./conversation/composer.ts";
+import { createTimeLookup } from "./conversation/times.ts";
 import { bindMarks, paintOwedAnchors } from "./marks.ts";
 import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
@@ -48,6 +50,22 @@ export interface ZoomPageOptions {
    * under the reader changes.
    */
   readonly onCommit?: () => void;
+  /**
+   * WHERE THE COMPOSER LIVES, AND WHY IT IS ITS OWN ELEMENT (Task 3, composer plan). It must be a
+   * permanent SIBLING of the turns list, never a child of it: `conversation/view.ts:150` does
+   * `host.replaceChildren(head, rule, ...turns)` on every commit, so a composer mounted inside
+   * that host would be torn out and rebuilt -- destroying an unsent draft and the caret with it --
+   * the moment a peer's reply landed mid-keystroke. `main.ts` splits `#zoom-conversation` into
+   * `#zoom-convo-body` (the turns) and `#zoom-composer` (this), and only the body is ever replaced.
+   */
+  readonly composerHost: HTMLElement;
+  /**
+   * The composer sent a reply; `main.ts` wires this to `() => conversation.scrollToLast()`. A
+   * conversation long enough to scroll would otherwise put the reply this seat just sent below
+   * the fold. Optional for the same reason `onCommit` is: a caller that never opens a
+   * conversation has nothing to scroll.
+   */
+  readonly onReplySent?: () => void;
 }
 
 export interface ZoomPage {
@@ -71,6 +89,13 @@ export interface ZoomPage {
    * <record>` crumb this page has always shown.
    */
   setConversation(label: string | null): void;
+  /**
+   * Which thread the composer answers. `null` hides it -- every level but conversation, and before
+   * a client exists. Mirrors `setConversation`'s own null convention exactly, and for the same
+   * reason: the open thread's handle is known only to `main.ts`'s level router, and the composer
+   * is built one file away, inside the editor-mount closure where `session.alloc` lives.
+   */
+  setComposerThread(handle: string | null): void;
   destroy(): void;
 }
 
@@ -143,6 +168,19 @@ export const withZoomPage = (
   // FIX 4b: set by `setConversation` (below), read here on every repaint so it survives the
   // editor's own commit-driven repaints rather than being wiped by the next one.
   let conversationLabel: string | null = null;
+  // Set by `setComposerThread`, read on every repaint -- same shape as `conversationLabel` above,
+  // and for the same reason: the editor's own commit-driven repaints must not wipe it.
+  let composer: Composer | null = null;
+  let composerHandle: string | null = null;
+  // KEPT BY `opened(name, client)`, WHICH USED TO DISCARD IT (`(record, _client) => …`, I8 in the
+  // conversation plan's ledger). The owed label's reason names WHEN this seat was named, and a
+  // claimed time lives only in the transaction envelopes `client.files()` exposes.
+  let currentClient: Client | null = null;
+  // This page's OWN lookup, not `conversation/mount.ts`'s private one: threading that instance
+  // across files would couple two modules that otherwise share nothing. The duplication costs one
+  // extra attribution-index derivation per real new commit (memoized by txn-file count,
+  // attribution.ts:82-89), which buys a clean ownership boundary.
+  const composerTimes = createTimeLookup();
 
   const repaint = (): void => {
     if (editor === null || host === null) return;
@@ -161,8 +199,35 @@ export const withZoomPage = (
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
-    // LAST, AFTER THIS PAGE'S OWN CHROME IS UP TO DATE: a conversation page (if one is open) is
-    // reading the same doc/files this repaint just derived its own state from.
+    if (currentClient !== null) composerTimes.refresh(currentClient.files());
+    composer?.setThread(composerHandle, doc, composerTimes.of);
+  };
+
+  /*
+   * A COMMIT IS NOT A REPAINT, AND `onCommit` FIRES ONLY FOR THE FORMER. Found by Task 5's browser
+   * gate (composer plan), which is the only surface where it was ever observable.
+   *
+   * `opts.onCommit?.()` used to be the last statement INSIDE `repaint`, so every chrome update
+   * announced itself as a commit. That is a cycle, because `main.ts`'s `onCommit` legitimately
+   * calls back into this page -- `page.setConversation(conversation.label())`, keeping the crumb
+   * agreeing with a conversation a peer may have just changed -- and every setter here repaints:
+   *
+   *     repaint -> onCommit -> setConversation -> repaint -> onCommit -> ...
+   *
+   * unbounded, on any repaint taken while the address bar names a conversation. It blew the stack
+   * every time a reader opened one (`setComposerThread` -> repaint -> ...), and nothing saw it: the
+   * conversation's own DOM was already painted by then, and the RangeError escaped a click handler
+   * as an uncaught page error that no assertion reads. The composer is where it stopped being
+   * invisible -- `send()` wraps its dispatch in a try/catch, so the overflow arrived as
+   * "Could not complete that action -- Maximum call stack size exceeded" and the reply never landed.
+   *
+   * Hoisting the call to the editor's own commit subscription fixes the CLASS, not the instance: no
+   * chrome setter can announce a commit any more, whatever a future callback does with the news.
+   * The ordering the old comment protected is kept exactly -- chrome first, then the callback, so a
+   * conversation page reads the same doc/files this repaint derived its own state from.
+   */
+  const committed = (): void => {
+    repaint();
     opts.onCommit?.();
   };
 
@@ -187,10 +252,24 @@ export const withZoomPage = (
         doc: () => made.doc,
         go: opts.go,
       });
+      // THE SAME GUARD, AND THE SAME ANSWER, AS THE FLOAT ABOVE. No allocator means no composer at
+      // all -- declining to mount rather than carrying an `undefined` allocator onward into code
+      // that would only discover the absence at send time (AGENTS.md's absence-refuses law).
+      const composerInstance = session.alloc === undefined ? null : mountComposer({
+        host: opts.composerHost,
+        editor: () => editor,
+        alloc: session.alloc,
+        self: opts.seat,
+        onRefusal: callbacks.onRefusal,
+        onSent: () => opts.onReplySent?.(),
+      });
+      composer = composerInstance;
 
       // The record changes under the reader as peers write; the chrome derives from the doc, so
-      // it must repaint on every commit, not only on mount.
-      const unsubscribe = made.subscribe(repaint);
+      // it must repaint on every commit, not only on mount. The MOUNT repaint is a repaint and
+      // nothing more -- there has been no commit to announce, and `main.ts` re-paints the current
+      // level itself from `onRecordMounted` for the deep-link case.
+      const unsubscribe = made.subscribe(committed);
       repaint();
 
       let liveEditor = true;
@@ -202,10 +281,12 @@ export const withZoomPage = (
           unsubscribe();
           marks.destroy();
           float?.destroy();
+          composerInstance?.destroy();
         } finally {
           if (editor === made) {
             editor = null;
             host = null;
+            composer = null;
             sidebar.setEditor(null);
           }
           destroy();
@@ -218,9 +299,10 @@ export const withZoomPage = (
   return {
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
-    opened: (record, _client) => { name = record; sidebar.setRecord(record); repaint(); },
-    closed: () => { editor = null; host = null; sidebar.setRecord(null); },
+    opened: (record, client) => { name = record; currentClient = client; sidebar.setRecord(record); repaint(); },
+    closed: () => { editor = null; host = null; composer = null; sidebar.setRecord(null); },
     setConversation: (label) => { conversationLabel = label; repaint(); },
+    setComposerThread: (handle) => { composerHandle = handle; repaint(); },
     destroy: () => {
       navObserver.disconnect();
       // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click

@@ -569,3 +569,54 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: 11px/14px var(--font-talk);
   white-space: nowrap;
 }
+
+/*
+ * ---- The composer (spec §5's fourth kind of thing) ----
+ *
+ * Numbers verified against board 1PH-0 (get_jsx/get_node_info, nodes 1S7-0 the row, 1S8-0 the
+ * field, 1SA-0 the label). `#zoom-composer` is a permanent SIBLING of `#zoom-convo-body`, not a
+ * child of it -- `renderConversation` replaces the body's children on every commit, and a draft
+ * living in there would be destroyed by a peer's reply landing mid-keystroke (main.ts's own
+ * comment at the split). Both sit inside `#zoom-conversation`, so the row inherits that element's
+ * 32px 56px 36px padding for free and owns no horizontal inset of its own.
+ */
+.zoom-composer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.zoom-composer-input {
+  flex: 1 1 0%;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--radius-sheet);
+  padding: 7px 11px;
+  background: var(--paper-soft);
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+  resize: none;
+}
+
+.zoom-composer-input::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+.zoom-composer-input:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/*
+ * --obligation, and NEVER tied to whether a draft exists (composer.ts's own header comment, W9
+ * clause 3): only `unansweredFor`'s "the last turn names you" -- a fact about the record -- may
+ * wear this hue here. An unsent draft is visible as the field's contents and nothing else.
+ */
+.zoom-composer-owed {
+  flex: 0 0 auto;
+  color: var(--obligation);
+  font: 11px/14px var(--font-talk);
+  white-space: nowrap;
+}

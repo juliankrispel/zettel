@@ -51,6 +51,25 @@ const conversationHost = pageHost.appendChild(document.createElement("div"));
 conversationHost.id = "zoom-conversation";
 conversationHost.hidden = true;
 
+/*
+ * SPLIT INTO TWO PERMANENT CHILDREN (Task 3, composer plan), and the split is the point.
+ * `conversation/view.ts`'s `renderConversation` calls `host.replaceChildren(head, rule, ...turns)`
+ * on every repaint -- and a repaint happens on every commit, including a peer's. A composer
+ * mounted inside that host would therefore be destroyed and rebuilt mid-keystroke, taking an
+ * unsent draft and the caret with it. `#zoom-convo-body` is the element the conversation page
+ * owns and replaces; `#zoom-composer` is a sibling nothing but the composer ever touches.
+ *
+ * THE OUTER ELEMENT'S OWN VISIBILITY MOVED HERE WITH THE SPLIT. `conversation.show()/hide()` sets
+ * `opts.host.hidden`, and its host is now the INNER body -- so nothing would ever unhide
+ * `#zoom-conversation` itself, and the conversation level would render into a permanently hidden
+ * element. `showConversation`/`hideConversation` below own that instead.
+ */
+const convoBodyHost = conversationHost.appendChild(document.createElement("div"));
+convoBodyHost.id = "zoom-convo-body";
+const composerHost = conversationHost.appendChild(document.createElement("div"));
+composerHost.id = "zoom-composer";
+composerHost.hidden = true;
+
 /**
  * SET ONLY ONCE `onRecordMounted` FIRES. `client.doc`/`client.files()` are how the conversation
  * page reads the record and its txn files (see mount.ts's widened `ZoomPage.opened`) -- there is
@@ -68,7 +87,7 @@ conversationHost.hidden = true;
  */
 let client: Client | null = null;
 const conversation = mountConversationPage({
-  host: conversationHost,
+  host: convoBodyHost,
   doc: () => client!.doc,
   files: () => client!.files(),
   self: seat,
@@ -88,6 +107,7 @@ const page = withZoomPage(createEditorMount, {
   topbarHost,
   footHost,
   seat,
+  composerHost,
   go: (level) => router.go(level),
   title: () => document.title,
   // LIVE REFRESH (review finding, task 4 follow-up): a conversation open in front of a reader
@@ -104,7 +124,51 @@ const page = withZoomPage(createEditorMount, {
     // keeps the crumb agreeing with it, the same as the initial `show()` above.
     if (router.current().kind === "conversation") page.setConversation(conversation.label());
   },
+  /*
+   * A REPLY THIS SEAT JUST SENT DOES *NOT* RENDER THROUGH THE `onCommit` CHAIN ABOVE, and the
+   * comment that used to stand here said it did. Found by Task 5's browser gate (composer plan):
+   * the reply reached the record -- `zettel read --comments` printed it -- while the conversation
+   * on screen kept showing the two turns it already had, for as long as the page stayed open.
+   *
+   * The reason is an ordering the two docs do not share. `onCommit` above is driven by the
+   * editor's `subscribe` ping, which view-dom fires at the END of syncDom (mount.ts's own ORDERING
+   * NOTE), BEFORE it drains its `onCommit` listeners -- and it is one of those listeners
+   * (boot.ts's `scheduler.onCommit` -> `Client.commitLocal`) that folds the transaction into the
+   * CLIENT's store. This page reads `client.doc`/`client.files()`, so at ping time the reply is in
+   * the editor's doc and in the record, and in neither of the two things a conversation renders
+   * from. A remote reply has no such gap: live-sync applies it to the client first, so by the time
+   * the editor pings, the client is already ahead.
+   *
+   * So the send has to say so itself, after `dispatchRoot` has returned and the whole synchronous
+   * commit chain -- `commitLocal` included -- has run. `refresh()` before `scrollToLast()`,
+   * because there is nothing new to scroll to until the repaint has put it in the DOM.
+   *
+   * THE EDITOR IS HIDDEN AT LEVEL 2, so the composer is the only source of a LOCAL commit while a
+   * conversation is open; that is what makes one callback here a complete answer rather than a
+   * patch over one caller. If a later level ever commits from somewhere else, it needs the same
+   * treatment, and this comment is the reason why.
+   */
+  onReplySent: () => { conversation.refresh(); conversation.scrollToLast(); },
 });
+
+/*
+ * THE TWO SIDES OF LEVEL 2, EACH IN ONE PLACE. Three call sites below open or close a
+ * conversation, and each has to move three things in step: the outer `#zoom-conversation`
+ * element's visibility (which no longer belongs to `conversation` itself, see the host split
+ * above), the conversation page, and which thread the composer answers. Writing that out three
+ * times is how one of them silently drifts.
+ */
+const showConversation = (handle: string): void => {
+  conversationHost.hidden = false;
+  conversation.show(handle);
+  page.setComposerThread(handle);
+};
+
+const hideConversation = (): void => {
+  conversationHost.hidden = true;
+  conversation.hide();
+  page.setComposerThread(null);
+};
 
 const paint = (level: Level): void => {
   // Only Level 0 shows the editor. It is not destroyed on the way down -- it is the same
@@ -123,14 +187,14 @@ const paint = (level: Level): void => {
     // A direct `#c/…` link can be opened before `onRecordMounted` has fired even once -- there is
     // nothing to show yet, so this waits rather than reading through a null client. `onRecordMounted`
     // below re-paints the current level once it lands, which is what un-sticks this case.
-    if (client === null) { conversation.hide(); page.setConversation(null); return; }
-    conversation.show(level.handle);
+    if (client === null) { hideConversation(); page.setConversation(null); return; }
+    showConversation(level.handle);
     // FIX 4b: the crumb's own segment. `conversation.label()` is whatever `show()` just painted
     // (the passage), so this can never disagree with the head.
     page.setConversation(conversation.label());
     return;
   }
-  conversation.hide();
+  hideConversation();
   page.setConversation(null);
 
   if (atDocument) {
@@ -187,7 +251,7 @@ void bootShell(page.mount, {
   onPresence: page.setPresence,
   onRecordClosed: () => {
     client = null;
-    conversation.hide();
+    hideConversation();
     page.closed();
   },
   onRecordMounted: ({ name, client: opened }) => {

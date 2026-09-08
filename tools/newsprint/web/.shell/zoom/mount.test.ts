@@ -16,7 +16,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Editor } from "@zettel/editor";
 import { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { doc, marker, pid, serialize, text } from "@zettel/model";
+import { createAllocator, doc, marker, pid, serialize, text } from "@zettel/model";
 import { mountConversationPage } from "./conversation/mount.ts";
 import { withZoomPage } from "./mount.ts";
 import { SIDEBAR_KEY } from "./sidebar-state.ts";
@@ -53,7 +53,7 @@ const neverCalled: Parameters<typeof withZoomPage>[0] =
  * resolve against -- every test that needs real rows overrides it.
  */
 const setup = (opts: { readonly net?: typeof fetch; readonly width?: number } = {}) => {
-  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div>`;
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div>`;
   Object.defineProperty(window, "innerWidth", { value: opts.width ?? 800, configurable: true });
   // `fetchDocuments` (documents.ts) expects the raw JSON body to be a plain ARRAY of
   // `ShelfDocument` -- the butler's own `GET /` shape -- not `{docs: [...]}`; `fetchShelfState`
@@ -69,6 +69,7 @@ const setup = (opts: { readonly net?: typeof fetch; readonly width?: number } = 
     topbarHost: document.getElementById("topbar")!,
     footHost: document.getElementById("foot")!,
     seat: "julian",
+    composerHost: document.getElementById("composer")!,
     go: () => {},
     title: () => "Test",
   });
@@ -77,6 +78,7 @@ const setup = (opts: { readonly net?: typeof fetch; readonly width?: number } = 
     page,
     toggle: document.getElementById("zoom-nav-toggle") as HTMLButtonElement,
     sidebarHost: document.getElementById("zoom-sidebar")!,
+    composerHost: document.getElementById("composer")!,
   };
 };
 
@@ -171,7 +173,7 @@ test("openRecord(name) navigates to /<name>/zoom/ on this origin, encoding a seg
 // `subscribe` callback is the SAME one `mount.ts`'s wrapper registers internally, so invoking it
 // is exactly what a real remote commit does (`applyExternal` -> the mount's own subscribers).
 test("a reply that arrives after the conversation is open shows up without re-navigating", () => {
-  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div>`;
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div>`;
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
@@ -210,6 +212,7 @@ test("a reply that arrives after the conversation is open shows up without re-na
     topbarHost: document.getElementById("topbar")!,
     footHost: document.getElementById("foot")!,
     seat: "julian",
+    composerHost: document.getElementById("composer")!,
     go: () => {},
     title: () => "Test",
     onCommit: () => conversation.refresh(),
@@ -235,4 +238,162 @@ test("a reply that arrives after the conversation is open shows up without re-na
   commit!();
 
   expect(convoHost.textContent).toContain("added later");
+});
+
+// ---- THE COMPOSER'S WIRING (Task 3, composer plan) ----
+//
+// `mountComposer` itself is unit-tested in `conversation/composer.test.ts`. What is proven HERE is
+// the three seams this file owns and no other test can reach: that the composer is built inside
+// the per-editor-mount closure (the only place `session.alloc` exists), that `setComposerThread`
+// is a real door from `main.ts`'s level router down to it, and that `opened(name, client)` no
+// longer discards its `Client` -- the owed label's claimed time has no other source.
+
+const OWED_PROSE = "Insulin is a peptide hormone produced by the beta cells of the pancreas.";
+const T0 = 1_785_000_000_000;
+
+/**
+ * The Client's agent is `nik`, and the page's seat is `julian`. That asymmetry is load-bearing:
+ * `Client.replyMarkdown(handle, markdown, door, time)` takes a DOOR as its third argument, not an
+ * author -- every reply is authored by the client's own agent. A `new Client("julian", ...)` could
+ * therefore never produce the state `composerOwed` reads (someone ELSE spoke last, naming you).
+ */
+const owedFixture = () => {
+  const base = serialize(doc(
+    marker(pid("nik", 0), "paragraph"),
+    text(pid("nik", 1), OWED_PROSE),
+  ));
+  const client = new Client("nik", base);
+  const thread = client.comment(1, 8, "nik", T0).handle;
+  return { client, thread };
+};
+
+/** Builds a page over a fake editor mount, then mounts it. Returns everything a test reads. */
+const composerPage = (opts: { readonly alloc: boolean; readonly onCommit?: () => void }) => {
+  document.body.innerHTML = `<aside id="zoom-sidebar"></aside><header id="topbar"></header><div id="foot"></div><div id="composer"></div>`;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
+    return new Response(JSON.stringify({ states: [] }), { status: 200 });
+  }) as unknown as typeof fetch);
+
+  const { client, thread } = owedFixture();
+  const composerHost = document.getElementById("composer")!;
+  let commit: (() => void) | null = null;
+  const fakeCreateMount = ((_session: unknown) => (_record: unknown, _element: HTMLElement, _callbacks: unknown) => ({
+    get doc() { return client.doc; },
+    agent: "julian",
+    dispatchRoot: () => {},
+    // CAPTURED, not discarded: the cycle gate below needs to fire what a real commit fires.
+    subscribe: (listener: () => void) => { commit = listener; return () => { commit = null; }; },
+    destroy: () => {},
+  })) as unknown as Parameters<typeof withZoomPage>[0];
+
+  const page = withZoomPage(fakeCreateMount, {
+    topbarHost: document.getElementById("topbar")!,
+    footHost: document.getElementById("foot")!,
+    seat: "julian",
+    composerHost,
+    go: () => {},
+    title: () => "Test",
+    onCommit: opts.onCommit,
+  });
+  pages.push(page);
+
+  const mount = (): void => {
+    const editorHost = document.body.appendChild(document.createElement("div"));
+    // `session.alloc` is the ONLY thing that decides whether a composer exists at all, exactly as
+    // it decides whether the selection float does (mount.ts's own `alloc === undefined ? null`).
+    const session = opts.alloc ? { alloc: createAllocator("julian", 900) } : {};
+    page.mount(session as never)(client.doc, editorHost, {
+      onCommit: () => {},
+      onPassageArrival: () => {},
+      onRefusal: () => {},
+    } as never);
+  };
+  return { page, client, thread, composerHost, mount, commit: () => commit };
+};
+
+test("setComposerThread before any editor mount is a no-op, not a throw", () => {
+  const { page, composerHost } = setup();
+  expect(() => page.setComposerThread("1.anVsaWFu")).not.toThrow();
+  expect(composerHost.children, "no editor, so no composer to build into the host").toHaveLength(0);
+});
+
+test("setComposerThread(handle) shows the composer under a mounted editor, and null hides it", () => {
+  const { page, thread, composerHost, mount } = composerPage({ alloc: true });
+  mount();
+  expect(composerHost.hidden, "no thread yet: the composer exists but is hidden").toBe(true);
+  expect(composerHost.querySelector(".zoom-composer-input"), "the field is built at mount").not.toBeNull();
+
+  page.setComposerThread(thread);
+  expect(composerHost.hidden).toBe(false);
+
+  page.setComposerThread(null);
+  expect(composerHost.hidden).toBe(true);
+});
+
+// THE `opened(name, client)` GATE. `client` was discarded (`(record, _client) => …`, I8 in the
+// conversation plan's ledger) and this is what finally uses it: the owed label's reason names WHEN
+// the seat was named, and a claimed time lives only in the txn envelopes `client.files()` exposes.
+// Asserting `owed.hidden === false` alone would stay green with the client discarded -- the label
+// would still appear, reading "nik named you time unclaimed". The reason text is the assertion.
+test("opened(name, client) keeps the client: the owed label names a real claimed time", () => {
+  const { page, client, thread, composerHost, mount } = composerPage({ alloc: true });
+  mount();
+  client.replyMarkdown(thread, "@julian what do you think?", "test", T0 + 5);
+  page.opened("notes/insulin", client);
+  page.setComposerThread(thread);
+
+  const owed = composerHost.querySelector<HTMLElement>(".zoom-composer-owed")!;
+  expect(owed.hidden, "the last turn names this seat").toBe(false);
+  expect(owed.textContent).toBe("● waiting on you");
+  expect(owed.title).toBe("nik named you 2026-07-25");
+  expect(owed.title).not.toMatch(/time unclaimed/i);
+});
+
+test("a session with no allocator builds no composer at all, and setComposerThread still cannot throw", () => {
+  const { page, thread, composerHost, mount } = composerPage({ alloc: false });
+  mount();
+  expect(composerHost.children, "no allocator, no composer -- the float's own house answer").toHaveLength(0);
+  expect(() => page.setComposerThread(thread)).not.toThrow();
+});
+
+// A CHROME SETTER IS NOT A COMMIT (Task 5, composer plan) -- and this test IS the cycle, not a
+// count of its symptoms.
+//
+// `main.ts`'s `onCommit` legitimately calls back into this page: `page.setConversation(
+// conversation.label())`, so the crumb keeps agreeing with a conversation a peer just changed.
+// Every setter here repaints. While `repaint()` ended by firing `opts.onCommit`, those two facts
+// were an unbounded cycle:
+//
+//     repaint -> onCommit -> setConversation -> repaint -> onCommit -> ...
+//
+// It blew the stack on EVERY conversation a reader opened (`setComposerThread` -> repaint -> ...),
+// and nothing saw it: the conversation's own DOM was already painted by then, and the RangeError
+// left a click handler as an uncaught page error no assertion reads. The composer is where it
+// stopped being invisible -- `send()` wraps its dispatch in a try/catch, so the overflow arrived as
+// "Could not complete that action -- Maximum call stack size exceeded" and the reply never landed.
+//
+// The `onCommit` below is main.ts's own shape, so a regression does not merely count wrong: it
+// overflows the stack, exactly as production did.
+test("a chrome setter never announces a commit, so main.ts's own onCommit cannot recurse", () => {
+  let built: { setConversation(label: string | null): void } | null = null;
+  let commits = 0;
+  const scene = composerPage({
+    alloc: true,
+    onCommit: () => { commits += 1; built!.setConversation("a passage"); },
+  });
+  built = scene.page;
+  scene.mount();
+
+  // Opening a conversation is a chrome change. Nothing committed, so nothing may be announced.
+  scene.page.setComposerThread(scene.thread);
+  expect(commits, "setComposerThread must not announce a commit").toBe(0);
+  scene.page.setConversation("a passage");
+  expect(commits, "setConversation must not announce a commit").toBe(0);
+
+  // A REAL commit still reaches main.ts, exactly once -- and the call it makes back into this page
+  // does not produce a second.
+  scene.commit()!();
+  expect(commits, "the editor's own commit signal announces exactly one").toBe(1);
 });

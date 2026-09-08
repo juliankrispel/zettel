@@ -29,6 +29,15 @@ export interface ConversationPage {
    * passage for the head, so the crumb gets it for free rather than re-deriving it.
    */
   label(): string | null;
+  /**
+   * After a reply lands, bring the newest turn into view. A no-op with nothing rendered yet.
+   *
+   * The page does not scroll for a sent reply on its own: `renderConversation`'s repaint replaces
+   * the host's children and nothing more, so in a conversation long enough to scroll, the reply
+   * this seat just sent lands below the fold, unseen. `../mount.ts` wires the composer's `onSent`
+   * to this (through `ZoomPageOptions.onReplySent`).
+   */
+  scrollToLast(): void;
 }
 
 export interface ConversationPageOptions {
@@ -108,5 +117,12 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       opts.host.replaceChildren();
     },
     label: () => currentLabel,
+    // `block: "nearest"` rather than `"end"`: a turn already fully in view must not be dragged to
+    // the bottom of the viewport just because a reply landed, which is what a reader on a short
+    // conversation would otherwise see on every send.
+    scrollToLast: () => {
+      const turns = opts.host.querySelectorAll<HTMLElement>(".zoom-turn");
+      turns[turns.length - 1]?.scrollIntoView({ block: "nearest" });
+    },
   };
 };
