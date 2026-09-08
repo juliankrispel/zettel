@@ -113,6 +113,22 @@ test("a run's later turn is marked so the CSS can close the gap", () => {
   expect(turns[1]!.dataset["run"]).toBe("same");
 });
 
+// Spec §5: "A second turn in a run prints no time -- it is the turn's second level." The name
+// rule (every turn names its speaker, amended 2026-09-08) is unaffected -- only the clock is
+// gated on the run boundary.
+test("a run's later turn prints no time; the run's first turn still does", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([
+    turn("nik", "a"),
+    turn("nik", "b", { startsRun: false, showName: false }),
+  ]));
+  const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+  expect(turns[0]!.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
+  expect(turns[1]!.querySelector(".zoom-turn-time")).toBeNull();
+  // The name still prints on the continuation turn -- only the time is gated on the run.
+  expect(turns[1]!.querySelector(".zoom-turn-name")!.textContent).toBe("nik");
+});
+
 // Marks and mention chips come from `blocksToHtml`, which is already gated in its own package.
 // This asserts it is REACHED, not that it is correct.
 test("inline marks in a turn survive to the DOM", () => {

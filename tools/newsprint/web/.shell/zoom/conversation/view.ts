@@ -98,10 +98,16 @@ const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
   }
   article.append(body);
 
-  const time = doc.createElement("span");
-  time.className = "zoom-turn-time";
-  time.textContent = shortTime(turn.time);
-  article.append(time);
+  // Spec §5: "A second turn in a run prints no time -- it is the turn's second level." The name
+  // rule above prints on every turn regardless (2026-09-08 amendment); the run boundary still
+  // governs the clock, which is why this is gated on `startsRun` and the name element above is
+  // not.
+  if (turn.startsRun) {
+    const time = doc.createElement("span");
+    time.className = "zoom-turn-time";
+    time.textContent = shortTime(turn.time);
+    article.append(time);
+  }
 
   return article;
 };
