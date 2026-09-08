@@ -1,16 +1,17 @@
 // The conversation view: a passage as head, and the turns said about it. Spec §5, board 1PH-0
 // (numbers) and 1VN-0 (the disc/name precedent, run spacing).
 //
-// Three dresses, one hue -- exactly `discKindFor` in ../topbar.ts, reused here at 20px instead
-// of 22px (this file has its own gutter, so it re-derives the kind rather than importing the
-// sidebar's disc-building code, which is sized for its own 22px chrome).
+// Three dresses, one hue -- `discKindFor` (../topbar.ts) is the one rule for that, shared here
+// rather than re-derived: it's a pure (seat, self) -> kind function with no coupling to pixel
+// size, and both surfaces already emit the identical `zoom-disc-${kind}` class. This file's
+// discs render at 20px, the sidebar's at 22px, but that's a CSS fact, not a logic fact.
 //
 // A name prints once per speaker, on FIRST APPEARANCE -- not once per run. `Turn.showName`
 // already encodes that (turns.ts); this file only obeys it.
 
 import { blocksToHtml } from "@zettel/marginalia";
 import { initialOf } from "../../../mention-menu.ts";
-import { agentShaped } from "../../../attribution.ts";
+import { discKindFor } from "../topbar.ts";
 import { shortTime } from "./times.ts";
 import type { Turn } from "./turns.ts";
 
@@ -19,12 +20,6 @@ export interface ConversationModel {
   readonly turns: readonly Turn[];
   readonly self: string;
 }
-
-type DiscKind = "you" | "staff" | "person";
-
-// Same rule as topbar.ts's `discKindFor`: you first, then whether the seat is namespaced.
-const discKindFor = (author: string, self: string): DiscKind =>
-  author === self ? "you" : agentShaped(author) ? "staff" : "person";
 
 const buildHead = (doc: Document, context: ConversationModel["context"]): HTMLElement => {
   const head = doc.createElement("div");
@@ -47,6 +42,8 @@ const buildDisc = (doc: Document, author: string, self: string): HTMLElement => 
   disc.textContent = initialOf(author);
   // The seat is the disc's second level -- the initial alone names nobody.
   disc.title = author;
+  // Same treatment as topbar.ts:118 -- a `title` on a `<span>` gives a screen reader nothing.
+  disc.setAttribute("aria-label", kind === "you" ? `You, ${author}` : author);
   return disc;
 };
 

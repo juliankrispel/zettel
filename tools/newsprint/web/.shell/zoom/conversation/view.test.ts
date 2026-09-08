@@ -20,6 +20,7 @@ test("the head shows the passage washed, and its context dimmed around it", () =
   expect(head.querySelector(".zoom-convo-passage")!.textContent).toBe("strongly inhibited");
   expect(head.textContent).toContain("Glucose production by the liver is");
   expect(head.textContent).toContain("in the blood.");
+  expect(host.querySelector(".zoom-convo-rule")).not.toBeNull();
 });
 
 test("a turn renders its text, its speaker and its time", () => {
