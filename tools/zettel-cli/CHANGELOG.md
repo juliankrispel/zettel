@@ -12,7 +12,7 @@ now does what its help already said — visible bug fixes included. When in doub
 
 ## 0.89.2
 
-Five more fixes to the reading page's conversation level (`?view=zoom`), closing the known-gap
+Six more fixes to the reading page's conversation level (`?view=zoom`), closing the known-gap
 list the 0.89.1 slice shipped deliberately with. All found by opening the page, same as before —
 nothing here changes a CLI verb, a flag, or any output a script reads.
 
@@ -30,6 +30,13 @@ nothing here changes a CLI verb, a flag, or any output a script reads.
   handle's format to the attribution index's key; nothing asserted this actually worked outside a
   fixture that skipped the bridge entirely. A new unit gate and a new browser assertion both fail
   if the bridge regresses.
+- **A run that carries over midnight prints the time again.** The two rules above collide on one
+  turn — a speaker's run continuing into a new day is both "a second turn in a run" (no time) and
+  "the first turn of a day" (a day rule above it). Spec §5 states both and does not say which
+  wins. Ruled: the day boundary wins, because suppressing the clock is only ever a redundancy
+  saving, and a day rule is precisely the announcement that the redundancy is gone. A turn printed
+  under "Monday 7 September" that declines to say when it happened is the worst place on the page
+  to omit a time.
 - **The dead `.zoom-turn-replies` CSS rule is gone.** Nothing constructed the class — the reply
   count it was dressed for is unbuilt (Level 3, spec §10) — so it is deleted rather than kept as
   pre-dressing for a door that does not exist yet.

@@ -110,7 +110,15 @@ const buildTurn = (doc: Document, turn: Turn, self: string): HTMLElement => {
   // rule above prints on every turn regardless (2026-09-08 amendment); the run boundary still
   // governs the clock, which is why this is gated on `startsRun` and the name element above is
   // not.
-  if (turn.startsRun) {
+  //
+  // `|| dayLabel !== undefined` is a RULING (2026-09-08), not a reading: §5 states the run rule
+  // and the day rule as separate bullets and never says which wins when one turn is both -- a
+  // speaker's run carrying over midnight. Suppression is a redundancy saving, justified because a
+  // continuation sits directly beneath its predecessor. A day rule destroys that redundancy: it
+  // announces that time has passed, and a turn printed under "Monday 7 September" with no clock is
+  // the one place on this page a reader most needs one. So the day boundary wins. Reverting this
+  // is one clause if Julian rules otherwise.
+  if (turn.startsRun || turn.dayLabel !== undefined) {
     const time = doc.createElement("span");
     time.className = "zoom-turn-time";
     time.textContent = shortTime(turn.time);

@@ -159,6 +159,38 @@ test("a mention chip in a turn's body renders in the page's one hue, not its per
   expect((mention as HTMLElement).style.color).toBe("");
 });
 
+// RULING, 2026-09-08 (controller): spec §5 states two rules that collide on one turn, and says
+// nothing about the collision. "A second turn in a run prints no time" suppresses the clock as
+// redundant -- a continuation sits right under its predecessor, so the time adds nothing. "Day
+// rules between days" announces that a day has passed. When one turn is BOTH (a speaker's run
+// carries over midnight), suppression is no longer a redundancy saving: it puts a turn directly
+// beneath a rule reading "Monday 7 September" that declines to say when it happened, which is the
+// one place on the page a reader most needs the clock. The day boundary destroys the redundancy
+// the run rule was trading on, so it wins. Cost if this ruling is wrong: one line, reverted.
+test("a run continuation that opens a new day still prints its time", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([
+    turn("nik", "Late last night."),
+    turn("nik", "And again this morning.", { startsRun: false, dayLabel: "Today" }),
+  ]));
+  const turns = host.querySelectorAll(".zoom-turn");
+  expect(turns).toHaveLength(2);
+  // The plain continuation rule still holds for a turn INSIDE a day...
+  renderConversation(host, model([
+    turn("nik", "One."),
+    turn("nik", "Two.", { startsRun: false }),
+  ]));
+  expect(host.querySelectorAll(".zoom-turn")[1]!.querySelector(".zoom-turn-time")).toBeNull();
+  // ...and is overridden exactly when a day rule lands on the same turn.
+  renderConversation(host, model([
+    turn("nik", "Late last night."),
+    turn("nik", "And again this morning.", { startsRun: false, dayLabel: "Today" }),
+  ]));
+  const second = host.querySelectorAll(".zoom-turn")[1]!;
+  expect(second.querySelector(".zoom-turn-time")).not.toBeNull();
+  expect(second.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
+});
+
 test("a retracted turn says so instead of showing its text", () => {
   const host = document.createElement("div");
   const t = turn("nik", "secret");
