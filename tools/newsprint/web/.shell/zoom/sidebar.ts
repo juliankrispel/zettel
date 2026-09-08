@@ -22,7 +22,6 @@ import { discKindFor } from "./topbar.ts";
 import { fetchDocuments } from "../../documents.ts";
 import { fetchShelfState } from "../../shelf-state.ts";
 import { contentsEntries } from "../../table-of-contents.ts";
-import { installThemeControl } from "../../theme.ts";
 import { initialOf } from "../../mention-menu.ts";
 
 export interface Sidebar {
@@ -76,19 +75,27 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   const tablist = el("div", "zoom-sidebar-tabs");
   tablist.setAttribute("role", "tablist");
 
+  // ONE BODY, ONE PANEL. Both tabs `aria-controls` the same `.zoom-sidebar-body` -- the module
+  // comment above explains why there is exactly one body element rather than two panels toggled
+  // by visibility, and that is exactly what a screen reader needs told: `role="tab"` with no
+  // `aria-controls` names a control that controls nothing a reader can find.
+  const body = el("div", "zoom-sidebar-body");
+  body.id = "zoom-sidebar-body";
+  body.setAttribute("role", "tabpanel");
+
   const docsTab = el("button", "zoom-sidebar-tab");
   docsTab.type = "button";
   docsTab.setAttribute("role", "tab");
+  docsTab.setAttribute("aria-controls", body.id);
   docsTab.textContent = "Documents";
 
   const outlineTab = el("button", "zoom-sidebar-tab");
   outlineTab.type = "button";
   outlineTab.setAttribute("role", "tab");
+  outlineTab.setAttribute("aria-controls", body.id);
   outlineTab.textContent = "Outline";
 
   tablist.append(docsTab, outlineTab);
-
-  const body = el("div", "zoom-sidebar-body");
 
   const applyTabSelection = (): void => {
     docsTab.setAttribute("aria-selected", tab === "documents" ? "true" : "false");
@@ -99,14 +106,17 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
 
   const foot = el("footer", "zoom-sidebar-foot");
 
-  // ADOPTED, NOT CREATED. `bootShell` mounts the real theme controller into the page's own
-  // #theme-control-host (boot.ts:224) with a non-null assertion, so that element must keep
-  // existing and must stay unique -- creating a second one here would leave two elements
-  // sharing one id and two live controllers both driving `newsprint:theme`. `append()` MOVES a
-  // node rather than copying it, so relocating it into the foot keeps the controller bootShell
-  // already installed working from its new home. The `??` fallback only fires when the page
-  // never had one -- this module's own unit test builds its DOM without it, and adoption must
-  // degrade to creation there rather than throwing.
+  // ADOPTED, CONTROLLER INCLUDED -- NOT JUST THE NODE. `bootShell` mounts the real theme
+  // controller into the page's own #theme-control-host with a non-null assertion (boot.ts:224-226)
+  // -- LATER than this module runs (main.ts:79 constructs the sidebar before main.ts:100 calls
+  // `bootShell`), which is the whole point of adopting rather than re-installing: this module must
+  // not call `installThemeControl` itself, or the element ends up with two live controllers, two
+  // `matchMedia` listeners, and one of them permanently stale. `append()` MOVES the node rather
+  // than copying it, so relocating it into the foot costs nothing and boot's controller (installed
+  // moments later, against the very node now sitting in this foot) is the only one that ever
+  // exists. The `??` fallback only fires when the page never had one -- this module's own unit
+  // test builds its DOM without it, and adoption must degrade to creation there rather than
+  // throwing; no controller is installed against that fallback node either.
   const themeHost = doc.getElementById("theme-control-host") ?? el("div");
   themeHost.id = "theme-control-host";
 
@@ -122,18 +132,16 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
   seatEl.append(disc, seatName);
 
   const staff = el("a", "zoom-staff");
-  staff.setAttribute("href", "./staff.html");
+  // ONE LEVEL UP, NOT SIBLING. This page is served at `/<record>/zoom/`, so a bare `./staff.html`
+  // resolves to `/<record>/zoom/staff.html` -- a 404, confirmed against the live server (200 at
+  // `/<record>/staff.html`, 404 at `/<record>/zoom/staff.html`). `../staff.html` is what actually
+  // reaches the door this page's own record serves.
+  staff.setAttribute("href", "../staff.html");
   staff.textContent = "Staff";
 
   foot.append(themeHost, seatEl, staff);
 
   host.replaceChildren(tablist, body, foot);
-
-  // GUARDED THE WAY boot.ts:224 ALREADY GUARDS IT. jsdom (this test's own environment, and any
-  // environment without a real browser) has no `matchMedia`, and `installThemeControl` calls it
-  // unconditionally when no `media` override is given -- so a page or a test that got here
-  // without one must not call it at all rather than pass a fake and paper over the absence.
-  const theme = typeof win.matchMedia === "function" ? installThemeControl(themeHost, { win }) : null;
 
   // -- Toggle --------------------------------------------------------------------------------
 
@@ -215,7 +223,9 @@ export const mountSidebar = (opts: MountSidebarOptions): Sidebar => {
       toggleButton.removeEventListener("click", onToggle);
       docsTab.removeEventListener("click", onDocsTab);
       outlineTab.removeEventListener("click", onOutlineTab);
-      theme?.destroy();
+      // NO theme?.destroy() HERE. This module never installs a controller of its own (see the
+      // ADOPTED comment above) -- boot's is the only one, and boot owns its lifecycle, not a
+      // sidebar that merely borrowed its node for layout.
       host.replaceChildren();
     },
   };

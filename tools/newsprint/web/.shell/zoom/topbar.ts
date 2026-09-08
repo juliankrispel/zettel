@@ -45,9 +45,6 @@ export interface TopBarOptions {
   /** Activating the state dot zooms to the first thing it counts. */
   readonly openOwed: (thread: string) => void;
   readonly followLibrary: (event: MouseEvent) => void;
-  /** The `☰` button's click. `topbar.ts` owns the one `#zoom-nav-toggle` in the page (Task 5) --
-   * this is its only wiring; what activating it does belongs to whoever mounts the sidebar. */
-  readonly onToggleNav: () => void;
 }
 
 export const mountTopBar = (opts: TopBarOptions): TopBar => {
@@ -60,6 +57,12 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   };
 
   const crumb = el("nav", "zoom-crumb");
+  // `topbar.ts` OWNS THE ELEMENT, NOT THE CLICK. `#zoom-nav-toggle` is created here (the crumb's
+  // first child) because the sidebar needs a real node to bind its own listener to before it can
+  // mount (mount.ts constructs the top bar first for exactly that reason) -- but the click itself,
+  // its label, and its `aria-expanded` bookkeeping all belong to `sidebar.ts`, which attaches its
+  // own listener to this exact button. A second listener here (there used to be one, wired to a
+  // no-op) bought nothing and cost a round of review to notice it was disarmed.
   const navToggle = el("button", "zoom-nav-toggle");
   navToggle.id = "zoom-nav-toggle";
   navToggle.type = "button";
@@ -88,10 +91,8 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
   let owedTarget: string | null = null;
   const onDot = (): void => { if (owedTarget !== null) opts.openOwed(owedTarget); };
   const onLibrary = (event: MouseEvent): void => opts.followLibrary(event);
-  const onNavToggle = (): void => opts.onToggleNav();
   dot.addEventListener("click", onDot);
   library.addEventListener("click", onLibrary);
-  navToggle.addEventListener("click", onNavToggle);
 
   return {
     render: (model) => {
@@ -123,7 +124,9 @@ export const mountTopBar = (opts: TopBarOptions): TopBar => {
     destroy: () => {
       dot.removeEventListener("click", onDot);
       library.removeEventListener("click", onLibrary);
-      navToggle.removeEventListener("click", onNavToggle);
+      // `host.replaceChildren()` clears `navToggle` out of the DOM too -- mount.ts's own destroy
+      // order (sidebar first, then this) is load-bearing precisely because of this line; see the
+      // comment there.
       host.replaceChildren();
     },
   };

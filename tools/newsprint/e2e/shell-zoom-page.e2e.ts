@@ -310,7 +310,7 @@ test("the theme control in the sidebar foot flips the color scheme, and the choi
     await expect(page.locator("#zoom-sidebar")).toBeVisible();
 
     const before = await page.evaluate(() => document.documentElement.dataset["colorScheme"]);
-    // Adopted into the foot, not recreated: `#theme-control-host` moved wholesale (mount.ts:110).
+    // Adopted into the foot, not recreated: `#theme-control-host` moved wholesale (sidebar.ts:112).
     const toggle = page.locator("#zoom-sidebar [data-theme-toggle]");
     await expect(toggle).toBeVisible();
     // The cycle is system -> light -> dark -> system; at most two clicks are needed to leave

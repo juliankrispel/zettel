@@ -77,8 +77,18 @@ groups", and this does not revive them. `shelf-state.ts` is reused for its *coun
 
 ### Outline
 
-The current record's headings, from `contentsEntries(editorHost)`: heading text at its nesting,
-and the current section marked by **weight**. That is all of it.
+The current record's headings, from `contentsEntries(editorHost)`: heading text at its nesting.
+That is all of it.
+
+**The current section is not marked in this slice.** `sectionOf(editorHost, handle)` locates the
+section a *thread's anchor* falls inside (main.ts's own pane header already reuses it that way)
+and returns `{ordinal?, title}`, not the entry `key` `renderOutline`'s `current` parameter
+compares against — and at Level 0 there is no open thread handle to feed it in the first place;
+the zoom shell hides the editor entirely at every level above it. Wiring an actual "where am I"
+mark would mean a real scrollspy (a listener plus a live "which heading is on screen" derivation),
+not a one-line reuse of `sectionOf`, so it is left for a slice that designs it rather than forced
+in here. `renderOutline` still takes and gates a `current` parameter (currently always `null`) so
+that slice is a wiring change, not a new one.
 
 **No owed dots per heading, and this is a ruling, not an omission.** A dot per section is the
 minimap's owed tick returning under the Outline's name — debt located by position. Debt already
@@ -98,8 +108,11 @@ and the shelf's unit, and it is how you find debt in a record you are *not* read
   and cannot be seen.
 - The **seat**, as the same 22px `--paper-soft` disc with a hairline that the top bar already
   uses for "you", plus the seat name.
-- **Staff**, linking to `./staff.html` — verified to exist and to serve at `/<record>/staff.html`
-  (200), so the door is real rather than aspirational.
+- **Staff**, linking to `../staff.html` — this page is served at `/<record>/zoom/`, so the link
+  must climb one level to land on `/<record>/staff.html` rather than `/<record>/zoom/staff.html`.
+  Verified against the live server at the URL this page actually resolves the link to: `200` at
+  `/<record>/staff.html`, `404` at `/<record>/zoom/staff.html` (the classic page's own base URL is
+  a different door and was not what this sentence originally measured).
 
 **New document is deliberately absent.** The creation endpoint exists
 (`POST /.well-known/zettel/records`, which `links.ts` already uses to birth a record from a
@@ -170,7 +183,7 @@ dress, because these views predate the token registry.
 |---|---|---|
 | `documents.ts` | 413 | `fetchDocuments`, `currentDocumentName` — view-free. Its `ShelfDocument` has **no `title`** (`.shell/shelf.ts` declares a different one that does), though the wire sends it; consumers take the structural shape instead |
 | `shelf-state.ts` | 164 | per-record owed counts — view-free; `stateSentence` NOT used |
-| `table-of-contents.ts` | 178 | `contentsEntries`, `sectionOf` |
+| `table-of-contents.ts` | 178 | `contentsEntries` (`sectionOf` is not reused -- see §3) |
 | `theme.ts` | 119 | `installThemeControl`, verbatim |
 
 | Not taken | | |

@@ -129,9 +129,13 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 .zoom-outline-row[data-level="2"] { padding-left: 28px; }
 .zoom-outline-row[data-level="3"] { padding-left: 40px; }
 
+/* Spec §3: the current record and the current section are marked by WEIGHT, not a second hue --
+   `color` alone here was the same ink every other row already carries at rest, so nothing marked
+   it at all. */
 .zoom-doc-row[aria-current="page"],
 .zoom-outline-row[aria-current="true"] {
   color: var(--ink);
+  font-weight: 600;
 }
 
 /* The owed dot: --obligation, not --identity -- same dress law as the top bar's state dot. */

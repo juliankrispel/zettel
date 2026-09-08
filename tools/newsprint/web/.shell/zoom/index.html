@@ -36,7 +36,7 @@
   <body>
     <!--
       THE SIDEBAR. Furniture, not a level (Task 5) -- collapsible navigation beside the frame
-      rather than a document region. `main.ts` mounts it once, through `mountSidebar`; it outlives
+      rather than a document region. `mount.ts` mounts it once, through `mountSidebar`; it outlives
       any record swap. Sibling to `#zoom-frame`, not inside it, so its own `position: fixed` is
       never subject to the frame's `margin-left` shift.
     -->
@@ -107,7 +107,7 @@
         <button id="birth-receipt-dismiss" type="button">Dismiss</button>
       </div>
 
-      <!-- boot.ts:212-214 — installThemeControl derefs host.ownerDocument immediately. -->
+      <!-- boot.ts:224-226 — installThemeControl derefs host.ownerDocument immediately. -->
       <div id="theme-control-host"></div>
       <!-- boot.ts:216-218 — unconditional addEventListener. -->
       <button id="region-skip" type="button">Skip to region</button>

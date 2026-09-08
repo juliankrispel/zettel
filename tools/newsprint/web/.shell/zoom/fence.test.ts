@@ -24,14 +24,56 @@ const ENTRY = resolve(HERE, "main.ts");
 /** Relative specifiers only -- a bare `@zettel/*` package is not part of this surface's graph. */
 const IMPORTS = /(?:^|\n)\s*(?:import|export)[\s\S]*?from\s*["'](\.[^"']+)["']|(?:^|\n)\s*import\s*["'](\.[^"']+)["']/g;
 
+/**
+ * Strip block and line comments before the walk sees the source. THE WALK USED TO BE THE ONE
+ * PLACE IN THIS FILE THAT DIDN'T -- the three tests below that grep source for a forbidden name
+ * all strip first, and for good reason: `IMPORTS`'s `from\s*["'](\.[^"']+)["']` is lazy but still
+ * greedy enough that a `from "…"`-shaped comment sitting above a real import consumes the match
+ * and the real edge is silently dropped, never walked, never checked against FORBIDDEN. A fence
+ * that can be talked past by a code comment is not a fence.
+ */
+const stripComments = (source: string): string => source
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+/**
+ * The suffixes esbuild's default `resolveExtensions` tries, in order, for a specifier that
+ * carries no extension of its own. `""` first, because this repo writes the extension explicitly
+ * almost everywhere and a specifier that already resolves must not be rewritten.
+ */
+const CANDIDATE_SUFFIXES = ["", ".ts", ".tsx", ".js", "/index.ts"];
+
+const readableOrNull = (path: string): string | null => {
+  try {
+    readFileSync(path, "utf8");
+    return path;
+  } catch {
+    return null;
+  }
+};
+
 const edgesFrom = (file: string): string[] => {
-  const source = readFileSync(file, "utf8");
+  const source = stripComments(readFileSync(file, "utf8"));
   const out: string[] = [];
   for (const match of source.matchAll(IMPORTS)) {
     const spec = match[1] ?? match[2];
     if (spec === undefined) continue;
-    // `.tsx`/`.ts`/`.js` are written explicitly in this repo, so the specifier resolves as-is.
-    out.push(resolve(dirname(file), spec));
+    const base = resolve(dirname(file), spec);
+    const resolved = CANDIDATE_SUFFIXES
+      .map((suffix) => `${base}${suffix}`)
+      .reduce<string | null>((found, candidate) => found ?? readableOrNull(candidate), null);
+    if (resolved === null) {
+      // FAILS THE TEST, NOT SKIPS THE EDGE. An extensionless specifier like `from "../margin"` is
+      // exactly this shape: it resolves fine through esbuild's own default extensions, so the real
+      // bundle would still pull in whatever it names -- a walk that quietly `continue`d past it
+      // (the old behaviour) would let the whole margin module graph bundle into the zoom page
+      // without a single one of the tests below ever seeing the edge.
+      throw new Error(
+        `${relative(WEB, file)} imports ${JSON.stringify(spec)}, which resolves to no real file `
+        + `(tried ${CANDIDATE_SUFFIXES.map((suffix) => relative(WEB, `${base}${suffix}`)).join(", ")})`,
+      );
+    }
+    out.push(resolved);
   }
   return out;
 };
@@ -52,12 +94,9 @@ const graph = (): Map<string, string[]> => {
   const queue = [ENTRY];
   while (queue.length > 0) {
     const file = queue.shift()!;
+    // `edgesFrom` only ever returns a specifier it has already confirmed reads as a real file (or
+    // throws instead of handing back a dangling one), so there is nothing left to catch here.
     for (const next of edgesFrom(file)) {
-      try {
-        readFileSync(next, "utf8");
-      } catch {
-        continue; // a .css or .js side-effect import that is not a module we walk
-      }
       const via = relative(WEB, file);
       const known = parents.get(next);
       if (known === undefined) parents.set(next, [via]);

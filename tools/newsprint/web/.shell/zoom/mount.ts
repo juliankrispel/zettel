@@ -42,7 +42,7 @@ export const withZoomPage = (
   opts: ZoomPageOptions,
 ): ZoomPage => {
   // Derived from the topbar host's own document rather than added to ZoomPageOptions -- the page
-  // (main.ts) already builds `#zoom-sidebar` as static markup and `#zoom-nav-toggle` is painted
+  // (index.html) already builds `#zoom-sidebar` as static markup and `#zoom-nav-toggle` is painted
   // by mountTopBar below, before either lookup below runs, so there is nothing here that a caller
   // needs to hand in.
   const pageDoc = opts.topbarHost.ownerDocument;
@@ -54,8 +54,6 @@ export const withZoomPage = (
     host: opts.topbarHost,
     openOwed: (thread) => opts.go({ kind: "conversation", handle: thread }),
     followLibrary: () => { /* a plain link to the shelf route until Z4 */ },
-    onToggleNav: () => { /* sidebar.ts's own listener on this exact button already toggles it --
-      see the comment on `toggle` below. */ },
   });
 
   // MOUNTED ONCE, NOT PER EDITOR MOUNT. The sidebar outlives a record swap -- `setRecord` and
@@ -64,9 +62,9 @@ export const withZoomPage = (
     host: pageDoc.getElementById("zoom-sidebar")!,
     // The exact node mountTopBar just created: mountSidebar attaches its OWN click listener to
     // whatever button it is given (sidebar.ts:146-147, committed, not re-implemented here) and
-    // does the full open/close + aria-expanded/aria-label bookkeeping itself. That is why
-    // `onToggleNav` above is a no-op rather than also calling `sidebar.toggle()` -- both listeners
-    // would fire on the one click and cancel each other out (open -> close -> back to open).
+    // does the full open/close + aria-expanded/aria-label bookkeeping itself. `topbar.ts` no
+    // longer wires a click here at all (I4, final review) -- there is exactly one owner of this
+    // button's click, this one, so nothing to cancel out and nothing else to keep in sync.
     toggle: opts.topbarHost.querySelector<HTMLButtonElement>("#zoom-nav-toggle")!,
     seat: opts.seat,
     origin: win.location.origin,
@@ -175,6 +173,11 @@ export const withZoomPage = (
     closed: () => { editor = null; host = null; sidebar.setRecord(null); },
     destroy: () => {
       navObserver.disconnect();
+      // ORDER IS LOAD-BEARING: sidebar BEFORE topbar. `sidebar.destroy()` removes its click
+      // listener from `#zoom-nav-toggle` -- a node topbar created and owns -- and `topbar.destroy()`
+      // tears its whole host down with `host.replaceChildren()`. Sidebar must get its own teardown
+      // done against that node before topbar clears it out from under it; reversing this pairs a
+      // node topbar has already discarded with a destroy that still expects to find it.
       sidebar.destroy();
       foot.destroy();
       topbar.destroy();

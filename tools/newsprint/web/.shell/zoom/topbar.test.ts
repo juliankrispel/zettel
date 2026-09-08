@@ -23,15 +23,13 @@ const setup = () => {
   const host = document.createElement("header");
   document.body.append(host);
   const opened: string[] = [];
-  const toggled: number[] = [];
   const bar = mountTopBar({
     host,
     openOwed: (thread) => opened.push(thread),
     followLibrary: () => {},
-    onToggleNav: () => { toggled.push(1); },
   });
   bars.push(bar);
-  return { host, bar, opened, toggled };
+  return { host, bar, opened };
 };
 
 test("the crumb is Library › Title", () => {
@@ -141,17 +139,18 @@ test("the float shows only for a real selection in an editable, settled editor",
   expect(floatShouldShow({ ...ok, measurable: false }), "the passage is not on screen").toBe(false);
 });
 
-// Task 5: topbar.ts owns the one `#zoom-nav-toggle` in the page; this is its whole contract --
-// what activating it does belongs to whoever mounts the sidebar.
-test("the nav toggle is the crumb's first child and wires its click to onToggleNav", () => {
-  const { host, bar, toggled } = setup();
+// I4 (final review). `topbar.ts` owns only the ELEMENT now -- `#zoom-nav-toggle` is the crumb's
+// first child, a real button -- and wires no click of its own to it: `sidebar.ts` binds the one
+// listener that opens and closes the sidebar (sidebar.test.ts covers that behaviour against the
+// real button). A second, no-op listener here used to exist and bought nothing but a round of
+// review to notice it was disarmed.
+test("the nav toggle is the crumb's first child, and topbar wires no click of its own to it", () => {
+  const { host, bar } = setup();
   bar.render(model());
   const toggle = host.querySelector<HTMLButtonElement>("#zoom-nav-toggle")!;
   expect(toggle.parentElement).toBe(host.querySelector(".zoom-crumb"));
   expect(toggle.parentElement!.firstElementChild).toBe(toggle);
   expect(toggle.type).toBe("button");
-  toggle.click();
-  expect(toggled).toEqual([1]);
 });
 
 test("the top bar leaves nothing behind when destroyed", () => {

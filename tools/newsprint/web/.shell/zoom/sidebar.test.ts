@@ -13,9 +13,14 @@ const setup = (over: Record<string, unknown> = {}) => {
   // editor-produced heading always carries both (packages/view-dom/src/render.ts:52), so this
   // fixture now matches production shape rather than the id-only markup the brief's Step 1 gave.
   document.body.innerHTML = `<button id="t"></button><aside id="s"></aside><div id="editor"><h1 id="h1" data-z="h1">The Margin</h1></div>`;
+  // A BARE ARRAY, NOT `{docs: [...]}`. `fetchDocuments` (documents.ts) requires the raw JSON body
+  // to be a plain array -- the butler's own `GET /` shape -- and returns `{docs: [], error}` for
+  // anything else, `mount.test.ts`'s own mock gets this right and says so in its comment. This
+  // file's old envelope shape made `fetchDocuments` reject every response here, so every test in
+  // this file rendered zero document rows without a single assertion catching it.
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify({ docs: [{ name: "margin", path: "/r/margin.zettel", root: "/r" }] }), { status: 200 });
+    if (url.endsWith("/")) return new Response(JSON.stringify([{ name: "margin", path: "/r/margin.zettel", root: "/r" }]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch;
   const opened: string[] = [];
@@ -62,6 +67,18 @@ test("both tabs exist, Documents is selected first, and switching is remembered"
   expect(localStorage.getItem("newsprint:sidebar-tab")).toBe("outline");
 });
 
+// MINOR (final review). `role="tab"` with no `aria-controls` names a control a screen reader
+// cannot find the target of. There is exactly one panel (the module comment explains why: one
+// `.zoom-sidebar-body`, repainted, not two toggled by visibility), so both tabs point at it.
+test("both tabs control the one tabpanel", () => {
+  const { host } = setup();
+  const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const panel = host.querySelector(".zoom-sidebar-body")!;
+  expect(panel.getAttribute("role")).toBe("tabpanel");
+  expect(panel.id).not.toBe("");
+  for (const tab of tabs) expect(tab.getAttribute("aria-controls")).toBe(panel.id);
+});
+
 // THE MERGE GATE. The sidebar is furniture: it binds no Escape handler and must not join the
 // float/router handshake. A third participant would break that the same silent way the listener
 // -order bug did in Z1.
@@ -106,11 +123,41 @@ test("the foot carries the theme control, the seat and Staff", async () => {
   expect(host.querySelector("#theme-control-host")).not.toBeNull();
   expect(host.querySelector(".zoom-seat")!.textContent).toContain("julian");
   const staff = host.querySelector<HTMLAnchorElement>(".zoom-staff")!;
-  expect(staff.getAttribute("href")).toBe("./staff.html");
+  expect(staff.getAttribute("href")).toBe("../staff.html");
+  // THE RESOLVED URL, NOT THE ATTRIBUTE. This page is served at `/<record>/zoom/`, so the
+  // attribute alone cannot tell a `./staff.html` (which 404s there) from a `../staff.html` (which
+  // reaches the real door) -- only resolving it against the page's own URL can.
+  expect(new URL(staff.getAttribute("href")!, "https://x.test/r/zoom/").pathname).toBe("/r/staff.html");
 });
 
-test("no New document door — the new shell fences that control out", () => {
+// FINDING I1 (final review). `bootShell` installs the real controller into this exact node,
+// LATER (main.ts:79 constructs the sidebar before main.ts:100 calls `bootShell`) -- so this
+// module must adopt the node without ever painting it itself. `installThemeControl`'s own
+// `paint()` renders a `[data-theme-toggle]` button into its host on install
+// (theme.ts/theme-view.tsx); an untouched host stays completely empty. Proven against the
+// fallback (freshly created) host, since this fixture has no pre-existing page host to adopt --
+// the same absence-of-a-second-installer holds either way, because the module calls
+// `installThemeControl` at exactly one place in its source (none, now) rather than conditionally.
+test("mounts no theme controller of its own", () => {
   const { host } = setup();
+  const themeHost = host.querySelector("#theme-control-host")!;
+  expect(themeHost).not.toBeNull();
+  expect(themeHost.childElementCount).toBe(0);
+  expect(host.querySelector("[data-theme-toggle]")).toBeNull();
+});
+
+// FINDING I3 (final review). Documents renders from a REAL response, not the empty list the old
+// (wrong-shaped) mock silently produced -- an empty pane proves nothing about whether a "New
+// document" door is absent from it. `flush` below drains the two-fetch `Promise.all` inside
+// `paintDocuments` before either assertion runs.
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("Documents renders a row for a real document, and no New document door beside it", async () => {
+  const { host } = setup();
+  await flush();
+  const rows = [...host.querySelectorAll<HTMLElement>(".zoom-doc-row")];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.textContent).toBe("margin");
   expect(host.textContent).not.toMatch(/new document/i);
   expect(host.querySelector("#new-document")).toBeNull();
 });
@@ -131,7 +178,7 @@ test("adopts the page's existing theme-control-host rather than creating a secon
   document.body.innerHTML = `<button id="t"></button><aside id="s"></aside><div id="theme-control-host"></div>`;
   const net = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/")) return new Response(JSON.stringify({ docs: [] }), { status: 200 });
+    if (url.endsWith("/")) return new Response(JSON.stringify([]), { status: 200 });
     return new Response(JSON.stringify({ states: [] }), { status: 200 });
   }) as unknown as typeof fetch;
   const bar = mountSidebar({
