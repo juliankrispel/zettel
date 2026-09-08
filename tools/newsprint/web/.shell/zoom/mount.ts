@@ -7,6 +7,7 @@
 // with it. Doing it this way also means a record swap re-binds automatically -- boot destroys the
 // old editor and mounts a new one, and each carries its own page chrome.
 
+import type { Client } from "@zettel/collaboration";
 import type { Editor } from "@zettel/editor";
 import type { Doc } from "@zettel/model";
 import type { EditorMount, EditorMountCallbacks } from "../../editor-mount-contract.ts";
@@ -32,7 +33,15 @@ export interface ZoomPageOptions {
 export interface ZoomPage {
   readonly mount: CreateEditorMount;
   setPresence(seats: readonly PresenceSeat[]): void;
-  opened(name: string): void;
+  /**
+   * WIDENED FOR THE CONVERSATION LEVEL (Task 4). `bootShell`'s `onRecordMounted` hands back both
+   * the record name and its `Client`; `main.ts` needs the client to build the `doc`/`files`
+   * closures `mountConversationPage` reads from (`client.doc`, `client.files()`) -- txn files are
+   * not reachable any other way at that call site. This page's own chrome (topbar/sidebar/foot)
+   * has no use for the client itself; it is carried through purely so the call site can pass it
+   * without an excess-argument error.
+   */
+  opened(name: string, client: Client): void;
   closed(): void;
   destroy(): void;
 }
@@ -169,7 +178,7 @@ export const withZoomPage = (
   return {
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
-    opened: (record) => { name = record; sidebar.setRecord(record); repaint(); },
+    opened: (record, _client) => { name = record; sidebar.setRecord(record); repaint(); },
     closed: () => { editor = null; host = null; sidebar.setRecord(null); },
     destroy: () => {
       navObserver.disconnect();

@@ -7,10 +7,12 @@
 // rather than a surface -- nothing mounts. `minimap.ts` is untouched precisely because it pulls
 // the whole margin in through `openMarginThreads`.
 
+import type { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { createEditorMount } from "../../editor-mount.ts";
 import type { PresenceSeat } from "../../record-tools.tsx";
 import { bootShell } from "../boot.ts";
+import { mountConversationPage } from "./conversation/mount.ts";
 import { withZoomPage } from "./mount.ts";
 import { createLevelRouter, type Level } from "./levels.ts";
 
@@ -32,20 +34,61 @@ const pageHost = document.getElementById("zoom-page")!;
 const seat = new URL(location.href).searchParams.get("as")?.trim() ?? "";
 
 /**
- * ARRIVES IN Z2. Levels 1-3 render their crumb and this sentence, so the router is exercisable
- * end to end -- push, back, and scroll restore are testable against a real page today rather than
- * waiting on the levels that will fill it.
+ * ARRIVES IN Z2. Levels 1 and 3 still render their crumb and this sentence -- only the
+ * conversation level (Task 4) became real. The router stays exercisable end to end for the
+ * levels that remain unbuilt: push, back, and scroll restore are testable against a real page
+ * today rather than waiting on the levels that will fill them.
  */
 const PENDING = "Arrives in Z2.";
 
+/**
+ * THE CONVERSATION HOST. Built once, appended beside `#editor`/`#zoom-foot` rather than reusing
+ * `#zoom-pending`'s throwaway-`<p>` pattern -- a conversation is a whole page (head, rule, turns),
+ * not one sentence, and `mountConversationPage` owns everything inside this element from here on.
+ * Hidden by default; `paint()` below is the only thing that ever shows it.
+ */
+const conversationHost = pageHost.appendChild(document.createElement("div"));
+conversationHost.id = "zoom-conversation";
+conversationHost.hidden = true;
+
+/**
+ * SET ONLY ONCE `onRecordMounted` FIRES. `client.doc`/`client.files()` are how the conversation
+ * page reads the record and its txn files (see mount.ts's widened `ZoomPage.opened`) -- there is
+ * no other route to either from this file. Read only from inside `paint()`'s conversation branch,
+ * which never calls `conversation.show()` while this is still null (see the guard below), so the
+ * non-null assertions in the two closures below hold by construction.
+ */
+let client: Client | null = null;
+const conversation = mountConversationPage({
+  host: conversationHost,
+  doc: () => client!.doc,
+  files: () => client!.files(),
+  self: seat,
+});
+
 const paint = (level: Level): void => {
-  // Only Level 0 shows the text. The editor is not destroyed on the way down -- it is the same
+  // Only Level 0 shows the editor. It is not destroyed on the way down -- it is the same
   // document either way, and remounting it would lose the caret and cost a full render.
   const atDocument = level.kind === "document";
   editorHost.hidden = !atDocument;
   footHost.hidden = !atDocument;
 
   const existing = document.getElementById("zoom-pending");
+
+  // THE REPLACED BRANCH (Task 4). Was: every non-document level hid the editor and wrote
+  // "Arrives in Z2." into `#zoom-pending`. Now only `#c/` is real; `#p/` and `#t/` still fall
+  // through to the placeholder below, unchanged.
+  if (level.kind === "conversation") {
+    existing?.remove();
+    // A direct `#c/…` link can be opened before `onRecordMounted` has fired even once -- there is
+    // nothing to show yet, so this waits rather than reading through a null client. `onRecordMounted`
+    // below re-paints the current level once it lands, which is what un-sticks this case.
+    if (client === null) { conversation.hide(); return; }
+    conversation.show(level.handle);
+    return;
+  }
+  conversation.hide();
+
   if (atDocument) {
     existing?.remove();
     return;
@@ -100,13 +143,25 @@ recordUrl.pathname = recordUrl.pathname.replace(/zoom\/?$/, "");
 void bootShell(page.mount, {
   url: recordUrl,
   onPresence: page.setPresence,
-  onRecordClosed: page.closed,
-  onRecordMounted: ({ name }) => page.opened(name),
+  onRecordClosed: () => {
+    client = null;
+    conversation.hide();
+    page.closed();
+  },
+  onRecordMounted: ({ name, client: opened }) => {
+    client = opened;
+    page.opened(name, opened);
+    // A `#c/…` link opened before this callback ran left `paint()`'s conversation branch waiting
+    // on a null client (see there); re-painting the current level now that one exists is what
+    // shows it without requiring the reader to navigate again.
+    if (router.current().kind === "conversation") paint(router.current());
+  },
   openThread: (handle) => router.go({ kind: "conversation", handle }),
 });
 
 window.addEventListener("pagehide", () => {
   document.removeEventListener("keydown", onEscape);
   router.destroy();
+  conversation.destroy();
   page.destroy();
 });
