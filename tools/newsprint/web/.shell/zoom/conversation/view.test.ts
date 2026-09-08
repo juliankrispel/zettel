@@ -141,6 +141,24 @@ test("inline marks in a turn survive to the DOM", () => {
   expect(host.querySelector(".zoom-turn-body strong")!.textContent).toBe("bold");
 });
 
+// Spec §5: "Mentions are chips: ... identity ink ... One hue; the difference is shape, never a
+// palette" is the same law stated for discs. `blocksToHtml` (packages/marginalia/reply-render.ts)
+// writes a PER-AGENT inline `style="color: ${agentColor(seat)}"` on every mention chip -- correct
+// for the margin pane, which wants colour-as-identity, but wrong here: a turn's body must render
+// every mention in the page's one hue regardless of which seat is named.
+test("a mention chip in a turn's body renders in the page's one hue, not its per-agent colour", () => {
+  const host = document.createElement("div");
+  const t = turn("nik", "hi @archivist!");
+  (t.reply as never as { blocks: unknown[] }).blocks = [
+    { text: "hi !", marks: [], objects: [{ offset: 3, seat: "archivist" }], kind: "paragraph" },
+  ];
+  renderConversation(host, model([t]));
+  const mention = host.querySelector(".zoom-turn-body .mention")!;
+  expect(mention.textContent).toBe("@archivist");
+  // No per-agent inline colour survives into this page's DOM -- CSS (`--identity`) decides it.
+  expect((mention as HTMLElement).style.color).toBe("");
+});
+
 test("a retracted turn says so instead of showing its text", () => {
   const host = document.createElement("div");
   const t = turn("nik", "secret");

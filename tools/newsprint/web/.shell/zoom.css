@@ -554,6 +554,13 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: 13px/150% var(--font-talk);
 }
 
+/* Spec §5: "One hue; the difference is shape, never a palette" -- the same law the discs
+ * follow. `chipHtml`'s per-agent inline colour is stripped by view.ts before this ever applies;
+ * this rule is what fills the resulting gap. */
+.zoom-turn-body .mention {
+  color: var(--identity);
+}
+
 .zoom-turn-time {
   grid-column: 3;
   grid-row: 1;
