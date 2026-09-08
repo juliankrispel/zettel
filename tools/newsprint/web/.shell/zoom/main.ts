@@ -14,6 +14,7 @@ import type { PresenceSeat } from "../../record-tools.tsx";
 import { bootShell } from "../boot.ts";
 import { mountConversationPage } from "./conversation/mount.ts";
 import { mountPassageHeader } from "./passage-header.ts";
+import { mountPassagePage } from "./passage-page.ts";
 import { withZoomPage } from "./mount.ts";
 import { createLevelRouter, type Level } from "./levels.ts";
 
@@ -35,10 +36,9 @@ const pageHost = document.getElementById("zoom-page")!;
 const seat = new URL(location.href).searchParams.get("as")?.trim() ?? "";
 
 /**
- * ARRIVES IN Z2. Levels 1 and 3 still render their crumb and this sentence -- only the
- * conversation level (Task 4) became real. The router stays exercisable end to end for the
- * levels that remain unbuilt: push, back, and scroll restore are testable against a real page
- * today rather than waiting on the levels that will fill them.
+ * ARRIVES IN Z2. Level 3 (a turn) still renders its crumb and this sentence -- Levels 1 and 2 are
+ * both real now (the passage page and the conversation page below). The router stays exercisable
+ * end to end for the one level that remains unbuilt.
  */
 const PENDING = "Arrives in Z2.";
 
@@ -63,7 +63,7 @@ conversationHost.hidden = true;
  * THE OUTER ELEMENT'S OWN VISIBILITY MOVED HERE WITH THE SPLIT. `conversation.show()/hide()` sets
  * `opts.host.hidden`, and its host is now the INNER body -- so nothing would ever unhide
  * `#zoom-conversation` itself, and the conversation level would render into a permanently hidden
- * element. `showConversation`/`hideConversation` below own that instead.
+ * element. `showConversation`/`showPassage`/`hideLevels` below own that instead.
  */
 /*
  * THE PINNED PASSAGE (passage-door design §4), AND WHY IT IS ITS OWN HOST.
@@ -85,6 +85,16 @@ convoBodyHost.id = "zoom-convo-body";
 const composerHost = conversationHost.appendChild(document.createElement("div"));
 composerHost.id = "zoom-composer";
 composerHost.hidden = true;
+
+/*
+ * LEVEL 1's OWN BODY. A sibling of `#zoom-convo-body`, not a replacement for it: both live under
+ * `#zoom-conversation` (whose id is historical -- it is the passage page's wrapper now, and three
+ * browser scenes assert it by name), and both share the pinned `#zoom-passage` header above them.
+ * Exactly one is ever visible.
+ */
+const passageListHost = conversationHost.appendChild(document.createElement("div"));
+passageListHost.id = "zoom-passage-list";
+passageListHost.hidden = true;
 
 /**
  * SET ONLY ONCE `onRecordMounted` FIRES. `client.doc`/`client.files()` are how the conversation
@@ -108,6 +118,22 @@ const conversation = mountConversationPage({
   doc: () => client!.doc,
   files: () => client!.files(),
   self: seat,
+});
+
+/*
+ * LEVEL 1's PAGE. The `client!` assertions here hold for exactly the reason the conversation
+ * page's do, one comment above: `passagePage.hide()` clears its own `passage` synchronously with
+ * `client = null` in `onRecordClosed`, and `show()` is only ever reached from inside `paint()`'s
+ * `client === null` guard -- so `passage` is non-null only while `client` is, for `refresh()`
+ * (wired to `onCommit`) as much as for `paint()`.
+ */
+const passagePage = mountPassagePage({
+  host: passageListHost,
+  editorHost,
+  header: passageHeader,
+  doc: () => client!.doc,
+  self: seat,
+  open: (thread) => router.go({ kind: "conversation", handle: thread }),
 });
 
 /*
@@ -136,10 +162,14 @@ const page = withZoomPage(createEditorMount, {
   // kept re-reading the doc and re-rendering into a hidden element for the life of the page.
   onCommit: () => {
     conversation.refresh();
+    passagePage.refresh();
     // The crumb's segment can go stale under a live edit too (a peer's insert shifting the
-    // sentence boundary, say) -- `refresh()` just repainted the head, so re-reading `label()`
-    // keeps the crumb agreeing with it, the same as the initial `show()` above.
-    if (router.current().kind === "conversation") page.setConversation(conversation.label());
+    // sentence boundary, say) -- `refresh()` just repainted the header, so re-reading `label()`
+    // keeps the crumb agreeing with it, the same as the initial `show()` above. Each page is a
+    // no-op while its own level is not the one showing (the C1 guard), so both are safe to call.
+    const level = router.current();
+    if (level.kind === "conversation") page.setConversation(conversation.label());
+    if (level.kind === "passage") page.setConversation(passagePage.label());
   },
   /*
    * A REPLY THIS SEAT JUST SENT DOES *NOT* RENDER THROUGH THE `onCommit` CHAIN ABOVE, and the
@@ -169,21 +199,37 @@ const page = withZoomPage(createEditorMount, {
 });
 
 /*
- * THE TWO SIDES OF LEVEL 2, EACH IN ONE PLACE. Three call sites below open or close a
- * conversation, and each has to move three things in step: the outer `#zoom-conversation`
- * element's visibility (which no longer belongs to `conversation` itself, see the host split
- * above), the conversation page, and which thread the composer answers. Writing that out three
- * times is how one of them silently drifts.
+ * THE THREE SIDES OF LEVELS 1 AND 2, EACH IN ONE PLACE. Several call sites below open or close a
+ * level, and each has to move four things in step: the outer `#zoom-conversation` element's
+ * visibility (which no longer belongs to `conversation` itself, see the host split above), the
+ * conversation page, the passage page, and which thread the composer answers. Writing that out
+ * at every call site is how one of them silently drifts.
+ *
+ * BOTH PAGES ARE ALWAYS TOLD. Level 1 and Level 2 share `#zoom-passage`, so whichever level is
+ * being left must clear itself before the other paints -- otherwise the header a `hide()` clears
+ * is the one the incoming `show()` just wrote.
  */
+const hideLevels = (): void => {
+  conversationHost.hidden = true;
+  conversation.hide();
+  passagePage.hide();
+  page.setComposerThread(null);
+};
+
 const showConversation = (handle: string): void => {
   conversationHost.hidden = false;
+  passagePage.hide();
   conversation.show(handle);
   page.setComposerThread(handle);
 };
 
-const hideConversation = (): void => {
-  conversationHost.hidden = true;
+// NO COMPOSER AT LEVEL 1 (§5): a composer belongs to a conversation, and here you have not chosen
+// one yet. `setComposerThread(null)` is what says so -- and it is not incidental, it is the whole
+// difference between this level and the one below it.
+const showPassage = (handle: string): void => {
+  conversationHost.hidden = false;
   conversation.hide();
+  passagePage.show(handle);
   page.setComposerThread(null);
 };
 
@@ -196,22 +242,31 @@ const paint = (level: Level): void => {
 
   const existing = document.getElementById("zoom-pending");
 
-  // THE REPLACED BRANCH (Task 4). Was: every non-document level hid the editor and wrote
-  // "Arrives in Z2." into `#zoom-pending`. Now only `#c/` is real; `#p/` and `#t/` still fall
-  // through to the placeholder below, unchanged.
+  // THE REPLACED BRANCHES. Was: every non-document level hid the editor and wrote "Arrives in
+  // Z2." into `#zoom-pending`. Now `#p/` (Level 1) and `#c/` (Level 2) are both real; only `#t/`
+  // still falls through to the placeholder below.
+  if (level.kind === "passage") {
+    existing?.remove();
+    // Same wait as the conversation branch just below, for the same reason: a direct `#p/…` link
+    // can be opened before `onRecordMounted` has fired even once.
+    if (client === null) { hideLevels(); page.setConversation(null); return; }
+    showPassage(level.handle);
+    page.setConversation(passagePage.label());
+    return;
+  }
   if (level.kind === "conversation") {
     existing?.remove();
     // A direct `#c/…` link can be opened before `onRecordMounted` has fired even once -- there is
     // nothing to show yet, so this waits rather than reading through a null client. `onRecordMounted`
     // below re-paints the current level once it lands, which is what un-sticks this case.
-    if (client === null) { hideConversation(); page.setConversation(null); return; }
+    if (client === null) { hideLevels(); page.setConversation(null); return; }
     showConversation(level.handle);
     // FIX 4b: the crumb's own segment. `conversation.label()` is whatever `show()` just painted
     // (the passage), so this can never disagree with the head.
     page.setConversation(conversation.label());
     return;
   }
-  hideConversation();
+  hideLevels();
   page.setConversation(null);
 
   if (atDocument) {
@@ -292,16 +347,17 @@ void bootShell(page.mount, {
   onPresence: page.setPresence,
   onRecordClosed: () => {
     client = null;
-    hideConversation();
+    hideLevels();
     page.closed();
   },
   onRecordMounted: ({ name, client: opened }) => {
     client = opened;
     page.opened(name, opened);
-    // A `#c/…` link opened before this callback ran left `paint()`'s conversation branch waiting
+    // A `#c/…` or `#p/…` link opened before this callback ran left `paint()`'s own branch waiting
     // on a null client (see there); re-painting the current level now that one exists is what
     // shows it without requiring the reader to navigate again.
-    if (router.current().kind === "conversation") paint(router.current());
+    const level = router.current();
+    if (level.kind === "conversation" || level.kind === "passage") paint(level);
   },
   openThread: (handle) => router.go({ kind: "conversation", handle }),
 }).then((mounted) => { if (mounted === null) bootDidNotMount(); });
@@ -310,6 +366,7 @@ window.addEventListener("pagehide", () => {
   document.removeEventListener("keydown", onEscape);
   router.destroy();
   conversation.destroy();
+  passagePage.destroy();
   passageHeader.destroy();
   page.destroy();
 });
