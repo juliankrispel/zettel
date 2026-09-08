@@ -569,19 +569,3 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   font: 11px/14px var(--font-talk);
   white-space: nowrap;
 }
-
-/*
- * NOT RENDERED YET (task 5 step 2, spec §5/§10). Level 3 -- the branch a reply count would open
- * onto -- is unbuilt (spec §10); the underlying data is not the gap (`Reply.inReplyTo` and
- * `foldBranches`/`branchMembers` in @zettel/marginalia already ship and are tested), only the
- * page. So `conversation/view.ts` renders no reply count today: fence.test.ts pins that it
- * constructs no `<button>`/`<a>` at all. This rule is pre-dressed for whenever that turn arrives:
- * a FACT (`--ink-muted`), never a door (`--identity`) -- "a door that goes nowhere is worse than
- * no door."
- */
-.zoom-turn-replies {
-  grid-column: 2 / span 2;
-  padding-top: 2px;
-  color: var(--ink-muted);
-  font: 11px/14px var(--font-talk);
-}
