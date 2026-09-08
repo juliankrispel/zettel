@@ -15,7 +15,11 @@ test("displayFormOf is the seat's first path segment", () => {
 
 const turn = (author: string, text: string, over: Partial<Turn> = {}): Turn => ({
   reply: { author, handle: `${author}-1`, text, blocks: [{ text, marks: [], kind: "paragraph" }], reactions: [], deleted: false } as never,
-  showName: true, startsRun: true, time: 1_785_000_000_000, ...over,
+  // `dayLabel: undefined` is explicit, and load-bearing. `Turn.dayLabel` is a REQUIRED property
+  // that may hold `undefined`; spreading a `Partial<Turn>` over a base that omits it yields
+  // `dayLabel?: string | undefined`, which is a different type -- optional-and-absent, not
+  // present-and-undefined. Naming it here is what makes this helper actually return a `Turn`.
+  showName: true, startsRun: true, time: 1_785_000_000_000, dayLabel: undefined, ...over,
 });
 
 const model = (turns: readonly Turn[], self = "julian") => ({
