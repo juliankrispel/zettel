@@ -150,6 +150,81 @@ action. Decided, it collapses to one faint line.
 you** beside it, with the reason ("nik named you 2h ago") as its second level. No Resolve.
 Sending in a branch never mentions anyone by itself.
 
+**AMENDED 2026-09-08, from what Z2b actually built.** The paragraph above is unchanged and still
+describes the resting appearance; measured on the running page at 1440×900 it holds exactly —
+field padding 7/11, field text 12.5/16, owed text 11/14, 12px between them, 18px above the row.
+What follows is what a reader of that paragraph could not know, and one sentence in it that the
+implementation contradicts.
+
+- **A plain one-row `<textarea>`, not `web/composer.ts`'s rich composer.** Board 1PH-0 shows one
+  field and one label; the rich composer pairs Preact chrome with an opaque rich editor, an
+  `@`-menu dropdown and a grant flow, none of which this level has. The zoom fence pins the
+  decision, so the edge cannot appear later by accident.
+- **Enter sends. Shift+Enter inserts a newline** — the browser's own default in a `<textarea>`,
+  deliberately not prevented. The plan's "does NOT build" list claimed Shift+Enter "is not wired
+  to a newline either"; it does not have to be wired, it is what a textarea already does, and the
+  running page was measured doing it (`"one"` → `"one\n"`). The field stays one row and scrolls,
+  so a second line is typable but only one is visible. **Auto-growing height is the answer to
+  that, and it is unbuilt** — a real polish item, not a rule.
+- **No Send button** (the board shows none), and **no live `@`-autocomplete**. A typed `@seat`
+  still mints a REAL mention at send, through `parseMentions`'s own typed-token detection — the
+  record is honest about who was named; there is simply no dropdown while typing it.
+- **No grant flow.** `web/margin.ts`'s composer proactively grants a mentioned staff seat over
+  MCP before sending. This one does not. A mention of an ungranted seat is recorded and nothing
+  else happens.
+- **The label never signals a draft.** Its visibility is driven only by `unansweredFor`'s
+  mention-only fact (§7's debt rule, W9 clause 3): an unsent draft is visible as the field's
+  contents and in no other way — no dot, no badge, no obligation hue. The reason is carried as
+  both `title` and `aria-label`, because a `title` on a `<span>` gives a screen reader nothing.
+- **An unsent draft survives dismissal**, in this device's page memory and never the record, and
+  returns with the caret at the end. Leaving and re-entering a conversation writes no transaction.
+- **Level 3 is still unbuilt, so "sending in a branch never mentions anyone by itself" is not
+  implemented.** Every reply this composer sends omits `replyTo` and answers the open thread at
+  Level 2. That sentence remains a Level-3 sentence; §10's branch entry is where it waits.
+
+#### The Escape handshake — the reasoning above was written backwards, and the correction is the point
+
+An earlier draft of this design (and the first draft of the Z2b plan) argued that a bubble-phase
+listener on the field beats `select.ts`'s selection float because the float registers later. That
+is wrong, and it is worth writing down as wrong because it is the kind of wrong that gates green.
+**There are three parties to Escape at Level 2 and they do not share one ordering:**
+
+- Against `main.ts`'s **level router** — a BUBBLE listener on `document` — the field's own bubble
+  listener wins by TREE POSITION, since bubbling runs target-to-root. Registration order is
+  irrelevant.
+- Against the **selection float** the field does not win at all. That listener is on `document` in
+  the **CAPTURE** phase, and capture runs root-to-target, so `document` sees the key FIRST no
+  matter what the field attached. Nothing the composer can add would change that.
+- The composer is safe **only because the float's handler is a no-op while the float is closed**,
+  and the float cannot be open at Level 2, where the editor it measures a selection inside is
+  hidden. **That is a behavioural invariant, not a DOM-ordering guarantee** — so it is gated in a
+  real browser, with all three parties live at once, and deliberately NOT in jsdom, which would
+  only ever agree with whichever ordering the test itself set up.
+
+The behaviour, unchanged from what the paragraph implies: the first Escape blurs the field and
+keeps the draft, without moving the level; a second Escape, with the field no longer focused,
+reaches the router and climbs exactly as it does everywhere else on this page.
+
+#### Two defects this level shipped with, found only by that browser gate
+
+Recorded because both were invisible to every other surface, and one of them made the level's
+central act impossible.
+
+1. **Opening a conversation blew the stack, silently, from Z2a onward.** The zoom page's
+   `repaint()` announced itself as a commit, and `main.ts`'s commit callback legitimately calls
+   back into the page to keep the crumb in step — an unbounded cycle. Nothing saw it: the
+   conversation's DOM was already painted, and the `RangeError` left a click handler as an
+   uncaught page error no assertion reads. The composer is where it stopped being invisible,
+   because `send()` catches: it arrived as a refusal, and the reply never landed. Fixed by firing
+   the callback from the editor's own commit subscription instead, which ends the class — no
+   chrome update can announce a commit now.
+2. **A reply this seat sent did not appear.** The page renders a conversation from the CLIENT's
+   doc and txn files; view-dom's bare change-ping fires BEFORE it drains the commit listeners, and
+   it is one of those that folds the transaction into that client. So at ping time the reply was
+   in the editor's doc and in the record, and in neither of the two things a conversation renders
+   from. A remote reply has no such gap. Fixed by refreshing from the composer's own send, after
+   the whole synchronous commit chain has run.
+
 ## 6. Level 3+ — a branch (22W-0)
 
 Zoom into a reply summary and the turn being answered becomes the head of the page, in full,

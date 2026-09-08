@@ -10,6 +10,30 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.90.0
+
+- **A conversation can be answered.** A field at the bottom of the reading page's `#c/<thread>`
+  level sends a reply: Enter sends, and a typed `@name` mints a real mention exactly the way the
+  rest of the record already does — there is just no dropdown while you type it. The field is one
+  row; Shift+Enter starts a new line inside it, which scrolls rather than growing the field.
+  There is no Send button and no Resolve.
+- **"● waiting on you", beside the field, only when the thread's last turn names you** — the
+  record's own fact, never a note about your draft — with the reason ("nik named you 2m ago") as
+  its tooltip.
+- **An unsent draft survives leaving and coming back** to the same conversation, in this device's
+  own memory and never in the record. Escape lets go of the field without discarding what is in
+  it; a second Escape climbs a level, as everywhere else on the page.
+- **Fixed: opening a conversation had been overflowing the stack since 0.89.0.** It was invisible
+  — the page painted correctly and the error escaped a click handler where nothing was looking —
+  until the composer's send caught it and reported "Could not complete that action" instead of
+  sending. The page's chrome no longer announces itself as a commit, so the cycle that caused it
+  cannot re-form.
+- **Fixed: a reply you sent did not appear** in the conversation you sent it from, though it did
+  reach the record. The page's two sources — the document and its transaction files — were read
+  one step before the reply was folded into them.
+- Still to come in this surface: rich content in a turn's body, live `@`-autocomplete while
+  typing, a field that grows with a long reply, and accepting a suggestion.
+
 ## 0.89.2
 
 Six more fixes to the reading page's conversation level (`?view=zoom`), closing the known-gap
