@@ -396,3 +396,118 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 
 /* Ask names an act on the record, and wears identity for it. */
 .zoom-float .zoom-float-ask { color: var(--identity); }
+
+/* ---- Level 2, the conversation (task 5, spec §5, board 1PH-0 / 1VN-0) ---- */
+
+/*
+ * `main.ts` builds `#zoom-conversation` once, hidden by default, as a sibling of `#editor` inside
+ * `#zoom-page` -- `#zoom-page` already centres the measure, so this only owns its own padding.
+ * Numbers from task 3's brief table (get_jsx against 1PH-0's right column).
+ */
+#zoom-conversation {
+  box-sizing: border-box;
+  padding: 32px 56px 36px;
+}
+
+.zoom-convo-gone {
+  color: var(--ink-muted);
+  font: var(--size-body)/var(--leading-body) var(--font-document);
+}
+
+.zoom-convo-head {
+  color: var(--ink-muted);
+  font: var(--size-body)/var(--leading-body) var(--font-document);
+}
+
+/* The passage itself: the highlight wash, ink text -- everything else in the head stays dimmed. */
+.zoom-convo-passage {
+  background: var(--highlight);
+  color: var(--ink);
+}
+
+.zoom-convo-rule {
+  width: 100%;
+  height: 0;
+  margin: 18px 0 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+/*
+ * Speech (spec §5). One grid per turn: a 32px disc gutter, the name/time on the turn's first row
+ * (`column-gap: 8px` between them -- task 3's brief table, the "time" row), and the body spanning
+ * beneath on its own row. `row-gap: 2px` is the distance INSIDE a turn -- name/time to body -- the
+ * other two of the three distances (10px/22px, spec §5) are the turn-to-turn margin below, keyed
+ * off `data-run` (turns.ts's own `startsRun`, task 1).
+ */
+.zoom-turn {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+
+/* THE THREE DISTANCES: 2px is the row-gap above; these are the other two. Nothing else on this
+ * page carries 22px -- that is what makes a reader's eye read it as "new voice" (spec §5). */
+.zoom-turn[data-run="start"] { margin-top: 22px; }
+.zoom-turn[data-run="same"] { margin-top: 10px; }
+
+/*
+ * Scoped to `.zoom-turn`: the base `.zoom-disc` rule above (1JL-0/1JN-0, the top bar) is 22px --
+ * this is the smaller, 20px, Level-2 speech disc (1UF-0/1WL-0), the same three dresses (person
+ * fill / staff ring / you paper-soft) at a different size, so only the size is overridden here.
+ */
+.zoom-turn > .zoom-disc {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  width: 20px;
+  height: 20px;
+}
+
+/* Ink for you, identity for others (spec §5) -- read off the disc dress on the SAME turn, since
+ * that is the one place "is this you" is already decided (topbar.ts's discKindFor, shared not
+ * re-derived -- view.ts's own header comment). */
+.zoom-turn-name {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: baseline;
+  color: var(--identity);
+  font: 600 12.5px/16px var(--font-talk);
+}
+
+.zoom-turn:has(.zoom-disc-you) .zoom-turn-name {
+  color: var(--ink);
+}
+
+.zoom-turn-body {
+  grid-column: 2 / span 2;
+  grid-row: 2;
+  color: var(--ink);
+  font: 13px/150% var(--font-talk);
+}
+
+.zoom-turn-time {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: baseline;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  white-space: nowrap;
+}
+
+/*
+ * NOT RENDERED YET (task 5 step 2, spec §5/§10). Level 3 -- the branch a reply count would open
+ * onto -- is unbuilt (spec §10); the underlying data is not the gap (`Reply.inReplyTo` and
+ * `foldBranches`/`branchMembers` in @zettel/marginalia already ship and are tested), only the
+ * page. So `conversation/view.ts` renders no reply count today: fence.test.ts pins that it
+ * constructs no `<button>`/`<a>` at all. This rule is pre-dressed for whenever that turn arrives:
+ * a FACT (`--ink-muted`), never a door (`--identity`) -- "a door that goes nowhere is worse than
+ * no door."
+ */
+.zoom-turn-replies {
+  grid-column: 2 / span 2;
+  padding-top: 2px;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+}

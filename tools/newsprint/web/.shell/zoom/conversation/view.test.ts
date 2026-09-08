@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { expect, test } from "vitest";
+import { renderConversation } from "./view.ts";
+import type { Turn } from "./turns.ts";
+
+const turn = (author: string, text: string, over: Partial<Turn> = {}): Turn => ({
+  reply: { author, handle: `${author}-1`, text, blocks: [{ text, marks: [], kind: "paragraph" }], reactions: [], deleted: false } as never,
+  showName: true, startsRun: true, time: 1_785_000_000_000, ...over,
+});
+
+const model = (turns: readonly Turn[], self = "julian") => ({
+  context: { before: "Glucose production by the liver is ", passage: "strongly inhibited", after: " in the blood." },
+  turns, self,
+});
+
+test("the head shows the passage washed, and its context dimmed around it", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([]));
+  const head = host.querySelector(".zoom-convo-head")!;
+  expect(head.querySelector(".zoom-convo-passage")!.textContent).toBe("strongly inhibited");
+  expect(head.textContent).toContain("Glucose production by the liver is");
+  expect(head.textContent).toContain("in the blood.");
+  expect(host.querySelector(".zoom-convo-rule")).not.toBeNull();
+});
+
+test("a turn renders its text, its speaker and its time", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([turn("nik", "Is “strongly” doing any work?")]));
+  const t = host.querySelector(".zoom-turn")!;
+  expect(t.querySelector(".zoom-turn-name")!.textContent).toBe("nik");
+  expect(t.querySelector(".zoom-turn-body")!.textContent).toContain("Is “strongly” doing any work?");
+  expect(t.querySelector(".zoom-turn-time")!.textContent!.length).toBeGreaterThan(0);
+});
+
+// Spec §5: printed once, on first appearance. The disc still shows.
+test("a returning speaker gets a disc but no second name", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([
+    turn("nik", "one"),
+    turn("archivist", "two"),
+    turn("nik", "three", { showName: false }),
+  ]));
+  const turns = [...host.querySelectorAll(".zoom-turn")];
+  expect(turns.map((t) => t.querySelector(".zoom-turn-name")?.textContent ?? null))
+    .toEqual(["nik", "archivist", null]);
+  expect(turns.every((t) => t.querySelector(".zoom-disc") !== null)).toBe(true);
+});
+
+// One hue; the difference is shape. Same three dresses as the sidebar's top bar.
+test("a person, a staff seat and you get three different discs", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([
+    turn("nik", "a"), turn("advisor/claude", "b"), turn("julian", "c"),
+  ], "julian"));
+  expect([...host.querySelectorAll(".zoom-disc")].map((d) => d.className.replace("zoom-disc ", "")))
+    .toEqual(["zoom-disc-person", "zoom-disc-staff", "zoom-disc-you"]);
+});
+
+test("a run's later turn is marked so the CSS can close the gap", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([turn("nik", "a"), turn("nik", "b", { startsRun: false, showName: false })]));
+  const turns = [...host.querySelectorAll<HTMLElement>(".zoom-turn")];
+  expect(turns[0]!.dataset["run"]).toBe("start");
+  expect(turns[1]!.dataset["run"]).toBe("same");
+});
+
+// Marks and mention chips come from `blocksToHtml`, which is already gated in its own package.
+// This asserts it is REACHED, not that it is correct.
+test("inline marks in a turn survive to the DOM", () => {
+  const host = document.createElement("div");
+  const t = turn("nik", "bold word");
+  (t.reply as never as { blocks: unknown[] }).blocks = [
+    { text: "bold word", marks: [{ type: "bold", from: 0, to: 4 }], kind: "paragraph" },
+  ];
+  renderConversation(host, model([t]));
+  expect(host.querySelector(".zoom-turn-body strong")!.textContent).toBe("bold");
+});
+
+test("a retracted turn says so instead of showing its text", () => {
+  const host = document.createElement("div");
+  const t = turn("nik", "secret");
+  (t.reply as never as { deleted: boolean }).deleted = true;
+  renderConversation(host, model([t]));
+  expect(host.querySelector(".zoom-turn-body")!.textContent).not.toContain("secret");
+  expect(host.textContent).toMatch(/retracted/i);
+});
+
+test("an empty conversation renders the head and no turns", () => {
+  const host = document.createElement("div");
+  renderConversation(host, model([]));
+  expect(host.querySelector(".zoom-convo-head")).not.toBeNull();
+  expect(host.querySelectorAll(".zoom-turn")).toHaveLength(0);
+});

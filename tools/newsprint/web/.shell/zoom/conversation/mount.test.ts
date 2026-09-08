@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import { afterEach, expect, test } from "vitest";
+import { Client } from "@zettel/collaboration";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { doc, marker, pid, serialize, text } from "@zettel/model";
+import { mountConversationPage, type ConversationPage } from "./mount.ts";
+
+// WITHOUT THIS EVERY ASSERTION BELOW PASSES WHILE MEASURING NOTHING. `readThreads` decodes
+// comment-thread islands through a registry that is empty until this runs, and an unregistered
+// read does not throw -- every thread comes back with `replies: []`.
+registerCommentIsland();
+
+const PROSE = "Insulin is a peptide hormone produced by the beta cells of the pancreas.";
+const T0 = 1_785_000_000_000;
+
+/** A doc with two live comment threads, each with one reply of distinguishing text. */
+const setup = () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const client = new Client("julian", base);
+  const a = client.comment(1, 8, "julian", T0).handle;   // "Insulin"
+  const b = client.comment(14, 21, "julian", T0 + 1).handle; // "peptide"
+  client.replyMarkdown(a, "about the first thread", "julian", T0 + 2);
+  client.replyMarkdown(b, "about the second thread", "julian", T0 + 3);
+  const host = document.createElement("div");
+  const page = mountConversationPage({
+    host,
+    doc: () => client.doc,
+    files: () => client.files(),
+    self: "julian",
+  });
+  return { client, page, host, a, b };
+};
+
+const pages: ConversationPage[] = [];
+afterEach(() => { pages.splice(0).forEach((p) => p.destroy()); });
+
+test("show(handle) renders that thread's turns, not another's", () => {
+  const { page, host, a, b } = setup();
+  pages.push(page);
+  page.show(a);
+  expect(host.textContent).toContain("about the first thread");
+  expect(host.textContent).not.toContain("about the second thread");
+
+  // The important half: `b` is NOT `readThreads(doc)[0]` (that's `a`), so this is the assertion
+  // that actually distinguishes "renders the named thread" from "renders the first thread".
+  page.show(b);
+  expect(host.textContent).toContain("about the second thread");
+  expect(host.textContent).not.toContain("about the first thread");
+});
+
+test("an unknown handle renders a plain line instead of throwing", () => {
+  const { page, host } = setup();
+  pages.push(page);
+  expect(() => page.show("nik.999")).not.toThrow();
+  expect(host.textContent).toMatch(/this conversation is gone/i);
+});
+
+test("a retracted thread's handle renders the same gone line", () => {
+  const { client, page, host, a } = setup();
+  pages.push(page);
+  client.retractThread(a, "julian", T0 + 4);
+  page.show(a);
+  expect(host.textContent).toMatch(/this conversation is gone/i);
+});
+
+test("refresh() picks up a reply added after mount", () => {
+  const { client, page, host, a } = setup();
+  pages.push(page);
+  page.show(a);
+  expect(host.textContent).not.toContain("added later");
+  client.replyMarkdown(a, "added later", "julian", T0 + 5);
+  page.refresh();
+  expect(host.textContent).toContain("added later");
+});
+
+test("destroy() empties the host", () => {
+  const { page, host, a } = setup();
+  page.show(a);
+  expect(host.children.length).toBeGreaterThan(0);
+  page.destroy();
+  expect(host.children.length).toBe(0);
+});
+
+// C1 (final review of cc/zoom-conversation): `hide()` used to set only `opts.host.hidden`, never
+// clearing the page's internal `handle` -- so `paint()`'s `if (handle === null) return` guard
+// stayed false forever after the first `show()`, and every later `refresh()` (wired to every
+// editor commit for the life of the page, per main.ts's `onCommit`) re-read the doc AND re-walked
+// the txn files into a hidden host. Counting stubs, not rendered output: asserting on `host`
+// would pass for the wrong reason, since the host is hidden either way regardless of whether
+// `refresh()` did any work.
+test("hide() then refresh() does no work: doc() and files() are not called", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const client = new Client("julian", base);
+  const a = client.comment(1, 8, "julian", T0).handle;
+  client.replyMarkdown(a, "about the first thread", "julian", T0 + 1);
+
+  let docCalls = 0;
+  let filesCalls = 0;
+  const host = document.createElement("div");
+  const page = mountConversationPage({
+    host,
+    doc: () => { docCalls++; return client.doc; },
+    files: () => { filesCalls++; return client.files(); },
+    self: "julian",
+  });
+  pages.push(page);
+
+  page.show(a);
+  expect(docCalls).toBeGreaterThan(0);
+  expect(filesCalls).toBeGreaterThan(0);
+
+  page.hide();
+  docCalls = 0;
+  filesCalls = 0;
+  page.refresh();
+  expect(docCalls).toBe(0);
+  expect(filesCalls).toBe(0);
+});

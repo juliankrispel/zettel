@@ -303,3 +303,40 @@ test("the sidebar shell never imports createTableOfContents or stateSentence", (
     expect(source, `${name} must not import stateSentence`).not.toMatch(/stateSentence/);
   }
 });
+
+// TASK 5 STEP 3. `graph()` above walks RELATIVE specifiers only (see its own `IMPORTS` regex
+// comment) -- a bare `@zettel/marginalia` is invisible to it by design, which is exactly the gap a
+// future copy of `blocksToHtml` (reply-render.ts's HTML-escaping renderer) pasted into the tree
+// under a relative path would exploit: nothing above would ever see that edge, or flag the
+// substitute as the wrong module. This pins the one legitimate route by NAME instead: the package
+// import, and only the package import.
+test("conversation/view.ts imports blocksToHtml from @zettel/marginalia, never a relative copy", () => {
+  const source = readFileSync(resolve(HERE, "conversation/view.ts"), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+  const fromPackage = /import\s*\{[^}]*\bblocksToHtml\b[^}]*\}\s*from\s*["']@zettel\/marginalia["']/.test(source);
+  expect(fromPackage, "conversation/view.ts must import blocksToHtml from @zettel/marginalia").toBe(true);
+
+  for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*["'](\.[^"']+)["']/g)) {
+    const named = match[1]!.split(",").map((name) => name.trim());
+    expect(named, `blocksToHtml must not arrive via the relative import of ${match[2]}`).not.toContain("blocksToHtml");
+  }
+});
+
+// TASK 5 STEP 2 (spec §5/§10). "N replies ›" is a fact under a turn, not a door: Level 3 -- the
+// branch a reply count would open onto -- is unbuilt (spec §10). The DATA is not the gap --
+// `Reply.inReplyTo` and `foldBranches`/`branchMembers` (@zettel/marginalia) already ship and are
+// tested -- the page Level 3 would open onto simply does not exist yet. "A door that goes nowhere
+// is worse than no door", so this pins the current, correct state of the world: the conversation
+// view constructs no interactive element at all. A future implementer adding a reply count that
+// reaches for `createElement("button")` or `createElement("a")` fails this loudly instead of
+// shipping a door onto nothing.
+test("the conversation view constructs no button or anchor -- nothing under a turn is a door yet", () => {
+  const source = readFileSync(resolve(HERE, "conversation/view.ts"), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+  expect(source, "conversation/view.ts must not create a <button>").not.toMatch(/createElement\(\s*["']button["']\s*\)/);
+  expect(source, "conversation/view.ts must not create an <a>").not.toMatch(/createElement\(\s*["']a["']\s*\)/);
+});

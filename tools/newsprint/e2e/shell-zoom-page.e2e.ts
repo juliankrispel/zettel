@@ -67,6 +67,12 @@ const comment = (session: Session, block: string, text: string): string => {
   return named![1]!;
 };
 
+/** A reply to an existing thread, written as `seat` rather than the session's own. */
+const replyAs = (session: Session, seat: string, thread: string, text: string): void => {
+  const run = zettel(["--agent", seat, "reply", session.rec, thread, text], session.home);
+  expect(run.status, `reply: ${run.stderr || run.stdout}`).toBe(0);
+};
+
 /**
  * Drag across `phrase` with a real mouse, the way the composer gates do.
  *
@@ -185,13 +191,18 @@ test("a mark opens its conversation, and Escape returns to the offset it was rea
 
     await page.locator("#editor .zthread").click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
-    await expect(page.locator("#zoom-pending")).toHaveText("Arrives in Z2.");
     await expect(page.locator("#editor")).toBeHidden();
+    await expect(page.locator("#zoom-conversation")).toBeVisible();
+    await expect(page.locator("#zoom-conversation .zoom-convo-passage"))
+      .toHaveText("Paragraph 25 of the long reading.");
+    await expect(page.locator("#zoom-conversation .zoom-turn-body"))
+      .toContainText("What does this passage mean?");
     await page.screenshot({ path: info.outputPath("zoom-conversation-level.png") });
 
     await page.keyboard.press("Escape");
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
     await expect(page.locator("#editor")).toBeVisible();
+    await expect(page.locator("#zoom-conversation")).toBeHidden();
     await expect(page.locator("#zoom-pending")).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(offset);
     await page.screenshot({ path: info.outputPath("zoom-back-at-offset.png") });
@@ -219,7 +230,12 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
 
     await page.locator(".zoom-float-ask").click();
     await expect.poll(() => new URL(page.url()).hash).toMatch(/^#c\/.+/);
-    await expect(page.locator("#zoom-pending")).toHaveText("Arrives in Z2.");
+    await expect(page.locator("#editor")).toBeHidden();
+    await expect(page.locator("#zoom-conversation")).toBeVisible();
+    await expect(page.locator("#zoom-conversation .zoom-convo-passage"))
+      .toHaveText("a phrase worth asking about");
+    // Ask mints the thread with no reply yet -- the composer that would add one is a later level.
+    await expect(page.locator("#zoom-conversation .zoom-turn")).toHaveCount(0);
     await expect.poll(() => txnNames(session.rec).length, { timeout: 10_000 })
       .toBeGreaterThan(before.length);
 
@@ -239,6 +255,54 @@ test("Ask on a selection mints a conversation and lands on it", async ({ page },
     // the new mark is there to be read.
     await zoomReady(page, session);
     await expect(page.locator("#editor .zthread")).toHaveCount(1);
+  } finally { await session.stop(); }
+});
+
+test("a conversation with turns from two seats renders both, the first speaker's name once, and Escape returns to the text", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-conversation-turns-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    const PROSE = "A paragraph worth discussing in the conversation view.";
+    expect(append(session, PROSE)).toBe(1);
+    const thread = comment(session, handleFor(session, PROSE), "First question about this.");
+    // Two replies from two DIFFERENT seats -- "nik", then the comment's own seat again. The
+    // second reply sharing its author with the FIRST turn is what makes "the first speaker's
+    // name appears once" a real assertion rather than a trivial one: `nik`'s reply is a fresh
+    // speaker (name shown), and session.seat's own return turn must NOT print its name again.
+    replyAs(session, "nik", thread, "A different seat replies.");
+    replyAs(session, session.seat, thread, "The first speaker comes back.");
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    await page.locator("#editor .zthread").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${thread}`);
+    await expect(page.locator("#editor")).toBeHidden();
+
+    const conversation = page.locator("#zoom-conversation");
+    await expect(conversation).toBeVisible();
+    // "Arrives in Z2." is the placeholder every OTHER unbuilt level still shows (`#zoom-pending`);
+    // this level is real now, so neither the element nor its text belongs on this page.
+    await expect(page.locator("#zoom-pending")).toHaveCount(0);
+    await expect(conversation).not.toContainText("Arrives in Z2.");
+
+    // Both turns, with their own text -- the two replies this scene added.
+    await expect(conversation.locator(".zoom-turn")).toHaveCount(3);
+    await expect(conversation).toContainText("First question about this.");
+    await expect(conversation).toContainText("A different seat replies.");
+    await expect(conversation).toContainText("The first speaker comes back.");
+
+    // The first speaker's name (session.seat) prints once, on its first appearance -- not again
+    // on its later, third turn.
+    await expect(conversation.locator(".zoom-turn-name", { hasText: session.seat })).toHaveCount(1);
+    await expect(conversation.locator(".zoom-turn-name", { hasText: "nik" })).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath("zoom-conversation-two-seats.png") });
+
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+    await expect(page.locator("#editor")).toBeVisible();
+    await expect(page.locator("#editor")).toContainText(PROSE);
+    await expect(conversation).toBeHidden();
   } finally { await session.stop(); }
 });
 

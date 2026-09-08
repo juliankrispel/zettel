@@ -10,6 +10,14 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.89.0
+
+- A conversation opens as a page. Clicking a mark now shows the passage it is about and the turns
+  said about it — who spoke, when, and in runs, with a name printed once per speaker. Escape
+  returns to the text at the offset you left.
+- Still to come in this surface: the composer, rich content in turns, accepting a suggestion, and
+  a turn's reply count -- it is not shown yet, because the level it would open onto is unbuilt.
+
 ## 0.88.0
 
 - The reading page gains a collapsible sidebar: the records on this server, the current

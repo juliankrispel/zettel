@@ -7,6 +7,7 @@
 // with it. Doing it this way also means a record swap re-binds automatically -- boot destroys the
 // old editor and mounts a new one, and each carries its own page chrome.
 
+import type { Client } from "@zettel/collaboration";
 import type { Editor } from "@zettel/editor";
 import type { Doc } from "@zettel/model";
 import type { EditorMount, EditorMountCallbacks } from "../../editor-mount-contract.ts";
@@ -27,12 +28,34 @@ export interface ZoomPageOptions {
   readonly seat: string;
   readonly go: (level: PassageLevel | ConversationLevel) => void;
   readonly title: () => string;
+  /**
+   * LIVE-REFRESH HOOK (review finding, task 4 follow-up). `made.subscribe(repaint)` below
+   * already fires on every commit the editor sees, local OR remote -- but nothing told a
+   * conversation page open beside it, so a reply from a peer sat unrendered until the reader
+   * navigated away and back. Optional: every caller that never opens a conversation (or every
+   * test in this file) is unaffected. `main.ts` wires this to `() => conversation.refresh()`,
+   * which IS a no-op while no conversation is shown -- but only because `conversation.hide()`
+   * clears `conversation/mount.ts`'s internal `handle`, which is what `paint()`'s
+   * `handle === null` guard actually checks (C1, final review: `hide()` used to leave `handle`
+   * set, so this hook kept doing full work into a hidden host after every close). This file does
+   * not need to know any of that; it only needs to call whatever it is given, every time the doc
+   * under the reader changes.
+   */
+  readonly onCommit?: () => void;
 }
 
 export interface ZoomPage {
   readonly mount: CreateEditorMount;
   setPresence(seats: readonly PresenceSeat[]): void;
-  opened(name: string): void;
+  /**
+   * WIDENED FOR THE CONVERSATION LEVEL (Task 4). `bootShell`'s `onRecordMounted` hands back both
+   * the record name and its `Client`; `main.ts` needs the client to build the `doc`/`files`
+   * closures `mountConversationPage` reads from (`client.doc`, `client.files()`) -- txn files are
+   * not reachable any other way at that call site. This page's own chrome (topbar/sidebar/foot)
+   * has no use for the client itself; it is carried through purely so the call site can pass it
+   * without an excess-argument error.
+   */
+  opened(name: string, client: Client): void;
   closed(): void;
   destroy(): void;
 }
@@ -115,6 +138,9 @@ export const withZoomPage = (
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
+    // LAST, AFTER THIS PAGE'S OWN CHROME IS UP TO DATE: a conversation page (if one is open) is
+    // reading the same doc/files this repaint just derived its own state from.
+    opts.onCommit?.();
   };
 
   const mount: CreateEditorMount = (session) => {
@@ -169,7 +195,7 @@ export const withZoomPage = (
   return {
     mount,
     setPresence: (seats) => { present = seats; repaint(); },
-    opened: (record) => { name = record; sidebar.setRecord(record); repaint(); },
+    opened: (record, _client) => { name = record; sidebar.setRecord(record); repaint(); },
     closed: () => { editor = null; host = null; sidebar.setRecord(null); },
     destroy: () => {
       navObserver.disconnect();
