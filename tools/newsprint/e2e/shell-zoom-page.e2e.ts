@@ -469,7 +469,10 @@ test("the composer answers the open conversation: the owed label, a sent reply, 
     expect(await page.locator("#editor").evaluate((el) => (el as HTMLElement).hidden)).toBe(true);
     expect(await page.locator("#zoom-conversation").evaluate((el) => (el as HTMLElement).hidden))
       .toBe(false);
-    await expect(body.locator(".zoom-convo-passage")).toHaveText(PROSE);
+    // `#zoom-passage`, not `body` (= `#zoom-convo-body`): the passage moved into a permanent
+    // sibling of the turns with the passage-door slice's Task 4, because `renderConversation`
+    // replaces the turns host's children on every commit and a pinned header cannot survive that.
+    await expect(page.locator("#zoom-passage .zoom-convo-passage")).toHaveText(PROSE);
 
     // SECOND ESCAPE: the composer is no longer focused, so the router gets it and the level climbs.
     await page.keyboard.press("Escape");
