@@ -30,6 +30,16 @@ export const turnsOf = (
   // envelope) must neither draw a day rule of its own nor be mistaken for a day boundary by the
   // NEXT turn that does resolve -- so this only ever advances on a turn whose time is known.
   let lastDayKey: string | null = null;
+  // BETWEEN DAYS MEANS BETWEEN (Julian, 2026-09-09). Spec §5: "day rules … BETWEEN days". A rule
+  // before the FIRST turn is not between anything, and it stacked a second hairline directly under
+  // the passage header's own -- two rules, three pixels apart, saying different things. The first
+  // resolved turn now seeds the day without drawing one; the date it would have carried is still
+  // there, in that turn's own "3d ago".
+  //
+  // Seeded rather than skipped-by-index, because index 0 may have no resolved time at all: if the
+  // first turn's time is unknown and the second's is known, the second is still the first turn of a
+  // day nobody has announced, and it must not draw a rule either.
+  let seededDay = false;
   return replies.map((reply) => {
     const showName = !seen.has(reply.author);
     seen.add(reply.author);
@@ -39,8 +49,9 @@ export const turnsOf = (
     let dayLabel: string | undefined;
     if (time !== undefined) {
       const dayKey = dayKeyOf(time);
-      if (dayKey !== lastDayKey) dayLabel = dayLabelOf(time, now);
+      if (dayKey !== lastDayKey && seededDay) dayLabel = dayLabelOf(time, now);
       lastDayKey = dayKey;
+      seededDay = true;
     }
     return { reply, showName, startsRun, time, dayLabel };
   });
