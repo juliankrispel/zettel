@@ -736,11 +736,25 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   color: var(--ink);
 }
 
+/*
+ * 14px/22, NOT 13px/19.5 (Julian, 2026-09-09, after reading a real answer on this page).
+ *
+ * The board's turns are one or two sentences, and 13px is right for those. Agents write four
+ * paragraphs and a bulleted list -- AGENTS.md rule 7 asks for depth in several turns, and rule 9
+ * makes an agent's considered answer the ordinary content of this level. Measured on the live
+ * page, the old dress was small AND wide at once: 13px across 508px is 73 characters a line, where
+ * comfortable is 45-75 and the sweet spot is about 66. The two compounded.
+ *
+ * 14/22 at the same measure gives 68 characters and the leading long prose wants, without
+ * narrowing the column or touching the passage header above it. A fifth of a step, not a redesign:
+ * the alternative that reads best (14.5/23 at 480px, 62 characters) is a bigger departure from the
+ * board and is worth living with this first.
+ */
 .zoom-turn-body {
   grid-column: 2 / span 2;
   grid-row: 2;
   color: var(--ink);
-  font: 13px/150% var(--font-talk);
+  font: 14px/22px var(--font-talk);
 }
 
 /* Spec §5: "One hue; the difference is shape, never a palette" -- the same law the discs
