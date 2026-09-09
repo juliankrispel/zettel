@@ -344,6 +344,13 @@ void bootShell(page.mount, {
   // conversation's own first turn at Level 2. See links.ts's `anchorPreview` doc for the full
   // reasoning; the classic page keeps the default (`true`) untouched.
   anchorPreview: false,
+  // AND NEITHER IS THE ACTIVE-ANCHOR WASH (defect found by looking, 2026-09-09). Board PK-0 rules
+  // that the `--highlight` wash on an anchor means "the thread's card is open, hovered, or focused
+  // in the margin" -- there are no cards on this page, so it asserts something untrue. It could
+  // never fire here before marks became editable, because a click on marked text zoomed away in
+  // the same tick and hid the washed anchor before the frame painted. See `mountConversation`'s
+  // `activeAnchor` doc for the full reasoning; the classic page keeps the default (`true`).
+  activeAnchor: false,
   onPresence: page.setPresence,
   onRecordClosed: () => {
     client = null;

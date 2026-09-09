@@ -158,6 +158,21 @@ export const mountConversation = (opts: {
     optionText: string,
   ) => void;
   readonly onQuestionOther?: (question: QuestionTarget, asker: string, slot: HTMLElement) => void;
+  /**
+   * Whether a thread's anchor is marked ACTIVE in the prose -- the `--highlight` wash
+   * `THREAD_ACTIVE_CLASS` carries (thread-class.ts, document.css).
+   *
+   * DEFAULTS TO `true`, AND `undefined` MEANS `true`, so the classic shell is untouched by
+   * construction: it is the surface the wash was written for, and board PK-0 rules what it means
+   * there -- "the thread's card is open, hovered, or focused in the margin".
+   *
+   * A SURFACE WITH NO CARDS MUST PASS `false`. The zoom reading page has no margin and no cards,
+   * so the wash asserts something with no referent. It could never fire there before 0.91.0
+   * because a click on marked text zoomed away in the same tick, hiding the washed anchor before
+   * the frame painted; making marks editable (passage-door design §2) did not add a listener, it
+   * made an old one visible. Same shape and same default as `mountShellLinks`'s `anchorPreview`.
+   */
+  readonly activeAnchor?: boolean;
 }): Editor => {
   let paintedThreads: { readonly doc: Doc; readonly threads: ThreadClassification } | null = null;
   const editor = createEditor({
@@ -185,6 +200,9 @@ export const mountConversation = (opts: {
   // Task 6 gives a thread row an `onOpen` path into the pane. Inline anchors use the
   // lighter `selectThread` path below: they mark the text as active but do not summon the pane
   // just because a reader clicked commented prose.
+  // Read once: an option that changed mid-life would leave a washed anchor behind with nothing
+  // left to clear it.
+  const marksActiveAnchor = opts.activeAnchor ?? true;
   let activeHandle: string | null = null;
   const openThread = (handle: string): void => {
     activeHandle = handle;
@@ -209,7 +227,7 @@ export const mountConversation = (opts: {
     const threads = paintedThreads?.doc === editor.doc
       ? paintedThreads.threads
       : classify(editor.doc);
-    decorateActiveAnchor(opts.editorHost, activeHandle);
+    if (marksActiveAnchor) decorateActiveAnchor(opts.editorHost, activeHandle);
     // The anchor's own summary (depth, whose turn, person-or-agent). Read off `editor.doc`
     // rather than a doc closed over from before mount, and rather than piggy-backing on the
     // `decorations` callback's argument -- that would make the chip depend on render ORDER,
@@ -229,7 +247,7 @@ export const mountConversation = (opts: {
     if (handle === null) return;
     selectThread(handle);
   };
-  opts.editorHost.addEventListener("click", onAnchorClick);
+  if (marksActiveAnchor) opts.editorHost.addEventListener("click", onAnchorClick);
   paint();
   editor.subscribe(paint);
 

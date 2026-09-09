@@ -786,8 +786,16 @@ test("only a pending grant gives composer Send its filled Paper dress", async ()
 // It lives in zoom.css and not document.css deliberately: document.css is linked by BOTH shells
 // (zoom/index.html links ../document.css), and the classic page has a margin and needs no door.
 test("the door is a pseudo-element on the mark, in identity, and looks the same owed or not", () => {
-  const door = rule("#editor .zthread::after", zoomCss);
+  const door = rule("#editor .zthread[data-door]::after", zoomCss);
   expect(door, "zoom.css must carry the door rule").not.toBe("");
+  // ONE DOOR PER PASSAGE, AND THE SELECTOR IS HALF OF IT (defect found by looking, 2026-09-09).
+  // A mark reaches the DOM as several `.zthread` wrappers, so an unqualified `.zthread::after`
+  // paints a ring on every one of them -- mid-sentence included. `marks.ts`'s `paintDoors` writes
+  // `data-door` on the last fragment of each thread's mark; this asserts the rule still reads it,
+  // because a stylesheet that dropped the attribute would put the rings back with nothing else
+  // failing.
+  expect(rule("#editor .zthread::after", zoomCss), "the door must not paint on every fragment")
+    .toBe("");
   expect(door).toMatch(/content:\s*""/);
   expect(door).toMatch(/width:\s*6px/);
   expect(door).toMatch(/height:\s*6px/);

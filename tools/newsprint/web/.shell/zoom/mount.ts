@@ -16,7 +16,7 @@ import type { PresenceSeat } from "../../record-tools.tsx";
 import type { Level } from "./levels.ts";
 import { mountComposer, type Composer } from "./conversation/composer.ts";
 import { createTimeLookup } from "./conversation/times.ts";
-import { bindMarks, paintOwedAnchors } from "./marks.ts";
+import { bindMarks, paintDoors, paintOwedAnchors } from "./marks.ts";
 import { mountFoot, owedState } from "./page.ts";
 import { mountSelectionFloat } from "./select.ts";
 import { mountSidebar } from "./sidebar.ts";
@@ -199,6 +199,11 @@ export const withZoomPage = (
     });
     foot.render(doc);
     paintOwedAnchors(host, doc, opts.seat);
+    // THE SAME SUBSCRIPTION, AND IT HAS TO BE. Mark wrappers are rebuilt on a reconcile
+    // (view-dom/render.ts: "Re-wrapped fresh every time"), so the door marker -- like the owed
+    // one beside it -- vanishes on the next keystroke unless it is re-applied on every commit. A
+    // one-shot pass at mount would paint the doors once and lose them at the first edit.
+    paintDoors(host, doc);
     if (currentClient !== null) composerTimes.refresh(currentClient.files());
     composer?.setThread(composerHandle, doc, composerTimes.of);
   };

@@ -10,6 +10,24 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.91.2
+
+- **A mark you click on the reading page no longer turns amber.** That wash means "this thread's
+  card is open in the margin", and the reading page has no margin and no cards — it says nothing
+  true there. It had been unreachable until marks became editable, because a click on marked text
+  used to navigate away before the colour could be seen. The classic editor is unchanged: its
+  anchors still light when their card opens.
+
+## 0.91.1
+
+- **One door per passage on the reading page, instead of one per fragment.** A paragraph carrying
+  a whole-block conversation *and* a narrower one inside it is drawn as several mark wrappers, and
+  the ring was painted on every one of them — so rings appeared mid-sentence, where nothing ends.
+  The ring now sits at the end of each discussed passage, and only there; the ten pixels that
+  navigate moved with it, so a fragment showing no ring no longer zooms when its right edge is
+  clicked. A passage's conversations are all still reachable: the surviving door opens the passage,
+  which lists them.
+
 ## 0.91.0
 
 - **Text that somebody has discussed can be edited again.** Clicking a marked passage on the

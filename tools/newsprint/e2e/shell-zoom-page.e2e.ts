@@ -897,6 +897,79 @@ test("the door is identical owed and not owed, while the underline is not", asyn
   } finally { await session.stop(); }
 });
 
+// ONE DOOR PER PASSAGE, ON THE SHAPE THAT BROKE IT (defect found by looking at the live record,
+// 2026-09-09). A paragraph carrying a whole-block mark AND a narrower mark inside it: view-dom
+// splits the covering mark into three wrapper spans (packages/projection/src/segment.ts merges
+// every covering decoration's classNames per OFFSET, and render.ts opens one span per distinct
+// merged class string), and the door rule painted an `::after` on every one of them -- so a ring
+// appeared mid-sentence, twice, where no passage ends.
+//
+// THIS SHAPE CANNOT BE BUILT IN JSDOM AND IT CANNOT BE BUILT FROM THE CLI. `zettel comment`
+// anchors a whole block, so the nested mark is minted the way a reader mints one: select the
+// phrase, press Ask. Every fixture in the passage-door slice used single-fragment marks, which is
+// exactly why nothing caught this.
+//
+// FOUR THINGS ARE ASSERTED AND EACH ONE FAILS DIFFERENTLY. The attribute alone would be
+// decorative (a marker nothing paints from), the paint alone would not say WHICH fragment, the
+// hit box alone would not say what the reader sees, and the two live doors are what stop a fix
+// that simply deletes rings until the count is right.
+test("a covering mark split by a nested one paints one door per passage, not one per fragment", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-door-fragments-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    const covering = comment(session, handleFor(session, PROSE), "The whole paragraph.");
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+
+    await selectPhrase(page, "peptide hormone");
+    await page.locator(".zoom-float-ask").click();
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#c\/.+/);
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(3);
+
+    const fragments = await page.evaluate(() => [...document.querySelectorAll("#editor .zthread")]
+      .map((el) => ({
+        text: el.textContent ?? "",
+        marked: (el as HTMLElement).dataset["door"] !== undefined,
+        // The pseudo-element is in no DOM, so this is the only way to see whether a ring is
+        // actually painted. `auto` is what a `::after` with no `content` reports.
+        ring: getComputedStyle(el, "::after").width,
+      })));
+    expect(fragments.map((f) => f.text), "the covering mark is split in three")
+      .toEqual(["Insulin is a ", "peptide hormone", " worth discussing."]);
+    // The nested mark's passage ends at "hormone" -- mid-sentence, and correctly so (design §3
+    // draws exactly this: `peptide hormone ○`). The covering mark's passage ends at the
+    // paragraph. NOTHING ends after "Insulin is a ".
+    expect(fragments.map((f) => f.ring), "one ring per passage, not per fragment")
+      .toEqual(["auto", "6px", "6px"]);
+    expect(fragments.map((f) => f.marked), "and the marker attribute is what the paint reads")
+      .toEqual([false, true, true]);
+
+    // AND THE HIT BOX WENT WITH THE PAINT. A door is 10px of geometry, not a DOM node, so a
+    // fragment that no longer paints a ring must no longer navigate either -- otherwise the last
+    // ten pixels of "Insulin is a " are a strip of ordinary prose that zooms.
+    await clickDoor(page, "#editor .zthread >> nth=0");
+    await page.waitForTimeout(300);
+    expect(new URL(page.url()).hash, "a fragment with no door is not a door").toMatch(/^#?$/);
+
+    // BOTH SURVIVING DOORS STILL OPEN. The nested fragment carries two threads, so it opens the
+    // passage; the last fragment carries only the covering one, so it opens that conversation.
+    await clickDoor(page, "#editor .zthread >> nth=2");
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#c/${covering}`);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#?$/);
+
+    await clickDoor(page, "#editor .zthread >> nth=1");
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#p\/.+/);
+    await page.screenshot({ path: info.outputPath("zoom-one-door-per-passage.png") });
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
 // RULED BY THE OWNER, 2026-09-08. A bare Enter is a paragraph split -- a mark's text is text first
 // (design §2), so it cannot also be navigation -- and Cmd/Ctrl+Enter keeps the door on the
 // keyboard from exactly where the caret already is, which a pseudo-element can never offer:
@@ -943,6 +1016,76 @@ test("Cmd/Ctrl+Enter opens the conversation from a caret in a mark; a bare Enter
     await page.waitForTimeout(300);
     expect(new URL(page.url()).hash, "a bare Enter in marked text is not a door").toMatch(/^#?$/);
     await expect(page.locator("#editor")).toBeVisible();
+    quiet.assertQuiet();
+  } finally { await session.stop(); }
+});
+
+// THE ACTIVE-ANCHOR WASH, WHICH THIS PAGE HAS NO WAY TO MEAN (defect found by looking, 2026-09-09).
+//
+// `boot.ts`'s `mountConversation` attaches its own click listener to the editor host and, on a
+// click anywhere in a `.zthread`, sets its private `activeHandle` and paints
+// `decorateActiveAnchor` -- which adds `zthread-active`, which `document.css` dresses with
+// `--highlight`. That is the classic shell's vocabulary: board PK-0 rules the amber wash means
+// "the thread's card is open, hovered, or focused in the margin", and this page has no margin and
+// no cards, so the wash asserted something with no referent.
+//
+// IT COULD NEVER FIRE HERE BEFORE 0.91.0. The listener has always been attached -- the zoom page
+// mounts the same assembly -- but a click on marked text used to zoom to the conversation in the
+// same tick, so the washed anchor was hidden before the frame painted. Making marks editable is
+// what made an old listener visible; it did not add one.
+//
+// BOTH HALVES ARE HERE ON PURPOSE. Asserting only the reading page would stay green if the wash
+// were deleted outright from `thread-class.ts`, which would silently strip the classic shell of
+// the one signal that says which anchor its open card belongs to.
+//
+// WHAT THE CLASSIC HALF DOES NOT PIN, MEASURED RATHER THAN ASSUMED: flipping `activeAnchor`'s
+// default to `false` in `mountConversation` leaves this scene GREEN, because `margin.ts:1127`
+// calls `decorateActiveAnchor` itself when the card opens -- a second writer of the same class on
+// that surface. The gate on the default is `active-anchor.test.ts`, where five tests bite. This
+// half gates the end-to-end fact (the classic anchor still lights, in the highlight token) and
+// says so rather than claiming more.
+test("clicking a mark on the reading page does not wash it amber, while the classic shell still does", async ({ page }, info) => {
+  const session = await startSession({ prefix: "zoom-active-wash-", seat: "agent" });
+  const quiet = quietPage(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const PROSE = "Insulin is a peptide hormone worth discussing.";
+    expect(append(session, PROSE)).toBe(1);
+    comment(session, handleFor(session, PROSE), "What does this mean?");
+
+    await zoomReady(page, session);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+    const wash = () => page.locator("#editor .zthread")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(await wash(), "nothing is washed before the click").toBe("rgba(0, 0, 0, 0)");
+
+    await clickMarkText(page);
+    // SETTLED, NOT POLLED: a retrying matcher on a negative waits out the very paint it claims did
+    // not happen. `decorateActiveAnchor` runs synchronously inside the click, so 300ms is already
+    // long past it.
+    await page.waitForTimeout(300);
+    // THE CLICK REALLY LANDED. Without this the scene passes just as well on a page where the
+    // pointer hit nothing at all, which is the same green for the opposite reason.
+    expect(await page.evaluate(() => {
+      const sel = window.getSelection();
+      const node = sel?.anchorNode ?? null;
+      const el = node instanceof Element ? node : node?.parentElement ?? null;
+      return sel?.isCollapsed === true && el?.closest(".zthread") != null;
+    }), "the caret must be inside the mark").toBe(true);
+    await expect(page.locator("#editor .zthread-active"), "no cards here, so no open-card wash")
+      .toHaveCount(0);
+    expect(await wash(), "the mark keeps the paper behind it").toBe("rgba(0, 0, 0, 0)");
+    await page.screenshot({ path: info.outputPath("zoom-no-active-wash.png") });
+
+    // AND THE CLASSIC SHELL KEEPS IT. Same record, same seat, no `?view=zoom`: the margin is real
+    // there, so the wash has something to be about.
+    await ready(page, `${session.origin}/r/?as=${session.seat}`);
+    await expect(page.locator("#editor .zthread")).toHaveCount(1);
+    await clickMarkText(page);
+    await expect(page.locator("#editor .zthread-active"), "the classic anchor still lights")
+      .toHaveCount(1);
+    expect(await wash(), "and it is the highlight token that lights it")
+      .toBe("rgba(241, 188, 38, 0.3)");
     quiet.assertQuiet();
   } finally { await session.stop(); }
 });
