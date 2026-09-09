@@ -63,6 +63,12 @@ meta and ctrl. Both halves are gated: a bare Enter must not open, and must not `
 
 ## 3. The door
 
+> **SUPERSEDED 2026-09-09 by §3A below.** Everything in this section describes the door as a dot
+> INSIDE the line, which shipped in 0.91.0–0.91.7 and is being withdrawn. It is kept, not deleted,
+> because §3A is only legible as an answer to it: three separate defects here — findability, the
+> wrap, and the missing keyboard route — turned out to be one defect, which is that a door does not
+> belong in the text at all. Board `276-0` draws the replacement.
+
 **A 6px ring, `--identity`, 4px after the mark**, vertically centred on the line and never
 shrinking. Board `1GZ-0` draws this slot already, as a filled 6px circle at `#7A4A1F` with
 `border-radius: 3px`, `align-self: center`, `flex-shrink: 0`, in a flex row with `column-gap: 4px`.
@@ -83,6 +89,10 @@ clearly distinct from the dotted underline and clearly not punctuation; at 1× t
 closes and it reads as a warm dot. Kept at 6px / 1px; the fallback was not taken.
 
 ### KNOWN DEFECT — the door wraps onto its own line, and no CSS rule fixes it
+
+> **CLOSED 2026-09-09 by §3A**, not by a rule. The three candidates below all fail, and that was
+> the evidence that the door had to leave inline flow — which is what §3A does. The measurements
+> are kept because they are the argument.
 
 **Found by looking, 2026-09-09, on the first render of a real record.** When a marked passage ends
 flush against the measure's right edge, the ring plus its 4px gap has no room, so it breaks to the
@@ -188,6 +198,115 @@ throughout the defect.
 
 This is `levelForPassage` unchanged. What changes is that a reader chose to go, instead of
 discovering they had gone.
+
+## 3A. The door floats — ruled by Julian, 2026-09-09. Board `276-0`
+
+**The door leaves the text.** It becomes a small raised sheet, floating just above the passage and
+left-aligned to where the mark begins, in the same dress as the selection float that already lives
+on this page: `--paper-raised`, 1px `--hairline`, `--radius-sheet`, `12.5px/16px --font-talk`, and
+one soft shadow at `0 1px 3px` of ink 10%.
+
+**It appears on a collapsed caret inside the mark, or on hover, and leaves when the caret leaves.**
+Both gestures already name exactly one passage, which is the whole requirement — the door never has
+to guess which conversation a reader meant.
+
+**It cannot collide with the selection float, by construction rather than by z-index.** That float
+shows on a RANGE (`B / I / link / Ask / Suggest`); this one shows on a COLLAPSED caret. A selection
+is never a caret, so the two states are disjoint. This page has already shipped one silent
+transient-ordering bug (the Escape handshake) and one borrowed transient (the anchor hovercard);
+stating the disjointness as the mechanism, rather than arranging for it, is what keeps a third from
+arriving.
+
+**It says what is behind it.** `archivist · 3 replies ›` with the author's disc when a passage
+carries one conversation; `● 2 conversations ›` when it carries several — the obligation dot only
+when one of them owes this seat. So the two destinations (§3's table, unchanged) are now visibly
+different before the reader commits, where the dot gave no clue which they would get.
+
+### What this retires, and why all three go together
+
+| retired | because |
+|---|---|
+| the inline dot | it was a 7px target competing with an eight-line underline, and unfindable at 1× |
+| the wrap defect | a floated element is out of inline flow, so there is nothing to wrap |
+| `Cmd/Ctrl+Enter` | a real element is focusable and tabbable; the modifier existed only because `::after` is not |
+
+Three defects, one cause. The dot could not be found because it was small; it could not be made
+bigger without making the line ugly; it wrapped because it took room on the line; and it needed a
+modifier key because a pseudo-element cannot hold focus. Every one of those is a consequence of
+putting a control inside prose.
+
+**`data-conversation` survives this and `data-door` does not.** The first marks every fragment a
+conversation covers and is what §3B's ground reads; the second marked the last fragment only, to
+place a ring, and has no reader once the ring is gone.
+
+## 3B. The mark is a ground, not a line
+
+**The underline goes. The passage takes `--highlight` at 14% at rest**, deepening to the full
+`--highlight` (30%) while the caret is in it and the float is up.
+
+**Because the line vocabulary is spent, and the collision is measured, not feared.** `document.css`
+already spends every underline style on link states:
+
+| | style | colour |
+|---|---|---|
+| conversation mark (shipped) | dotted 1px | `--ink` 40% |
+| `.record-link-dangling` | **dotted 1px** | `--ink-soft` |
+| `.record-link` | solid 1px | `--identity` 64% |
+| `.record-link-ambiguous` | dashed 1px | `--ink-muted` |
+
+A conversation and a dangling record link are **the same treatment**, and the link is the darker of
+the two. Board `276-0`'s comparison row sets all three in one sentence so this is visible rather
+than argued. There is no fourth line style worth having, and a fifth link state would collide again.
+
+A ground is a different KIND of mark, so it cannot be read as a link however the link palette grows.
+It scales, which a rule does not: a whole-block conversation — what `zettel comment <block-handle>`
+produces, and most of the live record's — tints a paragraph, where a 1px rule under eight lines
+reads as damage. And it makes one progression instead of two signals: the same hue, faint at rest
+and full when focused.
+
+**Owed still changes the mark, and still has one home.** Where the rest tint is `--highlight` 14%,
+an owed passage takes `--obligation` at 12% instead — the same idea in the page's debt hue. The
+float's dot stays the only other owed marker, exactly as §3's "one dot, one appearance" ruled.
+
+### This amends board `PK-0`, openly
+
+`PK-0` ends: *"No color fills at rest; amber is the open state's ink alone."* That rule was written
+when the mark WAS the door and amber meant "this thread's card is open in the margin". With the door
+moved out of the text there are no cards, the mark's only remaining job is to say a conversation
+lives here, and the vocabulary that used to say it belongs to links. The amendment is recorded here
+rather than made silently, per §5 of the parent spec.
+
+### As built, 2026-09-09 — three places the design needed a decision it did not carry
+
+**1. "14%" is a number on the alpha scale, and `--highlight` already spends 30% of it.** The token
+is defined as the amber at 30% alpha — which is exactly the 30% §3B calls "the full
+`--highlight`" — so the CSS cannot say `14%`. It says
+`color-mix(in srgb, var(--highlight) 46.7%, transparent)`, because 14/30 = 46.7%. Writing the
+spec's number literally ships 4.2% alpha, which at 1440 is indistinguishable from paper: the mark
+would simply be gone, and no gate but the eye would say so. `--obligation` is opaque, so the owed
+tint's 12% *is* 12% and needs no conversion.
+
+**2. The door takes no Escape listener, and the absence is the decision.** W9 dismisses one LAYER
+per press, innermost first — and a layer is something the reader is acting INSIDE: a composer
+holding an unsent draft, a float holding a pending command. This door holds nothing. It is raised
+by where the caret and the pointer are and leaves the moment either moves, which is its own raise
+condition inverted rather than a dismissal to ask for. Taking Escape would also cost something
+real: §2 made a caret in marked text ORDINARY, so a listener here would eat the first Escape of
+every reader who had just clicked a discussed sentence — two presses to climb in marked text, one
+everywhere else. Gated in a browser, both halves: with the door up at Level 0 the door stays up and
+the level does not change, and at Level 2 the first press still climbs.
+
+**3. A mark and a record link can be the SAME element, and the ground must not silence the link.**
+`buildClassAt` merges every covering decoration's classes per offset, so `[[other]]` inside a
+discussed paragraph arrives as one span carrying `zthread zthread-<handle> record-link-dangling` —
+not a link nested inside a mark. Taking the underline off `.zthread` therefore took it off the
+link too, and a link with no line and no colour of its own is prose. Measured on a real record
+before the fix: both links resolved to `text-decoration-line: none`. Link spans are now excluded
+from the rule and keep whatever `document.css` gives them — which is the MARK's dotted line rather
+than the link's own, since `#editor .zthread` (1,1,0) outranks a bare `.record-link-dangling`
+(0,1,0). **That collision is pre-existing and identical on both shells** (measured on the classic
+page: dotted, ink 40%, on exactly that span), so it is recorded here rather than fixed: the file it
+lives in is linked by the classic page too, and its margin's own design owns that question.
 
 ## 4. The passage stays
 

@@ -781,51 +781,90 @@ test("only a pending grant gives composer Send its filled Paper dress", async ()
   } finally { await browser.close(); }
 });
 
-// THE DOOR (passage-door design §3), AND THE TWO WAYS IT GOES WRONG.
+// THE MARK IS A GROUND (passage-door design §3B) AND THE DOOR IS A FLOAT (§3A).
 //
-// It lives in zoom.css and not document.css deliberately: document.css is linked by BOTH shells
-// (zoom/index.html links ../document.css), and the classic page has a margin and needs no door.
-test("the door is a pseudo-element on the mark, in identity, and looks the same owed or not", () => {
-  const door = rule("#editor .zthread[data-door]::after", zoomCss);
-  expect(door, "zoom.css must carry the door rule").not.toBe("");
-  // ONE DOOR PER PASSAGE, AND THE SELECTOR IS HALF OF IT (defect found by looking, 2026-09-09).
-  // A mark reaches the DOM as several `.zthread` wrappers, so an unqualified `.zthread::after`
-  // paints a ring on every one of them -- mid-sentence included. `marks.ts`'s `paintDoors` writes
-  // `data-door` on the last fragment of each thread's mark; this asserts the rule still reads it,
-  // because a stylesheet that dropped the attribute would put the rings back with nothing else
-  // failing.
-  expect(rule("#editor .zthread::after", zoomCss), "the door must not paint on every fragment")
+// Both live in zoom.css and not document.css deliberately: document.css is linked by BOTH shells
+// (zoom/index.html links ../document.css), and the CLASSIC page keeps the dotted anchor -- it has
+// a margin, where the dotted line is how a card finds its prose, and PK-0's line vocabulary is
+// still true there.
+test("the reading page's mark is a ground, and the underline it replaces is gone from it", () => {
+  // TWO SELECTORS, AND SPECIFICITY IS WHY. document.css's own `#editor .zthread` is (1,1,0) and
+  // this file is appended to the head at runtime, so a bare `#editor .zthread` here would win by
+  // SOURCE ORDER alone. Both of these are (1,2,0), which beats it whatever the order -- and a
+  // stylesheet that collapsed them into one bare rule would still look right in a browser today
+  // and break the day anything links this file statically.
+  expect(rule("#editor .zthread", zoomCss), "the underline must not be taken off by source order")
     .toBe("");
-  expect(door).toMatch(/content:\s*""/);
-  // 7px FILLED, not the 6px 1px ring this shipped as. Julian could not find the ring on a real
-  // page (2026-09-09) and the comparison render agreed: against a dotted underline running eight
-  // lines, a hairline outline is the faintest thing on the page -- and since a click on the mark's
-  // text no longer navigates, this ring is the ONLY pointer affordance, so it has to be findable.
-  // Filled is what the board drew in the first place; the outline came from reading PK-0's "no
-  // colour fills at rest" as covering the door, which it does not: PK-0 governs the anchor.
-  expect(door).toMatch(/width:\s*7px/);
-  expect(door).toMatch(/height:\s*7px/);
-  expect(door).toMatch(/margin-left:\s*5px/);
-  expect(door).toMatch(/vertical-align:\s*middle/);
-  // `display: inline-block` does two jobs and both are load-bearing: it gives the ring a box with
-  // a width at all, and it makes the ring an ATOMIC inline, which the span's own
-  // `text-decoration: underline` (document.css's `#editor .zthread`) does not paint through -- so
-  // the 4px gap is a real gap and not four underlined pixels.
-  expect(door).toMatch(/display:\s*inline-block/);
-  expect(door).toMatch(/background:\s*var\(--identity\)/);
-  // And it must NOT go back to an outline: that is the change being reversed, and a rule carrying
-  // both a background and a border would satisfy a looser assertion while looking wrong again.
-  expect(door, "the door is filled, not an outline").not.toMatch(/border:\s*\d/);
-  expect(door).toMatch(/border-radius:\s*var\(--radius-sheet\)/);
+  // AND A RECORD LINK KEEPS ITS LINE. A mark and a link can be the SAME element -- `buildClassAt`
+  // merges every covering decoration's classes per offset, so `[[other]]` inside a discussed
+  // paragraph is one span carrying both class sets. A bare rule took the line off the link too,
+  // and a link with no line and no colour of its own is prose. Found by looking, 2026-09-09.
+  const bare = rule("#editor .zthread:not(.record-link):not(.record-link-dangling):not(.record-link-ambiguous)", zoomCss);
+  expect(bare, "the underline is taken off marks that are not links").toMatch(/text-decoration:\s*none/);
 
-  // ONE APPEARANCE, ALWAYS. Debt is said by the underline -- document.css's
-  // `#editor .zthread[data-margin-owed]` -- and a door that also turned --obligation would give
-  // debt a second home on the same mark, two characters from the first.
-  expect(door, "the door must not wear the obligation hue").not.toContain("--obligation");
-  expect(zoomCss, "no owed variant of the door may exist")
-    .not.toMatch(/\[data-margin-owed\][^{}]*::after/);
-  expect(zoomCss, "no owed variant of the door may exist")
-    .not.toMatch(/::after[^{}]*\[data-margin-owed\]/);
+  const ground = rule("#editor .zthread[data-conversation]", zoomCss);
+  expect(ground, "zoom.css must carry the ground").not.toBe("");
+  // 14% OF ALPHA, NOT 14% OF THE TOKEN. `--highlight` is `rgb(241 188 38 / 30%)` -- the token
+  // already carries the 30% §3B calls "the full --highlight" -- so reaching 14% means mixing
+  // 14/30 = 46.7% of it. A literal `14%` here would ship 4.2% alpha, which at 1440 is
+  // indistinguishable from paper: the mark would simply be gone, and nothing else would fail.
+  expect(ground).toMatch(/background:\s*color-mix\(in srgb, var\(--highlight\) 46\.7%, transparent\)/);
+
+  // OWED IS THE SAME IDEA IN THE DEBT HUE, and `--obligation` is opaque, so 12% here IS 12%.
+  expect(rule("#editor .zthread[data-conversation][data-margin-owed]", zoomCss))
+    .toMatch(/background:\s*color-mix\(in srgb, var\(--obligation\) 12%, transparent\)/);
+
+  // THE FULL HUE WHILE THE DOOR IS UP OVER IT.
+  expect(rule("#editor .zthread[data-conversation][data-door-open]", zoomCss))
+    .toMatch(/background:\s*var\(--highlight\)/);
+});
+
+// THE RETIRED DOT, ASSERTED ABSENT. §3A retires the inline `::after` ring outright: it was a 7px
+// target nobody could find, it wrapped onto its own line whenever a mark ended flush against the
+// measure, and it needed `Cmd/Ctrl+Enter` because a pseudo-element cannot hold focus. A stylesheet
+// that kept the rule would paint a dot beside a float that says the same thing, and no behavioural
+// gate would notice -- the float would still open, and the ring would still be a ring.
+test("no pseudo-element door survives on the mark", () => {
+  expect(rule("#editor .zthread[data-door]::after", zoomCss)).toBe("");
+  expect(rule("#editor .zthread::after", zoomCss)).toBe("");
+  expect(zoomCss, "nothing paints an ::after on a mark any more")
+    .not.toMatch(/\.zthread[^{}]*::after\s*\{/);
+});
+
+// THE FLOATING DOOR (§3A, board 276-0): the selection float's own dress, at the size the design
+// names, with the shadow it names. A door in a different dress from the other float on the same
+// page would read as a different KIND of thing than it is.
+test("the passage door wears the raised-sheet dress and bridges the gap to its mark", () => {
+  const box = rule(".zoom-door", zoomCss);
+  expect(box, "zoom.css must carry the door's box").not.toBe("");
+  // OUTSIDE `#editor`, so `position: fixed` on the body -- a real node inside a block's inline
+  // content is swept out by view-dom's `partitionChildren` on the next reconcile of that block.
+  expect(box).toMatch(/position:\s*fixed/);
+  // THE BRIDGE. `placeDoor` puts the box's bottom edge ON the mark's top edge; this padding is
+  // what makes the visible gap without breaking the pointer's path from one to the other. A door
+  // with no padding here touches the text; a door with a MARGIN here is unreachable by hover.
+  expect(box).toMatch(/padding-bottom:\s*\d/);
+  expect(box, "the bridge is transparent, not a second sheet").toMatch(/background:\s*none/);
+  // The same layer as the selection float -- they can never both be up (a selection is never a
+  // caret), so they are ordered by being disjoint rather than by stacking.
+  expect(/z-index:\s*(\d+)/.exec(box)?.[1]).toBe(/z-index:\s*(\d+)/.exec(rule(".zoom-float", zoomCss))?.[1]);
+
+  const sheet = rule(".zoom-door-sheet", zoomCss);
+  expect(sheet, "zoom.css must carry the door's sheet").not.toBe("");
+  expect(sheet).toMatch(/background:\s*var\(--paper-raised\)/);
+  expect(sheet).toMatch(/border:\s*1px solid var\(--hairline\)/);
+  expect(sheet).toMatch(/border-radius:\s*var\(--radius-sheet\)/);
+  expect(sheet).toMatch(/font:\s*12\.5px\/16px var\(--font-talk\)/);
+  expect(sheet).toMatch(/box-shadow:\s*0 1px 3px color-mix\(in srgb, var\(--ink\) 10%, transparent\)/);
+  // A <button> stripped of nothing still needs its ring named, because this one is the only
+  // keyboard route from the reading surface into a conversation now that the modifier door is
+  // gone (§3A's table).
+  expect(rule(".zoom-door-sheet:focus-visible", zoomCss))
+    .toMatch(/outline:\s*\S+\s+solid\s+var\(--action\)/);
+
+  // ONE OWED VOCABULARY. The dot is --obligation; the sheet around it is not.
+  expect(sheet, "only the dot may wear the obligation hue").not.toContain("--obligation");
+  expect(rule(".zoom-door-owed", zoomCss)).toMatch(/background:\s*var\(--obligation\)/);
 });
 
 // THE PINNED PASSAGE (passage-door design §4). The offset is derived from #zoom-topbar's own rule

@@ -27,6 +27,25 @@ now does what its help already said — visible bug fixes included. When in doub
   reply it sends answers that turn in the record. At a conversation it reads "Reply…" and answers
   the thread, exactly as before. A draft belongs to what it answers: one written in a branch does
   not follow you back up a level.
+- **The passage door leaves the text, and the mark becomes a ground.** On the reading page a
+  discussed passage no longer carries a dotted underline and a 7px dot at its end. It carries a
+  wash of `--highlight`, and putting a caret in it — or hovering it — raises a small floating sheet
+  just above where the passage begins, saying who is behind it: `archivist · 3 replies ›` for one
+  conversation, `2 conversations ›` for several, with an obligation dot when one of them is waiting
+  on you. Clicking the sheet goes where the dot went: one conversation opens directly, two or more
+  open the passage. **`Cmd/Ctrl+Enter` is retired** — it existed only because a pseudo-element
+  cannot hold focus, and the door is a real button now, reachable by Tab. A bare Enter in marked
+  text still splits the paragraph, exactly as it does anywhere else.
+- **Why all three at once.** Three defects had one cause. The dot could not be found at 1× against
+  an underline running eight lines; it wrapped onto its own line whenever a mark ended flush
+  against the measure, and no CSS rule fixes that (three were measured); and it needed a modifier
+  key. Every one of those is a consequence of putting a control inside prose. The underline went
+  with it because the line vocabulary was already spent: a conversation mark and a dangling record
+  link were the *same* dotted 1px rule, and a ground is a different kind of mark that no link
+  palette can collide with. It also scales — a whole-block conversation tints a paragraph, where a
+  rule under eight lines reads as damage.
+- **The classic page is untouched.** The dotted anchor, the margin and its cards keep the
+  vocabulary they were designed with; the ground is scoped to the reading page's own stylesheet.
 
 ## 0.92.0
 
