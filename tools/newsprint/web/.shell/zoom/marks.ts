@@ -104,8 +104,22 @@ export const paintOwedAnchors = (editorHost: HTMLElement, doc: Doc, seat: string
  * make a paint cost O(fragments x history) -- the shape that made reading quadratic once already
  * (docs/superpowers/specs, "reading was quadratic in history"). It is derived once and passed in.
  */
+/**
+ * Every thread a door may point at: live, unresolved, and an actual conversation.
+ *
+ * A PROPOSAL IS NOT ONE, and this must agree with `conversationsOnPassage` (passage.ts) exactly.
+ * Found 2026-09-09, by walking the live page: `passage.ts` had learned that a `zettel suggest`
+ * thread is not a conversation, and this had not -- so on Insulin's Overview paragraph the door
+ * counted three threads on the span, routed to Level 1 ("two or more"), and Level 1 then rendered
+ * a list of ONE. It also addressed the passage with `1988.…`, a PROPOSAL's handle.
+ *
+ * That divergence is the one this file's own comment and passage.ts's header both warn about, and
+ * the fix is not to filter in two places but to make this the single set both read. `paintDoors`
+ * and `destinationFor` below share it, so a proposal now gets no door, is not counted toward
+ * "two or more", and cannot be the address of a passage.
+ */
 const openThreads = (doc: Doc): ReadonlySet<string> => new Set(readThreads(doc)
-  .filter((thread) => !thread.deleted && !thread.resolved)
+  .filter((thread) => !thread.deleted && !thread.resolved && thread.proposal === undefined)
   .map((thread) => thread.handle));
 
 /**
