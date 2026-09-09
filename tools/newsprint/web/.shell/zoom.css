@@ -450,6 +450,60 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
 /* Ask names an act on the record, and wears identity for it. */
 .zoom-float .zoom-float-ask { color: var(--identity); }
 
+/* ---- The door (passage-door design §3) ---- */
+
+/*
+ * A PSEUDO-ELEMENT, AND THAT IS THE WHOLE MECHANISM.
+ *
+ * Anything this page appended into `#editor` as a real node would be swept out on the next
+ * reconcile of that block: `packages/view-dom/src/reconcile.ts`'s `partitionChildren` pushes every
+ * element with no `data-z`/`data-z-shadow`/`data-z-island`/`data-z-card-part` into
+ * `staleInlineNodes` and removes it, AND harvests its text nodes into the block's own inline
+ * content on the way past -- the failure that file's own comment calls critical. Worse, a
+ * reference-skip fast path means unchanged blocks are not reconciled at all, so a node-based door
+ * would survive on quiet paragraphs and vanish on edited ones: intermittent, not absent.
+ *
+ * `::after` is in no DOM. The record gains no character, the caret cannot enter it, no repaint has
+ * to re-place it, and there is nothing for `document.execCommand`, a paste, or a backspace to
+ * reach.
+ *
+ * `display: inline-block` does two jobs. It gives the ring a box with a width at all, and it makes
+ * the ring an ATOMIC inline -- which the span's own `text-decoration: underline` does not paint
+ * through -- so the 4px gap is a real gap.
+ *
+ * THE BOARD'S FLEX NUMBERS DO NOT TRANSFER (plan finding F2). `1GZ-0` draws this slot as a flex
+ * item: `column-gap: 4px`, `align-self: center`, `flex-shrink: 0`. A `.zthread` span is a run of
+ * inline text in flowing prose; making that a flex row would destroy its line breaking. The
+ * inline translations preserve every intent: `margin-left` for the gap, `vertical-align: middle`
+ * for the centring, and nothing at all for `flex-shrink`, because an inline-block never shrinks.
+ *
+ * ONE APPEARANCE, ALWAYS (§3). There is deliberately no owed variant of this rule anywhere: debt
+ * is said by the underline (document.css's own owed-anchor rule) and nowhere else, and a gate in
+ * css-contract.test.ts asserts one never appears. That gate greps this stylesheet for the owed
+ * attribute near an `::after`, so this comment says "owed variant" in words rather than quoting
+ * the attribute -- a gate fooled by its own subject's documentation proves nothing.
+ *
+ * TWO NUMBERS HERE WERE NOT PROVEN AT SIZE, and the design says so of the first: the 6px box (§3,
+ * "the one number here that was not proven at size") and the 1px stroke, which the design does not
+ * specify at all. If it reads as noise or vanishes at 1440, the named fallback is the board's
+ * filled dot at reduced opacity -- `background: var(--identity); border: 0; opacity: .5` -- which
+ * is this rule and nothing else.
+ *
+ * `DOOR_HIT` in marks.ts is 4 + 6 = 10. Change these two lengths and that constant together.
+ */
+#editor .zthread::after {
+  content: "";
+  display: inline-block;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  vertical-align: middle;
+  border: 1px solid var(--identity);
+  border-radius: var(--radius-sheet);
+  cursor: pointer;
+}
+
 /* ---- Level 2, the conversation (task 5, spec §5, board 1PH-0 / 1VN-0) ---- */
 
 /*
@@ -484,6 +538,110 @@ body[data-nav="open"] #zoom-frame { margin-left: 260px; }
   margin: 18px 0 0;
   border: 0;
   border-top: 1px solid var(--hairline);
+}
+
+/*
+ * ---- The pinned passage (passage-door design §4) ----
+ *
+ * "The passage stays at the top with a sentence of context, dimmed" -- board 1GZ-0's own caption.
+ * Z2a built the component and did not pin it, so on any thread longer than a few replies the
+ * thing being discussed left the screen and the discussion was about nothing visible.
+ *
+ * `top: 53px` IS #zoom-topbar's own height, derived from its rule above rather than measured:
+ * 14px padding + 24px (.zoom-nav-toggle, the tallest thing in the bar) + 14px padding + the 1px
+ * rule. A browser scene asserts the two edges meet after a 2000px scroll, which is what turns a
+ * wrong value red instead of leaving a seam nobody notices.
+ *
+ * `z-index: 20` sits BELOW the top bar's 30 and above the turns: scrolled text passes under this,
+ * and this passes under the bar. `background: var(--paper)` is the page's own ground, so nothing
+ * shows through.
+ *
+ * ONE ELEMENT, BOTH LEVELS. `#zoom-passage` is a permanent sibling of `#zoom-convo-body` (Level 2's
+ * turns) and `#zoom-passage-list` (Level 1's rows); whichever is showing scrolls beneath it.
+ */
+#zoom-passage {
+  position: sticky;
+  top: 53px;
+  z-index: 20;
+  background: var(--paper);
+  padding-top: 12px;
+}
+
+#zoom-passage[hidden] { display: none; }
+
+/* ---- Level 1: the passage's conversations (passage-door design §5) ---- */
+
+#zoom-passage-list[hidden] { display: none; }
+
+.zoom-passage-gone {
+  color: var(--ink-muted);
+  font: var(--size-body)/var(--leading-body) var(--font-document);
+}
+
+/*
+ * A ROW IS A DOOR, so it is a real <button> -- and after this slice it is the only keyboard route
+ * from the reading surface into a conversation (the plan's finding F1). Dressed as a row and not
+ * as a control: no fill, no border, no radius.
+ */
+.zoom-passage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  padding: 6px 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Stripping the fill and the border also strips the ring a browser gives a button for free. */
+.zoom-passage-row:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* Identity names WHO (spec §7); obligation is reserved for the dot at the end of the row. */
+.zoom-passage-name {
+  flex: 0 0 auto;
+  color: var(--identity);
+  font: 600 12.5px/16px var(--font-talk);
+}
+
+.zoom-passage-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font: 12.5px/16px var(--font-talk);
+}
+
+.zoom-passage-count {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font: 11px/14px var(--font-talk);
+  white-space: nowrap;
+}
+
+/* The same 8px dot, the same hue, the same silence as the top bar's: its sentence is its
+ * accessible name and its tooltip, never its text (spec §3). */
+.zoom-passage-owed {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--obligation);
+}
+
+/* This page's discs are 20px in speech and 22px in the bar; a row is chrome, so it takes the
+ * bar's size. `.zoom-disc` already owns everything but the size. */
+.zoom-passage-row > .zoom-disc {
+  width: 22px;
+  height: 22px;
 }
 
 /*

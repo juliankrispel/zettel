@@ -18,6 +18,7 @@ import { Client } from "@zettel/collaboration";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { createAllocator, doc, marker, pid, serialize, text } from "@zettel/model";
 import { mountConversationPage } from "./conversation/mount.ts";
+import { mountPassageHeader } from "./passage-header.ts";
 import { withZoomPage } from "./mount.ts";
 import { SIDEBAR_KEY } from "./sidebar-state.ts";
 
@@ -190,8 +191,12 @@ test("a reply that arrives after the conversation is open shows up without re-na
 
   const convoHost = document.createElement("div");
   document.body.append(convoHost);
+  // The passage header is a permanent sibling now (passage-door design §4), so the conversation
+  // page has to be handed one. Nothing here asserts against it; what is under test is the commit
+  // chain that repaints the TURNS.
   const conversation = mountConversationPage({
     host: convoHost,
+    header: mountPassageHeader(document.body.appendChild(document.createElement("div"))),
     doc: () => client.doc,
     files: () => client.files(),
     self: "julian",

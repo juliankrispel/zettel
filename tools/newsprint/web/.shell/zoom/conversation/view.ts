@@ -1,5 +1,6 @@
-// The conversation view: a passage as head, and the turns said about it. Spec §5, board 1PH-0
-// (numbers) and 1VN-0 (the disc/name precedent, run spacing).
+// The conversation view: the turns said about a passage. Spec §5, board 1PH-0 (numbers) and
+// 1VN-0 (the disc/name precedent, run spacing). The PASSAGE itself left this file for
+// `../passage-header.ts` (passage-door design §4) -- see `renderConversation` below.
 //
 // Three dresses, one hue -- `discKindFor` (../topbar.ts) is the one rule for that, shared here
 // rather than re-derived: it's a pure (seat, self) -> kind function with no coupling to pixel
@@ -18,24 +19,9 @@ import { shortTime } from "./times.ts";
 import type { Turn } from "./turns.ts";
 
 export interface ConversationModel {
-  readonly context: { readonly before: string; readonly passage: string; readonly after: string };
   readonly turns: readonly Turn[];
   readonly self: string;
 }
-
-const buildHead = (doc: Document, context: ConversationModel["context"]): HTMLElement => {
-  const head = doc.createElement("div");
-  head.className = "zoom-convo-head";
-  const before = doc.createElement("span");
-  before.textContent = context.before;
-  const passage = doc.createElement("mark");
-  passage.className = "zoom-convo-passage";
-  passage.textContent = context.passage;
-  const after = doc.createElement("span");
-  after.textContent = context.after;
-  head.append(before, passage, after);
-  return head;
-};
 
 // Spec §5 line 110: the display form is the seat's FIRST segment ("archivist"); the full seat is
 // the title, which buildTurn sets below on `.zoom-turn-name` itself.
@@ -138,14 +124,17 @@ const buildDayRule = (doc: Document, label: string): HTMLElement => {
   return rule;
 };
 
+/*
+ * THE HEAD LEFT THIS FILE (passage-door design §4). It is now `passage-header.ts`, mounted into
+ * `#zoom-passage` -- a permanent sibling of this host, because this function replaces its host's
+ * children on every commit and a pinned header cannot survive that. What is left here is exactly
+ * what SHOULD be rebuilt every time: the turns.
+ */
 export const renderConversation = (host: HTMLElement, model: ConversationModel): void => {
   const doc = host.ownerDocument;
-  const head = buildHead(doc, model.context);
-  const rule = doc.createElement("hr");
-  rule.className = "zoom-convo-rule";
   const turns = model.turns.flatMap((turn) => {
     const built = buildTurn(doc, turn, model.self);
     return turn.dayLabel === undefined ? [built] : [buildDayRule(doc, turn.dayLabel), built];
   });
-  host.replaceChildren(head, rule, ...turns);
+  host.replaceChildren(...turns);
 };

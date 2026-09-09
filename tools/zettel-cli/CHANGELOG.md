@@ -10,6 +10,28 @@ a reader of the help text has something new to learn or unlearn (a new flag, an 
 now means something different, output a script would have to change for), **patch** when the tool
 now does what its help already said — visible bug fixes included. When in doubt, patch.
 
+## 0.91.0
+
+- **Text that somebody has discussed can be edited again.** Clicking a marked passage on the
+  reading page places a caret and typing lands, exactly as it does in unmarked prose. It used to
+  open the conversation out from under you, which made marked text the one place in a genuinely
+  editable column where a caret could not be seen.
+- **A conversation is opened by its own door instead:** a small ring in the identity hue, just
+  after the marked passage. It looks the same whether or not the thread is waiting on you — that
+  is said by the underline, and by nothing else. One conversation on a passage opens the
+  conversation; two or more open the passage.
+- **The keyboard route moved rather than disappearing.** A bare Enter with the caret in marked
+  text now splits the paragraph, because a mark's text is text first. Cmd/Ctrl+Enter opens the
+  conversation from wherever the caret already is — which is the door's keyboard form, since a
+  ring drawn as a pseudo-element can never be focused, tabbed to, or pressed.
+- **A passage carrying two or more conversations has a page of its own**, listing each one: who
+  opened it, its first line, how many replies followed, and whether it is waiting on you. Each row
+  is a button, so it is reachable without a pointer. That level used to say "Arrives in Z2."
+- **The passage stays pinned** below the top bar while the conversation scrolls beneath it, at
+  both the passage level and the conversation level. On any thread longer than a few replies the
+  thing being discussed used to leave the screen, and the discussion was then about nothing
+  visible.
+
 ## 0.90.1
 
 - **The reading page says why it cannot open a record, instead of rendering blank.** Opening

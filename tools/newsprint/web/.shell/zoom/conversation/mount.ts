@@ -1,4 +1,5 @@
-// Mounts the conversation page: a named thread's passage as head, and its turns underneath.
+// Mounts the conversation page: a named thread's turns, under the passage header it shares
+// with Level 1 (passage-door design §4 -- the header is `opts.header`, a permanent sibling).
 // Task 4 (zoom-shell spec §5) — this is what the level router's `#c/<handle>` shows once it is
 // wired up in ../main.ts, replacing the "Arrives in Z2." placeholder for that one level.
 //
@@ -8,9 +9,11 @@
 // persist across calls, because attribution requires a walk of the txn files and `refresh()`
 // exists precisely so a caller can say "the files changed" without rebuilding this whole page.
 
-import { materialize, type Doc } from "@zettel/model";
+import type { Doc } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
-import { crumbLabelOf, sentenceAround } from "./context.ts";
+import { contextOf } from "../passage.ts";
+import type { PassageHeader } from "../passage-header.ts";
+import { crumbLabelOf } from "./context.ts";
 import { createTimeLookup } from "./times.ts";
 import { turnsOf } from "./turns.ts";
 import { renderConversation } from "./view.ts";
@@ -42,6 +45,12 @@ export interface ConversationPage {
 
 export interface ConversationPageOptions {
   readonly host: HTMLElement;
+  /**
+   * THE PASSAGE, WHICH IS NOT THIS PAGE'S TO OWN ANY MORE (passage-door design §4). One component
+   * serves Level 1 and Level 2 both, and it lives in a host `renderConversation` never replaces --
+   * `paint()` below only tells it what to say.
+   */
+  readonly header: PassageHeader;
   readonly doc: () => Doc;
   readonly files: () => readonly { readonly json: string }[];
   readonly self: string;
@@ -72,25 +81,26 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
     // `.deleted` check is belt-and-braces against that default ever changing underneath this file.
     const doc = opts.doc();
     const thread = readThreads(doc).find((t) => t.handle === handle);
-    if (thread === undefined || thread.deleted) { currentLabel = null; renderGone(); return; }
+    if (thread === undefined || thread.deleted) {
+      currentLabel = null;
+      // A conversation that is gone has no passage to pin either -- leaving the header standing
+      // over the gone line would quote a sentence about a thread the page just said is not there.
+      opts.header.render(null);
+      renderGone();
+      return;
+    }
     times.refresh(opts.files());
-    // Spec §4 / board 1PH-0: the passage with the rest of its sentence dimmed around it. A
-    // record-scoped thread (spec §3.3) has no anchor to derive a sentence from -- `anchorText` is
-    // "" for it unconditionally, so before/after fall back to empty rather than asking
-    // `sentenceAround` to make sense of a null range.
-    const context = thread.anchor === null
-      ? { before: "", passage: thread.anchorText, after: "" }
-      : sentenceAround(materialize(doc), thread.anchor.from, thread.anchor.to);
-    // The HEAD gets the full passage (`context.passage`, rendered by `renderConversation` below)
-    // -- only the CRUMB's own segment is capped. A block-anchored thread's passage is a whole
-    // sentence, which for a `zettel comment <block-handle>` thread is a whole paragraph; a crumb
-    // names the place, it doesn't quote it.
+    // Spec §4 / board 1PH-0: the passage with the rest of its sentence dimmed around it.
+    // `contextOf` is this derivation MOVED to ../passage.ts, unchanged, so Level 1 and Level 2
+    // cannot drift on what "the passage" means.
+    const context = contextOf(thread, doc);
+    // The HEADER gets the full passage (`context.passage`) -- only the CRUMB's own segment is
+    // capped. A block-anchored thread's passage is a whole sentence, which for a
+    // `zettel comment <block-handle>` thread is a whole paragraph; a crumb names the place, it
+    // doesn't quote it.
     currentLabel = crumbLabelOf(context.passage);
-    renderConversation(opts.host, {
-      context,
-      turns: turnsOf(thread.replies, times.of),
-      self: opts.self,
-    });
+    opts.header.render(context);
+    renderConversation(opts.host, { turns: turnsOf(thread.replies, times.of), self: opts.self });
   };
 
   return {
@@ -109,11 +119,13 @@ export const mountConversationPage = (opts: ConversationPageOptions): Conversati
       // growing with record history, the same shape as the reading-was-quadratic finding.
       handle = null;
       currentLabel = null;
+      opts.header.render(null);
     },
     refresh: () => paint(),
     destroy: () => {
       handle = null;
       currentLabel = null;
+      opts.header.render(null);
       opts.host.replaceChildren();
     },
     label: () => currentLabel,
